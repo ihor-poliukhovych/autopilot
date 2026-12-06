@@ -479,7 +479,24 @@ export function costBlock(cost) {
       h('span', { class: 'n mono' }, r.amount)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
-      cost.note ? ` · ${cost.note}` : ''));
+      cost.note ? ` · ${cost.note}` : ''),
+    tokensBlock(cost));
+}
+
+/**
+ * The token total of the task and of each slice of its plan (task 629). A step that reported no usage reads "unknown" and adds
+ * nothing; a total that misses such a step says "incomplete". Context is the size the agent CLI reported, else "unknown".
+ */
+function tokensBlock(cost) {
+  if (!cost.tokens) return null;
+  const slices = cost.slices || [];
+  return h('div', { class: 'muted small', 'data-part': 'tokens' },
+    h('p', { 'data-row': 'tokens-total' }, `Tokens (task total): ${cost.tokens}`),
+    slices.map(s => h('p', { 'data-row': 'tokens-slice' }, `${s.label}: ${s.tokens} · context ${s.context}`)),
+    (cost.rows || []).some(r => r.tokens)
+      ? h('ul', { class: 'tokens-steps' }, cost.rows.filter(r => r.tokens).map(r =>
+        h('li', { 'data-row': 'tokens-step' }, `${r.name}${r.slice ? ` (slice ${r.slice})` : ''}: ${r.tokens} · context ${r.context || 'unknown'}`)))
+      : null);
 }
 
 /**
