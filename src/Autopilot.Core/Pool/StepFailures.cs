@@ -7,7 +7,7 @@ namespace Autopilot.Core.Pool;
 /// <summary>Says which <see cref="StepFailureKind"/> a failed run belongs to, so its retry policy can be looked up.</summary>
 public static class StepFailures
 {
-    private static readonly string[] TestRules = ["tests.build", "tests.pass", "greentest.failed", "slice.failed"];
+    private static readonly string[] TestRules = ["tests.build", "tests.pass", Gate.MergeGate.TestsCutOffRule, "greentest.failed", "slice.failed"];
 
     /// <summary>The kind of a run that did not publish. A timeout is told apart before any other, a goal check before a test.</summary>
     public static StepFailureKind Classify(ImplementResult result)

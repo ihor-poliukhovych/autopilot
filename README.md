@@ -337,6 +337,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
+  - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
   - `autopilot pool parked`: Tasks the pool left for a person, with the reason
   - `autopilot pool unpark`: Take a task off the parked list and put it back at the end of the pool
   - `autopilot pool integration`: The integration branch: where task PRs go

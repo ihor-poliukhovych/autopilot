@@ -1077,7 +1077,7 @@ public sealed record BaseResolution(ResolvedBranch Branch, int Behind, int Ahead
 }
 
 /// <summary>A git command failed. The message includes git's own error text.</summary>
-public sealed class GitException(string message) : Exception(message);
+public class GitException(string message) : Exception(message);
 
 /// <summary>Keeping an earlier attempt's branch under another name failed: an infrastructure problem, not the task's.</summary>
 public sealed class BranchKeepException(string branch, string kept, string gitError)

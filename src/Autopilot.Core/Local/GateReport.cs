@@ -82,6 +82,14 @@ public sealed record GateReport(
 {
     public const string FileName = "gate.json";
 
+    /// <summary>Set when the gate did not build or test because the evidence already rejected the change (ADR 0052): why. The test facts are then empty.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NotBuiltOrTested { get; init; }
+
+    /// <summary>True when the branch's test run was cut off, so its result and count were not judged (ADR 0052). Left out otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TestsCutOff { get; init; }
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -125,7 +133,11 @@ public sealed record GateReport(
             decision.Warnings,
             GateReportApproval.From(
                 ApprovalTierClassifier.Classify(files.Select(f => f.Path).Concat(files.Where(f => f.OldPath is not null).Select(f => f.OldPath!)), config),
-                (evidence?.Review?.Findings.Count ?? 0) > 0));
+                (evidence?.Review?.Findings.Count ?? 0) > 0))
+        {
+            NotBuiltOrTested = tests?.NotRun,
+            TestsCutOff = tests?.TestsCutOff ?? false,
+        };
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
@@ -145,9 +157,11 @@ public sealed record GateReport(
         text.AppendLine($"| Files changed | {FilesChanged}{BinaryNote()} |");
         text.AppendLine($"| Lines changed outside tests | {N(SourceLinesChanged)} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
-        text.AppendLine($"| Build on a clean checkout | {(BuildSucceeded ? "succeeded" : "failed")} |");
-        text.AppendLine($"| Tests on a clean checkout | {(TestsSucceeded ? "passed" : "failed")} |");
-        text.AppendLine(TestCountsKnown
+        text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");
+        text.AppendLine($"| Tests on a clean checkout | {(NotBuiltOrTested is not null ? "not run" : TestsCutOff ? "cut off (the run did not finish)" : TestsSucceeded ? "passed" : "failed")} |");
+        text.AppendLine(NotBuiltOrTested is not null || TestsCutOff
+            ? "| Test count (base -> branch) | not compared |"
+            : TestCountsKnown
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
             : "| Test count (base -> branch) | test count unknown (could not be counted) |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");

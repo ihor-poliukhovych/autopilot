@@ -63,6 +63,18 @@ internal sealed class FakeMaster : IPoolMaster
         lock (BudgetAsked) { BudgetAsked.Add(question); }
         return Task.FromResult(BudgetEnd(question));
     }
+
+    /// <summary>What the master does about a task signal (task 791); it leaves the task as it is by default.</summary>
+    public Func<SignalQuestion, SignalAnswer> Signal { get; set; } =
+        _ => new SignalAnswer(SignalOutcomes.Leave, "The task is making progress, so it is left as it is.");
+
+    public List<SignalQuestion> SignalAsked { get; } = [];
+
+    public Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct)
+    {
+        lock (SignalAsked) { SignalAsked.Add(question); }
+        return Task.FromResult(Signal(question));
+    }
 }
 
 /// <summary>The tasks and the repository as a script.</summary>
@@ -238,10 +250,17 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(true);
     }
 
+    /// <summary>Published results whose merge still waits (the gated head is kept), by task id.</summary>
+    public Dictionary<string, ImplementResult> Gated { get; } = [];
+
+    public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) => Task.FromResult(Gated.GetValueOrDefault(id));
+
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         merging?.Invoke();
-        return Task.FromResult(Integrate(result));
+        var merged = Integrate(result);
+        Gated.Remove(result.WorkItemId);
+        return Task.FromResult(merged);
     }
 }
 
@@ -854,18 +873,148 @@ public sealed class PoolUnattendedTests : IDisposable
     // Waits until the slot of a task shows a detail the test looks for; fails when the run ends first.
     private async Task<string> WaitForSlotAsync(string id, Func<string, bool> match, Task run)
     {
-        for (var i = 0; i < 1000; i++)
-        {
-            if (_state.Slots().FirstOrDefault(s => s.WorkItemId == id)?.Detail is { } detail && match(detail))
+        string? found = null;
+        await Wait.UntilAsync(
+            () =>
             {
-                return detail;
+                if (_state.Slots().FirstOrDefault(s => s.WorkItemId == id)?.Detail is { } detail && match(detail))
+                {
+                    found = detail;
+                    return true;
+                }
+
+                Assert.False(run.IsCompleted, "The run ended before the task waited.");
+                return false;
+            },
+            $"task {id} to wait");
+        return found!;
+    }
+
+    // ---------- pool.maxWaitingForYou ----------
+
+    private void ParkForYou(params string[] ids)
+    {
+        foreach (var id in ids)
+        {
+            _state.Park(id, null, "failed and the retries are used up", _clock.GetUtcNow(), ParkCode.RetriesUsedUp);
+        }
+    }
+
+    [Fact]
+    public async Task With_maxWaitingForYou_off_tasks_are_taken_even_with_many_tasks_waiting_for_you()
+    {
+        ParkForYou("p1", "p2", "p3", "p4");
+        Add("1", "2");
+        Assert.Equal(0, _config.MaxWaitingForYou);
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task At_maxWaitingForYou_no_new_task_starts_and_the_task_stays_queued_with_a_wait_text()
+    {
+        ParkForYou("p1", "p2");
+        Add("1");
+        _config = _config with { MaxWaitingForYou = 2 };
+        var started = new List<string>();
+
+        var result = await RunAsync(id => { started.Add(id); return Task.FromResult(Result(id, ImplementOutcome.Published)); });
+
+        Assert.Empty(started);
+        Assert.Empty(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Equal(["p1", "p2"], _state.Parked().Select(p => p.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Equal(["1"], _pool.List().Select(e => e.WorkItemId));
+        Assert.Contains(result.NotReached, n => n.StartsWith("1: not started, it " + PoolWaiting.ReviewLimitPrefix, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Below_maxWaitingForYou_tasks_start_and_a_running_task_goes_on_when_the_limit_is_reached()
+    {
+        ParkForYou("p1");
+        Add("1", "2");
+        _config = _config with { MaxWaitingForYou = 2 };
+        var gate = new TaskCompletionSource();
+        var run = RunAsync(async id =>
+        {
+            if (id == "1")
+            {
+                // Task 1 is running when a second task starts to wait for a person: the limit is reached.
+                _state.Park("x", null, "failed and the retries are used up", _clock.GetUtcNow(), ParkCode.RetriesUsedUp);
+                await gate.Task;
             }
 
-            Assert.False(run.IsCompleted, "The run ended before the task waited.");
-            await Task.Delay(10);
-        }
+            return Result(id, ImplementOutcome.Published);
+        });
 
-        throw new TimeoutException($"Task {id} never waited.");
+        var held = await WaitForSlotAsync("2", d => d.StartsWith(PoolWaiting.ReviewLimitPrefix, StringComparison.Ordinal), run);
+        Assert.Contains("2 task(s) wait for you (limit 2)", held, StringComparison.Ordinal);
+        Assert.Equal("running", _state.Slots().Single(s => s.WorkItemId == "1").State);
+
+        // A person clears one: the count drops below the limit and the queued task starts in the same run.
+        _state.RemoveParked("x");
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Equal(["1", "2"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_answered_question_put_back_in_the_pool_stops_counting_for_you_and_the_held_task_starts()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2, MaxWaitingForYou = 1 };
+        Add("1", "2", "3");
+        var gate = new TaskCompletionSource();
+        var calls1 = 0;
+        var run = RunAsync(async id =>
+        {
+            switch (id)
+            {
+                case "1" when Interlocked.Increment(ref calls1) == 1:
+                    return Result(id, ImplementOutcome.NotReady, "needs-human");
+                case "2":
+                    // Task 2 keeps the run going while task 1 waits for an answer and task 3 is held.
+                    await gate.Task;
+                    break;
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        await WaitForSlotAsync("3", d => d.StartsWith(PoolWaiting.ReviewLimitPrefix, StringComparison.Ordinal), run);
+
+        // The person answers task 1, so it is back in the pool: it no longer waits for them and task 3 starts.
+        Add("1");
+        gate.SetResult();
+        var result = await run;
+
+        Assert.Equal(["1", "2", "3"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(result.NeedsHuman);
+    }
+
+    [Fact]
+    public void A_slot_with_the_review_limit_wait_text_is_a_pool_wait_that_does_not_count_for_you()
+    {
+        var slot = new PoolSlot("1", "waiting", PoolWaiting.ReviewLimitText(3, 3), _clock.GetUtcNow());
+
+        var reason = PoolWaiting.Classify("1", null, null, slot, null, false);
+
+        Assert.Equal(PoolWaitGroup.Pool, reason.Group);
+        Assert.Equal(PoolWaitCodes.ReviewLimit, reason.Code);
+        Assert.Equal("review-limit", reason.Code);
+        Assert.Equal(0, PoolWaiting.Count([reason]).You);
+    }
+
+    [Fact]
+    public void MaxWaitingForYou_defaults_to_off_and_a_negative_value_is_a_problem()
+    {
+        Assert.Equal(0, ConfigLoader.Parse("""{ "pool": { "unattended": true } }""").Pool.MaxWaitingForYou);
+        var config = ConfigLoader.Parse("""{ "pool": { "maxWaitingForYou": 3 } }""");
+        Assert.Equal(3, config.Pool.MaxWaitingForYou);
+        Assert.Empty(ConfigLoader.Validate(config));
+        Assert.Contains(ConfigLoader.Validate(config with { Pool = config.Pool with { MaxWaitingForYou = -1 } }), p => p.Contains("pool.maxWaitingForYou", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1019,6 +1168,33 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.NotNull(result.StoppedBecause);
         AssertPausedForTheLimitWithTheQueueKept("1", "2");
+    }
+
+    [Fact]
+    public async Task A_finding_the_agents_could_not_fix_parks_the_task_for_a_person_without_a_new_attempt()
+    {
+        // Task 762: the implementer could not delete a file, said so, and the pool started the same round three times.
+        Add("1");
+        var asked = 0;
+        _master.Classify = _ => { asked++; return new FailureVerdict(FailureKind.Task, "Try again.", "task failure", null); };
+        var attempts = 0;
+        const string reason = "The reviewer's finding is still open and the fix round did not change the branch. Another round would repeat it, so a person decides.";
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            return Task.FromResult(Result(id, ImplementOutcome.Rejected, reason + "\nThe reviewer asked for:\n- delete the duplicate record") with { PersonReason = reason });
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Equal(0, asked);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.FindingStands), parked.Code);
+        Assert.Equal(reason, parked.Reason);
+        Assert.False(ParkCodes.Of(ParkCode.FindingStands).RecheckPutsBack);
+        Assert.True(ParkCodes.Of(ParkCode.FindingStands).NeedsPerson);
     }
 
     [Fact]

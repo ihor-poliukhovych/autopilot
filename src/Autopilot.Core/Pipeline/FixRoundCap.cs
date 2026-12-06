@@ -24,7 +24,16 @@ public static class FixRoundCap
     /// Writes the reason to the last record of review-rounds.json when the file exists (an array of objects, or one
     /// object). Never creates the file and never throws: a missing or unreadable file is ignored.
     /// </summary>
-    public static async Task WriteReasonAsync(string runFolder, int cap, CancellationToken ct)
+    public static Task WriteReasonAsync(string runFolder, int cap, CancellationToken ct) => WriteReasonAsync(runFolder, Reason(cap), ct);
+
+    /// <summary>
+    /// The stop reason of rounds that end before the cap because one of them left the reviewer's finding open (ADR 0052):
+    /// the implementer changed nothing, or said itself that it did not fix it. Another round would repeat it.
+    /// </summary>
+    public const string FindingStands = "finding still open after a fix round";
+
+    /// <summary>Writes any stop reason the same way as <see cref="WriteReasonAsync(string, int, CancellationToken)"/>.</summary>
+    public static async Task WriteReasonAsync(string runFolder, string reason, CancellationToken ct)
     {
         try
         {
@@ -46,7 +55,7 @@ public static class FixRoundCap
                 return;
             }
 
-            last["stopReason"] = Reason(cap);
+            last["stopReason"] = reason;
             await File.WriteAllTextAsync(path, root!.ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)

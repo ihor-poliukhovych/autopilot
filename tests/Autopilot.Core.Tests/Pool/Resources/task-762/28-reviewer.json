@@ -1,0 +1,37 @@
+{
+  "structured_output": {
+    "verdict": "request-changes",
+    "findings": [
+      {
+        "severity": "blocker",
+        "file": "docs/adr/0047-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md",
+        "line": 1,
+        "text": "The duplicate record 0047 is still in the diff, so docs/adr now has two files numbered 0047. The person explicitly said to delete it and keep only 0048.",
+        "scenario": "docs/adr holds both 0047-unreached-task-merges-are-carried-into-a-new-integration-branch.md and 0047-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md. The repository check in AdrStructureTests (the 'number NNNN is used by more than one ADR' problem, and the check that every ADR file is linked from README) fails, so Every_adr_in_the_repository_has_the_required_structure and the full test suite are red.",
+        "ruleId": "AC: a new record 0048 exists, no other file uses that number, AdrStructureTests pass, the full test suite passes; note from the person: delete the 0047 copy",
+        "fix": "Delete docs/adr/0047-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md, then run AdrStructureTests and the full suite on a clean checkout."
+      }
+    ],
+    "acceptanceTestResults": [
+      {
+        "acceptanceTest": "A scheduled run whose prompt is \"Run autopilot task list and print the first line\" prints the first task of its own project, using the same build as the UI.",
+        "status": "passed",
+        "detail": "PromptScheduleTests.A_scheduled_request_puts_the_build_folder_first_on_path_and_allows_task_list_of_its_own_project (fake agent; checks the PATH prefix, AUTOPILOT and that 'autopilot task list --project demo' is allowed) and RunEnvironmentTests. The real print of the first task needs a live Claude run and was not checked."
+      },
+      {
+        "acceptanceTest": "A scheduled run cannot run \"autopilot pool run\", \"autopilot task close <id>\" or any autopilot command with another --project: the command is denied.",
+        "status": "passed",
+        "detail": "PromptScheduleTests.A_scheduled_run_cannot_use_another_project_or_chain_commands, The_pool_run_and_task_close_and_shell_metacharacters_are_denied, The_full_list_is_allowed_with_the_own_project_fixed"
+      },
+      {
+        "acceptanceTest": "The implementer role's allowed commands are unchanged.",
+        "status": "passed",
+        "detail": "PromptScheduleTests.The_implementer_commands_hold_no_autopilot_command"
+      }
+    ],
+    "notes": [
+      "src/Autopilot.Core/Scheduling/ScheduledPromptRunner.cs: the AUTOPILOT path is built as buildFolder/autopilot(.exe). That is right only when the scheduled run starts from the CLI's output folder. If the UI host's folder does not ship the autopilot executable, the path points to a file that does not exist.",
+      "tests/Autopilot.Core.Tests/PromptScheduleTests.cs: in The_full_list_is_allowed_with_the_own_project_fixed, the variable withProject is used only as the assert message. The command that is actually checked is built separately."
+    ]
+  }
+}

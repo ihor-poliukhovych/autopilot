@@ -139,17 +139,20 @@ public sealed class TestRepo : IDisposable
 }
 
 /// <summary>
-/// Test repositories built once per test host, one for each set of files, and copied for each test. The folder is
-/// deleted when the test host ends.
+/// Test repositories built once per test host, one for each set of files, and copied for each test. The next test
+/// host deletes the folder once this one has ended (<see cref="Autopilot.TestSupport.HostFolders"/>).
 /// </summary>
 internal static class RepoTemplates
 {
-    private static readonly string Root = System.IO.Path.Combine(
-        System.IO.Path.GetTempPath(), "autopilot-tests", "templates-" + Guid.NewGuid().ToString("N")[..12]);
+    private const string Prefix = "templates-";
+
+    private static readonly string Parent = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "autopilot-tests");
+
+    private static readonly string Root = System.IO.Path.Combine(Parent, Autopilot.TestSupport.HostFolders.NewName(Prefix));
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<string>>> Built = new();
 
-    static RepoTemplates() => AppDomain.CurrentDomain.ProcessExit += (_, _) => TempFolder.DeleteDirectory(Root);
+    static RepoTemplates() => Autopilot.TestSupport.HostFolders.DeleteEnded(Parent, Prefix);
 
     /// <summary>The template folder for these files, built on the first request.</summary>
     public static async Task<string> GetAsync(IReadOnlyDictionary<string, string> files)

@@ -24,7 +24,27 @@ public sealed record TestFacts(
     int SkipsAdded,
     string Log,
     /// <summary>False when no supported test report was found for the base or the branch run.</summary>
-    bool TestCountsKnown = true);
+    bool TestCountsKnown = true)
+{
+    /// <summary>
+    /// Set when the gate did not build or test at all because its rejection was already known from the evidence
+    /// (ADR 0052): the text says why. The other facts are then empty and no <c>tests.*</c> rule reads them.
+    /// </summary>
+    public string? NotRun { get; init; }
+
+    /// <summary>
+    /// True when the branch's test command ended without complete results (stopped, killed or crashed): it failed, yet
+    /// its result files name no failed test, or fewer result files were written than for the base (ADR 0052). The counts
+    /// of such a run are not a fact about the branch.
+    /// </summary>
+    public bool TestsCutOff { get; init; }
+
+    /// <summary>How long the gate waited for another task's build and test of the same base. Not the gate's own work.</summary>
+    public TimeSpan Waited { get; init; }
+
+    /// <summary>When that waiting began; null when the gate did not wait.</summary>
+    public DateTimeOffset? WaitStarted { get; init; }
+}
 
 public sealed record GateInput(
     IReadOnlyList<FileChange> Changes,
