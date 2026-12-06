@@ -245,6 +245,13 @@ public sealed class ScheduledPromptRunner(
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
         var role = new RoleConfig { MaxToolCalls = MaxToolCalls, AllowedTools = tools, AllowedCommands = commands };
 
+        // The path guard takes a read-only folder only as a full path, so the run is told those paths here.
+        if (hasCli && readOnlyFolders is { Count: > 0 })
+        {
+            preface = "Read-only folders you may Read, Grep and Glob (use these full paths; you cannot write there):\n"
+                + string.Join("\n", readOnlyFolders.Select(f => $"- {f}")) + "\n\n---\n\n" + preface;
+        }
+
         // The run folder is in the workspace, outside the repository, so the agent cannot change its own policy.
         // The path guard allows the repository folder ("**" is all of it) and the schedule's extra write folders; the picked
         // MCP servers are written to the run's mcp.json and their tools are allowed; any other mcp__ tool is denied.

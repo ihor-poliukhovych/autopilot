@@ -577,6 +577,13 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(item => Checked(store, item))
             .Select(item => item with { Master = MasterAnswerDiagnoses.For(item.Id, decisions, item.ParkReason, item.Question?.Question) })
             .ToList();
+        // A process-improvement task the scheduled review left outside the pool carries one question for a person (ADR 0051).
+        // It has no triage verdict, so it is listed here until it is answered, closed or put in the pool.
+        questions.AddRange(items
+            .Where(i => i.Triage is not { Label: "needs-human" } && !i.InPool && !WaitsForOpenTask(i)
+                && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
+            .Select(i => ProcessImprovementQuestion(scope, i))
+            .OfType<InboxItem>());
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
         var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
@@ -612,6 +619,24 @@ public sealed class TaskOperations(WebUiOptions options)
         var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
             .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
         return [.. pause.Concat(sync).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
+    }
+
+    /// <summary>
+    /// The Inbox question of an open process-improvement task outside the pool: the last line of its text that ends with a
+    /// question mark. Null for a task that is not local or already has a person's answer.
+    /// </summary>
+    private static InboxItem? ProcessImprovementQuestion(ProjectScope scope, WorkItemListEntry i)
+    {
+        if (scope.LocalTasks is not { } tasks || !LocalTaskService.TryParseNumber(i.Id, out var number) || tasks.Get(number) is not { } task
+            || task.Body.Contains(AnswerHeading, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var text = task.Body.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.EndsWith('?'))
+            ?? "Should this process improvement go into the pool?";
+        var needs = new NeedsHumanItem(i.Id, i.Title, text, false, true);
+        return new InboxItem(InboxKinds.Question, i.Id, i.Title, task.CreatedAt, null, needs);
     }
 
     private static string? ApprovalAdvice(ProjectScope scope, string workItemId) =>

@@ -31,7 +31,8 @@ Write (nothing else is allowed; every other command is refused):
 
 Files (read-only, with the Read, Grep and Glob tools): the run folders of this project, `out/runs/<task>/` with
 `runs.jsonl`, `gate-log.txt`, `post-merge-check.log`, `review-rounds.json`, `REJECTED.md` and the agent logs, and the pool
-run log. The folder is the workspace's `out` folder of this project (or `.autopilot/out` in the repository). You cannot
+run log. The full path of each such folder is given at the top of this prompt ("Read-only folders"); use those full
+paths with Read, Grep and Glob, because a relative path resolves inside the repository. You cannot
 write there and cannot read another project's runs. To write a task body, write it with the Write tool to the file
 `process-review-body.md` in the repository folder (replace it for each task); it is scratch, never commit it.
 
@@ -71,7 +72,8 @@ Priority:
 - Critical (the pool or a task stops, parks or loses work, or the same failure hit two or more tasks): add the task, then
   `pool add ... <id>` and `pool move ... <id> 1`.
 - Any other finding (an optimisation, a change of approach, an unclear cause): add the task and do NOT add it to the pool;
-  end its body with one question for the person, so it shows in the Inbox.
+  end its body with one line that is a question (ends with `?`). The Inbox lists every open `process-improvement` task that
+  is outside the pool and has no answer yet, with that line as its question; a person's answer or closing the task removes it.
 
 At most 3 new tasks per run. If there are more findings, add the 3 that hurt most and name the rest in your answer.
 

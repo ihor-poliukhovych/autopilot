@@ -332,6 +332,22 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scheduled_prompt_names_the_full_path_of_the_read_only_folder()
+    {
+        var store = Store();
+        store.Add(Hello());
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+        var outFolder = Path.GetFullPath(Path.Combine(_temp, "ws", "projects", "demo", "out"));
+
+        await new ScheduledPromptRunner(store, agent, Repo, RunsFolder, [], buildFolder: Path.Combine(_temp, "build"), projectKey: "demo",
+            workspaceRoot: Path.Combine(_temp, "ws"), readOnlyFolders: [outFolder]).RunAsync(store.Get("hello")!, false, default);
+
+        var prompt = Assert.Single(agent.Requests).Prompt;
+        Assert.Contains(outFolder, prompt);
+        Assert.EndsWith(store.Get("hello")!.Prompt, prompt);
+    }
+
+    [Fact]
     public void The_policy_reads_the_own_run_folders_and_never_writes_them_or_reads_another_project()
     {
         var worktree = Path.GetFullPath(Repo);
