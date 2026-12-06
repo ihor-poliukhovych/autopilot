@@ -82,10 +82,11 @@ of the CLI test time.
 | Run | Command |
 |---|---|
 | Local, while you work | `dotnet test Autopilot.slnx --filter "Category!=E2E"` |
-| Before you push, and in CI on Windows, Linux and macOS | `dotnet test Autopilot.slnx` |
+| Before you push | `dotnet test Autopilot.slnx` |
 
-The filter only chooses what a local run includes: no test is skipped, and CI runs every test. A new class of this
-kind gets the trait; a fast class does not.
+The filter only chooses what a local run includes: no test is skipped. GitHub CI builds every pull request on Windows,
+Linux and macOS but runs the tests only when the workflow is started by hand (D-028), so the full run before a push is
+what runs the end-to-end classes. A new class of this kind gets the trait; a fast class does not.
 
 ## Real processes
 
