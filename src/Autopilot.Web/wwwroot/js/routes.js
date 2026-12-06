@@ -20,6 +20,16 @@ export function parseRoute(hash) {
   return { name: 'not-found', path: '#/' + parts.join('/') };
 }
 
+/**
+ * The same address with another project key: '#/p/old/tasks/12' becomes '#/p/new/tasks/12'. Used when a project was
+ * renamed and the old key is only an alias (ADR 0059). Anything that is not a project address is returned as it is.
+ */
+export function withProjectKey(hash, key) {
+  const text = String(hash ?? '');
+  const m = /^#\/?p\/[^/?#]+/.exec(text);
+  return m ? '#/p/' + encodeURIComponent(key) + text.slice(m[0].length) : text;
+}
+
 /** The page a project tab opens: a known tab, a legacy page, or 'not-found'. */
 export function projectPage(tab) {
   if (TAB_IDS.includes(tab)) return tab;

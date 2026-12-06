@@ -152,4 +152,6 @@ folder path still works the old way, with `.autopilot/` inside that repository.
   tasks) into the workspace and leaves the source untouched.
 - `autopilot project remove <key>` only unlinks the project. Add `--delete-data --yes` to
   delete its workspace folder too. The repository is never touched.
+- `autopilot project rename <old> <new>` is a dry run; add `--yes` to move the folder and every row of the
+  project to the new key. The old key stays as an alias. It is refused while a pool run, a job or a triage is active.
 - `eval` still needs a repository-local `.autopilot/`.
