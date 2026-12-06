@@ -417,6 +417,13 @@ public sealed class GitClient
     public async Task<bool> IsAncestorAsync(string revision, string descendant, CancellationToken ct = default) =>
         (await RunGitAsync(RepositoryPath, ["merge-base", "--is-ancestor", revision, descendant], ct).ConfigureAwait(false)).Succeeded;
 
+    /// <summary>The best common ancestor of two revisions, or null when they share none.</summary>
+    public async Task<string?> MergeBaseAsync(string first, string second, CancellationToken ct = default)
+    {
+        var result = await RunGitAsync(RepositoryPath, ["merge-base", first, second], ct).ConfigureAwait(false);
+        return result.Succeeded && result.StandardOutput.Trim() is { Length: > 0 } commit ? commit : null;
+    }
+
     /// <summary>True when a commit reachable from <paramref name="revision"/> has a message line that matches <paramref name="pattern"/> (a case-insensitive regular expression).</summary>
     public async Task<bool> HasCommitMessageAsync(string revision, string pattern, CancellationToken ct = default)
     {
