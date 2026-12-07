@@ -37,7 +37,27 @@ public sealed class KnowledgeTreeSummaryApiTests
     }
 
     [Fact]
-    public async Task The_tree_returns_updated_and_reviewed_dates_or_null_for_each_entry_and_none_for_folders()
+    public async Task The_tree_returns_the_updated_date_of_an_entry_and_null_for_no_date_and_for_folders()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var dir = Path.Combine(ui.RepoFolder, "docs", "knowledge");
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "dated.md"), "---\ntitle: Dated\nkind: note\nupdated: 2026-12-04\n---\nBody\n");
+        File.WriteAllText(Path.Combine(dir, "undated.md"), "---\ntitle: Undated\nkind: note\n---\nBody\n");
+
+        var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree");
+
+        var all = tree.GetProperty("roots").EnumerateArray().SelectMany(Nodes).ToList();
+        var dated = all.Single(n => n.GetProperty("path").GetString()!.EndsWith("/dated.md"));
+        var undated = all.Single(n => n.GetProperty("path").GetString()!.EndsWith("/undated.md"));
+        Assert.Equal("2026-12-04", dated.GetProperty("updated").GetString());
+        Assert.Equal(JsonValueKind.Null, undated.GetProperty("updated").ValueKind);
+        Assert.All(all.Where(n => n.GetProperty("type").GetString() == "folder"), f => Assert.Equal(JsonValueKind.Null, f.GetProperty("updated").ValueKind));
+    }
+
+    [Fact]
+    public async Task The_tree_returns_updated_and_reviewed_dates_or_null_for_each_entry_and_no_reviewed_for_folders()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();

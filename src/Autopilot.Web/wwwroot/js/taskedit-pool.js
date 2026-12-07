@@ -21,7 +21,7 @@ export async function requestAdd({ dirty, onSave, onAdd, prompt = ask }) {
  * with the reason and Unpark. A link to the last run shows when `lastRunId` and `projectKey` are given.
  * Returns the element with `update(next)` to redraw (`next` may carry `state` and/or `dirty`).
  */
-export function PoolCard({ state = {}, dirty = false, projectKey, onAdd, onRemove, onUnpark, onSave, prompt } = {}) {
+export function PoolCard({ state = {}, dirty = false, projectKey, taskId, onChanged, onAdd, onRemove, onUnpark, onSave, prompt } = {}) {
   const el = h('div', { class: 'te-poolcard' });
   const cur = { state, dirty };
 
@@ -35,7 +35,12 @@ export function PoolCard({ state = {}, dirty = false, projectKey, onAdd, onRemov
       el.append(h('button', { type: 'button', class: 'bt te-unpark', onclick: () => onUnpark && onUnpark() }, 'Unpark'));
     } else if (s.inPool) {
       el.append(h('p', { class: 'te-pool-pos' }, `Position ${s.position} of ${s.total}`));
-      el.append(h('button', { type: 'button', class: 'bt te-remove', onclick: () => onRemove && onRemove() }, 'Remove'));
+      el.append(h('button', { type: 'button', class: 'bt te-remove', onclick: () => {
+        if (onRemove) return onRemove();
+        // No handler given: drop it with an Undo toast when the card knows its project and task.
+        if (projectKey && taskId !== undefined && taskId !== null) return import('./pooldrop.js').then(m => m.dropFromPool({ projectKey, id: taskId, position: s.position, onChanged }));
+        return undefined;
+      } }, 'Remove'));
     } else {
       el.append(h('p', { class: 'te-pool-empty' }, 'Not in the pool'));
       el.append(h('button', { type: 'button', class: 'bt p te-add',

@@ -25,8 +25,10 @@ an event of the project. The decision is D-073.
 
 ## Needs a look
 
-A run needs a look when it failed, or when its final text matches `\b(stopped|halted|blocked)\b|остановлен|остановил`
-(ignore case). The tab lists such rows first.
+A run needs a look when it failed or was stopped at the time limit. A done run needs one only when the first non-empty
+line of its final text starts with `blocked`, `stopped`, `halted`, `остановлен` or `остановил` (ignore case; leading
+markdown such as `**`, `-` or `#` is skipped). The same words later in the report do not count. A prompt that wants a
+person must therefore tell the agent to start its answer with `blocked`. The tab lists such rows first.
 
 Such a run also reaches the Inbox: one item per schedule ("Schedule <name> stopped: <first line>", kind `schedule`, linked to
 the schedule). `ScheduleInbox.Entries` reads the latest finished run, so a second failure adds no second item and the next

@@ -180,7 +180,16 @@ public sealed record AgentRunResult(
     string? Error,
     decimal? CostUsd = null,
     /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
-    AgentFailureKind? Kind = null);
+    AgentFailureKind? Kind = null,
+    /// <summary>The size of the context the agent CLI reported for the run, in tokens. Null: not reported (never read it as 0).</summary>
+    long? ContextTokens = null)
+{
+    /// <summary>
+    /// True when the agent output carried token numbers. A result with all four counts at zero and no context size
+    /// reported nothing (a real run always reads some input), so its usage is unknown, not zero.
+    /// </summary>
+    public bool UsageReported => ContextTokens is not null || Usage is not { InputTokens: 0, OutputTokens: 0, CacheReadInputTokens: 0, CacheCreationInputTokens: 0 };
+}
 
 /// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
 public enum AgentFailureKind
@@ -323,6 +332,17 @@ public sealed record Evidence(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Pipeline.DeltaEvidence? Delta { get; init; }
+
+    /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0061). Null when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Labels { get; init; }
+
+    /// <summary>
+    /// Set when the draft pull request's target is not the branch of the task's own release
+    /// (<see cref="Config.ReleaseCatalog.TargetWarning"/>). A warning only: the gate never judges it. Null otherwise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetWarning { get; init; }
 }
 
 // ---------- Diagnostics ----------

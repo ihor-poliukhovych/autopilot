@@ -1,5 +1,5 @@
 import { post } from './api.js';
-import { h, toast, busy, ask } from './dom.js';
+import { h, toast, undoToast, busy, ask } from './dom.js';
 
 /**
  * The next-step bar of the task panel (D-087, docs/knowledge/ui/panel-actions.md): one bar under the number and title, the
@@ -65,6 +65,9 @@ export function barModel(next, item = {}) {
   return m;
 }
 
+/** The toast after a pause is lifted (also by Undo of a pause). */
+export const RESUMED = 'Pause lifted. If no pool run is working, start it with Run pool.';
+
 /** The question asked before a task is closed from ⋯. */
 export const CLOSE_QUESTION = { title: 'Close this task?', body: 'The task leaves the open list. You can reopen it at any time.', confirm: 'Close task' };
 
@@ -77,22 +80,31 @@ export function nextBar(key, item, next, ctx = {}) {
   const reload = ctx.reload || (async () => {});
   const tasks = () => import('./tasks.js');
   const id = encodeURIComponent(item.id);
-  const call = (button, path, done) => busy(button, async () => {
-    try { await post(`${base(key)}/tasks/${id}/${path}`); toast(done); } catch (e) { toast(e.message, true); }
+  // `undo` ({ run, done }) gives the toast an Undo button, shown only after the request succeeded (task 674).
+  const call = (button, path, done, undo) => busy(button, async () => {
+    try {
+      await post(`${base(key)}/tasks/${id}/${path}`);
+      if (undo) undoToast(done, undo.run, { done: undo.done, after: reload }); else toast(done);
+    } catch (e) { toast(e.message, true); }
     await reload();
   });
+  // Close has a way back: Undo reopens the task.
+  const closeUndo = { run: () => post(`${base(key)}/tasks/${id}/reopen`), done: `#${item.id} is open again.` };
   const run = {
     triage: ev => tasks().then(t => t.startTriage(ev.currentTarget, key, item.id, reload)),
     start: ev => tasks().then(t => t.startImplement(ev.currentTarget, key, item.id, reload)),
     queue: ev => tasks().then(t => t.addToPool(ev.currentTarget, key, item.id, reload)),
     reopen: ev => call(ev.currentTarget, 'reopen', 'Task reopened.'),
-    close: ev => call(ev.currentTarget, 'close', 'Task closed.'),
+    close: ev => call(ev.currentTarget, 'close', 'Task closed.', closeUndo),
     stop: async ev => {
       if (next && next.job && ctx.stopJob) return ctx.stopJob(ev.currentTarget, next.job);
       // A pool slot has no job of its own: stopping it pauses the pool now, after a confirm.
       if (!(await ask({ title: 'Pause the pool now?', danger: true, confirm: 'Pause now', body: [h('p', {}, 'The pool stops the running tasks and keeps their work.')] }))) return;
       await busy(ev.currentTarget, async () => {
-        try { await post(`${base(key)}/pool/pause`, { now: true }); toast('The pool is pausing.'); } catch (e) { toast(e.message, true); }
+        try {
+          await post(`${base(key)}/pool/pause`, { now: true });
+          undoToast('The pool is pausing.', () => post(`${base(key)}/pool/resume`), { done: RESUMED, after: reload });
+        } catch (e) { toast(e.message, true); }
         await reload();
       });
     },
@@ -128,7 +140,7 @@ export function nextBar(key, item, next, ctx = {}) {
           set(false);
           if (it.action !== 'close') return run[it.action](ev);
           const target = ev.currentTarget;
-          if (await ask({ ...CLOSE_QUESTION, danger: true })) await call(target, 'close', 'Task closed.');
+          if (await ask({ ...CLOSE_QUESTION, danger: true })) await call(target, 'close', 'Task closed.', closeUndo);
         } }, it.label, it.hint ? h('small', {}, it.hint) : null));
     }
     acts.append(wrap);

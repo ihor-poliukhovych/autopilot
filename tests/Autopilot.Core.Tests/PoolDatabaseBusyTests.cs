@@ -118,7 +118,7 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         var (run, holder) = await StartLockedAsync(workspace);
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(3));
+            await Task.Delay(TimeSpan.FromSeconds(3)); // pause-allowed: holds the write lock for a few seconds, the case under test
             Assert.False(run.IsCompleted, "the pool should be waiting for the lock");
         }
         finally
@@ -150,6 +150,7 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         }
 
         // The configured wait applies (rounded up to one second), not the 30 s default of the SQLite provider.
+        // pause-allowed: the time limit is the behaviour under test, half of the 30 s default
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), "waited " + watch.Elapsed);
         Assert.NotNull(result.StoppedBecause);
         Assert.Contains("database busy in ", result.StoppedBecause, StringComparison.Ordinal);

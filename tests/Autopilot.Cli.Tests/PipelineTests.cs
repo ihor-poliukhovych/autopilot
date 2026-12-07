@@ -255,6 +255,60 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task A_step_stores_the_usage_and_context_the_agent_reported_and_a_step_without_usage_is_stored_as_unknown_not_zero()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            var scripted = ScriptedRunner();
+            // Reviewers report usage with a context size; implementers report nothing; triage reports usage without a context size.
+            var runner = new FakeAgentRunner((request, call) =>
+            {
+                var result = scripted.RunAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+                return request.Role switch
+                {
+                    AgentRole.Reviewer => result with { Usage = new TokenUsage(7, 3, 2, 1), ContextTokens = 48_000 },
+                    AgentRole.Implementer => result with { Usage = TokenUsage.Zero },
+                    _ => result,
+                };
+            });
+            var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved);
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+
+            await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+            var runs = store.ForTask("001");
+            var reviews = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Reviewer).ToList();
+            Assert.Equal(2, reviews.Count);
+            Assert.All(reviews, r =>
+            {
+                Assert.True(r.UsageKnown);
+                Assert.Equal(new TokenUsage(7, 3, 2, 1), r.Usage);
+                Assert.Equal(48_000, r.ContextTokens);
+            });
+            var triage = Assert.Single(runs, r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Triage);
+            Assert.True(triage.UsageKnown);
+            Assert.Equal(new TokenUsage(100, 50, 10, 5), triage.Usage);
+            Assert.Null(triage.ContextTokens);
+
+            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Implementer).ToList();
+            Assert.Equal(2, implementers.Count);
+            Assert.All(implementers, r => { Assert.False(r.UsageKnown); Assert.True(r.UsageUnknown); Assert.Null(r.ContextTokens); });
+
+            var totals = Autopilot.Core.Runs.AgentRunStore.Total(runs);
+            Assert.Equal(2, totals.RunsWithUnknownUsage);
+            Assert.Equal(new TokenUsage(100 + 14, 50 + 6, 10 + 4, 5 + 2), totals.Usage);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public async Task Rejected_change_writes_REJECTED_md_and_keeps_the_branch()
     {
         using var repo = await CreateProjectAsync();

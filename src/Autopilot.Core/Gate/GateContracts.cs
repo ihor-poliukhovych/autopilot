@@ -39,6 +39,21 @@ public sealed record TestFacts(
     /// </summary>
     public bool TestsCutOff { get; init; }
 
+    /// <summary>
+    /// The full names of the tests that ran on the base, read from the same report files that were counted (ADR 0061).
+    /// Null when the names could not be read, for example for a report kind that carries none.
+    /// </summary>
+    public IReadOnlyList<string>? TestNamesBefore { get; init; }
+
+    /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
+    public IReadOnlyList<string>? TestNamesAfter { get; init; }
+
+    /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? AddedTests { get; init; }
+
+    /// <summary>Tests that ran on the base and not on the branch; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? RemovedTests { get; init; }
+
     /// <summary>How long the gate waited for another task's build and test of the same base. Not the gate's own work.</summary>
     public TimeSpan Waited { get; init; }
 
@@ -50,6 +65,9 @@ public sealed record TestFacts(
     /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
     /// </summary>
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
+
+    /// <summary>Tests of the branch run that failed first and passed when run again alone. Advice only; empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
 }
 
 /// <summary>What happened to a new or changed test class when it ran on the base commit.</summary>

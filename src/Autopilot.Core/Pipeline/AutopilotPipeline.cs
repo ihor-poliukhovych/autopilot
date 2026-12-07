@@ -521,12 +521,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     {
         try
         {
-            if (await _git.SaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(_config.CommitStyle, id), CancellationToken.None).ConfigureAwait(false) is not null)
+            var (commit, error) = await _git.TrySaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(_config.CommitStyle, id), CancellationToken.None,
+                warning => Write($"{id}: {warning}")).ConfigureAwait(false);
+            if (commit is not null)
             {
                 Write($"{id}: the unfinished work was committed on the task branch");
             }
 
-            return true;
+            // False keeps the folder.
+            return error is null;
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
         {
@@ -980,7 +983,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
 
             Write($"{id}: after the merge: {name} ({command.Trim()})");
-            var result = await RunCheckAsync(id, "after the merge", name, command.Trim(), worktree, Path.Combine(runFolder, $"merge-{name}"), ct).ConfigureAwait(false);
+            var outputBase = Path.Combine(runFolder, $"merge-{name}");
+            var result = name == "test"
+                ? await RunScopedTestAsync(id, "after the merge", command.Trim(), worktree, baseCommit, outputBase, ct).ConfigureAwait(false)
+                : await RunCheckAsync(id, "after the merge", name, command.Trim(), worktree, outputBase, ct).ConfigureAwait(false);
             if (!result.Succeeded)
             {
                 var file = Path.Combine(runFolder, $"merge-{name}.txt");
@@ -1317,7 +1323,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: implementer, {step.Label}");
             var run = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                 PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, number == first ? retry : null, slice: step, blockedPaths: BlockedPaths()),
-                writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images).ConfigureAwait(false);
+                writable, ct, round: number, session: $"slice {number}/{plan.Count}", images: item.Images, slice: number).ConfigureAwait(false);
             if (!run.Succeeded)
             {
                 await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
@@ -1358,7 +1364,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
             }
 
-            var checks = await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false);
+            var checks = await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct).ConfigureAwait(false);
             if (checks is not null)
             {
                 // The build or the tests failed although the agent reported the slice done: it gets the failing output and
@@ -1367,7 +1373,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 var again = await RunAgentAsync(id, AgentRole.Implementer, worktree,
                     PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, carried, context, slice: step, blockedPaths: BlockedPaths(),
                         checkFailure: new PromptLibrary.CheckFailure(checks.Name, TailOf(checks.Output))),
-                    writable, ct, round: number, images: item.Images).ConfigureAwait(false);
+                    writable, ct, round: number, images: item.Images, slice: number).ConfigureAwait(false);
                 if (!again.Succeeded)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
@@ -1379,7 +1385,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                     selfReview = fixedReview;
                 }
 
-                checks = await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false);
+                checks = await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct).ConfigureAwait(false);
                 if (checks is not null)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
@@ -1528,14 +1534,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
         var writable = _config.WritablePaths;
         var fix = await RunAgentAsync(id, AgentRole.Implementer, worktree,
-            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images).ConfigureAwait(false);
+            PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, review.Findings, context, slice: step, blockedPaths: BlockedPaths()), writable, ct, round: step.Number, images: item.Images, slice: step.Number).ConfigureAwait(false);
         if (!fix.Succeeded && Evals.InfrastructureErrors.ClassifyRun(fix) is not null)
         {
             await TrySaveUnfinishedAsync(id, worktree).ConfigureAwait(false);
             return new SliceReviewDone(Failure: await RejectAsync(item, branch, runFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}", fix.Kind).ConfigureAwait(false));
         }
 
-        if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, ct).ConfigureAwait(false) is null)
+        if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct).ConfigureAwait(false) is null)
         {
             var sliceFix = await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
             await DiffScopes.RecordAsync(runFolder, DiffScopes.SelfReview, sliceFix, ct).ConfigureAwait(false);
@@ -1569,7 +1575,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     /// <summary>Runs the configured build and test commands in the worktree. Null when both pass, else what failed.</summary>
-    private async Task<SliceCheckFailure?> RunSliceChecksAsync(string id, PromptLibrary.SliceStep step, string worktree, string runFolder, CancellationToken ct)
+    private async Task<SliceCheckFailure?> RunSliceChecksAsync(string id, PromptLibrary.SliceStep step, string worktree, string runFolder, string baseCommit, CancellationToken ct)
     {
         foreach (var (name, command) in new[] { ("build", _config.Commands?.Build), ("test", _config.Commands?.Test) })
         {
@@ -1579,7 +1585,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             }
 
             Write($"{id}: {step.Label}: {name} ({command.Trim()})");
-            var result = await RunCheckAsync(id, step.Label, name, command.Trim(), worktree, Path.Combine(runFolder, $"slice-{step.Number}-{name}"), ct).ConfigureAwait(false);
+            var outputBase = Path.Combine(runFolder, $"slice-{step.Number}-{name}");
+            var result = name == "test"
+                ? await RunScopedTestAsync(id, step.Label, command.Trim(), worktree, baseCommit, outputBase, ct).ConfigureAwait(false)
+                : await RunCheckAsync(id, step.Label, name, command.Trim(), worktree, outputBase, ct).ConfigureAwait(false);
             if (!result.Succeeded)
             {
                 var file = $"slice-{step.Number}-{name}.txt";
@@ -1589,6 +1598,56 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         return null;
+    }
+
+    // The test step after a slice or a resolved conflict (ADR 0071). With gate.scope "affected" it runs what the gate would for the
+    // branch's changes against the merge base: only the picked test projects, or nothing for a docs-only change. A full or fallback
+    // plan runs the configured command as before. Each test run keeps the flaky rule of RunCheckAsync.
+    private async Task<SliceCommandResult> RunScopedTestAsync(string id, string label, string command, string worktree, string baseCommit, string outputBase, CancellationToken ct)
+    {
+        if (!string.Equals(_config.Gate?.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        {
+            return await RunCheckAsync(id, label, "test", command, worktree, outputBase, ct).ConfigureAwait(false);
+        }
+
+        var collector = new GateFactsCollector(_git, _config, options.WorktreeRoot);
+        TestPlan plan;
+        try
+        {
+            var changes = await _git.GetWorktreeChangesAsync(worktree, baseCommit, ct).ConfigureAwait(false);
+            plan = collector.PlanForCheck(worktree, changes);
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            plan = TestPlan.FullByFallback($"the changes could not be read: {ex.Message}");
+        }
+
+        Write($"{id}: {label}: {plan.Description}");
+        if (plan.BuildOnly)
+        {
+            return new SliceCommandResult(true, plan.Description);
+        }
+
+        if (!plan.IsAffected)
+        {
+            return await RunCheckAsync(id, label, "test", command, worktree, outputBase, ct).ConfigureAwait(false);
+        }
+
+        var output = new StringBuilder().AppendLine(plan.Description);
+        var index = 0;
+        foreach (var project in plan.TestProjects)
+        {
+            var projectCommand = GateFactsCollector.AffectedTestCommand(command, project);
+            Write($"{id}: {label}: test ({projectCommand})");
+            var result = await RunCheckAsync(id, label, "test", command, worktree, outputBase + $"-p{index++}", ct, projectCommand).ConfigureAwait(false);
+            output.AppendLine($"== {projectCommand}").AppendLine(result.Output);
+            if (!result.Succeeded)
+            {
+                return new SliceCommandResult(false, output.ToString());
+            }
+        }
+
+        return new SliceCommandResult(true, output.ToString());
     }
 
     // One build or test command of the checks after a slice or a fix. The test command gets the gate's rule for flaky
@@ -1907,12 +1966,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task<AgentRunResult> RunAgentAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
-        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, string? session = null, IReadOnlyList<WorkItemImage>? images = null)
+        string? recordAs = null, int? round = null, Func<Task<string?>>? postCheck = null, string? session = null, IReadOnlyList<WorkItemImage>? images = null,
+        int? slice = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         if (session is null || _config.Pool.Retry is not { Continue: true, ResumeSession: true } || !options.Runner.Capabilities.HasFlag(AgentCapabilities.Resume))
         {
-            return await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, null, false, images).ConfigureAwait(false);
+            return await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, null, false, images, slice: slice).ConfigureAwait(false);
         }
 
         // The id is stored before the agent starts, so it is known however the run ends.
@@ -1926,7 +1986,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var result = await RunAgentOnceAsync(id, role, workingDirectory, resume ? PromptLibrary.ResumedPrompt(prompt) : prompt,
-            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images).ConfigureAwait(false);
+            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images, slice: slice).ConfigureAwait(false);
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
         // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
@@ -1935,7 +1995,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
             await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId) }, ct).ConfigureAwait(false);
-            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images).ConfigureAwait(false);
+            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images, slice: slice).ConfigureAwait(false);
         }
 
         if (result.Succeeded)
@@ -1952,7 +2012,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<AgentRunResult> RunAgentOnceAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
         string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images,
-        AgentOverrides? overrides = null)
+        AgentOverrides? overrides = null, int? slice = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -2029,7 +2089,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList());
 
         AgentRunResult result;
-        var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);
+        var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);
         try
         {
             result = await options.Runner.RunAsync(request, ct).ConfigureAwait(false);
@@ -2276,7 +2336,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private static async Task WriteRejectedAsync(
         string runFolder, WorkItem item, string branch, string reason, IReadOnlyList<GateFinding> findings, GateDecision? decision, GateReport? report = null, IReadOnlyList<string>? reviewerFindings = null,
-        IReadOnlyList<DroppedFinding>? droppedFindings = null)
+        IReadOnlyList<DroppedFinding>? droppedFindings = null, string? targetWarning = null)
     {
         var text = new StringBuilder();
         text.AppendLine($"# Rejected: {item.Id} {item.Title}");
@@ -2323,6 +2383,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         if (decision?.HighRisk == true)
         {
             text.AppendLine("The change touches a risk path, so a person must look at it in any case.");
+            text.AppendLine();
+        }
+
+        if (targetWarning is not null)
+        {
+            // Its own section: it is not a finding, so a new attempt is not asked to fix it.
+            text.AppendLine("## Gate warning");
+            text.AppendLine();
+            text.AppendLine(targetWarning);
             text.AppendLine();
         }
 

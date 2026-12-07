@@ -2,13 +2,14 @@ import { get, del, post, put } from './api.js';
 import { h, clear, toast, emptyState, ask, svgIcon } from './dom.js';
 import { btn } from './buttons.js';
 import { expandedStore } from './tree.js';
-import { flattenEntries, groupByKind, renderKbTree, staleSince, isoDay } from './knowledge-tree.js';
+import { changedThisWeek, flattenEntries, groupByKind, renderKbTree, staleSince, isoDay } from './knowledge-tree.js';
 import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
 import { renderEditor, isEditable, toBody } from './knowledge-editor.js';
 import { createSearch } from './knowledge-search.js';
 import { analysisAction } from './knowledge-analysis.js';
+import { renderAsk, askIcon, createAskMemory } from './knowledge-ask.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -18,9 +19,13 @@ const PENCIL = 'M11 2.5 13.5 5 6 12.5H3.5V10z';
 /** Address of an entry on the Knowledge page; the whole path is one encoded part. */
 export const entryHref = (key, path) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(path)}`;
 
-/** The entry path in the route (#/p/key/knowledge/<path>), or null for the proposals view. */
+/** The marker pathFromRest returns for the Ask pane (#/p/key/knowledge/ask). It is no entry path: entries live under a folder. */
+export const ASK_ROUTE = 'ask';
+
+/** The entry path in the route (#/p/key/knowledge/<path>), null for the proposals view, or ASK_ROUTE for the Ask pane. */
 export function pathFromRest(rest) {
   const path = (rest || []).join('/');
+  if (path === ASK_ROUTE) return ASK_ROUTE;
   return !path || path === 'proposals' ? null : path;
 }
 
@@ -45,9 +50,13 @@ export async function render(ctx) {
   const setScreen = screen => layout.setAttribute('data-screen', screen);
   const phone = () => globalThis.matchMedia?.('(max-width: 640px)').matches === true;
 
-  // mode: 'read' (reader or proposals), 'edit' (the selected entry) or 'new' (a new entry).
-  const page = { key, selected: pathFromRest(ctx.rest), entries: [], groups: [], mode: 'read', dirty: false, preset: null };
-  if (page.selected) setScreen('entry');
+  // mode: 'read' (reader or proposals), 'edit' (the selected entry), 'new' (a new entry) or 'ask' (the Ask pane).
+  const fromRoute = pathFromRest(ctx.rest);
+  const page = { key, selected: fromRoute === ASK_ROUTE ? null : fromRoute, entries: [], groups: [], mode: fromRoute === ASK_ROUTE ? 'ask' : 'read', dirty: false, preset: null };
+  if (page.selected || page.mode === 'ask') setScreen('entry');
+  // The last question and answer live here, in the page's memory, and nowhere else: a reload or leaving the page clears them.
+  const askMemory = createAskMemory();
+  let askPane = null;
 
   function showList() {
     setScreen('list');
@@ -85,8 +94,11 @@ export async function render(ctx) {
   const proposalsCount = h('span', { class: 'kb-nav-count', 'data-part': 'kb-proposals-count' });
   const proposalsBtn = h('button', { type: 'button', class: 'kb-nav', 'data-part': 'kb-proposals-btn', onclick: () => select(null, { open: true }) },
     h('span', { class: 'kb-nav-label' }, 'Proposals to review'), proposalsCount);
-  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; proposalsBtn.hidden = on; } });
-  left.append(h('section', { class: 'card kb-tree-card' }, search.box, search.results, proposalsBtn, treeBox));
+  // The Ask row sits right under the proposals row, hides with it while the search box has text.
+  const askBtn = h('button', { type: 'button', class: 'kb-nav', 'data-part': 'kb-ask-btn', 'aria-pressed': 'false', onclick: () => openAsk() },
+    askIcon(), h('span', { class: 'kb-nav-label' }, 'Ask a question'));
+  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; proposalsBtn.hidden = on; askBtn.hidden = on; } });
+  left.append(h('section', { class: 'card kb-tree-card' }, search.box, search.results, proposalsBtn, askBtn, treeBox));
 
   // The number of proposals that wait: the bar, the proposals row.
   function showWaiting(n) {
@@ -117,7 +129,8 @@ export async function render(ctx) {
     const note = pendingNote(page.pending);
     if (note) pendingList.append(note); else pendingList.hidden = true;
     const system = page.groups.some(g => g.kind === 'system');
-    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new'));
+    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new' && page.mode !== 'ask'));
+    askBtn.setAttribute('aria-pressed', String(page.mode === 'ask'));
     if (!page.entries.length && !system) {
       clear(treeBox);
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
@@ -139,7 +152,12 @@ export async function render(ctx) {
       page.pending = tree.pending || null;
       // The System group comes first: generated pages, read only, never counted as entries.
       const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
-      page.groups = [...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []), ...groupByKind(page.entries)];
+      const recent = changedThisWeek(page.entries, new Date());
+      page.groups = [
+        ...(recent.length ? [{ kind: 'recent', label: 'Changed this week', entries: recent }] : []),
+        ...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []),
+        ...groupByKind(page.entries),
+      ];
     } catch (e) {
       page.entries = []; page.groups = []; page.pending = null;
       toast(e.message, true);
@@ -151,6 +169,13 @@ export async function render(ctx) {
   let drawn = 0;
   async function paintRight() {
     const mine = ++drawn;
+    askPane?.destroy();
+    askPane = null;
+    if (page.mode === 'ask') {
+      askPane = renderAsk({ view: pane, key, memory: askMemory, onOpen: path => select(path), onNewEntry: () => startNew() });
+      announce.textContent = 'Ask the knowledge base';
+      return;
+    }
     if (page.mode === 'new') {
       clear(pane).append(editor(null));
       announce.textContent = 'New entry';
@@ -283,6 +308,17 @@ export async function render(ctx) {
     showEntry();
   }
 
+  // The Ask row: the right pane becomes the Ask pane (route #/p/key/knowledge/ask); on a phone it is the entry screen.
+  async function openAsk() {
+    if (!await mayLeave()) return;
+    page.mode = 'ask';
+    page.selected = null;
+    paintTree();
+    try { history.replaceState(null, '', `#/p/${encodeURIComponent(key)}/knowledge/${ASK_ROUTE}`); } catch { /* no history in tests */ }
+    await paintRight();
+    showEntry();
+  }
+
   // Picking a row keeps the page (no new route), so the address only changes in place.
   // An entry (or `open`, for the proposals) shows the entry screen on a phone; otherwise the list stays.
   async function select(path, { force = false, open = false } = {}) {
@@ -305,5 +341,11 @@ export async function render(ctx) {
   try { await post(`${api(key)}/starters`); } catch { /* the tree below shows any real problem */ }
   await loadTree();
   await paintRight();
-  return () => globalThis.removeEventListener?.('beforeunload', beforeUnload);
+  return () => {
+    globalThis.removeEventListener?.('beforeunload', beforeUnload);
+    // Leaving the page cancels a question that is still running; the server stops its run when the request is aborted.
+    askMemory.run?.controller.abort();
+    askMemory.run = null;
+    askPane?.destroy();
+  };
 }

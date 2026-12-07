@@ -208,10 +208,10 @@ public sealed class UpdateCommandTests : IDisposable
         {
             while (state.CurrentPause() is null)
             {
-                await Task.Delay(20);
+                await Task.Delay(20); // pause-allowed: between two looks for the pause
             }
 
-            await Task.Delay(100);
+            await Task.Delay(100); // pause-allowed: the fake pool takes a moment to stop after the pause
             state.ClearSlots();
             state.EndBeat(4321);
             _alive.Remove(4321);

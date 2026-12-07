@@ -12,10 +12,12 @@ public static class QualityInsights
     /// <summary>A task is near the gate cap from this share of a limit.</summary>
     public const double NearCapShare = 0.8;
 
-    public static IReadOnlyList<QualityMetric> For(ProjectScope scope, DateTimeOffset now)
+    /// <param name="inRelease">Which task ids count (the release selection); null counts every task.</param>
+    public static IReadOnlyList<QualityMetric> For(ProjectScope scope, DateTimeOffset now, Func<string, bool>? inRelease = null)
     {
-        var agentRuns = scope.AgentRuns.All();
-        var runs = scope.Runs.List();
+        var counts = inRelease ?? (_ => true);
+        var agentRuns = scope.AgentRuns.All().Where(r => counts(r.TaskId)).ToList();
+        var runs = scope.Runs.List().Where(r => counts(r.WorkItemId)).ToList();
         var gate = LoadGate(scope);
         var tasks = new List<QualityTask>();
         var ids = agentRuns.Where(r => r.Role != AgentRunRoles.Master).Select(r => r.TaskId).Concat(runs.Select(r => r.WorkItemId)).Distinct(StringComparer.Ordinal);
@@ -46,7 +48,7 @@ public static class QualityInsights
 
         if (scope.LocalTasks is { } local)
         {
-            foreach (var task in local.List(includeClosed: true))
+            foreach (var task in local.List(includeClosed: true).Where(t => counts(t.Id)))
             {
                 var questions = TaskQuestions.For(scope, task.Id);
                 for (var i = 0; i < questions.Count; i++)
@@ -61,6 +63,32 @@ public static class QualityInsights
         var decisions = runs.Where(r => r.HumanDecision is not null)
             .Select(r => new QualityDecision(r.WouldMerge, r.HumanDecision == HumanDecision.Merged, r.HumanDecidedAt)).ToList();
         return QualityMetrics.Build(new QualityInput(tasks, waits, decisions, now));
+    }
+
+    /// <summary>
+    /// The task ids of the release selection, or null when it shows everything. Closed local tasks count too. A task
+    /// whose release cannot be read (a tracker item that is not open any more) belongs to no selection.
+    /// </summary>
+    public static async Task<Func<string, bool>?> InReleaseAsync(ProjectScope scope, string? selection, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(selection) || string.Equals(selection, ReleaseCatalog.All, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        IEnumerable<(string Id, string? Release)> tasks;
+        if (scope.LocalTasks is { } local)
+        {
+            var catalog = new ReleaseCatalog(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+            tasks = local.List(includeClosed: true).Select(t => (t.Id, catalog.ReleaseOf(t.Labels, null)));
+        }
+        else
+        {
+            tasks = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).Select(e => (e.Id, e.Release));
+        }
+
+        var ids = tasks.Where(t => ReleaseCatalog.Matches(selection, t.Release)).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
+        return ids.Contains;
     }
 
     private static GateLimits LoadGate(ProjectScope scope)

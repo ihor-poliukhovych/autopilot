@@ -65,6 +65,10 @@ public sealed class GateReportTests
         Assert.Contains("| Files changed | 4 (1 binary) |", table);
         Assert.Contains("| Test count (base -> branch) | 12 -> 13 |", table);
         Assert.Contains("| Tests newly skipped | 1 |", table);
+        Assert.Contains("| Tests added | unknown |", table);
+        Assert.Contains("| Tests removed | unknown |", table);
+        Assert.Contains("| Flaky tests (passed when run again alone) | none |", table);
+        Assert.Equal(0, root.GetProperty("flakyTests").GetArrayLength());
         Assert.Contains("| `src/Old.cs -> src/New.cs` | renamed | 1 | 1 |", table);
         Assert.Contains("| `docs/logo.png` | added | binary | binary |", table);
     }
@@ -90,6 +94,46 @@ public sealed class GateReportTests
         Assert.Contains("everything: 9 people needed.", strictReport.FactsTable());
         using var json = JsonDocument.Parse(report.ToJson());
         Assert.Equal("code", json.RootElement.GetProperty("approval").GetProperty("tier").GetString());
+    }
+
+    [Fact]
+    public void Flaky_tests_reach_the_facts_table_and_gate_json()
+    {
+        var input = Input() with
+        {
+            Tests = new TestFacts(true, true, 12, 13, 1, "log", TestCountsKnown: true) { FlakyTests = ["A.One", "B.Two"] },
+        };
+
+        var report = GateReport.Create(input, new GateDecision(GateOutcome.Passed, []), new AutopilotConfig());
+
+        Assert.Contains("| Flaky tests (passed when run again alone) | 2: `A.One`, `B.Two` |", report.FactsTable());
+        using var json = JsonDocument.Parse(report.ToJson());
+        Assert.Equal(new[] { "A.One", "B.Two" }, json.RootElement.GetProperty("flakyTests").EnumerateArray().Select(e => e.GetString()!).ToArray());
+    }
+
+    [Fact]
+    public void Added_and_removed_tests_are_counted_listed_and_cut_after_twenty()
+    {
+        var added = Enumerable.Range(1, 23).Select(i => $"A.New{i:D2}").ToList();
+        var input = Input() with
+        {
+            Tests = new TestFacts(true, true, 12, 13, 1, "log") { AddedTests = added, RemovedTests = ["B.Old", "B.With|Pipe"] },
+        };
+
+        var report = GateReport.Create(input, new GateDecision(GateOutcome.Passed, []), new AutopilotConfig());
+        var table = report.FactsTable();
+
+        Assert.Contains("| Tests added | 23: `A.New01`, ", table);
+        Assert.Contains("`A.New20` (3 more not shown) |", table);
+        Assert.DoesNotContain("A.New21", table);
+        Assert.Contains("| Tests removed | 2: `B.Old`, `B.With\\|Pipe` |", table);
+        using var json = JsonDocument.Parse(report.ToJson());
+        Assert.Equal(23, json.RootElement.GetProperty("addedTests").GetArrayLength());
+
+        var none = input with { Tests = input.Tests with { AddedTests = [], RemovedTests = [] } };
+        var empty = GateReport.Create(none, new GateDecision(GateOutcome.Passed, []), new AutopilotConfig()).FactsTable();
+        Assert.Contains("| Tests added | 0 |", empty);
+        Assert.Contains("| Tests removed | 0 |", empty);
     }
 
     [Fact]
@@ -180,7 +224,35 @@ public sealed class GateReportTests
         Assert.Equal(13, gate.RootElement.GetProperty("testCountAfter").GetInt32());
         var pr = File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md"));
         Assert.Contains("## Gate facts", pr);
-        Assert.Contains("| Lines changed outside tests | 9 |", pr);
+        Assert.Contains("| Lines changed outside tests | 9 |\n| Size class | XS |".Replace("\n", Environment.NewLine), pr);
+        Assert.Equal("XS", gate.RootElement.GetProperty("sizeClass").GetString());
+    }
+
+    [Theory]
+    [InlineData(0, "XS")]
+    [InlineData(10, "XS")]
+    [InlineData(11, "S")]
+    [InlineData(50, "S")]
+    [InlineData(51, "M")]
+    [InlineData(200, "M")]
+    [InlineData(201, "L")]
+    [InlineData(500, "L")]
+    [InlineData(501, "XL")]
+    public void Size_class_boundaries(int lines, string expected)
+    {
+        Assert.Equal(expected, GateReport.SizeClass(lines));
+    }
+
+    [Fact]
+    public void Facts_table_has_the_size_class_row_right_after_lines_outside_tests()
+    {
+        var report = GateReport.Create(Input(), new GateDecision(GateOutcome.Passed, []), new AutopilotConfig());
+        var lines = report.FactsTable().Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+
+        var at = lines.IndexOf("| Lines changed outside tests | 9 |");
+        Assert.True(at >= 0);
+        Assert.Equal("| Size class | XS |", lines[at + 1]);
+        Assert.Equal(GateReport.SizeClass(report.SourceLinesChanged), report.SizeClassName);
     }
 
     [Fact]
@@ -212,5 +284,6 @@ public sealed class GateReportTests
         var rejected = File.ReadAllText(Path.Combine(folder, "REJECTED.md"));
         Assert.Contains("## Gate facts", rejected);
         Assert.Contains("| `tests/CalcTests.cs` | added, test | 1 | 0 |", rejected);
+        Assert.Contains("| Size class | XS |", rejected);
     }
 }

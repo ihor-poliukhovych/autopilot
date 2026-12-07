@@ -136,6 +136,12 @@ public enum ParkCode
     /// and they fail the same way on a clean base worktree (ADR 0059). A retry cannot fix the base, so a person does.
     /// </summary>
     BaseRed,
+
+    /// <summary>
+    /// Windows stopped a child process of the task (<see cref="HostFailures"/>, ADR 0070). Not the task's fault: the re-check
+    /// puts it back after each such park.
+    /// </summary>
+    HostFailure,
 }
 
 /// <summary>
@@ -195,6 +201,7 @@ public static class ParkCodes
         [ParkCode.FindingStands] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // ADR 0059: the base branch itself is red; no retry of the task changes that.
         [ParkCode.BaseRed] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        [ParkCode.HostFailure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 
     public static ParkCodeProperties Of(ParkCode code) => Table[code];
@@ -267,6 +274,12 @@ public static class ParkCodes
     public static ParkCode? Infer(string reason)
     {
         reason ??= string.Empty;
+        // First, as in migration 027: whatever else the text says, the host stopped the process.
+        if (HostFailures.IsText(reason))
+        {
+            return ParkCode.HostFailure;
+        }
+
         if (reason.StartsWith(ParkTexts.BlockedPrefix, StringComparison.Ordinal))
         {
             return HasStayWord(reason) ? ParkCode.BlockedFilesStays : ParkCode.BlockedFiles;

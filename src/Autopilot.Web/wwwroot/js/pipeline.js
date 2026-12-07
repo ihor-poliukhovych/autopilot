@@ -435,18 +435,64 @@ export function logBlock(log, ctx) {
       const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
       return h('section', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage },
         h('h5', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
-        h('div', { class: 'log' }, g.lines.map(l => {
-          const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
-          const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
-          let row = null;
-          const openLog = openLogLink(l, ctx, () => row);
-          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
-            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
-            h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
-          return row;
-        })));
+        h('div', { class: 'log' }, foldPassed(g.lines).map(part => (part.fold ? foldRow(part.fold, drawLine) : drawLine(part.line)))));
     }));
+
+  function drawLine(l) {
+    const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : PASSED.test(l.state || '') ? 's-ok' : '';
+    const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
+    let row = null;
+    const openLog = openLogLink(l, ctx, () => row);
+    row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
+      l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
+      h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
+      h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+    return row;
+  }
+}
+
+/** A success state of a log line (the same words as the green `s-ok` state cell). Anything else is never folded. */
+const PASSED = /^(done|passed|merged|answered|created|succeeded|ok)$/i;
+
+/**
+ * Splits the lines of one stage into parts, in time order (task 674): each run of consecutive lines with a success state
+ * is one `{ fold: [lines] }`; every other line (failed, denied, paused, question, running, no state, unknown state) is a
+ * `{ line }` of its own, so it is never hidden and it ends the run before it.
+ */
+export function foldPassed(lines) {
+  const parts = [];
+  for (const l of lines) {
+    const passed = !l.problem && PASSED.test(l.state || '');
+    const lastPart = parts[parts.length - 1];
+    if (passed && lastPart && lastPart.fold) lastPart.fold.push(l);
+    else parts.push(passed ? { fold: [l] } : { line: l });
+  }
+  return parts;
+}
+
+/**
+ * The fold row of a run of passed lines: a real button, "▸ N passed · steps" with the time span; pressing it shows the lines
+ * under it ("▾ Hide N passed"), pressing again folds them. The choice is not stored: each render starts folded.
+ */
+function foldRow(lines, drawLine) {
+  const n = lines.length;
+  const names = [...new Set(lines.map(l => l.actor).filter(Boolean))].join(', ');
+  const from = clockOf(lines[0].time);
+  const to = clockOf(lines[n - 1].time);
+  const span = from && to && from !== to ? `${from} – ${to}` : from || to;
+  const body = h('div', { class: 'log-fold-body', hidden: true }, lines.map(drawLine));
+  const chev = h('span', { class: 'chev', 'aria-hidden': 'true' }, '▸');
+  const closed = h('span', {}, h('span', { class: 'ok' }, `${n} passed`), names ? ` · ${names}` : null);
+  const opened = h('span', { hidden: true }, `Hide ${n} passed`);
+  const button = h('button', { type: 'button', class: 'log-fold', 'aria-expanded': 'false', 'data-action': 'log-fold' }, chev, closed, opened, span ? h('span', { class: 'span' }, span) : null);
+  const show = (el, on) => { if (on) el.removeAttribute('hidden'); else el.setAttribute('hidden', ''); };
+  button.addEventListener('click', () => {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    chev.textContent = open ? '▾' : '▸';
+    show(body, open); show(opened, open); show(closed, !open);
+  });
+  return h('div', { class: 'log-fold-group' }, button, body);
 }
 
 const fmt = n => (Number(n) || 0).toLocaleString('en-US');
@@ -479,7 +525,24 @@ export function costBlock(cost) {
       h('span', { class: 'n mono' }, r.amount)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
-      cost.note ? ` · ${cost.note}` : ''));
+      cost.note ? ` · ${cost.note}` : ''),
+    tokensBlock(cost));
+}
+
+/**
+ * The token total of the task and of each slice of its plan (task 629). A step that reported no usage reads "unknown" and adds
+ * nothing; a total that misses such a step says "incomplete". Context is the size the agent CLI reported, else "unknown".
+ */
+function tokensBlock(cost) {
+  if (!cost.tokens) return null;
+  const slices = cost.slices || [];
+  return h('div', { class: 'muted small', 'data-part': 'tokens' },
+    h('p', { 'data-row': 'tokens-total' }, `Tokens (task total): ${cost.tokens}`),
+    slices.map(s => h('p', { 'data-row': 'tokens-slice' }, `${s.label}: ${s.tokens} · context ${s.context}`)),
+    (cost.rows || []).some(r => r.tokens)
+      ? h('ul', { class: 'tokens-steps' }, cost.rows.filter(r => r.tokens).map(r =>
+        h('li', { 'data-row': 'tokens-step' }, `${r.name}${r.slice ? ` (slice ${r.slice})` : ''}: ${r.tokens} · context ${r.context || 'unknown'}`)))
+      : null);
 }
 
 /**
@@ -813,6 +876,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
       resultRows({ result, note }),
+      // Task 681: regression links recorded after the merge of this task; 0 when there are none.
+      h('div', { class: 'meta', 'data-row': 'regressions', title: 'A merge undone, a failed check, a reopen or a bug task that names this task within 14 days of its merge' },
+        `Regressions after merge: ${(steps && steps.regressions) || 0}`),
       costBlock(steps && steps.cost),
       (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
   return root;
