@@ -119,7 +119,9 @@ public sealed class LogViewerUiTests
         if (r is not { } v) return;
         Assert.DoesNotContain("prominent", v.GetProperty("ok").GetString(), StringComparison.Ordinal);
         Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
-        Assert.Contains("outline", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        // #854: the .bt family, red outline for a failed step, a quiet text button for the others.
+        Assert.Contains("bt dz", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        Assert.Contains("bt g", v.GetProperty("ok").GetString(), StringComparison.Ordinal);
         Assert.Equal([1], v.GetProperty("inReason").EnumerateArray().Select(x => x.GetInt32()));
     }
 

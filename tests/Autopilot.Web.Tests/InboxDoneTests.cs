@@ -101,13 +101,8 @@ public sealed class InboxDoneTests
             const result = { texts: rows().map(text), buttons: rows().map(buttons), primary: find(rows()[0], e => e.tag === 'button' && has(e, 'p')).map(text) };
             const close = find(rows()[0], e => e.attrs['data-action'] === 'close-task')[0];
             const wait = () => new Promise(done => setTimeout(done, 0));
-            let pending = close.listeners.click();
-            find(dialog, e => e.tag === 'button')[0].listeners.click();
-            await pending; await wait();
-            result.afterCancel = api.calls.length;
-            pending = close.listeners.click();
-            find(dialog, e => e.tag === 'button')[1].listeners.click();
-            await pending; await wait();
+            await close.listeners.click(); await wait();
+            result.undo = find(dialog, e => e.attrs['data-action'] === 'undo').length;
             result.posts = api.calls.map(c => c.url);
             result.left = rows().map(e => e.attrs['data-id']);
             stop();
@@ -115,9 +110,9 @@ public sealed class InboxDoneTests
             """, PageApi);
         if (r is not { } v) return;
         Assert.Contains("Met: it prints the version.", v.GetProperty("texts")[0].GetString(), StringComparison.Ordinal);
-        Assert.Equal(["Not done, build it", "⋯"], v.GetProperty("buttons")[0].EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Not done, build it"], v.GetProperty("primary").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(0, v.GetProperty("afterCancel").GetInt32());
+        Assert.Equal(["Not done, build it", "Close task"], v.GetProperty("buttons")[0].EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Close task"], v.GetProperty("primary").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("undo").GetInt32());
         Assert.Empty(v.GetProperty("buttons")[1].EnumerateArray());
         Assert.Contains("lives in the tracker", v.GetProperty("texts")[1].GetString(), StringComparison.Ordinal);
         Assert.Equal(["/projects/k/tasks/335/close"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()));
