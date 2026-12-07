@@ -11,6 +11,7 @@ roles: [spec, research, implementer, reviewer]
 
 How the actions of a task or a group are laid out on the Task, Pipeline and Diff tabs of the shared panel and on the
 group panel of the Tasks page (D-087). The reference drawing is `docs/design/panel-actions-mockup.html`.
+The site-wide rule for links, buttons and labels is [actions.md](actions.md).
 
 ## The rule
 

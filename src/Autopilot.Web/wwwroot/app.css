@@ -2171,10 +2171,11 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-refresh { all: unset; box-sizing: border-box; color: var(--muted); font-size: 13px; line-height: 1; padding: 4px; cursor: pointer; border-radius: 4px; }
 .tt-refresh:hover { color: var(--text); background: var(--raised); }
 .tt-refresh:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.tt-gsum { display: flex; align-items: center; gap: var(--sp-8); font-size: 12px; color: var(--muted); white-space: nowrap; }
-.tt-gsum .tt-prog s { width: 120px; height: 6px; }
+.tt-gsum { display: flex; align-items: center; }
+.tt-gsum .tt-prog, .tt-gsum .tt-prog s { display: block; width: 100%; height: 6px; }
 .tt .tt-stage { margin-top: 0; }
-.tt .sd { max-width: 190px; }
+/* Task 838: the group bar and the step dots of a task take the same width, the whole Autopilot steps cell. */
+.tt .sd, .tt .tt-gsum { width: 100%; max-width: 190px; }
 .tt-select .tt-lead { justify-content: center; }
 @media (max-width: 640px) {
   .tt .tt-row, .tt.tt-select .tt-row, .tt.tt-labels-on .tt-row, .tt.tt-select.tt-labels-on .tt-row { grid-template-columns: minmax(0, 1fr) auto; height: auto; min-height: 52px; padding: 8px 10px; row-gap: 6px; }
@@ -2204,7 +2205,9 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .cc-when { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
 .cc-title { grid-column: 1 / -1; font-weight: 700; font-size: 13px; line-height: 18px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
 .cc.tt-closed .cc-title { color: var(--muted); font-weight: 500; }
-.cc-steps { grid-column: 1; min-width: 0; max-width: 150px; align-self: center; }
+.cc-steps { grid-column: 1; min-width: 0; align-self: center; }
+/* Task 838: the group bar of the compact tree and the step dots of a card take the same width. */
+.cc-steps, .cg-sum { width: 150px; max-width: 100%; }
 .cc-act { grid-column: 2; justify-self: end; font: 600 12px/1 var(--sans); height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--blue); color: var(--link); display: inline-flex; align-items: center; white-space: nowrap; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
 .cc-act.am { border-color: var(--amber); color: var(--amber-text); }
 .cc-act.rd { border-color: var(--red); color: var(--red); }
@@ -2213,8 +2216,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .cg.sub { padding-left: 16px; font-size: 12px; }
 .cg.selected { background: var(--sel); box-shadow: inset 3px 0 0 var(--blue); }
 .cg-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cg-sum { display: flex; align-items: center; gap: var(--sp-6); font-size: 12px; font-weight: 400; color: var(--muted); }
-.cg-sum .tt-prog s { width: 60px; height: 6px; }
+.cg-sum { display: flex; align-items: center; }
+.cg-sum .tt-prog, .cg-sum .tt-prog s { display: block; width: 100%; height: 6px; }
 .cg .tt-twist { width: 20px; height: 20px; }
 .cc-kids { position: relative; margin-left: 19px; border-left: 1px solid var(--line); }
 .cc-kids > .cc { padding-left: 16px; border-top: 0; }
