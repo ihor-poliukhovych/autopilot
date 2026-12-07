@@ -1,5 +1,6 @@
 import { get, post, put, del } from './api.js';
 import { h, clear, toast, emptyState, ask, badge, busy } from './dom.js';
+import { btn } from './buttons.js';
 import { renderMarkdown } from './taskedit-editor.js';
 import { savedText, pendingNote, pendingBadge } from './kb-updates.js';
 import {
@@ -20,7 +21,7 @@ const api = key => `/projects/${encodeURIComponent(key)}/decisions`;
 export async function render(ctx) {
   const { view, key } = ctx;
   const left = h('div', { class: 'app-left stack', 'data-part': 'dec-left', role: 'region', 'aria-label': 'Decision records' });
-  const back = h('button', { type: 'button', class: 'kb-back', 'data-part': 'dec-back', 'aria-label': 'Back to the list', onclick: () => showList() }, '‹ Back');
+  const back = h('button', { type: 'button', class: 'bt g kb-back', 'data-part': 'dec-back', 'aria-label': 'Back to the list', onclick: () => showList() }, '‹ Back');
   const pane = h('div', { 'data-part': 'dec-pane' });
   const right = h('div', { class: 'app-right', 'data-part': 'dec-right', role: 'region', 'aria-label': 'Decision record' }, back, pane);
   const announce = h('p', { class: 'sr-only', role: 'status', 'aria-live': 'polite', 'data-part': 'dec-announce' });
@@ -38,7 +39,8 @@ export async function render(ctx) {
 
   // ----- left column: the list -----
   const count = h('span', { class: 'muted small', 'data-part': 'dec-count' });
-  const newBtn = h('button', { type: 'button', class: 'sm primary', 'data-part': 'dec-new', onclick: () => startNew() }, 'New decision');
+  // #859: creating is a real second choice, so outlined at the right of the panel title, not a blue pill by the count.
+  const newBtn = btn({ label: 'New decision', icon: 'plus', attrs: { 'data-part': 'dec-new' }, onclick: () => startNew() });
   const search = h('input', { type: 'search', class: 'kb-search-input', 'data-part': 'dec-search', placeholder: 'Search number, title or status', 'aria-label': 'Search decisions', autocomplete: 'off' });
   const filter = h('select', { 'data-part': 'dec-status', 'aria-label': 'Filter by status' }, STATUS_FILTERS.map(([v, l]) => h('option', { value: v }, l)));
   const listBox = h('div', { 'data-part': 'dec-list' });
@@ -56,7 +58,7 @@ export async function render(ctx) {
     count.textContent = `${page.items.length} ${page.items.length === 1 ? 'record' : 'records'}`;
     clear(listBox);
     if (!page.items.length) {
-      listBox.append(emptyState(`Decision records are markdown files named 0001-title.md in ${page.folder}. Create the first one here.`, { label: 'New decision', onclick: () => startNew() }, 'No decisions yet'));
+      listBox.append(emptyState(`Decision records are markdown files named 0001-title.md in ${page.folder}. Create the first one with "New decision" above.`, null, 'No decisions yet', { icon: false }));
       return;
     }
     const shown = filterRecords(page.items, { q: page.q, status: page.status });
@@ -110,7 +112,7 @@ export async function render(ctx) {
     const mine = ++drawn;
     if (page.mode === 'new') { clear(pane).append(newForm()); announce.textContent = 'New decision'; return; }
     if (!page.selected) {
-      clear(pane).append(h('div', { class: 'card' }, emptyState('Pick a decision on the left to read it. An accepted decision is not edited: write a new one and supersede the old one.', null, 'No decision open')));
+      clear(pane).append(h('div', { class: 'card' }, emptyState('Pick a decision on the left to read it. An accepted decision is not edited: write a new one and supersede the old one.', null, 'No decision open', { icon: false })));
       announce.textContent = 'No decision open';
       return;
     }
@@ -119,7 +121,7 @@ export async function render(ctx) {
       record = await get(`${api(key)}/record?file=${encodeURIComponent(page.selected)}`);
     } catch (e) {
       if (mine !== drawn) return;
-      clear(pane).append(h('div', { class: 'card' }, emptyState(e.message, null, 'Cannot open this decision')));
+      clear(pane).append(h('div', { class: 'card' }, emptyState(e.message, null, 'Cannot open this decision', { icon: false })));
       announce.textContent = 'Cannot open this decision';
       return;
     }
@@ -145,9 +147,9 @@ export async function render(ctx) {
     });
     const canSupersede = record.statusKind !== 'superseded' && supersedeChoices(page.items, record.file).length > 0;
     const actions = [
-      h('button', { type: 'button', class: 'sm', 'data-part': 'dec-edit', onclick: () => { page.mode = 'edit'; paintRight(); } }, 'Edit'),
-      h('button', { type: 'button', class: 'sm', 'data-part': 'dec-supersede', disabled: !canSupersede, title: canSupersede ? '' : 'There is no other active record to replace it', onclick: ev => supersede(record, ev.currentTarget) }, 'Supersede'),
-      h('button', { type: 'button', class: 'sm danger', 'data-part': 'dec-delete', onclick: ev => remove(record, ev.currentTarget) }, 'Delete'),
+      h('button', { type: 'button', class: 'bt', 'data-part': 'dec-edit', onclick: () => { page.mode = 'edit'; paintRight(); } }, 'Edit'),
+      h('button', { type: 'button', class: 'bt', 'data-part': 'dec-supersede', disabled: !canSupersede, title: canSupersede ? '' : 'There is no other active record to replace it', onclick: ev => supersede(record, ev.currentTarget) }, 'Supersede'),
+      h('button', { type: 'button', class: 'bt dz', 'data-part': 'dec-delete', onclick: ev => remove(record, ev.currentTarget) }, 'Delete'),
     ];
     const links = (title, part, items) => h('div', { class: 'kb-links', 'data-part': part }, h('h3', {}, title),
       items.length ? h('ul', {}, items.map(l => h('li', {}, h('a', { href: recordHref(key, l.file), onclick: ev => { ev.preventDefault(); select(l.file); } }, `${l.number}. ${l.title}`)))) : h('p', { class: 'muted small' }, 'None.'));
@@ -182,8 +184,8 @@ export async function render(ctx) {
       check.classList.toggle('muted', !missing.length);
     };
     area.addEventListener('input', refresh);
-    const save = h('button', { type: 'submit', class: 'primary', 'data-part': 'dec-save' }, 'Save');
-    const discard = h('button', { type: 'button', 'data-part': 'dec-discard', onclick: async () => { if (await mayLeave()) { page.mode = 'read'; page.dirty = false; paintRight(); } } }, 'Discard');
+    const save = h('button', { type: 'submit', class: 'bt p', 'data-part': 'dec-save' }, 'Save');
+    const discard = h('button', { type: 'button', class: 'bt', 'data-part': 'dec-discard', onclick: async () => { if (await mayLeave()) { page.mode = 'read'; page.dirty = false; paintRight(); } } }, 'Discard');
     async function submit(ev) {
       ev?.preventDefault?.();
       error.hidden = true;
@@ -216,7 +218,7 @@ export async function render(ctx) {
     const title = h('input', { name: 'title', 'data-part': 'dec-title', autocomplete: 'off', required: true, 'aria-label': 'Title of the decision', placeholder: 'For example: Use a queue between intake and triage' });
     const error = h('div', { class: 'banner bad', 'data-part': 'dec-new-error', role: 'alert' });
     error.hidden = true;
-    const create = h('button', { type: 'submit', class: 'primary', 'data-part': 'dec-create' }, 'Create decision');
+    const create = h('button', { type: 'submit', class: 'bt p', 'data-part': 'dec-create' }, 'Create decision');
     async function submit(ev) {
       ev?.preventDefault?.();
       error.hidden = true;
@@ -235,7 +237,7 @@ export async function render(ctx) {
     }
     return h('form', { class: 'card kb-editor', 'data-part': 'dec-new-form', novalidate: true, onsubmit: submit, 'aria-label': 'New decision' },
       h('div', { class: 'kb-editor-bar' }, h('h1', {}, 'New decision'), h('span', { class: 'kb-entry-actions' },
-        h('button', { type: 'button', 'data-part': 'dec-new-cancel', onclick: () => select(page.selected, { force: true }) }, 'Cancel'), create)),
+        h('button', { type: 'button', class: 'bt', 'data-part': 'dec-new-cancel', onclick: () => select(page.selected, { force: true }) }, 'Cancel'), create)),
       h('p', { class: 'small' }, `The next number is taken, the file is made from ${page.folder}/template.md with the status proposed and today's date, and it opens in the editor.`),
       error,
       h('label', { class: 'kb-field' }, h('span', { class: 'lbl' }, 'Title'), title));

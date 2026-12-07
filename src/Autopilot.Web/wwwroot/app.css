@@ -2290,6 +2290,9 @@ button.more { font-size: 12px; }
 
 /* Decisions page: the Knowledge layout with a 420px list column; the rows carry number, title, status chip and date. */
 .dec-layout { --left-col: 420px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
+/* Task 859: the title, the record count, and "+ New decision" at the right end of the panel title. */
+.dec-layout .kb-head { display: flex; align-items: center; gap: var(--sp-8); }
+.dec-layout .kb-head-actions { margin-left: auto; }
 @media (max-width: 900px) { .dec-layout { grid-template-columns: minmax(0, 1fr); } }
 .dec-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-6); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
 .dec-rows { list-style: none; margin: 0; padding: 0; }
@@ -2473,7 +2476,9 @@ button.more { font-size: 12px; }
 .settings-page .set-row.dirty .set-row-name::after { content: " *"; color: var(--amber-text); }
 .settings-page .set-sentence { margin: 0; color: var(--muted); }
 .settings-page .set-bar-box { position: sticky; bottom: var(--sp-12); display: grid; gap: var(--sp-8); }
-.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-12); background: var(--surface); border: 1px solid var(--amber); border-radius: var(--radius-panel); }
+.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+/* Task 859: a changed field has a blue border until it is saved or discarded. */
+.settings-page .set-changed input, .settings-page .set-changed select, .settings-page .set-changed textarea, .settings-page input.set-changed { border-color: var(--blue); }
 .settings-page .set-bar > span { flex: 1 1 12em; min-width: 0; }
 .settings-page .set-default { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
 .settings-page .set-more { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: var(--sp-8); }

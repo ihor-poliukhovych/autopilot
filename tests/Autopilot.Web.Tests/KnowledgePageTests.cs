@@ -143,6 +143,7 @@ public sealed class KnowledgePageTests
         Assert.Equal(0, first[1].GetProperty("diffLines").GetInt32());
         Assert.Equal("bt p", first[0].GetProperty("acceptClass").GetString());
         Assert.Equal("bt", first[0].GetProperty("rejectClass").GetString());
+        Assert.Equal("bt", first[2].GetProperty("rejectClass").GetString()); // closed, so its Reject stays plain (#859)
         Assert.False(first[2].GetProperty("accept").GetBoolean(), "a proposal that needs a rewrite cannot be accepted");
         Assert.Equal("It names files the branch does not have.", first[2].GetProperty("why").GetString());
         Assert.Contains("from #10 #11", first[1].GetProperty("meta").GetString());
@@ -172,6 +173,15 @@ public sealed class KnowledgePageTests
         Assert.Contains("hunk 1 does not match the file", r.GetProperty("why").GetString());
         Assert.False(r.GetProperty("accept").GetBoolean(), "a proposal that cannot apply has no Accept");
         Assert.True(r.GetProperty("reject").GetBoolean());
+        Assert.Equal("bt p", r.GetProperty("rejectClass").GetString()); // #859: the open proposal's only step is the blue one
+    }
+
+    [Fact]
+    public void No_create_button_is_blue_New_entry_is_outlined_and_Add_skill_quiet()
+    {
+        if (Run("stale") is not { } r) return;
+        Assert.Equal("bt", r.GetProperty("newClass").GetString());
+        Assert.Equal("bt g", r.GetProperty("skillClass").GetString());
     }
 
     [Fact]
