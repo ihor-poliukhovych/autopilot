@@ -48,6 +48,12 @@ public sealed record TestFacts(
     /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
     public IReadOnlyList<string>? TestNamesAfter { get; init; }
 
+    /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? AddedTests { get; init; }
+
+    /// <summary>Tests that ran on the base and not on the branch; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? RemovedTests { get; init; }
+
     /// <summary>How long the gate waited for another task's build and test of the same base. Not the gate's own work.</summary>
     public TimeSpan Waited { get; init; }
 

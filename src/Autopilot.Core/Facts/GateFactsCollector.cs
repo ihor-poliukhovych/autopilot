@@ -93,13 +93,20 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             TestsCutOff = cutOff,
             Waited = before.Waited,
             WaitStarted = before.WaitStarted,
-            TestNamesBefore = before.Counts.Names,
-            TestNamesAfter = after.Counts.Names,
+            TestNamesBefore = before.TestNames,
+            TestNamesAfter = after.TestNames,
+            // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.
+            AddedTests = cutOff ? null : Without(after.TestNames, before.TestNames),
+            RemovedTests = cutOff ? null : Without(before.TestNames, after.TestNames),
             NewTestsOnBase = newTestsOnBase,
             FlakyTests = after.FlakyTests ?? [],
         };
         return new GateInput(changes, tests, evidence);
     }
+
+    /// <summary>The names in <paramref name="names"/> and not in <paramref name="other"/>, sorted; null when either side is unknown.</summary>
+    private static IReadOnlyList<string>? Without(IReadOnlyList<string>? names, IReadOnlyList<string>? other) =>
+        names is null || other is null ? null : [.. names.Except(other, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
 
     /// <summary>
     /// Runs the test classes the branch added or changed on the base commit, in a worktree of its own
@@ -915,4 +922,7 @@ public sealed record CheckoutRun(
 
     /// <summary>When that waiting began; null when there was none.</summary>
     public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
+    public IReadOnlyList<string>? TestNames => Counts.Names;
 }
