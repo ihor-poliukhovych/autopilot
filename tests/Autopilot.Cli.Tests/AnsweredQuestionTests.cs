@@ -113,6 +113,7 @@ public sealed class AnsweredQuestionTests
         var old = new TaskQuestion("Close it?", DateTimeOffset.UtcNow.AddDays(-9), "Option A: Close", DateTimeOffset.UtcNow.AddDays(-8));
 
         Assert.NotNull(EarlierAnswers.Match("Close it?", null, [old]));
+        // pause-allowed: a cut-off date as input, no time is measured
         Assert.Null(EarlierAnswers.Match("Close it?", null, [old], DateTimeOffset.UtcNow - EarlierAnswers.AskedAgainWindow));
     }
 }

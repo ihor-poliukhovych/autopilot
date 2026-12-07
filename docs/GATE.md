@@ -108,7 +108,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail | |
-| `tests.count` | fewer tests than on the base | |
+| `tests.count` | fewer tests than on the base (a warning instead, with a person's `consolidation` label: see below) | |
 | `tests.cut-off` | the branch's test run ended without complete results, for the second time in a run (see below) | |
 | `tests.skips` | tests newly skipped | |
 | `tests.deleted` | a test file deleted or renamed out of the test paths | |
@@ -124,6 +124,22 @@ Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON repo
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
 `gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
+
+The gate facts table also has the rows "Tests added" and "Tests removed": the full test names that ran on only one side,
+with the count and the first 20 names (`gate.json` lists all, as `addedTests` and `removedTests`). When the names of
+either side cannot be read, or the branch run was cut off, the rows say "unknown". A theory's cases count as one name.
+
+## A labelled drop in the test count (ADR 0061)
+
+A person may set the label `consolidation` on a task that merges duplicate tests (letter case is ignored). With it, a
+lower test count is not a finding: `gate.json`, the gate log and `PULL_REQUEST.md` show a `tests.count` warning that
+names every test that ran on the base and not on the branch, by full name, none cut off. Any drop is allowed.
+
+- The names come from the same report files that are counted (TRX and JUnit XML), for the base (also from the cache)
+  and for the branch. If they cannot be read (for example a Jest report), the drop stays the finding `tests.count`.
+- The label affects only this rule. `tests.pass`, `tests.build`, `tests.skips`, `tests.cut-off` and `tests.deleted` are
+  judged as without it.
+- Only a person sets the label. The gate receives the task's labels through `Evidence.Labels`.
 
 ## The affected scope and docs-only changes
 

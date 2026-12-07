@@ -213,6 +213,11 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.AppendLine($"- [{finding.RuleId}] {finding.Message}{(finding.HighRisk ? " (high risk)" : string.Empty)}");
         }
 
+        foreach (var warning in request.Decision.Warnings)
+        {
+            text.AppendLine($"- Warning [{warning.RuleId}] {warning.Message}");
+        }
+
         text.AppendLine();
         if (request.Report is { } report)
         {

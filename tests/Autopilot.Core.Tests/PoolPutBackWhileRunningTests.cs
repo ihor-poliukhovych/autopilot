@@ -43,6 +43,7 @@ public sealed class PoolPutBackWhileRunningTests : IDisposable
 
     private static ImplementResult Published(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
 
+    // pause-allowed: hang guard, ends as soon as the task does
     private static async Task<bool> Within(Task task) => await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(20))) == task;
 
     private static async Task WaitUntilAsync(Func<bool> condition)
@@ -50,7 +51,7 @@ public sealed class PoolPutBackWhileRunningTests : IDisposable
         var until = DateTime.UtcNow.AddSeconds(20);
         while (!condition() && DateTime.UtcNow < until)
         {
-            await Task.Delay(10);
+            await Task.Delay(10); // pause-allowed: between two looks at the condition
         }
     }
 

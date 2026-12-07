@@ -332,6 +332,10 @@ public sealed record Evidence(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Pipeline.DeltaEvidence? Delta { get; init; }
+
+    /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0061). Null when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Labels { get; init; }
 }
 
 // ---------- Diagnostics ----------

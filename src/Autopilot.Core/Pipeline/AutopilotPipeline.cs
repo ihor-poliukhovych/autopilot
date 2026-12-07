@@ -521,12 +521,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     {
         try
         {
-            if (await _git.SaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(_config.CommitStyle, id), CancellationToken.None).ConfigureAwait(false) is not null)
+            var (commit, error) = await _git.TrySaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(_config.CommitStyle, id), CancellationToken.None,
+                warning => Write($"{id}: {warning}")).ConfigureAwait(false);
+            if (commit is not null)
             {
                 Write($"{id}: the unfinished work was committed on the task branch");
             }
 
-            return true;
+            // False keeps the folder.
+            return error is null;
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
         {

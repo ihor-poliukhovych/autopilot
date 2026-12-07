@@ -23,7 +23,7 @@ autopilot pool add 12 14            # queue tasks; also: remove, list, move, cle
 autopilot pool run --limit 3        # stops on infrastructure errors; writes POOL-REPORT.md; see POOL.md
 autopilot task add "title"          # tasks inside Autopilot, no tracker needed (TRACKERS.md)
 autopilot ado import --project shop # bring Azure DevOps work items in as local tasks (read only; --dry-run first)
-autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (read only; GITHUB-INTAKE.md)
+autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (this command only reads GitHub; GITHUB-INTAKE.md)
 autopilot implement 12 --detach     # run in the background; then: job list | job show <id> --log | job cancel <id>
 autopilot schedule set --at 02:30 --yes   # night run (Task Scheduler on Windows, crontab elsewhere)
 autopilot stats                     # how often a person agreed with the gate (record it: autopilot decide <run> merged)
@@ -69,6 +69,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
    - CLI: `autopilot task add "Book search returns 500" --project shop --body "what to do and how to check it"`.
    - From Azure DevOps: `autopilot ado import --project shop --dry-run`, then without
      `--dry-run` (read only on the Azure DevOps side, see [docs/AZURE-DEVOPS.md](AZURE-DEVOPS.md)).
+     `--release <name>` imports only the items under that release's iteration.
    - Existing task files: `autopilot task import-files --project shop`.
 6. **Put tasks in the pool and run it.**
    - UI: the Pool page, *Add tasks*, then *Run pool*. While it works the button is

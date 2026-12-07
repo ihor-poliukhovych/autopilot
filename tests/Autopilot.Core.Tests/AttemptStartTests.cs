@@ -46,7 +46,7 @@ public sealed class AttemptStartTests : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Thread.Sleep(200 * attempt);
+                Thread.Sleep(200 * attempt); // pause-allowed: retry while Windows lets go of a temporary folder
             }
         }
     }

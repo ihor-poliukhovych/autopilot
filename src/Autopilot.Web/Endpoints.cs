@@ -41,7 +41,7 @@ public sealed record StepBody(int Step, ProjectDraft Draft, bool Force = false);
 
 public sealed record PreviewBody(ProjectDraft Draft, int? Skip);
 
-public sealed record ImportBody(bool DryRun, int? Limit);
+public sealed record ImportBody(bool DryRun, int? Limit, string? Release = null);
 
 public sealed record FolderBody(string? Folder, string? BaseBranch);
 public sealed record CloneBody(string? Url, string? Parent);
@@ -155,10 +155,12 @@ internal static class Endpoints
         project.MapPost("/tasks/close-merged", async (string key, ProjectScopes p, MergedTaskOperations m, CancellationToken ct) => new { closed = await m.CloseAsync(p.Get(key), ct).ConfigureAwait(false) });
         project.MapGet("/tasks/{number:int}/models", (string key, int number, ProjectScopes p, ModelOperations m) => m.ForTask(p.Get(key), number));
         project.MapPut("/tasks/{number:int}/models", (string key, int number, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SaveTask(p.Get(key), number, b));
-        project.MapGet("/insights", (string key, ProjectScopes p) =>
+        project.MapGet("/insights", async (string key, ProjectScopes p, CancellationToken ct, string? release) =>
         {
             var scope = p.Get(key);
-            return Autopilot.Core.Runs.UsageInsights.Build(scope.AgentRuns.All()) with { Quality = QualityInsights.For(scope, DateTimeOffset.UtcNow) };
+            var inRelease = await QualityInsights.InReleaseAsync(scope, release, ct).ConfigureAwait(false);
+            var steps = scope.AgentRuns.All().Where(r => inRelease?.Invoke(r.TaskId) ?? true);
+            return Autopilot.Core.Runs.UsageInsights.Build(steps) with { Quality = QualityInsights.For(scope, DateTimeOffset.UtcNow, inRelease) };
         });
         project.MapGet("/notifications", (string key, ProjectScopes p, NotificationOperations n) => n.Get(p.Get(key)));
         project.MapPut("/notifications", (string key, WebhookChangeBody b, ProjectScopes p, NotificationOperations n) => n.Save(p.Get(key), b));
@@ -188,7 +190,7 @@ internal static class Endpoints
         });
 
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
-            s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
+            s.ImportAsync(p.Get(key), b.DryRun, b.Limit, b.Release, ct));
 
         // ----- images of task descriptions -----
         project.MapPost("/attachments", (string key, HttpRequest request, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -240,7 +242,11 @@ internal static class Endpoints
                 ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
                 : null;
             return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
-                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with { Questions = TaskQuestions.For(scope, id) };
+                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with
+            {
+                Questions = TaskQuestions.For(scope, id),
+                Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
+            };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>

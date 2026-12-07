@@ -94,6 +94,34 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 
+    /// <summary>The size class of the change, computed in code from <see cref="SourceLinesChanged"/>. Written to gate.json as "sizeClass".</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("sizeClass")]
+    public string SizeClassName => SizeClass(SourceLinesChanged);
+
+    /// <summary>The one place for the size thresholds: XS up to 10 lines, S 50, M 200, L 500, XL above.</summary>
+    public static string SizeClass(int sourceLinesChanged) => sourceLinesChanged switch
+    {
+        <= 10 => "XS",
+        <= 50 => "S",
+        <= 200 => "M",
+        <= 500 => "L",
+        _ => "XL",
+    };
+
+    /// <summary>Tests of the branch run that passed when run again alone. Empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
+
+    /// <summary>Tests that ran on the branch and not on the base. Left out of gate.json when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AddedTests { get; init; }
+
+    /// <summary>Tests that ran on the base and not on the branch. Left out of gate.json when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RemovedTests { get; init; }
+
+    /// <summary>How many test names a row of the facts table lists before it only counts the rest.</summary>
+    public const int MaxListedTests = 20;
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -142,6 +170,9 @@ public sealed record GateReport(
             NotBuiltOrTested = tests?.NotRun,
             TestsCutOff = tests?.TestsCutOff ?? false,
             NewTestsOnBase = tests?.NewTestsOnBase is { Count: > 0 } onBase ? onBase : null,
+            FlakyTests = tests?.FlakyTests ?? [],
+            AddedTests = tests?.AddedTests,
+            RemovedTests = tests?.RemovedTests,
         };
     }
 
@@ -213,6 +244,7 @@ public sealed record GateReport(
         text.AppendLine("|---|---|");
         text.AppendLine($"| Files changed | {FilesChanged}{BinaryNote()} |");
         text.AppendLine($"| Lines changed outside tests | {N(SourceLinesChanged)} |");
+        text.AppendLine($"| Size class | {SizeClassName} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
         text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");
         text.AppendLine($"| Tests on a clean checkout | {(NotBuiltOrTested is not null ? "not run" : TestsCutOff ? "cut off (the run did not finish)" : TestsSucceeded ? "passed" : "failed")} |");
@@ -221,7 +253,13 @@ public sealed record GateReport(
             : TestCountsKnown
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
             : "| Test count (base -> branch) | test count unknown (could not be counted) |");
+        text.AppendLine($"| Tests added | {TestList(AddedTests)} |");
+        text.AppendLine($"| Tests removed | {TestList(RemovedTests)} |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");
+        var flaky = FlakyTests ?? [];
+        text.AppendLine(flaky.Count > 0
+            ? $"| Flaky tests (passed when run again alone) | {flaky.Count}: {string.Join(", ", flaky.Select(n => $"`{n}`"))} |"
+            : "| Flaky tests (passed when run again alone) | none |");
         text.AppendLine($"| Triage | {Evidence.Triage ?? "none"} |");
         text.AppendLine($"| Self-review | {(Evidence.SelfReviewPresent ? "present" : "missing")} |");
         text.AppendLine($"| Reviewer | {Evidence.ReviewVerdict ?? "no review"} |");
@@ -262,6 +300,25 @@ public sealed record GateReport(
         }
 
         return text.ToString();
+    }
+
+    private static string TestList(IReadOnlyList<string>? names)
+    {
+        if (names is null)
+        {
+            return "unknown";
+        }
+
+        if (names.Count == 0)
+        {
+            return "0";
+        }
+
+        // A name from a report may hold a pipe or a line break, which would break the table row.
+        var listed = names.Take(MaxListedTests)
+            .Select(n => $"`{n.ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal)}`");
+        var more = names.Count > MaxListedTests ? $" ({N(names.Count - MaxListedTests)} more not shown)" : string.Empty;
+        return $"{N(names.Count)}: {string.Join(", ", listed)}{more}";
     }
 
     private static string BaseLabel(BaseTestOutcome outcome) => outcome switch
