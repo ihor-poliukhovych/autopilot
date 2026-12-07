@@ -47,7 +47,7 @@ public sealed class PipelinePoolResearchTests : IDisposable
         {
             var now = Interlocked.Increment(ref _active);
             MostAtOnce = Math.Max(MostAtOnce, now);
-            await Task.Delay(40, ct);
+            await Task.Delay(40, ct); // pause-allowed: slow fake, so that runs at the same time are counted
             Interlocked.Decrement(ref _active);
             var json = JsonSerializer.SerializeToElement(new
             {
