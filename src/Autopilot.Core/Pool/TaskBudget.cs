@@ -4,22 +4,46 @@ using Autopilot.Core.Config;
 namespace Autopilot.Core.Pool;
 
 /// <summary>
-/// How much of its budget one task has used (task 748): its work runs since the budget started, and the hours since
-/// the first of them. Only the work runs (implement, retry, research) count against <see cref="MaxRuns"/>; triage and
-/// master runs do not, so a task is not punished for its questions.
+/// How much of its budget one task has used (task 748): its work runs since the budget started, and the hours it was
+/// active since the first of them (task 817). Only the work runs (implement, retry, research) count against
+/// <see cref="MaxRuns"/>; triage and master runs do not, so a task is not punished for its questions.
 /// </summary>
 public sealed record TaskBudgetUse(int Runs, int? MaxRuns, DateTimeOffset? FirstRun, int? MaxHours, DateTimeOffset Now)
 {
+    /// <summary>How <see cref="Reason"/> ends when only the time is used up; the re-check reads it from the park.</summary>
+    public const string TimeOnlyEnd = "): its time.";
+
     /// <summary>
-    /// The time since the first work run that the task's gates only waited for another task's build and test (ADR 0052).
-    /// It is not the task's own time and is left out of the hours.
+    /// The recorded time since the first work run in which the task was not active: a gate waiting for another task's
+    /// build and test (ADR 0052), parked, queued, held or paused (ADR 0062).
     /// </summary>
     public TimeSpan Waited { get; init; }
 
-    /// <summary>The time since the first work run that counts: the wall clock without <see cref="Waited"/>. Null before any run.</summary>
-    public TimeSpan? Used => FirstRun is { } first ? TimeSpan.FromTicks(Math.Max(0, (Now - first - Waited).Ticks)) : null;
+    /// <summary>The time its stored run steps took since the first work run, without the waiting. Null when none is stored.</summary>
+    public TimeSpan? StepTime { get; init; }
 
-    /// <summary>Whole hours since the first work run, without the waiting; 0 before any.</summary>
+    /// <summary>The wall clock since the first work run. Null before any run.</summary>
+    public TimeSpan? Wall => FirstRun is { } first ? TimeSpan.FromTicks(Math.Max(0, (Now - first).Ticks)) : null;
+
+    /// <summary>
+    /// The active time that counts: the wall clock without <see cref="Waited"/>, and never more than <see cref="StepTime"/>.
+    /// Null before any run.
+    /// </summary>
+    public TimeSpan? Used
+    {
+        get
+        {
+            if (Wall is not { } wall)
+            {
+                return null;
+            }
+
+            var used = TimeSpan.FromTicks(Math.Max(0, (wall - Waited).Ticks));
+            return StepTime is { } steps && steps < used ? steps : used;
+        }
+    }
+
+    /// <summary>Whole active hours since the first work run; 0 before any.</summary>
     public int Hours => Used is { } used ? (int)Math.Floor(used.TotalHours) : 0;
 
     public bool RunsUsedUp => MaxRuns is { } max && Runs >= max;
@@ -31,7 +55,7 @@ public sealed record TaskBudgetUse(int Runs, int? MaxRuns, DateTimeOffset? First
     /// <summary>Whether a budget is set at all.</summary>
     public bool Limited => MaxRuns is not null || MaxHours is not null;
 
-    /// <summary>"3 of 8 runs, 5 of 24 hours": what the task card and the decision show.</summary>
+    /// <summary>"3 of 8 runs, active 5.2 of 24 h (wall 96 h)": what the task card and the decision show.</summary>
     public string Text
     {
         get
@@ -44,20 +68,24 @@ public sealed record TaskBudgetUse(int Runs, int? MaxRuns, DateTimeOffset? First
 
             if (MaxHours is { } hours)
             {
-                parts.Add(FirstRun is null ? string.Create(CultureInfo.InvariantCulture, $"{hours} hours from the first run")
-                    : string.Create(CultureInfo.InvariantCulture, $"{Math.Min(Hours, hours)} of {hours} hours"));
+                parts.Add(Used is { } used && Wall is { } wall
+                    ? string.Create(CultureInfo.InvariantCulture, $"active {Math.Min(Tenths(used), hours):0.#} of {hours} h (wall {Tenths(wall):0.#} h)")
+                    : string.Create(CultureInfo.InvariantCulture, $"{hours} hours from the first run"));
             }
 
             return string.Join(", ", parts);
         }
     }
 
+    // Rounded down, so a task under its budget never reads as having used all of it.
+    private static double Tenths(TimeSpan time) => Math.Floor(time.TotalHours * 10) / 10;
+
     /// <summary>Why the budget is used up, as the decision and the park say it.</summary>
     public string Reason =>
-        "The task's budget is used up (" + Text + ")" + (RunsUsedUp && HoursUsedUp ? ": runs and time." : RunsUsedUp ? ": all its runs." : ": its time.");
+        "The task's budget is used up (" + Text + (RunsUsedUp && HoursUsedUp ? "): runs and time." : RunsUsedUp ? "): all its runs." : TimeOnlyEnd);
 }
 
-/// <summary>Reads the budget use of tasks from <c>pool_agent_runs</c>.</summary>
+/// <summary>Reads the budget use of tasks from <c>pool_agent_runs</c>, the recorded waits and the stored run steps.</summary>
 public static class TaskBudget
 {
     /// <summary>The kinds of agent run that count against <see cref="PoolBudgetConfig.TaskRuns"/>.</summary>
@@ -70,7 +98,8 @@ public static class TaskBudget
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(config);
         return Use(state.TaskRuns(workItemId).Where(r => Counts(r.Kind)).Select(r => r.StartedAt).ToList(), config, now,
-            [.. state.TaskWaits(workItemId).Select(w => (w.StartedAt, w.Waited))]);
+            [.. state.TaskWaits(workItemId).Select(w => (w.StartedAt, w.Waited)), .. state.TaskIdle(workItemId).Select(i => (i.Since, now - i.Since))],
+            state.TaskSteps(workItemId), Running(state).Contains(workItemId));
     }
 
     /// <summary>The use of every task that has a counted run, by id.</summary>
@@ -78,17 +107,64 @@ public static class TaskBudget
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(config);
-        var waits = state.TaskWaits().ToLookup(w => w.WorkItemId, w => (w.StartedAt, w.Waited), StringComparer.Ordinal);
+        var waits = state.TaskWaits().Select(w => (w.WorkItemId, w.StartedAt, w.Waited))
+            .Concat(state.TaskIdle().Select(i => (i.WorkItemId, StartedAt: i.Since, Waited: now - i.Since)))
+            .ToLookup(w => w.WorkItemId, w => (w.StartedAt, w.Waited), StringComparer.Ordinal);
+        var steps = state.TaskSteps().ToLookup(s => s.TaskId, StringComparer.Ordinal);
+        var running = Running(state);
         return state.TaskRuns().Where(r => Counts(r.Kind)).GroupBy(r => r.WorkItemId, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => Use(g.Select(r => r.StartedAt).ToList(), config, now, [.. waits[g.Key]]), StringComparer.Ordinal);
+            .ToDictionary(g => g.Key, g => Use(g.Select(r => r.StartedAt).ToList(), config, now, [.. waits[g.Key]], [.. steps[g.Key]], running.Contains(g.Key)), StringComparer.Ordinal);
     }
 
+    private static HashSet<string> Running(PoolStateStore state) =>
+        state.Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
+
     // Only the waiting after the first counted run is taken off: a fresh budget (ResetTaskBudget) starts without the old waits.
-    private static TaskBudgetUse Use(List<DateTimeOffset> starts, PoolBudgetConfig config, DateTimeOffset now, IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan Waited)> waits)
+    private static TaskBudgetUse Use(List<DateTimeOffset> starts, PoolBudgetConfig config, DateTimeOffset now,
+        IReadOnlyList<(DateTimeOffset StartedAt, TimeSpan Waited)> waits, IReadOnlyList<Runs.AgentRunRecord> steps, bool running)
     {
-        DateTimeOffset? first = starts.Count > 0 ? starts.Min() : null;
-        var waited = first is { } from ? TimeSpan.FromTicks(waits.Where(w => w.StartedAt >= from).Sum(w => w.Waited.Ticks)) : TimeSpan.Zero;
-        return new(starts.Count, config.TaskRuns, first, config.TaskHours, now) { Waited = waited };
+        if (starts.Count == 0)
+        {
+            return new(0, config.TaskRuns, null, config.TaskHours, now);
+        }
+
+        var first = starts.Min();
+        var idle = Merge(waits.Where(w => w.StartedAt >= first).Select(w => (From: w.StartedAt, To: w.StartedAt + w.Waited)), now);
+
+        // A step without an end counts only while the task runs and it is the latest one; a dead run leaves such steps.
+        var own = steps.Where(s => s.StartedAt >= first && s.Role != Runs.AgentRunRoles.GateWait).OrderBy(s => s.StartedAt).ToList();
+        var worked = Merge(own.Select((s, i) => (From: s.StartedAt, To: s.EndedAt ?? (running && i == own.Count - 1 ? now : s.StartedAt))), now);
+        var overlap = TimeSpan.FromTicks(worked.Sum(w => idle.Sum(i => Math.Max(0, (Min(w.To, i.To) - Max(w.From, i.From)).Ticks))));
+        return new(starts.Count, config.TaskRuns, first, config.TaskHours, now)
+        {
+            Waited = Length(idle),
+            StepTime = own.Count == 0 ? null : Length(worked) - overlap,
+        };
+    }
+
+    private static DateTimeOffset Min(DateTimeOffset a, DateTimeOffset b) => a < b ? a : b;
+
+    private static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
+
+    private static TimeSpan Length(List<(DateTimeOffset From, DateTimeOffset To)> intervals) => TimeSpan.FromTicks(intervals.Sum(i => (i.To - i.From).Ticks));
+
+    // The intervals up to now, without overlaps, so no time is counted twice.
+    private static List<(DateTimeOffset From, DateTimeOffset To)> Merge(IEnumerable<(DateTimeOffset From, DateTimeOffset To)> intervals, DateTimeOffset now)
+    {
+        var merged = new List<(DateTimeOffset From, DateTimeOffset To)>();
+        foreach (var (from, to) in intervals.Select(i => (i.From, To: Min(i.To, now))).Where(i => i.To > i.From).OrderBy(i => i.From))
+        {
+            if (merged.Count > 0 && from <= merged[^1].To)
+            {
+                merged[^1] = (merged[^1].From, Max(merged[^1].To, to));
+            }
+            else
+            {
+                merged.Add((from, to));
+            }
+        }
+
+        return merged;
     }
 }
 
