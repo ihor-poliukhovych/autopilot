@@ -689,6 +689,63 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return ids.ToHashSet(StringComparer.Ordinal);
     }
 
+    // ---------- a person stops one slot (task 852) ----------
+
+    /// <summary>The park reason of a task a person stopped in its slot; the task is parked as interrupted.</summary>
+    public const string PersonSlotStopReason = "Stopped by a person";
+
+    // The store creates the table itself, like pool_master_answers: the web process asks, the pool run stops the agent.
+    private const string CreateSlotStops = """
+        CREATE TABLE IF NOT EXISTS pool_slot_stops (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            requested_at TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>
+    /// Asks the pool run to stop the agent of one running slot. Returns false, and asks nothing, when the task does not
+    /// run in a slot. The run picks the request up at its next turn (<see cref="TakeSlotStops"/>).
+    /// </summary>
+    public bool RequestSlotStop(string workItemId, DateTimeOffset at)
+    {
+        if (!Slots().Any(s => s.State == "running" && string.Equals(s.WorkItemId, workItemId, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateSlotStops);
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_slot_stops (project_key, work_item_id, requested_at) VALUES ($k, $i, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at)));
+        return true;
+    }
+
+    /// <summary>The tasks a person asked to stop since the last call; the requests are removed.</summary>
+    public IReadOnlyList<string> TakeSlotStops()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateSlotStops);
+        // The run asks at every turn: with no request nothing is written.
+        var ids = Db.Query(connection, r => r.GetString(0),
+            "SELECT work_item_id FROM pool_slot_stops WHERE project_key = $k ORDER BY requested_at", ("$k", projectKey));
+        foreach (var id in ids)
+        {
+            Db.Execute(connection, "DELETE FROM pool_slot_stops WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", id));
+        }
+
+        return ids;
+    }
+
+    /// <summary>Forgets a stop request of a task, so an old request never stops its next start.</summary>
+    public void ClearSlotStop(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateSlotStops);
+        Db.Execute(connection, "DELETE FROM pool_slot_stops WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
     // ---------- heartbeat ----------
 
     /// <summary>How long a run may stay silent before its slots and locks count as dead.</summary>

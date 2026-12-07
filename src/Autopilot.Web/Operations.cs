@@ -407,6 +407,36 @@ public sealed class TaskOperations(WebUiOptions options)
         return changed;
     }
 
+    /// <summary>
+    /// Task 852: a person checked a merged task on dev or in production. Adds <c>verified:dev</c>, or <c>verified:prod</c>
+    /// with <c>verified:dev</c>, the labels a person adds by hand, and returns the task's labels. A task that is not merged
+    /// (its Merge step is not done) is refused, and so is a tracker project: its labels live in the tracker.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> VerifyAsync(ProjectScope scope, string id, string? stage, CancellationToken ct)
+    {
+        string[] labels = stage?.Trim().ToLowerInvariant() switch
+        {
+            "dev" => [PipelineSteps.VerifiedDev],
+            "prod" => [PipelineSteps.VerifiedDev, PipelineSteps.VerifiedProd],
+            _ => throw new ArgumentException("stage is \"dev\" or \"prod\"."),
+        };
+        var tasks = Local(scope);
+        if (!LocalTaskService.TryParseNumber(id, out var number) || tasks.Get(number) is not { } task)
+        {
+            throw new NotFoundException($"There is no task {id}.");
+        }
+
+        // A closed task counts as merged, as a closed tracker state does on the card; the task list leaves closed tasks out.
+        var merged = task.Closed
+            || (await CardAsync(scope, id, ct).ConfigureAwait(false)).Card.Dots.FirstOrDefault(d => d.Step == "Merge")?.State == DotState.Done;
+        if (!merged)
+        {
+            throw new ConflictException($"Task {id} is not merged yet; it can be verified on {stage!.Trim().ToLowerInvariant()} once it is merged.");
+        }
+
+        return tasks.ChangeLabels(number, labels, null);
+    }
+
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
 
@@ -1879,6 +1909,17 @@ public sealed class PoolOperations(WebUiOptions options)
         state.ClearSlot(id);
         scope.Pool.Add(id);
         return true;
+    }
+
+    /// <summary>
+    /// Task 852: a person stops one task that runs in a pool slot. The pool run stops that slot's agent at its next turn
+    /// and parks the task as interrupted ("Stopped by a person"); the other slots go on. False when the task does not run
+    /// in a slot of a live pool run.
+    /// </summary>
+    public bool StopSlot(ProjectScope scope, string id)
+    {
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        return TaskOperations.PoolAlive(scope, state) && state.RequestSlotStop(id, DateTimeOffset.UtcNow);
     }
 
     /// <summary>

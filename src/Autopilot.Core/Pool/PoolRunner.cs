@@ -894,6 +894,7 @@ public sealed class PoolRunner(
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
                     signalParked.TryRemove(id, out _);
+                    ClearPersonStop(id);
                     var taskStop = CancellationTokenSource.CreateLinkedTokenSource(stopNow.Token);
                     taskStops[id] = taskStop;
                     running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, taskStop.Token)] = (id, started, slot);
@@ -996,6 +997,7 @@ public sealed class PoolRunner(
             }
 
             ActOnSignals();
+            await StopByPersonAsync().ConfigureAwait(false);
 
             var waiting = new List<Task>(running.Keys);
             waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
@@ -1263,6 +1265,67 @@ public sealed class PoolRunner(
         }
 
         return result;
+
+        // Task 852: a person stopped one slot from the task panel. The park is stored first; stopping the run makes the
+        // task leave its slot as parked (interrupted), the way a park after a task signal does. The other slots go on.
+        async Task StopByPersonAsync()
+        {
+            if (state is null)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> asked;
+            try
+            {
+                asked = state.TakeSlotStops();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A failing read never stops the pool: the person can ask again.
+                return;
+            }
+
+            foreach (var id in asked)
+            {
+                if (!taskStops.TryGetValue(id, out var stop) || signalParked.ContainsKey(id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    state.Park(id, null, PoolStateStore.PersonSlotStopReason, clock.GetUtcNow(), ParkCode.Interrupted);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Without its park stored the task is not stopped: it keeps running and the person can ask again.
+                    continue;
+                }
+
+                signalParked[id] = PoolStateStore.PersonSlotStopReason;
+                try
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The task ended at this moment; the loop sorts its outcome out.
+                }
+            }
+        }
+
+        void ClearPersonStop(string id)
+        {
+            try
+            {
+                state?.ClearSlotStop(id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // An old request that stays is dropped at the next turn, when the task is not running.
+            }
+        }
 
         // Starts a re-check of the parked tasks (rules in PoolParkedRecheck) when Autopilot mode may put tasks back.
         // Only one runs at a time; a call while one runs makes it look once more when it is done.
