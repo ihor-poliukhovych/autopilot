@@ -59,22 +59,61 @@ public sealed class TaskStepStripTests
     }
 
     [Fact]
-    public void A_group_row_shows_its_bar_and_n_of_m_and_never_not_started()
+    public void A_group_row_shows_only_its_bar_with_n_of_m_done_as_tooltip_and_aria_valuetext_and_never_not_started()
     {
         var r = Run("""
             const { renderTable, treeRows } = await import('./tasks-table.js');
-            const tree = [{ id: 1, title: 'Group', kind: 'group', counts: { done: 26, inProgress: 0, needsYou: 0, notStarted: 3 }, status: 'not started',
+            const tree = [{ id: 1, title: 'Group', kind: 'group', counts: { done: 28, inProgress: 0, needsYou: 0, notStarted: 1 }, status: 'not started',
               children: [{ id: 2, title: 'Child', counts: null, status: 'not started', children: [] }] }];
             const open = { get: () => true, set() {} };
             const box = document.createElement('div');
             renderTable(box, treeRows(tree, {}, open), { narrow: false, expanded: open, onSelect() {}, nodes: tree });
             const row = find(box, e => has(e, 'tt-group'))[0];
-            console.log(JSON.stringify({ text: text(row), sum: text(find(row, e => has(e, 'tt-gsum'))[0]), bar: find(row, e => has(e, 'tt-prog')).length }));
+            const bar = find(row, e => has(e, 'tt-prog'));
+            console.log(JSON.stringify({ text: text(row), sum: text(find(row, e => has(e, 'tt-gsum'))[0]), bar: bar.length,
+              role: bar[0].attrs.role, valuetext: bar[0].attrs['aria-valuetext'], title: bar[0].attrs.title, now: bar[0].attrs['aria-valuenow'] }));
             """);
         if (r is not { } v) return;
-        Assert.Equal("26 of 29", v.GetProperty("sum").GetString());
+        // Task 838: no visible "28 of 29" beside the bar; the words are its tooltip and aria-valuetext.
+        Assert.Equal("", v.GetProperty("sum").GetString());
+        Assert.DoesNotContain(" of 29", v.GetProperty("text").GetString());
         Assert.Equal(1, v.GetProperty("bar").GetInt32());
+        Assert.Equal("progressbar", v.GetProperty("role").GetString());
+        Assert.Equal("28 of 29 done", v.GetProperty("valuetext").GetString());
+        Assert.Equal("28 of 29 done", v.GetProperty("title").GetString());
+        Assert.Equal("28", v.GetProperty("now").GetString());
         Assert.DoesNotContain("not started", v.GetProperty("text").GetString(), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void The_group_bar_and_the_task_step_dots_take_their_width_from_one_rule_that_fills_the_steps_column()
+    {
+        // Task 838: one rule gives both the same width, so the bar lines up with the dots of the task rows under it.
+        var css = CssSheet.Load();
+        var rule = Assert.Single(css.For(".tt .sd"), r => r.Get("max-width") is not null);
+        Assert.Contains(".tt .tt-gsum", rule.Selectors);
+        Assert.Equal("100%", rule.Get("width"));
+        Assert.Equal("190px", rule.Get("max-width")); // the steps column of the wide grid is 190px
+        Assert.Contains("190px", css.Value(".tt .tt-row", "grid-template-columns"));
+        // No other rule, on any layout (the phone layout included), gives the group bar a fixed width.
+        Assert.DoesNotContain(css.Where(sel => sel.Contains(".tt-gsum")),
+            other => other != rule && (other.Get("max-width") is not null || other.Get("width") is { } w && w != "100%"));
+        // The bar inside fills the cell.
+        Assert.Equal("100%", css.Value(".tt-gsum .tt-prog s", "width"));
+        Assert.Equal("100%", css.Value(".tt-gsum .tt-prog", "width"));
+    }
+
+    [Fact]
+    public void On_the_phone_the_group_bar_and_the_step_dots_of_a_card_take_their_width_from_one_rule()
+    {
+        // Task 838, the compact tree (the phone and the list beside an open task): one rule, no other width for the bar.
+        var css = CssSheet.Load();
+        var rule = Assert.Single(css.For(".cg-sum"), r => r.Get("width") is not null && r.Get("width") != "100%");
+        Assert.Contains(".cc-steps", rule.Selectors);
+        Assert.Equal("150px", rule.Get("width"));
+        Assert.DoesNotContain(css.Where(sel => sel.Contains(".cg-sum") || sel == ".cc-steps"),
+            other => other != rule && (other.Get("max-width") is not null || other.Get("width") is { } w && w != "100%"));
+        Assert.Equal("100%", css.Value(".cg-sum .tt-prog s", "width"));
     }
 
     [Fact]

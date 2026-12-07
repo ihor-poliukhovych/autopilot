@@ -93,7 +93,7 @@ public sealed class TaskTreeApiTests
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
         Assert.Contains("class: 'tt-twist', 'aria-expanded': String(group.open)", js); // the group chevron, shared by both layouts (task 586)
-        Assert.Contains("`${c.done} of ${total}`", js);
+        Assert.Contains("`${c.done} of ${total} done`", js);
         Assert.Contains("expanded.set(node.id", js);
                 Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
         Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--green\)", css);
