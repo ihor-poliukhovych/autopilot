@@ -171,7 +171,10 @@ In an unattended run a task whose budget is used up does not run again, and the 
 the pool master chooses its final outcome once, from a closed list:
 
 - **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
-  task is parked until a person closes it. A subtask of a split is never split again.
+  task is parked until a person closes it. A subtask of a split is never split again. The master names the files
+  each subtask is expected to change; a subtask that shares a file with an earlier one (or that the master says
+  needs it) gets `depends-on:<that subtask>` and runs after it, and the others run at the same time. The list only
+  orders the subtasks, it does not limit what they may change.
 - **rewrite**: a simpler title and text replace the task's; it goes back in the pool with a fresh budget.
 - **close**: the task is closed as won't-do, with the reason as a comment.
 - **person**: the task is parked for a person.

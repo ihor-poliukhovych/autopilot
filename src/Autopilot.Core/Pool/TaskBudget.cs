@@ -103,8 +103,28 @@ public static class BudgetOutcomes
     public static IReadOnlyList<string> All { get; } = [Split, Rewrite, Close, Person];
 }
 
-/// <summary>One subtask of a split: a title and a text an agent can finish alone.</summary>
-public sealed record BudgetSubtask(string Title, string Body);
+/// <summary>
+/// One subtask of a split: a title and a text an agent can finish alone. <paramref name="Files"/> are the files it is
+/// expected to change; <paramref name="After"/> are the 1-based numbers of earlier subtasks the master says it needs.
+/// </summary>
+public sealed record BudgetSubtask(string Title, string Body, IReadOnlyList<string>? Files = null, IReadOnlyList<int>? After = null);
+
+/// <summary>Orders the subtasks of a split, so that two of them never change one file at the same time.</summary>
+public static class SplitOrder
+{
+    /// <summary>
+    /// For each subtask, the 0-based indexes of the earlier subtasks it waits for: those the master named, and those
+    /// that share a file with it (its expected files and any <c>Paths:</c> line of its text). A number that does not
+    /// name an earlier subtask is ignored, so the order can never be a cycle.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<int>> Dependencies(IReadOnlyList<BudgetSubtask> subtasks)
+    {
+        ArgumentNullException.ThrowIfNull(subtasks);
+        var files = subtasks.Select(t => (IReadOnlyList<string>)[.. (t.Files ?? []).Concat(PoolTaskHints.PathsFrom(t.Body)).Where(f => !string.IsNullOrWhiteSpace(f))]).ToList();
+        return [.. subtasks.Select((t, i) => (IReadOnlyList<int>)[.. Enumerable.Range(0, i)
+            .Where(earlier => (t.After?.Contains(earlier + 1) ?? false) || PathOverlap.Overlaps(files[earlier], files[i]))])];
+    }
+}
 
 /// <summary>What the master is told about a task whose budget is used up.</summary>
 public sealed record BudgetEndQuestion(string WorkItemId, string Title, string TaskText, string Budget, string History);
