@@ -1,6 +1,6 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
-import { h, clear, put, toast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
+import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -253,8 +253,13 @@ export async function render({ view, key }) {
       // Every parked card has an ending (D-069): one click each, no other page.
       const pid = encodeURIComponent(item.id);
       const note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
-      const end = (path, body, message) => async () => {
-        try { await post(`${base(key)}/pool/parked/${pid}/${path}`, body); toast(message); await load(); } catch (e) { toast(e.message, true); }
+      // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
+      const end = (path, body, message, undo) => async () => {
+        try {
+          await post(`${base(key)}/pool/parked/${pid}/${path}`, body);
+          if (undo) reopenToast(item.id, message); else toast(message);
+          await load();
+        } catch (e) { toast(e.message, true); }
       };
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), masterChip(item.master), idLink, title,
@@ -272,9 +277,9 @@ export async function render({ view, key }) {
             { label: 'Take it myself', action: 'take-it', title: 'Remove it from the pool and label it person', run: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) },
             'sep',
             { label: 'Close as done', action: 'close-done', close: true, run: confirmClose({ title: `Close #${item.id} as done?`, body: 'The task is closed as done and leaves the pool.', confirm: 'Close as done' },
-              end('close-done', undefined, `#${item.id} is closed as done.`)) },
+              end('close-done', undefined, `#${item.id} is closed as done.`, true)) },
             { label: 'Close (not needed)', action: 'close-not-needed', close: true, run: confirmClose({ title: `Close #${item.id}? (not needed)`, body: 'The task is closed because it is not needed and leaves the pool.', confirm: 'Close (not needed)' },
-              end('close-not-needed', undefined, `#${item.id} is closed.`)) },
+              end('close-not-needed', undefined, `#${item.id} is closed.`, true)) },
           ]).el));
       return { el: li, age };
     }
@@ -333,8 +338,13 @@ export async function render({ view, key }) {
 
   const closeDone = item => act(item, async () => {
     await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/close`);
-    toast(`#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
+    reopenToast(item.id, `#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
   });
+
+  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list (task 674). */
+  function reopenToast(id, message) {
+    undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
+  }
 
   const buildAnyway = item => act(item, async () => {
     const result = await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/answer-and-continue`,

@@ -34,6 +34,51 @@ export function toast(message, bad = false) {
   setTimeout(() => item.remove(), bad ? 8000 : 3500);
 }
 
+/**
+ * A toast with one Undo button (task 674). Call it only after the action's request has succeeded; a failed action keeps
+ * the red `toast(e.message, true)`. `undo` is an async function that sends the way-back request; while it runs the button
+ * is disabled and reads "Undoing…", and a second press does nothing. On success the toast becomes a plain toast with
+ * `done` and `after()` (the view's reload) runs; on failure a red "Could not undo: <message>" shows. The toast removes
+ * itself after `ms`; hover or focus inside it holds that timer, and Esc dismisses it. It never takes focus.
+ */
+export function undoToast(message, undo, { ms = 10000, done = 'Undone.', after } = {}) {
+  const box = document.getElementById('toasts');
+  let started = false;
+  let timer = null;
+  let left = ms;
+  let since = 0;
+  const holds = new Set();
+  const clearTimer = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  const dismiss = () => { clearTimer(); item.remove(); };
+  const run = () => {
+    if (timer !== null || started || holds.size) return;
+    since = Date.now();
+    timer = setTimeout(dismiss, Math.max(left, 0));
+  };
+  const hold = (why, on) => {
+    if (started) return;
+    if (on) { if (timer !== null) left -= Date.now() - since; clearTimer(); holds.add(why); } else { holds.delete(why); run(); }
+  };
+  const button = h('button', { type: 'button', class: 'bt g', 'data-action': 'undo', onclick: async () => {
+    if (started) return;
+    started = true; clearTimer();
+    button.disabled = true;
+    button.textContent = 'Undoing…';
+    try { await undo(); } catch (e) { dismiss(); toast(`Could not undo: ${e.message}`, true); return; }
+    dismiss();
+    toast(done);
+    if (after) { try { await after(); } catch { /* the undo itself worked; the next refresh shows the state */ } }
+  } }, 'Undo');
+  const item = h('div', { class: 'toast undo',
+    onmouseenter: () => hold('hover', true), onmouseleave: () => hold('hover', false),
+    onfocusin: () => hold('focus', true), onfocusout: () => hold('focus', false),
+    onkeydown: ev => { if (ev.key === 'Escape' && !started) dismiss(); } },
+  h('span', { class: 'toast-msg' }, message), button);
+  box.append(item);
+  run();
+  return item;
+}
+
 export function ask({ title, body, confirm = 'Confirm', danger = false, cancel = 'Cancel' }) {
   const dialog = document.getElementById('dialog');
   return new Promise(resolve => {
