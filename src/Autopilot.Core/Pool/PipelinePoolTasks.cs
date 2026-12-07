@@ -333,7 +333,15 @@ public sealed class PipelinePoolTasks(
             return Task.FromResult<IReadOnlyList<string>?>(null);
         }
 
-        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, t.Body, ["from-pool"], "pool master").Id)];
+        // The expected files only order the subtasks: a Paths: line would also limit what each one may change (ADR 0061).
+        var order = SplitOrder.Dependencies(subtasks);
+        var ids = new List<string>();
+        for (var i = 0; i < subtasks.Count; i++)
+        {
+            string[] labels = ["from-pool", .. order[i].Select(earlier => "depends-on:" + ids[earlier])];
+            ids.Add(tasks!.AddChild(parent.Number, subtasks[i].Title, subtasks[i].Body, labels, "pool master").Id);
+        }
+
         return Task.FromResult<IReadOnlyList<string>?>(ids);
     }
 
