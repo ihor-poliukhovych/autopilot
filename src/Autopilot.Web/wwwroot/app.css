@@ -72,6 +72,8 @@
   :root .bt-seg { height: auto; min-height: var(--h-touch); }
   :root .bt-seg-item { min-height: var(--h-touch); }
   :root .cc, :root .cg { min-height: var(--h-touch); }
+  /* task 674: the Undo button is a .bt (44px above); the fold row of the run log is a full-width button of its own */
+  :root .slog .log-fold { min-height: var(--h-touch); }
   :root .cg .tt-twist { width: var(--h-touch); height: var(--h-touch); margin: -12px; }
   /* Command palette (task 675): fills the screen, 44px rows, no key hints, no branch. */
   :root .cp { top: 0; bottom: 0; width: 100%; max-width: none; max-height: none; height: 100%; border: 0; border-radius: 0; }
@@ -534,7 +536,12 @@ dialog .row.end { justify-content: flex-end; margin-top: var(--s4); }
 .toasts { position: fixed; bottom: var(--s4); left: 50%; transform: translateX(-50%); display: grid; gap: var(--s2); z-index: 20; width: min(560px, calc(100vw - 2rem)); }
 .toast { background: var(--text); color: var(--page); padding: .6rem .9rem; border-radius: var(--radius-sm); box-shadow: 0 6px 20px rgba(0,0,0,.25); }
 .toast.bad { background: var(--red); color: #fff; }
-
+/* The Undo toast (task 674): message and one Undo button. The link colour fails contrast on the inverted toast, so Undo uses the toast's own text colour. */
+.toast.undo { display: flex; align-items: center; gap: 12px; padding-right: .4rem; }
+.toast.undo .toast-msg { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.toast.undo .bt.g { color: var(--page); text-decoration: underline; font-weight: 700; flex: none; }
+.toast.undo .bt.g:focus-visible { outline-color: var(--page); }
+.toast.undo .bt.g:disabled { opacity: .7; text-decoration: none; }
 /* funnel strip */
 
 /* waiting for a person */
@@ -1073,7 +1080,14 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .slog .log-line .lm { color: var(--text); overflow-wrap: anywhere; }
 .slog .log-line.problem .lm { color: var(--red); }
 .slog .log-line.running .lm { color: var(--blue); }
-/* Open log link and in-page viewer (task 604) */
+/* The fold row of passing steps (task 674): a real button; failed, denied, paused and question lines are never folded */
+.slog .log-fold { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 24px; margin: 0; padding: 0 4px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); font: 12px/1.7 var(--mono); text-align: left; cursor: pointer; }
+.slog .log-fold:hover { background: var(--raised); }
+.slog .log-fold:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.slog .log-fold .chev { width: 12px; flex: none; color: var(--faint); }
+.slog .log-fold .ok { color: var(--green); }
+.slog .log-fold .span { color: var(--faint); margin-left: auto; }
+.slog .log-fold-body[hidden], .slog .log-fold [hidden] { display: none; }/* Open log link and in-page viewer (task 604) */
 .slog .log-line .open-log { color: var(--link); }
 .logview { margin: 6px 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
 .logview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-bottom: 1px solid var(--line-soft); font: 600 12.5px var(--sans); color: var(--text); }
@@ -1099,6 +1113,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
   .qa li .w { display: none; }
   .slog .log-line { grid-template-columns: 64px minmax(0, 1fr); gap: 0 8px; }
   .slog .log-line .la, .slog .log-line .ls, .slog .log-line .lst { display: none; }
+  .slog .log-fold .span { display: none; }
 }
 
 .timing { max-width: var(--page-max); margin-inline: auto; padding: var(--s2) var(--page-pad); color: var(--faint); font: 400 11.5px/1.4 var(--mono); text-align: right; }
