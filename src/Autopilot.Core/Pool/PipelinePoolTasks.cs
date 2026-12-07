@@ -223,7 +223,8 @@ public sealed class PipelinePoolTasks(
             return Task.FromResult<IReadOnlyList<string>?>(null);
         }
 
-        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, t.Body, ["from-pool"], "pool master").Id)];
+        // Task 821: a Paths line in a subtask text is rewritten as real globs, so the gate can match the files it allows.
+        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, TaskPaths.Normalize(t.Body), ["from-pool"], "pool master").Id)];
         return Task.FromResult<IReadOnlyList<string>?>(ids);
     }
 
