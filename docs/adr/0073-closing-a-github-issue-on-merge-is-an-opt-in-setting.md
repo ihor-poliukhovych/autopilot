@@ -1,4 +1,4 @@
-# 0063. Closing a GitHub issue on merge is an opt-in setting
+# 0073. Closing a GitHub issue on merge is an opt-in setting
 
 ## Status
 

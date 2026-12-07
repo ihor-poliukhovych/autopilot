@@ -90,7 +90,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0060](0060-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
 | [0071](0071-slice-and-conflict-checks-follow-the-gate-affected-selection.md) | Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests | accepted | 2026-12-07 |
 | [0061](0061-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
-| [0063](0063-closing-a-github-issue-on-merge-is-an-opt-in-setting.md) | Closing a GitHub issue on merge is an opt-in setting | proposed | 2026-12-07 |
+| [0073](0073-closing-a-github-issue-on-merge-is-an-opt-in-setting.md) | Closing a GitHub issue on merge is an opt-in setting | proposed | 2026-12-07 |
 | [0072](0072-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 | [0063](0063-the-task-hours-budget-counts-active-time-only.md) | The task hours budget counts active time only | accepted | 2026-12-07 |
 | [0062](0062-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |
