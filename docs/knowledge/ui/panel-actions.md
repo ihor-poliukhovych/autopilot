@@ -12,7 +12,7 @@ roles: [spec, research, implementer, reviewer]
 How the actions of a task are laid out on the Task, Pipeline and System diff tabs of the shared panel, and the actions
 of a group on the group panel of the Tasks page (D-087). The reference drawing of the task panel is
 `docs/design/button-design/task-pipeline.html`; it supersedes `docs/design/panel-actions-mockup.html`.
-(`docs/design/button-design/index.html` is the earlier draft of all pages and still has old names.)
+The screens with only the buttons changed are one file per page: `docs/design/button-design/page-task.html`, `page-pipeline.html`, `page-diff.html` (hub: `index.html`).
 
 Pipeline steps, sub-steps and status pills are not part of this and do not change.
 
