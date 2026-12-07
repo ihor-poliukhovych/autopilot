@@ -83,7 +83,7 @@ public sealed class GateScopeSelectorTests
     [InlineData("src/Directory.Packages.props")]
     [InlineData("build/common.targets")]
     [InlineData("global.json")]
-    [InlineData("NOTICE.txt")] // a Markdown file is a doc now and no longer falls back (ADR 0061)
+    [InlineData("NOTICE.txt")] // a Markdown file is a doc now and no longer falls back (ADR 0071)
     [InlineData("shared/helper.cs")]
     public void Shared_or_unowned_files_fall_back_to_full(string path)
     {

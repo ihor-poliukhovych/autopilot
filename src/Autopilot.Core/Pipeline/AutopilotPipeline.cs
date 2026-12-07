@@ -1600,7 +1600,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return null;
     }
 
-    // The test step after a slice or a resolved conflict (ADR 0061). With gate.scope "affected" it runs what the gate would for the
+    // The test step after a slice or a resolved conflict (ADR 0071). With gate.scope "affected" it runs what the gate would for the
     // branch's changes against the merge base: only the picked test projects, or nothing for a docs-only change. A full or fallback
     // plan runs the configured command as before. Each test run keeps the flaky rule of RunCheckAsync.
     private async Task<SliceCommandResult> RunScopedTestAsync(string id, string label, string command, string worktree, string baseCommit, string outputBase, CancellationToken ct)

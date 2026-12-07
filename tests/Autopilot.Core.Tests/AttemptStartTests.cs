@@ -344,7 +344,7 @@ public sealed class AttemptStartTests : IDisposable
         Assert.Contains("After a merge conflict with main was resolved, the test command failed", _log.ToString(), StringComparison.Ordinal);
     }
 
-    // A conflict in `path` between the kept branch and main is resolved, then the checks run with gate.scope "affected" (ADR 0061).
+    // A conflict in `path` between the kept branch and main is resolved, then the checks run with gate.scope "affected" (ADR 0071).
     private async Task<List<string>> CommandsAfterConflictAsync(string path, string scope)
     {
         await InitAsync(withProjects: true);

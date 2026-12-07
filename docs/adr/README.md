@@ -88,7 +88,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0058](0058-built-in-paths-that-always-need-a-person.md) | Built-in paths that always need a person | accepted | 2026-12-06 |
 | [0059](0059-a-rewritten-task-starts-from-base-and-a-red-base-or-a-usage-limit-is-not-an-attempt.md) | A rewritten task starts from base, and a red base or a usage limit is not an attempt | accepted | 2026-12-06 |
 | [0060](0060-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
-| [0061](0061-slice-and-conflict-checks-follow-the-gate-affected-selection.md) | Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests | accepted | 2026-12-07 |
+| [0071](0071-slice-and-conflict-checks-follow-the-gate-affected-selection.md) | Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests | accepted | 2026-12-07 |
 | [0061](0061-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
 | [0063](0063-the-task-hours-budget-counts-active-time-only.md) | The task hours budget counts active time only | accepted | 2026-12-07 |
 | [0062](0062-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |

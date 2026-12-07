@@ -9,7 +9,7 @@ namespace Autopilot.Core.Gate;
 /// </summary>
 public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProjects, string Description, bool BuildOnly = false)
 {
-    /// <summary>Only docs changed: the build runs, no test does (ADR 0061).</summary>
+    /// <summary>Only docs changed: the build runs, no test does (ADR 0071).</summary>
     public static TestPlan DocsOnly { get; } = new(true, [], "gate scope: affected (tests skipped: only documentation changed, the build still runs)", BuildOnly: true);
 
     public static TestPlan Full { get; } = new(false, [], "gate scope: full (all tests of the solution)");

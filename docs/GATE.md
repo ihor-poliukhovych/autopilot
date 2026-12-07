@@ -145,7 +145,7 @@ names every test that ran on the base and not on the branch, by full name, none 
 
 With `gate.scope: affected` the gate runs only the test projects that `GateScopeSelector` picks from the changed files
 (a shared file, an unowned file or a project with no test falls back to the full suite, and the gate log says why).
-Since ADR 0061:
+Since ADR 0071:
 
 - A change whose files are all under `docs/` or end in `.md` runs the build and no tests. The gate log says "tests
   skipped: only documentation changed, the build still runs". Base and head both count zero tests, so there is no

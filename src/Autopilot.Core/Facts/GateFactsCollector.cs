@@ -734,7 +734,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         (command, ct) => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment);
 
     /// <summary>
-    /// The plan for the checks after a slice or a resolved conflict (ADR 0061): the gate's selection, with the same fallbacks to the
+    /// The plan for the checks after a slice or a resolved conflict (ADR 0071): the gate's selection, with the same fallbacks to the
     /// full command when it is not plain <c>dotnet test</c> or <c>gate.testReport</c> is set. <paramref name="changes"/> null (no merge base)
     /// falls back to full. Scope full gives <see cref="TestPlan.Full"/>.
     /// </summary>

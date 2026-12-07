@@ -1,4 +1,4 @@
-# 0061. Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests
+# 0071. Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests
 
 ## Status
 
