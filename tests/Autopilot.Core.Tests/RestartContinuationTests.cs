@@ -47,6 +47,7 @@ public sealed class RestartContinuationTests : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
+                // pause-allowed: retry while a temporary folder is deleted
                 Thread.Sleep(200 * attempt);
             }
         }
@@ -944,6 +945,7 @@ public sealed class RestartContinuationTests : IDisposable
             async (_, ct) =>
             {
                 await cancel.CancelAsync();
+                // pause-allowed: slow fake, a cancelled pool waits for its tasks to save
                 await Task.Delay(500, CancellationToken.None);
                 saved = true;
                 ct.ThrowIfCancellationRequested();

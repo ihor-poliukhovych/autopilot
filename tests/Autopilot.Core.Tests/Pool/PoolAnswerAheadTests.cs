@@ -268,6 +268,7 @@ public sealed class PoolAnswerAheadTests : IDisposable
 
             // Keeps this answer open, so a second one that wrongly started next to it would be counted. The test
             // passes whatever the length is (docs/TESTING.md, "Pauses that remain").
+            // pause-allowed: slow fake, one answer at a time
             Thread.Sleep(200);
             Interlocked.Decrement(ref active);
             return new MasterAnswer(true, 1, "Option one.", "Easy to undo.", PoolCategories.Other, true);

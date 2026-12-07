@@ -114,6 +114,7 @@ public sealed class GreenTestStepTests
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
+                    // pause-allowed: retry while a temporary folder is deleted
                     Thread.Sleep(200 * attempt);
                 }
             }
