@@ -2280,7 +2280,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private static async Task WriteRejectedAsync(
         string runFolder, WorkItem item, string branch, string reason, IReadOnlyList<GateFinding> findings, GateDecision? decision, GateReport? report = null, IReadOnlyList<string>? reviewerFindings = null,
-        IReadOnlyList<DroppedFinding>? droppedFindings = null)
+        IReadOnlyList<DroppedFinding>? droppedFindings = null, string? targetWarning = null)
     {
         var text = new StringBuilder();
         text.AppendLine($"# Rejected: {item.Id} {item.Title}");
@@ -2327,6 +2327,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         if (decision?.HighRisk == true)
         {
             text.AppendLine("The change touches a risk path, so a person must look at it in any case.");
+            text.AppendLine();
+        }
+
+        if (targetWarning is not null)
+        {
+            // Its own section: it is not a finding, so a new attempt is not asked to fix it.
+            text.AppendLine("## Gate warning");
+            text.AppendLine();
+            text.AppendLine(targetWarning);
             text.AppendLine();
         }
 
