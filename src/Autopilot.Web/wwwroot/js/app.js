@@ -1,4 +1,4 @@
-import { get, ApiError } from './api.js';
+import { get, post, ApiError } from './api.js';
 import { h, clear, toast, loading, clearLive, liveIndicator, mountLive, hasLive } from './dom.js';
 import * as projects from './projects.js';
 import * as inbox from './inbox.js';
@@ -21,6 +21,8 @@ import { installScopeGuard } from './projectscope.js';
 import { watchBuild } from './build.js';
 import { updateBanner } from './update.js';
 import { projectSwitch } from './projectswitch.js';
+import { commandPalette } from './commandpalette.js';
+import { requestNewTask } from './newtaskrequest.js';
 import { loadReleases, releaseSelect, releaseUrl } from './release.js';
 import { countsRelease, withRelease } from './releasemodel.js';
 import { pageTitle } from './projectswitchmodel.js';
@@ -49,6 +51,16 @@ const switcher = projectSwitch(document.getElementById('project-switch'), {
   onPick: (key) => go(`p/${encodeURIComponent(key)}/${lastTab}`),
   onAdd: () => go('new'),
   loadCounts: (key) => get(withRelease(`/projects/${encodeURIComponent(key)}/counts`, countsRelease(localStorage, key))),
+});
+// Ctrl+K (Cmd+K): the command palette (task 675). Alt+P stays the plain project switcher above.
+commandPalette({
+  api: { get, post },
+  context: () => ({ key: currentKey, projects: state.projects }),
+  readTasks: key => get(releaseUrl(key, `/projects/${encodeURIComponent(key)}/tasks`)),
+  readPool: async key => pipeline.poolStateOf(await get(`/projects/${encodeURIComponent(key)}/pool/status`)),
+  navigate: (hash, again) => { if (again && location.hash === hash) dispatchEvent(new HashChangeEvent('hashchange')); else location.hash = hash; },
+  pickProject: key => go(`p/${encodeURIComponent(key)}/${lastTab}`),
+  requestNewTask,
 });
 const status = headerStatus({ chip: document.getElementById('status-chip'), readRuns: key => get(`/projects/${encodeURIComponent(key)}/runs`), readPauses: () => get('/pauses'), readState: () => get('/state'), readCounts: key => get(`/projects/${encodeURIComponent(key)}/counts`), liveIndicator, mountLive, hasLive });
 let state = { projects: [] };
