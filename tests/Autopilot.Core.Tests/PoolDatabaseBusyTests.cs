@@ -35,6 +35,43 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         return holder;
     }
 
+    /// <summary>
+    /// A read lock: the pool can start a write but cannot commit it. Unlike a write lock, it lets a test see that a
+    /// write waits (<see cref="AWriteIsWaiting"/>). It needs the rollback journal the test projects use (D-099).
+    /// </summary>
+    private static SqliteConnection HoldReadLock(Ws workspace)
+    {
+        var holder = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = workspace.DatabasePath, Pooling = false }.ToString());
+        holder.Open();
+        using var begin = holder.CreateCommand();
+        begin.CommandText = "BEGIN; SELECT count(*) FROM sqlite_master";
+        begin.ExecuteScalar();
+        return holder;
+    }
+
+    /// <summary>
+    /// True while a writer waits to commit: SQLite then holds its PENDING lock, which refuses every new reader.
+    /// With only the read lock of the test, a new reader gets in.
+    /// </summary>
+    private static bool AWriteIsWaiting(Ws workspace)
+    {
+        using var probe = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = workspace.DatabasePath, Pooling = false, DefaultTimeout = 1 }.ToString());
+        probe.Open();
+        using var command = probe.CreateCommand();
+        command.CommandText = "PRAGMA busy_timeout = 0";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT count(*) FROM sqlite_master";
+        try
+        {
+            command.ExecuteScalar();
+            return false;
+        }
+        catch (SqliteException e) when (e.SqliteErrorCode == 5)
+        {
+            return true;
+        }
+    }
+
     private static void Release(SqliteConnection holder)
     {
         using (var end = holder.CreateCommand())
@@ -48,9 +85,9 @@ public sealed class PoolDatabaseBusyTests : IDisposable
 
     /// <summary>
     /// Adds the item first and starts the run on its own task. Once the task's work has started, the write lock is
-    /// taken; the task finishes after that, so the pool's next writes meet the lock.
+    /// taken with <paramref name="hold"/>; the task finishes after that, so the pool's next writes meet the lock.
     /// </summary>
-    private async Task<(Task<PoolRunResult> Run, SqliteConnection Holder, Task AfterTheTask)> StartLockedAsync(Ws workspace)
+    private async Task<(Task<PoolRunResult> Run, SqliteConnection Holder, Task AfterTheTask)> StartLockedAsync(Ws workspace, Func<Ws, SqliteConnection> hold)
     {
         var pool = new PoolService(workspace, "demo");
         pool.Add("1");
@@ -78,7 +115,7 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         var report = Path.Combine(_temp, "report");
         var run = Task.Run(() => runner.RunAsync(null, report, CancellationToken.None));
         await Wait.ForAsync(started.Task, "the task to start");
-        var holder = HoldWriteLock(workspace);
+        var holder = hold(workspace);
         proceed.SetResult();
         return (run, holder, returning.Task);
     }
@@ -113,14 +150,14 @@ public sealed class PoolDatabaseBusyTests : IDisposable
     }
 
     [Fact]
-    public async Task A_write_lock_held_for_a_few_seconds_does_not_stop_the_pool()
+    public async Task A_lock_that_holds_up_a_write_does_not_stop_the_pool()
     {
         var workspace = new Ws(Path.Combine(_temp, "ws"));
-        var (run, holder, afterTheTask) = await StartLockedAsync(workspace);
+        var (run, holder, afterTheTask) = await StartLockedAsync(workspace, HoldReadLock);
         try
         {
-            // The task is done while the lock is held. Nothing says when a write of the pool starts to wait for it.
             await Wait.ForAsync(afterTheTask, "the task to end while the lock is held");
+            await Wait.UntilAsync(() => AWriteIsWaiting(workspace), "a write of the pool to wait for the lock");
             Assert.False(run.IsCompleted, "the pool should be waiting for the lock");
         }
         finally
@@ -148,7 +185,7 @@ public sealed class PoolDatabaseBusyTests : IDisposable
             Assert.Equal(100L, timeout.ExecuteScalar());
         }
 
-        var (run, holder, _) = await StartLockedAsync(workspace);
+        var (run, holder, _) = await StartLockedAsync(workspace, HoldWriteLock);
         PoolRunResult result;
         try
         {
