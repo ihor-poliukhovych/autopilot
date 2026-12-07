@@ -329,7 +329,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot pool`: The queue of work items for the agent
   - `autopilot pool add`: Add work items to the end of the pool
   - `autopilot pool remove`: Take a work item out of the pool
-  - `autopilot pool list`: Show the pool in run order
+  - `autopilot pool list`: Show the pool in run order: started tasks first, then the rest in list order
   - `autopilot pool move`: Move a work item to a position in the pool
   - `autopilot pool clear`: Empty the pool
   - `autopilot pool run`: Implement the pool, up to pool.concurrency agents at a time

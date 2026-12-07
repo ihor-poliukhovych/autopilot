@@ -670,6 +670,25 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT work_item_id, state, detail, since, stage, attempt, stage_since FROM pool_status WHERE project_key = $k ORDER BY since", ("$k", projectKey));
     }
 
+    /// <summary>
+    /// The tasks whose pipeline has started (ADR 0075): the pool recorded an agent run of a step after triage for them
+    /// (<see cref="PoolOrder.StartedKinds"/>: implement, retry or research), or their slot was left "interrupted" by a run
+    /// that died. The pool takes these before tasks that have not started.
+    /// </summary>
+    public IReadOnlySet<string> StartedTasks()
+    {
+        using var connection = workspace.Open();
+        var kinds = PoolOrder.StartedKinds;
+        var names = string.Join(", ", kinds.Select((_, i) => $"$kind{i}"));
+        var parameters = new List<(string, object?)> { ("$k", projectKey), ("$state", PoolOrder.InterruptedState) };
+        parameters.AddRange(kinds.Select((kind, i) => ($"$kind{i}", (object?)kind)));
+        var ids = Db.Query(connection, r => r.GetString(0),
+            $"SELECT DISTINCT work_item_id FROM pool_agent_runs WHERE project_key = $k AND work_item_id IS NOT NULL AND kind IN ({names}) "
+            + "UNION SELECT work_item_id FROM pool_status WHERE project_key = $k AND state = $state",
+            [.. parameters]);
+        return ids.ToHashSet(StringComparer.Ordinal);
+    }
+
     // ---------- heartbeat ----------
 
     /// <summary>How long a run may stay silent before its slots and locks count as dead.</summary>

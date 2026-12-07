@@ -1160,6 +1160,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-title { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
 .pool-q-title .id { font-size: 11.5px; }
 .pool-q-title .ttl { overflow: hidden; text-overflow: ellipsis; }
+.pool-q-started { flex: none; font-size: 10.5px; color: var(--blue); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; line-height: 15px; }
 .pool-q-note { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool-q-note.need { color: var(--amber-text); }
 .pool-q-note.warn { color: var(--amber-text); }

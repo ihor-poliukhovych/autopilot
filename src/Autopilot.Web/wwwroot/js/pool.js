@@ -273,7 +273,7 @@ export async function render({ view, key, rest = [] }) {
       h('span', { class: 'num', title: `Ended at ${new Date(f.at).toLocaleTimeString()}` }, 'now'))));
   }
 
-  // ----- the queue: rows in the pool's order, each says what it waits for -----
+  // ----- the queue: rows in the order the pool runs them (started tasks first), each says what it waits for -----
   const slotOf = id => (status?.slots ?? []).find(s => s.id === id);
   const position = id => items.findIndex(x => x.id === id);
 
@@ -353,7 +353,10 @@ export async function render({ view, key, rest = [] }) {
         'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown Alt+Home', title: [reason, slot?.detail].filter(Boolean).join('\n') || null },
       h('span', { class: 'pool-q-handle', 'aria-hidden': 'true', title: 'Drag to reorder' }, '⋮⋮'),
       h('span', { class: 'p' }, String(all.indexOf(row) + 1)),
-      h('span', { class: 'pool-q-title' }, h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id), h('span', { class: 'ttl', title: row.title }, row.title)),
+      h('span', { class: 'pool-q-title' }, h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id),
+        // ADR 0075: a task whose pipeline has started runs before the tasks that have not, whatever its place in the list.
+        row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
+        h('span', { class: 'ttl', title: row.title }, row.title)),
       h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
       v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
         : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage') : h('span'));
