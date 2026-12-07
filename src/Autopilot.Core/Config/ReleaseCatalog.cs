@@ -44,6 +44,23 @@ public sealed class ReleaseCatalog(ReleasesConfig? config)
 
     public ReleaseConfig? DefaultForNewTasks => Find(_config.DefaultForNewTasks);
 
+    /// <summary>
+    /// The scope of a pool run, fixed at its start (task 804): the requested release name or "none". With nothing
+    /// requested: the current release, or "none" when no release is current, so release work never lands on the base
+    /// branch unasked. Null when the project defines no release and nothing is requested. False for an unknown name.
+    /// </summary>
+    public bool TryRunScope(string? requested, out string? scope)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            scope = Any ? Current?.Name ?? None : null;
+            return true;
+        }
+
+        scope = string.Equals(requested.Trim(), None, StringComparison.OrdinalIgnoreCase) ? None : Find(requested)?.Name;
+        return scope is not null;
+    }
+
     /// <summary>The name of the release of a task, or null when it has none.</summary>
     public string? ReleaseOf(IEnumerable<string>? labels, string? iteration)
     {

@@ -56,6 +56,12 @@ public sealed class PoolRunEventStore(Workspace.Workspace workspace, string? pro
     /// <summary>The newest event of one kind in any run, or null.</summary>
     public PoolRunEventRecord? LatestOfKind(PoolRunEvent kind) => Query("WHERE event = $e" + Scope + " ORDER BY id DESC LIMIT 1", kind).FirstOrDefault();
 
+    /// <summary>
+    /// The release the latest run covers (task 804): a release name or "none", kept on its start event. Null when that
+    /// run has no scope or there is no run.
+    /// </summary>
+    public string? LatestRunRelease() => LatestOfKind(PoolRunEvent.Start)?.Detail;
+
     /// <summary>The merges and the parked tasks of every run, oldest first (what the self-check counts).</summary>
     public IReadOnlyList<PoolRunEventRecord> MergesAndParks()
     {
