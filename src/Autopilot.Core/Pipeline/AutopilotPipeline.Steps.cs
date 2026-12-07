@@ -841,7 +841,7 @@ public sealed partial class AutopilotPipeline
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
-                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
+                evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels };
                 try
                 {
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
