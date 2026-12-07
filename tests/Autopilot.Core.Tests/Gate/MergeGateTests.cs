@@ -646,4 +646,38 @@ public class MergeGateTests
         Assert.Equal(GateOutcome.Passed, Run(Clean()).Outcome);
         Assert.Equal(GateOutcome.Passed, Run(Clean(evidence: EvidenceWithTaskPaths())).Outcome);
     }
+
+    [Fact]
+    public void The_mockup_the_spec_step_commits_for_this_task_is_inside_the_task_paths()
+    {
+        // GoodEvidence is task 42: its Spec step commits docs/design/task-42-mockup.html (task 856).
+        var mockup = new FileChange(Autopilot.Core.Spec.SpecSection.MockupPath("42"), FileChangeKind.Added, 80, 0);
+
+        var decision = Run(Clean([Source(), Test(), mockup], evidence: EvidenceWithTaskPaths("src/**", "tests/**")),
+            new AutopilotConfig { WritablePaths = ["src/**", "tests/**", "docs/**"] });
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Another_tasks_mockup_is_still_outside_the_task_paths()
+    {
+        var other = new FileChange(Autopilot.Core.Spec.SpecSection.MockupPath("43"), FileChangeKind.Added, 80, 0);
+
+        var decision = Run(Clean([Source(), Test(), other], evidence: EvidenceWithTaskPaths("src/**", "tests/**")),
+            new AutopilotConfig { WritablePaths = ["src/**", "tests/**", "docs/**"] });
+
+        Assert.Contains("docs/design/task-43-mockup.html", Single(decision, "scope.task-paths").Message);
+    }
+
+    [Theory]
+    [InlineData("docs/design/task-42-mockup.html", "42", true)]
+    [InlineData(@"docs\design\task-42-mockup.html", "42", true)]
+    [InlineData("docs/design/task-42-mockup.html", "4", false)]
+    [InlineData("docs/design/task-142-mockup.html", "42", false)]
+    [InlineData("docs/design/task-42-mockup.html", "*", false)]
+    [InlineData("docs/design/task-42-mockup.html", "", false)]
+    [InlineData("docs/design/task-42-mockup.html", null, false)]
+    public void Own_mockup_is_only_the_exact_path_of_this_tasks_id(string path, string? id, bool expected) =>
+        Assert.Equal(expected, TaskScope.IsOwnMockup(path, id));
 }
