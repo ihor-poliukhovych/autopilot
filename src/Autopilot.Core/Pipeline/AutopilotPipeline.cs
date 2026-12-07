@@ -1633,7 +1633,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return await RunCheckAsync(id, label, "test", command, worktree, outputBase, ct).ConfigureAwait(false);
         }
 
-        var output = new StringBuilder();
+        var output = new StringBuilder().AppendLine(plan.Description);
         var index = 0;
         foreach (var project in plan.TestProjects)
         {

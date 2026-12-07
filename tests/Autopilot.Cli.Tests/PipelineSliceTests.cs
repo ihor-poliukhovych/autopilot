@@ -295,6 +295,7 @@ public sealed partial class PipelineSliceTests
         Assert.All(world.TestCommands, c => Assert.StartsWith("dotnet test \"tests/Calc.Tests/Calc.Tests.csproj\" ", c, StringComparison.Ordinal));
         Assert.All(world.TestCommands, c => Assert.Contains("--no-build", c, StringComparison.Ordinal));
         Assert.All(world.TestCommands, c => Assert.DoesNotContain("Other.Tests", c, StringComparison.Ordinal));
+        Assert.Contains("gate scope: affected (1 of 2 test projects", log.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

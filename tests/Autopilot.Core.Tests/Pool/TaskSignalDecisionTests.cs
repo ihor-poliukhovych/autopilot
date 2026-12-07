@@ -339,7 +339,8 @@ public sealed class TaskSignalDecisionTests : IDisposable
 
         await new RunCheckpoint("hash") { ImplementedHead = Head, ReviewRound = 2 }.SaveAsync(folder);
         await ReviewRoundHistory.AppendAsync(folder, 2, Changes("src/A.cs:12: The value is still not checked."));
-        await Wait.UntilAsync(() => _events.OfKind(PoolRunEvent.TaskSignal).Count > 0, "the task signal", _clock, step);
+        // A warning (budget-half, no-commit) can come first when the fake clock moves far, so wait for this one.
+        await Wait.UntilAsync(() => TaskSignal.Since(_events, DateTimeOffset.MinValue).Any(s => s.Kind == TaskSignalKinds.SameFinding), "the same-finding signal", _clock, step);
         return (run, release);
     }
 
