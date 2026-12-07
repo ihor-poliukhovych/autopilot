@@ -226,7 +226,7 @@ export async function render({ view, key }) {
         h('div', { class: 'w-acts' },
           pause.accountProblem ? signInButton('bt p', 'Sign in again') : null,
           h('button', { type: 'button', class: pause.accountProblem ? 'bt' : 'bt p', onclick: async () => {
-            try { await post(`${base(key)}/pool/resume`); toast('Pause lifted. If no pool run is working, start it with Run pool.'); await load(); } catch (e) { toast(e.message, true); }
+            try { const r = await post(`${base(key)}/pool/resume`); toast(r?.message || 'Pause lifted.'); await load(); } catch (e) { toast(e.message, true); }
           } }, 'Resume now')));
       return { el: li, age };
     }

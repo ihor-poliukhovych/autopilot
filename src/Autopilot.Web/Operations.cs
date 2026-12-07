@@ -1890,7 +1890,45 @@ public sealed class PoolOperations(WebUiOptions options)
             ? ("Paused", slots.Any(s => s.State == "running") ? PoolStateStore.FinishingCurrentTasks : nameof(PoolRunSubStatus.None))
             : null;
 
-    public bool Resume(ProjectScope scope) => new PoolStateStore(scope.Workspace, scope.Project.Key).Resume();
+    /// <summary>
+    /// "Resume now" by a person: lifts the pause, removes the scheduled start after a usage limit (the person resumed by
+    /// hand, so it must not fire later) and, when no pool run holds the project, starts one as "Resume and run" does.
+    /// A run that died paused gets a Resume event, so its paused state does not outlive the click even when nothing can
+    /// start (an empty pool). With a run still alive, lifting the pause is enough: the run picks it up.
+    /// </summary>
+    public async Task<PoolResumeView> ResumeAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var lifted = new PoolStateStore(scope.Workspace, scope.Project.Key).Resume();
+        var unscheduled = false;
+        try
+        {
+            unscheduled = await scope.Schedule.Create().RemoveResumeAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The scheduler could not be asked; the resume itself goes on.
+        }
+
+        if (scope.Lock.Holder(scope.Project.Key) is not null)
+        {
+            return new PoolResumeView(lifted, unscheduled, false, null, "Pause lifted. The running pool goes on with the next task.");
+        }
+
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
+        if (events.LatestRunId() is { } runId
+            && PoolRunStatusFolder.Fold(events.Read(runId)).State.Sub is PoolRunSubStatus.PausedInfrastructure or PoolRunSubStatus.PausedBudget)
+        {
+            events.Append(runId, PoolRunEvent.Resume, DateTimeOffset.UtcNow, detail: "Resumed by a person.");
+        }
+
+        if (scope.Pool.List().Count == 0)
+        {
+            return new PoolResumeView(lifted, unscheduled, false, null, "Pause lifted. The pool is empty, so no run was started.");
+        }
+
+        var pid = Start(scope, null, true, null);
+        return new PoolResumeView(lifted, unscheduled, true, pid, "Pause lifted and pool run started. Follow it on the Pipeline page.");
+    }
 
     /// <summary>Pushes the integration branch and opens the final PR as a draft. A person marks it ready and merges it.</summary>
     public async Task<string> OpenFinalPrAsync(ProjectScope scope, CancellationToken ct)
@@ -1912,6 +1950,13 @@ public sealed class PoolOperations(WebUiOptions options)
             config, Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repo));
     }
 }
+
+/// <summary>What a manual "Resume now" did.</summary>
+/// <param name="Resumed">A pause record was lifted.</param>
+/// <param name="ScheduleRemoved">A scheduled start after a usage limit was removed.</param>
+/// <param name="Started">A new pool run was started; <paramref name="Pid"/> is its process.</param>
+/// <param name="Message">One sentence for the person.</param>
+public sealed record PoolResumeView(bool Resumed, bool ScheduleRemoved, bool Started, int? Pid, string Message);
 
 public sealed record RunOverview(
     IReadOnlyList<RunRecord> Runs,

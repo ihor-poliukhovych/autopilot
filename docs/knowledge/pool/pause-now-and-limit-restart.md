@@ -22,3 +22,6 @@ roles: [triage, implementer, reviewer]
   For a budget pause the budget is checked again before a start, so a used-up budget pauses again (a safe default
   for spending that a person should confirm). The Pool page shows "Resume now" (`pool-resume-sub`) for a paused
   sub-status even without a pause record, except when an account-problem pause already shows the global banner.
+- Resume now by hand (D-121, `PoolOperations.ResumeAsync`) also removes the scheduled resume job and, when no run
+  holds the project, ends the dead run's paused state with a `Resume` event and starts a new `pool run`. A usage-limit
+  pause recorded as `PauseInfrastructure` shows as the usage limit (`usageLimitPause` in `poolstatus.js`).

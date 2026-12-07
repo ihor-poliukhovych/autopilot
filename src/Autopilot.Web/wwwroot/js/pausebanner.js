@@ -120,8 +120,8 @@ export function pauseBanner({ host, api = { get, post }, now = () => new Date(),
         entry, onPage: key === entry.key, now,
         onResume: async () => {
           try {
-            await api.post(`/projects/${encodeURIComponent(entry.key)}/pool/resume`);
-            toast('Pause lifted. If no pool run is working, start it with Run pool.');
+            const r = await api.post(`/projects/${encodeURIComponent(entry.key)}/pool/resume`);
+            toast(r?.message || 'Pause lifted.');
             await refresh();
           } catch (e) { toast(e.message, true); }
         },

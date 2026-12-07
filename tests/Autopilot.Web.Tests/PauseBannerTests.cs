@@ -88,7 +88,7 @@ public sealed class PauseBannerTests
         };
         export const post = async url => {
           calls.push('POST ' + url);
-          if (url.endsWith('/pool/resume')) state.pauses = [];
+          if (url.endsWith('/pool/resume')) { state.pauses = []; return { resumed: true, started: true, message: 'Pause lifted and pool run started. Follow it on the Pipeline page.' }; }
           if (url === '/claude/login') return { started: true, url: 'https://claude.example/login', command: 'claude auth login' };
           return {};
         };
@@ -178,7 +178,7 @@ public sealed class PauseBannerTests
         Assert.Equal(1, v.GetProperty("links").GetInt32());
         Assert.Equal("Account second@example.com. ", v.GetProperty("account").GetString());
         Assert.True(v.GetProperty("hidden").GetBoolean());
-        Assert.Contains("If no pool run is working, start it with Run pool.", v.GetProperty("toast").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Pause lifted and pool run started.", v.GetProperty("toast").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
