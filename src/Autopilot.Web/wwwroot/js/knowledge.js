@@ -2,7 +2,7 @@ import { get, del, post } from './api.js';
 import { h, clear, toast, emptyState, ask, svgIcon } from './dom.js';
 import { btn } from './buttons.js';
 import { expandedStore } from './tree.js';
-import { flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
+import { changedThisWeek, flattenEntries, groupByKind, renderKbTree } from './knowledge-tree.js';
 import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
@@ -141,7 +141,12 @@ export async function render(ctx) {
       page.pending = tree.pending || null;
       // The System group comes first: generated pages, read only, never counted as entries.
       const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
-      page.groups = [...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []), ...groupByKind(page.entries)];
+      const recent = changedThisWeek(page.entries, new Date());
+      page.groups = [
+        ...(recent.length ? [{ kind: 'recent', label: 'Changed this week', entries: recent }] : []),
+        ...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []),
+        ...groupByKind(page.entries),
+      ];
     } catch (e) {
       page.entries = []; page.groups = []; page.pending = null;
       toast(e.message, true);

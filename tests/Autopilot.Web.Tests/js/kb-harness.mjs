@@ -762,6 +762,60 @@ switch (scenario) {
     };
     break;
   }
+  case 'recent': {
+    // A fixed today: 6 Dec 2026, local noon. Only the no-argument Date is replaced.
+    const RealDate = Date;
+    globalThis.Date = class extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(2026, 11, 6, 12, 0, 0); }
+    };
+    const dated = (path, title, kind, updated) => ({ ...entry(path, title, kind), updated });
+    const treeOf = items => ({ roots: [folder('docs/knowledge', items)] });
+    const rowsText = view => rowsOf(part(view, 'kb-tree')).map(r => (r.hasClass('tree-group') ? 'G:' : 'E:') + r.querySelector('.tree-title').textContent);
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, treeOf([
+      dated('docs/knowledge/a-old.md', 'Old', 'rule', '2026-11-06'),
+      dated('docs/knowledge/b-today.md', 'Today one', 'rule', '2026-12-06'),
+      dated('docs/knowledge/c-yday.md', 'Yesterday one', 'note', '2026-12-05'),
+      dated('docs/knowledge/d-edge.md', 'Edge', 'note', '2026-11-30'),
+      dated('docs/knowledge/e-seven.md', 'Seven days', 'note', '2026-11-29'),
+      dated('docs/knowledge/f-future.md', 'Future', 'note', '2026-12-07'),
+      dated('docs/knowledge/g-bad.md', 'Bad', 'note', 'soon'),
+      entry('docs/knowledge/h-none.md', 'None', 'note'),
+    ])] };
+    const view = await page();
+    const rows = rowsOf(part(view, 'kb-tree'));
+    const recentRows = [];
+    let inRecent = false;
+    for (const r of rows) {
+      if (r.hasClass('tree-group')) inRecent = r.dataset.kind === 'recent';
+      else if (inRecent) recentRows.push(r);
+    }
+    const group = rows.find(r => r.dataset.kind === 'recent');
+    const dates = recentRows.map(r => ({ text: part(r, 'kb-date')?.textContent, title: part(r, 'kb-date')?.getAttribute('title') }));
+    const kindRows = rows.filter(r => r.hasClass('tree-entry') && r.dataset.path === 'docs/knowledge/b-today.md').length;
+    const groupCountLabel = group.querySelector('.tree-count').getAttribute('aria-label');
+    const count = part(view, 'kb-count').textContent;
+    const rowsOpen = rowsText(view);
+    // closing the group hides its rows and is remembered under 'recent'
+    group.click();
+    await tick();
+    const closed = rowsText(view);
+    const stored = store.get('autopilot.kb.closed.demo') ?? null;
+    // a tree with nothing recent has no group
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, treeOf([dated('docs/knowledge/a-old.md', 'Old', 'rule', '2026-11-06'), entry('docs/knowledge/h-none.md', 'None', 'note')])] };
+    const none = await page();
+    const noneRows = rowsText(none);
+    const noneDates = rowsOf(part(none, 'kb-tree')).filter(r => part(r, 'kb-date')).length;
+    result = {
+      first: rowsOpen[0], recentTitles: recentRows.map(r => r.querySelector('.tree-title').textContent), dates,
+      groupLevel: group.getAttribute('aria-level'), expanded: group.getAttribute('aria-expanded'), groupCount: group.querySelector('.tree-count').textContent, groupCountLabel,
+      recentEnd: recentRows.map(r => r.hasClass('kb-recent-end')), todayRowsTotal: kindRows, count, closed, stored, noneRows, noneDates,
+      kindGroupCounts: rows.filter(r => r.hasClass('tree-group') && r.dataset.kind !== 'recent').map(r => r.querySelector('.tree-count').textContent),
+      weekHelper: kbTree.changedThisWeek([{ path: 'a', title: 'A', updated: '2026-12-06' }, { path: 'b', title: 'B', updated: '2026-11-30' }, { path: 'c', title: 'C', updated: '2026-11-29' }], new Date()).map(e => e.path),
+      flat: kbTree.flattenEntries(treeOf([dated('docs/knowledge/x.md', 'X', 'note', '2026-12-01'), entry('docs/knowledge/y.md', 'Y', 'note')]).roots).map(e => e.updated),
+    };
+    globalThis.Date = RealDate;
+    break;
+  }
   case 'ask-row':
   case 'ask-answer':
   case 'ask-states':
