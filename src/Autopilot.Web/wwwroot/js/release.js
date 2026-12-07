@@ -3,7 +3,7 @@
 // it never starts, stops or changes a run.
 import { get } from './api.js';
 import { h } from './dom.js';
-import { chosenRelease, rememberRelease, releaseOptions, withRelease, ALL } from './releasemodel.js';
+import { chosenRelease, rememberRelease, releaseOptions, withRelease, ALL, NONE } from './releasemodel.js';
 
 const state = new Map(); // project key -> { info, selection }
 
@@ -20,6 +20,30 @@ export async function loadReleases(key) {
 
 /** The address with the project's release selection added. */
 export function releaseUrl(key, url) { return withRelease(url, state.get(key)?.selection); }
+
+/** The project's releases and the selection in the header, as read for this route. */
+export function releaseChoice(key) { return state.get(key) ?? { info: null, selection: ALL }; }
+
+export const releaseName = value => (value === NONE ? 'No release' : value);
+
+/**
+ * The release of a run about to start (task 804): the header's selection, or under "All releases" a choice that starts
+ * at the current release. Null for a project without releases. The value is read once, when the run starts.
+ */
+export function runReleaseControl(key, onChange = () => {}) {
+  const { info, selection } = releaseChoice(key);
+  const releases = info?.releases ?? [];
+  if (!releases.length) return null;
+  if (selection !== ALL) return { element: h('b', { 'data-part': 'run-release' }, releaseName(selection)), value: () => selection };
+  const select = h('select', { 'data-part': 'run-release', 'aria-label': 'Release of this run' },
+    ...[...releases.map(r => r.name), NONE].map(v => h('option', { value: v }, releaseName(v))));
+  select.value = info.current ?? NONE;
+  select.addEventListener('change', onChange);
+  return { element: select, value: () => select.value };
+}
+
+/** The branch of a named release, or null for "none" and for an unknown name. */
+export function releaseBranch(key, name) { return releaseChoice(key).info?.releases?.find(r => r.name === name)?.branch ?? null; }
 
 /** The selector, or null when the project defines no release. onChange runs after the choice is stored. */
 export function releaseSelect(key, onChange) {
