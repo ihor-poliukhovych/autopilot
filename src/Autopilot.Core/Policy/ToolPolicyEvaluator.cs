@@ -436,6 +436,15 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny("empty shell command");
         }
 
+        // A background shell keeps Claude Code open after the final answer and wakes the agent again.
+        if (input.TryGetProperty("run_in_background", out var background)
+            && (background.ValueKind == JsonValueKind.True
+                || (background.ValueKind == JsonValueKind.String
+                    && string.Equals(background.GetString(), "true", StringComparison.OrdinalIgnoreCase))))
+        {
+            return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer");
+        }
+
         // The project's own build and test command lines come from its reviewed config, so they are
         // allowed exactly as written. Extra trailing arguments must pass the normal rules.
         foreach (var line in configured)

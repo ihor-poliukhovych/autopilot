@@ -111,6 +111,15 @@ public static class TrxTestCounts
     }
 
     /// <summary>
+    /// The fully qualified names of the tests in the TRX files under <paramref name="resultsDirectory"/> written at or
+    /// after <paramref name="notBeforeUtc"/>, each once, without the arguments of a theory case. Null when the names are
+    /// unknown (no folder, no file, or a file that counts tests but names none), never an empty set for that.
+    /// Throws <see cref="InvalidDataException"/> for a file that cannot be read, as <see cref="Read"/> does.
+    /// </summary>
+    public static IReadOnlySet<string>? TestNames(string resultsDirectory, DateTime notBeforeUtc) =>
+        Read(resultsDirectory, notBeforeUtc).Names is { } names ? new SortedSet<string>(names, StringComparer.Ordinal) : null;
+
+    /// <summary>
     /// The full names of the tests that failed (outcome Failed or Error) in the TRX files under
     /// <paramref name="resultsDirectory"/> written at or after <paramref name="notBeforeUtc"/>, without the
     /// arguments of a theory case, each name once.
@@ -196,6 +205,19 @@ public static class TrxTestCounts
             ?? throw new InvalidDataException($"{Path.GetFileName(path)} has no total test count.");
         var skipped = Attribute(counters, "notExecuted") ?? Attribute(counters, "skipped") ?? 0;
         var failed = (Attribute(counters, "failed") ?? 0) + (Attribute(counters, "error") ?? 0);
+        // The class of each test definition: MSTest and NUnit name a result by its method only.
+        var classes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in document.Descendants().Where(e => e.Name.LocalName == "UnitTest"))
+        {
+            var id = definition.Attribute("id")?.Value;
+            var className = definition.Elements().FirstOrDefault(e => e.Name.LocalName == "TestMethod")?.Attribute("className")?.Value;
+            if (id is not null && !string.IsNullOrWhiteSpace(className))
+            {
+                // An old writer adds the assembly after a comma.
+                classes[id] = className.Split(',')[0].Trim();
+            }
+        }
+
         var names = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var result in document.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"))
         {
@@ -205,7 +227,10 @@ public static class TrxTestCounts
                 var full = (paren > 0 ? name[..paren] : name).Trim();
                 if (full.Length > 0)
                 {
-                    names.Add(full);
+                    var testId = result.Attribute("testId")?.Value;
+                    names.Add(!full.Contains('.') && testId is not null && classes.TryGetValue(testId, out var owner)
+                        ? $"{owner}.{full}"
+                        : full);
                 }
             }
         }

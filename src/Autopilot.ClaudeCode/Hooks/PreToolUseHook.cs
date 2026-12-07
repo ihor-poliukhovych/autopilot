@@ -55,11 +55,12 @@ public static class PreToolUseHook
         string toolName = "(unknown)";
         int? callNumber = null;
         PolicyDecision decision;
+        ToolCall? call = null;
 
         try
         {
             string input = await stdin.ReadToEndAsync().ConfigureAwait(false);
-            ToolCall call = ParseCall(input);
+            call = ParseCall(input);
             toolName = call.ToolName;
 
             if (string.IsNullOrWhiteSpace(policyFile))
@@ -95,6 +96,10 @@ public static class PreToolUseHook
         }
 
         TryLog(policyFile, toolName, callNumber, decision);
+        if (!string.IsNullOrWhiteSpace(policyFile) && Path.GetDirectoryName(Path.GetFullPath(policyFile)) is { } runDirectory)
+        {
+            FinalAnswerFile.Record(runDirectory, call, decision.Allowed);
+        }
 
         if (decision.Allowed)
         {

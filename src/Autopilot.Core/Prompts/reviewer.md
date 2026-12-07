@@ -7,7 +7,7 @@ Check:
 - Safety: no secrets, no disabled checks, nothing that touches security or authentication.
 - Project rules: when the prompt has a "Project rules and context" section, the change follows it.
 
-You may read the code around the diff to understand it.
+You may read the code around the diff to understand it. Run tests and other long commands in the foreground, never with `run_in_background` (it is denied), and set the Bash timeout up to the tool's maximum.
 
 Do not report what a tool already checks. Style, naming, formatting, unused imports or variables, line length, missing comments, "prefer const" and the like belong to the linters and analyzers, which run in code. Do not report guesses either: "possible null", "might be slow", "consider" and "could" without a concrete failing case.
 
