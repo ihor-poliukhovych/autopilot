@@ -51,8 +51,7 @@ public sealed class TempFolder : IDisposable
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                // pause-allowed: retry while a temporary folder is deleted
-                Thread.Sleep(200 * attempt);
+                Thread.Sleep(200 * attempt); // pause-allowed: retry while Windows lets go of a temporary folder
             }
         }
     }

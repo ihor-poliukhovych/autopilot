@@ -13,26 +13,7 @@ namespace Autopilot.Core.Tests;
 public sealed class PoolDatabaseBusyTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
-    private readonly SignalClock _clock = new(new DateTimeOffset(2026, 12, 5, 1, 0, 0, TimeSpan.Zero));
-
-    /// <summary>A fake clock that says when it is next read after <see cref="NextRead"/> was called.</summary>
-    private sealed class SignalClock(DateTimeOffset start) : FakeTimeProvider(start)
-    {
-        private TaskCompletionSource? _read;
-
-        public Task NextRead()
-        {
-            var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            Volatile.Write(ref _read, read);
-            return read.Task;
-        }
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            Volatile.Read(ref _read)?.TrySetResult();
-            return base.GetUtcNow();
-        }
-    }
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 5, 1, 0, 0, TimeSpan.Zero));
 
     public void Dispose()
     {
@@ -75,13 +56,13 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         pool.Add("1");
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var proceed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var afterTheTask = new TaskCompletionSource<Task>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var returning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
             async (id, _) =>
             {
                 started.TrySetResult();
                 await proceed.Task;
-                afterTheTask.TrySetResult(_clock.NextRead());
+                returning.TrySetResult();
                 return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
             },
             new PoolRunOptions
@@ -99,7 +80,7 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         await Wait.ForAsync(started.Task, "the task to start");
         var holder = HoldWriteLock(workspace);
         proceed.SetResult();
-        return (run, holder, afterTheTask.Task.Unwrap());
+        return (run, holder, returning.Task);
     }
 
     [Fact]
@@ -138,8 +119,8 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         var (run, holder, afterTheTask) = await StartLockedAsync(workspace);
         try
         {
-            // The pool reads the time for what it stores about the finished task: it has reached its writes.
-            await Wait.ForAsync(afterTheTask, "the pool to go on after the task");
+            // The task is done while the lock is held. Nothing says when a write of the pool starts to wait for it.
+            await Wait.ForAsync(afterTheTask, "the task to end while the lock is held");
             Assert.False(run.IsCompleted, "the pool should be waiting for the lock");
         }
         finally

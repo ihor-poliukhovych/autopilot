@@ -218,6 +218,11 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.AppendLine($"- Warning [{warning.RuleId}] {warning.Message}");
         }
 
+        if (evidence.TargetWarning is { } target)
+        {
+            text.AppendLine($"- Warning: {target}");
+        }
+
         text.AppendLine();
         if (request.Report is { } report)
         {

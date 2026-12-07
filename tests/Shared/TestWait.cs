@@ -40,8 +40,7 @@ public static class Wait
                 throw new Xunit.Sdk.XunitException($"Gave up waiting for: {what}.");
             }
 
-            // pause-allowed: polling interval of the Wait helper, no result depends on it
-            await Task.Delay(BetweenLooks).ConfigureAwait(false);
+            await Task.Delay(BetweenLooks).ConfigureAwait(false); // pause-allowed: between two looks, the one shared wait
         }
     }
 
