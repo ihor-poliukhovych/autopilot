@@ -180,6 +180,42 @@ public static class ProjectServices
     }
 
     /// <summary>
+    /// The tracker write-back of a pool run (<c>sync.writeBack</c>, ADR 0073). The settings are read again for every
+    /// event. The connector is the project's Azure DevOps module (the publisher's block wins over the work items'
+    /// block, as everywhere), built on the first write and kept for the run; it signs in as that block's <c>auth</c> says.
+    /// </summary>
+    public static Autopilot.Core.Sync.TrackerWriteBackService CreateWriteBack(
+        string projectKey, ProjectTarget target, CliContext context, Func<AutopilotConfig> config, TimeProvider clock)
+    {
+        AzureDevOpsModule? module = null;
+        var gate = new object();
+        Autopilot.Core.Sync.ITrackerWriteBackConnector? Connector()
+        {
+            var current = config();
+            var block = AzureDevOpsModule.IsSelected(current.Modules.Publisher) ? current.Modules.Publisher
+                : AzureDevOpsModule.IsSelected(current.Modules.WorkItems) ? current.Modules.WorkItems
+                : null;
+            if (block is null)
+            {
+                return null;
+            }
+
+            lock (gate)
+            {
+                module ??= AzureDevOpsModule.Create(block, target.RepoRoot, current.BaseBranch, current.BranchPrefix,
+                    requireRepository: false, context.AzureDevOps, current.Remote);
+                return new AzureDevOpsWriteBackConnector(module.Writeback);
+            }
+        }
+
+        return new Autopilot.Core.Sync.TrackerWriteBackService(projectKey, () => config().Sync.WriteBack,
+            number => target.LocalTasks?.Get(number), Connector,
+            new Autopilot.Core.Sync.SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder)),
+            clock,
+            audit: (number, summary, detail) => target.LocalTasks?.AppendHistory(number, LocalTaskService.HistoryKind.WriteBack, summary, detail));
+    }
+
+    /// <summary>
     /// The local source and publisher. With <paramref name="tasks"/> (a registered project whose tasks are local) the
     /// work items are the workspace tasks and the gate verdict and draft are appended to their history; otherwise
     /// they are the repository-local task files.

@@ -107,6 +107,30 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
         }, ct).ConfigureAwait(false);
     }
 
+    public async Task<WriteBackResult> SetStateAsync(int id, string state, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(state);
+        var target = state.Trim();
+        return await PatchAsync(id, (item, changed, unchanged) =>
+        {
+            var current = item.GetString(WorkItemFields.State);
+            if (string.Equals(current, target, StringComparison.OrdinalIgnoreCase))
+            {
+                unchanged.Add($"state already \"{target}\"");
+                return [];
+            }
+
+            if (current is not null && FinishedStates.Contains(current, StringComparer.OrdinalIgnoreCase))
+            {
+                unchanged.Add($"state \"{current}\" is finished, left alone");
+                return [];
+            }
+
+            changed.Add($"state to \"{target}\"");
+            return [new WorkItemPatchOp("add", "/fields/" + WorkItemFields.State, target)];
+        }, ct).ConfigureAwait(false);
+    }
+
     public async Task<WriteBackResult> AssignAsync(int id, string? assignee, CancellationToken ct)
     {
         var wanted = assignee?.Trim() ?? string.Empty;
@@ -210,6 +234,7 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
         CommentKind.Triage => "triage",
         CommentKind.NeedsHuman => "needs-human",
         CommentKind.RunSummary => "run-summary",
+        CommentKind.Event => "event",
         _ => "pull-request",
     };
 

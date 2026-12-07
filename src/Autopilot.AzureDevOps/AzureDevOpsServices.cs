@@ -95,6 +95,9 @@ public enum CommentKind
     NeedsHuman,
     RunSummary,
     PullRequest,
+
+    /// <summary>A task event written by <c>sync.writeBack</c>; the key is the event's idempotency key.</summary>
+    Event,
 }
 
 /// <summary>
@@ -122,6 +125,9 @@ public interface IAzureDevOpsWriteback
 
     /// <summary>Moves the work item to the state the map gives for the event. No entry, or an item already finished: nothing changes.</summary>
     Task<WriteBackResult> TransitionAsync(int id, WorkflowEvent workflowEvent, CancellationToken ct);
+
+    /// <summary>Moves the work item to the named state. An item already there, or already finished, is left alone.</summary>
+    Task<WriteBackResult> SetStateAsync(int id, string state, CancellationToken ct);
 
     /// <summary>Sets the assignee (a display name or an email address); null or empty clears it.</summary>
     Task<WriteBackResult> AssignAsync(int id, string? assignee, CancellationToken ct);
