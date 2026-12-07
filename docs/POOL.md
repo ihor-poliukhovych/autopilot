@@ -431,7 +431,8 @@ are working finish first. Rules:
   The first conflict uses no retry; a second one uses one of the `onFailure` retries, and after the
   last one the task is parked;
 - in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
-  a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected
+  a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`; a note in parentheses is read as
+  globs, so `src/X (a.cs, b.cs)` means `src/X/a.cs, src/X/b.cs` and `src/X (settings page)` means `src/X/**`), else the expected
   write paths triage stored for it (`writePaths`, a structured field), else the project's
   `writablePaths`, which overlaps almost everything and so serializes the task. A task that is not
   triaged yet falls back to the project's paths until its triage finishes, then the pool looks again.
