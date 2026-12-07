@@ -15,7 +15,7 @@ The one write to GitHub is [closing the issue after the merge](#closing-the-issu
 | `repository` | none | `owner/name`. Required when the intake is on. |
 | `labels` | `["bug", "enhancement"]` | An issue with any of these labels is taken in. |
 | `intervalMinutes` | `30` | How often the pool loop looks (5 to 1440). The Settings page offers 15, 30 and 60. |
-| `closeOnMerge` | `false` | Comment on the issue and close it after its task is merged to main. |
+| `closeOnMerge` | `false` | Comment on the issue and close it after its task is merged to main. It has no effect yet: [nothing calls the close](#closing-the-issue-after-the-merge). |
 
 ## What it does
 
@@ -65,5 +65,5 @@ Anyone can write an issue. Its text is kept as data and is never run or followed
 ## Not built yet
 
 - Adding a task to the pool by itself when its author is the owner or a collaborator of the repository. It needs a person's decision on the trust rules first.
-- Calling the issue close when a task reaches main (see above), and a Settings page switch for `closeOnMerge`.
+- Calling the issue close when a task reaches main (see above).
 - The task 589 source (`issues.github`, a label that means "implement this", a trusted-author list, labels set while work runs, a token) is a different design and is not replaced by this intake.

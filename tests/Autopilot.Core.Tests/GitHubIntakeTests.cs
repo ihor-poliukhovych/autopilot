@@ -244,6 +244,27 @@ public sealed class GitHubIntakeTests : IDisposable
         Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Intake = new() { Github = new() { IntervalMinutes = 1 } } }), p => p.Contains("intervalMinutes"));
     }
 
+    [Theory]
+    [InlineData("""{ "intake": { "github": { "closeOnMerge": true } } }""", true)]
+    [InlineData("""{ "intake": { "github": { "closeOnMerge": false } } }""", false)]
+    [InlineData("""{ "intake": { "github": { "enabled": false } } }""", false)]
+    [InlineData("{}", false)]
+    public void Close_on_merge_loads_from_the_file_and_is_off_when_missing(string json, bool expected)
+    {
+        var folder = Directory.CreateTempSubdirectory("autopilot-intake-config-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "autopilot.json");
+            File.WriteAllText(file, json);
+
+            Assert.Equal(expected, ConfigLoader.LoadFile(file).Intake.Github.CloseOnMerge);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
     private sealed class StubHandler(string json) : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
