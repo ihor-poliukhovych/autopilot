@@ -23,6 +23,22 @@ public sealed class ReleaseCatalog(ReleasesConfig? config)
     public ReleaseConfig? Find(string? name) =>
         string.IsNullOrWhiteSpace(name) ? null : _config.Items.FirstOrDefault(r => string.Equals(r.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The iteration of the release a person chose; null when none was chosen or the release has no iteration.
+    /// Throws <see cref="ArgumentException"/> for a name that is not a defined release.
+    /// </summary>
+    public string? IterationOfChosen(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var release = Find(name) ?? throw new ArgumentException(
+            $"There is no release \"{name.Trim()}\". " + (Any ? $"Defined releases: {string.Join(", ", Items.Select(r => r.Name))}." : "This project defines no releases."));
+        return string.IsNullOrWhiteSpace(release.Iteration) ? null : release.Iteration;
+    }
+
     /// <summary>The release in state current; null when none is.</summary>
     public ReleaseConfig? Current => _config.Items.FirstOrDefault(r => r.State == ReleaseStates.Current);
 

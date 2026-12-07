@@ -918,6 +918,8 @@ public sealed class PoolRunner(
 
                     // The lowest slot number no running task holds, so the numbers shown are the real slots.
                     var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
+                    // Task 817: the time it was queued, parked or paused until now is not its own.
+                    state?.EndTaskIdle(id, started);
                     state?.SetSlot(id, "running", $"slot {slot}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
@@ -1067,6 +1069,8 @@ public sealed class PoolRunner(
                 outcome = new Processed(BucketStopped, null, PersonPauseNowStop, true, "Stopped by \"Pause now\": the work is saved and the next run goes on from it.");
             }
 
+            // Task 817: from now on the task is not worked on, until it gets a slot again.
+            state?.StartTaskIdle(doneId, IdleKind(outcome), clock.GetUtcNow());
             finished.Add(doneId);
             switch (outcome.Bucket)
             {
@@ -1200,6 +1204,10 @@ public sealed class PoolRunner(
             if (ct.IsCancellationRequested && running.Count > 0)
             {
                 await Process.ProcessRunner.WaitAtMostAsync(Task.WhenAll(running.Keys), TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+                foreach (var cut in running.Values)
+                {
+                    state?.StartTaskIdle(cut.Id, TaskWaitKinds.Queued, clock.GetUtcNow());
+                }
             }
         }
 
@@ -1790,8 +1798,17 @@ public sealed class PoolRunner(
             {
                 lastWait[id] = reason;
                 state?.SetSlot(id, "waiting", reason, clock.GetUtcNow());
+                state?.StartTaskIdle(id, reason.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal) ? TaskWaitKinds.Held
+                    : state.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
+                    : TaskWaitKinds.Queued, clock.GetUtcNow());
             }
         }
+
+        string IdleKind(Processed outcome) =>
+            outcome.Bucket == BucketParked ? TaskWaitKinds.Parked
+            : outcome.Message == Evals.UsageLimit.Reason || state?.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
+            : outcome.Bucket == BucketHeld ? TaskWaitKinds.Held
+            : TaskWaitKinds.Queued;
 
         // Task 746: what a dependency holds a task back with, or null when it does not (it merged, or the pool does not
         // know it). A dependency counts as done only when it is not queued, not running and not parked, in this run or

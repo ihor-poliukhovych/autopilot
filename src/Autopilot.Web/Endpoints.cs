@@ -41,7 +41,7 @@ public sealed record StepBody(int Step, ProjectDraft Draft, bool Force = false);
 
 public sealed record PreviewBody(ProjectDraft Draft, int? Skip);
 
-public sealed record ImportBody(bool DryRun, int? Limit);
+public sealed record ImportBody(bool DryRun, int? Limit, string? Release = null);
 
 public sealed record FolderBody(string? Folder, string? BaseBranch);
 public sealed record CloneBody(string? Url, string? Parent);
@@ -190,7 +190,7 @@ internal static class Endpoints
         });
 
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
-            s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
+            s.ImportAsync(p.Get(key), b.DryRun, b.Limit, b.Release, ct));
 
         // ----- images of task descriptions -----
         project.MapPost("/attachments", (string key, HttpRequest request, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

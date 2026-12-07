@@ -164,10 +164,12 @@ applies at once.
 Retries and the re-check give a failing task new attempts, and without a total a task can loop put-back, failure,
 put-back for days. So each task has a budget, counted in the workspace from `pool_agent_runs` for that task: at most
 `budget.taskRuns` work runs (implement, retry and research; triage and master runs do not count) and at most
-`budget.taskHours` hours since its first work run. The task card shows the use in its meta line, for example
-"budget 3 of 8 runs, 5 of 24 hours".
+`budget.taskHours` hours of active time since its first work run. Time it is parked, queued for a slot, held by the
+master's decision window, paused for the usage limit or waiting for another task's gate does not count (ADR 0063). The
+task card shows the use in its meta line, for example "budget 3 of 8 runs, active 5 of 24 h (wall 96 h)".
 
-In an unattended run a task whose budget is used up does not run again, and the re-check never puts it back. Instead
+In an unattended run a task whose budget is used up does not run again, and the re-check does not put it back (except a
+task parked for its time alone whose active time is under the cap). Instead
 the pool master chooses its final outcome once, from a closed list:
 
 - **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
