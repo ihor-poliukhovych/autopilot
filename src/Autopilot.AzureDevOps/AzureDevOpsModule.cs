@@ -59,6 +59,10 @@ public sealed class AzureDevOpsModule : IDisposable
 
     public IWorkItemSource WorkItems { get; }
 
+    /// <summary>The work items of the configured query, narrowed to <paramref name="iteration"/> when one is given.</summary>
+    public IWorkItemSource WorkItemsIn(string? iteration) =>
+        new AzureDevOpsWorkItemSource(Client, Settings with { Query = WiqlIteration.Apply(Settings.Query, iteration) });
+
     public AzureDevOpsDoctor Doctor { get; }
 
     /// <summary>Preview of the query and full detail of one work item.</summary>

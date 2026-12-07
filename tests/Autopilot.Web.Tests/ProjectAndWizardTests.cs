@@ -207,6 +207,39 @@ public sealed class ProjectAndWizardTests
     }
 
     [Fact]
+    public async Task Import_with_a_release_passes_its_iteration_and_an_unknown_release_imports_nothing()
+    {
+        await using var ui = new UiFixture();
+        var ado = new { organizationUrl = "https://dev.azure.com/acme", project = "Shop", repository = "shop", auth = "az" };
+        await ui.PostAsync("/api/projects", ui.Draft("shop", "azure-devops", ado));
+
+        var (status, body) = await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = false, release = "9.9" });
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("9.9", body.GetProperty("error").GetString());
+        Assert.Null(ui.Ado.SeenDryRun);
+
+        var folder = ui.Workspace.ProjectFolder("shop");
+        ConfigLoader.Save(ConfigLoader.Load(ui.RepoFolder, folder) with
+        {
+            Releases = new ReleasesConfig
+            {
+                Items =
+                [
+                    new ReleaseConfig { Name = "7.14", Branch = "release/7.14", Iteration = "Shop\\7.14" },
+                    new ReleaseConfig { Name = "7.15", Branch = "release/7.15" },
+                ],
+            },
+        }, ui.RepoFolder, folder);
+
+        await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = true, release = "7.14" });
+        Assert.Equal("Shop\\7.14", ui.Ado.SeenIteration);
+        await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = true, release = "7.15" });
+        Assert.Null(ui.Ado.SeenIteration);
+        await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = true });
+        Assert.Null(ui.Ado.SeenIteration);
+    }
+
+    [Fact]
     public async Task Settings_are_saved_through_the_same_draft_and_bad_values_change_nothing()
     {
         await using var ui = new UiFixture();

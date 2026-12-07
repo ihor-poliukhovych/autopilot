@@ -69,6 +69,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
    - CLI: `autopilot task add "Book search returns 500" --project shop --body "what to do and how to check it"`.
    - From Azure DevOps: `autopilot ado import --project shop --dry-run`, then without
      `--dry-run` (read only on the Azure DevOps side, see [docs/AZURE-DEVOPS.md](AZURE-DEVOPS.md)).
+     `--release <name>` imports only the items under that release's iteration.
    - Existing task files: `autopilot task import-files --project shop`.
 6. **Put tasks in the pool and run it.**
    - UI: the Pool page, *Add tasks*, then *Run pool*. While it works the button is
