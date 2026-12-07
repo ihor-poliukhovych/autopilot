@@ -106,7 +106,8 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
         h('span', { class: 'te-spinner', 'aria-hidden': 'true' }),
         busy.action === 'accept' ? 'Saving to the pull request…' : 'Rejecting…')
       : h('div', { class: 'kb-nb-acts' },
-        btn({ label: 'Reject', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
+        // #859: an open proposal that can only be rejected has Reject as its one blue step; closed ones keep the plain Reject.
+        btn({ label: 'Reject', kind: isOpen && blocked ? 'primary' : 'secondary', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
         blocked ? null : btn({ label: 'Accept', kind: 'primary', disabled: !!busy, attrs: { 'data-part': 'kb-accept' }, onclick: () => decide(p, 'accept') }));
     const bar = h('div', { class: `kb-nb ${state}` },
       h('div', { class: 'kb-nb-txt' }, toggle, reason ? h('span', { class: 'kb-nb-why', 'data-part': p.needsRewrite ? 'kb-needs-rewrite' : p.cannotApply ? 'kb-cannot-apply' : 'kb-reason' }, reason) : null, meta),

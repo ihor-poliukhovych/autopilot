@@ -14,7 +14,8 @@ import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSe
 import { updateBlock } from './update.js';
 import { releasesBody } from './releasessettings.js';
 import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
-import { buildIndex, search } from './settingssearch.js';
+import { buildIndex, search, LABELS } from './settingssearch.js';
+import { btn } from './buttons.js';
 import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -24,6 +25,8 @@ const CHIP_KIND = { ok: 'ok', attention: 'warn', notset: '' };
  * The Settings page: a left list of sections, one section on screen at a time. The body of a section is built
  * from the same STEPS components as the setup wizard (setupform.js), and only when the section is opened, so
  * nothing is read or checked for sections nobody looks at. Save is per section (settingsmodel.js).
+ * No Save shows before something changed (#859): then one bar under the section names the changes, with a quiet
+ * Discard and one blue Save, and each changed field gets a blue border. The project name is one of those changes.
  */
 export async function render({ view, key, refreshState }) {
   const draft = await get(`${base(key)}/setup`);
@@ -73,23 +76,26 @@ export async function render({ view, key, refreshState }) {
   // The display name shown in the switcher and on the home cards; the key (folder names) never changes.
   const nameInput = h('input', { type: 'text', class: 'set-name-input', id: 'project-display-name', maxlength: '80', autocomplete: 'off', value: draft.displayName ?? '' });
   const nameResult = h('div', { 'aria-live': 'polite' });
-  const nameSave = h('button', { type: 'button', class: 'primary', 'data-action': 'rename-project' }, 'Save name');
-  nameSave.addEventListener('click', () => busy(nameSave, async () => {
+  // The name has no Save of its own (#859): a change shows in the bar under the section, and its Save renames.
+  const nameChanged = () => nameInput.value.trim() !== (original.displayName ?? '').trim();
+  async function saveName(result) {
     clear(nameResult);
     const name = nameInput.value.trim();
-    if (!name) { nameResult.append(h('div', { class: 'banner bad' }, 'The project name cannot be empty.')); return; }
+    if (!name) { result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), 'The project name cannot be empty.')); return false; }
     try {
       await put(`${base(key)}/name`, { displayName: name });
       nameInput.value = name;
       model.setSavedValue('displayName', name); original.displayName = name; // a later section save sends the saved copy, which must not undo the rename
       await refreshState();
       toast('Project renamed.');
-    } catch (e) { nameResult.append(h('div', { class: 'banner bad' }, e.message)); }
-  }));
-  nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nameSave.click(); } });
+      return true;
+    } catch (e) { result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), e.message)); return false; }
+  }
+  nameInput.addEventListener('input', () => paintBar());
+  nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); barBox.querySelector('[data-action="save-settings"]')?.click(); } });
   const nameBlock = h('div', { class: 'card set-name', 'data-block': 'project-name' },
     h('label', { for: 'project-display-name' }, h('b', {}, 'Project name')),
-    h('div', { class: 'set-name-row' }, nameInput, nameSave), nameResult);
+    h('div', { class: 'set-name-row' }, nameInput), nameResult);
   const left = h('div', { class: 'app-left settings-left' }, searchBox, results, nameBlock, nav,
     h('p', { class: 'hint' }, 'The same pieces as the setup wizard. Each section is saved on its own.'));
   view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, h('div', { class: 'app-layout settings-layout' }, left, right)));
@@ -107,22 +113,70 @@ export async function render({ view, key, refreshState }) {
     }
   }
 
-  /** The unsaved-changes bar: shown only while the open section has changes. */
+  /** The names of the changed fields of the open section, in the order of the section. */
+  function changedPaths(id) {
+    if (id === 'pool') return poolModel ? poolModel.dirtyFields().map(k => `pool.${k}`) : [];
+    return model.dirtyFields(id);
+  }
+  const labelOf = path => (path.startsWith('pool.') ? poolField(path.slice(5))?.label : null)
+    || rulesOf(current).find(r => r.path === path)?.label || LABELS[path] || path;
+
+  // Fields the person typed in: the fallback for a changed setting whose field has no label to find it by.
+  const touched = new Set();
+  /** The blue border on each changed field: found by its label, else the fields typed in. */
+  function markChanged(paths) {
+    for (const el of right.querySelectorAll('.set-changed')) el.classList.toggle('set-changed', false);
+    nameInput.classList.toggle('set-changed', nameChanged());
+    if (!paths.length) { touched.clear(); return; }
+    const fields = [...right.querySelectorAll('label.field, .field')];
+    let unmatched = false;
+    for (const p of paths) {
+      const names = new Set([labelOf(p), LABELS[p]].filter(Boolean));
+      const hit = fields.find(f => { const l = f.querySelector('.lbl'); return l && names.has(l.textContent); });
+      if (hit) hit.classList.toggle('set-changed', true); else unmatched = true;
+    }
+    if (unmatched) for (const f of touched) if (right.contains(f)) f.classList.toggle('set-changed', true);
+  }
+
+  /**
+   * The unsaved-changes bar under the section: shown only once something changed, with one blue Save.
+   * The same bar is kept while its text stays the same: a field's change event on blur must not replace the
+   * Discard or Save button that the person is clicking.
+   */
+  let barKey = null;
   function paintBar() {
-    clear(barBox);
     paintNav();
-    if (!isDirty(current)) return;
+    const paths = changedPaths(current);
+    markChanged(paths);
+    const labels = [...new Set([...(nameChanged() ? ['Project name'] : []), ...paths.map(labelOf)])];
+    const sectionDirty = labels.length > 0 && isDirty(current);
+    const warnings = !sectionDirty ? [] : current === 'pool' ? poolRiskWarnings(poolModel.draft, poolModel.saved()) : riskWarnings(current, draft, model.saved());
+    const key = labels.length ? JSON.stringify([current, labels, warnings.map(w => w.id)]) : null;
+    if (key !== null && key === barKey && barBox.querySelector('[data-part="set-save-bar"]')) return;
+    barKey = key;
+    clear(barBox);
+    if (!labels.length) return;
     const s = sectionById(current);
     const result = h('div');
-    const warnings = current === 'pool' ? poolRiskWarnings(poolModel.draft, poolModel.saved()) : riskWarnings(current, draft, model.saved());
     for (const w of warnings) {
       barBox.append(h('div', { class: 'banner warn', role: 'alert', 'data-risk': w.id }, h('b', {}, `${w.title}. `), w.text, ' You will be asked to confirm when you save.'));
     }
-    const save = h('button', { class: 'primary', type: 'button' }, `Save ${s.title}`);
-    save.addEventListener('click', () => busy(save, () => saveSection(s.id, result)));
-    const undo = h('button', { type: 'button', onclick: () => { if (s.id === 'pool') poolModel.undo(); else model.undo(s.id); open(s.id); } }, 'Undo');
-    barBox.append(h('div', { class: 'set-bar', role: 'group', 'aria-label': 'Unsaved changes' },
-      h('span', {}, h('b', {}, 'Unsaved changes'), ` in ${s.title}.`), undo, save), result);
+    const save = btn({ label: 'Save', kind: 'primary', attrs: { 'data-action': 'save-settings' } });
+    save.addEventListener('click', () => busy(save, async () => {
+      clear(result);
+      if (nameChanged() && !await saveName(result)) return;
+      if (isDirty(s.id)) await saveSection(s.id, result); else paintBar();
+    }));
+    const discard = btn({ label: 'Discard', kind: 'text', attrs: { 'data-action': 'discard-settings' }, onclick: () => {
+      nameInput.value = original.displayName ?? '';
+      clear(nameResult);
+      if (s.id === 'pool') poolModel?.undo(); else model.undo(s.id);
+      touched.clear();
+      open(s.id);
+    } });
+    const n = labels.length;
+    barBox.append(h('div', { class: 'set-bar', role: 'group', 'aria-label': 'Unsaved changes', 'data-part': 'set-save-bar' },
+      h('span', {}, `${n} unsaved ${n === 1 ? 'change' : 'changes'}: ${labels.join(', ')}`), discard, save), result);
   }
 
   async function saveSection(id, result) {
@@ -138,6 +192,7 @@ export async function render({ view, key, refreshState }) {
         return;
       }
       if (!await confirmGate(id, draft, model.saved(), ask)) return; // a risky switch needs a confirm; no is no save
+      touched.clear();
       await put(`${base(key)}/setup`, model.sectionPayload(id));
       model.markSaved(id);
       await refreshState();
@@ -182,7 +237,7 @@ export async function render({ view, key, refreshState }) {
     const row = (f, control) => {
       const line = h('p', { class: 'hint set-default', 'data-default-for': `pool.${f.key}` }, poolDefaultText(f));
       if (poolModel.canReset(f.key)) {
-        line.append(' ', h('button', { type: 'button', class: 'link', 'data-reset': `pool.${f.key}`, onclick: () => { poolModel.reset(f.key); open('pool'); } }, 'Reset to default'));
+        line.append(' ', h('button', { type: 'button', class: 'bt g', 'data-reset': `pool.${f.key}`, onclick: () => { poolModel.reset(f.key); open('pool'); } }, 'Reset to default'));
       }
       return h('label', { class: 'field', 'data-pool-field': f.key }, h('span', { class: 'lbl' }, f.label), control, line);
     };
@@ -230,7 +285,7 @@ export async function render({ view, key, refreshState }) {
       line.append(' ', badge('detected', 'info'), h('span', { class: 'muted' }, ` ${detected[rule.path].reason}`));
     }
     if (canReset(rule, value, detected)) {
-      line.append(' ', h('button', { type: 'button', class: 'link', 'data-reset': rule.path, onclick: () => {
+      line.append(' ', h('button', { type: 'button', class: 'bt g', 'data-reset': rule.path, onclick: () => {
         setPath(draft, rule.path, defaultFor(rule, detected));
         open(sectionId);
       } }, 'Reset to default'));
@@ -255,7 +310,7 @@ export async function render({ view, key, refreshState }) {
   function trustDefault(sectionId) {
     const line = h('p', { class: 'hint set-default', 'data-default-for': 'trust' }, `Default: ${TRUST_DEFAULT}`);
     if (draft.trust !== TRUST_DEFAULT) {
-      line.append(' ', h('button', { type: 'button', class: 'link', 'data-reset': 'trust', onclick: () => { draft.trust = TRUST_DEFAULT; open(sectionId); } }, 'Reset to default'));
+      line.append(' ', h('button', { type: 'button', class: 'bt g', 'data-reset': 'trust', onclick: () => { draft.trust = TRUST_DEFAULT; open(sectionId); } }, 'Reset to default'));
     }
     return line;
   }
@@ -263,10 +318,11 @@ export async function render({ view, key, refreshState }) {
   /** A step of the wizard as a card; its Check button runs only when pressed. */
   function stepCard(def, sectionId) {
     const results = h('div', { 'aria-live': 'polite' });
-    const checkBtn = h('button', { type: 'button' }, 'Check');
+    // Quiet helpers (#859): they must not look like Save.
+    const checkBtn = h('button', { type: 'button', class: 'bt g', 'data-action': 'check' }, 'Check');
     checkBtn.addEventListener('click', () => busy(checkBtn, () => runChecks(def.id, draft, results, { projectKey: key })));
     const detectBtn = rulesOf(sectionId).some(r => r.detectable)
-      ? h('button', { type: 'button', 'data-detect': sectionId }, 'Detect from the repository') : null;
+      ? h('button', { type: 'button', class: 'bt g', 'data-detect': sectionId }, 'Detect from the repository') : null;
     if (detectBtn) {
       detectBtn.addEventListener('click', () => busy(detectBtn, async () => {
         try { detected = detectedFrom(await post('/wizard/analyze', { folder: draft.repositoryFolder })); open(sectionId); }
@@ -304,14 +360,14 @@ export async function render({ view, key, refreshState }) {
     const area = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'Advanced settings as JSON' });
     area.value = model.rawJson();
     const result = h('div', { 'aria-live': 'polite' });
-    const apply = h('button', { type: 'button', 'data-raw-apply': 'true' }, 'Apply JSON');
+    const apply = h('button', { type: 'button', class: 'bt', 'data-raw-apply': 'true' }, 'Apply JSON');
     apply.addEventListener('click', () => {
       clear(result);
       const r = model.applyRawJson(area.value);
       if (!r.ok) { result.append(h('div', { class: 'banner bad' }, ...r.problems.map(p => h('div', {}, p)))); return; }
       paintBar();
       area.value = model.rawJson();
-      result.append(h('p', { class: 'hint' }, 'Applied. Press Save Advanced to keep it.'));
+      result.append(h('p', { class: 'hint' }, 'Applied. Press Save to keep it.'));
     });
     body.append(rare, h('details', { class: 'set-more set-raw', 'data-advanced': 'raw' }, h('summary', {}, 'Raw JSON'),
       h('section', { class: 'card stack' },
@@ -365,7 +421,11 @@ export async function render({ view, key, refreshState }) {
   }
 
   // Any edit in the open section updates the chips and the bar; the inputs write into the draft first.
-  const onEdit = () => paintBar();
+  const onEdit = ev => {
+    const field = ev?.target?.closest?.('label.field, .field');
+    if (field) touched.add(field);
+    paintBar();
+  };
   right.addEventListener('input', onEdit);
   right.addEventListener('change', onEdit);
   await open(current);
@@ -379,7 +439,8 @@ async function contextEditor(view, key, draft) {
   const select = h('select', { 'aria-label': 'Context file' }, [h('option', { value: '' }, files.length ? 'Choose a file' : 'No context files yet'), ...files.map(f => h('option', { value: f }, f))]);
   const newPath = h('input', { type: 'text', class: 'mono', placeholder: 'docs/agent-rules.md', 'aria-label': 'New file path' });
   const editor = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'File text' });
-  const save = h('button', { class: 'primary', type: 'button', disabled: true }, 'Save document');
+  // Like the rest of the page, Save shows only once the text changed (#859).
+  const save = h('button', { class: 'bt p', type: 'button', hidden: true }, 'Save document');
   let current = null;
 
   select.addEventListener('change', async () => {
@@ -387,17 +448,18 @@ async function contextEditor(view, key, draft) {
     await open(select.value);
   });
   async function open(path) {
-    try { const f = await get(`${base(key)}/context/file?path=${encodeURIComponent(path)}`); current = path; editor.value = f.text; save.disabled = false; }
+    try { const f = await get(`${base(key)}/context/file?path=${encodeURIComponent(path)}`); current = path; editor.value = f.text; save.hidden = true; }
     catch (e) { toast(e.message, true); }
   }
   card.append(
-    h('div', { class: 'row' }, select, h('span', { class: 'muted' }, 'or a new file'), newPath, h('button', { type: 'button', onclick: async () => {
+    h('div', { class: 'row' }, select, h('span', { class: 'muted' }, 'or a new file'), newPath, h('button', { type: 'button', class: 'bt', onclick: async () => {
       if (!newPath.value.trim()) return;
-      current = newPath.value.trim(); editor.value = ''; save.disabled = false; editor.focus();
+      current = newPath.value.trim(); editor.value = ''; save.hidden = false; editor.focus();
     } }, 'Start a new document')),
     editor, h('div', {}, save));
+  editor.addEventListener('input', () => { if (current) save.hidden = false; });
   save.addEventListener('click', () => busy(save, async () => {
-    try { await put(`${base(key)}/context/file`, { path: current, text: editor.value }); toast(`Saved ${current}.`); }
+    try { await put(`${base(key)}/context/file`, { path: current, text: editor.value }); toast(`Saved ${current}.`); save.hidden = true; }
     catch (e) { toast((e.problems || [e.message]).join(' '), true); }
   }));
   if (!draft.context.length) card.append(h('p', { class: 'hint' }, 'To list a file here, first add its path or folder under "Context documents" in the Access and safety section and save.'));
