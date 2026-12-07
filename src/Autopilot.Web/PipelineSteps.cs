@@ -195,10 +195,15 @@ public static class PipelineSteps
     /// Qualify is done for agent-ready (or an item that already ran), problem for needs-human, otherwise pending.
     /// Implement is current while a job runs or the item waits to be implemented, problem when the run failed or
     /// the gate rejected it, done once a run produced a draft. Merge is current while a draft waits for a person,
-    /// problem when the person rejected it, done when merged, when the tracker state is closed, or when a
-    /// verified label exists. Verify dev is current once merged and not yet labelled <c>verified:dev</c>; Verify prod
-    /// follows the same way after <c>verified:dev</c>. Done is done when the tracker state is closed
-    /// (done, closed, resolved, completed) or <c>verified:prod</c> is set.
+    /// problem when the person rejected it, done when merged, when the tracker state is finished and Autopilot worked on
+    /// the item, or when a verified label exists. Verify dev is current once merged and not yet labelled
+    /// <c>verified:dev</c>; Verify prod follows the same way after <c>verified:dev</c>. Done is done when the tracker state
+    /// is finished (<see cref="TrackerDoneStates.BuiltIn"/>) or <c>verified:prod</c> is set.
+    /// </para>
+    /// <para>
+    /// A finished tracker state alone proves no step of ours (ADR 0078). An item in such a state that Autopilot never
+    /// worked on (no run, no pool entry, no running job, no merge, no verified label) has only Start and Done done:
+    /// nothing in between is claimed and no step waits for a person.
     /// </para>
     /// <para>An item with no run and no triage is outside autopilot; see <see cref="IsOutsideAutopilot"/>.</para>
     /// </summary>
@@ -210,11 +215,19 @@ public static class PipelineSteps
         bool Has(string l) => labels.Any(x => string.Equals(x.Trim(), l, StringComparison.OrdinalIgnoreCase));
         var prod = Has(VerifiedProd);
         var dev = Has(VerifiedDev) || prod;
-        var closed = i.TrackerState is { } s && new[] { "done", "closed", "resolved", "completed" }.Contains(s.Trim(), StringComparer.OrdinalIgnoreCase);
+        var closed = TrackerDoneStates.IsDone(i.TrackerState);
         var ready = string.Equals(i.TriageLabel, "agent-ready", StringComparison.OrdinalIgnoreCase);
         var needsHuman = string.Equals(i.TriageLabel, "needs-human", StringComparison.OrdinalIgnoreCase);
         // The pool merged the task into its branch (the event "Merged into <branch> as <sha>"): it is Merged, whatever the last run says.
-        var merged = string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase) || closed || dev || !string.IsNullOrEmpty(i.MergedInto);
+        // A finished tracker state alone proves no step of ours (ADR 0078): it counts as merged only for an item Autopilot worked on.
+        var merged = string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase) || dev || !string.IsNullOrEmpty(i.MergedInto)
+            || (closed && (hasRun || i.JobActive || i.InPool));
+        if (closed && !merged)
+        {
+            // Finished outside Autopilot: only Start and Done are done, and no step waits for a person.
+            return Steps.Select((step, n) => new PipelineDot(step, n == 0 || n == Steps.Length - 1 ? DotState.Done : DotState.Pending)).ToList();
+        }
+
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
         var gateRejected = string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase);
         // A run a usage limit stopped is neither a failure nor a draft: the task waits to run again.
@@ -269,6 +282,7 @@ public static class PipelineSteps
         var message = FirstLine(i.RunMessage);
         string WithMessage(string head) => message.Length > 0 ? $"{head}: {message}" : head;
 
+        if (closed && !merged) return new PipelineStatus(string.IsNullOrWhiteSpace(i.TrackerState) ? "Finished outside Autopilot" : $"Finished outside Autopilot (state {i.TrackerState.Trim()})", StatusTone.Ok);
         if (closed) return new PipelineStatus("Done", StatusTone.Ok);
         if (merged) return new PipelineStatus(string.IsNullOrWhiteSpace(i.MergedInto) ? "Merged" : FirstLine(i.MergedInto).TrimEnd('.'), StatusTone.Ok, "Merged");
         if (!string.IsNullOrWhiteSpace(i.ParkReason))

@@ -499,5 +499,8 @@ public sealed record ModulesConfig
 public sealed record ModuleConfig
 {
     public string Type { get; init; } = "none";
+
+    /// <summary>Each value is a string; a list in the file is kept as its JSON text (<see cref="ModuleSettingsConverter"/>).</summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(ModuleSettingsConverter))]
     public IReadOnlyDictionary<string, string> Settings { get; init; } = new Dictionary<string, string>();
 }
