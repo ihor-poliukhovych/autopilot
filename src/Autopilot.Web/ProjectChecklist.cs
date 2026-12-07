@@ -6,8 +6,11 @@ using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
 
-/// <summary>One line of the project checklist. State is <c>done</c>, <c>open</c> or <c>skipped</c>.</summary>
-public sealed record ChecklistItem(string Id, string Title, string State, string Detail, string? Link);
+/// <summary>
+/// One line of the project checklist. State is <c>done</c>, <c>open</c> or <c>skipped</c>. <paramref name="ProposalId"/> is the
+/// pending Code style proposal an open Style rule item waits for.
+/// </summary>
+public sealed record ChecklistItem(string Id, string Title, string State, string Detail, string? Link, long? ProposalId = null);
 
 /// <summary>The project checklist: the items, and whether it is still shown (some item is open).</summary>
 public sealed record ChecklistView(bool Visible, IReadOnlyList<ChecklistItem> Items);
@@ -15,7 +18,8 @@ public sealed record ChecklistView(bool Visible, IReadOnlyList<ChecklistItem> It
 /// <summary>
 /// The checklist of what a new project still needs a person to look at. "Done" is derived from state that already
 /// exists (the project config, the knowledge base proposals and files, the setup warning); only "skipped" is stored,
-/// per project in the registry settings as <c>{"onboardingChecklist":{"skipped":["id"]}}</c>. Nothing is stored for done.
+/// per project in the registry settings as <c>{"onboardingChecklist":{"skipped":["id"]}}</c>. The one thing stored for done
+/// is <c>repoAssetsReviewed</c> next to it: a person chose to keep the agent files off.
 /// The checklist stays on the project's page until no item is open.
 /// </summary>
 public static class ProjectChecklist
@@ -30,6 +34,7 @@ public static class ProjectChecklist
     public const string Skipped = "skipped";
 
     private const string SettingsKey = "onboardingChecklist";
+    private const string ReviewedKey = "repoAssetsReviewed";
 
     /// <summary>The ids in the order they are shown.</summary>
     public static IReadOnlyList<string> Ids { get; } = [Conventions, StyleRule, RepoAssetsReviewed, DoctorPasses];
@@ -54,10 +59,13 @@ public static class ProjectChecklist
             configProblem = e.Message;
         }
 
+        var (styleDone, styleDetail, proposal) = StyleRuleState(scope);
+        var style = Item(StyleRule, "Style rule accepted", skipped, (styleDone, styleDetail), scope.Project.Key, "knowledge");
         var items = new List<ChecklistItem>
         {
             Item(Conventions, "Conventions confirmed", skipped, ConventionsState(config), scope.Project.Key, "settings"),
-            Item(StyleRule, "Style rule accepted", skipped, StyleRuleState(scope), scope.Project.Key, "knowledge"),
+            // The Knowledge page shows its proposals queue first, so the link of a waiting proposal is the page itself.
+            style.State == Open ? style with { ProposalId = proposal } : style,
             Item(RepoAssetsReviewed, "Repository assets reviewed", skipped, RepoAssetsState(scope, config), scope.Project.Key, "settings"),
             Item(DoctorPasses, "Doctor passes", skipped, DoctorState(scope, configProblem), scope.Project.Key, null),
         };
@@ -79,27 +87,52 @@ public static class ProjectChecklist
             return Build(scope);
         }
 
-        JsonObject settings;
-        try
-        {
-            settings = JsonNode.Parse(scope.Project.SettingsJson) as JsonObject ?? [];
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            settings = [];
-        }
-
+        var settings = SettingsOf(scope.Project);
+        var node = settings[SettingsKey] as JsonObject ?? [];
         if (skipped.Count == 0)
         {
-            settings.Remove(SettingsKey);
+            node.Remove("skipped");
         }
         else
         {
-            settings[SettingsKey] = new JsonObject { ["skipped"] = new JsonArray([.. Ids.Where(skipped.Contains).Select(s => (JsonNode)JsonValue.Create(s)!)]) };
+            node["skipped"] = new JsonArray([.. Ids.Where(skipped.Contains).Select(s => (JsonNode)JsonValue.Create(s)!)]);
+        }
+
+        return Build(Store(scope, registry, settings, node));
+    }
+
+    /// <summary>Records that a person looked at the agent files and kept them off. Returns the project as it is now.</summary>
+    public static ProjectScope MarkRepoAssetsReviewed(ProjectScope scope, ProjectRegistry registry)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        var settings = SettingsOf(scope.Project);
+        var node = settings[SettingsKey] as JsonObject ?? [];
+        node[ReviewedKey] = true;
+        return Store(scope, registry, settings, node);
+    }
+
+    private static JsonObject SettingsOf(ProjectRecord project)
+    {
+        try
+        {
+            return JsonNode.Parse(project.SettingsJson) as JsonObject ?? [];
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+
+    private static ProjectScope Store(ProjectScope scope, ProjectRegistry registry, JsonObject settings, JsonObject node)
+    {
+        settings.Remove(SettingsKey);
+        if (node.Count > 0)
+        {
+            settings[SettingsKey] = node;
         }
 
         var updated = registry.Update(scope.Project.Key, new ProjectUpdate(SettingsJson: settings.ToJsonString()));
-        return Build(new ProjectScope(scope.Options, updated));
+        return new ProjectScope(scope.Options, updated);
     }
 
     /// <summary>The ids skipped for a project; unknown ids and broken settings count as none.</summary>
@@ -142,15 +175,21 @@ public static class ProjectChecklist
             : (false, "No naming convention is set. Confirm the branch, commit and pull request naming in Settings, or skip if the defaults are fine.");
     }
 
-    private static (bool, string) StyleRuleState(ProjectScope scope)
+    private static (bool, string, long?) StyleRuleState(ProjectScope scope)
     {
         var target = OnboardingProposalKinds.CodeStyle.TargetPath;
-        var accepted = new KbProposalStore(scope.Workspace, scope.Project.Key).List(KbProposalStatus.Accepted)
-            .Any(p => string.Equals(p.TargetPath.Replace('\\', '/'), target, StringComparison.OrdinalIgnoreCase));
+        var store = new KbProposalStore(scope.Workspace, scope.Project.Key);
+        bool IsStyle(KbProposal p) => string.Equals(p.TargetPath.Replace('\\', '/'), target, StringComparison.OrdinalIgnoreCase);
+        var accepted = store.List(KbProposalStatus.Accepted).Any(IsStyle);
         var exists = File.Exists(Path.Combine(scope.Project.RepositoryFolder, target.Replace('/', Path.DirectorySeparatorChar)));
-        return accepted || exists
-            ? (true, "A code style rule is in the knowledge base.")
-            : (false, "No code style rule yet. Analyze the repository on the Knowledge page and accept the Code style proposal, or skip.");
+        if (accepted || exists)
+        {
+            return (true, "A code style rule is in the knowledge base.", null);
+        }
+
+        return store.List(KbProposalStatus.Pending).LastOrDefault(IsStyle) is { } waiting
+            ? (false, "A Code style proposal waits for your review.", waiting.Id)
+            : (false, "No code style rule yet. Analyze the repository on the Knowledge page and accept the Code style proposal, or skip.", null);
     }
 
     private static (bool, string) RepoAssetsState(ProjectScope scope, AutopilotConfig? config)
@@ -161,8 +200,14 @@ public static class ProjectChecklist
             return (true, "The repository has no agent files to review.");
         }
 
-        return config is not null && config.RepoAssets != Autopilot.Core.Config.RepoAssets.None
-            ? (true, $"The agent may see the repository's \"{config.RepoAssets}\".")
+        if (config is not null && config.RepoAssets != Autopilot.Core.Config.RepoAssets.None)
+        {
+            return (true, $"The agent may see the repository's \"{config.RepoAssets}\".");
+        }
+
+        return config is not null && SettingsOf(scope.Project)[SettingsKey] is JsonObject node && node[ReviewedKey] is JsonValue value
+            && value.TryGetValue(out bool reviewed) && reviewed
+            ? (true, "Reviewed: kept off.")
             : (false, "The repository has agent files that are off for the agent. Review them in Settings, or skip to keep them off.");
     }
 
