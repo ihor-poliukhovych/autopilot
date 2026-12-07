@@ -47,7 +47,7 @@ public sealed class PoolRobustnessTests : IDisposable
 
     private static ImplementResult Result(string id, ImplementOutcome outcome, string message = "ok") => new(id, outcome, message, "autopilot/" + id);
 
-    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null, AgentRunRecorder? agentRuns = null)
+    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null, AgentRunRecorder? agentRuns = null, Func<Task>? wait = null)
     {
         var isAlive = alive ?? (_ => false);
         return new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, isAlive, () => _pid, _clock), "demo", (id, _) => implement(id),
@@ -65,7 +65,7 @@ public sealed class PoolRobustnessTests : IDisposable
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 HeartbeatInterval = heartbeat ?? TimeSpan.FromMilliseconds(20),
                 AgentRuns = agentRuns,
-                Wait = (wait, _) => { lock (_waits) { _waits.Add(wait); } return Task.CompletedTask; },
+                Wait = (pause, _) => { lock (_waits) { _waits.Add(pause); } return wait?.Invoke() ?? Task.CompletedTask; },
                 Jitter = () => 0,
             });
     }
@@ -278,15 +278,11 @@ public sealed class PoolRobustnessTests : IDisposable
     {
         Add("2");
         _tasks.Faults["2"] = HostStoppedBranch("2");
-        using var stop = new CancellationTokenSource();
 
-        var run = Runner(id => Task.FromResult(Result(id, ImplementOutcome.Published))).RunAsync(null, Path.Combine(_temp, "report"), stop.Token);
-        await WaitAsync(() => _state.CurrentPause() is not null);
-        var pause = _state.CurrentPause()!;
-        await stop.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
 
-        Assert.StartsWith(HostFailures.PauseReason, pause.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(HostFailures.PauseReason, _state.CurrentPause()!.Reason, StringComparison.Ordinal);
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
         Assert.Empty(_state.Parked());
         Assert.Equal(0, _state.Failures("2"));
         Assert.Contains(_pool.List(), e => e.WorkItemId == "2");
@@ -314,14 +310,13 @@ public sealed class PoolRobustnessTests : IDisposable
         Add("1", "2");
         _tasks.Faults["1"] = HostStoppedBranch("1");
         _tasks.Faults["2"] = HostStoppedBranch("2");
-        using var stop = new CancellationTokenSource();
 
-        var run = Runner(id => Task.FromResult(Result(id, ImplementOutcome.Published))).RunAsync(null, Path.Combine(_temp, "report"), stop.Token);
-        await WaitAsync(() => _state.CurrentPause() is not null);
+        // A free pause ends only once the pool is paused, so no task can use up its tries alone: only the second
+        // slot's failure can pause the pool.
+        await Runner(id => Task.FromResult(Result(id, ImplementOutcome.Published)), wait: () => WaitAsync(() => _state.CurrentPause() is not null))
+            .RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
         var pause = _state.CurrentPause()!;
-        await stop.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
-
         Assert.StartsWith("Host failure", pause.Reason, StringComparison.Ordinal);
         Assert.Equal(_clock.GetUtcNow().AddMinutes(5), pause.RetryAt);
         Assert.Empty(_state.Parked());
