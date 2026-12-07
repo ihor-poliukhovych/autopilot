@@ -9,7 +9,7 @@ namespace Autopilot.Core.Intake;
 /// <summary>An open issue as GitHub reports it. Everything in it is untrusted text, except the number.</summary>
 public sealed record GitHubIssue(int Number, string Title, string Body, IReadOnlyList<string> Labels, string Url, string? Author);
 
-/// <summary>Reads the open issues of a repository. Read only: nothing here writes to GitHub.</summary>
+/// <summary>Reads the open issues of a repository. Read only; the one write is <see cref="IGitHubIssueCloser"/>.</summary>
 public interface IGitHubIssueReader
 {
     /// <summary>The open issues (never pull requests) that carry at least one of <paramref name="labels"/>.</summary>

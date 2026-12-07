@@ -2,7 +2,8 @@
 
 Bugs and ideas sent through the app's "Report a bug or share an idea" end up as GitHub issues.
 The intake turns the open ones into tasks in the project's Inbox, so nobody has to copy them by hand.
-It is a safe import only: it reads GitHub, it never writes to it, and nothing it imports joins the pool by itself.
+The import is safe: it only reads GitHub, and nothing it imports joins the pool by itself.
+The one write to GitHub is [closing the issue after the merge](#closing-the-issue-after-the-merge), off by default.
 
 ## Setting
 
@@ -14,6 +15,7 @@ It is a safe import only: it reads GitHub, it never writes to it, and nothing it
 | `repository` | none | `owner/name`. Required when the intake is on. |
 | `labels` | `["bug", "enhancement"]` | An issue with any of these labels is taken in. |
 | `intervalMinutes` | `30` | How often the pool loop looks (5 to 1440). The Settings page offers 15, 30 and 60. |
+| `closeOnMerge` | `false` | Comment on the issue and close it after its task is merged to main. |
 
 ## What it does
 
@@ -37,6 +39,19 @@ autopilot intake github --project <key> --once
 - If `gh` cannot be started, with the public REST API, for a public repository, with no token.
 - No token or secret is stored. The repository name and the labels are checked against a strict pattern before they reach any command.
 
+## Closing the issue after the merge
+
+`GitHubIssueCloseOnMerge` takes a task and its pull request link. Nothing calls it yet, so no issue is written to
+until the merge step is connected to it.
+
+- Only with `closeOnMerge: true`, and only for a task whose external id is `github:<repository>#N` of the configured repository.
+- It reads the state first (`gh issue view`). A closed issue is left alone.
+- Otherwise it posts `Done in <PR link>, merged to main.` and closes the issue as completed, with your `gh` sign-in. No token is read or stored.
+- The task history gets "GitHub issue #N commented and closed"; after that it never writes again.
+- If `gh` is missing, fails or times out, the task history gets one line and the work goes on. When the comment was
+  posted but the close failed, a later run only closes.
+- Without an `http(s)` link to the pull request nothing is written.
+
 ## Issue text is untrusted
 
 Anyone can write an issue. Its text is kept as data and is never run or followed:
@@ -50,5 +65,5 @@ Anyone can write an issue. Its text is kept as data and is never run or followed
 ## Not built yet
 
 - Adding a task to the pool by itself when its author is the owner or a collaborator of the repository. It needs a person's decision on the trust rules first.
-- Commenting on the issue and closing it when the task reaches main. It writes to GitHub, so it needs a person's review first.
+- Calling the issue close when a task reaches main (see above), and a Settings page switch for `closeOnMerge`.
 - The task 589 source (`issues.github`, a label that means "implement this", a trusted-author list, labels set while work runs, a token) is a different design and is not replaced by this intake.
