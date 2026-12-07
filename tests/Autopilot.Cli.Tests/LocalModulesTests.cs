@@ -124,4 +124,21 @@ public sealed class LocalPublisherTests
         Assert.Contains("Passed.", pr);
         Assert.Contains("waiting for a person", pr);
     }
+
+    [Fact]
+    public async Task Publish_lists_gate_warnings_in_the_pull_request_text()
+    {
+        using var temp = new TempFolder();
+        var item = new WorkItem("002", "Merge duplicates", "body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["x"], RiskLevel.Low);
+        var evidence = new Evidence("002", triage, new SelfReview("s", [], []), new ReviewResult(ReviewVerdict.Approve, []));
+        var decision = new GateDecision(GateOutcome.Passed, []) { Warnings = [new GateFinding("tests.count", "Test count dropped 120 -> 105: removed Ns.A.One, Ns.A.Two")] };
+
+        var result = await new LocalPublisher(temp.Path).PublishAsync(
+            new PublishRequest(item, "autopilot/002", "diff", decision, evidence), CancellationToken.None);
+
+        var pr = File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md"));
+        Assert.Contains("Passed.", pr);
+        Assert.Contains("[tests.count] Test count dropped 120 -> 105: removed Ns.A.One, Ns.A.Two", pr);
+    }
 }

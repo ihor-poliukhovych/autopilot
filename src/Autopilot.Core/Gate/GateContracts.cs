@@ -39,6 +39,15 @@ public sealed record TestFacts(
     /// </summary>
     public bool TestsCutOff { get; init; }
 
+    /// <summary>
+    /// The full names of the tests that ran on the base, read from the same report files that were counted (ADR 0061).
+    /// Null when the names could not be read, for example for a report kind that carries none.
+    /// </summary>
+    public IReadOnlyList<string>? TestNamesBefore { get; init; }
+
+    /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
+    public IReadOnlyList<string>? TestNamesAfter { get; init; }
+
     /// <summary>How long the gate waited for another task's build and test of the same base. Not the gate's own work.</summary>
     public TimeSpan Waited { get; init; }
 

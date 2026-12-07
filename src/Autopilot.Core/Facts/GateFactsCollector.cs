@@ -93,6 +93,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             TestsCutOff = cutOff,
             Waited = before.Waited,
             WaitStarted = before.WaitStarted,
+            TestNamesBefore = before.Counts.Names,
+            TestNamesAfter = after.Counts.Names,
             NewTestsOnBase = newTestsOnBase,
         };
         return new GateInput(changes, tests, evidence);
@@ -308,7 +310,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// </summary>
     public static string BaseCacheKey(string tree, string buildCommand, string testCommand, string toolVersion)
     {
-        var text = string.Join("\n", "gate-base/v2", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
+        var text = string.Join("\n", "gate-base/v3", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
@@ -416,7 +418,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             return null;
         }
 
-        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed);
+        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames };
         log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
         return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
@@ -448,8 +450,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         }
 
         var file = CacheFile(tree, testKey);
-        var entry = new BaseCacheEntry(2, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
-            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow);
+        var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
+            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
+        { TestNames = run.Counts.Names };
         if (WriteCache(file, entry))
         {
             log.AppendLine($"-> {what} result cached in {file}");
@@ -511,7 +514,11 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         int Total,
         int Skipped,
         int Failed,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt)
+    {
+        /// <summary>The names of the tests that ran (ADR 0061); null when they were not readable.</summary>
+        public IReadOnlyList<string>? TestNames { get; init; }
+    }
 
     /// <summary>
     /// Builds and tests one commit in a fresh detached worktree of its own, the way the gate does: the
@@ -748,6 +755,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     private async Task<CheckoutRun> RunAffectedAsync(string path, string label, TestPlan plan, string results, ProcessResult build, StringBuilder log, CancellationToken ct)
     {
         int files = 0, total = 0, skipped = 0, failed = 0;
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var namesComplete = true;
         var succeeded = true;
         ProcessResult? last = null;
         var ran = 0;
@@ -775,6 +784,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
             succeeded &= test.Succeeded;
             var counts = ReadCounts(folder, started, log);
+            TrxCounts.Collect(names, ref namesComplete, counts);
             files += counts.Files;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -789,7 +799,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         // No project to run here (the base of a brand new test project): zero tests, counted.
         var found = ran == 0 || files > 0;
-        return new CheckoutRun(true, succeeded, ran == 0 ? new TrxCounts(1, 0, 0, 0) : new TrxCounts(found ? files : 0, total, skipped, failed),
+        var summed = ran == 0 ? new TrxCounts(1, 0, 0, 0) { Names = [] }
+            : new TrxCounts(found ? files : 0, total, skipped, failed) { Names = namesComplete && found ? [.. names] : null };
+        return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan);
     }
 

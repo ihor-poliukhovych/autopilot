@@ -10,6 +10,30 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     public static TrxCounts None { get; } = new(0, 0, 0, 0);
 
     public bool Found => Files > 0;
+
+    /// <summary>
+    /// The full names of the tests in the counted files, each once (ADR 0061). Null when a counted file carries no
+    /// names (for example a Jest report) or no name could be read: the names are then unknown, never "none".
+    /// </summary>
+    public IReadOnlyList<string>? Names { get; init; }
+
+    // The names are extra detail about the counts, not part of them: two results with the same counts are equal.
+    public bool Equals(TrxCounts? other) =>
+        other is not null && Files == other.Files && Total == other.Total && Skipped == other.Skipped && Failed == other.Failed;
+
+    public override int GetHashCode() => HashCode.Combine(Files, Total, Skipped, Failed);
+
+    /// <summary>Adds the names of one more file to a running set; <paramref name="complete"/> turns false when the file has none.</summary>
+    internal static void Collect(SortedSet<string> all, ref bool complete, TrxCounts file)
+    {
+        if (file.Names is null)
+        {
+            complete = false;
+            return;
+        }
+
+        all.UnionWith(file.Names);
+    }
 }
 
 /// <summary>
@@ -66,6 +90,8 @@ public static class TrxTestCounts
         }
 
         int files = 0, total = 0, skipped = 0, failed = 0;
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var complete = true;
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -74,13 +100,14 @@ public static class TrxTestCounts
             }
 
             var counts = ReadFile(file);
+            TrxCounts.Collect(names, ref complete, counts);
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
             failed += counts.Failed;
         }
 
-        return new TrxCounts(files, total, skipped, failed);
+        return new TrxCounts(files, total, skipped, failed) { Names = complete && files > 0 ? [.. names] : null };
     }
 
     /// <summary>
@@ -169,7 +196,22 @@ public static class TrxTestCounts
             ?? throw new InvalidDataException($"{Path.GetFileName(path)} has no total test count.");
         var skipped = Attribute(counters, "notExecuted") ?? Attribute(counters, "skipped") ?? 0;
         var failed = (Attribute(counters, "failed") ?? 0) + (Attribute(counters, "error") ?? 0);
-        return new TrxCounts(1, total, skipped, failed);
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var result in document.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"))
+        {
+            if (result.Attribute("testName")?.Value is { } name)
+            {
+                var paren = name.IndexOf('(', StringComparison.Ordinal);
+                var full = (paren > 0 ? name[..paren] : name).Trim();
+                if (full.Length > 0)
+                {
+                    names.Add(full);
+                }
+            }
+        }
+
+        // A file that counts tests but names none: the names are unknown, not empty.
+        return new TrxCounts(1, total, skipped, failed) { Names = names.Count > 0 || total == 0 ? [.. names] : null };
     }
 
     private static int? Attribute(XElement element, string name)
