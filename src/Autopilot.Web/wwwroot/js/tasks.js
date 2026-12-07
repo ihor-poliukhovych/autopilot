@@ -1,8 +1,9 @@
+import * as api from './api.js';
 import { get, post, put } from './api.js';
 import { releaseUrl } from './release.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
-import { btn, icon as btnIcon } from './buttons.js';
+import { btn } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
 import { expandedStore, findNode } from './tree.js';
@@ -17,9 +18,12 @@ import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
 import { githubIssue } from './taskedit-lock.js';
-import { queuePlace, takeEditRequest } from './nextbar.js';
+import { queuePlace, takeEditRequest, moreMenu, undoToast } from './nextbar.js';
+import { groupModel, selectModel } from './tasks-actions.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
+// A namespace call: the tests' small api.js fakes do not all have del.
+const del = (...a) => api.del(...a);
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
 /**
@@ -83,17 +87,21 @@ function allGroups(nodes, out = []) {
  * tasks inside it; any other task shows its detail. `tree` is read when the page has none (the Pipeline page);
  * `open(id)` opens a linked task or a task of the group in the same panel.
  */
-export async function renderTaskTab(ctx, id, changed, { tree = null, open = null } = {}) {
+export async function renderTaskTab(ctx, id, changed, { tree = null, open = null, items = null } = {}) {
   const t = tree || await get(`${base(ctx.key)}/tasks/tree`).catch(() => []);
   const group = findNode(t || [], id);
   // After a change inside the group (a new task or sub-group, a move) the tab is drawn again from a fresh tree.
   const again = async () => { await changed?.(); clear(ctx.view); await renderTaskTab(ctx, id, changed, { open }); };
-  if (group && group.counts) return renderGroupPanel(ctx, group, t, open || (() => {}), again);
+  if (group && group.counts) return renderGroupPanel(ctx, group, t, open || (() => {}), again, items);
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
 
-/** A group's Task tab: description, progress, direct children and the group buttons (the panel shows number and title). */
-async function renderGroupPanel(ctx, group, tree, select, changed) {
+/**
+ * A group's Task tab: description, progress, direct children and the group's row (the panel shows number and title). The row
+ * has one blue next step for the group and ⋯ with the rest (#860, groupModel). `items` are the list items of the page; the
+ * Pipeline page has none, so the panel reads the list once.
+ */
+async function renderGroupPanel(ctx, group, tree, select, changed, items = null) {
   const { view, key } = ctx;
   const holder = h('div', { class: 'stack group-panel', 'data-part': 'group-detail' });
   view.append(holder);
@@ -102,6 +110,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
   let description = '';
   try { description = (await get(`${base(key)}/tasks/${group.id}`)).task.body || ''; }
   catch (e) { toast(e.message, true); }
+  const list = items || ((await get(`${base(key)}/tasks`).catch(() => null)) || {}).items || [];
 
   const reload = async () => { if (changed) await changed(); };
   const attach = async number => {
@@ -182,6 +191,49 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     } catch (e) { toast(e.message, true); }
   };
 
+  // "Open the final PR" exists only when the pool merges into an integration branch; the pool settings say so.
+  const total0 = c.done + c.inProgress + c.needsYou + c.notStarted;
+  let integration = true;
+  if (total0 > 0 && c.done === total0) {
+    const status = await get(`${base(key)}/pool/status`).catch(() => null);
+    if (status && status.settings && status.settings.integrationEnabled === false) integration = false;
+  }
+  const model = groupModel(group, list, { integration, canMove: targets.length > 0 });
+  const act = async (action, button) => {
+    switch (action) {
+      case 'new-task': return openForm('New task in this group', true, createIn);
+      case 'new-subgroup': return openForm('New sub-group', false, t => createIn(t, ''));
+      case 'run-pool-group': return openRunSummary();
+      case 'move-group': return openMove();
+      case 'add-ready': return busy(button, async () => {
+        const ids = model.ready;
+        try {
+          for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
+          toast(ids.length === 1 ? `Task ${ids[0]} is in the pool.` : `${ids.length} tasks added to the pool.`);
+        } catch (e) { toast(e.message, true); }
+        await reload();
+      });
+      case 'final-pr': return busy(button, async () => {
+        try {
+          const r = await post(`${base(key)}/pool/integration/pr`);
+          toast(`Draft PR opened: ${r.url}`);
+          if (r.url && globalThis.open) globalThis.open(r.url, '_blank', 'noopener');
+        } catch (e) { toast(e.message, true); }
+      });
+      case 'close-group': {
+        try { await post(`${base(key)}/tasks/${encodeURIComponent(group.id)}/close`); } catch (e) { toast(e.message, true); return undefined; }
+        await reload();
+        return undoToast(`Group #${group.id} closed.`, async () => {
+          try { await post(`${base(key)}/tasks/${encodeURIComponent(group.id)}/reopen`); toast('Group reopened.'); await reload(); } catch (e) { toast(e.message, true); }
+        });
+      }
+      case 'reopen-group':
+        try { await post(`${base(key)}/tasks/${encodeURIComponent(group.id)}/reopen`); toast('Group reopened.'); await reload(); } catch (e) { toast(e.message, true); }
+        return undefined;
+      default: return undefined;
+    }
+  };
+
   holder.append(
     h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group')),
     h('div', { class: 'card stack' },
@@ -190,11 +242,10 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
         h('span', { class: 'tree-progress group-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
           h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
         h('span', { class: 'muted small' }, `${c.done} of ${total}`))),
-    h('div', { class: 'row group-actions' },
-      h('button', { type: 'button', class: 'bt p', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
-      h('button', { type: 'button', class: 'bt', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
-      h('button', { type: 'button', class: 'bt', onclick: openMove }, 'Move group...'),
-      h('button', { type: 'button', class: 'bt', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
+    h('div', { class: 'row group-actions', 'data-part': 'group-actions' },
+      model.primary ? h('button', { type: 'button', class: 'bt p', 'data-action': model.primary.action, onclick: ev => act(model.primary.action, ev.currentTarget) }, model.primary.label) : null,
+      moreMenu(model.menu, act, { part: 'group-menu', title: 'More group actions' }),
+      h('span', { class: 'muted small group-line', 'data-part': 'group-line' }, model.line)),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
@@ -213,9 +264,9 @@ const PLUS = 'M6 1v10M1 6h10';
 const LOUPE = 'M5.5 9.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM8.5 8.5l3 3';
 
 /**
- * The task list (#572, the new look). The head is built once: the stats strip (each count is also the triage filter), the
- * live indicator, Group and "+ New task"; under it one row of the shared filter chips, the Flat list toggle, Clear, the
- * search and "N of M". A load reads every open task and the tree; the chips, the search and the sort work on that copy,
+ * The task list (#572, the new look; buttons #860). The head is built once: the triage filter (each count is also a filter,
+ * "In the pool" too), then quiet Select and View ▾ and an outlined "+ New task" (blue only while the list is empty); under it
+ * one row of the shared filter chips, Clear, the search and "N of M". View ▾ holds Flat list, the Labels column and grouping. A load reads every open task and the tree; the chips, the search and the sort work on that copy,
  * so they send no request. Without a filter the table is the group tree; a filter keeps the groups of matching tasks.
  */
 async function renderList(ctx, sel, select) {
@@ -251,14 +302,12 @@ async function renderList(ctx, sel, select) {
   const chips = Object.fromEntries(CHIPS.map(([k, label]) => [k, filterChip({ key: k, label, selected: filter[k], onChange: values => { filter[k] = values; paint(); } })]));
   const stats = h('div', { class: 'tb-stats', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks by triage' });
   const controls = h('div', { class: 'tb-controls' });
-  const viewToggle = h('button', { type: 'button', class: 'bt tb-view', 'aria-pressed': String(flat), title: 'Show the tasks without their groups',
-    onclick: () => { flat = !flat; viewToggle.setAttribute('aria-pressed', String(flat)); try { localStorage.setItem(viewKey, flat ? 'flat' : 'tree'); } catch { /* ignore */ } paint(); } }, 'Flat list');
   const clearBtn = h('button', { type: 'button', class: 'bt g tb-btn tb-clear', hidden: true, onclick: () => clearFilter() }, 'Clear');
   const shown = h('span', { class: 'muted tb-shown' });
   const head = h('div', { class: 'tasks-head', 'data-part': 'tasks-head' },
     h('div', { class: 'tasks-toolbar', 'data-part': 'tasks-toolbar' }, stats, controls),
     h('div', { class: 'filters tb-filters', 'data-part': 'task-search' },
-      CHIPS.map(([k]) => chips[k]), viewToggle, clearBtn,
+      CHIPS.map(([k]) => chips[k]), clearBtn,
       h('label', { class: 'tb-searchbox' }, svgIcon(LOUPE, 13, 13), search), shown));
   const notes = h('div', { class: 'stack' });
   const bar = h('div', { class: 'card row between bulk-bar', 'data-part': 'selection-bar', hidden: true });
@@ -273,7 +322,13 @@ async function renderList(ctx, sel, select) {
     for (const [k] of CHIPS) chips[k].choose(filter[k]);
     paint();
   }
-  const pickTriage = value => { filter.triage = value ? [value] : []; chips.triage.choose(filter.triage); paint(); };
+  // One tab of the triage filter at a time: a triage value, or "In the pool" (the tasks in the pool queue, #860).
+  const pickTriage = value => {
+    filter.pool = value === 'pool';
+    filter.triage = value && value !== 'pool' ? [value] : [];
+    chips.triage.choose(filter.triage);
+    paint();
+  };
 
   function paintHead() {
     const hasTasks = data.counts.all > 0;
@@ -281,38 +336,54 @@ async function renderList(ctx, sel, select) {
     if (hasTasks) {
       const seg = h('div', { class: 'bt-seg', 'data-part': 'triage-segments' });
       for (const [value, label, count] of STATES) {
-        const on = value ? filter.triage.length === 1 && filter.triage[0] === value : !filter.triage.length;
+        const on = !filter.pool && (value ? filter.triage.length === 1 && filter.triage[0] === value : !filter.triage.length);
         seg.append(h('button', {
           type: 'button', class: `bt-seg-item tb-stat${on ? ' active' : ''}${value === 'needs-human' && data.counts[count] > 0 ? ' hot' : ''}`,
           'aria-pressed': String(on), onclick: () => pickTriage(value),
         }, label, h('span', { class: 'bt-c tb-stat-count' }, String(data.counts[count]))));
       }
-      stats.append(seg);
       const pooled = data.items.filter(i => i.inPool).length;
-      stats.append(h('span', { class: 'tb-stat-plain muted' }, 'In the pool ', h('b', { class: 'tb-stat-count' }, String(pooled))));
+      seg.append(h('button', {
+        type: 'button', class: `bt-seg-item tb-stat tb-pool${filter.pool ? ' active' : ''}`, 'data-value': 'pool',
+        'aria-pressed': String(!!filter.pool), title: 'Show only the tasks in the pool queue', onclick: () => pickTriage('pool'),
+      }, 'In the pool', h('span', { class: 'bt-c tb-stat-count' }, String(pooled))));
+      stats.append(seg);
     }
     clear(controls);
-    if (hasTasks) controls.append(selectButton(), columnsMenu());
-    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), btn({ label: 'New task', kind: 'primary', icon: 'plus', attrs: { class: 'tb-btn tb-new', 'aria-label': '+ New task' }, onclick: () => showAddForm(ctx, holder, load) }));
+    if (hasTasks) controls.append(selectButton(), viewMenu());
+    // "+ New task" is outlined; blue only while the list is empty, when adding a task is the one next step.
+    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), btn({ label: 'New task', kind: hasTasks ? 'secondary' : 'primary', icon: 'plus', attrs: { class: 'tb-btn tb-new', 'aria-label': '+ New task' }, onclick: () => showAddForm(ctx, holder, load) }));
   }
 
-  // The Select toggle: the same label whether on or off, only the pressed state changes; turning it off hides the checkboxes and the bar.
+  // The Select toggle (quiet): the same label whether on or off, only the pressed state changes; turning it off hides the checkboxes and the bar.
   function selectButton() {
-    return btn({ label: 'Select', icon: 'select', pressed: selectMode, attrs: { class: 'tb-btn tb-select', 'data-action': 'select-mode' }, title: 'Tick tasks to act on several at once',
+    return btn({ label: 'Select', kind: 'text', icon: 'select', pressed: selectMode, attrs: { class: 'tb-btn tb-quiet tb-select', 'data-action': 'select-mode' }, title: 'Tick tasks to act on several at once',
       onclick: () => { selectMode = !selectMode; if (!selectMode) selected.clear(); paint(); } });
   }
-  // Columns menu: Labels is off by default; the choice is remembered.
-  function columnsMenu() {
-    const menu = h('details', { class: 'tb-menu', 'data-part': 'columns-menu' });
-    const box = h('input', { type: 'checkbox', 'aria-label': 'Labels' });
-    box.checked = showLabels;
-    box.addEventListener('change', () => {
-      showLabels = box.checked;
-      try { localStorage.setItem(columnsKey, JSON.stringify({ labels: showLabels })); } catch { /* not remembered */ }
-      paint();
-    });
-    menu.append(h('summary', { class: 'bt tb-btn', 'aria-label': 'Columns' }, btnIcon('columns'), 'Columns ▾'),
-      h('div', { class: 'tb-menu-list card stack' }, h('label', { class: 'row' }, box, 'Labels')));
+  // View ▾ (quiet, #860): how the list looks (Flat list, the Labels column; both remembered), then the grouping of local tasks.
+  function viewMenu() {
+    const menu = h('details', { class: 'tb-menu', 'data-part': 'view-menu' });
+    const close = () => { menu.open = false; };
+    const toggle = (label, on, cls, title, flip) => h('button', { type: 'button', role: 'menuitemcheckbox', class: `bt g tb-mi ${cls}`, 'aria-checked': String(on), 'aria-pressed': String(on), title,
+      onclick: () => { close(); flip(); paint(); } }, h('span', { class: 'tb-tick', 'aria-hidden': 'true' }, on ? '✓' : ''), label);
+    menu.append(h('summary', { class: 'bt g tb-btn tb-quiet', 'aria-label': 'View' }, 'View ▾'),
+      h('div', { class: 'tb-menu-list card stack', role: 'menu' },
+        toggle('Flat list', flat, 'tb-view', 'Show the tasks without their groups', () => {
+          flat = !flat;
+          try { localStorage.setItem(viewKey, flat ? 'flat' : 'tree'); } catch { /* ignore */ }
+        }),
+        toggle('Labels column', showLabels, 'tb-labels', 'Show the labels of each task', () => {
+          showLabels = !showLabels;
+          try { localStorage.setItem(columnsKey, JSON.stringify({ labels: showLabels })); } catch { /* not remembered */ }
+        }),
+        data.localTasks ? [
+          h('div', { class: 'nb-sep', role: 'separator' }),
+          h('button', { type: 'button', role: 'menuitem', class: 'bt g tb-mi', 'data-action': 'group-automatically', onclick: async () => { close(); await groupAutomatically(key, go); } }, 'Group automatically'),
+          h('button', { type: 'button', role: 'menuitem', class: 'bt g tb-mi', 'data-action': 'undo-grouping', onclick: async () => {
+            close();
+            try { const r = await post(`${base(key)}/tasks/grouping/undo`); toast(`Grouping undone: ${r.restored} tasks restored.`); await go(); }
+            catch (e) { toast(e.message, true); }
+          } }, 'Undo last grouping')] : null));
     return menu;
   }
 
@@ -348,24 +419,34 @@ async function renderList(ctx, sel, select) {
           h('span', { class: 'tree-progress-fill', style: `width:${Math.round(100 * queue.done / queue.total)}%` }))));
       return;
     }
+    // One blue action that fits every ticked row, the rest in ⋯, a quiet Clear (#860, selectModel).
+    const byId = new Map(((data && data.items) || []).map(i => [String(i.id), i]));
+    const model = selectModel([...selected].map(id => byId.get(String(id)) || null), { groups: groups.length > 0 });
     const picker = h('select', { 'aria-label': 'Move to group', hidden: true },
       h('option', { value: '' }, 'Pick a group'),
       groups.map(g => h('option', { value: String(g.id) }, `#${g.id} ${g.title}`)));
     picker.addEventListener('change', () => { if (picker.value) moveTo([...selected], Number(picker.value)); });
+    const each = async (ids, call, done) => {
+      try { for (const id of ids) await call(id); toast(done(ids.length)); } catch (e) { toast(e.message, true); }
+      await load().catch(() => {});
+    };
+    const act = (action, button) => {
+      const ids = [...selected];
+      switch (action) {
+        case 'add-to-pool': return busy(button, () => each(ids, id => post(`${base(key)}/pool`, { id: String(id) }), n => (n === 1 ? 'Added to the pool.' : `${n} tasks added to the pool.`)));
+        case 'remove-from-pool': return each(ids, id => del(`${base(key)}/pool/${encodeURIComponent(id)}`), n => (n === 1 ? 'Removed from the pool.' : `${n} tasks removed from the pool.`));
+        case 'triage-again': return triageAgain(ids);
+        case 'move': picker.hidden = false; picker.focus(); return undefined;
+        default: return undefined;
+      }
+    };
     bar.append(
-      h('span', {}, `${selected.size} selected`),
+      h('span', { 'data-part': 'selection-count' }, model.say),
       h('div', { class: 'row' },
-        groups.length ? h('button', { type: 'button', class: 'bt', onclick: () => { picker.hidden = !picker.hidden; } }, 'Move') : null,
         picker,
-        h('button', { type: 'button', class: 'bt', onclick: async () => {
-          const ids = [...selected];
-          try {
-            for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
-            toast(ids.length === 1 ? 'Added to the pool.' : `${ids.length} tasks added to the pool.`);
-          } catch (e) { toast(e.message, true); }
-        } }, 'Add to the pool'),
-        h('button', { type: 'button', class: 'bt', 'data-action': 'triage-again', onclick: () => triageAgain([...selected]) }, 'Triage again'),
-        h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-selection', onclick: () => { selected.clear(); paint(); } }, 'Clear selection')));
+        model.primary ? h('button', { type: 'button', class: 'bt p', 'data-action': model.primary.action, onclick: ev => act(model.primary.action, ev.currentTarget) }, model.primary.label) : null,
+        moreMenu(model.menu, act, { part: 'selection-menu', title: 'More actions for the selected tasks' }),
+        h('button', { type: 'button', class: 'bt g tb-quiet', 'data-action': 'clear-selection', onclick: () => { selected.clear(); paint(); } }, 'Clear')));
   }
 
   const moveTo = async (ids, parentId) => {
@@ -407,7 +488,7 @@ async function renderList(ctx, sel, select) {
     box.hidden = false;
     if (!entries.length) {
       box.hidden = true;
-      empty.append(h('div', { class: 'card' }, emptyState(data.localTasks ? 'Write down one thing you want done. It does not need to be perfect: triage tells you what is missing.' : 'No open work items were found in the tracker.', data.localTasks ? { label: 'Add a task', onclick: () => showAddForm(ctx, holder, load) } : { label: 'Check the task source', href: `#/p/${encodeURIComponent(key)}/settings` }, data.localTasks ? 'No tasks yet' : 'Nothing to show')));
+      empty.append(h('div', { class: 'card' }, emptyState(data.localTasks ? 'Write down one thing you want done with "+ New task". It does not need to be perfect: triage tells you what is missing.' : 'No open work items were found in the tracker.', data.localTasks ? null : { label: 'Check the task source', href: `#/p/${encodeURIComponent(key)}/settings` }, data.localTasks ? 'No tasks yet' : 'Nothing to show')));
       paintBar(groups);
       return;
     }
@@ -426,7 +507,6 @@ async function renderList(ctx, sel, select) {
     renderTable(box, rows, {
       narrow: !!sel.id || phoneWidth(), cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [], selectMode, showLabels,
       onSelect: select, onRepaint: paint, check, sort,
-      onTriage: (button, id) => startTriage(button, key, id, () => load().catch(() => {})),
       onSort: next => { sort = next; paint(); },
       onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
     });
@@ -478,22 +558,6 @@ async function renderList(ctx, sel, select) {
   await load();
   mountLive(live);
   return () => { stopped = true; if (phoneQuery && phoneQuery.removeEventListener) phoneQuery.removeEventListener('change', onPhone); if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
-}
-
-/** The "Group" menu of the toolbar: group the ungrouped tasks by title scope (with a preview) and undo the last grouping. */
-function groupMenu(ctx, reload) {
-  const { key } = ctx;
-  const menu = h('details', { class: 'tb-menu', 'data-part': 'group-menu' });
-  const close = () => { menu.open = false; };
-  menu.append(h('summary', { class: 'bt tb-btn' }, 'Group ▾'),
-    h('div', { class: 'tb-menu-list card stack' },
-      h('button', { type: 'button', onclick: async () => { close(); await groupAutomatically(key, reload); } }, 'Group automatically'),
-      h('button', { type: 'button', onclick: async () => {
-        close();
-        try { const r = await post(`${base(key)}/tasks/grouping/undo`); toast(`Grouping undone: ${r.restored} tasks restored.`); await reload(); }
-        catch (e) { toast(e.message, true); }
-      } }, 'Undo last grouping')));
-  return menu;
 }
 
 /** Shows the proposal (nothing is changed yet); applies the groups with their edited names only after the person confirms. */
@@ -644,7 +708,7 @@ async function renderTaskPanel(ctx, sel, changed) {
   };
   paint();
   refresh().then(paint).catch(() => {});
-  await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open });
+  await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
   if (steps && ((state.tab && state.tab !== 'task') || (steps.live && !card))) paint();
@@ -732,11 +796,14 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         // Tracker task: the workspace has no copy of it. This is information, not an error.
         holder.append(h('div', { class: 'card stack', 'data-part': 'tracker-empty' },
           h('p', { class: 'task-note muted', role: 'note' }, e.message),
-          emptyState(`Task #${number} lives in the tracker, so its text and history are not shown here. Open it in the tracker to read or edit it, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
+          emptyState(`Task #${number} is not imported from the tracker yet, so its text and history are not shown here. Open it in the tracker to read or edit it, import the work items in Settings to read it here, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
       } else holder.append(h('div', { class: 'banner bad' }, e.message));
       return;
     }
     const t = detail.task;
+    // The imported copy of a tracker's work item is read only; its actions go by the tracker id (detail.workItemId).
+    const wid = detail.workItemId ?? t.id;
+    const locked = !!detail.readOnly;
     const tr = detail.triage;
     const pill = triagePill({ triage: tr });
     const deps = dependsOn(t.labels);
@@ -752,7 +819,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
-      inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
+      inPanel ? null : h('h1', {}, `#${wid} ${t.title}`),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text)),
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
@@ -761,12 +828,12 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         githubIssue(t) ? fact('Source', h('a', { class: 'chip', 'data-part': 'task-github', href: githubIssue(t).url, target: '_blank', rel: 'noopener noreferrer' }, githubIssue(t).text + ' ↗')) : null,
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
-      modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
-      editing
+      locked ? null : modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
+      editing && !locked
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
-      editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, { onEdit: () => { editing = true; load(); } }),
-      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
+      editing && !locked ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, locked ? {} : { onEdit: () => { editing = true; load(); } }),
+      commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
         detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);

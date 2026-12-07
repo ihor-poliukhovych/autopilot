@@ -173,7 +173,8 @@ async function route() {
   }
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;
-  headerPause.setPage(r.name === 'project' ? r.key : null);
+  // The Pool page says the pause in its own state line, with the one Resume and the one Sign in (#858).
+  headerPause.setPage(r.name === 'project' ? r.key : null, { hidden: r.name === 'project' && projectPage(r.tab) === 'pool' });
   currentKey = r.name === 'project' ? r.key : null;
   if (currentKey && state.projects.some(p => p.key === currentKey)) { rememberProject(localStorage, currentKey); touchRecent(localStorage, currentKey); }
   switcher.update(state.projects, currentKey);

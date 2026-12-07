@@ -17,7 +17,7 @@ const settings = key => ({ concurrency: key === 'alpha' ? 3 : 1, maxConcurrency:
 const alphaStatus = () => ({
   status: 'Idle', subStatus: '', busy: false, pause: { reason: 'Alpha usage limit', retryAt: null, accountProblem: false }, queue: [{ id: '501', title: 'Alpha queued task', readiness: 'ready' }],
   slots: [{ id: '502', title: 'Alpha running task', state: 'running', stage: 'implement', attempt: 1, since: new Date().toISOString() }], parked: [], settings: settings('alpha'),
-  integration: { enabled: true, baseBranch: 'main', branch: 'integration/alpha', merges: [{ workItemId: '1', taskBranch: 'a', mergedAt: new Date().toISOString() }] },
+  integration: { enabled: true, baseBranch: 'main', branch: 'integration/alpha', finalPrUrl: 'https://example.test/pr/1', merges: [{ workItemId: '1', taskBranch: 'a', mergedAt: new Date().toISOString() }] },
   agentRunsToday: 145, waitCounts: { slot: 1, you: 0, other: 0, pool: 0 }, progress: { done: 145, total: 153, inRun: 8 },
   timeline: [{ time: new Date().toISOString(), event: 'TaskMerged', taskId: '501', detail: 'Alpha merged #501' }], estimate: null,
 });

@@ -167,7 +167,44 @@ ol.rules { padding-left: 20px; color: var(--muted); max-width: 1100px; } ol.rule
 <span class="mi">1</span><span class="was">A small ↻ with no name next to every "Ready" (it triages the row again).</span><span>Gone from the rows: Triage again is in the task's ⋯ and in the Select bar. The pill stays.</span>
 <span class="mi">2</span><span class="was">"Flat list" box next to the filters.</span><span>Moved into the "View" menu.</span>
 <span class="mi">3</span><span class="was">Select, Columns, Group, New task: four boxes, New task blue.</span><span>Select and View ▾ quiet; "+ New task" outlined (blue only when the list is empty).</span>
-<span class="mi">4</span><span class="was">"In the pool 35" looks like a filter tab but is text.</span><span>A real filter tab.</span></div><p class="keep"><b>Unchanged:</b> the tree with groups and sub-groups, the progress bars, the Ready pills, the step dots, the times.</p><p class="keep">Next in detail: the group panel (a group selected) and the Select bar.</p>
+<span class="mi">4</span><span class="was">"In the pool 35" looks like a filter tab but is text.</span><span>A real filter tab.</span></div><p class="keep"><b>Unchanged:</b> the tree with groups and sub-groups, the progress bars, the Ready pills, the step dots, the times.</p><p class="keep">Next in detail: the <a class="a" href="#group">group panel</a> (a group selected) and the <a class="a" href="#select">Select bar</a>.</p>
+
+<h2 id="group">Group panel</h2><p class="lead">A group selected in the list. Today four equal buttons, the blue one is "+ New task in this group". After: one blue button for the group's next step, ⋯ for the rest. The description, the progress bar and "Inside this group" stay as they are.</p>
+<p class="cap">Today</p><div class="shot"><div class="sc">
+<img src="before-group.jpg" alt="">
+<span class="mk" style="left:388px;top:524px">1</span>
+</div></div><p class="cap after">After</p><div class="shot"><div class="sc">
+<img src="before-group.jpg" alt="">
+<div class="pt hl" style="left:399px;top:522px;width:560px;height:34px;background:#252422;"><span class="bt p">Add 4 ready to the pool</span><span class="bt i">⋯</span><span class="mu">4 open tasks are ready and not in the pool</span></div>
+<div class="pt hl" style="left:574px;top:562px;width:250px;height:170px;align-items:stretch;"><div class="menu"><div>+ New task in this group</div><div>+ New sub-group</div><div>Run pool for this group…</div><div>Move group…</div><hr><div class="red">Close group <small>Undo for 10 s</small></div></div></div>
+<span class="mk" style="left:388px;top:524px">1</span>
+<span class="mk" style="left:838px;top:572px">2</span>
+</div></div>
+<p class="cap after">After, in the other states (the same place, no other change)</p>
+<div class="box pad stack" style="max-width:960px">
+<div class="row"><span class="bt p">Open the final PR</span><span class="bt i">⋯</span><span class="mu">Every task of the group is done. The final PR takes the integration branch to main.</span></div>
+<div class="row" style="margin-top:10px"><span class="bt i">⋯</span><span class="mu">Nothing waits on you: no ready task is outside the pool.</span></div>
+</div>
+<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
+<span class="mi">1</span><span class="was">Four boxes: "+ New task in this group" (blue), "+ New sub-group", "Move group...", "Run pool for this group".</span><span>One blue next step for the group, then ⋯, then a muted line that says why. "Add N ready to the pool" when some ready tasks are not in the pool; "Open the final PR" when every task is done; no blue button when nothing waits.</span>
+<span class="mi">2</span><span class="was">No menu; there is no way to close a group here.</span><span>⋯ holds the rest in flow order: + New task in this group, + New sub-group, Run pool for this group…, Move group…, then Close group last, in red, with Undo for 10 s in a toast instead of "Are you sure?".</span></div>
+<p class="keep"><b>Unchanged:</b> the head, the GROUP chip, the description, the progress bar, the list "Inside this group" with its states, the forms that open under the buttons (new task, new sub-group, move, the run summary).</p>
+
+<h2 id="select">Select bar</h2><p class="lead">Select on, three rows ticked. Today four boxes of the same weight. After: one blue action that fits every ticked row, the rest in ⋯, and a quiet Clear.</p>
+<p class="cap">Today</p><div class="shot"><div class="sc">
+<img src="before-select.jpg" alt="">
+<span class="mk" style="left:972px;top:246px">1</span>
+</div></div><p class="cap after">After</p><div class="shot"><div class="sc">
+<img src="before-select.jpg" alt="">
+<div class="pt r hl" style="left:985px;top:231px;width:377px;height:30px;background:#252422;"><span class="bt p">Add to the pool</span><span class="bt i">⋯</span><span class="bt q">Clear</span></div>
+<div class="pt hl" style="left:1104px;top:268px;width:200px;height:72px;align-items:stretch;"><div class="menu"><div>Triage again</div><div>Move to a group…</div></div></div>
+<span class="mk" style="left:972px;top:246px">1</span>
+<span class="mk" style="left:1090px;top:280px">2</span>
+</div></div>
+<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
+<span class="mi">1</span><span class="was">Move, Add to the pool, Triage again: three outlined boxes, then the "Clear selection" link.</span><span>"Add to the pool" blue, only when it fits every ticked row (none of them is in the pool already); otherwise no blue button. Then ⋯, then a quiet "Clear".</span>
+<span class="mi">2</span><span class="was">Triage again and Move sit in the bar.</span><span>⋯: Triage again (it left the rows, see 1 above), Move to a group… (only when the project has groups), and Remove from the pool when every ticked row is in the pool.</span></div>
+<p class="keep"><b>Unchanged:</b> "3 selected", the checkboxes, the rows, the triage progress bar while Triage again runs ("Triage again · 1 of 3", Stop after this one).</p>
 </div><script>
 function fit(){ for (const s of document.querySelectorAll('.shot')) { const k = s.clientWidth / 1400; const sc = s.firstElementChild; sc.style.transform = 'scale(' + k + ')'; s.style.height = (900 * k) + 'px'; } }
 addEventListener('resize', fit); fit();

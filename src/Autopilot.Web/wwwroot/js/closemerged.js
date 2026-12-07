@@ -18,7 +18,8 @@ const lookup = (key, path, fresh = false) => {
 
 export function closeMergedButton(key, reload) {
   const path = `/projects/${encodeURIComponent(key)}/tasks`;
-  const button = h('button', { type: 'button', class: 'bt tb-btn', 'data-action': 'close-merged', hidden: true }, 'Close tasks that are already merged');
+  // A text button (#860): the toolbar keeps "+ New task" as its one outlined button.
+  const button = h('button', { type: 'button', class: 'bt g tb-btn', 'data-action': 'close-merged', hidden: true }, 'Close tasks that are already merged');
   const count = n => `${n} task${n === 1 ? '' : 's'}`;
   button.onclick = async () => {
     let found;

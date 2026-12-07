@@ -245,6 +245,53 @@ Every write looks at the work item first, so running the same step again changes
 Pull requests are always drafts. The module can create one and change its title and description;
 it has no call that marks one ready, votes, sets auto-complete or completes it. A person does that.
 
+### Comments on the work item at task events (`sync.writeBack`)
+
+Autopilot can write to the work item of a task when something happens to the task in the pool: a comment from a
+template, a tag, a state. It is off by default and has a preview mode that sends nothing (ADR 0073). The setting
+is at the top level of `autopilot.json`, not in the module block, because it is the same for every tracker:
+
+```json
+{
+  "sync": {
+    "writeBack": {
+      "mode": "preview",
+      "events": {
+        "started": { "comment": "Autopilot started task #{taskNumber}.", "state": "Active" },
+        "pull-request": { "comment": "Draft pull request: {pullRequest}\nBranch: {branch}", "tag": "has-pr" },
+        "needs-human": { "comment": "A person has to answer before the agent goes on:\n{reason}" },
+        "merged": { "comment": "Merged into the integration branch. {pullRequest}" },
+        "failed": { "comment": "The run failed: {reason}" }
+      }
+    }
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `mode` | `off` (default): nothing. `preview`: what would be written is recorded on the task's history and nothing is sent. `on`: it is written |
+| `events` | One rule per event: `queued`, `started`, `pull-request`, `needs-human`, `merged`, `done`, `failed`. An event without a rule writes nothing |
+| `comment` | Plain text, one paragraph per line; https addresses become links. Placeholders: `{taskNumber}`, `{externalId}`, `{title}`, `{event}`, `{state}`, `{branch}`, `{pullRequest}`, `{reason}` (the question for `needs-human`, the reason for `failed`) |
+| `tag` | One tag, added when the item does not have it |
+| `state` | The exact state name of the work item type. An item already Closed, Done, Removed or Completed is never moved |
+
+- **Which item**: the task's external id, which is the work item number for an imported item. A task without one is
+  not written back.
+- **Who writes**: the identity of the module's `auth` setting. The `modules.publisher` block wins over
+  `modules.workItems`, so `"auth": "service-principal"` in the publisher block makes the service principal the author
+  of the comments while the items are still read with another sign-in.
+- **Once**: one event of one task writes one comment. The comment ends with `ref:event:<key>`; when that line is
+  already on the item nothing is posted, also after a restart or a retry.
+- **Retries**: a failed write is tried again after 5 s, 30 s, 2 min and 10 min beside the pool, and again when the
+  next pool run starts. The pool never waits for it.
+- **Where to see it**: the History tab of the task lists every write, preview, refusal and failure with the comment
+  text. `autopilot sync write-back [--limit N]` lists the last ones of the project with their result (`sent`,
+  `preview`, `pending`, `failing`, `refused`).
+- A comment in which a token, key, password or connection string is found is refused and not sent.
+- Start with `"mode": "preview"`, run the pool, read the history of a task, then set `"mode": "on"`. Events seen in
+  preview are not sent afterwards.
+
 ## 7. Looking at the query and checking the connection
 
 ```powershell

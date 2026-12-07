@@ -61,7 +61,7 @@ public sealed class PoolQueueRowTests
         var v = Eval("m.queueRowView({ id: '3', readiness: 'needs an answer' }, null, { code: 'question', group: 'you', text: 'your answer needed: triage asked a question' })");
         Assert.Equal("Needs a person", v.GetProperty("chip").GetString());
         Assert.Equal("Your answer needed: triage asked a question.", v.GetProperty("reason").GetString());
-        Assert.Equal(JsonValueKind.Null, v.GetProperty("action").ValueKind);
+        Assert.Equal("answer", v.GetProperty("action").GetString()); // #858: "Answer ↗" to the Inbox
         var running = Eval("m.queueRowView({ id: '3', readiness: 'ready' }, { state: 'running' }, null)");
         Assert.Equal("Running", running.GetProperty("chip").GetString());
         Assert.Equal("", running.GetProperty("reason").GetString());
@@ -76,7 +76,7 @@ public sealed class PoolQueueRowTests
         var row = js[js.IndexOf("const v = queueRowView(", StringComparison.Ordinal)..js.IndexOf("list.addEventListener('keydown'", StringComparison.Ordinal)];
         Assert.Single(Regex.Matches(row, "data-part': 'pool-q-chip'")); // #648: one short note, the reason is in the row's tooltip
         Assert.DoesNotContain("pool-q-reason", row);
-        Assert.Equal(2, Regex.Matches(row, "'data-part': 'pool-q-action'").Count); // the one action is Put back or Triage, never both
+        Assert.Equal(3, Regex.Matches(row, "'data-part': 'pool-q-action'").Count); // the one action is Put back, Triage or Answer ↗, never two
         Assert.Contains("/tasks/${encodeURIComponent(id)}/triage", js);
     }
 

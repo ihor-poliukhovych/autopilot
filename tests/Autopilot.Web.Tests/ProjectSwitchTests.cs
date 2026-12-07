@@ -221,6 +221,7 @@ public sealed class ProjectSwitchTests
         var js = WwwrootFiles.Read("js/settings.js");
         Assert.Contains("id: 'project-display-name'", js);
         Assert.Contains("put(`${base(key)}/name`, { displayName: name })", js);
-        Assert.Contains("'data-action': 'rename-project'", js);
+        Assert.DoesNotContain("Save name", js, StringComparison.Ordinal); // #859: the rename is saved by the one Save of the bar
+        Assert.Contains("'data-action': 'save-settings'", js);
     }
 }

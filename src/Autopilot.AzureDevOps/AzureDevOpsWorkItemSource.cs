@@ -148,6 +148,6 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
         return items.FirstOrDefault();
     }
 
-    private static bool TryParseId(string? id, out int number) =>
+    internal static bool TryParseId(string? id, out int number) =>
         int.TryParse(id?.Trim().TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
 }

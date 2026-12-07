@@ -207,8 +207,8 @@ public sealed class PoolStatusMappingTests
     {
         var js = WwwrootFiles.Read("js/pool.js");
         Assert.Contains("post(`${base(key)}/pool/pause`)", js);
-        Assert.Contains("? [status?.pause ? null : pause, status?.pause?.stopsRunning ? null : pauseNow]", js);
-        Assert.Contains("'Pause pool')", js);
+        Assert.Contains("line.pause ? h('button', { type: 'button', class: 'bt', 'data-action': 'pause'", js); // #858: "Pause", outlined
+        Assert.Contains("'Pause')", js);
     }
 
     [Fact]

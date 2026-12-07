@@ -105,6 +105,15 @@ public sealed record TaskDetailView(
 {
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
+
+    /// <summary>
+    /// The id the list, triage, the pool and runs use for this task: the tracker id for an imported work item, the
+    /// task number otherwise. The page starts, triages and queues the task by this id.
+    /// </summary>
+    public string WorkItemId { get; init; } = Task.Id;
+
+    /// <summary>True for the imported copy of a tracker's work item: it is read here and changed in the tracker.</summary>
+    public bool ReadOnly { get; init; }
 }
 
 public sealed record RunStatus(bool Busy, int? Pid, string? Owner);
@@ -295,15 +304,27 @@ public sealed class TaskOperations(WebUiOptions options)
         // A tracker project's tasks are the ones imported into the workspace; they are read here, not changed.
         var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
         var source = tracker ? new LocalTaskService(scope.Workspace, scope.Project.Key) : Local(scope);
-        var detail = source.Show(number) ?? throw new NotFoundException($"There is no task {number}.");
-        var triage = await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(detail.Task), ct).ConfigureAwait(false);
-        var job = scope.Jobs.List().FirstOrDefault(j => j.Kind == JobKinds.Triage && j.WorkItemId == detail.Task.Id);
+        var detail = (tracker ? source.Show(ImportedNumber(source, number)) : source.Show(number))
+            ?? throw new NotFoundException(tracker
+                ? $"Work item {number} is not imported into the workspace. The tasks of this project live in its tracker; open it there, or triage it, start it or add it to the pool from the task list."
+                : $"There is no task {number}.");
+        // Triage, jobs, the pool and runs of a tracker project know the item by its tracker id, not by the copy's number.
+        var workItemId = tracker ? detail.Task.ExternalId ?? detail.Task.Id : detail.Task.Id;
+        var triage = await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(detail.Task) with { Id = workItemId }, ct).ConfigureAwait(false);
+        var job = scope.Jobs.List().FirstOrDefault(j => j.Kind == JobKinds.Triage && j.WorkItemId == workItemId);
         // Only a tracker project has a last sync time; a local project has no tracker to read from.
         var lastSynced = tracker ? source.LastSyncedAt() : null;
         // The Spec tab: the kind of task and the parts of its Spec section, read with the project's own UI rule.
         var spec = Autopilot.Core.Spec.SpecSummary.Of(SpecRule(scope), LocalTaskWorkItemSource.ToItem(detail.Task));
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec);
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) { WorkItemId = workItemId, ReadOnly = tracker };
     }
+
+    /// <summary>
+    /// The number of the imported copy a tracker project's page asks for. The page knows a work item by its tracker
+    /// id, so that is looked up first; a number that is no tracker id is taken as the copy's own number.
+    /// </summary>
+    internal static int ImportedNumber(LocalTaskService tasks, int idOrNumber) =>
+        tasks.FindByExternalId(idOrNumber.ToString(System.Globalization.CultureInfo.InvariantCulture))?.Number ?? idOrNumber;
 
     // A project without a readable settings file uses the built-in rule.
     private static Autopilot.Core.Config.SpecConfig SpecRule(ProjectScope scope)

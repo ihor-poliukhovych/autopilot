@@ -13,8 +13,8 @@ public sealed class RunsRedirectTests
     private const string FakeApi = "export const get = () => {}; export const post = () => {}; export const put = () => {};\n";
 
     private const string Script = """
-        import { pipelineHref, isOldRuns } from './pipelinelink.js';
-        import { matches } from './pipeline.js';
+        import { pipelineHref, pipelineLogHref, isOldRuns } from './pipelinelink.js';
+        import { matches, logFromRest, taskFromRest } from './pipeline.js';
         const items = [{ id: 1 }, { id: 2 }, { id: 3 }];
         const active = new Set(['2']);
         const c = { labels: [] };
@@ -25,6 +25,9 @@ public sealed class RunsRedirectTests
           running: items.filter(i => matches(i, c, { running: true, active })).map(i => i.id),
           all: items.filter(i => matches(i, c, { running: false, active })).map(i => i.id),
           noHint: items.filter(i => matches(i, c, {})).map(i => i.id),
+          logHref: pipelineLogHref('my key', 7),
+          logTask: taskFromRest(['7', 'log']),
+          log: [logFromRest(['7', 'log']), logFromRest(['7']), logFromRest(['running', 'log']), logFromRest(['job', 'log']), logFromRest(['7', 'diff'])],
         }));
         """;
 
@@ -116,5 +119,15 @@ public sealed class RunsRedirectTests
         Assert.Equal([1, 2, 3], r.GetProperty("all").EnumerateArray().Select(x => x.GetInt32()));
         Assert.Equal([1, 2, 3], r.GetProperty("noHint").EnumerateArray().Select(x => x.GetInt32()));
         Assert.Contains("running: initialRunning(rest, key)", File.ReadAllText(Wwwroot("js/pipeline.js")));
+    }
+
+    [Fact]
+    public void The_live_log_address_opens_the_task_with_its_jobs_and_log()
+    {
+        // The Pool row's "Live log" (#858): #/p/<key>/pipeline/<id>/log selects the task and scrolls to its jobs once.
+        if (RunNode() is not { } r) return;
+        Assert.Equal("#/p/my%20key/pipeline/7/log", r.GetProperty("logHref").GetString());
+        Assert.Equal("7", r.GetProperty("logTask").GetString());
+        Assert.Equal([true, false, false, false, false], r.GetProperty("log").EnumerateArray().Select(e => e.GetBoolean()).ToArray());
     }
 }

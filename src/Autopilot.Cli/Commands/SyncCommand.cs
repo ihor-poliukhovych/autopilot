@@ -20,6 +20,16 @@ public static class SyncCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("sync", "Outbound sync of task events to another system.") { log };
+        var writeBackLimit = new Option<int>("--limit") { Description = "How many write-backs to list (newest first).", DefaultValueFactory = _ => 20 };
+        var writeBack = new Command("write-back", "List the last tracker write-backs (sync.writeBack): event, task, tracker item, result (sent, preview, pending, failing or refused) and what was written.") { writeBackLimit };
+        writeBack.SetAction(async (parse, _) =>
+        {
+            var target = projectOption.Resolve(parse);
+            var outbox = new SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder));
+            await context.Out.WriteLineAsync(WriteBackLog.Format(WriteBackLog.Last(outbox, parse.GetValue(writeBackLimit)))).ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        return new Command("sync", "Outbound sync of task events to another system.") { log, writeBack };
     }
 }

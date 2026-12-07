@@ -44,6 +44,10 @@ public sealed class DecisionsPageTests
         Assert.Contains("2026-11-02", Strings(r.GetProperty("dates"))[1]);
         Assert.Equal(["All statuses", "Accepted", "Proposed", "Superseded", "Other"], Strings(r.GetProperty("statusOptions")));
         Assert.Contains("No decision open", r.GetProperty("pane").GetString());
+        Assert.Equal(0, r.GetProperty("paneCircles").GetInt32()); // #859: no "+" circle that looks like a button
+        Assert.Equal("bt|New decision", r.GetProperty("newButton").GetString()); // outlined, not blue
+        Assert.Equal("kb-head-actions", r.GetProperty("headEnd").GetString());
+        Assert.Contains(".dec-layout .kb-head-actions { margin-left: auto; }", File.ReadAllText(Wwwroot("app.css")));
         var css = File.ReadAllText(Wwwroot("app.css"));
         Assert.Contains(".dec-layout { --left-col: 420px;", css);
     }
@@ -90,11 +94,14 @@ public sealed class DecisionsPageTests
     }
 
     [Fact]
-    public void A_project_without_records_shows_an_empty_state_with_a_new_decision_button()
+    public void A_project_without_records_shows_an_empty_state_with_text_only_and_no_blue_create_button()
     {
         if (Run("empty") is not { } r) return;
         Assert.Contains("0001-title.md in docs/adr", r.GetProperty("list").GetString());
         Assert.Contains("New decision", r.GetProperty("list").GetString());
+        Assert.Empty(r.GetProperty("blue").EnumerateArray()); // #859: the only create button is the outlined "+ New decision"
+        Assert.Equal(0, r.GetProperty("circles").GetInt32());
+        Assert.Equal("bt|New decision", r.GetProperty("newButton").GetString());
         Assert.Equal("0 records", r.GetProperty("count").GetString());
         Assert.True(r.GetProperty("none").GetBoolean());
     }

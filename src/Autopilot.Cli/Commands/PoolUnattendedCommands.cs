@@ -241,13 +241,14 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
-                Sync = new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
+                Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
                     () => ReadSync().Sync.OnChange,
                     () => ReadSync().PassEnvironment,
                     number => target.LocalTasks?.Get(number),
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
                     warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
+                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>

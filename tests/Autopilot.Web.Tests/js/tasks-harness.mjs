@@ -113,6 +113,11 @@ globalThis.__api = {
         triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null,
         comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
     }
+    if (state.empty && path.endsWith('/tasks/tree')) return [];
+    if (state.empty && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
+      return { page: 1, pageSize: 200, total: 0, items: [], counts: { all: 0, needsHuman: 0, agentReady: 0, notTriaged: 0, stale: 0 },
+        status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false, cards: {} };
+    }
     if (path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'not started', children: [] }, { id: 2, title: 'Task 2', status: 'not started', children: [] }];
     if (path.includes('/tasks?') || path.endsWith('/tasks')) {
       return { page: 1, pageSize: 200, total: 2, items: [item(1), item(2)], counts: { all: 2, needsHuman: 0, agentReady: 0, notTriaged: 2, stale: 0 },
@@ -365,6 +370,51 @@ switch (scenario) {
     result = { fields, withAt, without };
     break;
   }
+  case 'head-buttons': case 'head-empty': {
+    // #860: the head has a quiet Select and View ▾ and an outlined "+ New task", blue only while the list is empty; "In the
+    // pool" is a tab of the triage filter and keeps only the tasks in the pool.
+    state.rich = scenario === 'head-buttons';
+    state.empty = scenario === 'head-empty';
+    const { view, stop } = await mount([]);
+    const cls = e => (e ? e.className || '' : null);
+    const head = walk(view).find(e => e.getAttribute('data-part') === 'tasks-head');
+    const blue = walk(view).filter(e => (e.tagName === 'button' || e.tagName === 'summary') && /(^| )bt p( |$)/.test(cls(e) || '')).map(e => e.textContent);
+    const tabs = view.querySelectorAll('.tb-stat').map(b => b.textContent);
+    const viewMenu = walk(view).find(e => e.getAttribute('data-part') === 'view-menu');
+    const viewItems = viewMenu ? walk(viewMenu).filter(e => e.tagName === 'button').map(b => b.textContent) : [];
+    const rowMenus = view.querySelectorAll('.tt-item').filter(r => walk(r).some(e => e.tagName === 'button' && (e.getAttribute('data-action') === 'more' || e.getAttribute('data-action') === 'triage-again' || e.textContent === '⋯'))).length;
+    const pool = view.querySelectorAll('.tb-pool')[0];
+    pool?.fire('click'); await settle();
+    const inPool = ids(view);
+    const poolOn = pool ? view.querySelectorAll('.tb-pool')[0].getAttribute('aria-pressed') : null;
+    const clearShown = view.querySelectorAll('.tb-clear')[0]?.hidden === false;
+    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('All'))?.fire('click'); await settle();
+    const allAgain = ids(view);
+    stop();
+    result = {
+      select: cls(view.querySelectorAll('.tb-select')[0]), view: cls(viewMenu ? walk(viewMenu).find(e => e.tagName === 'summary') : null),
+      newTask: cls(view.querySelectorAll('.tb-new')[0]), blue, tabs, viewItems, rowMenus, inPool, poolOn, clearShown, allAgain,
+      oldBoxes: walk(head || view).filter(e => ['columns-menu', 'group-menu'].includes(e.getAttribute('data-part'))).length,
+    };
+    break;
+  }
+  case 'group-panel': {
+    // #860: the group panel has one blue next step (1 ready task of group 10 is not in the pool) and ⋯ with the rest, Close
+    // group last in red; Add N ready posts each ready task to the pool.
+    state.rich = true;
+    const { view, stop } = await mount(['10']);
+    const row = walk(view).find(e => e.getAttribute('data-part') === 'group-actions');
+    const blue = row ? walk(row).filter(e => e.tagName === 'button' && /(^| )bt p( |$)/.test(e.className || '')).map(e => e.textContent) : [];
+    const menu = row ? walk(row).find(e => e.getAttribute('data-part') === 'group-menu') : null;
+    const items = menu ? walk(menu).filter(e => e.tagName === 'button').map(e => e.getAttribute('data-action')) : [];
+    const red = menu ? walk(menu).filter(e => e.tagName === 'button' && e.hasClass('nb-red')).map(e => e.getAttribute('data-action')) : [];
+    const line = row ? walk(row).find(e => e.getAttribute('data-part') === 'group-line')?.textContent : null;
+    const add = row ? walk(row).find(e => e.getAttribute('data-action') === 'add-ready') : null;
+    add?.fire('click'); await settle(); await settle();
+    stop();
+    result = { blue, items, red, line, posted: sent.filter(x => x.path.endsWith('/pool')).map(x => x.body.id) };
+    break;
+  }
   case 'group-run-summary': {
     // Task 269: the group panel has "Run pool for this group"; it opens a read-only summary with Cancel only and writes nothing.
     state.rich = true;
@@ -418,12 +468,15 @@ switch (scenario) {
     const checks = view.querySelectorAll('.tree-check');
     const pick = id => { const c = checks.find(x => x.getAttribute('aria-label') === `Select #${id}`); c.checked = true; c.fire('click'); };
     pick(3); pick(4); pick(1);
-    const buttons = tags(bar(), 'button').map(b => b.textContent);
+    // #860: the bar's buttons by action, the blue ones apart; Triage again is an item of the bar's ⋯.
+    const buttons = tags(bar(), 'button').map(b => b.dataset.action);
+    const blue = tags(bar(), 'button').filter(b => /(^| )bt p( |$)/.test(b.className || b.attrs.class || '')).map(b => b.textContent);
+    const say = (tags(bar(), 'span').find(x => x.dataset.part === 'selection-count') || {}).textContent;
     const before = lists();
-    const run = tags(bar(), 'button').find(b => b.textContent === 'Triage again');
+    const run = tags(bar(), 'button').find(b => b.dataset.action === 'triage-again');
     const clicked = run.fire('click');
     await settle(); await settle(); await settle();
-    result = { buttons, queued, seen, maxActive, refused, listsAfter: lists() - before, barHidden: bar().hidden === true || bar().attrs.hidden !== undefined,
+    result = { buttons, blue, say, queued, seen, maxActive, refused, listsAfter: lists() - before, barHidden: bar().hidden === true || bar().attrs.hidden !== undefined,
       pageText: view.textContent.includes('409'), triageCalls: calls.filter(c => c.endsWith('/triage')) };
     break;
   }
