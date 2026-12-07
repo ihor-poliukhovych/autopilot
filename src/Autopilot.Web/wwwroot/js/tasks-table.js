@@ -103,12 +103,16 @@ export function waitReason(node) {
   return deps.length ? `Waits for ${list}` : null;
 }
 
-/** The "26 of 29" bar of a group row. */
+/**
+ * The progress bar of a group row. It fills the Autopilot steps cell, as wide as the step dots of a task row (task 838);
+ * "26 of 29 done" is its tooltip and aria-valuetext, not text beside it.
+ */
 function groupSum(c) {
   const total = c.done + c.inProgress + c.needsYou + c.notStarted;
+  const words = `${c.done} of ${total} done`;
   return h('div', { class: 'tt-gsum', 'data-part': 'group-sum' },
-    h('span', { class: 'tt-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
-      h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))), `${c.done} of ${total}`);
+    h('span', { class: 'tt-prog', role: 'progressbar', title: words, 'aria-valuetext': words, 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
+      h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))));
 }
 
 /**

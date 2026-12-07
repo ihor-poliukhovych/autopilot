@@ -101,7 +101,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal(["10", "11", "12", "13"], v.GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([false, true, true, false], v.GetProperty("kids").EnumerateArray().Select(x => x.GetBoolean()));
         Assert.Equal(["Task", "Triage", "Autopilot steps", "Updated"], v.GetProperty("head").EnumerateArray().Select(x => x.GetString()).Where(x => x != ""));
-        Assert.Equal("1 of 2", v.GetProperty("groupSum").GetString());
+        Assert.Equal("", v.GetProperty("groupSum").GetString()); // task 838: "1 of 2 done" is the bar's tooltip, not text
         Assert.Equal("· 2 tasks", v.GetProperty("groupCount").GetString());
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("queue #3 \u00b7 depends on #12", v.GetProperty("openTip").GetString());

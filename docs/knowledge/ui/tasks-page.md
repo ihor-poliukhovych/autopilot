@@ -128,3 +128,6 @@ and the toast stays. A task with no verdict shows a **Run triage** button in its
   selection) exist only while Select is on.
 - **Compact list** (task open, or a phone width): a tree of cards (`task-row.js`: `taskCard`, `groupNode`): #id and age,
   the bold title (two lines), the step dots and the next action as a pill. The selected card has a blue bar on the left.
+- **Group bar** (task 838): in a group row the progress bar fills the Autopilot steps cell, as wide as the step dots of a
+  task (one CSS rule: `.tt .sd, .tt .tt-gsum` in the wide list, `.cc-steps, .cg-sum` in the compact list). No "28 of 29"
+  beside it: "28 of 29 done" is the bar's tooltip and `aria-valuetext`.
