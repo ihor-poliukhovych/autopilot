@@ -6,7 +6,7 @@ import { post } from './api.js';
  * Otherwise, when the integration branch holds merged tasks: the button that opens it as a draft. Null when there
  * is nothing to open yet or integration is off.
  */
-export function finalPrControl(key, i, reload) {
+export function finalPrControl(key, i, reload, release = null) {
   if (!i || !i.enabled || !i.branch) return null;
   if (i.finalPrUrl) return h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Final PR (draft) ↗');
   if (!(i.merges || []).length) return null;
@@ -15,7 +15,7 @@ export function finalPrControl(key, i, reload) {
       h('p', {}, `Pushes ${i.branch} and opens a draft PR into ${i.baseBranch} with the gh program.`),
       h('p', { class: 'muted small' }, 'It stays a draft. You mark it ready and merge it yourself.')] });
     if (!ok) return;
-    try { const r = await post(`/projects/${encodeURIComponent(key)}/pool/integration/pr`); toast('Draft PR opened: ' + r.url); await reload(); } catch (e) { toast(e.message, true); }
+    try { const r = await post(`/projects/${encodeURIComponent(key)}/pool/integration/pr${release ? `?release=${encodeURIComponent(release)}` : ''}`); toast('Draft PR opened: ' + r.url); await reload(); } catch (e) { toast(e.message, true); }
   } }, 'Open the final PR (draft)…');
 }
 

@@ -1027,6 +1027,8 @@ internal static class AccountPauses
 /// <summary>Why the agent of a pool run could not run (the banner of the Pool page).</summary>
 public sealed record PoolAgentFailureView(string? TaskId, string Reason, bool SignIn);
 
+public sealed record ReleaseIntegrationView(string Release, IntegrationInfo Integration);
+
 public sealed record PoolStatusView(
     PoolSettingsView Settings,
     IReadOnlyList<PoolSlotView> Slots,
@@ -1080,6 +1082,12 @@ public sealed record PoolStatusView(
 
     /// <summary>Tasks that ended in the last two minutes; Running now shows them as done rows.</summary>
     public IReadOnlyList<PoolFinishedView> Finished { get; init; } = [];
+
+    /// <summary>The release the latest run covers: a release name or "none"; null when it has no scope.</summary>
+    public string? Release { get; init; }
+
+    /// <summary>The integration branches of the releases that have one; <c>Integration</c> is the project's own.</summary>
+    public IReadOnlyList<ReleaseIntegrationView> ReleaseIntegrations { get; init; } = [];
 
     /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
     public string? Warning { get; init; }
@@ -1268,15 +1276,29 @@ public sealed class PoolOperations(WebUiOptions options)
     /// A paused pool would stop at once, so (D-049): a person pause is refused unless <paramref name="resume"/> lifts it
     /// first ("Resume and run"); a timed pause (a usage limit) is refused until its time, with the time and the reason.
     /// </summary>
-    public int RunNow(ProjectScope scope, int? limit, bool resume = false) => Start(scope, limit, resume, null);
+    public int RunNow(ProjectScope scope, int? limit, bool resume = false, string? release = null) =>
+        Start(scope, limit, resume, null, release: RunScope(scope, release));
+
+    // Task 804: checked before anything starts, so a wrong name starts nothing. Without one, `pool run` takes the current release.
+    private static string? RunScope(ProjectScope scope, string? release)
+    {
+        string? chosen = null;
+        if (!string.IsNullOrWhiteSpace(release) && !new Autopilot.Core.Config.ReleaseCatalog(scope.Settings.Read().Config.Releases).TryRunScope(release, out chosen))
+        {
+            throw new ArgumentException($"\"{release}\" is not a defined release.");
+        }
+
+        return chosen;
+    }
 
     /// <summary>
     /// Confirm of the group summary (task 269): adds the open descendant tasks of the group that are not in the pool yet and
     /// starts the pool with the same checks as <see cref="RunNow"/> (idle, pause). Every check runs before the first add, so a
     /// refused run leaves the pool as it was.
     /// </summary>
-    public int RunGroup(ProjectScope scope, int groupId, int? limit, bool resume = false)
+    public int RunGroup(ProjectScope scope, int groupId, int? limit, bool resume = false, string? release = null)
     {
+        var chosen = RunScope(scope, release);
         var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
         var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
         var leaves = GroupSelection.Leaves(group);
@@ -1286,10 +1308,12 @@ public sealed class PoolOperations(WebUiOptions options)
             throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
         }
 
-        return Start(scope, limit, resume, open, GroupBranch(scope, groupId));
+        // A run of a named release has the release's own integration branch, so it gets no group branch.
+        var named = chosen is not null && chosen != Autopilot.Core.Config.ReleaseCatalog.None;
+        return Start(scope, limit, resume, open, named ? null : GroupBranch(scope, groupId), chosen);
     }
 
-    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null)
+    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null, string? release = null)
     {
         if (limit is <= 0)
         {
@@ -1334,6 +1358,11 @@ public sealed class PoolOperations(WebUiOptions options)
         if (integrationBranch is not null)
         {
             args.AddRange(["--integration-branch", integrationBranch]);
+        }
+
+        if (release is not null)
+        {
+            args.AddRange(["--release", release]);
         }
 
         return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
@@ -1540,6 +1569,9 @@ public sealed class PoolOperations(WebUiOptions options)
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
+            Release = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail,
+            ReleaseIntegrations = [.. IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
+                .Select(r => new ReleaseIntegrationView(r.Release, Integration(scope, view.Config, r.Release).Info()))],
             Warning = RunWarning(runEvents),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
@@ -1911,11 +1943,12 @@ public sealed class PoolOperations(WebUiOptions options)
     public bool Resume(ProjectScope scope) => new PoolStateStore(scope.Workspace, scope.Project.Key).Resume();
 
     /// <summary>Pushes the integration branch and opens the final PR as a draft. A person marks it ready and merges it.</summary>
-    public async Task<string> OpenFinalPrAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<string> OpenFinalPrAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
+        var service = Integration(scope, scope.Settings.Read().Config, release);
         try
         {
-            return await Integration(scope, scope.Settings.Read().Config).OpenFinalPrAsync(null, ct).ConfigureAwait(false);
+            return await service.OpenFinalPrAsync(null, ct).ConfigureAwait(false);
         }
         catch (Autopilot.Core.Git.GitException ex)
         {
@@ -1923,11 +1956,12 @@ public sealed class PoolOperations(WebUiOptions options)
         }
     }
 
-    private static IntegrationService Integration(ProjectScope scope, Autopilot.Core.Config.AutopilotConfig config)
+    private static IntegrationService Integration(ProjectScope scope, Autopilot.Core.Config.AutopilotConfig config, string? release = null)
     {
         var repo = scope.Project.RepositoryFolder;
-        return new IntegrationService(scope.Workspace, scope.Project.Key, new Autopilot.Core.Git.GitClient(repo, config.Identity is { } id ? new Autopilot.Core.Git.GitIdentity(id.Name, id.Email) : null),
-            config, Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repo));
+        return IntegrationService.ForRelease(scope.Workspace, scope.Project.Key, new Autopilot.Core.Git.GitClient(repo, config.Identity is { } id ? new Autopilot.Core.Git.GitIdentity(id.Name, id.Email) : null),
+            config, Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repo), release)
+            ?? throw new ArgumentException($"\"{release}\" is not a defined release and has no integration branch.");
     }
 }
 

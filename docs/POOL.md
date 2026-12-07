@@ -450,6 +450,35 @@ marks a PR ready or merges one on its own; the final merge is always triggered b
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
 
+### The release of a run (task 804, ADR 0072)
+
+A project that defines `releases` can start a run for one release: `autopilot pool run --release <name|none>`.
+
+- The release is fixed when the run starts and is never read again. The run takes only queued tasks of that release
+  (by their `release:<name>` label or tracker iteration); `none` takes only tasks without a release. Other queued tasks
+  stay in the pool for their own run.
+- Without `--release`, a project with releases uses the current release (`none` when no release is current). The output
+  says so. A project with no releases takes every queued task, as before.
+- The run records its release on its start event: `autopilot pool status` and the Pool page name it.
+- The Run dialog of the Pool page sends the release selected in the header; under "All releases" it asks for a release
+  or "No release", with the current release chosen first.
+- A release run has its own integration branch, `integration/<date>-release-<name>`, cut from the release's branch.
+  Task branches start from it, so they build on the release branch, and its final pull request targets the release
+  branch. It is stored in the table `pool_integration_release`; the project's own integration branch is not touched.
+- A task that depends on a queued task of another release waits in the pool: that dependency is merged only by the run
+  of its own release.
+- With `pool.integration.enabled` false there is no integration branch: task branches of a release run start from the
+  release branch, and each task pull request targets it.
+- The `none` run keeps the project's integration branch and base branch unchanged. A project with no releases is
+  unchanged too.
+- A release branch is not given the tasks carried from an earlier integration branch (ADR 0048), and what was merged
+  into a release branch is never carried into the project's branch.
+- The final pull request of a release: `autopilot pool integration --release <name>` and its `pr`, `review`, `merge`
+  and `new` subcommands work on that release's branch. Without `--release` they work on the project's branch;
+  `autopilot pool integration` also lists the release branches. The Pool page has a final PR button for each.
+- A run of a task group from the Tasks page uses the release the same way; a named release uses its own branch, not a
+  group branch.
+
 ## Scheduled runs
 
 ```

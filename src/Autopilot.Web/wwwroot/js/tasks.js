@@ -1,5 +1,5 @@
 import { get, post, put } from './api.js';
-import { releaseUrl } from './release.js';
+import { releaseUrl, runReleaseControl, releaseBranch } from './release.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
 import { btn, icon as btnIcon } from './buttons.js';
@@ -157,6 +157,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
   };
 
   // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
+  let runRelease = null;
   const openRunSummary = async () => {
     clear(form);
     let s;
@@ -164,11 +165,21 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     catch (e) { toast(e.message, true); return; }
     const st = s.settings;
     const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
+    // Task 804: a run of a named release has its own integration branch, so the group branch is not the one it uses.
+    const branchCell = h('span', { 'data-field': 'Integration branch' });
+    const drawBranch = () => {
+      const from = runRelease ? releaseBranch(key, runRelease.value()) : null;
+      branchCell.textContent = !s.integrationBranch ? 'none (integration is off)'
+        : from ? `the integration branch of release ${runRelease.value()} (from ${from})` : s.integrationBranch;
+    };
+    runRelease = runReleaseControl(key, () => drawBranch());
+    drawBranch();
     form.append(h('section', { class: 'card stack', 'data-part': 'group-run-summary' },
       h('h3', {}, `Run pool for group #${s.groupId}`),
       row('Tasks', s.taskCount), row('Open', s.openCount), row('Done', s.doneCount),
       row('Estimated agent runs', s.estimatedAgentRuns),
-      row('Integration branch', s.integrationBranch ?? 'none (integration is off)'),
+      runRelease ? h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Release'), runRelease.element) : null,
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Integration branch'), branchCell),
       row('Agents at once', st.concurrency), row('Retries', st.retries), row('Overlap', st.overlap),
       row('Without a person', st.unattended ? 'yes' : 'no'),
       row('Stops at usage', `${st.stopAtUsagePercent}%`),
@@ -182,7 +193,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
   // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
   const confirmRun = async () => {
     try {
-      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, {});
+      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, runRelease ? { release: runRelease.value() } : {});
       toast('Pool started for this group.');
       clear(form);
     } catch (e) { toast(e.message, true); }
