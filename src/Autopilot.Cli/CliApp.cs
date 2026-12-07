@@ -36,11 +36,12 @@ public static class CliApp
         }
     }
 
-    private static async Task<int> RunCommandAsync(string[] args, CliContext context, CancellationToken ct)
+    /// <summary>The whole command tree, as <see cref="RunAsync"/> parses it.</summary>
+    public static RootCommand CreateRootCommand(CliContext context)
     {
         var projectOption = new ProjectOptions(context.Error);
 
-        var root = new RootCommand("Autopilot runs a Claude Code agent over your backlog behind a merge gate written in code. A person approves every merge.");
+        var root = new RootCommand("Autopilot runs a Claude Code agent over your backlog behind a merge gate written in code. A person approves every merge.\nWords: docs/VOCABULARY.md");
         projectOption.AddTo(root);
 
         root.Subcommands.Add(InitCommand.Create(projectOption, context));
@@ -68,8 +69,12 @@ public static class CliApp
 
         root.Subcommands.Add(HookCommand.Create(context));
         root.Subcommands.Add(McpCommand.Create(projectOption, context));
+        return root;
+    }
 
-        var parseResult = root.Parse(args);
+    private static async Task<int> RunCommandAsync(string[] args, CliContext context, CancellationToken ct)
+    {
+        var parseResult = CreateRootCommand(context).Parse(args);
         if (parseResult.Errors.Count > 0)
         {
             foreach (var error in parseResult.Errors)

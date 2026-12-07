@@ -70,6 +70,9 @@ public sealed partial class PipelineSliceTests
 
         public bool TestsBroken { get; set; }
 
+        /// <summary>The implementer writes only a Markdown file under docs/ in each slice.</summary>
+        public bool DocsOnly { get; set; }
+
         public bool LayersFirst { get; set; }
         public bool ReviewEachSlice { get; set; }
         public int TriageCalls { get; set; }
@@ -93,11 +96,12 @@ public sealed partial class PipelineSliceTests
         }
     }
 
-    private static AutopilotConfig Config() => new()
+    private static AutopilotConfig Config(string scope = "full") => new()
     {
         BaseBranch = "main",
+        Gate = new GateConfig { Scope = scope },
         Commands = new CommandsConfig { Build = "dotnet build", Test = "dotnet test" },
-        WritablePaths = ["src/**", "tests/**"],
+        WritablePaths = ["src/**", "tests/**", "docs/**"],
         Pool = new PoolConfig { Retry = new PoolRetryConfig { Continue = true } },
     };
 
@@ -166,7 +170,12 @@ public sealed partial class PipelineSliceTests
                     world.FixedSlices.Add(number);
                 }
 
-                if (world.WritesNothingAtSlice.ToString() != number)
+                if (world.WritesNothingAtSlice.ToString() != number && world.DocsOnly)
+                {
+                    Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "docs"));
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "docs", $"Slice{number}.md"), $"slice {number}\n");
+                }
+                else if (world.WritesNothingAtSlice.ToString() != number)
                 {
                     File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", $"Slice{number}.cs"), $"// slice {number}, run {world.ImplementerPrompts.Count}\n");
                 }
@@ -193,12 +202,12 @@ public sealed partial class PipelineSliceTests
         }
     });
 
-    private static AutopilotPipeline Pipeline(TestRepo repo, World world, TextWriter log)
+    private static AutopilotPipeline Pipeline(TestRepo repo, World world, TextWriter log, string scope = "full")
     {
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
             ProjectRoot = repo.Root,
-            Config = Config(),
+            Config = Config(scope),
             WorkItems = new LocalWorkItemSource(repo.Root),
             Runner = Runner(world),
             Publisher = new Publisher(world, new LocalPublisher(repo.Root)),
@@ -253,6 +262,91 @@ public sealed partial class PipelineSliceTests
 
     [GeneratedRegex("--results-directory \"([^\"]+)\"")]
     private static partial Regex ResultsFolder();
+
+    private static async Task<TestRepo> ProjectWithTestsAsync()
+    {
+        var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            [".gitignore"] = ".autopilot/out/\n",
+            ["src/Calc.cs"] = "public static class Calc { }\n",
+            ["src/Calc.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />",
+            ["src/Other/Other.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\" />",
+            ["tests/Calc.Tests/Calc.Tests.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"1\" /><ProjectReference Include=\"..\\..\\src\\Calc.csproj\" /></ItemGroup></Project>",
+            ["tests/Other.Tests/Other.Tests.csproj"] = "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"1\" /><ProjectReference Include=\"..\\..\\src\\Other\\Other.csproj\" /></ItemGroup></Project>",
+        });
+        repo.Write(".autopilot/tasks/001-calc.md", "# Calculator\nAdd, subtract, multiply and divide.\n");
+        return repo;
+    }
+
+    [Fact]
+    public async Task With_scope_affected_the_checks_after_a_slice_run_only_the_picked_test_project()
+    {
+        using var repo = await ProjectWithTestsAsync();
+        var world = new World();
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log, "affected");
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.True(world.TestCommands.All(c => c.Contains("Calc.Tests", StringComparison.Ordinal)), log.ToString());
+        Assert.Equal(4, world.TestCommands.Count);
+        Assert.All(world.TestCommands, c => Assert.StartsWith("dotnet test \"tests/Calc.Tests/Calc.Tests.csproj\" ", c, StringComparison.Ordinal));
+        Assert.All(world.TestCommands, c => Assert.Contains("--no-build", c, StringComparison.Ordinal));
+        Assert.All(world.TestCommands, c => Assert.DoesNotContain("Other.Tests", c, StringComparison.Ordinal));
+        Assert.Contains("gate scope: affected (1 of 2 test projects", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_scope_affected_a_flaky_test_is_run_again_alone_in_the_picked_project()
+    {
+        using var repo = await ProjectWithTestsAsync();
+        var world = new World { FlakyAtSlice = 2 };
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log, "affected");
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var alone = Assert.Single(world.TestCommands, c => c.Contains("--filter", StringComparison.Ordinal));
+        Assert.StartsWith("dotnet test \"tests/Calc.Tests/Calc.Tests.csproj\" ", alone, StringComparison.Ordinal);
+        Assert.Contains("flaky, passed when run again alone: Calc.Tests.Slow1", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_scope_affected_a_docs_only_slice_runs_the_build_and_no_test()
+    {
+        using var repo = await ProjectWithTestsAsync();
+        var world = new World { DocsOnly = true };
+        var log = new StringWriter();
+        var pipeline = Pipeline(repo, world, log, "affected");
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Empty(world.TestCommands);
+        Assert.Contains("build", world.Events);
+        Assert.Contains("tests skipped: only documentation changed", log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_scope_full_a_docs_only_slice_still_runs_the_full_test_command()
+    {
+        using var repo = await ProjectWithTestsAsync();
+        var world = new World { DocsOnly = true };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(4, world.TestCommands.Count);
+        Assert.All(world.TestCommands, c => Assert.StartsWith("dotnet test --logger trx", c, StringComparison.Ordinal));
+        Assert.All(world.TestCommands, c => Assert.DoesNotContain(".csproj", c, StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task A_test_that_fails_after_a_slice_and_passes_alone_does_not_stop_the_plan()

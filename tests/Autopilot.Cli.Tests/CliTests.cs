@@ -212,12 +212,12 @@ public sealed class ShellRunnerTests
     public async Task Times_out_and_kills_the_process()
     {
         using var temp = new TempFolder();
-        var command = OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1 > nul" : "sleep 30";
+        var command = OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1 > nul && echo finished" : "sleep 30 && echo finished";
 
         var result = await ShellRunner.RunAsync(command, temp.Path, TimeSpan.FromMilliseconds(500));
 
         Assert.True(result.TimedOut);
-        Assert.True(result.Duration < TimeSpan.FromSeconds(20));
+        Assert.DoesNotContain("finished", result.Output);
     }
 
     [Fact]
@@ -250,13 +250,13 @@ public sealed class ShellRunnerTests
     public async Task Timed_out_command_keeps_the_output_it_printed()
     {
         using var temp = new TempFolder();
-        var command = OperatingSystem.IsWindows() ? "echo started && ping -n 30 127.0.0.1 > nul" : "echo started && sleep 30";
+        var command = OperatingSystem.IsWindows() ? "echo started && ping -n 30 127.0.0.1 > nul && echo finished" : "echo started && sleep 30 && echo finished";
 
         var result = await ShellRunner.RunAsync(command, temp.Path, TimeSpan.FromSeconds(2));
 
         Assert.True(result.TimedOut);
         Assert.Contains("started", result.Output);
-        Assert.True(result.Duration < TimeSpan.FromSeconds(20));
+        Assert.DoesNotContain("finished", result.Output);
     }
 
     [Fact]

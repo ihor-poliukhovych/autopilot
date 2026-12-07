@@ -536,6 +536,7 @@ public sealed class PromptScheduleTests : IDisposable
         store.Add(Hello());
         var agent = new FakeAgent(async (_, ct) =>
         {
+            // pause-allowed: fake agent that works until it is cancelled
             await Task.Delay(Timeout.Infinite, ct);
             return Ok("never");
         });
@@ -559,6 +560,7 @@ public sealed class PromptScheduleTests : IDisposable
         {
             try
             {
+                // pause-allowed: fake agent that works until it is cancelled
                 await Task.Delay(Timeout.Infinite, ct);
             }
             catch (OperationCanceledException)

@@ -141,6 +141,22 @@ names every test that ran on the base and not on the branch, by full name, none 
   judged as without it.
 - Only a person sets the label. The gate receives the task's labels through `Evidence.Labels`.
 
+## The affected scope and docs-only changes
+
+With `gate.scope: affected` the gate runs only the test projects that `GateScopeSelector` picks from the changed files
+(a shared file, an unowned file or a project with no test falls back to the full suite, and the gate log says why).
+Since ADR 0071:
+
+- A change whose files are all under `docs/` or end in `.md` runs the build and no tests. The gate log says "tests
+  skipped: only documentation changed, the build still runs". Base and head both count zero tests, so there is no
+  `tests.count` or `tests.pass` finding. Docs files in a change that also has code files add no project and cause no fallback.
+- With `gate.scope: full` (or unset) a docs-only change still runs the full suite.
+- The test step after each slice and after a resolved merge conflict uses the same selection, taken from the worktree's
+  changes against the merge base: one `dotnet test "<project>" --no-build` per picked project, the flaky-test rerun
+  (D-029) per project. A build-only selection runs the build command and skips the test command; the check passes when
+  the build passes. A full or fallback selection runs the configured test command unchanged. The final merge into the
+  integration branch is not changed.
+
 ## A rejection the gate already knows
 
 The reviewer's verdict is evidence the gate has before it builds anything. When it is missing or not Approve, the gate

@@ -905,6 +905,33 @@ public sealed class GitClient
         return ParseChanges(numstat, nameStatus, raw);
     }
 
+    /// <summary>
+    /// Every file the worktree at <paramref name="worktreePath"/> differs in from the merge base of <paramref name="baseRevision"/>
+    /// and its HEAD: committed changes, uncommitted changes and untracked files. Null when there is no merge base.
+    /// </summary>
+    public async Task<IReadOnlyList<FileChange>?> GetWorktreeChangesAsync(string worktreePath, string baseRevision, CancellationToken ct = default)
+    {
+        var mergeBase = await RunGitAsync(worktreePath, ["merge-base", baseRevision, "HEAD"], ct).ConfigureAwait(false);
+        if (!mergeBase.Succeeded || mergeBase.StandardOutput.Trim() is not { Length: > 0 } since)
+        {
+            return null;
+        }
+
+        var numstat = await RunCheckedAsync(worktreePath, ["diff", "--no-color", "--no-ext-diff", "--numstat", "-M", "-z", since], ct).ConfigureAwait(false);
+        var nameStatus = await RunCheckedAsync(worktreePath, ["diff", "--no-color", "--no-ext-diff", "--name-status", "-M", "-z", since], ct).ConfigureAwait(false);
+        var changes = ParseChanges(numstat, nameStatus).ToList();
+        var untracked = await RunCheckedAsync(worktreePath, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"], ct).ConfigureAwait(false);
+        foreach (var path in untracked.Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!changes.Any(c => c.Path == path))
+            {
+                changes.Add(new FileChange(path, FileChangeKind.Added, 0, 0));
+            }
+        }
+
+        return changes;
+    }
+
     /// <summary>Paths whose old or new mode is a symlink (120000) or a submodule (160000), read from <c>--raw -z</c> output.</summary>
     private static (HashSet<string> Symlinks, HashSet<string> Submodules) ParseModes(string rawZ)
     {
