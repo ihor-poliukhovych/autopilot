@@ -42,7 +42,7 @@ public sealed class SharedTaskPanelTests
 
     // #571, D-055: the tabs sit at the very top with "Open in a new tab" and x, then the big number and the title.
     [Fact]
-    public void The_tabs_come_first_then_the_head_with_its_actions_only_outside_the_Task_tab()
+    public void The_tabs_come_first_then_the_head_then_the_next_step_bar_and_Edit_only_outside_the_Task_tab()
     {
         var r = RunPanel(Setup + """
             const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' } };
@@ -65,11 +65,14 @@ public sealed class SharedTaskPanelTests
             }));
             """);
         if (r is not { } v) return;
+        // Task 853: the next-step bar follows the head (and the meta line) on every tab.
         Assert.Equal(["tabs", "rp-head"], v.GetProperty("order").EnumerateArray().Take(2).Select(x => x.GetString()));
+        Assert.Contains("nstep", v.GetProperty("order").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(1, v.GetProperty("closed").GetInt32());
         Assert.Equal("#7", v.GetProperty("train").GetString());
         Assert.Equal(["_blank"], v.GetProperty("newTab").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Edit task", "Triage again"], v.GetProperty("acts").EnumerateArray().Select(x => x.GetString()));
+        // A plain Edit until the head gets its pencil (#854); Triage again is on the bar or in its ⋯ (#853).
+        Assert.Equal(["Edit"], v.GetProperty("acts").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, v.GetProperty("onTaskActs").GetInt32());
         Assert.Equal(0, v.GetProperty("noClose").GetInt32());
         Assert.All(v.GetProperty("sections").EnumerateArray(), x => Assert.Equal("sec", x.GetString()));

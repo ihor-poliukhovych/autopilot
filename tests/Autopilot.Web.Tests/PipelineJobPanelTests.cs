@@ -5,7 +5,8 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// Part 3 of merging Runs into Pipeline: the background job section and Stop button in the Pipeline detail panel.
+/// Part 3 of merging Runs into Pipeline: the background job section in the Pipeline detail panel. Its Stop moved to the
+/// next-step bar (task 853): the section keeps the job's facts and log, the bar stops the job.
 /// The code runs in Node with a tiny fake DOM (skipped when Node is missing).
 /// </summary>
 public sealed class PipelineJobPanelTests
@@ -26,7 +27,8 @@ public sealed class PipelineJobPanelTests
           set className(v) { this.set = new Set(String(v).split(' ').filter(Boolean)); }
           get classList() { const s = this.set; return { toggle: (c, on) => (on ? s.add(c) : s.delete(c)), contains: c => s.has(c) }; }
           append(...k) { this.kids.push(...k); }
-          replaceChildren() { this.kids = []; }
+          replaceChildren(...k) { this.kids = k; }
+          focus() {}
           remove() {}
           close() {}
           showModal() { // the person confirms: click the last button (the confirm one)
@@ -44,7 +46,9 @@ public sealed class PipelineJobPanelTests
 
         const active = { job: { id: 'job-7', workItemId: 5, isActive: true, status: 'running', step: 'Implement', startedAt: new Date().toISOString() }, logTail: 'compiling...' };
         const section = jobSection('proj one', active, async () => {});
-        const stopBtn = section && find(section, e => e.attrs['data-action'] === 'stop-job')[0];
+        const card0 = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] };
+        const barStop = detailPanel('proj one', { id: 5, title: 't' }, card0, { tab: 'progress' }, () => {}, [active], async () => {});
+        const stopBtn = find(barStop, e => e.attrs['data-part'] === 'next-bar').flatMap(b => find(b, e => e.attrs['data-action'] === 'stop'))[0];
         const shown = section ? {
           id: text(find(section, e => e.attrs['data-row'] === 'job-id')[0]),
           step: text(find(section, e => e.attrs['data-row'] === 'job-step')[0]),
@@ -65,7 +69,7 @@ public sealed class PipelineJobPanelTests
         const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] };
         const panelFor = id => detailPanel('p', { id, title: 't' }, card, { tab: 'progress' }, () => {}, all, () => {});
         const ids = p => find(p, e => e.attrs['data-row'] === 'job-id').map(text);
-        const stopsIn = p => find(p, e => e.attrs['data-action'] === 'stop-job').length;
+        const stopsIn = p => find(p, e => e.attrs['data-action'] === 'stop-job' || e.attrs['data-action'] === 'stop').length;
         const p5 = panelFor(5), p6 = panelFor(6), p7 = panelFor(7);
         const panel = { forTask: jobsForTask(all, '5').map(e => e.job.id), ids5: ids(p5), stops5: stopsIn(p5), ids6: ids(p6), ids7: ids(p7),
           none7: find(p7, e => e.attrs['data-part'] === 'jobs').length };
@@ -83,7 +87,7 @@ public sealed class PipelineJobPanelTests
         globalThis.confirmDialog = true; api.state.fail = true; toasts.kids = [];
         await stop(new FakeEl('button'), 'proj one', active.job, async () => { reloads++; });
         const errToast = toasts.kids.map(e => ({ text: text(e), bad: e.set.has('bad') })), errReloads = reloads;
-        // The button wired by jobSection calls the same stop
+        // The bar's Stop of a job asks the same way and posts to the same address
         api.state.fail = false; api.calls.length = 0;
         await stopBtn.listeners.click({ currentTarget: new FakeEl('button') });
         const wiredCalls = [...api.calls];
@@ -114,7 +118,7 @@ public sealed class PipelineJobPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -194,10 +198,11 @@ public sealed class PipelineJobPanelTests
     }
 
     [Fact]
-    public void Panel_uses_the_shared_stop_helper()
+    public void The_job_section_has_no_Stop_and_the_bar_stops_the_job()
     {
         var pipeline = File.ReadAllText(Wwwroot("js/pipeline.js"));
         Assert.Contains("export async function stop(", pipeline);
-        Assert.Contains("stop(ev.currentTarget, key, job, reload)", pipeline);
+        Assert.DoesNotContain("'stop-job'", pipeline);
+        Assert.Contains("/jobs/${encodeURIComponent(ctx.job.id)}/stop", File.ReadAllText(Wwwroot("js/nextbar.js")));
     }
 }

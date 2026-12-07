@@ -17,6 +17,7 @@ import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
 import { githubIssue } from './taskedit-lock.js';
+import { queuePlace, takeEditRequest } from './nextbar.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -636,11 +637,12 @@ async function renderTaskPanel(ctx, sel, changed) {
   const paint = () => {
     if (String(sel.id) !== id) return;
     const running = runningOf(sel.data, jobs).get(id) || null;
-    if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
+    // The question card sits under the next-step bar on every tab (#853), so it is read for any tab.
+    if (!question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null }));
   };
   paint();
   refresh().then(paint).catch(() => {});
@@ -650,19 +652,13 @@ async function renderTaskPanel(ctx, sel, changed) {
   if (steps && ((state.tab && state.tab !== 'task') || (steps.live && !card))) paint();
 }
 
-/** The triage notes under the facts: running, failed, or the reason (the question for a person), with the risk. */
+/** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence (#853). */
 function triageNotes(detail) {
   const tr = detail.triage;
-  const job = detail.triageJob;
-  const failed = job && job.status === 'failed' && (!tr || new Date(job.createdAt) > new Date(tr.triagedAt));
-  const parts = [
-    job?.isActive ? h('p', { class: 'task-note' }, badge('triage running', 'info'), ' The result shows here when it ends.') : null,
-    failed ? h('div', { class: 'banner bad' }, `The last triage failed: ${job.message || 'see the job log'}`) : null,
-    tr && tr.reason ? h('div', { class: 'task-triage', 'data-part': 'task-triage' },
-      h('h5', {}, tr.label === 'agent-ready' ? 'Triage' : 'Triage: a person decides', h('span', { class: 'task-when' }, ` · ${tr.risk} risk · ${ago(tr.triagedAt)}`)),
-      h('p', { class: 'prewrap' }, tr.reason)) : null,
-  ].filter(Boolean);
-  return parts.length ? h('div', { class: 'stack task-notes' }, parts) : null;
+  if (!tr || !tr.reason) return null;
+  return h('div', { class: 'stack task-notes' }, h('div', { class: 'task-triage', 'data-part': 'task-triage' },
+    h('h5', {}, tr.label === 'agent-ready' ? 'Triage' : 'Triage: a person decides', h('span', { class: 'task-when' }, ` · ${tr.risk} risk · ${ago(tr.triagedAt)}`)),
+    h('p', { class: 'prewrap' }, tr.reason)));
 }
 
 /** A task number as a link that opens it here (Tasks page) or by address (Pipeline page), with its title when known. */
@@ -706,7 +702,7 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
 }
 
 /**
- * The Task tab of the shared panel (#572): the actions (Edit, Triage again, Close task, and Start / Add to pool), the
+ * The Task tab of the shared panel (#572): Edit (the run actions are on the panel's next-step bar, #853), the
  * facts (state and triage, labels, parent, depends on, created and updated), the triage notes, the description, the
  * comments and the history. Used by the Tasks page and, through the same panel, the Pipeline page.
  * opts: inPanel (the panel shows number and title), titles (Map id -> title), open(id) to open a linked task here.
@@ -718,7 +714,10 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
   const number = Number(id);
   let editing = false;
 
+  // Edit from the next-step bar ("Change the task text instead", "Edit" in the head) opens the form here.
+  holder.openEdit = () => { takeEditRequest(id); editing = true; load(); };
   async function load() {
+    if (takeEditRequest(id)) editing = true;
     let detail;
     try { detail = await get(`${base(key)}/tasks/${number}`); }
     catch (e) {
@@ -733,28 +732,21 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     }
     const t = detail.task;
     const tr = detail.triage;
-    const job = detail.triageJob;
     const pill = triagePill({ triage: tr });
     const deps = dependsOn(t.labels);
     const shownLabels = plainLabels(t.labels);
     const comment = h('textarea', { rows: 3, placeholder: 'Write a comment', 'aria-label': 'Comment' });
-    const act = async (button, path, done) => busy(button, async () => { try { await post(`${base(key)}/tasks/${encodeURIComponent(t.number)}/${path}`); toast(done); await load(); } catch (e) { toast(e.message, true); } });
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
       inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
+      // The run actions are on the next-step bar of the panel (#853); Edit stays here until the head gets its pencil (#854).
       h('div', { class: 'task-acts', 'data-part': 'task-actions' },
-        t.closed ? null : h('button', { type: 'button', class: 'link', onclick: ev => act(ev.currentTarget, 'start', 'Started. Follow it on the Pipeline page.') }, 'Start now'),
-        t.closed ? null : h('button', { type: 'button', class: 'link', onclick: async ev => { await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/pool`, { id: t.id }); toast('Added to the pool.'); } catch (e) { toast(e.message, true); } }); } }, 'Add to pool'),
         h('span', { class: 'task-acts-end' },
-          h('button', { type: 'button', class: 'sm', 'data-action': 'edit-task', 'aria-expanded': String(editing), onclick: () => { editing = !editing; load(); } }, 'Edit'),
-          t.closed ? null : h('button', { type: 'button', class: 'sm', 'data-action': 'triage-task', disabled: job?.isActive, onclick: ev => startTriage(ev.currentTarget, key, t.id, load) }, tr ? 'Triage again' : 'Triage'),
-          h('button', { type: 'button', class: t.closed ? 'sm' : 'sm danger', 'data-action': t.closed ? 'reopen-task' : 'close-task',
-            onclick: ev => act(ev.currentTarget, t.closed ? 'reopen' : 'close', t.closed ? 'Task reopened.' : 'Task closed.') }, t.closed ? 'Reopen' : 'Close task'))),
+          h('button', { type: 'button', class: 'bt', 'data-action': 'edit-task', 'aria-expanded': String(editing), onclick: () => { editing = !editing; load(); } }, 'Edit'))),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
-        fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text),
-          tr && tr.stale ? h('span', { class: 'tt-stale-inline' }, tr.rulesChanged ? ' stale: the triage rules changed since triage' : ' stale: the text changed since triage') : null),
+        fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text)),
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
         fact('Parent', t.parentNumber ? taskRef(key, t.parentNumber, titles, open) : h('span', { class: 'muted' }, 'none')),
         fact('Depends on', deps.length ? deps.map((d, i) => [i ? ', ' : null, taskRef(key, d, titles, open)]) : h('span', { class: 'muted' }, 'nothing')),
