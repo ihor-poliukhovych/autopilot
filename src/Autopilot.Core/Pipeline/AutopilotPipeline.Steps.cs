@@ -870,6 +870,11 @@ public sealed partial class AutopilotPipeline
                         }
 
                         decision = p.Options.EvaluateGate(input, p._config);
+                        if (decision.Warnings.Count > 0)
+                        {
+                            var warningLines = string.Concat(decision.Warnings.Select(w => $"{Environment.NewLine}gate warning [{w.RuleId}] {w.Message}"));
+                            await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), warningLines + Environment.NewLine, ct).ConfigureAwait(false);
+                        }
                     }
                 }
                 catch (Exception ex)
