@@ -46,6 +46,17 @@ public sealed class PoolDashboardTests
         Assert.True(r.GetProperty("sub").GetBoolean());
         Assert.Equal(1, r.GetProperty("buttons").GetInt32());
         Assert.EndsWith("/pool/resume", r.GetProperty("posts")[0].GetProperty("resume").GetString());
+        Assert.Contains("pool run started", r.GetProperty("toast").GetString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("resumeSub", "A tool or the network failed.")]
+    [InlineData("resumeSubBudget", "The usage limit was reached.")]
+    [InlineData("resumeSubUsage", "The Claude usage limit was reached.")]
+    public void A_paused_sub_status_says_why_and_a_usage_limit_is_not_called_a_tool_failure(string scenario, string text)
+    {
+        var r = Run(scenario);
+        Assert.Equal("Paused. " + text, r.GetProperty("subText").GetString());
     }
 
     [Theory]

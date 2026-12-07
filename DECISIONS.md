@@ -1781,3 +1781,18 @@ rules and the ADR and knowledge-base protections are unchanged. `ConfigLoader` r
 
 Consequences: a docs-only task passes without a made-up test; a Markdown file the program reads as code must stay out of
 `gate.docPaths`.
+
+## D-121 Resume now by hand starts the pool and cancels the scheduled start (accepted, 2026-12-07)
+
+Context: a pool that paused on the usage limit and then died kept showing "Paused" after a click on Resume now: the
+endpoint only deleted the `pool_pause` row, the paused sub-status came from the dead run's events, nothing started,
+and the scheduled start after the limit (`autopilot-<project>-resume`) still fired later.
+
+Decision: `POST /pool/resume` (`PoolOperations.ResumeAsync`) lifts the pause, removes the project's scheduled resume
+job and, when no run holds the project lock, appends `PoolRunEvent.Resume` to a latest run left in a paused sub-status
+and starts `pool run` the way "Resume and run" does (D-049). A live run only gets the lifted pause. The answer keeps
+`resumed` and adds `scheduleRemoved`, `started`, `pid` and `message`; the UI shows `message` as its toast. A usage-limit
+pause recorded as an infrastructure pause is shown as the usage limit, not as a tool failure.
+
+Consequences: Resume now also overrides a usage-limit pause before its reset time; if the limit is still reached, the
+new run pauses again and schedules a new start. With an empty pool nothing starts, but the page stops saying "Paused".

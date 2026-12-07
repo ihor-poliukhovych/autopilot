@@ -56,7 +56,7 @@ public sealed class PoolButtonRulesTests
     public void When_paused_Resume_now_is_the_only_primary_and_the_header_run_button_is_secondary()
     {
         var pool = Pool;
-        var resume = Regex.Matches(pool, @"class: 'bt p', onclick: async[^\n]*'Resume now'");
+        var resume = Regex.Matches(pool, @"class: 'bt p', onclick: resumeNow }, 'Resume now'");
         Assert.Equal(2, resume.Count);
         Assert.Single(Regex.Matches(pool, @"'bt p'\s*:|\? 'bt' : 'bt p'"));
         Assert.Contains("class: resumeShown ? 'bt' : 'bt p'", pool);

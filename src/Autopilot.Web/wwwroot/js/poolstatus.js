@@ -36,6 +36,17 @@ const SUB_TEXT = {
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? one + 's'}`;
 
+/**
+ * True when the run is paused because the Claude subscription's usage limit was reached: the run records that as an
+ * infrastructure pause, and only the detail of its newest pause event (or the pause record) names the usage limit.
+ */
+export function usageLimitPause(status) {
+  if (/usage limit/i.test(status?.pause?.reason ?? '')) return true;
+  if (status?.subStatus !== 'PausedInfrastructure') return false;
+  const last = [...(status?.timeline ?? [])].reverse().find(e => e.event === 'PauseInfrastructure');
+  return /usage limit/i.test(last?.detail ?? '');
+}
+
 /** The queue rows (status.queue) that wait for the person, counted by readiness word. */
 export function readinessCounts(queue) {
   const counts = { ready: 0, waits: 0, notTriaged: 0, needsAnswer: 0, parked: 0 };
@@ -223,7 +234,7 @@ export function subChips(status) {
     for (const c of readinessChips(counts)) chips.push(c);
   } else if (name === 'Running') {
     if (sub === 'Working' || sub === null) chip(slots.working ? `${slots.working} working` : 'working', 'run');
-    else chip(SUB_TEXT[sub] ?? sub);
+    else chip(sub === 'PausedInfrastructure' && usageLimitPause(status) ? SUB_TEXT.PausedBudget : SUB_TEXT[sub] ?? sub);
     if (slots.waiting && sub === 'Working') chip(`${slots.waiting} waiting for a slot`);
     if (status?.pause && sub !== 'PausedInfrastructure' && sub !== 'PausedBudget') chip('paused');
   } else if (name === 'Paused') {

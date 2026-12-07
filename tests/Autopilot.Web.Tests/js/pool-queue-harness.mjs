@@ -28,6 +28,8 @@ let failMoves = false;
 const pausedStatus = {
   resumeSub: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: null },
   resumeSubBudget: { busy: true, status: 'Running', subStatus: 'PausedBudget', pause: null },
+  resumeSubUsage: { busy: false, status: 'Running', subStatus: 'PausedInfrastructure', pause: null,
+    timeline: [{ time: new Date().toISOString(), event: 'PauseInfrastructure', detail: "The Claude subscription's usage limit is reached. Wait until it resets, then try again. Paused 2 hours." }] },
   resumeWorking: { busy: true, status: 'Running', subStatus: 'Working', pause: null },
   resumeAccount: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'Signed out', accountProblem: true, retryAt: null } },
   resumeRecord: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'A tool failed.', accountProblem: false, retryAt: null } },
@@ -56,7 +58,7 @@ globalThis.fetch = async (url, options = {}) => {
     order.splice(body.position - 1, 0, row);
     return json({});
   }
-  if (options.method === 'POST' && path.endsWith('/pool/resume')) { posts.push({ resume: path }); return json({ resumed: false }); }
+  if (options.method === 'POST' && path.endsWith('/pool/resume')) { posts.push({ resume: path }); return json({ resumed: false, started: true, message: 'Pause lifted and pool run started. Follow it on the Pipeline page.' }); }
   if (path.endsWith('/pool/status')) return json(statusBody());
   if (path.endsWith('/pool/tasks')) return json({ counts: null });
   if (path.endsWith('/pool/models')) return json({ model: '', effort: '', knownModels: [], efforts: [], roles: [], problems: [] });
@@ -156,8 +158,10 @@ if (scenario.startsWith('resume')) {
   const sub = view.querySelector('[data-part="pool-resume-sub"]');
   out.sub = !!sub;
   out.buttons = view.querySelectorAll('button').map(b => b.textContent).filter(t => t === 'Resume now').length;
+  out.subText = sub ? sub.querySelector('p').textContent : null;
   if (sub) { sub.querySelector('button').click(); await tick(); }
   out.posts = posts;
+  out.toast = toasts.textContent;
 }
 console.log(JSON.stringify(out));
 stop();

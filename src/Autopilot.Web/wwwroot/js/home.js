@@ -188,11 +188,12 @@ export async function render({ view, state }) {
   function row(project, item, showProject) {
     const key = project.key;
     const name = project.displayName || key;
+    // `done` is the toast, or a function of the server's answer that gives it.
     const act = async (path, done) => {
-      try { await post(`${base(key)}${path}`); toast(done); await load(); } catch (e) { toast(e.message, true); }
+      try { const r = await post(`${base(key)}${path}`); toast(typeof done === 'function' ? done(r) : done); await load(); } catch (e) { toast(e.message, true); }
     };
     const actions = [];
-    if (item.kind === 'paused') actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'resume', onclick: () => act('/pool/resume', 'Pause lifted. If no pool run is working, start it with Run pool.') }, 'Resume'));
+    if (item.kind === 'paused') actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'resume', onclick: () => act('/pool/resume', r => r?.message || 'Pause lifted.') }, 'Resume'));
     else if (item.kind === 'parked') {
       actions.push(h('button', { type: 'button', class: 'outline sm', 'data-action': 'retry', title: 'Back to the pool: put the task back in the pool', onclick: () => act(`/pool/parked/${encodeURIComponent(item.id)}/unpark`, `#${item.id} is back in the pool.`) }, 'Retry'));
       actions.push(h('a', { class: 'btn sm', 'data-action': 'open', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open'));
