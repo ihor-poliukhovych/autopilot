@@ -552,8 +552,15 @@ export function pipelineEmpty(item, steps, jobs) {
   const hasLog = ((steps && steps.log) || []).some(g => g.lines && g.lines.length);
   const hasCost = !!(steps && steps.cost && (steps.cost.rows || []).length);
   if (hasLog || hasCost || (item && item.lastRun) || jobsForTask(jobs, item && item.id).length) return null;
-  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, 'Run triage, or add the task to the pool');
+  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, NO_PIPELINE);
 }
+
+const NO_PIPELINE = 'No run yet. Triage this task or add it to the pool to start one.';
+const NO_DIFF = 'No run yet, so there is no change to show.';
+const NOT_HERE = 'This work item has not been triaged or run here yet.';
+
+/** The whole body of an empty tab: one sentence that says why there is nothing to show. */
+const emptyTab = (part, sentence) => h('p', { class: 'pdetail-empty tab-empty', 'data-part': part }, sentence);
 
 /** One background job: id, step or status, start time and latest output. Only an active job gets a Stop button. */
 export function jobSection(key, entry, reload) {
@@ -658,7 +665,7 @@ export function gateSection(key, run) {
 /** True when a generated diff page exists for the task's last run (the server says so on the card). */
 export const hasDiffPage = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
 
-/** The System diff tab shows for every task with a run: the raw diff by scope needs no explainer page. */
+/** The System diff tab has content for every task with a run: the raw diff by scope needs no explainer page. */
 export const hasDiff = item => !!(item && item.lastRun);
 
 /** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
@@ -673,7 +680,7 @@ export const TAB_LABELS = { task: 'Task', progress: 'Pipeline', diff: 'System di
 
 /**
  * True when the task went through the pipeline: it has a run, its card says it is not outside the tool (a triage, a
- * pool entry or a job), or stored steps exist or run now. Only then does the panel offer the Pipeline tab (D-036).
+ * pool entry or a job), or stored steps exist or run now. Otherwise the Pipeline tab is empty (D-123).
  */
 export function hasPipeline(item, c, steps, jobs = []) {
   if (item && item.lastRun) return true;
@@ -682,19 +689,18 @@ export function hasPipeline(item, c, steps, jobs = []) {
   return !!(steps && (steps.live || ((steps.cost && steps.cost.rows) || []).length));
 }
 
-/** The tabs of the shared panel, in order: Task always, Pipeline for a pipeline task, System diff when a page exists. */
+/** The tabs of the shared panel, in order. All three always show; an empty one says why (D-123). */
 export function panelTabs(item, c, steps, jobs = []) {
-  return ['task', ...(hasPipeline(item, c, steps, jobs) ? ['progress'] : []), ...(hasDiff(item) ? ['diff'] : [])];
+  return ['task', 'progress', 'diff'];
 }
 
 /**
- * The tab that shows. An explicit choice wins when the tab exists. From the Tasks page the panel opens on Task. From the
- * Pipeline page it opens on Pipeline (System diff while the draft waits at Merge), or on Task for a task with no run.
+ * The tab that shows. An explicit choice wins. From the Tasks page the panel opens on Task. From the Pipeline page it
+ * opens on Pipeline (System diff while the draft waits at Merge), or on Task for a task that has no pipeline.
  */
 export function resolveTab(item, c, requested, from = 'pipeline', steps = null, jobs = []) {
-  const tabs = panelTabs(item, c, steps, jobs);
-  if (requested && tabs.includes(requested)) return requested;
-  if (from === 'tasks' || !tabs.includes('progress')) return 'task';
+  if (requested && panelTabs(item, c, steps, jobs).includes(requested)) return requested;
+  if (from === 'tasks' || !hasPipeline(item, c, steps, jobs)) return 'task';
   return hasDiffPage(item, c) && waitsAtMerge(c) ? 'diff' : 'progress';
 }
 
@@ -822,7 +828,8 @@ export async function questionBlock(key, item, onAnswered) {
  * The one detail panel of the Tasks and the Pipeline page (D-036): the task number and title, the meta line, then the
  * tabs Task, Pipeline and System diff. `opts.from` ('pipeline' or 'tasks') picks the first tab; `opts.taskTab` is the
  * Task tab's content, made by the page and kept across refreshes; `opts.hash` writes the tab into the address (the
- * Pipeline page's own by default, null for none). The meta line, Result and Note come from the server
+ * Pipeline page's own by default, null for none); `opts.tracker` says the project's tasks are tracker work items, which
+ * changes what an empty tab says. The meta line, Result and Note come from the server
  * (PipelineSteps.DetailOf), which leaves out fields with no data.
  */
 export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps, question, opts = {}) {
@@ -838,8 +845,13 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tabs = panelTabs(item, c, steps, jobs);
   const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
   const choose = id => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); };
-  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
-    onclick: () => choose(id) }, TAB_LABELS[id]);
+  const inPipeline = hasPipeline(item, c, steps, jobs);
+  const empty = { progress: !inPipeline, diff: !hasDiff(item) };
+  // A tracker item that was triaged or queued here is no longer "not here": it gets the same words as a local task.
+  const outside = !!opts.tracker && !inPipeline;
+  const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${empty[id] ? ' empty' : ''}${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
+    title: empty[id] ? (outside ? 'Not triaged or run here yet' : 'No run yet') : null, onclick: () => choose(id) },
+    TAB_LABELS[id], empty[id] ? h('span', { class: 'sr-only' }, ' (empty)') : null);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
   const next = nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status });
   // The pencil next to the title (D-087 rule 4). On another tab it opens the Task tab; on the Task tab it presses the pencil
@@ -851,8 +863,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     if (own && own.click) own.click();
   } });
   let body;
-  if (active === 'diff') body = diffTab(key, item.lastRun, hasDiffPage(item, c));
+  if (active === 'diff') body = empty.diff ? emptyTab('diff-empty', outside ? NOT_HERE : NO_DIFF) : diffTab(key, item.lastRun, hasDiffPage(item, c));
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
+  else if (empty.progress) body = emptyTab('pipeline-empty', outside ? NOT_HERE : NO_PIPELINE);
   // The tabs come first, then the head (D-055): the big task number, the title, and the actions on the right.
   root = h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
@@ -966,10 +979,10 @@ export async function render({ view, key, rest, go }) {
       if (ui.layout) ui.layout.className = `app-layout ${sel ? 'pipe-split' : 'pipe-wide'}`;
       const tab = sel ? resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
-      if (!force && tab === 'diff' && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
+      if (!force && tab === 'diff' && sel.lastRun && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
       // The Task tab holds a form: a refresh leaves it alone, so typing and focus stay.
       if (!force && tab === 'task' && shown && shown.id === String(sel.id) && shown.tab === 'task') return;
-      shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' ? sel.lastRun.id : null } : null;
+      shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' && sel.lastRun ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
       if (sel && !needsAnswer(sel, c)) dropQuestion();
@@ -992,7 +1005,8 @@ export async function render({ view, key, rest, go }) {
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
-        { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
+        { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close,
+          tracker: tasks.localTasks === false }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
     };
     const markSelected = () => {
