@@ -1557,6 +1557,28 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Contains("Build failed", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_failed_check_after_the_merge_records_a_verify_failed_link_and_an_undone_merge_a_merge_undone_link()
+    {
+        Add("1", "2", "3");
+        _tasks.Integrate = r => r.WorkItemId switch
+        {
+            "1" => new IntegrationResult(false, $"{IntegrationService.VerifyFailedPrefix} 1 into integration/x; the merge was undone. Failed Foo.Bar"),
+            "2" => new IntegrationResult(false, "Task 2 conflicts with the integration branch; the merge was undone."),
+            "3" => new IntegrationResult(false, $"{IntegrationService.VerifyFailedPrefix} 3 into integration/x; the merge was undone. The worktree is locked."),
+            _ => new IntegrationResult(true, "Merged."),
+        };
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        using var connection = _workspace.Open();
+        var links = Db.Query(connection, r => (r.GetString(0), r.GetString(1)), "SELECT work_item_id, kind FROM regression_links ORDER BY work_item_id");
+        Assert.Contains(("1", "verify-failed"), links);
+        Assert.Contains(("2", "merge-undone"), links);
+        Assert.Contains(("3", "verify-failed"), links);
+        Assert.Equal(3, links.Count);
+    }
+
     // ---------- budget and stop time ----------
 
     [Fact]

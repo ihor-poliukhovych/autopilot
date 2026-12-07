@@ -12,12 +12,13 @@ Table `regression_links` (workspace migration 026): project key, `work_item_id` 
 
 | Kind | When | Source |
 |---|---|---|
-| `merge-undone` | The merge into the integration branch was undone: park code `MergeUndone` (or `MergeUndoneNotReady`), message not a failed check | empty |
+| `merge-undone` | The merge into the integration branch was undone: park code `MergeUndone`, `MergeUndoneInfrastructure` or `MergeUndoneNotReady`, message not a failed check | empty |
 | `verify-failed` | The build or tests after the merge failed (message starts `IntegrationService.VerifyFailedPrefix`), same park codes | empty |
 | `reopened` | A task with a row in `pool_integration_merges` merged at most 14 days ago is reopened (`LocalTaskService.SetState`) | empty |
 | `bug-task` | A task with the label `bug` is created and its title or body names `#<id>` of a task merged at most 14 days ago | the bug task's number |
 
-- `MergeUndoneInfrastructure` (a worktree lock, a usage limit and the like) records nothing: it says nothing about the task.
+- `MergeUndoneInfrastructure` (a worktree lock, a usage limit and the like) records a link too, by the same rule: the
+  work item says a merge that is undone is a regression, whatever the cause.
 - A reopen of a task merged more than 14 days ago, or never merged, and a `#<id>` of such a task, record nothing.
   The 14 days are `RegressionStore.WindowDays`; exactly 14 days counts.
 - A label `bug` added to an existing task later records nothing; only creation does.
