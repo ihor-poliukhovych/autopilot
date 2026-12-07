@@ -28,7 +28,7 @@ public sealed class TaskSignalDecisionTests : IDisposable
     private readonly FakeTasks _tasks = new();
     // The fake clock moves one self-check step per look, so on a loaded computer a run can see many looks; a high
     // no-commit limit keeps that unrelated time signal from firing next to the one a test is about.
-    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, TaskSignalNoCommitHours = 100000, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, TaskSignalNoCommitHours = 100_000, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
     private IReadOnlyList<string> _riskPaths = [];
     private bool _room = true;
     private readonly List<(string Id, bool Decided)> _asked = [];
