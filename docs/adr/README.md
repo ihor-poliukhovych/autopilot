@@ -96,6 +96,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0067](0067-the-pool-can-move-itself-to-a-newer-green-build-of-main.md) | The pool can move itself to a newer green build of main | proposed | 2026-12-06 |
 | [0068](0068-after-a-resolved-conflict-only-the-build-runs-and-the-gate-runs-the-tests.md) | After a resolved conflict only the build runs; the gate runs the tests | accepted | 2026-12-07 |
 | [0066](0066-documentation-does-not-count-as-code-in-the-test-change-rule.md) | Documentation does not count as code in the test-change rule | accepted | 2026-12-06 |
+| [0068](0068-a-slow-test-suite-can-be-left-to-the-merge-gate.md) | A slow test suite can be left to the merge gate | accepted | 2026-12-07 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

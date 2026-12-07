@@ -149,7 +149,9 @@ public sealed record AgentRunRequest(
     /// <summary>Absolute folders outside the worktree the file tools may only read (a scheduled run's own project run folders).</summary>
     IReadOnlyList<string>? ReadOnlyFolders = null,
     /// <summary>Most uses of a shell command line in this run (see <see cref="Policy.ToolPolicy.CommandLimits"/>). Null: no cap.</summary>
-    IReadOnlyDictionary<string, int>? CommandLimits = null);
+    IReadOnlyDictionary<string, int>? CommandLimits = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.GateOnlyTestCommand"/>.</summary>
+    string? GateOnlyTestCommand = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in

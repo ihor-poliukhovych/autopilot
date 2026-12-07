@@ -238,6 +238,12 @@ public sealed record CommandsConfig
 
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
+
+    /// <summary>
+    /// True: agents may not run the whole test suite, only the tests of their change; the merge gate runs everything
+    /// (ADR 0068). For a project whose suite takes longer than the time limit of one shell command. Off by default.
+    /// </summary>
+    public bool FullTestsInGateOnly { get; init; }
 }
 
 public sealed record GateConfig

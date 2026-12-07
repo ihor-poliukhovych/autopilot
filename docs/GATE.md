@@ -50,6 +50,13 @@ that the branch grew.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
   item text it was made for), the implementer's self-review, the reviewer's verdict.
 
+## Full test suite only in the gate (`commands.fullTestsInGateOnly`)
+
+For a project whose test suite takes longer than one shell command of an agent may run (10 minutes), set
+`"fullTestsInGateOnly": true` under `commands`. Agents are then told to run only the tests of their change, and the
+configured test command and a `dotnet test` without `--filter` are denied to them. The gate still runs the tests, in the scope of `gate.scope`.
+Off by default (ADR 0068).
+
 ## Setup command for clean checkouts (`commands.setup`)
 
 A clean checkout has no installed dependencies and no virtual environment, so a build or a
