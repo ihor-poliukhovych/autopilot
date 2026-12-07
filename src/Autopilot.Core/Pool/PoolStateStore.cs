@@ -254,6 +254,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT note FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i ORDER BY id", ("$k", projectKey), ("$i", workItemId));
     }
 
+    /// <summary>Stores a regression link for a task whose merge was undone or whose check after the merge failed (task 681). It only records.</summary>
+    public bool RecordRegression(string workItemId, string kind) =>
+        new Runs.RegressionStore(workspace, projectKey).Record(workItemId, kind);
+
     /// <summary>Forgets the notes of a task, for example once its draft is published.</summary>
     public void ClearNotes(string workItemId)
     {

@@ -638,6 +638,12 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             ("$k", projectKey), ("$n", number), ("$t", title), ("$b", body), ("$s", closed ? ClosedState : OpenState), ("$l", JsonSerializer.Serialize(labels)),
             ("$e", externalId), ("$u", url), ("$a", author), ("$now", Db.Stamp(now)), ("$c", closed ? Db.Stamp(now) : null), ("$p", parentNumber));
         AddHistory(connection, number, kind, summary, null, now, synced: externalId is not null);
+        if (labels.Contains("bug", StringComparer.OrdinalIgnoreCase))
+        {
+            // Task 681: a bug task that names a task merged in the last 14 days is a regression link for that task.
+            new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordBugTaskIn(connection, number, title, body, now);
+        }
+
         transaction.Commit();
         return GetCore(connection, number)!;
     }
@@ -683,6 +689,12 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", close ? ClosedState : OpenState), ("$c", close ? Db.Stamp(now) : null), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
         AddHistory(connection, number, close ? HistoryKind.Closed : HistoryKind.Reopened, (close ? "Closed" : "Reopened") + $" by {author ?? DefaultAuthor()}.", null, now);
+        if (!close)
+        {
+            // Task 681: a task merged in the last 14 days that is reopened is a regression link.
+            new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordReopenedIn(connection, number.ToString(CultureInfo.InvariantCulture), now);
+        }
+
         if (close && task.ParentNumber is { } parentNumber)
         {
             CloseParentWhenDone(connection, parentNumber, number, now);
