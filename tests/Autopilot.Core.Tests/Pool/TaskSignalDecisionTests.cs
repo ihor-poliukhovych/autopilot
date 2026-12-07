@@ -349,7 +349,9 @@ public sealed class TaskSignalDecisionTests : IDisposable
         var (run, _) = await StuckRunAsync();
         var result = await Wait.ForAsync(run, "the run to end after the task was parked");
 
-        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        // The fake clock moves at every look, so on a slow computer it can also pass the no-commit limit; that signal is
+        // not what this test is about, so only the same-finding signal is counted.
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue), s => s.Kind == TaskSignalKinds.SameFinding);
         Assert.Equal(TaskSignalKinds.SameFinding, signal.Kind);
         var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.Signal);
         Assert.Equal(TaskSignalActor.ParkedAnswer, decision.Answer);
@@ -371,7 +373,7 @@ public sealed class TaskSignalDecisionTests : IDisposable
         release.SetResult();
         var result = await Wait.ForAsync(run, "the run to end");
 
-        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue), s => s.Kind == TaskSignalKinds.SameFinding);
         Assert.Empty(_events.OfKind(PoolRunEvent.SelfCheck));
         Assert.Empty(_master.SignalAsked);
         Assert.DoesNotContain(_state.Decisions(), d => d.Kind == DecisionKinds.Signal);
