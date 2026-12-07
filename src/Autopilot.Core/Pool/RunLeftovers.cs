@@ -26,7 +26,13 @@ public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadO
         {
             // When the edits cannot be committed this throws and the folder stays, so nothing is lost.
             await git.RemoveStaleIndexLockAsync(worktree, ct).ConfigureAwait(false);
-            saved |= await git.SaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(commitStyle, workItemId), ct).ConfigureAwait(false) is not null;
+            var (commit, error) = await git.TrySaveUnfinishedWorkAsync(worktree, CommitMessages.Unfinished(commitStyle, workItemId), ct).ConfigureAwait(false);
+            if (error is not null)
+            {
+                throw new GitException($"The unfinished work in {worktree} could not be committed: {error}");
+            }
+
+            saved |= commit is not null;
             await git.RemoveWorktreeAsync(worktree, ct).ConfigureAwait(false);
         }
 
