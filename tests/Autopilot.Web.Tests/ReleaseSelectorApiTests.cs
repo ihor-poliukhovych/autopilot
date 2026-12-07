@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Autopilot.Core;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 using Autopilot.Core.Settings;
@@ -90,6 +93,52 @@ public sealed class ReleaseSelectorApiTests
 
         var none = (await ui.GetAsync(Base + "/tasks/tree?release=none")).Body;
         Assert.DoesNotContain(none.EnumerateArray(), n => n.GetProperty("title").GetString() == "Group");
+    }
+
+    [Fact]
+    public async Task Insights_count_only_the_runs_and_decisions_of_the_selected_release()
+    {
+        await using var ui = await WithTwoReleasesAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var a = tasks.List().First(t => t.Title == "In A");
+        var b = tasks.List().First(t => t.Title == "In B");
+        var loose = tasks.Add("Loose");
+        var steps = new AgentRunStore(ui.Workspace, "demo");
+        var runs = new RunStore(ui.Workspace, "demo");
+        var at = DateTimeOffset.UtcNow.AddHours(-1);
+        foreach (var (task, input) in new[] { (a, 100), (b, 20), (loose, 3) })
+        {
+            var step = steps.Start(task.Id, AgentRunRoles.Implementer, 1, 1, "pool-" + task.Id, at);
+            steps.Finish(step, at.AddMinutes(1), true, new TokenUsage(input, 0, 0, 0), input / 100m, "model-" + task.Id, null);
+            var run = runs.Record(new ImplementResult(task.Id, ImplementOutcome.Published, "done"), at);
+            runs.RecordDecision(run.Id, HumanDecision.Merged);
+        }
+
+        // A closed task keeps its release.
+        tasks.Close(a.Number);
+
+        async Task<JsonElement> InsightsAsync(string query) => (await ui.GetAsync(Base + "/insights" + query)).Body;
+        static long Tokens(JsonElement v) => v.GetProperty("total").GetProperty("tokens").GetInt64();
+        static string Keys(JsonElement v, string group) => string.Join(',', v.GetProperty(group).EnumerateArray().Select(l => l.GetProperty("key").GetString()).Order());
+        static string Metric(JsonElement v, string id) => v.GetProperty("quality").EnumerateArray().First(m => m.GetProperty("id").GetString() == id).GetProperty("values").GetRawText();
+
+        var forA = await InsightsAsync("?release=A");
+        var none = await InsightsAsync("?release=none");
+        var all = await InsightsAsync("?release=all");
+        var plain = await InsightsAsync(string.Empty);
+
+        Assert.Equal(100, Tokens(forA));
+        Assert.Equal(a.Id, Keys(forA, "tasks"));
+        Assert.Equal("model-" + a.Id, Keys(forA, "models"));
+        Assert.Equal("pool-" + a.Id, Keys(forA, "poolRuns"));
+        Assert.Equal(1, Assert.Single(forA.GetProperty("roles").EnumerateArray()).GetProperty("calls").GetInt32());
+        Assert.Equal(3, Tokens(none));
+        Assert.Equal(loose.Id, Keys(none, "tasks"));
+        Assert.Equal(123, Tokens(all));
+        Assert.Equal(123, Tokens(plain));
+        Assert.Equal(Metric(plain, "cost-per-merged-task"), Metric(all, "cost-per-merged-task"));
+        Assert.NotEqual(Metric(all, "cost-per-merged-task"), Metric(forA, "cost-per-merged-task"));
+        Assert.NotEqual(Metric(forA, "cost-per-merged-task"), Metric(none, "cost-per-merged-task"));
     }
 
     [Fact]
