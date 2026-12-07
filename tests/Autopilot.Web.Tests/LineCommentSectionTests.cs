@@ -104,7 +104,7 @@ public sealed class LineCommentSectionTests
         var bad = r.GetProperty("badText").GetString();
         Assert.Contains("Not sent to PR", bad);
         Assert.Contains("401 from Azure DevOps", bad);
-        Assert.Equal(["Send again", "Edit", "Delete"], r.GetProperty("badActions").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Send again", "✎", "Delete"], r.GetProperty("badActions").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("On PR !22", r.GetProperty("okText").GetString());
         Assert.EndsWith("/line-comments/c1/mirror", r.GetProperty("mirrorCall").GetProperty("path").GetString());
         Assert.Equal(["ok", "ok"], r.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
@@ -125,7 +125,7 @@ public sealed class LineCommentSectionTests
         var locked = Run("locked");
         Assert.Contains("In rework #j3", locked.GetProperty("lockedText").GetString());
         Assert.Equal(0, locked.GetProperty("lockedButtons").GetInt32());
-        Assert.Equal(["Edit", "Delete"], locked.GetProperty("openButtons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["✎", "Delete"], locked.GetProperty("openButtons").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("1 comment ready for rework", locked.GetProperty("count").GetString());
 
         var edit = Run("edit-delete");

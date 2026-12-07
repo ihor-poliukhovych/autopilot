@@ -24,7 +24,7 @@ const base = key => `/projects/${encodeURIComponent(key)}`;
 
 /**
  * The task table takes the whole page (up to 1440px, centred). Opening a task (#/p/key/tasks/ID or a click on a row)
- * narrows the table to a list on the left and shows the shared panel on the right; Close goes back to the table.
+ * narrows the table to a list on the left and shows the shared panel on the right; its ✕ goes back to the table.
  */
 export async function render(ctx) {
   const right = h('div', { class: 'app-right open', 'data-part': 'task-detail' });
@@ -53,8 +53,6 @@ export async function render(ctx) {
   sel.loadDetail = async () => {
     clear(right);
     if (!sel.id) return;
-    right.append(h('div', { class: 'tt-close-row' },
-      h('button', { type: 'button', class: 'link tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
       const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
       right.append(renderShell(sel.id, opts));
@@ -124,7 +122,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     const images = body ? imageInput(body, { key }) : null;
     const f = h('form', { class: 'card stack' },
       h('h3', {}, heading), field('Title', title), body ? field('Description', body) : null, images,
-      h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Add'), h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
+      h('div', { class: 'row' }, h('button', { class: 'bt p', type: 'submit' }, 'Add'), h('button', { type: 'button', class: 'bt', onclick: () => clear(form) }, 'Cancel')));
     f.addEventListener('submit', async ev => {
       ev.preventDefault();
       await images?.settled();
@@ -149,7 +147,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
         await reload();
       } catch (e) { toast(e.message, true); }
     });
-    form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', onclick: () => clear(form) }, 'Cancel')));
+    form.append(h('div', { class: 'card row' }, picker, h('button', { type: 'button', class: 'bt', onclick: () => clear(form) }, 'Cancel')));
   };
 
   // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
@@ -171,8 +169,8 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
       row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
       s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'primary', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
-        h('button', { type: 'button', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
+        h('button', { type: 'button', class: 'bt', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
   };
 
   // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
@@ -193,10 +191,10 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
           h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
         h('span', { class: 'muted small' }, `${c.done} of ${total}`))),
     h('div', { class: 'row group-actions' },
-      h('button', { type: 'button', class: 'primary', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
-      h('button', { type: 'button', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
-      h('button', { type: 'button', onclick: openMove }, 'Move group...'),
-      h('button', { type: 'button', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
+      h('button', { type: 'button', class: 'bt p', onclick: () => openForm('New task in this group', true, createIn) }, '+ New task in this group'),
+      h('button', { type: 'button', class: 'bt', onclick: () => openForm('New sub-group', false, (t) => createIn(t, '')) }, '+ New sub-group'),
+      h('button', { type: 'button', class: 'bt', onclick: openMove }, 'Move group...'),
+      h('button', { type: 'button', class: 'bt', 'data-action': 'run-pool-group', onclick: openRunSummary }, 'Run pool for this group')),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
@@ -345,7 +343,7 @@ async function renderList(ctx, sel, select) {
       bar.append(h('div', { class: 'stack bulk-progress', 'data-part': 'triage-progress', role: 'status' },
         h('div', { class: 'row between' },
           h('span', {}, h('b', {}, 'Triage again'), ` · ${queue.done} of ${queue.total}`),
-          h('button', { type: 'button', class: 'link', 'data-action': 'stop-triage', disabled: queue.stop, onclick: () => { queue.stop = true; paintBar(groups); } }, queue.stop ? 'Stopping…' : 'Stop after this one')),
+          h('button', { type: 'button', class: 'bt g', 'data-action': 'stop-triage', disabled: queue.stop, onclick: () => { queue.stop = true; paintBar(groups); } }, queue.stop ? 'Stopping…' : 'Stop after this one')),
         h('span', { class: 'tree-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(queue.total), 'aria-valuenow': String(queue.done) },
           h('span', { class: 'tree-progress-fill', style: `width:${Math.round(100 * queue.done / queue.total)}%` }))));
       return;
@@ -583,13 +581,13 @@ function showAddForm(ctx, holder, reload) {
     at.label,
     field('Labels', labels),
     h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'submit' }, 'Add task'),
-      h('button', { type: 'button', onclick: () => form.remove() }, 'Cancel')));
+      h('button', { class: 'bt p', type: 'submit' }, 'Add task'),
+      h('button', { type: 'button', class: 'bt', onclick: () => form.remove() }, 'Cancel')));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     if (adding) return; // a second press while the task is being added must not add it again
     adding = true;
-    const submit = form.querySelector('button.primary');
+    const submit = form.querySelector('button[type="submit"]');
     if (submit) submit.disabled = true;
     try {
       await images.settled();
@@ -642,7 +640,7 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null) }));
   };
   paint();
   refresh().then(paint).catch(() => {});
@@ -686,11 +684,19 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
   const at = acceptanceField(parsed.items);
   const labels = h('input', { type: 'text', value: task.labels.join(', ') });
   const images = imageInput(body, { key });
+  const save = h('button', { class: 'bt p', type: 'submit', 'data-action': 'save-task', hidden: true }, 'Save changes');
   const form = h('form', { class: 'stack task-edit', 'data-part': 'task-edit-form' },
     field('Title', title), field('Description', body), images, at.label, field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
-    h('div', { class: 'row' }, h('button', { class: 'primary', type: 'submit' }, 'Save changes'), h('button', { type: 'button', onclick: onCancel }, 'Cancel')));
+    h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'bt', onclick: onCancel }, 'Cancel')));
+  // Save changes shows, blue, only once a field differs from the task (#854).
+  const now = () => JSON.stringify([title.value, body.value, at.input.value, labels.value]);
+  const was = now();
+  const dirty = () => { save.hidden = now() === was; };
+  form.addEventListener('input', dirty);
+  form.addEventListener('change', dirty);
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
+    if (now() === was) return;
     await images.settled();
     try {
       await put(`${base(key)}/tasks/${task.number}`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
@@ -736,15 +742,17 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const deps = dependsOn(t.labels);
     const shownLabels = plainLabels(t.labels);
     const comment = h('textarea', { rows: 3, placeholder: 'Write a comment', 'aria-label': 'Comment' });
+    // Add comment is outlined and only enabled once there is text (#854).
+    const addComment = h('button', { type: 'button', class: 'bt', 'data-action': 'add-comment', disabled: true, onclick: async ev => {
+      if (!comment.value.trim()) return;
+      await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });
+    } }, 'Add comment');
+    comment.addEventListener('input', () => { addComment.disabled = !comment.value.trim(); });
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
       inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
-      // The run actions are on the next-step bar of the panel (#853); Edit stays here until the head gets its pencil (#854).
-      h('div', { class: 'task-acts', 'data-part': 'task-actions' },
-        h('span', { class: 'task-acts-end' },
-          h('button', { type: 'button', class: 'bt', 'data-action': 'edit-task', 'aria-expanded': String(editing), onclick: () => { editing = !editing; load(); } }, 'Edit'))),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text)),
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
@@ -758,9 +766,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
       editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, { onEdit: () => { editing = true; load(); } }),
-      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, h('button', { type: 'button', class: 'sm', onclick: async ev => {
-          await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });
-        } }, 'Add comment'))), { you: t.author, when: dayTime }),
+      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
         detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);

@@ -14,13 +14,12 @@ public sealed class OldButtonClassGuardTests
     /// <summary>Files under wwwroot/js that still use old classes. Remove a file when it is migrated; never add one.</summary>
     private static readonly string[] Allowlist =
     [
-        "acceptance.js", "claudeaccount.js", "connect.js", "decisions.js", "dom.js", "feedback.js", "home.js",
-        "importpanel.js", "intakepanel.js", "linecomments.js", "logviewer.js", "modelpanel.js", "naming.js",
-        "needs.js", "notifypanel.js", "pausebanner.js", "pipeline.js", "pooleditor.js", "poolintegration.js",
-        "poolrun.js", "poolunattended.js", "projectchecklist.js", "projects.js", "releasessettings.js", "settings.js",
-        "settingsautopilot.js", "setupform.js", "taskcomments.js", "taskedit-header.js", "taskedit-pool.js",
-        "taskedit-spec.js", "taskedit-tabs.js", "taskedit-triage.js", "taskquestions.js", "tasks.js", "update.js",
-        "wizard.js",
+        "claudeaccount.js", "connect.js", "decisions.js", "dom.js", "feedback.js", "home.js", "importpanel.js",
+        "intakepanel.js", "logviewer.js", "naming.js", "notifypanel.js", "pausebanner.js", "pooleditor.js",
+        "poolintegration.js", "poolrun.js", "poolunattended.js", "projectchecklist.js", "projects.js",
+        "releasessettings.js", "settings.js", "settingsautopilot.js", "setupform.js", "taskcomments.js",
+        "taskedit-header.js", "taskedit-pool.js", "taskedit-spec.js", "taskedit-tabs.js", "taskedit-triage.js",
+        "update.js", "wizard.js",
     ];
 
     private static readonly Regex Created = new(
@@ -61,6 +60,24 @@ public sealed class OldButtonClassGuardTests
         var used = Scan();
         var stale = Allowlist.Where(f => !used.ContainsKey(f)).ToList();
         Assert.True(stale.Count == 0, "Remove from the allowlist, it no longer uses an old class: " + string.Join(", ", stale));
+    }
+
+    /// <summary>The files of the task panel and the group panel (D-087, #854): not even the old size class `sm`.</summary>
+    private static readonly string[] PanelFiles =
+        ["tasks.js", "pipeline.js", "taskquestions.js", "needs.js", "linecomments.js", "acceptance.js", "modelpanel.js", "nextbar.js"];
+
+    [Fact]
+    public void The_task_and_group_panel_files_use_only_the_bt_family()
+    {
+        var bad = new List<string>();
+        foreach (var file in PanelFiles)
+        {
+            var js = WwwrootFiles.Read("js/" + file);
+            foreach (Match m in Created.Matches(js))
+                foreach (var token in Regex.Split(m.Groups["v"].Value, @"[^\w-]+"))
+                    if (token == "sm" || Array.IndexOf(OldClasses, token) >= 0) bad.Add(file + ": " + token);
+        }
+        Assert.True(bad.Count == 0, "Use .bt, .bt.p, .bt.dz, .bt.g or .bt.i in the panel files: " + string.Join("; ", bad));
     }
 
     [Fact]

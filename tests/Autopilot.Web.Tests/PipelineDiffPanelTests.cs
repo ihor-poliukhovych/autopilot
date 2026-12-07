@@ -80,7 +80,7 @@ public sealed class PipelineDiffPanelTests
         await tick0();
         const scopeButtons = () => find(scopePanel, e => e.attrs['data-scope']);
         const rawText = () => text(find(scopePanel, e => e.attrs['data-part'] === 'raw-diff')[0]);
-        const firstScopes = { ids: scopeButtons().map(b => b.attrs['data-scope']), labels: scopeButtons().map(text), text: rawText(), pressed: scopeButtons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['data-scope']) };
+        const firstScopes = { ids: scopeButtons().map(b => b.attrs['data-scope']), labels: scopeButtons().map(text), classes: scopeButtons().map(b => [...b.set].join(' ')), group: [...find(scopePanel, e => e.attrs['data-part'] === 'diff-scopes')[0].set].join(' '), text: rawText(), pressed: scopeButtons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['data-scope']) };
         scopeButtons().find(b => b.attrs['data-scope'] === 'redtest').listeners.click();
         await tick0();
         const afterScopeClick = { text: rawText(), pressed: scopeButtons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['data-scope']), urls: asked.slice(-2) };
@@ -228,6 +228,9 @@ public sealed class PipelineDiffPanelTests
         Assert.Equal(["Whole branch", "Red Test", "Self-review"], Strings(first.GetProperty("labels")));
         Assert.Equal("diff of whole", first.GetProperty("text").GetString());
         Assert.Equal(["whole"], Strings(first.GetProperty("pressed")));
+        // #854: one segmented filter, not separate small buttons.
+        Assert.Equal("bt-seg", first.GetProperty("group").GetString());
+        Assert.All(Strings(first.GetProperty("classes")), c => Assert.Equal("bt-seg-item", c));
 
         var after = r.GetProperty("afterScopeClick");
         Assert.Equal("diff of redtest", after.GetProperty("text").GetString());
