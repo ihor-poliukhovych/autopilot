@@ -194,6 +194,62 @@ public class PreToolUseHookTests : IDisposable
         Assert.All(lines, l => Assert.DoesNotContain("hello.txt", l));
     }
 
+    private static string BashCall(string command) =>
+        JsonSerializer.Serialize(new { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = new { command } });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_Bash_line_has_the_command_for_an_allowed_and_a_denied_call(bool allowed)
+    {
+        const string command = "dotnet test --filter FullyQualifiedName~ReleaseRunTests";
+
+        await Run(BashCall(command), (_, _, _) => allowed ? PolicyDecision.Allow("why") : PolicyDecision.Deny("why"), _ => 3);
+
+        using var line = JsonDocument.Parse(Assert.Single(LogLines()));
+        Assert.Equal(command, line.RootElement.GetProperty("command").GetString());
+        Assert.Equal("Bash", line.RootElement.GetProperty("tool").GetString());
+        Assert.Equal(3, line.RootElement.GetProperty("call").GetInt32());
+        Assert.Equal(allowed ? "allow" : "deny", line.RootElement.GetProperty("decision").GetString());
+        Assert.Equal("why", line.RootElement.GetProperty("reason").GetString());
+        Assert.True(line.RootElement.TryGetProperty("time", out _));
+    }
+
+    [Fact]
+    public async Task A_long_Bash_command_is_cut_to_200_characters_on_one_line()
+    {
+        string command = "echo \"a\"\n" + new string('x', 500);
+
+        await Run(BashCall(command), (_, _, _) => PolicyDecision.Allow());
+
+        using var line = JsonDocument.Parse(Assert.Single(LogLines()));
+        Assert.Equal(command[..200], line.RootElement.GetProperty("command").GetString());
+    }
+
+    [Fact]
+    public async Task The_cut_does_not_split_a_surrogate_pair()
+    {
+        string command = new string('x', 199) + "\U0001F600tail";
+
+        await Run(BashCall(command), (_, _, _) => PolicyDecision.Allow());
+
+        using var line = JsonDocument.Parse(Assert.Single(LogLines()));
+        Assert.Equal(new string('x', 199), line.RootElement.GetProperty("command").GetString());
+    }
+
+    [Fact]
+    public async Task A_line_for_another_tool_has_no_command_even_when_its_input_has_one()
+    {
+        var call = JsonSerializer.Serialize(new { hook_event_name = "PreToolUse", tool_name = "Monitor", tool_input = new { command = "secret-text" } });
+
+        await Run(call, (_, _, _) => PolicyDecision.Allow());
+
+        string line = Assert.Single(LogLines());
+        Assert.DoesNotContain("secret-text", line);
+        using var document = JsonDocument.Parse(line);
+        Assert.False(document.RootElement.TryGetProperty("command", out _));
+    }
+
     [Fact]
     public void Deny_json_matches_the_documented_shape()
     {
