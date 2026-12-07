@@ -167,13 +167,13 @@ s { color: var(--faint); }
 </head>
 <body>
 <div class="wrap">
-<nav class="toc"><a href="#rules">Rules of the panel</a><a href="#flow">The flow</a><a href="#states">Every state</a><a href="#task">Task tab</a><a href="#pipeline">Pipeline tab</a><a href="#menu">The ⋯ menu</a><a href="#words">One word per action</a><a href="#fixes">What goes away</a><a href="index.html">← All pages</a></nav>
+<nav class="toc"><a href="index.html">← All pages</a><a href="page-task.html">Task tab</a><a href="page-pipeline.html">Pipeline tab</a><a href="page-diff.html">System diff tab</a><a href="#rules">Rules of the panel</a><a href="#flow">The flow</a><a href="#states">Every state</a><a href="#menu">The ⋯ menu</a><a href="#words">One word per action</a><a href="#fixes">What goes away</a></nav>
 
 <div class="intro">
-<h1>Task and Pipeline: the panel shows the next step</h1>
+<h1>Task panel: every state of the next-step bar</h1>
 <p>Part two of the button design, only the task panel (Task, Pipeline, System diff tabs). Today the panel has up to 14 action buttons in 6 places,
 the same action under 2–3 names and styles, and nothing says which one is next. After: every state of the task has <b>one sentence and one next step</b>,
-in the same place on all three tabs. Pipeline steps, sub-steps and status pills are not changed: they are cut from the live UI.</p>
+in the same place on all three tabs. The screens themselves, with only the buttons changed, are on the Task, Pipeline and System diff pages.</p>
 </div>
 
 <h2 id="rules">The rules of the panel</h2>
@@ -308,65 +308,6 @@ The dot: <b style="color:var(--amber)">amber</b> = waits for you, <b style="colo
 <div class="st"><span class="nm">Closed<small>closed without doing</small></span><div>
   <div class="nb"><span class="dot"></span><span class="txt"><b>Closed by you on 6 Dec</b><span>Nothing runs on a closed task.</span></span><span class="acts"><button class="bt">Reopen</button></span></div>
   <p class="more">Today the Pipeline head still offers "Triage again" on a closed task.</p></div></div>
-
-<!-- ================= TASK TAB ================= -->
-<h2 id="task">The Task tab, whole (#786, triage out of date)</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-task-panel.jpg" alt="">
-  <span class="mk" style="left:33.3%;top:46.3%">1</span><span class="mk" style="left:83%;top:46.3%">2</span><span class="mk" style="left:96.8%;top:23.4%">3</span><span class="mk" style="left:60.8%;top:51.8%">4</span></div>
-<p class="cap after">After, with ⋯ open</p>
-<div class="screen" data-tab="Tasks">
-  <div class="two">
-    <img class="keep" src="keep-tasks-left.jpg" alt="">
-    <div class="box">
-      <div class="ptabs"><span class="on">Task</span><span>Pipeline</span><span>System diff</span><span class="end"><span class="mi">3</span><button class="bt q i" title="Open in a new tab">↗</button><button class="bt q i" title="Close the panel">✕</button></span></div>
-      <div class="pbody">
-        <div class="hd"><div><p class="num">#786</p><p class="ttl">Task panel: Edit as a .bt.i pencil and only .bt button classes (D-087)</p></div><button class="bt q i" title="Edit the task">✎</button></div>
-        <p class="meta">open 1 event last activity 2026-12-06 19:20 UTC budget 1 of 8 runs, 19 of 24 hours Branch <span class="code">autopilot/786</span></p>
-        <div class="nb amber"><span class="mi">4</span><span class="dot"></span><span class="txt"><b>The triage rules changed after triage</b><span>Triage again before an agent takes it. By the old rules it is agent-ready.</span></span>
-          <span class="acts"><span class="mi">1</span><button class="bt p">Triage again</button><span class="menuwrap"><button class="bt q i" style="background:var(--raised);color:var(--text)">⋯</button>
-            <span class="menu"><span class="mi" style="position:absolute;left:-30px;top:6px">2</span>
-              <div>Add to the pool anyway <small>queue</small></div><div>Implement now anyway <small>run alone</small></div><hr><div class="red">Close task <small>Undo for 10 s</small></div></span></span></span></div>
-        <img class="keep" src="keep-task-facts.jpg" alt="" style="margin-top:6px">
-      </div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Start now" and "Add to pool" links: offered even here, where triage is out of date, and even when the task is in the pool or running.</span><span class="now">One blue step that fits the state: Triage again.</span>
-  <span class="mi">2</span><span class="was">Edit, Triage again, Close task: three equal boxes.</span><span class="now">Edit is ✎. The rest is in ⋯, only what is valid now; Close task last, red, with Undo.</span>
-  <span class="mi">3</span><span class="was">"Close" link above the panel (closes the panel) right next to "Close task" (closes the task).</span><span class="now">✕ closes the panel; "Close task" lives only in ⋯.</span>
-  <span class="mi">4</span><span class="was">"stale: the triage rules changed" as orange text in the State row.</span><span class="now">The same fact as the bar's sentence, with its step.</span>
-</div>
-
-<!-- ================= PIPELINE TAB ================= -->
-<h2 id="pipeline">The Pipeline tab, whole (#761, running)</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-pipeline-running.jpg" alt="">
-  <span class="mk" style="left:89.5%;top:30.8%">1</span><span class="mk" style="left:62.5%;top:44.3%">2</span><span class="mk" style="left:50%;top:85%">3</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Pipeline">
-  <div class="two">
-    <img class="keep" src="keep-pipeline-list.jpg" alt="">
-    <div class="box">
-      <div class="ptabs"><span>Task</span><span class="on">Pipeline</span><span>System diff</span><span class="end"><button class="bt q i">↗</button><button class="bt q i">✕</button></span></div>
-      <div class="pbody">
-        <div class="hd"><div><p class="num">#761</p><p class="ttl">Knowledge page: mark entries that were not reviewed for a long time</p></div><span class="mi">1</span></div>
-        <p class="meta">open 2 events last activity 2026-12-07 08:50 UTC budget 4 of 8 runs, 15 of 24 hours</p>
-        <div class="nb blue"><span class="mi">2</span><span class="dot"></span><span class="txt"><b>Running: gate, attempt 3 · since 15:02 · nothing to press</b><span>Attempts 1 and 2 failed the tests. You get a notice in the Inbox if it needs you.</span></span>
-          <span class="acts"><a class="a" href="#">Live log</a><button class="bt dz">Stop</button></span></div>
-        <img class="keep" src="keep-steps-running.jpg" alt="" style="margin-top:8px">
-        <div class="card" style="margin-top:10px"><div class="row"><span class="mi">3</span><span class="fa">○</span><b>Gate · run #735 · no verdict</b><span class="mu">tests failed · 10 files, 421 source lines · 1 finding</span><span class="sp"></span><a class="a" href="#">Open log</a></div></div>
-      </div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Edit task" link and "Triage again" box while the agent works.</span><span class="now">Nothing: you cannot change a task under a running agent.</span>
-  <span class="mi">2</span><span class="was">Green banner with text only; Stop is down in the job section, and missing for pool slots.</span><span class="now">The bar with "nothing to press", Live log and Stop (asks first), for a job and a pool slot alike.</span>
-  <span class="mi">3</span><span class="was">Run and job rows each with their own buttons ("I merged it", "Stop", Result → Next "Retry").</span><span class="now">Rows keep only "Open log". Their actions are the bar's, in the state where they make sense.</span>
-</div>
-<p class="keepnote"><b>Unchanged:</b> the list on the left with its pills, the steps and sub-steps, the Attempt folding, the questions list (answered ones), the cost and log blocks.</p>
 
 <!-- ================= MENU ================= -->
 <h2 id="menu">The ⋯ menu: one order everywhere</h2>

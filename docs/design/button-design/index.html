@@ -1,78 +1,74 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Autopilot: button design on every page</title>
-<style>
-/* tokens of src/Autopilot.Web/wwwroot/app.css (dark) */
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Button design: every page</title><style>
+@font-face { font-family: "Sep"; src: local("Segoe UI"), local("Arial"); font-weight: 100 900; unicode-range: U+0060, U+00A8, U+00B4, U+00B7; }
+@font-face { font-family: "Overpass"; src: local("Overpass"), url("../../../src/Autopilot.Web/wwwroot/fonts/overpass-latin.woff2") format("woff2"); font-weight: 400 800; }
+@font-face { font-family: "Overpass Mono"; src: local("Overpass Mono"), url("../../../src/Autopilot.Web/wwwroot/fonts/overpass-mono-latin.woff2") format("woff2"); font-weight: 400 600; }
 :root { --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --line:#3b3a39; --line-soft:#323130; --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d;
-  --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3; --green:#54b054; --amber:#f1a940; --red:#e05a52; --violet:#b4a0e5; --sel:rgba(79,163,227,.10);
-  --red-soft:color-mix(in srgb,var(--red) 12%,transparent); --amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);
-  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, monospace; color-scheme: dark; }
+  --blue:#4fa3e3; --link:#4fa3e3; --green:#54b054; --amber:#f1a940; --red:#e05a52; --violet:#b4a0e5; --sel:rgba(79,163,227,.10);
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, monospace; color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: #141414; color: var(--text); font: 14px/1.5 var(--sans); }
-.wrap { max-width: 1400px; margin: 0 auto; padding: 0 0 80px; }
-.toc { position: sticky; top: 0; z-index: 9; background: #141414; display: flex; gap: 14px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
-.toc a { color: var(--link); text-decoration: none; font-weight: 600; }
-.intro { padding: 20px 16px 4px; max-width: 1000px; }
-.intro h1 { font-size: 22px; margin: 0 0 6px; font-weight: 800; }
-.intro p { color: var(--muted); margin: 0 0 8px; }
-h2 { font-size: 20px; margin: 56px 16px 6px; font-weight: 800; scroll-margin-top: 50px; }
-.cap { font: 700 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; margin: 18px 16px 8px; color: var(--faint); }
+.wrap { max-width: 1440px; margin: 0 auto; padding: 0 20px 80px; }
+.toc { position: sticky; top: 0; z-index: 20; background: #141414; display: flex; gap: 16px; flex-wrap: wrap; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.toc a { color: var(--muted); text-decoration: none; font-weight: 600; } .toc a.on { color: var(--text); border-bottom: 2px solid var(--blue); } .toc a.hub { color: var(--link); }
+h1 { font-size: 22px; margin: 22px 0 6px; font-weight: 800; }
+h2 { font-size: 19px; margin: 44px 0 8px; font-weight: 800; }
+p.lead { color: var(--muted); margin: 0 0 8px; max-width: 1050px; }
+.cap { font: 700 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; margin: 22px 0 8px; color: var(--faint); }
 .cap.after { color: var(--green); }
-.fig { position: relative; }
-.fig > img { width: 100%; display: block; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.mk { position: absolute; transform: translate(-50%,-50%); width: 26px; height: 26px; border-radius: 50%; background: #ff3b8d; color: #fff; font: 800 13px/26px var(--sans); text-align: center; box-shadow: 0 0 0 3px rgba(255,59,141,.35); z-index: 3; }
-.mi { display: inline-block; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #ff3b8d; color: #fff; font: 800 12px/22px var(--sans); text-align: center; box-shadow: 0 0 0 3px rgba(255,59,141,.3); margin: 0 4px; vertical-align: middle; }
-.chg { margin: 14px 16px 0; display: grid; grid-template-columns: 30px minmax(0,1fr) minmax(0,1fr); gap: 6px 16px; font-size: 14px; max-width: 1300px; }
+/* a screenshot frame: 1400x900 drawn at true size, scaled as one piece to the column */
+.shot { position: relative; width: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 6px; }
+.sc { position: absolute; left: 0; top: 0; width: 1400px; height: 900px; transform-origin: 0 0; }
+.sc > img { position: absolute; left: 0; top: 0; width: 1400px; height: 900px; }
+.pt { position: absolute; display: flex; align-items: center; gap: 8px; font: 13px/1.3 var(--sans); color: var(--text); }
+.pt.r { justify-content: flex-end; } .pt.c { justify-content: center; }
+.pt.hl { outline: 2px dashed rgba(255,59,141,.75); outline-offset: 2px; }
+.mk { position: absolute; transform: translate(-50%,-50%); width: 24px; height: 24px; border-radius: 50%; background: #ff3b8d; color: #fff; font: 800 13px/24px var(--sans); text-align: center; box-shadow: 0 0 0 3px rgba(255,59,141,.35); z-index: 5; }
+.mi { display: inline-block; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #ff3b8d; color: #fff; font: 800 12px/22px var(--sans); text-align: center; }
+/* the app's own controls (app.css, dark) */
+.bt { font: 600 12px/1 var(--sans); height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.q { background: transparent; border-color: transparent; color: var(--muted); }
+.bt.dz { color: var(--red); border-color: color-mix(in srgb,var(--red) 55%,var(--line)); background: transparent; }
+.bt.i { width: 28px; padding: 0; font-size: 14px; }
+.a { color: var(--link); font-weight: 600; text-decoration: none; white-space: nowrap; }
+.mu { color: var(--muted); } .fa { color: var(--faint); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 28px; }
+.seg b { font: 600 12px/26px var(--sans); padding: 0 10px; border-right: 1px solid var(--line); white-space: nowrap; color: var(--text); }
+.seg b:last-child { border-right: 0; } .seg b.on { background: var(--sel); color: var(--link); } .seg i { font-style: normal; font-weight: 400; color: var(--muted); } .seg i.r { color: var(--red); font-weight: 700; }
+/* the next-step bar, compact (one line) */
+.cb { display: flex; align-items: center; gap: 10px; width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 8px; padding: 0 6px 0 12px; background: color-mix(in srgb,var(--raised) 70%,var(--surface)); }
+.cb .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+.cb.amber .dot { background: var(--amber); } .cb.violet .dot { background: var(--violet); } .cb.blue .dot { background: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb,var(--blue) 25%,transparent); }
+.cb .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .cb .t b { font-weight: 700; } .cb .t span { color: var(--muted); }
+.cb.tl .t { white-space: normal; line-height: 1.35; } .cb.tl .t span { display: block; font-size: 12.5px; }
+.menu { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.5); padding: 4px; font-size: 13px; width: 100%; }
+.menu div { padding: 6px 10px; border-radius: 5px; display: flex; justify-content: space-between; gap: 12px; } .menu small { color: var(--faint); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 3px 0; } .menu .red { color: var(--red); }
+/* change table */
+.chg { margin: 14px 0 0; display: grid; grid-template-columns: 30px minmax(0,1fr) minmax(0,1fr); gap: 7px 16px; font-size: 14px; max-width: 1300px; }
 .chg .h { font: 700 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); padding-bottom: 4px; }
-.chg .was { color: var(--muted); } .chg .now { color: var(--text); }
-.keepnote { margin: 8px 16px 0; color: var(--faint); font-size: 13px; }
-.keepnote b { color: var(--green); }
+.chg .was { color: var(--muted); }
+.keep { margin: 12px 0 0; color: var(--faint); font-size: 13px; } .keep b { color: var(--green); }
+.new { font: 700 10px/1 var(--sans); letter-spacing: .06em; color: var(--violet); border: 1px solid var(--violet); border-radius: 4px; padding: 2px 5px; margin-left: 4px; vertical-align: 2px; }
+.code { font: 12px var(--mono); background: var(--raised); padding: 2px 6px; border-radius: 4px; }
+ol.rules { padding-left: 20px; color: var(--muted); max-width: 1100px; } ol.rules li { margin: 0 0 6px; } ol.rules b { color: var(--text); }
 
-/* ======== the app screen ======== */
-.screen { background: var(--page); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 24px 24px; font-size: 13px; overflow: hidden; }
-.hdr { display: flex; align-items: center; height: 72px; gap: 8px; }
-.logo { font: 800 22px/1 var(--sans); display: flex; align-items: center; gap: 10px; }
-.logo i { width: 20px; height: 20px; border-radius: 50%; border: 4px solid var(--blue); }
-.hdr .sp { flex: 1; }
 .hc { height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
 .hc.apm { border-color: var(--violet); }
-.ntabs { display: flex; gap: 32px; border-bottom: 1px solid var(--line); height: 38px; align-items: stretch; padding-left: 14px; margin-bottom: 16px; }
-.ntabs span { font-weight: 700; font-size: 14px; color: var(--muted); display: flex; align-items: center; border-bottom: 3px solid transparent; }
-.ntabs span.on { color: var(--text); border-color: var(--blue); }
-.ntabs b.badge { background: var(--red); color: #fff; border-radius: 50%; width: 16px; height: 16px; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; }
 .sp { flex: 1; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .mu { color: var(--muted); } .fa { color: var(--faint); }
 .a { color: var(--link); text-decoration: none; font-weight: 600; }
 .a.amb { color: var(--amber); }
-.keep { display: block; width: 100%; }
-
-/* buttons: the proposed system */
-.bt { font: 600 13px/1 var(--sans); height: 30px; padding: 0 12px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; cursor: pointer; }
-.bt.p { background: var(--blue); border-color: var(--blue); color: #1b1b1b; padding: 0 16px; }
-.bt.q { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; }
-.bt.q:hover { background: var(--raised); color: var(--text); }
-.bt.dz { color: var(--red); border-color: color-mix(in srgb,var(--red) 55%,var(--line)); background: transparent; }
-.bt.i { width: 30px; padding: 0; }
-/* statuses: today's look, unchanged */
 .pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); font: 600 12px/1 var(--sans); white-space: nowrap; }
 .pill.red { color: var(--red); border-color: var(--red); } .pill.amber { color: var(--amber); border-color: var(--amber); } .pill.green { color: var(--green); border-color: color-mix(in srgb,var(--green) 60%,var(--line)); }
 .pill.green::before { content: "● "; font-size: 9px; margin-right: 4px; }
 .tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--raised); color: var(--muted); }
-
-/* filters */
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 30px; }
-.seg b { font: 600 13px/28px var(--sans); padding: 0 11px; border-right: 1px solid var(--line); white-space: nowrap; }
-.seg b:last-child { border-right: 0; } .seg b.on { background: var(--sel); color: var(--link); }
-.seg i { font-style: normal; font-weight: 400; color: var(--muted); } .seg i.r { color: var(--red); font-weight: 700; }
 .dd { font: 700 11px/28px var(--sans); letter-spacing: .06em; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); white-space: nowrap; }
 .dd b { color: var(--text); letter-spacing: 0; font-size: 13px; }
 .srch { font-size: 13px; color: var(--faint); border: 1px solid var(--line); border-radius: 6px; height: 30px; display: inline-flex; align-items: center; padding: 0 12px; min-width: 250px; }
-
-/* layout pieces */
 .two { display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 10px; align-items: start; }
 .half { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: start; }
 .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
@@ -86,8 +82,6 @@ h2 { font-size: 20px; margin: 56px 16px 6px; font-weight: 800; scroll-margin-top
 .ttl { font-size: 16px; font-weight: 700; margin: 4px 0 12px; }
 .hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .meta { font: 12px var(--mono); color: var(--muted); margin: 0 0 12px; }
-
-/* the next-step bar */
 .nb { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 10px 10px 16px; background: color-mix(in srgb,var(--raised) 60%,var(--surface)); }
 .nb .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--faint); }
 .nb .txt { flex: 1; min-width: 0; } .nb .txt b { display: block; font-size: 14px; } .nb .txt span { color: var(--muted); font-size: 13px; }
@@ -107,357 +101,56 @@ h2 { font-size: 20px; margin: 56px 16px 6px; font-weight: 800; scroll-margin-top
 .dots i.k { background: var(--green); border-color: var(--green); } .dots i.y { background: var(--amber); border-color: var(--amber); } .dots i.r { background: var(--red); border-color: var(--red); }
 .tile4 { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
 .strip { display: flex; gap: 12px; align-items: center; padding: 10px 16px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line-soft); flex-wrap: wrap; }
-.code { font: 12px var(--mono); background: var(--raised); padding: 2px 6px; border-radius: 4px; color: var(--text); }
 .savebar { display: flex; gap: 10px; align-items: center; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
 .inp { border: 1px solid var(--line); border-radius: 6px; height: 36px; display: inline-flex; align-items: center; padding: 0 12px; font: 14px var(--mono); }
 .lbl2 { font-weight: 600; margin: 0 0 6px; }
 .toast { display: inline-flex; align-items: center; gap: 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 8px 14px; box-shadow: 0 8px 22px rgba(0,0,0,.4); }
-.dict { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin: 10px 16px 0; }
-.dict > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
-.dict p { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
-.dict .k { font: 700 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 0 0 10px; }
-ol.rules { margin: 12px 16px 0; padding-left: 20px; color: var(--muted); max-width: 1100px; } ol.rules li { margin: 0 0 6px; } ol.rules b { color: var(--text); }
-</style>
-</head>
-<body>
-<div class="wrap">
-<nav class="toc"><a href="task-pipeline.html" style="color:var(--green)">Task &amp; Pipeline flow →</a><a href="#rules">Rules</a><a href="#task">Task panel</a><a href="#pipeline">Pipeline</a><a href="#running">Running task</a><a href="#diff">System diff</a><a href="#tasks">Tasks</a><a href="#inbox">Inbox</a><a href="#pool">Pool</a><a href="#automations">Automations</a><a href="#knowledge">Knowledge</a><a href="#decisions">Decisions</a><a href="#settings">Settings</a></nav>
-
-<div class="intro">
-<h1>Every page: you can see what to press</h1>
-<p>For each page: the live UI today on top, the same screen after below it, at the same width. The pink numbers mark the same places on both;
-the table under them says what was there and what is there now. Pipeline steps, sub-steps and status pills keep today's design:
-in "after" they are cut straight from the screenshot.</p>
-</div>
-
-<h2 id="rules">The rules</h2>
-<div class="dict">
-  <div><p class="k">A button does something</p><div class="row"><button class="bt p">Start</button><button class="bt">Queue</button><button class="bt q">Refresh</button><button class="bt dz">Stop</button></div>
-    <p><b style="color:var(--blue)">Blue</b> = the next step, one per screen area. <b>Outlined</b> = a real second choice. <b>Quiet</b> (no box, grey) = routine. <b style="color:var(--red)">Red outline</b> = stops or deletes, asks first.</p></div>
-  <div><p class="k">A link goes somewhere</p><div class="row"><a class="a" href="#">#674</a><a class="a" href="#">Open Automations</a><a class="a" href="#">Final PR ↗</a></div>
-    <p>Blue text, no box, never does an action. ↗ opens a new tab.</p></div>
-  <div><p class="k">A filter changes what you see</p><div class="row"><span class="seg"><b class="on">All 97</b><b>Ready 74</b></span><span class="dd">STATE <b>All</b> ▾</span></div>
-    <p>Segmented or dropdown, only in the toolbar above a list. Never a lone grey box.</p></div>
-</div>
-<ol class="rules">
-  <li><b>A screen with a flow (a task, the pool) starts with one bar:</b> a dot, one sentence where things are, and the next step at its right end. When the step is to wait, the bar says "nothing to press".</li>
-  <li><b>Everything else that a task can do</b> (Start now, Queue, Re-triage, Close task) is in the ⋯ next to the blue button, Close last in red.</li>
-  <li><b>Edit is a pencil ✎</b> next to the title. ↗ and ✕ are quiet icons in the corner.</li>
-  <li><b>Toolbars:</b> filters left, one "+ New …" right (outlined; blue only when the list is empty).</li>
-  <li><b>Forms:</b> Save appears and is blue only when something changed. <b>Dialogs:</b> confirm blue or red, Cancel quiet.</li>
-  <li><b>After a click</b> the button shows a spinner ("Starting…"); what can be undone gets Undo instead of "Are you sure?".</li>
-</ol>
-
-<!-- =================== TASK PANEL =================== -->
-<h2 id="task">1. Task panel (Tasks page, task selected)</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-task-panel.jpg" alt="">
-  <span class="mk" style="left:33.3%;top:46.3%">1</span><span class="mk" style="left:83%;top:46.3%">2</span><span class="mk" style="left:96.8%;top:23.4%">3</span><span class="mk" style="left:60.8%;top:51.8%">4</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Tasks">
-  <div class="row" style="margin-bottom:12px"><span class="seg"><b class="on">All <i>97</i></b><b>Needs you <i class="r">1</i></b><b>Ready <i>74</i></b><b>Not triaged <i>22</i></b><b>In the pool <i>35</i></b></span><span class="sp"></span><button class="bt q">☑ Select</button><button class="bt q">View ▾</button><button class="bt">+ New task</button></div>
-  <div class="row" style="margin-bottom:18px"><span class="dd" style="border-color:var(--blue)">STATE <b>Open</b> ▾</span><span class="dd">TRIAGE <b>All</b> ▾</span><span class="dd">STEP <b>All</b> ▾</span><span class="dd">LABEL <b>All</b> ▾</span><span class="dd">PARENT <b>All</b> ▾</span><span class="sp"></span><span class="srch">⌕ #id or words in the title</span><span class="fa">90 of 821</span></div>
-  <div class="two">
-    <img class="keep" src="keep-tasks-left.jpg" alt="">
-    <div class="box">
-      <div class="ptabs"><span class="on">Task</span><span>Pipeline</span><span>System diff</span><span class="end"><span class="mi">3</span><button class="bt q i" title="Open in a new tab">↗</button><button class="bt q i" title="Close">✕</button></span></div>
-      <div class="pbody">
-        <div class="hd"><div><p class="num">#786</p><p class="ttl">Task panel: Edit as a .bt.i pencil and only .bt button classes (D-087)</p></div><button class="bt q i" title="Edit the task">✎</button></div>
-        <p class="meta">open 1 event last activity 2026-12-06 19:20 UTC budget 1 of 8 runs, 19 of 24 hours Branch <span class="code">autopilot/786</span></p>
-        <div class="nb amber"><span class="mi">4</span><span class="dot"></span><span class="txt"><b>The triage rules changed after triage</b><span>Re-triage before an agent takes it. It is agent-ready by the old rules.</span></span>
-          <span class="acts"><span class="mi">1</span><span class="mi">2</span><button class="bt p">Re-triage</button><button class="bt q i" title="Start now · Queue · Close task">⋯</button></span></div>
-        <img class="keep" src="keep-task-facts.jpg" alt="" style="margin-top:6px">
-      </div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Start now" and "Add to pool" are blue links that start or queue the task.</span><span class="now">One blue button: the next step for this state (here Re-triage). Start now and Queue are in ⋯.</span>
-  <span class="mi">2</span><span class="was">Edit, Triage again, Close task: three grey boxes, Close in red, all equal.</span><span class="now">Edit is the ✎ next to the title; Close task is last in ⋯, red, with Undo.</span>
-  <span class="mi">3</span><span class="was">"Close" link above the panel, "Open in a new tab ↗" link inside it.</span><span class="now">Two quiet icons ↗ ✕ in the panel's corner.</span>
-  <span class="mi">4</span><span class="was">State line "open · Agent-ready · stale: the triage rules changed…": you work out yourself what to do.</span><span class="now">The bar says it in one sentence and puts the button for it next to the sentence.</span>
-</div>
-
-<!-- =================== PIPELINE =================== -->
-<h2 id="pipeline">2. Pipeline page, Pipeline tab (a task with a draft PR)</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-pipeline-published.jpg" alt="">
-  <span class="mk" style="left:89.5%;top:30.8%">1</span><span class="mk" style="left:87.5%;top:44.9%">2</span><span class="mk" style="left:89%;top:24.3%">3</span><span class="mk" style="left:44.5%;top:19%">4</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Pipeline">
-  <div class="row mu" style="gap:22px;margin-bottom:12px"><span>Work items <b style="color:var(--text)">97</b></span><span>Running <b style="color:var(--text)">4</b></span><span>Needs you <b style="color:var(--red)">3</b></span><span>Not started <b style="color:var(--text)">15</b></span><span>Stale triage <b style="color:var(--text)">60</b></span></div>
-  <div class="row" style="margin-bottom:18px"><span class="dd">STATE <b>All</b> ▾</span><span class="dd">STEP <b>All</b> ▾</span><span class="dd">NEXT <b>All</b> ▾</span><span class="dd">LABEL <b>All</b> ▾</span><span class="dd">OWNER <b>All</b> ▾</span><span class="mi">4</span><span class="seg"><b class="on">All</b><b>Running only</b></span><button class="bt q">Clear</button><span class="sp"></span><span class="srch">⌕ #id or words in the title</span><span class="fa">97 of 97</span></div>
-  <div class="two">
-    <img class="keep" src="keep-pipeline-list.jpg" alt="">
-    <div class="box">
-      <div class="ptabs"><span>Task</span><span class="on">Pipeline</span><span>System diff</span><span class="end"><span class="mi">3</span><button class="bt q i">↗</button><button class="bt q i">✕</button></span></div>
-      <div class="pbody">
-        <div class="hd"><div><p class="num">#674</p><p class="ttl">UI: undo for state changes, and a run log that never hides failures</p></div><span class="row"><span class="mi">1</span><button class="bt q i" title="Edit the task">✎</button></span></div>
-        <p class="meta">open 1 event last activity 2026-12-07 04:35 UTC budget 1 of 8 runs, 12 of 24 hours Branch <span class="code">autopilot/674</span></p>
-        <div class="nb violet"><span class="mi">2</span><span class="dot"></span><span class="txt"><b>Waiting to merge into the pool branch</b><span>Gate passed after 1 fix round. The pool merges it; nothing to press. To run it again by hand use ⋯.</span></span>
-          <span class="acts"><button class="bt q i" title="Implement again · Queue · Re-triage · Close task">⋯</button></span></div>
-        <img class="keep" src="keep-steps-published.jpg" alt="" style="margin-top:8px">
-      </div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Edit task" link and "Triage again" box in the panel head, on every tab.</span><span class="now">✎ next to the title. Triage again is in ⋯.</span>
-  <span class="mi">2</span><span class="was">Banner "triaged and ready, not in the pool" with blue "Implement now" + link "Add to the pool", while the steps below say "Waiting to merge".</span><span class="now">One bar that matches the steps: "Waiting to merge", nothing to press. Implement again / Queue are in ⋯ for the rare case.</span>
-  <span class="mi">3</span><span class="was">"Open in a new tab ↗" link and ✕.</span><span class="now">Quiet icons ↗ ✕.</span>
-  <span class="mi">4</span><span class="was">"Running only" is a grey box that looks like an action; "Clear" a blue link.</span><span class="now">"All / Running only" is a filter switch; Clear is quiet.</span>
-</div>
-<p class="keepnote"><b>Unchanged:</b> the task list on the left with its status pills (needs you, Running, Answer the question, Review the failure), and the pipeline steps and sub-steps.</p>
-
-<!-- =================== RUNNING =================== -->
-<h2 id="running">3. Pipeline tab, a running task</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-pipeline-running.jpg" alt="">
-  <span class="mk" style="left:62.5%;top:44.3%">1</span><span class="mk" style="left:89.5%;top:30.8%">2</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Pipeline">
-  <div class="row mu" style="gap:22px;margin-bottom:12px"><span>Work items <b style="color:var(--text)">97</b></span><span>Running <b style="color:var(--text)">4</b></span><span>Needs you <b style="color:var(--red)">3</b></span><span>Not started <b style="color:var(--text)">15</b></span><span>Stale triage <b style="color:var(--text)">60</b></span></div>
-  <div class="row" style="margin-bottom:18px"><span class="dd">STATE <b>All</b> ▾</span><span class="dd">STEP <b>All</b> ▾</span><span class="dd">NEXT <b>All</b> ▾</span><span class="dd">LABEL <b>All</b> ▾</span><span class="dd">OWNER <b>All</b> ▾</span><span class="seg"><b class="on">All</b><b>Running only</b></span><button class="bt q">Clear</button><span class="sp"></span><span class="srch">⌕ #id or words in the title</span></div>
-  <div class="two">
-    <img class="keep" src="keep-pipeline-list.jpg" alt="">
-    <div class="box">
-      <div class="ptabs"><span>Task</span><span class="on">Pipeline</span><span>System diff</span><span class="end"><button class="bt q i">↗</button><button class="bt q i">✕</button></span></div>
-      <div class="pbody">
-        <div class="hd"><div><p class="num">#761</p><p class="ttl">Knowledge page: mark entries that were not reviewed for a long time</p></div><span class="mi">2</span></div>
-        <p class="meta">open 2 events last activity 2026-12-07 08:50 UTC budget 4 of 8 runs, 15 of 24 hours</p>
-        <div class="nb blue"><span class="mi">1</span><span class="dot"></span><span class="txt"><b>Running: gate, attempt 3 · since 15:02 · nothing to press</b><span>Attempts 1 and 2 failed the tests. You get a notice in the Inbox if it needs you.</span></span>
-          <span class="acts"><button class="bt dz">Stop</button></span></div>
-        <img class="keep" src="keep-steps-running.jpg" alt="" style="margin-top:8px">
-      </div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">Green banner "Running now: gate, since 7 Dec 15:02." No way to stop it from here.</span><span class="now">The same bar, blue dot, "nothing to press", and one red Stop (asks first).</span>
-  <span class="mi">2</span><span class="was">"Edit task" and "Triage again" offered while the agent works.</span><span class="now">Hidden while it runs: no ✎, no ⋯.</span>
-</div>
-
-<!-- =================== DIFF =================== -->
-<h2 id="diff">4. System diff tab</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-diff.jpg" alt="">
-  <span class="mk" style="left:47%;top:43.1%">1</span><span class="mk" style="left:89.5%;top:30.8%">2</span><span class="mk" style="left:62%;top:39%">3</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Pipeline">
-  <div class="row" style="margin-bottom:18px"><span class="dd">STATE <b>All</b> ▾</span><span class="dd">STEP <b>All</b> ▾</span><span class="dd">NEXT <b>All</b> ▾</span><span class="dd">LABEL <b>All</b> ▾</span><span class="dd">OWNER <b>All</b> ▾</span><span class="seg"><b class="on">All</b><b>Running only</b></span><button class="bt q">Clear</button><span class="sp"></span><span class="srch">⌕ #id or words in the title</span></div>
-  <div class="two">
-    <img class="keep" src="keep-pipeline-list.jpg" alt="">
-    <div class="box">
-      <div class="ptabs"><span>Task</span><span>Pipeline</span><span class="on">System diff</span><span class="end"><button class="bt q i">↗</button><button class="bt q i">✕</button></span></div>
-      <div class="pbody">
-        <div class="hd"><div><p class="num">#674</p><p class="ttl">UI: undo for state changes, and a run log that never hides failures</p></div><span class="row"><span class="mi">2</span><button class="bt q i">✎</button></span></div>
-        <div class="nb violet"><span class="mi">3</span><span class="dot"></span><span class="txt"><b>Waiting to merge into the pool branch</b><span>Read the change. If something is wrong, comment on a line and send it back for rework.</span></span><span class="acts"><button class="bt q i">⋯</button></span></div>
-        <div class="row" style="margin:14px 0 10px"><span class="mi">1</span><span class="seg"><b class="on">Whole branch</b><b>Implement / Fix</b><b>Self-review</b></span><span class="sp"></span><span class="fa">12 files · +240 −31</span></div>
-        <img class="keep" src="keep-diff-body.jpg" alt="" style="max-height:220px;object-fit:cover;object-position:top">
-        <p class="lbl2" style="margin-top:14px">When you have written line comments, the same bar becomes:</p>
-        <div class="nb amber"><span class="dot"></span><span class="txt"><b>2 line comments not sent</b><span>They go to the agent as one rework round.</span></span><span class="acts"><button class="bt p">Start rework</button><button class="bt q">Discard</button></span></div>
-      </div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Whole branch", "Implement/Fix", "Self-review": three grey boxes that look like actions.</span><span class="now">One filter switch: it is clear it changes which diff you see.</span>
-  <span class="mi">2</span><span class="was">"Edit task" link and "Triage again" box.</span><span class="now">✎ by the title, the rest in ⋯.</span>
-  <span class="mi">3</span><span class="was">Nothing says what to do with this diff.</span><span class="now">The bar says where the task is; after line comments it offers the one step "Start rework".</span>
-</div>
-
-<!-- =================== TASKS LIST =================== -->
-<h2 id="tasks">5. Tasks list</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-tasks.jpg" alt="">
-  <span class="mk" style="left:73.4%;top:39%">1</span><span class="mk" style="left:41.7%;top:23%">2</span><span class="mk" style="left:81.4%;top:11.5%">3</span><span class="mk" style="left:28.7%;top:11.5%">4</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Tasks">
-  <div class="row" style="margin-bottom:12px"><span class="mi">4</span><span class="seg"><b class="on">All <i>97</i></b><b>Needs you <i class="r">1</i></b><b>Ready <i>74</i></b><b>Not triaged <i>22</i></b><b>In the pool <i>35</i></b></span><span class="sp"></span><span class="mi">3</span><button class="bt q">☑ Select</button><button class="bt q">View ▾</button><button class="bt">+ New task</button></div>
-  <div class="row" style="margin-bottom:18px"><span class="dd" style="border-color:var(--blue)">STATE <b>Open</b> ▾</span><span class="dd">TRIAGE <b>All</b> ▾</span><span class="dd">STEP <b>All</b> ▾</span><span class="dd">LABEL <b>All</b> ▾</span><span class="dd">PARENT <b>All</b> ▾</span><span class="mi">2</span><span class="sp"></span><span class="srch">⌕ #id or words in the title</span><span class="fa">90 of 821</span></div>
-  <div class="box">
-    <div class="tr th"><span>TASK</span><span>TRIAGE</span><span>AUTOPILOT STEPS</span><span style="text-align:right">UPDATED</span></div>
-    <div class="tr"><span><span class="fa">▾</span> <a class="a" href="#">#388</a> <b>UI redesign</b> <span class="fa">· 33 tasks</span></span><span></span><span class="mu">▬▬▬▬▬▬▬ 28 of 33</span><span></span></div>
-    <div class="tr" style="padding-left:52px"><span><a class="a" href="#">#804</a> <b>Releases: a pool run covers one release, fixed at start</b></span><span><span class="pill green">Ready</span> <span class="mi">1</span></span><span class="dots"><i class="k"></i><i class="k"></i><i class="r"></i><i></i><i></i><i></i></span><span class="fa" style="text-align:right">09:50</span></div>
-    <div class="tr" style="padding-left:52px"><span><a class="a" href="#">#805</a> <b>Releases: integration branch per release and final PR</b></span><span><span class="pill green">Ready</span></span><span class="dots"><i class="k"></i><i class="k"></i><i class="y"></i><i></i><i></i><i></i></span><span class="fa" style="text-align:right">10:01</span></div>
-    <div class="tr" style="padding-left:52px"><span><a class="a" href="#">#806</a> <b>Releases: flag a draft PR whose target is not the release branch</b></span><span><span class="pill green">Ready</span></span><span class="dots"><i class="k"></i><i class="k"></i><i class="k"></i><i class="k"></i><i></i><i></i></span><span class="fa" style="text-align:right">12:50</span></div>
-    <div class="tr" style="padding-left:52px"><span><a class="a" href="#">#807</a> <b>Releases: filter Actions and Insights by the selected release</b></span><span><span class="pill green">Ready</span></span><span class="dots"><i class="k"></i><i class="k"></i><i class="k"></i><i class="k"></i><i></i><i></i></span><span class="fa" style="text-align:right">11:30</span></div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">A small ↻ icon with no name next to every "Ready" (it re-triages the row).</span><span class="now">Gone from the rows; Re-triage is in the task's ⋯ and in the Select bar. The "Ready" pill stays as it is.</span>
-  <span class="mi">2</span><span class="was">"Flat list" is a grey box next to the filters.</span><span class="now">Moved into the "View" menu.</span>
-  <span class="mi">3</span><span class="was">Select, Columns ▾, Group ▾, New task: four boxes of the same weight.</span><span class="now">Select and View ▾ are quiet; "+ New task" is the one outlined create button.</span>
-  <span class="mi">4</span><span class="was">"In the pool 35" looks like the filter tabs but is plain text.</span><span class="now">A real filter tab.</span>
-</div>
-
-<!-- =================== INBOX =================== -->
-<h2 id="inbox">6. Inbox</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-inbox.jpg" alt="">
-  <span class="mk" style="left:6.6%;top:24.4%">1</span><span class="mk" style="left:55.4%;top:20.5%">2</span><span class="mk" style="left:95.5%;top:20.5%">3</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Inbox">
-  <div class="row mu" style="gap:22px;margin-bottom:14px"><span>Waits for you <b style="color:var(--red)">3</b></span><span>Parked <b style="color:var(--text)">0</b></span><span>Open questions <b style="color:var(--text)">0</b></span><span>Answered by the master <b style="color:var(--text)">199</b></span></div>
-  <div class="half">
-    <div class="box">
-      <div class="lh">Waits for you <span class="fa" style="font-weight:400">3</span><span class="sp"></span><span class="fa" style="font-size:12px;font-weight:400">oldest first</span></div>
-      <div style="padding:0 12px 12px">
-        <div class="card open"><div class="row"><span class="mi">1</span><span class="pill red">Schedule</span><b>Daily process review stopped</b><span class="sp"></span><span class="fa">8h</span></div>
-          <p class="mu" style="margin:6px 0 10px">Tasks 775 and 777 are both parked as interrupted. I found three problems in how Autopilot itself ran; I added two tasks and commented on one.</p>
-          <div class="row"><button class="bt p">Review the run</button><button class="bt q">Dismiss</button><span class="sp"></span><span class="mi">2</span><a class="a" href="#">Open Automations</a></div></div>
-        <div class="card"><div class="row"><span class="pill red">Schedule</span><b>Failed run check stopped</b><span class="sp"></span><span class="fa">4h</span></div><p class="mu" style="margin:6px 0 0">#819: class infrastructure. A person paused the pool…</p></div>
-        <div class="card"><div class="row"><span class="pill red">Schedule</span><b>Pool run report stopped</b><span class="sp"></span><span class="fa">4h</span></div><p class="mu" style="margin:6px 0 0">Pool run about 61 min: 0 done, 2 failed, 0 parked.</p></div>
-      </div>
-    </div>
-    <div class="box">
-      <div class="lh">Answered by the master <span class="fa" style="font-weight:400">199</span><span class="sp"></span><span class="fa" style="font-size:12px;font-weight:400">newest first</span><span class="mi">3</span></div>
-      <div class="ans"><span class="fa">14:31</span><a class="a" href="#">#826</a><span class="x mu">The item rests on a …</span><span class="x">→ <b>Option 2: store each dismissal</b></span><button class="bt q">Undo</button></div>
-      <div class="ans"><span class="fa">14:29</span><a class="a" href="#">#825</a><span class="x mu">The done-states part …</span><span class="x">→ <b>Use close-merged's rule</b></span><button class="bt q">Undo</button></div>
-      <div class="ans"><span class="fa">12:20</span><a class="a" href="#">#819</a><span class="x mu">Should this process …</span><span class="x">→ <b>Leave the task out of the pool</b></span><button class="bt q">Undo</button></div>
-      <div class="ans"><span class="fa">12:10</span><a class="a" href="#">#817</a><span class="x mu">Should this process impr…</span><span class="x">→ <b>Add the task to the pool</b></span><button class="bt q">Undo</button></div>
-      <div class="ans"><span class="fa">11:30</span><a class="a" href="#">#801</a><span class="x mu">The merge gate rejected …</span><span class="x">→ <b>AutopilotDefect</b></span><button class="bt q">Undo</button></div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">The waiting items have no action at all: you read them and do not know what to press.</span><span class="now">The oldest item is open, with one blue step ("Review the run") and a quiet Dismiss. The others open on click. The "Schedule" pill stays as it is.</span>
-  <span class="mi">2</span><span class="was">"Open Automations" link at the far right of each line is the only thing to click.</span><span class="now">Stays as a link, next to the buttons of the open item.</span>
-  <span class="mi">3</span><span class="was">A blue "Undo" link on all 199 answered lines: the brightest thing on the page.</span><span class="now">Quiet grey Undo: there when needed, not shouting.</span>
-</div>
-
-<!-- =================== POOL =================== -->
-<h2 id="pool">7. Pool</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-pool.jpg" alt="">
-  <span class="mk" style="left:91.4%;top:10.5%">1</span><span class="mk" style="left:41.1%;top:44.8%">2</span><span class="mk" style="left:57.4%;top:88.1%">3</span><span class="mk" style="left:12%;top:15.8%">4</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Pool">
-  <div class="row" style="margin-bottom:12px"><b style="font-size:18px">Pool</b><span class="sp"></span><button class="bt q i" title="Pool settings">⚙</button></div>
-  <div class="nb blue" style="margin-bottom:12px"><span class="mi">4</span><span class="dot"></span><span class="txt"><b>Running · 4 agents work · nothing to press</b><span>You get a notice in the Inbox when a task needs you. About 14 h 40 min left.</span></span>
-    <span class="acts"><span class="mi">1</span><button class="bt">Pause</button><button class="bt q i" title="Pause now: stops the running agents">⋯</button></span></div>
-  <div class="box" style="overflow:hidden"><img class="keep" src="keep-pool-dash.jpg" alt="">
-    <div class="strip" style="margin-top:-1px">Started 11:46 · <span class="code">integration/20261205-group-767</span> · <b style="color:var(--text)">Pipeline: Simple</b> · <span class="mi">2</span><a class="a" href="#">Final PR (draft) ↗</a> · 60 tasks merged · 2.7 merged an hour over the last 3 h · Self-check 20 min ago: ok.</div>
-    <img class="keep" src="keep-pool-warn.jpg" alt=""></div>
-  <div style="position:relative;margin-top:12px"><img class="keep" src="keep-pool-bottom.jpg" alt=""><span class="mi" style="position:absolute;left:55.2%;top:65%">3</span></div>
-  <p class="lbl2" style="margin-top:16px">The same bar in the other pool states</p>
-  <div style="display:grid;gap:6px">
-    <div class="nb"><span class="dot"></span><span class="txt"><b>Not running · 37 tasks queued</b><span>Runs them in 4 slots, about 7 h.</span></span><span class="acts"><button class="bt p">Run pool</button></span></div>
-    <div class="nb"><span class="dot"></span><span class="txt"><b>Nothing in the queue</b><span>12 tasks are agent-ready; queue them first.</span></span><span class="acts"><button class="bt">Open ready tasks</button></span></div>
-    <div class="nb amber"><span class="dot"></span><span class="txt"><b>Paused by you at 14:02</b><span>Started work is saved.</span></span><span class="acts"><button class="bt p">Resume</button></span></div>
-    <div class="nb amber"><span class="dot"></span><span class="txt"><b>Paused until 15:40 · usage limit</b><span>It resumes by itself.</span></span><span class="acts"><button class="bt">Resume now</button></span></div>
-    <div class="nb amber"><span class="dot"></span><span class="txt"><b>Paused · Claude is signed out</b><span>Sign in and the pool goes on.</span></span><span class="acts"><button class="bt p">Sign in</button></span></div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Pause pool" and "Pause now": two equal grey boxes; which one?</span><span class="now">One "Pause" (lets started tasks finish). "Pause now" (stops the agents) is in ⋯ and asks first.</span>
-  <span class="mi">2</span><span class="was">"Open the final PR (draft)…" is a grey box in a line of text.</span><span class="now">A link "Final PR (draft) ↗".</span>
-  <span class="mi">3</span><span class="was">"Add tasks" link in the queue header.</span><span class="now">Unchanged (it goes to Tasks).</span>
-  <span class="mi">4</span><span class="was">Chip "Running · 4 working" and nothing that says what you should do.</span><span class="now">The bar: "Running · nothing to press", and in other states the one step (Run pool, Resume, Sign in).</span>
-</div>
-
-<!-- =================== AUTOMATIONS =================== -->
-<h2 id="automations">8. Automations</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-automations.jpg" alt="">
-  <span class="mk" style="left:23.2%;top:11%">1</span><span class="mk" style="left:94%;top:11%">2</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Automations">
-  <div class="row" style="margin-bottom:14px"><b style="font-size:20px">Automations</b><span class="mi">1</span><span class="seg"><b class="on">All <i>5</i></b><b>On <i>5</i></b><b>Off <i>0</i></b><b>Need a look <i class="r">3</i></b></span><span class="sp"></span><span class="mu" style="font-size:12px">Windows Task Scheduler · times are local · Updated 15:06:24 · every 10 s</span><button class="bt q i">↻</button><span class="mi">2</span><button class="bt">+ New schedule</button></div>
-  <img class="keep" src="keep-automations-table.jpg" alt="">
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"5 on", "0 off", "3 need a look" are chips you cannot click.</span><span class="now">The same counts as a filter switch: click "Need a look" to see the three.</span>
-  <span class="mi">2</span><span class="was">"+ New schedule" — already right.</span><span class="now">Unchanged; the table is unchanged.</span>
-</div>
-
-<!-- =================== KNOWLEDGE =================== -->
-<h2 id="knowledge">9. Knowledge</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-knowledge.jpg" alt="">
-  <span class="mk" style="left:94.3%;top:31.3%">1</span><span class="mk" style="left:86.5%;top:15.6%">2</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Knowledge">
-  <div class="row" style="margin-bottom:14px"><span><b>117</b> entries</span><a class="a amb" href="#">3 proposals wait for you</a><span class="sp"></span><span class="mi">2</span><button class="bt q">Add skill</button><button class="bt">+ New entry</button></div>
-  <div class="two">
-    <img class="keep" src="keep-knowledge-tree.jpg" alt="">
-    <div class="box pad">
-      <b style="font-size:15px">Proposals to review</b>
-      <p class="mu" style="margin:4px 0 12px;font-size:13px">Finished tasks suggest these changes. Accepting one commits it to the knowledge pull request.</p>
-      <div class="card open">
-        <div class="row"><span style="color:var(--amber)">●</span><b>Out of date: change "Autopilot mode, the agent answers questions for a person"</b></div>
-        <p class="mu" style="margin:6px 0 8px;font-size:13px">The file changed after this was written, so it cannot be applied. Reject it; a later task can propose it again. <span class="code">docs/knowledge/pool/autopilot-mode.md</span> from <a class="a" href="#">#749</a></p>
-        <img class="keep" src="keep-knowledge-diff.jpg" alt="" style="max-height:150px;object-fit:cover;object-position:top">
-        <div class="row" style="margin-top:10px"><span class="mi">1</span><button class="bt p">Reject</button><span class="mu" style="font-size:12px">Accept is not possible: the file changed.</span></div>
-      </div>
-      <div class="card"><div class="row"><span style="color:var(--amber)">●</span><b>Needs a rewrite: change "The Inbox page (Waits for you, Answered by the master)"</b><span class="sp"></span><span class="fa">open ▸</span></div></div>
-      <div class="card"><div class="row"><span style="color:var(--amber)">●</span><b>Needs a rewrite: change "A restart continues the work"</b><span class="sp"></span><span class="fa">open ▸</span></div></div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">Each proposal has only a grey "Reject", in the closed ones too; no word on why there is no Accept.</span><span class="now">The open proposal has its one possible step in blue and says why Accept is missing. Closed ones show no buttons until opened.</span>
-  <span class="mi">2</span><span class="was">"Add skill" box and blue "+ New entry".</span><span class="now">Add skill quiet, "+ New entry" outlined, like New task and New schedule.</span>
-</div>
-
-<!-- =================== DECISIONS =================== -->
-<h2 id="decisions">10. Decisions</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-decisions.jpg" alt="">
-  <span class="mk" style="left:9.3%;top:15%">1</span><span class="mk" style="left:65.3%;top:21.9%">2</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Decisions">
-  <div class="row" style="margin-bottom:14px"><b style="font-size:16px">Decisions</b><span class="fa">69 records</span><span class="sp"></span><span class="srch">Search number, title or status</span><span class="dd">STATUS <b>All</b> ▾</span><span class="mi">1</span><button class="bt">+ New decision</button></div>
-  <div class="two" style="grid-template-columns:420px minmax(0,1fr)">
-    <img class="keep" src="keep-decisions-list.jpg" alt="">
-    <div class="box pad" style="text-align:center;padding:40px"><span class="mi">2</span><b>No decision open</b><p class="mu">Pick a decision on the left to read it.</p></div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"New decision": a small blue pill glued to "69 records".</span><span class="now">The same toolbar as other pages: search and filter, "+ New decision" outlined on the right.</span>
-  <span class="mi">2</span><span class="was">A big "+" circle in the empty panel that looks like a button and does nothing.</span><span class="now">Just the text.</span>
-</div>
-
-<!-- =================== SETTINGS =================== -->
-<h2 id="settings">11. Settings</h2>
-<p class="cap">Today</p>
-<div class="fig"><img src="before-settings.jpg" alt="">
-  <span class="mk" style="left:21.6%;top:25.6%">1</span><span class="mk" style="left:37.1%;top:50.8%">2</span></div>
-<p class="cap after">After</p>
-<div class="screen" data-tab="Settings">
-  <div class="two">
-    <div><span class="srch" style="width:100%;margin-bottom:10px">Search all settings</span>
-      <div class="box pad" style="margin-bottom:10px"><p class="lbl2">Project name</p><span class="inp" style="width:100%">Autopilot</span></div>
-      <img class="keep" src="keep-settings-left.jpg" alt=""></div>
-    <div>
-      <div class="box pad"><p class="mu" style="margin:0 0 12px">Which repository this is and the branch the agent starts from.</p>
-        <div class="row" style="align-items:flex-start;gap:16px"><div style="flex:1"><p class="lbl2">Repository folder</p><span class="inp" style="width:100%">C:\repos\autopilot</span></div><div style="flex:1"><p class="lbl2">Base branch</p><span class="inp" style="width:100%;border-color:var(--blue)">main-next</span></div><div style="flex:1"><p class="lbl2">Project key</p><span class="inp" style="width:100%">dev-autopilot</span></div></div>
-        <div class="row" style="margin-top:14px"><span class="mi">2</span><button class="bt q">Check</button><button class="bt q">Detect from the repository</button></div></div>
-      <div class="savebar"><span class="mi">1</span><span>1 unsaved change: Base branch</span><span class="sp"></span><button class="bt q">Discard</button><button class="bt p">Save</button></div>
-    </div>
-  </div>
-</div>
-<div class="chg"><span></span><span class="h">Today</span><span class="h">After</span>
-  <span class="mi">1</span><span class="was">"Save name" is big and blue before anything changed.</span><span class="now">No Save until you change something; then one bar with one blue Save (here: the base branch was changed).</span>
-  <span class="mi">2</span><span class="was">"Check" and "Detect from the repository" are boxes that look like Save.</span><span class="now">Quiet helpers.</span>
-</div>
-
-<h2>12. After a click</h2>
-<div class="screen" style="padding-top:20px">
-  <div class="row" style="gap:16px"><button class="bt p">⟳ Starting…</button><button class="bt">⟳ Queueing…</button><button class="bt dz">⟳ Stopping…</button><span class="toast">Task #786 closed. <button class="bt q">Undo</button></span></div>
-  <p class="mu">A button shows that it works until the server answers, and cannot be pressed twice. Close, park, queue and put back show Undo instead of "Are you sure?"; only Pause now, Stop and Delete ask first.</p>
-</div>
-</div>
-<script>
-{
-  const tabs = ['Inbox','Tasks','Pipeline','Pool','Automations','Knowledge','Decisions','Settings'];
-  for (const s of document.querySelectorAll('.screen[data-tab]')) {
-    const on = s.dataset.tab;
-    const hdr = '<div class="hdr"><span class="logo"><i></i>Autopilot</span><span class="sp"></span><span class="hc">Autopilot ▾</span><span class="hc"><span style="color:var(--green)">●</span> Run active ↻</span><span class="hc apm">Autopilot mode</span><span class="hc">☾</span><span class="hc">▢</span></div>'
-      + '<div class="ntabs">' + tabs.map(t => '<span class="' + (t === on ? 'on' : '') + '">' + t + (t === 'Inbox' ? '<b class="badge">3</b>' : '') + '</span>').join('') + '</div>';
-    s.insertAdjacentHTML('afterbegin', hdr);
-  }
-}
-</script>
-</body>
-</html>
+.nb.red .dot { background: var(--red); }
+.nb .acts .a { margin-right: 6px; }
+.zone { margin: 0; }
+.zone .nb { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.zone .form { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; padding: 12px 16px 14px; background: var(--surface); }
+.opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; }
+.opt i { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; margin-top: 3px; }
+.opt.on { border-color: var(--blue); background: var(--sel); } .opt.on i { border: 4px solid var(--blue); }
+.opt small { display: block; color: var(--muted); font-size: 12px; }
+.rec { font: 700 10px/1 var(--sans); letter-spacing: .06em; color: var(--green); margin-left: 6px; }
+.phase { margin: 34px 16px 8px; display: flex; align-items: baseline; gap: 12px; }
+.phase b { font: 800 13px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--blue); }
+.phase span { color: var(--faint); font-size: 13px; }
+.st { display: grid; grid-template-columns: 230px minmax(0,1fr); gap: 16px; margin: 0 16px 14px; align-items: start; }
+.st .nm { font-weight: 700; padding-top: 10px; }
+.st .nm small { display: block; font-weight: 400; color: var(--faint); font-size: 12px; margin-top: 2px; }
+.more { font-size: 12px; color: var(--faint); margin: 6px 2px 0; }
+.more b { color: var(--muted); font-weight: 600; }
+.flow { margin: 14px 16px 0; background: var(--page); border: 1px solid var(--line); border-radius: 10px; padding: 22px 20px 18px; overflow-x: auto; }
+.fl { display: flex; align-items: center; gap: 0; min-width: 1240px; }
+.node { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); font-weight: 700; font-size: 13px; white-space: nowrap; text-align: center; }
+.node small { display: block; font-weight: 400; color: var(--faint); font-size: 11px; }
+.node.wait { border-style: dashed; color: var(--muted); }
+.arr { flex: 1; min-width: 70px; display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative; padding: 0 4px; }
+.arr::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px solid var(--faint); z-index: 0; }
+.arr .bt { position: relative; z-index: 1; height: 24px; font-size: 12px; padding: 0 10px; }
+.arr .w { position: relative; z-index: 1; background: var(--page); color: var(--faint); font-size: 11px; padding: 0 4px; }
+.det { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--muted); align-items: center; }
+.det .x { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 8px 6px 12px; }
+.det .bt { height: 24px; font-size: 12px; padding: 0 10px; }
+.nb .pill { flex: none; }
+</style></head>
+<body><div class="wrap"><nav class="toc"><a class="hub" href="index.html">← All pages</a><a href="page-task.html">Task tab</a><a href="page-pipeline.html">Pipeline tab</a><a href="page-diff.html">System diff tab</a><a href="page-tasks.html">Tasks list</a><a href="page-inbox.html">Inbox</a><a href="page-pool.html">Pool</a><a href="page-automations.html">Automations</a><a href="page-knowledge.html">Knowledge</a><a href="page-decisions.html">Decisions</a><a href="page-settings.html">Settings</a></nav>
+<h1>Button design: every page</h1><p class="lead">One file per page. On each: your screenshot on top, and below the same screenshot with patches only where a button changes (dashed outline). Status pills, steps, trees and lists are not changed.</p>
+<h2>The rules</h2><ol class="rules"><li><b>Blue = the next step</b>, one per screen area. <b>Outlined</b> = a real second choice. <b>Quiet</b> (grey, no box) = routine. <b style="color:var(--red)">Red outline</b> = stops or deletes, asks first.</li><li><b>A link goes somewhere</b> (blue text, ↗ for a new tab); it never does an action.</li><li><b>A filter changes what you see</b>: a segmented switch or a dropdown, never a lone box.</li><li><b>A screen with a flow</b> (a task, the pool) says in one sentence where things are and puts the next step next to it; when there is nothing to do it says "nothing to press".</li><li><b>Everything else</b> a thing can do is in ⋯, in flow order, Close last in red with Undo.</li><li><b>Edit is ✎</b> by the title; ↗ and ✕ are quiet icons in the corner. Forms show Save only after a change.</li></ol><h2>Pages</h2><ol class="rules"><li><a class="a" href="page-task.html">Task tab</a> <span class="mu">— One next-step bar instead of the action row; ✎ by the title; ↗ ✕ icons.</span></li>
+<li><a class="a" href="page-pipeline.html">Pipeline tab</a> <span class="mu">— The banner becomes the same bar; head buttons go; Stop on the bar while it runs.</span></li>
+<li><a class="a" href="page-diff.html">System diff tab</a> <span class="mu">— The scope buttons become one filter; the bar offers Start rework after line comments.</span></li>
+<li><a class="a" href="task-pipeline.html">Task panel: every state</a> <span class="mu">— The bar in all 21 states, the ⋯ menu, one word per action. Shared by the three tabs above.</span></li>
+<li><a class="a" href="page-tasks.html">Tasks list</a> <span class="mu">— No ↻ in the rows; Select and View quiet, + New task outlined; "In the pool" a real filter.</span></li>
+<li><a class="a" href="page-inbox.html">Inbox</a> <span class="mu">— Counters become filters; Dismiss on every item; grey Undo; every item kind with its step.</span></li>
+<li><a class="a" href="page-pool.html">Pool</a> <span class="mu">— Pause + ⋯ Pause now; one sentence on what to do; Final PR as a link; every pool state.</span></li>
+<li><a class="a" href="page-automations.html">Automations</a> <span class="mu">— The on / off / need-a-look chips become a filter.</span></li>
+<li><a class="a" href="page-knowledge.html">Knowledge</a> <span class="mu">— Add skill quiet, + New entry outlined; the open proposal's Reject is the blue step.</span></li>
+<li><a class="a" href="page-decisions.html">Decisions</a> <span class="mu">— + New decision outlined at the panel title; the fake "+" circle goes.</span></li>
+<li><a class="a" href="page-settings.html">Settings</a> <span class="mu">— No Save before a change; then one Save bar; Check and Detect quiet.</span></li></ol>
+</div><script>
+function fit(){ for (const s of document.querySelectorAll('.shot')) { const k = s.clientWidth / 1400; const sc = s.firstElementChild; sc.style.transform = 'scale(' + k + ')'; s.style.height = (900 * k) + 'px'; } }
+addEventListener('resize', fit); fit();
+</script></body></html>
