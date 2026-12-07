@@ -19,7 +19,7 @@ export function flattenEntries(roots) {
     if (!n) return;
     if (n.type === 'entry') {
       const summary = typeof n.summary === 'string' && n.summary.trim() ? n.summary.trim() : null;
-      out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [], summary });
+      out.push({ path: n.path, title: n.title || n.name, kind: n.kind || 'note', tags: n.tags || [], summary, updated: typeof n.updated === 'string' && n.updated ? n.updated : null });
     }
     for (const c of n.children || []) walk(c);
   };
@@ -41,6 +41,43 @@ export function groupByKind(entries) {
       kind, label: kindLabel(kind),
       entries: byKind.get(kind).sort((a, b) => a.title.localeCompare(b.title) || a.path.localeCompare(b.path)),
     }));
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Whole days since 1970 for a yyyy-MM-dd string, or null when it is not a real date. */
+function dayNumber(text) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(typeof text === 'string' ? text : '');
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const t = Date.UTC(y, mo - 1, d);
+  const back = new Date(t);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
+  return Math.round(t / 86400000);
+}
+const dayOfDate = date => Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86400000);
+
+/**
+ * Entries whose `updated` is today or in the 6 days before it (7 calendar days), newest first, then by title and path.
+ * `today` is a Date (the browser's local calendar day). No date, a bad date and a future date are left out.
+ */
+export function changedThisWeek(entries, today) {
+  const t = dayOfDate(today);
+  return entries
+    .map(e => ({ e, day: dayNumber(e.updated) }))
+    .filter(x => x.day !== null && x.day <= t && x.day >= t - 6)
+    .sort((a, b) => b.day - a.day || a.e.title.localeCompare(b.e.title) || a.e.path.localeCompare(b.e.path))
+    .map(x => x.e);
+}
+
+/** 'today', 'yesterday', else 'Dec 4' (fixed English month names). */
+export function dateLabel(updated, today) {
+  const day = dayNumber(updated);
+  if (day === null) return '';
+  const diff = dayOfDate(today) - day;
+  if (diff === 0) return 'today';
+  if (diff === 1) return 'yesterday';
+  return `${MONTHS[Number(updated.slice(5, 7)) - 1]} ${Number(updated.slice(8, 10))}`;
 }
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -97,11 +134,12 @@ export function renderKbTree(box, opts) {
     h('span', { class: 'tree-title' }, g.label),
     h('span', { class: 'tree-count', 'aria-label': `${g.entries.length} entries` }, String(g.entries.length))));
     if (!open) continue;
-    for (const e of g.entries) {
+    g.entries.forEach((e, i) => {
       const selected = e.path === opts.selected;
+      const lastOfRecent = g.kind === 'recent' && i === g.entries.length - 1;
       const summary = typeof e.summary === 'string' && e.summary.trim() ? e.summary.trim() : null;
       box.append(h('div', {
-        class: 'tree-row tree-entry' + (summary ? ' has-summary' : '') + (selected ? ' selected' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
+        class: 'tree-row tree-entry' + (summary ? ' has-summary' : '') + (selected ? ' selected' : '') + (lastOfRecent ? ' kb-recent-end' : ''), role: 'treeitem', tabindex: '0', 'aria-level': '2', 'aria-selected': String(selected),
         'aria-current': selected ? 'page' : null,
         'data-path': e.path, title: summary || e.path, style: '--depth:1',
         onclick: () => onSelect(e.path),
@@ -116,7 +154,10 @@ export function renderKbTree(box, opts) {
       // The whole title gets the row; tags are on the entry. A file that waits in the pull request gets a dot.
       opts.pendingPaths?.has(e.path)
         ? h('span', { class: 'kb-pdot', 'data-part': 'kb-pending-tag', role: 'img', title: opts.pendingLabel || 'Pending', 'aria-label': opts.pendingLabel || 'Pending' })
+        : null,
+      g.kind === 'recent' && e.updated
+        ? h('span', { class: 'kb-date', 'data-part': 'kb-date', title: `Updated ${e.updated}` }, dateLabel(e.updated, opts.today || new Date()))
         : null));
-    }
+    });
   }
 }

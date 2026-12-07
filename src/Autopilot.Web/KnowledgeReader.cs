@@ -74,6 +74,7 @@ public static class KnowledgeReader
         kind = n.Entry?.Kind,
         title = n.Entry?.Title,
         summary = n.Entry?.Summary,
+        updated = n.Entry?.Updated?.ToString("yyyy-MM-dd"),
         tags = n.Entry?.Tags ?? [],
         children = n.Children.Select(Node).ToList(),
     };
