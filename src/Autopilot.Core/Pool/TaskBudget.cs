@@ -15,7 +15,7 @@ public sealed record TaskBudgetUse(int Runs, int? MaxRuns, DateTimeOffset? First
 
     /// <summary>
     /// The recorded time since the first work run in which the task was not active: a gate waiting for another task's
-    /// build and test (ADR 0052), parked, queued, held or paused (ADR 0062).
+    /// build and test (ADR 0052), parked, queued, held or paused (ADR 0063).
     /// </summary>
     public TimeSpan Waited { get; init; }
 
