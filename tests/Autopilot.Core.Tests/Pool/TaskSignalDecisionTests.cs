@@ -335,7 +335,10 @@ public sealed class TaskSignalDecisionTests : IDisposable
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var run = Run(release);
         var step = TimeSpan.FromMinutes(_config.SelfCheckMinutes);
-        await Wait.UntilAsync(() => Volatile.Read(ref _looks) >= 1, "the first look of the self-check at task 7", _clock, step);
+        // A look asks for the run folder before it reads the rounds, so wait for the second look to start: only then has
+        // the first look surely read round 1 alone. If round 2 were written while the first look was still reading, that
+        // look would take round 2 as the first round on this head and the repeated finding would never show.
+        await Wait.UntilAsync(() => Volatile.Read(ref _looks) >= 2, "the second look of the self-check at task 7", _clock, step);
 
         await new RunCheckpoint("hash") { ImplementedHead = Head, ReviewRound = 2 }.SaveAsync(folder);
         await ReviewRoundHistory.AppendAsync(folder, 2, Changes("src/A.cs:12: The value is still not checked."));

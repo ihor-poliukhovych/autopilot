@@ -732,6 +732,98 @@ switch (scenario) {
     result = { kinds: groups.map(g => g.kind), labels: groups.map(g => g.label), firstRule: groups[0].entries.map(e => e.title) };
     break;
   }
+  case 'staledays': {
+    const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return kbTree.isoDay(d); };
+    const today = new Date();
+    const rule = e => kbTree.staleSince(e, today);
+    result = {
+      constant: kbTree.STALE_DAYS,
+      reviewed90: rule({ reviewed: ago(90), updated: null }), reviewed10: rule({ reviewed: ago(10), updated: null }),
+      reviewed60: rule({ reviewed: ago(60), updated: null }), reviewed61: rule({ reviewed: ago(61), updated: null }),
+      updatedNewer: rule({ reviewed: ago(90), updated: ago(5) }), reviewedNewer: rule({ reviewed: ago(5), updated: ago(90) }),
+      onlyUpdatedOld: rule({ updated: ago(70) }),
+      neither: rule({ reviewed: null, updated: null }), missingFields: rule({}),
+      bad: rule({ reviewed: 'last week', updated: null }), badWithGood: rule({ reviewed: 'x', updated: ago(70) }), impossible: rule({ reviewed: '2026-02-30' }),
+      byText: kbTree.staleSince({ reviewed: '2026-10-06' }, '2026-12-06'), byTextEdge: kbTree.staleSince({ reviewed: '2026-10-07' }, '2026-12-06'),
+      ago90: ago(90), ago61: ago(61),
+    };
+    break;
+  }
+  case 'notreviewed': {
+    const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return kbTree.isoDay(d); };
+    const today = kbTree.isoDay(new Date());
+    const old = ago(90);
+    const dated = (path, title, kind, updated, reviewed) => ({ ...entry(path, title, kind), updated, reviewed });
+    let reviewedNow = false;
+    const tree = () => ({ roots: [
+      folder('docs/knowledge', [
+        dated('docs/knowledge/coding-style.md', 'Coding style', 'rule', null, reviewedNow ? today : old),
+        dated('docs/knowledge/glossary.md', 'Words we use', 'glossary', ago(5), ago(90)),
+        dated('docs/knowledge/scratch.md', 'Scratch', 'note', null, null),
+      ]),
+      folder('docs/adr', [entry('docs/adr/0001-storage.md', 'Store tasks as files', 'adr')]),
+    ], system: [{ path: 'system/pipeline', title: 'Pipeline', kind: 'system', tags: ['generated'] }] });
+    const file = () => ({
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-08-01',
+      reviewed: reviewedNow ? today : old, sources: ['12'], always: true, roles: ['implementer'], hasFrontMatter: true, version: reviewedNow ? 'v2' : 'v1',
+      markdown: 'Keep it short.', linksTo: [], linkedFrom: [],
+    });
+    const other = p => ({ path: p, title: 'Other', kind: 'note', tags: [], sources: [], roles: [], hasFrontMatter: true, version: 'o', markdown: 'x', linksTo: [], linkedFrom: [],
+      updated: p.endsWith('glossary.md') ? ago(5) : null, reviewed: null });
+    let failPut = true; let release = null;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': () => [200, tree()],
+      'GET /projects/demo/kb/entry': p => {
+        const path = decodeURIComponent(p.split('path=')[1]);
+        return [200, path === 'docs/knowledge/coding-style.md' ? file() : other(path)];
+      },
+      'PUT /projects/demo/kb/entry': (_p, b) => (failPut
+        ? [409, { error: 'The entry changed since it was loaded.' }]
+        : new Promise(r => { release = () => { reviewedNow = true; r([200, { ...b, version: 'v2', update: { mode: 'working-tree' } }]); }; })),
+    };
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push({ text: t.textContent, bad: t.hasClass?.('bad') === true }); appendToast(...items); };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const dots = () => Object.fromEntries(rowsOf(part(view, 'kb-tree')).filter(r => r.hasClass('tree-entry')).map(r => {
+      const d = r.querySelector('[data-part="kb-stale-tag"]');
+      return [r.dataset.path, d ? { title: d.getAttribute('title'), label: d.getAttribute('aria-label'), role: d.getAttribute('role'), cls: d.className, rowTitle: r.getAttribute('title') } : null];
+    }));
+    const bar = () => part(view, 'kb-stale-bar');
+    const before = { dots: dots(), bar: bar()?.textContent ?? null, why: bar()?.querySelector('.kb-nb-why')?.textContent ?? null, state: bar()?.className ?? null,
+      button: part(view, 'kb-mark-reviewed')?.className ?? null, buttonText: part(view, 'kb-mark-reviewed')?.textContent ?? null,
+      facts: part(view, 'kb-facts').textContent };
+    // a failed save keeps the bar and the dot, says so, and gives the button back
+    part(view, 'kb-mark-reviewed').click();
+    await tick();
+    const failed = { bar: bar() !== null, button: part(view, 'kb-mark-reviewed') !== null, busyGone: bar()?.getAttribute('aria-busy') === null, dot: dots()['docs/knowledge/coding-style.md'] !== null,
+      announce: part(view, 'kb-announce').textContent, toast: shownToasts.at(-1), focused: document.activeElement === part(view, 'kb-mark-reviewed') };
+    // a good save: busy state while it runs, one PUT only
+    failPut = false;
+    part(view, 'kb-mark-reviewed').click();
+    await tick();
+    const busy = { aria: bar()?.getAttribute('aria-busy'), status: part(view, 'kb-stale-busy')?.textContent ?? null, role: part(view, 'kb-stale-busy')?.getAttribute('role'),
+      buttonGone: part(view, 'kb-mark-reviewed') === null, puts: calls.filter(c => c.method === 'PUT').length };
+    release();
+    await tick();
+    const put = calls.filter(c => c.method === 'PUT').at(-1);
+    const after = { bar: bar() !== null, dots: dots(), facts: part(view, 'kb-facts').textContent, toast: shownToasts.at(-1), today, announce: part(view, 'kb-announce').textContent };
+    // system pages and decision records never get a marker or a bar
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/adr/0001-storage.md').click();
+    await tick();
+    const adr = { bar: bar() !== null, dot: dots()['docs/adr/0001-storage.md'] };
+    // an entry with neither date says "Not reviewed yet"
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/scratch.md').click();
+    await tick();
+    const none = { bar: bar()?.textContent ?? null, why: bar()?.querySelector('.kb-nb-why')?.textContent ?? null };
+    // a fresh entry has no bar
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/glossary.md').click();
+    await tick();
+    const fresh = { bar: bar() !== null };
+    result = { before, failed, busy, put: put.body, after, adr, none, fresh };
+    break;
+  }
   case 'summary': {
     const withSummary = (path, title, kind, summary) => ({ ...entry(path, title, kind), summary });
     const tree = { roots: [folder('docs/knowledge', [

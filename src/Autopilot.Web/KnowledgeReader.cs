@@ -66,16 +66,30 @@ public static class KnowledgeReader
         catch (IOException) { return null; }
     }
 
-    private static object Node(KbNode n) => new
-    {
-        name = n.Name,
-        path = n.Path,
-        type = n.IsFolder ? "folder" : "entry",
-        kind = n.Entry?.Kind,
-        title = n.Entry?.Title,
-        summary = n.Entry?.Summary,
-        updated = n.Entry?.Updated?.ToString("yyyy-MM-dd"),
-        tags = n.Entry?.Tags ?? [],
-        children = n.Children.Select(Node).ToList(),
-    };
+    private static object Node(KbNode n) => n.IsFolder
+        ? new
+        {
+            name = n.Name,
+            path = n.Path,
+            type = "folder",
+            kind = n.Entry?.Kind,
+            title = n.Entry?.Title,
+            summary = n.Entry?.Summary,
+            updated = n.Entry?.Updated?.ToString("yyyy-MM-dd"),
+            tags = n.Entry?.Tags ?? [],
+            children = n.Children.Select(Node).ToList(),
+        }
+        : new
+        {
+            name = n.Name,
+            path = n.Path,
+            type = "entry",
+            kind = n.Entry?.Kind,
+            title = n.Entry?.Title,
+            summary = n.Entry?.Summary,
+            tags = n.Entry?.Tags ?? [],
+            updated = n.Entry?.Updated?.ToString("yyyy-MM-dd"),
+            reviewed = n.Entry?.Reviewed?.ToString("yyyy-MM-dd"),
+            children = n.Children.Select(Node).ToList(),
+        };
 }
