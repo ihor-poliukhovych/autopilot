@@ -122,7 +122,7 @@ public sealed class PipelineGateFixTests
 
         if (world.TaskInRelease)
         {
-            repo.Write(".autopilot/tasks/001-add.md", "---\nlabels: [release:A]\n---\n# Add numbers\nCalc.Add(a, b) should return a + b.\n");
+            repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nLabels: release:A\nCalc.Add(a, b) should return a + b.\n");
         }
 
         var runner = new FakeAgentRunner((request, _) =>
