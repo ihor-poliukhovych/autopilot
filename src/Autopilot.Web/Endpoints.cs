@@ -240,7 +240,11 @@ internal static class Endpoints
                 ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
                 : null;
             return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
-                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with { Questions = TaskQuestions.For(scope, id) };
+                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with
+            {
+                Questions = TaskQuestions.For(scope, id),
+                Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
+            };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>

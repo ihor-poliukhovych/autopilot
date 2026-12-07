@@ -876,6 +876,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
       resultRows({ result, note }),
+      // Task 681: regression links recorded after the merge of this task; 0 when there are none.
+      h('div', { class: 'meta', 'data-row': 'regressions', title: 'A merge undone, a failed check, a reopen or a bug task that names this task within 14 days of its merge' },
+        `Regressions after merge: ${(steps && steps.regressions) || 0}`),
       costBlock(steps && steps.cost),
       (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
   return root;
