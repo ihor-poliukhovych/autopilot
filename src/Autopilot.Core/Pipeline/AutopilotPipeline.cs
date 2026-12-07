@@ -729,7 +729,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     // Retry: what the prompt needs when the run continued a kept branch. Saved: the checkpoint of the unfinished run.
-    // Resolved: an agent resolved a conflict with the base; CheckFailed: build or tests failed after that.
+    // Resolved: an agent resolved a conflict with the base; CheckFailed: the build failed after that.
     // Failure: the agent could not run, so the run ends and the kept branch waits for the next one.
     private sealed record CreatedWorktree(
         PromptLibrary.RetryContinuation? Retry, RunCheckpoint? Saved, bool Resolved = false, bool CheckFailed = false, string? Failure = null, bool FromGreen = false);
@@ -737,7 +737,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>
     /// Creates the worktree and the attempt branch. A retry (pool.retry.continue, a kept attempt branch)
     /// starts from the latest kept branch merged with the base. When that merge conflicts, an implementer run resolves
-    /// it, and build and tests check the result; what then fails goes to the next implementer round as a finding. Only
+    /// it, and a build checks the result; what then fails goes to the next implementer round as a finding. Only
     /// a conflict that stays unresolved falls back to a clean start, which drops the checkpoint and keeps the kept branch.
     /// </summary>
     private async Task<CreatedWorktree> CreateWorktreeAsync(
@@ -921,30 +921,28 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
-    // Build and tests after a resolved conflict. Null when they pass, else the finding for the next implementer round:
-    // the work may have been unfinished before the merge, so a red result is no reason to throw it away.
+    // The build after a resolved conflict. Null when it passes, else the finding for the next implementer round: the work
+    // may have been unfinished before the merge, so a red result is no reason to throw it away. The tests are left to the
+    // gate, which runs them on this tree anyway and sends a failure back to the implementer (ADR 0068).
     private async Task<string?> CheckAfterMergeAsync(string id, string worktree, string runFolder, CancellationToken ct)
     {
-        foreach (var (name, command) in new[] { ("build", _config.Commands?.Build), ("test", _config.Commands?.Test) })
+        if (_config.Commands?.Build?.Trim() is not { Length: > 0 } command)
         {
-            if (string.IsNullOrWhiteSpace(command))
-            {
-                continue;
-            }
-
-            Write($"{id}: after the merge: {name} ({command.Trim()})");
-            var result = await RunCheckAsync(id, "after the merge", name, command.Trim(), worktree, Path.Combine(runFolder, $"merge-{name}"), ct).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                var file = Path.Combine(runFolder, $"merge-{name}.txt");
-                await File.WriteAllTextAsync(file, result.Output, ct).ConfigureAwait(false);
-                var finding = $"After a merge conflict with {_config.BaseBranch} was resolved, the {name} command failed. Fix it (output in {file}).";
-                Write($"{id}: {finding}");
-                return finding;
-            }
+            return null;
         }
 
-        return null;
+        Write($"{id}: after the merge: build ({command})");
+        var result = await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            return null;
+        }
+
+        var file = Path.Combine(runFolder, "merge-build.txt");
+        await File.WriteAllTextAsync(file, result.Output, ct).ConfigureAwait(false);
+        var finding = $"After a merge conflict with {_config.BaseBranch} was resolved, the build command failed. Fix it (output in {file}).";
+        Write($"{id}: {finding}");
+        return finding;
     }
 
     // The bullet lines under "## Findings" and "## Reviewer findings" of a rejected run's REJECTED.md.
