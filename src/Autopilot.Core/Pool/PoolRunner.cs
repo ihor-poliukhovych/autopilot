@@ -2631,8 +2631,17 @@ public sealed class PoolRunner(
             return new Processed(BucketDone, result, null, false, merged?.Message);
         }
 
-        _options.State?.Park(result.WorkItemId, null, merged.Message, _options.Clock.GetUtcNow(),
-            ParkCodes.ForText(merged.Message, ParkCode.Interrupted));
+        var code = ParkCodes.ForText(merged.Message, ParkCode.Interrupted);
+        _options.State?.Park(result.WorkItemId, null, merged.Message, _options.Clock.GetUtcNow(), code);
+        if (code is ParkCode.MergeUndone or ParkCode.MergeUndoneNotReady)
+        {
+            // Task 681: a regression link only; the park and the re-check are not changed by it. An infrastructure error
+            // (MergeUndoneInfrastructure) says nothing about the task and records nothing.
+            _options.State?.RecordRegression(result.WorkItemId, merged.Message.StartsWith(IntegrationService.VerifyFailedPrefix, StringComparison.Ordinal)
+                ? Runs.RegressionKinds.VerifyFailed
+                : Runs.RegressionKinds.MergeUndone);
+        }
+
         return new Processed(BucketParked, result, null, false, merged.Message);
     }
 

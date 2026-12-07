@@ -133,6 +133,9 @@ export function statsOf(items, cards, running, inboxCount = null, gate = null) {
     ...(drafts > 0 ? [{ label: 'Drafts to review', n: drafts }] : []),
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },
     { label: 'Stale triage', n: items.filter(i => i.triage && i.triage.stale).length },
+    // Task 681: regression links after a merge (an incident proxy). Shown always; it changes no trust level.
+    ...(gate ? [{ label: 'Regressions', n: gate.regressions || 0,
+      title: 'Merges undone, failed checks after a merge, reopened tasks and bug tasks that point back to a task merged within 14 days' }] : []),
     // How often a person's decision matched the gate's verdict, from the Runs page that is gone (D-056).
     ...(gate && gate.decided > 0 ? [{ label: 'Person agrees with gate', n: `${Math.round(100 * gate.agreementRate)}%`,
       title: `${gate.agreed} of ${gate.decided} decisions matched the gate's verdict` }] : []),
