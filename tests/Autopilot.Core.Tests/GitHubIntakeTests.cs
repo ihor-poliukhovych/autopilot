@@ -181,6 +181,7 @@ public sealed class GitHubIntakeTests : IDisposable
         await new GitHubIntakeService(tasks, new FakeReader(Issue(1), Issue(2))).RunAsync(On(), default);
         var last = tasks.LastIntake()!.Value;
         Assert.Equal("2 new issues became tasks #1, #2. 0 already imported.", last.Note);
+        // pause-allowed: checks that the stored time is recent, the service takes no TimeProvider here
         Assert.True(DateTimeOffset.UtcNow - last.At < TimeSpan.FromMinutes(1));
     }
 

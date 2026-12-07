@@ -149,7 +149,7 @@ public sealed class PoolPauseResumeTests : IDisposable
     public async Task A_run_keeps_waiting_while_the_pause_lasts()
     {
         var (run, release, started) = await PausedRunAsync();
-        await Task.Delay(200);
+        await Task.Delay(200); // pause-allowed: gives a run that wrongly goes on time to show it
         Assert.DoesNotContain("3", started);
         Assert.False(HasEvent(PoolRunEvent.Resume));
 
@@ -262,7 +262,7 @@ public sealed class PoolPauseResumeTests : IDisposable
 
         for (var i = 0; i < 15; i++)
         {
-            await Task.Delay(20);
+            await Task.Delay(20); // pause-allowed: watches that the pause text stays over several polls
             Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == "3").Detail);
         }
 
@@ -317,7 +317,7 @@ public sealed class PoolPauseResumeTests : IDisposable
         // Several poll intervals later the pause text is still the stored detail, never the "takes no new tasks" text.
         for (var i = 0; i < 15; i++)
         {
-            await Task.Delay(20);
+            await Task.Delay(20); // pause-allowed: watches that the pause text stays over several polls
             foreach (var id in new[] { "2", "3" })
             {
                 Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == id).Detail);
