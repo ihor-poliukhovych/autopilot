@@ -126,55 +126,32 @@ export function gateLimitProblems(draft, original) {
     if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) problems.push(`${l.name} must be a whole number.`);
     else if (value < l.min || value > l.max) problems.push(`${l.name} must be between ${l.min} and ${l.max}.`);
   }
-  const tests = draft.maxTestLinesChanged;
-  if (tests != null && !(original && tests === original.maxTestLinesChanged)) {
-    if (typeof tests !== 'number' || !Number.isFinite(tests) || !Number.isInteger(tests)) problems.push('gate.maxTestLinesChanged must be a whole number.');
-    else if (tests < 10 || tests > 20000) problems.push('gate.maxTestLinesChanged must be between 10 and 20000, or empty for no limit.');
-  }
   return problems;
 }
 
-/** The built-in gate presets (autopilot.json may add more under gate.presets): files, source lines, test lines. */
-export const GATE_PRESETS = {
-  small: { maxFilesChanged: 3, maxSourceLinesChanged: 80, maxTestLinesChanged: 400 },
-  normal: { maxFilesChanged: 6, maxSourceLinesChanged: 150, maxTestLinesChanged: null },
-  large: { maxFilesChanged: 15, maxSourceLinesChanged: 600, maxTestLinesChanged: 2000 },
-};
-
-/** The test lines limit: empty means tests are not limited. */
-function testLimitField(draft) {
-  const input = h('input', { type: 'number', step: 1, 'aria-label': 'Most test lines changed', 'data-role': 'maxTestLinesChanged' });
-  input.value = draft.maxTestLinesChanged ?? '';
-  input.addEventListener('input', () => { draft.maxTestLinesChanged = input.value === '' ? null : Number(input.value); });
-  return { input, el: wizardField('Most test lines changed', input,
-    'Empty (the default) means test lines are not limited. Allowed when saving: whole numbers from 10 to 20000. Added and removed lines both count.') };
-}
-
-/** Preset name plus the three limits. Choosing a built-in preset fills the three limits; they stay editable. */
+/** The preset dropdown (the names of gate.presets) and the two limits. Choosing a preset fills the limits. */
 function gateLimitFields(draft) {
-  const test = testLimitField(draft);
+  const presets = draft.gatePresets ?? {};
   const inputs = {};
   const rows = GATE_LIMITS.map(l => {
     const f = limitField(draft, l);
     inputs[l.path] = f.input;
     return f.el;
   });
-  const preset = h('input', { type: 'text', list: 'gate-presets', 'aria-label': 'Gate preset', 'data-role': 'gatePreset', placeholder: 'none' });
-  preset.value = draft.gatePreset ?? '';
-  preset.addEventListener('input', () => {
-    draft.gatePreset = preset.value.trim();
-    const p = GATE_PRESETS[draft.gatePreset.toLowerCase()];
-    if (!p) return;
-    for (const l of GATE_LIMITS) { draft[l.path] = p[l.path]; inputs[l.path].value = p[l.path]; }
-    draft.maxTestLinesChanged = p.maxTestLinesChanged;
-    test.input.value = p.maxTestLinesChanged ?? '';
+  const preset = h('select', { 'aria-label': 'Gate preset', 'data-role': 'gatePreset' },
+    h('option', { value: '' }, 'none (built-in defaults)'),
+    ...Object.keys(presets).map(n => h('option', { value: n }, `${n} (${presets[n].maxFilesChanged} files, ${presets[n].maxSourceLinesChanged} source lines)`)));
+  preset.value = Object.keys(presets).find(n => n.toLowerCase() === (draft.gatePreset ?? '').toLowerCase()) ?? '';
+  preset.addEventListener('change', () => {
+    draft.gatePreset = preset.value;
+    const chosen = presets[preset.value] ?? Object.fromEntries(GATE_LIMITS.map(l => [l.path, l.def]));
+    for (const l of GATE_LIMITS) { draft[l.path] = chosen[l.path]; inputs[l.path].value = chosen[l.path]; }
   });
-  const list = h('datalist', { id: 'gate-presets' }, ...Object.keys(GATE_PRESETS).map(n => h('option', { value: n })));
   return [
-    wizardField('Gate preset', h('div', {}, preset, list),
-      'A named set of the three limits: small (3 files, 80 source lines, 400 test lines), normal (6, 150, no test limit) or large (15, 600, 2000), or a name from gate.presets in autopilot.json. ' +
-      'Choosing one fills the limits below; you can still change them. A task can override all of this with a "Gate: files=N source=N tests=N" line at the top of its text.'),
-    ...rows, test.el,
+    wizardField('Gate preset', preset,
+      'A named set of the two limits (gate.presets in autopilot.json). Choosing one fills the limits below; a number you change is saved as the project setting. ' +
+      'A task can override a limit with the label gate:files=N or gate:source=N.'),
+    ...rows,
   ];
 }
 

@@ -40,41 +40,23 @@ public static class MergeGate
 
         // Test files do not count toward the size limits: more tests never make a change riskier (D-034).
         // A task with a slice plan may change as much as its slices together, up to gate.maxSliceMultiplier times.
-        var limits = SizeLimits(gate, input.Evidence?.Triage?.SliceCount ?? 1);
-        var taskOverride = input.TaskOverride?.Override;
-        foreach (var w in input.TaskOverride?.Warnings ?? [])
-        {
-            warnings.Add(new("gate.override", w));
-        }
-
-        // A task's own limit is the whole limit: the person or master chose it for this task, so no slice multiplier on top.
-        var resolved = GateLimitResolver.Resolve(null, new GateConfig { MaxFilesChanged = limits.MaxFilesChanged, MaxSourceLinesChanged = limits.MaxSourceLinesChanged }, taskOverride);
-        var withSlices = limits.Multiplier > 1 && !resolved.MaxFilesChangedFromTask ? $" ({limits.Multiplier} slices)" : string.Empty;
-        limits = limits with { MaxFilesChanged = resolved.MaxFilesChanged, MaxSourceLinesChanged = resolved.MaxSourceLinesChanged };
+        // The task's gate:files=N and gate:source=N labels are read by GateLimitResolver; the task text never is.
+        var limits = GateLimitResolver.Resolve(null, gate, input.Evidence?.Labels, input.Evidence?.Triage?.SliceCount ?? 1);
+        warnings.AddRange(limits.Warnings.Select(w => new GateFinding(OverrideRule, w)));
+        string Slices(string source) =>
+            limits.Multiplier > 1 && source != GateLimitResolver.TaskSource ? $" ({limits.Multiplier} slices)" : string.Empty;
         var sourceFiles = changes.Count(c => !IsTest(c.Path));
         if (sourceFiles > limits.MaxFilesChanged)
         {
             findings.Add(new("scope.files",
-                $"{sourceFiles} files changed outside tests; the limit is {limits.MaxFilesChanged}{withSlices}. Plan the work as vertical slices, or make it smaller."));
+                $"{sourceFiles} files changed outside tests; the limit is {limits.MaxFilesChanged}{Slices(limits.FilesSource)}. Plan the work as vertical slices, or make it smaller."));
         }
 
         var sourceLines = changes.Where(c => !IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
         if (sourceLines > limits.MaxSourceLinesChanged)
         {
             findings.Add(new("scope.source-lines",
-                $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{withSlices}."));
-        }
-
-        // Test lines are not limited unless the task asks for it with tests=N (D-034 keeps the default unlimited).
-        var configTestLimit = gate.MaxTestLinesChanged is > 0 ? gate.MaxTestLinesChanged : null;
-        if ((taskOverride?.MaxTestLinesChanged is > 0 ? taskOverride.MaxTestLinesChanged : configTestLimit) is { } maxTestLines)
-        {
-            var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
-            if (testLines > maxTestLines)
-            {
-                findings.Add(new("scope.test-lines",
-                    $"{testLines} lines changed in tests; the limit set for this task is {maxTestLines}."));
-            }
+                $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{Slices(limits.SourceLinesSource)}."));
         }
 
         var binary = changes.Where(c => c.Binary).Select(c => GlobMatcher.Normalize(c.Path)).ToList();
@@ -253,10 +235,16 @@ public static class MergeGate
             findings.Add(new("tests.build", "No build and test facts were collected."));
         }
 
-        var limitLines = GateLimitsView.Build(gate, resolved, taskOverride, sourceFiles, sourceLines,
-            changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines));
+        GateLimitLine[] limitLines =
+        [
+            new("files", sourceFiles, limits.MaxFilesChanged, limits.FilesSource),
+            new("source lines", sourceLines, limits.MaxSourceLinesChanged, limits.SourceLinesSource),
+        ];
         return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings, Limits = limitLines };
     }
+
+    /// <summary>The rule id of the warning about an ignored gate limit label.</summary>
+    public const string OverrideRule = "gate.override";
 
     /// <summary>The label a person sets on a task that merges duplicate tests; it lets the test count drop (ADR 0061).</summary>
     public const string ConsolidationLabel = "consolidation";
@@ -319,11 +307,8 @@ public static class MergeGate
     public static TaskSizeLimits SizeLimits(GateConfig gate, int slices)
     {
         ArgumentNullException.ThrowIfNull(gate);
-        var multiplier = Math.Max(1, Math.Min(slices, Math.Max(1, gate.MaxSliceMultiplier)));
-        return new TaskSizeLimits(
-            (int)Math.Min(int.MaxValue, (long)gate.MaxFilesChanged * multiplier),
-            (int)Math.Min(int.MaxValue, (long)gate.MaxSourceLinesChanged * multiplier),
-            multiplier);
+        var limits = GateLimitResolver.Resolve(null, gate, slices: slices);
+        return new TaskSizeLimits(limits.MaxFilesChanged, limits.MaxSourceLinesChanged, limits.Multiplier);
     }
 
     private static string Names(IReadOnlyList<string> paths)

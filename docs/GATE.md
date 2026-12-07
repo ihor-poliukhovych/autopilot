@@ -101,7 +101,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | Rule | Fails when | High risk |
 |---|---|---|
 | `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files do not count | |
-| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit unless `gate.maxTestLinesChanged` is set. A task's `Gate: files=N source=N tests=N` line and `gate.preset` change these limits: see [POOL.md](POOL.md#gate-size-limits-presets-per-task-override-precedence) | |
+| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit. `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |

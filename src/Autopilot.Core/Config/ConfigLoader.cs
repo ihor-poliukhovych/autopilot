@@ -60,7 +60,7 @@ public static class ConfigLoader
             MergeInto(merged, user);
             var config = merged.Deserialize<AutopilotConfig>(JsonOptions)
                 ?? throw new ConfigException($"{source} is empty.");
-            return ApplyGatePreset(config, user);
+            return ApplyGatePreset(config);
         }
         catch (JsonException ex)
         {
@@ -70,31 +70,12 @@ public static class ConfigLoader
     }
 
     /// <summary>
-    /// Precedence for the project's gate limits: an explicit gate.* value in the file, then the chosen preset
-    /// (gate.preset), then the built-in default. An unknown preset name changes nothing here; Validate reports it.
+    /// The preset step: a limit counts as the project's own setting only when the file sets it and it differs from
+    /// what applies without it (the preset's value, or the built-in default). Anything else is dropped here, so the
+    /// preset or the default is its source and a later change of gate.preset moves it.
     /// </summary>
-    private static AutopilotConfig ApplyGatePreset(AutopilotConfig config, JsonObject user)
-    {
-        var gate = config.Gate;
-        var preset = GatePreset.Find(gate, gate?.Preset);
-        if (gate is null || preset is null)
-        {
-            return config;
-        }
-
-        var userGate = user.FirstOrDefault(p => string.Equals(p.Key, "gate", StringComparison.OrdinalIgnoreCase)).Value as JsonObject;
-        bool Explicit(string key) => userGate?.Any(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase) && p.Value is not null) == true;
-
-        return config with
-        {
-            Gate = gate with
-            {
-                MaxFilesChanged = Explicit("maxFilesChanged") ? gate.MaxFilesChanged : preset.MaxFilesChanged,
-                MaxSourceLinesChanged = Explicit("maxSourceLinesChanged") ? gate.MaxSourceLinesChanged : preset.MaxSourceLinesChanged,
-                MaxTestLinesChanged = Explicit("maxTestLinesChanged") ? gate.MaxTestLinesChanged : preset.MaxTestLinesChanged,
-            },
-        };
-    }
+    private static AutopilotConfig ApplyGatePreset(AutopilotConfig config) =>
+        config.Gate is null ? config : config with { Gate = Autopilot.Core.Gate.GateLimitResolver.DropRedundant(config.Gate) };
 
     /// <summary>Copies <paramref name="overlay"/> onto <paramref name="target"/>: objects merge, everything else replaces. Keys match ignoring case.</summary>
     public static void MergeInto(JsonObject target, JsonObject overlay)
@@ -264,25 +245,16 @@ public static class ConfigLoader
             AddIfNotPositive(problems, "gate.maxFilesChanged", config.Gate.MaxFilesChanged);
             AddIfNotPositive(problems, "gate.maxSourceLinesChanged", config.Gate.MaxSourceLinesChanged);
             AddIfNotPositive(problems, "gate.maxSliceMultiplier", config.Gate.MaxSliceMultiplier);
-            if (config.Gate.MaxTestLinesChanged is <= 0)
-            {
-                problems.Add($"gate.maxTestLinesChanged is {config.Gate.MaxTestLinesChanged}. It must be greater than 0, or left out for no limit.");
-            }
-
             foreach (var (name, preset) in config.Gate.Presets ?? new Dictionary<string, GatePreset>())
             {
                 if (preset is null)
                 {
-                    problems.Add($"gate.presets.{name} is empty. Give it maxFilesChanged, maxSourceLinesChanged and maxTestLinesChanged.");
+                    problems.Add($"gate.presets.{name} is empty. Give it maxFilesChanged and maxSourceLinesChanged.");
                     continue;
                 }
 
                 AddIfNotPositive(problems, $"gate.presets.{name}.maxFilesChanged", preset.MaxFilesChanged);
                 AddIfNotPositive(problems, $"gate.presets.{name}.maxSourceLinesChanged", preset.MaxSourceLinesChanged);
-                if (preset.MaxTestLinesChanged is <= 0)
-                {
-                    problems.Add($"gate.presets.{name}.maxTestLinesChanged is {preset.MaxTestLinesChanged}. It must be greater than 0, or left out for no limit.");
-                }
             }
 
             if (!string.IsNullOrWhiteSpace(config.Gate.Preset) && GatePreset.Find(config.Gate, config.Gate.Preset) is null)

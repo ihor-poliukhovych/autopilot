@@ -32,23 +32,31 @@ public sealed class ConfigLoaderTests
 
         Assert.Equal(6, gate.MaxFilesChanged);
         Assert.Equal(150, gate.MaxSourceLinesChanged);
-        Assert.Null(gate.MaxTestLinesChanged);
         Assert.Null(gate.Preset);
         Assert.Equal(["small", "normal", "large"], gate.Presets.Keys.ToArray());
         Assert.Equal(6, gate.Presets["normal"].MaxFilesChanged);
         Assert.Equal(150, gate.Presets["normal"].MaxSourceLinesChanged);
-        Assert.Null(gate.Presets["normal"].MaxTestLinesChanged);
         Assert.Empty(ConfigLoader.Validate(ConfigLoader.Parse("""{ "writablePaths": ["src/**"] }""")));
     }
 
     [Fact]
-    public void Preset_supplies_the_three_limits()
+    public void Changing_only_the_preset_changes_the_limits()
     {
-        var gate = ConfigLoader.Parse("""{ "gate": { "preset": "Large" } }""").Gate;
+        var small = ConfigLoader.Parse("""{ "gate": { "preset": "small" } }""").Gate;
+        var large = ConfigLoader.Parse("""{ "gate": { "preset": "Large" } }""").Gate;
 
-        Assert.Equal(15, gate.MaxFilesChanged);
-        Assert.Equal(600, gate.MaxSourceLinesChanged);
-        Assert.Equal(2000, gate.MaxTestLinesChanged);
+        Assert.Equal((3, 80), (small.MaxFilesChanged, small.MaxSourceLinesChanged));
+        Assert.Equal((15, 600), (large.MaxFilesChanged, large.MaxSourceLinesChanged));
+    }
+
+    [Fact]
+    public void Unset_limits_are_not_written_to_the_file()
+    {
+        var json = ConfigLoader.Serialize(ConfigLoader.Parse("""{ "gate": { "preset": "large", "maxFilesChanged": 15 } }"""));
+        var gate = System.Text.Json.Nodes.JsonNode.Parse(json)!["gate"]!.AsObject();
+
+        Assert.False(gate.ContainsKey("maxFilesChanged"));
+        Assert.False(gate.ContainsKey("maxSourceLinesChanged"));
     }
 
     [Fact]
@@ -58,7 +66,6 @@ public sealed class ConfigLoaderTests
 
         Assert.Equal(9, gate.MaxFilesChanged);
         Assert.Equal(600, gate.MaxSourceLinesChanged);
-        Assert.Equal(2000, gate.MaxTestLinesChanged);
     }
 
     [Fact]
@@ -70,7 +77,6 @@ public sealed class ConfigLoaderTests
 
         Assert.Equal(50, gate.MaxFilesChanged);
         Assert.Equal(3000, gate.MaxSourceLinesChanged);
-        Assert.Null(gate.MaxTestLinesChanged);
         Assert.Contains("small", gate.Presets.Keys);
     }
 

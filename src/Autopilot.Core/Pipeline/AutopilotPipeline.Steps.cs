@@ -844,16 +844,11 @@ public sealed partial class AutopilotPipeline
                 evidence = new Evidence(id, run.Triage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels };
                 try
                 {
-                    // run.Item is the task as a person or the master left it when the run started; the agent's run output is
-                    // never read for limits. A Gate line that differs in the task as it is now was written during the run: ignored.
-                    var currentItem = await p.Options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
-                    var taskOverride = TaskGateOverrideParser.ParseForRun(run.Item.Body, currentItem?.Body ?? run.Item.Body);
-
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
                     // and the tests (40 to 60 minutes on a large suite) cannot change the answer and are not run (ADR 0052).
                     var notRun = MergeGate.ReviewFinding(run.Review) is null
                         ? null
-                        : KnownRejection.Input(await p._git.GetChangesAsync(baseCommit, headCommit, ct).ConfigureAwait(false), evidence, headCommit) with { TaskOverride = taskOverride };
+                        : KnownRejection.Input(await p._git.GetChangesAsync(baseCommit, headCommit, ct).ConfigureAwait(false), evidence, headCommit);
                     if (notRun is not null && KnownRejection.Decide(notRun, p._config, p.Options.EvaluateGate) is { } known)
                     {
                         p.Write($"{id}: merge gate: {KnownRejection.NotBuilt}");
@@ -864,7 +859,6 @@ public sealed partial class AutopilotPipeline
                     else
                     {
                         input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
-                        input = input with { TaskOverride = taskOverride };
                         await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
                         p.RecordGateWait(id, input.Tests);
                         if (input.Tests.TestsCutOff && (await RunCheckpoint.LoadAsync(run.RunFolder, ct).ConfigureAwait(false))?.GateCutOffs is 0)
@@ -881,6 +875,11 @@ public sealed partial class AutopilotPipeline
                             var warningLines = string.Concat(decision.Warnings.Select(w => $"{Environment.NewLine}gate warning [{w.RuleId}] {w.Message}"));
                             await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), warningLines + Environment.NewLine, ct).ConfigureAwait(false);
                         }
+                    }
+
+                    foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
+                    {
+                        p.Write($"{id}: {ignored.Message}");
                     }
                 }
                 catch (Exception ex)

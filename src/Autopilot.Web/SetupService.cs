@@ -106,6 +106,8 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
+        // The wizard writes only gate.preset: the limits equal the preset's, so ApplyTo leaves the numbers out.
+        draft = draft with { GatePreset = Core.Config.GatePreset.DefaultName };
         analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
         return new AnalyzeResult(draft, analysis, Naming: naming);
@@ -588,29 +590,12 @@ public sealed partial class SetupService(WebUiOptions options)
             }
         }
 
-        if (draft.MaxTestLinesChanged is { } tests && tests != (current.MaxTestLinesChanged ?? double.NaN))
-        {
-            if (double.IsNaN(tests) || double.IsInfinity(tests) || tests != Math.Floor(tests))
-            {
-                problems.Add("gate.maxTestLinesChanged must be a whole number.");
-            }
-            else if (tests < 10 || tests > 20000)
-            {
-                problems.Add("gate.maxTestLinesChanged must be between 10 and 20000, or empty for no limit.");
-            }
-        }
-
         return problems;
     }
 
     private static List<(string Field, int Old, int New)> GateLimitChanges(GateConfig before, GateConfig after)
     {
         var changes = new List<(string, int, int)>();
-        if (before.MaxTestLinesChanged != after.MaxTestLinesChanged)
-        {
-            changes.Add(("gate.maxTestLinesChanged", before.MaxTestLinesChanged ?? 0, after.MaxTestLinesChanged ?? 0));
-        }
-
         if (before.MaxFilesChanged != after.MaxFilesChanged)
         {
             changes.Add(("gate.maxFilesChanged", before.MaxFilesChanged, after.MaxFilesChanged));
@@ -807,7 +792,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         return [.. hints.Select(h => new CheckLine(CheckLine.Warn, GateLimitsCheck,
-            $"9 in 10 of the last {h.Changes} merged changes on {branch} have up to {h.Percentile90} {h.What} (90th percentile), but {h.Field} is {h.Limit}. " +
+            $"9 in 10 of the last {h.Changes} merged changes on {branch} have up to {h.Percentile90} {h.What} (90th percentile), but {h.Field} is {h.Limit} ({h.Source}). " +
             "A change over the limit goes to a person (needs-human), so many tasks of this size would stop there.",
             $"History suggests {h.Field} = {h.Suggested}. Raise it in the gate limits above if changes of that size are normal here."))];
     }
