@@ -1,5 +1,5 @@
 import { get, post, put as putJson } from './api.js';
-import { releaseUrl } from './release.js';
+import { releaseUrl, releaseName, runReleaseControl, releaseBranch } from './release.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { RESUMED } from './nextbar.js';
 import { h, clear, put, toast, undoToast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
@@ -245,6 +245,10 @@ export async function render({ view, key, rest = [] }) {
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         finalPr ? h('li', {}, finalPr) : null,
         merged ? h('li', {}, merged) : null,
+        // Task 804: each release with an integration branch has its own final PR.
+        ...(status?.releaseIntegrations ?? []).map(r => h('li', { 'data-part': 'release-integration' },
+          `Release ${r.release}: `, h('code', { class: 'pool-branch' }, r.integration.branch), ' ',
+          finalPrControl(key, r.integration, () => refresh(true), r.release), mergedTasks(r.integration))),
         est?.rate ? h('li', {}, est.rate) : null,
         check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null].filter(Boolean)),
       signals.length ? h('ul', { class: 'pool-signals', 'data-part': 'pool-task-signals', 'aria-label': 'Task signals of the last 24 hours' },
@@ -423,6 +427,7 @@ export async function render({ view, key, rest = [] }) {
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     put(facts, panelHead('Settings in effect', null, change),
       h('dl', { class: 'facts' },
+        status.release ? row('Release of the run', releaseName(status.release)) : null,
         row('Slots', `${s.concurrency} of ${s.maxConcurrency}`),
         row('Retries', String(s.retries ?? 0)),
         row('File overlap', [overlap, s.overlap === 'serial-list' && s.serialPaths?.length ? ` · ${s.serialPaths.join(', ')}` : ''].join('')),
@@ -465,6 +470,20 @@ export async function render({ view, key, rest = [] }) {
     const words = waitLine(status) || [c.ready && `${c.ready} ready`, c.waits && `${c.waits} wait${c.waits === 1 ? 's' : ''} for another`, c.notTriaged && `${c.notTriaged} not triaged`, c.needsAnswer && `${c.needsAnswer} ${c.needsAnswer === 1 ? 'needs' : 'need'} an answer`, c.parked && `${c.parked} waiting for you`].filter(Boolean).join(', ');
     const row = (label, ...content) => [h('dt', {}, label), h('dd', {}, ...content)];
     const chip = text => h('span', { class: 'pool-chip' }, text);
+    // The branch the run would use follows the release picked in the dialog.
+    const branchCell = h('div', { 'data-part': 'run-branch' });
+    let runRelease = null;
+    const drawBranch = () => {
+      const picked = runRelease?.value();
+      const from = picked ? releaseBranch(key, picked) : null;
+      const target = from ?? i.baseBranch;
+      const branch = from ? status.releaseIntegrations?.find(r => r.release === picked)?.integration.branch : i.branch;
+      put(clear(branchCell), i.enabled
+        ? [h('code', {}, branch ?? `new branch from ${target}`), h('br'), h('span', { class: 'muted' }, `One final draft PR into ${target}. A person merges it.`)]
+        : [`None. Each task PR goes straight to ${target}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]);
+    };
+    runRelease = runReleaseControl(key, drawBranch);
+    drawBranch();
     const ok = await ask({
       title: 'Run this pool?', confirm: 'Confirm and run',
       body: [
@@ -473,9 +492,8 @@ export async function render({ view, key, rest = [] }) {
           row('Tasks', h('b', {}, `${total} in order.`), ` ${words}.`, c.needsAnswer || c.parked ? ' Those that need an answer will wait for you.' : null),
           row('Agent runs', `About `, h('b', {}, String(estimate)), s.maxAgentRuns ? ` of the ${s.maxAgentRuns} allowed per day` : '. No daily limit is set',
             used ? `; ${used} already used in the last 24 hours.` : '.', s.maxAgentRuns && estimate + used > s.maxAgentRuns ? ' The pool stops starting tasks at the limit.' : null),
-          row('Integration branch', i.enabled
-            ? [h('code', {}, i.branch ?? `new branch from ${i.baseBranch}`), h('br'), h('span', { class: 'muted' }, `One final draft PR into ${i.baseBranch}. A person merges it.`)]
-            : [`None. Each task PR goes straight to ${i.baseBranch}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]),
+          runRelease ? row('Release', runRelease.element) : null,
+          row('Integration branch', branchCell),
           row('Settings used', h('span', { class: 'pool-chips-plain' },
             chip(`${s.concurrency} ${s.concurrency === 1 ? 'agent' : 'agents'} at once`), chip(`Without a person: ${s.unattended ? 'on' : 'off'}`),
             chip(`Stop at ${s.stopAtUsagePercent}% of the limit`), chip(s.maxAgentRuns ? `Up to ${s.maxAgentRuns} agent runs per day` : 'No daily limit'))),
@@ -485,14 +503,14 @@ export async function render({ view, key, rest = [] }) {
     });
     if (!ok) return;
     try {
-      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null, resume });
+      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null, resume, ...(runRelease ? { release: runRelease.value() } : {}) });
       toast(resume ? 'Pause lifted and pool run started. Follow it on the Pipeline page.' : 'Pool run started. Follow it on the Pipeline page.');
       await load();
     } catch (e) { toast(e.message, true); }
   }
 
   async function load() {
-    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(`${base(key)}/insights`).catch(() => null)]);
+    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(releaseUrl(key, `${base(key)}/insights`)).catch(() => null)]);
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;

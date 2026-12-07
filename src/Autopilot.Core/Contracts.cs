@@ -336,6 +336,13 @@ public sealed record Evidence(
     /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0061). Null when unknown.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Labels { get; init; }
+
+    /// <summary>
+    /// Set when the draft pull request's target is not the branch of the task's own release
+    /// (<see cref="Config.ReleaseCatalog.TargetWarning"/>). A warning only: the gate never judges it. Null otherwise.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? TargetWarning { get; init; }
 }
 
 // ---------- Diagnostics ----------

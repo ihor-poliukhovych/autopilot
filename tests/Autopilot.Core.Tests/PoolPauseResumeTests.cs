@@ -22,6 +22,7 @@ public sealed class PoolPauseResumeTests : IDisposable
     private readonly PoolRunEventStore _events;
     private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 2, 18, 0, 0, TimeSpan.Zero));
     private int _failures;
+    private int _configReads;
     private double? _usage;
     private Func<double?>? _usageOf;
 
@@ -95,7 +96,7 @@ public sealed class PoolPauseResumeTests : IDisposable
             },
             new PoolRunOptions
             {
-                Config = () => _config,
+                Config = () => Read(_config),
                 Tasks = Tasks(),
                 State = _state,
                 Events = _events,
@@ -112,6 +113,19 @@ public sealed class PoolPauseResumeTests : IDisposable
         var run = Run(release, started);
         await Wait.UntilAsync(() => _state.CurrentPause() is not null, "the infrastructure pause");
         return (run, release, started);
+    }
+
+    private PoolConfig Read(PoolConfig config)
+    {
+        Interlocked.Increment(ref _configReads);
+        return config;
+    }
+
+    /// <summary>The pool reads its settings on every turn, so more reads say that it had turns to act in.</summary>
+    private Task PoolTurnsAsync(int reads)
+    {
+        var target = Volatile.Read(ref _configReads) + reads;
+        return Wait.UntilAsync(() => Volatile.Read(ref _configReads) >= target, "the pool to take more turns");
     }
 
     private bool HasEvent(PoolRunEvent evt) => _events.OfKind(evt).Count > 0;
@@ -149,8 +163,16 @@ public sealed class PoolPauseResumeTests : IDisposable
     public async Task A_run_keeps_waiting_while_the_pause_lasts()
     {
         var (run, release, started) = await PausedRunAsync();
-        await Task.Delay(200);
-        Assert.DoesNotContain("3", started);
+        var text = PoolWaiting.PauseText(_state.CurrentPause()!, _clock.LocalTimeZone);
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "3" && s.State == "waiting" && s.Detail == text), "task 3 to wait on the pause");
+
+        // The pause lasts: more turns of the pool still start nothing.
+        await PoolTurnsAsync(10);
+        lock (started)
+        {
+            Assert.DoesNotContain("3", started);
+        }
+
         Assert.False(HasEvent(PoolRunEvent.Resume));
 
         release.SetResult();
@@ -260,9 +282,9 @@ public sealed class PoolPauseResumeTests : IDisposable
         await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "3" && s.State == "waiting" && s.Detail == text), "task 3 to say it is paused");
         Assert.DoesNotContain(_state.Slots(), s => s.State == "waiting" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal));
 
-        for (var i = 0; i < 15; i++)
+        for (var i = 0; i < 5; i++)
         {
-            await Task.Delay(20);
+            await PoolTurnsAsync(3);
             Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == "3").Detail);
         }
 
@@ -289,7 +311,7 @@ public sealed class PoolPauseResumeTests : IDisposable
             },
             new PoolRunOptions
             {
-                Config = () => config,
+                Config = () => Read(config),
                 Tasks = Tasks(),
                 State = _state,
                 Events = _events,
@@ -314,10 +336,10 @@ public sealed class PoolPauseResumeTests : IDisposable
         await Wait.UntilAsync(() => new[] { "2", "3" }.All(id => _state.Slots().Any(s => s.WorkItemId == id && s.State == "waiting" && s.Detail == text)), "waiting tasks to say they are paused");
         Assert.DoesNotContain(_state.Slots(), s => s.State == "waiting" && (s.Detail ?? string.Empty).Contains("slot(s) are busy", StringComparison.Ordinal));
 
-        // Several poll intervals later the pause text is still the stored detail, never the "takes no new tasks" text.
-        for (var i = 0; i < 15; i++)
+        // Several turns of the pool later the pause text is still the stored detail, never the "takes no new tasks" text.
+        for (var i = 0; i < 5; i++)
         {
-            await Task.Delay(20);
+            await PoolTurnsAsync(3);
             foreach (var id in new[] { "2", "3" })
             {
                 Assert.Equal(text, _state.Slots().Single(s => s.WorkItemId == id).Detail);

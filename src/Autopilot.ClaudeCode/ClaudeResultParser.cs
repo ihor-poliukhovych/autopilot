@@ -24,6 +24,11 @@ public static class ClaudeResultParser
             string raw = stdout.Trim().Length > 0 ? stdout : stderr;
             string what = stdout.Trim().Length > 0 ? "output that is not a Claude Code JSON result" : "no output";
             string text = $"Claude Code exited with code {exitCode} and {what}. First {MaxRawOutputInError} characters: {Truncate(raw)}";
+            if (stdout.Trim().Length == 0 && Autopilot.Core.Pool.HostFailures.IsExitCode(exitCode))
+            {
+                text = $"Claude Code was stopped by Windows (console closed or Ctrl+C), not by the task. {text}";
+            }
+
             return Failure(text, duration, KindOf(text, AgentFailureKind.Protocol));
         }
 

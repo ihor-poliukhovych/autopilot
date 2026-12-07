@@ -62,6 +62,16 @@ public sealed class PoolRunOptions
     public IPoolTasks? Tasks { get; init; }
 
     /// <summary>
+    /// The release this run covers, fixed when the options are built (task 804): a release name, or "none" for the tasks
+    /// without a release. Only queued tasks of that release start; the others stay in the pool. Null or empty: no scope,
+    /// every queued task is taken (a project without releases).
+    /// </summary>
+    public string? Release { get; init; }
+
+    /// <summary>The name of the release a task belongs to (<see cref="Config.ReleaseCatalog.ReleaseOf"/>), or null when it has none. Used with <see cref="Release"/>.</summary>
+    public Func<string, CancellationToken, Task<string?>>? ReleaseOf { get; init; }
+
+    /// <summary>
     /// The id of the project's "Set up build and test" task while its setup warning is on (task 644), read again before each
     /// task starts. While it is set, every other task is refused. Null when there is no warning.
     /// </summary>
@@ -202,6 +212,9 @@ public sealed class PoolRunner(
     private readonly PoolRunOptions _options = options ?? new PoolRunOptions();
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _attempts = new(StringComparer.Ordinal);
+    // ADR 0070: when each task last met a host failure, and how often the pool paused for one task alone.
+    private readonly Dictionary<string, DateTimeOffset> _hostFailures = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _hostPauses = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Writes the stage of a running task's slot (see <see cref="PoolStages"/>) with the task's current attempt.
@@ -294,12 +307,40 @@ public sealed class PoolRunner(
         var eventLock = new object();
         // The tasks whose agent ended in an error in this run: they are not counted as worked.
         var agentFailed = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        // Task 804: the release scope was fixed when the run was built; only tasks of that release (or, for "none", of no
+        // release) are looked at. Others stay in the pool untouched.
+        var otherRelease = new HashSet<string>(StringComparer.Ordinal);
+        async Task<IReadOnlyList<string>> InReleaseScopeAsync(IReadOnlyList<string> ids, CancellationToken cancel)
+        {
+            if (string.IsNullOrWhiteSpace(_options.Release))
+            {
+                return ids;
+            }
+
+            var inScope = new List<string>();
+            foreach (var id in ids)
+            {
+                var release = _options.ReleaseOf is { } of ? await of(id, cancel).ConfigureAwait(false) : null;
+                if (Autopilot.Core.Config.ReleaseCatalog.Matches(_options.Release, release))
+                {
+                    inScope.Add(id);
+                    otherRelease.Remove(id);
+                }
+                else
+                {
+                    otherRelease.Add(id);
+                }
+            }
+
+            return inScope;
+        }
+
         // A closed or missing task is dropped from the queue with a pool event, so it never starts.
         async Task<IReadOnlyList<string>> DropGoneAsync(IReadOnlyList<string> ids, CancellationToken cancel, Func<string, bool>? busy = null)
         {
             if (_options.Tasks is not { } gate)
             {
-                return ids;
+                return await InReleaseScopeAsync(ids, cancel).ConfigureAwait(false);
             }
 
             var kept = new List<string>();
@@ -307,7 +348,12 @@ public sealed class PoolRunner(
             {
                 if ((busy?.Invoke(id) ?? false) || !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
                 {
-                    kept.Add(id);
+                    // Task 804: a task of another release stays queued for its own run; this run never sees it.
+                    if (await InReleaseScopeAsync([id], cancel).ConfigureAwait(false) is { Count: > 0 })
+                    {
+                        kept.Add(id);
+                    }
+
                     continue;
                 }
 
@@ -440,7 +486,7 @@ public sealed class PoolRunner(
         }
 
         Record(PoolRunEvent.Enqueue);
-        Record(PoolRunEvent.Start);
+        Record(PoolRunEvent.Start, null, _options.Release); // task 804: the release this run covers
         var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
         foreach (var queuedId in queue)
         {
@@ -918,6 +964,8 @@ public sealed class PoolRunner(
 
                     // The lowest slot number no running task holds, so the numbers shown are the real slots.
                     var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
+                    // Task 817: the time it was queued, parked or paused until now is not its own.
+                    state?.EndTaskIdle(id, started);
                     state?.SetSlot(id, "running", $"slot {slot}", started);
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
@@ -971,7 +1019,9 @@ public sealed class PoolRunner(
                 // Tasks the decision limit holds (task 747), and their dependents, stay queued.
                 // Tasks pool.maxWaitingForYou holds, and their dependents, stay queued the same way.
                 var waitingForReview = Waiters(reviewHeld);
-                bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p);
+                // Task 804: so do the tasks that wait for a task of another release; only that release's run can merge it.
+                var waitingForRelease = Waiters(pending.Where(p => infos.TryGetValue(p, out var known) && known.DependsOn.Any(QueuedForOtherRelease)).ToHashSet(StringComparer.Ordinal));
+                bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
                 var limitReached = limit is { } m && tried >= m;
 
                 // Unattended, a run with nothing else to do waits for the master's decision window, as for a slot: the
@@ -1067,6 +1117,8 @@ public sealed class PoolRunner(
                 outcome = new Processed(BucketStopped, null, PersonPauseNowStop, true, "Stopped by \"Pause now\": the work is saved and the next run goes on from it.");
             }
 
+            // Task 817: from now on the task is not worked on, until it gets a slot again.
+            state?.StartTaskIdle(doneId, IdleKind(outcome), clock.GetUtcNow());
             finished.Add(doneId);
             switch (outcome.Bucket)
             {
@@ -1200,6 +1252,10 @@ public sealed class PoolRunner(
             if (ct.IsCancellationRequested && running.Count > 0)
             {
                 await Process.ProcessRunner.WaitAtMostAsync(Task.WhenAll(running.Keys), TimeSpan.FromMinutes(1)).ConfigureAwait(false);
+                foreach (var cut in running.Values)
+                {
+                    state?.StartTaskIdle(cut.Id, TaskWaitKinds.Queued, clock.GetUtcNow());
+                }
             }
         }
 
@@ -1656,6 +1712,8 @@ public sealed class PoolRunner(
             return info;
         }
 
+        bool QueuedForOtherRelease(string task) => otherRelease.Contains(task) && pool.List().Any(e => e.WorkItemId == task);
+
         // The pending tasks that wait for a root the re-check may still put back, directly or through another such task.
         HashSet<string> RootWaiters() => Waiters(rootWaits);
 
@@ -1790,8 +1848,17 @@ public sealed class PoolRunner(
             {
                 lastWait[id] = reason;
                 state?.SetSlot(id, "waiting", reason, clock.GetUtcNow());
+                state?.StartTaskIdle(id, reason.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal) ? TaskWaitKinds.Held
+                    : state.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
+                    : TaskWaitKinds.Queued, clock.GetUtcNow());
             }
         }
+
+        string IdleKind(Processed outcome) =>
+            outcome.Bucket == BucketParked ? TaskWaitKinds.Parked
+            : outcome.Message == Evals.UsageLimit.Reason || state?.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
+            : outcome.Bucket == BucketHeld ? TaskWaitKinds.Held
+            : TaskWaitKinds.Queued;
 
         // Task 746: what a dependency holds a task back with, or null when it does not (it merged, or the pool does not
         // know it). A dependency counts as done only when it is not queued, not running and not parked, in this run or
@@ -1804,6 +1871,12 @@ public sealed class PoolRunner(
             if (Queued(dependency))
             {
                 return new($"waits for task {dependency} (depends-on)", null, false);
+            }
+
+            // Task 804: queued but not this run's to start. It is not done, so its dependent waits for it.
+            if (QueuedForOtherRelease(dependency))
+            {
+                return new($"waits for task {dependency} (depends-on): it is queued for another release", null, false);
             }
 
             var rows = state?.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal) ?? [];
@@ -1865,11 +1938,21 @@ public sealed class PoolRunner(
     // the TransientLock code, which the re-check puts back.
     private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
     {
+        var hostTries = 0;
         for (var retry = 0; ; retry++)
         {
             try
             {
                 return await WorkOnceAsync(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && HostFailures.Is(ex))
+            {
+                if (await HostFailedAsync(id, ex.Message, hostTries++, unattended, record, ct).ConfigureAwait(false) is { } stoppedByHost)
+                {
+                    return stoppedByHost;
+                }
+
+                retry--;
             }
             catch (Exception ex) when (ex is not OperationCanceledException && TransientLocks.Is(ex))
             {
@@ -1886,6 +1969,60 @@ public sealed class PoolRunner(
                 await WaitAsync(wait, ct).ConfigureAwait(false);
             }
         }
+    }
+
+    private static readonly TimeSpan HostFailureWindow = TimeSpan.FromSeconds(60);
+    private const int HostPauseMinutes = 5;
+
+    // ADR 0070: Windows stopped a child process. Like a held lock the task is tried again after a pause without using a
+    // retry. When another task met the same within a minute, or the free tries are used up, the host is at fault: the pool
+    // pauses and the task stays queued. Only a task that did so through maxHelperPauses pauses is parked (the re-check puts
+    // it back). Null: try the task again.
+    private async Task<Processed?> HostFailedAsync(string id, string message, int tried, bool unattended, Action<PoolRunEvent, string?, string?> record, CancellationToken ct)
+    {
+        var failedAt = _options.Clock.GetUtcNow();
+        bool several;
+        lock (_hostFailures)
+        {
+            _hostFailures[id] = failedAt;
+            several = _hostFailures.Any(f => f.Key != id && (failedAt - f.Value).Duration() <= HostFailureWindow);
+        }
+
+        var config = _options.Config();
+        if (!several && tried < config.OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries)
+        {
+            var wait = FreeWait(StepFailureKind.TransientLock, tried);
+            _options.State?.SetSlot(id, "waiting", $"{HostFailures.PauseReason}. Tried again in {Seconds(wait)} s.", _options.Clock.GetUtcNow());
+            await WaitAsync(wait, ct).ConfigureAwait(false);
+            // Another slot may have paused the pool for the same reason while this one waited.
+            if (_options.State?.CurrentPause() is not { } paused || !paused.Reason.StartsWith(HostFailures.PauseReason, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        var now = _options.Clock.GetUtcNow();
+        if (!several && _options.State?.CurrentPause() is null)
+        {
+            var pauses = _hostPauses.AddOrUpdate(id, 1, (_, n) => n + 1);
+            if (pauses > config.OnFailure.MaxHelperPauses)
+            {
+                _hostPauses.TryRemove(id, out _);
+                var park = $"{HostFailures.PauseReason}, also after {pauses - 1} pause(s) of the pool: {message} It can be tried again; no retry was used.";
+                _options.State?.Park(id, null, park, now, ParkCode.HostFailure);
+                return new Processed(BucketParked, new ImplementResult(id, ImplementOutcome.Failed, park), null, false, park);
+            }
+        }
+
+        var reason = $"{HostFailures.PauseReason} ({AgentFailure.FirstUsefulLine(message)})";
+        if (unattended && _options.State?.CurrentPause() is null)
+        {
+            var retryAt = now.AddMinutes(HostPauseMinutes);
+            _options.State?.Pause(reason, retryAt, now);
+            record(PoolRunEvent.PauseInfrastructure, null, $"{reason} Paused {PoolPause.Length(retryAt, now, _options.Clock.LocalTimeZone)}.");
+        }
+
+        return new Processed(BucketStopped, null, $"Stopped at {id}: {reason}", true, reason, Paused: unattended);
     }
 
     // The pause before free try number retry + 1 of a kind, with up to a fifth more as jitter, so tries do not line up.
@@ -1944,7 +2081,7 @@ public sealed class PoolRunner(
                         lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
                     }
                 }
-                catch (Autopilot.Core.Git.GitException ex) when (!TransientLocks.Is(ex))
+                catch (Autopilot.Core.Git.GitException ex) when (!TransientLocks.Is(ex) && !HostFailures.Is(ex))
                 {
                     // Saving or keeping what a dead run left failed: the repository, not the task. No retry is used and
                     // the re-check puts the task back. A held git lock goes to WorkAsync (ADR 0037).
@@ -2002,7 +2139,7 @@ public sealed class PoolRunner(
                     record(PoolRunEvent.ReportReady, id, report.ReportPath);
                     return new Processed(BucketReport, null, null, false, report.ReportPath);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException && !HostFailures.Is(ex))
                 {
                     var failure = AgentFailure.Describe(ex.Message);
                     if (failure.Environment)
@@ -2062,6 +2199,23 @@ public sealed class PoolRunner(
                     {
                         result = new ImplementResult(id, ImplementOutcome.Failed, ex.Message);
                     }
+                }
+
+                // ADR 0070: Windows stopped git or Claude Code inside the run. The reserved run is given back, the attempt is
+                // set aside, and WorkAsync tries again or pauses the pool; no failure is counted.
+                if (result.Outcome is ImplementOutcome.Failed or ImplementOutcome.NotReady && HostFailures.IsText(result.Message))
+                {
+                    if (reservedKind is { } unused)
+                    {
+                        _options.State?.ReleaseAgentRun(id, unused);
+                    }
+
+                    if (_options.Tasks is { } setAside)
+                    {
+                        await setAside.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                    }
+
+                    throw new HostFailureException(result.Message);
                 }
 
                 // A NotReady whose message is an infrastructure error is the agent failing (triage inside the run), not a question for a person.
@@ -2245,14 +2399,14 @@ public sealed class PoolRunner(
                 }
             }
         }
-        catch (Autopilot.Core.Git.BranchKeepException ex) when (!TransientLocks.Is(ex))
+        catch (Autopilot.Core.Git.BranchKeepException ex) when (!TransientLocks.Is(ex) && !HostFailures.Is(ex))
         {
             // Saving the earlier attempt's branch failed: a problem of the repository, not of the task. The re-check puts it back.
             // A held git lock is not parked: it goes to WorkAsync, which tries the task again after a pause (ADR 0037).
             var reason = $"Infrastructure problem: {ex.Message}";
             return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex))
+        catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex) && !HostFailures.Is(ex))
         {
             // Any other error of one task never ends the pool: the task is parked as interrupted and the pool goes on with
             // the next one. A held file or git lock goes to WorkAsync, which tries the task again after a pause.
@@ -2415,6 +2569,11 @@ public sealed class PoolRunner(
                     }
 
                     triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+                }
+
+                if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
+                {
+                    throw new HostFailureException(triage.Detail);
                 }
 
                 if (triage.State == PoolTriageState.Missing)

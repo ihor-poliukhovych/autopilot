@@ -59,10 +59,13 @@ public sealed class FakeAdo : IAzureDevOpsProbe
 
     public bool? SeenDryRun { get; private set; }
 
-    public Task<TrackerImportReport> ImportAsync(ModuleConfig module, string repositoryFolder, LocalTaskService tasks, int? limit, bool dryRun, CancellationToken ct)
+    public string? SeenIteration { get; private set; }
+
+    public Task<TrackerImportReport> ImportAsync(ModuleConfig module, string repositoryFolder, LocalTaskService tasks, int? limit, bool dryRun, string? iteration, CancellationToken ct)
     {
         Seen = module;
         SeenDryRun = dryRun;
+        SeenIteration = iteration;
         return Task.FromResult(new TrackerImportReport(3, 1, 2, dryRun));
     }
 

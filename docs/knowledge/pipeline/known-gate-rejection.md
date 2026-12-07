@@ -3,8 +3,8 @@ title: The gate does not build for a rejection it already knows
 kind: rule
 tags: [gate, review, fix-round, tests, budget, pool]
 status: current
-updated: 2026-12-06
-sources: [762, 779]
+updated: 2026-12-07
+sources: [762, 779, 817]
 roles: [triage, implementer, reviewer]
 ---
 # The gate does not build for a rejection it already knows
@@ -29,6 +29,12 @@ same commit. Four rules came out of it.
 - **Waiting for another task's gate is not the task's time.** Two gates with the same base share one base run; the
   second waits. The wait is in the gate log ("-> waited 27 min for the other task"), stored as the step `gate-wait`
   and in `pool_task_waits`, and `TaskBudget` takes it off the hours.
+
+**Other idle time does not count either (task 817, ADR 0063).** `taskHours` counts active time only. Parked, queued,
+held (the master's decision window) and usage-limit intervals are stored per task with a kind in `pool_task_waits`; the
+interval still going on is in `pool_task_idle`. A wait without a kind is a gate wait. When a task has stored run steps,
+its active time is never more than the time they took. In Autopilot mode the parked re-check puts back a task whose
+budget ended on hours alone and whose active time is under the cap.
 
 Not done yet: the pipeline page does not show `gate-wait`, and its Gate chip still spans the wait.
 

@@ -10,6 +10,8 @@ public class FinalAnswerBackstopTests : IDisposable
 
     private readonly string _dir = TestData.NewTempDirectory();
 
+    private string FinishedMarker => Path.Combine(_dir, "finished.txt");
+
     public void Dispose()
     {
         try
@@ -24,11 +26,12 @@ public class FinalAnswerBackstopTests : IDisposable
     [Fact]
     public async Task A_process_that_stays_alive_after_its_answer_is_a_succeeded_run()
     {
-        var result = await RunFakeAsync(grace: TimeSpan.FromSeconds(1), limit: TimeSpan.FromSeconds(90));
+        var result = await RunFakeAsync(grace: TimeSpan.FromSeconds(1), limit: TimeSpan.FromMinutes(10));
 
         Assert.True(result.Succeeded, result.Error);
         Assert.Equal("done", result.StructuredOutput!.Value.GetProperty("content").GetString());
-        Assert.True(result.Duration < TimeSpan.FromSeconds(60), result.Duration.ToString());
+        // The process was stopped after the grace period: it never got to the end of its script.
+        Assert.False(File.Exists(FinishedMarker));
     }
 
     [Fact]
@@ -69,8 +72,8 @@ public class FinalAnswerBackstopTests : IDisposable
         bool windows = OperatingSystem.IsWindows();
         string script = Path.Combine(_dir, windows ? "fake.cmd" : "fake.sh");
         File.WriteAllText(script, windows
-            ? $"@echo {Answer}>\"{answerFile}\"\r\n@ping -n 120 127.0.0.1 >nul\r\n"
-            : $"printf '%s' '{Answer}' > \"{answerFile}\"\nsleep 120\n");
+            ? $"@echo {Answer}>\"{answerFile}\"\r\n@ping -n 120 127.0.0.1 >nul\r\n@echo done>\"{FinishedMarker}\"\r\n"
+            : $"printf '%s' '{Answer}' > \"{answerFile}\"\nsleep 120\necho done > \"{FinishedMarker}\"\n");
 
         var options = TestData.Options() with
         {
