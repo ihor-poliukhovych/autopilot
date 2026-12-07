@@ -202,6 +202,9 @@ public sealed class PoolRunner(
     private readonly PoolRunOptions _options = options ?? new PoolRunOptions();
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _attempts = new(StringComparer.Ordinal);
+    // ADR 0070: when each task last met a host failure, and how often the pool paused for one task alone.
+    private readonly Dictionary<string, DateTimeOffset> _hostFailures = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _hostPauses = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Writes the stage of a running task's slot (see <see cref="PoolStages"/>) with the task's current attempt.
@@ -1865,11 +1868,21 @@ public sealed class PoolRunner(
     // the TransientLock code, which the re-check puts back.
     private async Task<Processed> WorkAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
     {
+        var hostTries = 0;
         for (var retry = 0; ; retry++)
         {
             try
             {
                 return await WorkOnceAsync(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && HostFailures.Is(ex))
+            {
+                if (await HostFailedAsync(id, ex.Message, hostTries++, unattended, record, ct).ConfigureAwait(false) is { } stoppedByHost)
+                {
+                    return stoppedByHost;
+                }
+
+                retry--;
             }
             catch (Exception ex) when (ex is not OperationCanceledException && TransientLocks.Is(ex))
             {
@@ -1886,6 +1899,60 @@ public sealed class PoolRunner(
                 await WaitAsync(wait, ct).ConfigureAwait(false);
             }
         }
+    }
+
+    private static readonly TimeSpan HostFailureWindow = TimeSpan.FromSeconds(60);
+    private const int HostPauseMinutes = 5;
+
+    // ADR 0070: Windows stopped a child process. Like a held lock the task is tried again after a pause without using a
+    // retry. When another task met the same within a minute, or the free tries are used up, the host is at fault: the pool
+    // pauses and the task stays queued. Only a task that did so through maxHelperPauses pauses is parked (the re-check puts
+    // it back). Null: try the task again.
+    private async Task<Processed?> HostFailedAsync(string id, string message, int tried, bool unattended, Action<PoolRunEvent, string?, string?> record, CancellationToken ct)
+    {
+        var failedAt = _options.Clock.GetUtcNow();
+        bool several;
+        lock (_hostFailures)
+        {
+            _hostFailures[id] = failedAt;
+            several = _hostFailures.Any(f => f.Key != id && (failedAt - f.Value).Duration() <= HostFailureWindow);
+        }
+
+        var config = _options.Config();
+        if (!several && tried < config.OnFailure.PolicyFor(StepFailureKind.TransientLock).Retries)
+        {
+            var wait = FreeWait(StepFailureKind.TransientLock, tried);
+            _options.State?.SetSlot(id, "waiting", $"{HostFailures.PauseReason}. Tried again in {Seconds(wait)} s.", _options.Clock.GetUtcNow());
+            await WaitAsync(wait, ct).ConfigureAwait(false);
+            // Another slot may have paused the pool for the same reason while this one waited.
+            if (_options.State?.CurrentPause() is not { } paused || !paused.Reason.StartsWith(HostFailures.PauseReason, StringComparison.Ordinal))
+            {
+                return null;
+            }
+        }
+
+        var now = _options.Clock.GetUtcNow();
+        if (!several && _options.State?.CurrentPause() is null)
+        {
+            var pauses = _hostPauses.AddOrUpdate(id, 1, (_, n) => n + 1);
+            if (pauses > config.OnFailure.MaxHelperPauses)
+            {
+                _hostPauses.TryRemove(id, out _);
+                var park = $"{HostFailures.PauseReason}, also after {pauses - 1} pause(s) of the pool: {message} It can be tried again; no retry was used.";
+                _options.State?.Park(id, null, park, now, ParkCode.HostFailure);
+                return new Processed(BucketParked, new ImplementResult(id, ImplementOutcome.Failed, park), null, false, park);
+            }
+        }
+
+        var reason = $"{HostFailures.PauseReason} ({AgentFailure.FirstUsefulLine(message)})";
+        if (unattended && _options.State?.CurrentPause() is null)
+        {
+            var retryAt = now.AddMinutes(HostPauseMinutes);
+            _options.State?.Pause(reason, retryAt, now);
+            record(PoolRunEvent.PauseInfrastructure, null, $"{reason} Paused {PoolPause.Length(retryAt, now, _options.Clock.LocalTimeZone)}.");
+        }
+
+        return new Processed(BucketStopped, null, $"Stopped at {id}: {reason}", true, reason, Paused: unattended);
     }
 
     // The pause before free try number retry + 1 of a kind, with up to a fifth more as jitter, so tries do not line up.
@@ -1944,7 +2011,7 @@ public sealed class PoolRunner(
                         lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
                     }
                 }
-                catch (Autopilot.Core.Git.GitException ex) when (!TransientLocks.Is(ex))
+                catch (Autopilot.Core.Git.GitException ex) when (!TransientLocks.Is(ex) && !HostFailures.Is(ex))
                 {
                     // Saving or keeping what a dead run left failed: the repository, not the task. No retry is used and
                     // the re-check puts the task back. A held git lock goes to WorkAsync (ADR 0037).
@@ -2002,7 +2069,7 @@ public sealed class PoolRunner(
                     record(PoolRunEvent.ReportReady, id, report.ReportPath);
                     return new Processed(BucketReport, null, null, false, report.ReportPath);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (ex is not OperationCanceledException && !HostFailures.Is(ex))
                 {
                     var failure = AgentFailure.Describe(ex.Message);
                     if (failure.Environment)
@@ -2062,6 +2129,23 @@ public sealed class PoolRunner(
                     {
                         result = new ImplementResult(id, ImplementOutcome.Failed, ex.Message);
                     }
+                }
+
+                // ADR 0070: Windows stopped git or Claude Code inside the run. The reserved run is given back, the attempt is
+                // set aside, and WorkAsync tries again or pauses the pool; no failure is counted.
+                if (result.Outcome is ImplementOutcome.Failed or ImplementOutcome.NotReady && HostFailures.IsText(result.Message))
+                {
+                    if (reservedKind is { } unused)
+                    {
+                        _options.State?.ReleaseAgentRun(id, unused);
+                    }
+
+                    if (_options.Tasks is { } setAside)
+                    {
+                        await setAside.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                    }
+
+                    throw new HostFailureException(result.Message);
                 }
 
                 // A NotReady whose message is an infrastructure error is the agent failing (triage inside the run), not a question for a person.
@@ -2245,14 +2329,14 @@ public sealed class PoolRunner(
                 }
             }
         }
-        catch (Autopilot.Core.Git.BranchKeepException ex) when (!TransientLocks.Is(ex))
+        catch (Autopilot.Core.Git.BranchKeepException ex) when (!TransientLocks.Is(ex) && !HostFailures.Is(ex))
         {
             // Saving the earlier attempt's branch failed: a problem of the repository, not of the task. The re-check puts it back.
             // A held git lock is not parked: it goes to WorkAsync, which tries the task again after a pause (ADR 0037).
             var reason = $"Infrastructure problem: {ex.Message}";
             return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex))
+        catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex) && !HostFailures.Is(ex))
         {
             // Any other error of one task never ends the pool: the task is parked as interrupted and the pool goes on with
             // the next one. A held file or git lock goes to WorkAsync, which tries the task again after a pause.
@@ -2415,6 +2499,11 @@ public sealed class PoolRunner(
                     }
 
                     triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+                }
+
+                if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
+                {
+                    throw new HostFailureException(triage.Detail);
                 }
 
                 if (triage.State == PoolTriageState.Missing)

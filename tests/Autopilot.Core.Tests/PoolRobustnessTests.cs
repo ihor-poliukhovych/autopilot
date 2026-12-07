@@ -253,6 +253,81 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.True(File.Exists(result.ReportPath));
     }
 
+    // ---------- Windows stopped a child process (task 819) ----------
+
+    private static Autopilot.Core.Git.BranchKeepException HostStoppedBranch(string id) => new(
+        "autopilot/" + id, $"autopilot/{id}-attempt-1", $"git branch autopilot/{id}-attempt-1 autopilot/{id} failed (exit code -1073741502): ");
+
+    [Fact]
+    public async Task A_git_branch_stopped_by_Windows_once_is_tried_again_without_using_a_retry()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HostStoppedBranch("2");
+        _tasks.FaultTimes["2"] = 1;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task A_git_branch_Windows_keeps_stopping_leaves_the_task_queued_and_pauses_the_pool()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HostStoppedBranch("2");
+        using var stop = new CancellationTokenSource();
+
+        var run = Runner(id => Task.FromResult(Result(id, ImplementOutcome.Published))).RunAsync(null, Path.Combine(_temp, "report"), stop.Token);
+        await WaitAsync(() => _state.CurrentPause() is not null);
+        var pause = _state.CurrentPause()!;
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+
+        Assert.StartsWith(HostFailures.PauseReason, pause.Reason, StringComparison.Ordinal);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == "2");
+    }
+
+    [Fact]
+    public async Task A_run_that_failed_because_Windows_stopped_it_uses_no_retry()
+    {
+        Add("2");
+        var calls = 0;
+
+        var result = await RunAsync(id => Task.FromResult(++calls == 1
+            ? Result(id, ImplementOutcome.Failed, "Claude Code exited with code -1073741510 and no output.")
+            : Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task Two_slots_stopped_by_Windows_within_a_minute_pause_the_pool_with_a_host_failure_reason()
+    {
+        _config = _config with { Concurrency = 2 };
+        Add("1", "2");
+        _tasks.Faults["1"] = HostStoppedBranch("1");
+        _tasks.Faults["2"] = HostStoppedBranch("2");
+        using var stop = new CancellationTokenSource();
+
+        var run = Runner(id => Task.FromResult(Result(id, ImplementOutcome.Published))).RunAsync(null, Path.Combine(_temp, "report"), stop.Token);
+        await WaitAsync(() => _state.CurrentPause() is not null);
+        var pause = _state.CurrentPause()!;
+        await stop.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+
+        Assert.StartsWith("Host failure", pause.Reason, StringComparison.Ordinal);
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(5), pause.RetryAt);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("1") + _state.Failures("2"));
+    }
+
     // ---------- 229: the topic comes from triage and the master, a narrow safety net stays ----------
 
     [Fact]
@@ -484,7 +559,7 @@ public sealed class PoolRobustnessTests : IDisposable
     public void LatestVersion_is_26_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(26, Ws.LatestVersion);
+        Assert.Equal(27, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
