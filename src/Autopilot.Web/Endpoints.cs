@@ -267,6 +267,10 @@ internal static class Endpoints
             var inbox = await t.InboxAsync(scope, ct, selected).ConfigureAwait(false);
             return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct).ConfigureAwait(false) };
         });
+        // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
+        project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
+        project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
+        project.MapGet("/inbox/report/{id}", (string key, string id, ProjectScopes p) => TaskOperations.InboxReport(p.Get(key), id));
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
         // The last deliveries of the sync.onChange command, newest first (the project Settings page).
