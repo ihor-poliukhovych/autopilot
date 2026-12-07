@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 837 mockup: Settings, a left list of sections and one Save per section</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light first, dark on .theme-dark). Self-contained: no outside file. */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4;
+  --q-bg: #fdf3e1; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06); --pop: 0 10px 28px rgba(0, 0, 0, .18);
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c;
+  --q-bg: #3a3226; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25); --pop: 0 10px 28px rgba(0, 0, 0, .45);
+  color-scheme: dark;
+}
+.theme-light, .theme-dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sp-2: 2px; --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --gutter: 10px; --left-col: 260px;
+  --radius-panel: 8px; --radius-control: 6px; --radius: 8px; --radius-sm: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-xs: 10.5px; --fs-sm: 12px; --fs-lg: 15px; --fs-xl: 20px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans); font-feature-settings: "tnum";
+}
+/* The phone frame gets the touch sizes of the (pointer: coarse), (max-width: 640px) block. */
+.phone { --fs-body: 14px; --h-control: 44px; }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+.phone .bt.i { width: var(--h-touch); }
+.phone .set-row { height: auto; min-height: var(--h-touch); }
+
+/* Mockup chrome only (mk-*) */
+html, body { margin: 0; background: #8a8886; font-family: Sep, Overpass, "Segoe UI", system-ui, sans-serif; }
+.mk-note { max-width: 1180px; margin: 16px auto; padding: 12px 16px; background: #fff; color: #201f1e; border-radius: 8px; font-size: 13px; }
+.mk-note h1 { font-size: 18px; margin: 0 0 6px; }
+.mk-note ul { margin: 4px 0 0 18px; padding: 0; }
+.mk-frame { max-width: 1180px; margin: 0 auto 24px; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 20px rgba(0,0,0,.25); }
+.mk-cap { font: 600 12px/1 var(--sans); padding: 8px 14px; background: var(--raised); color: var(--muted); border-bottom: 1px solid var(--line); }
+.mk-row { display: flex; gap: 24px; justify-content: center; flex-wrap: wrap; max-width: 1180px; margin: 0 auto 24px; }
+.mk-row .mk-frame { margin: 0; }
+.mk-phone { width: 375px; }
+.mk-top { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface); font-weight: 700; }
+.mk-top .mk-ring { width: 16px; height: 16px; border-radius: 50%; border: 3px solid var(--blue); box-sizing: border-box; }
+.mk-tabs { display: flex; gap: 2px; padding: 0 16px; border-bottom: 2px solid var(--line); background: var(--surface); font-size: 13px; font-weight: 600; }
+.mk-tabs span { padding: 8px 12px 10px; color: var(--muted); }
+.mk-tabs span.on { color: var(--text); box-shadow: inset 0 -3px 0 var(--blue); }
+main.mk-main { padding: 16px 24px 24px; }
+.phone main.mk-main { padding: 12px 16px 16px; }
+
+/* Classes from app.css (Settings page block, base, .bt family, menu) */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); box-shadow: var(--shadow); margin: 0 0 var(--s4); }
+.muted { color: var(--muted); }
+.hint { color: var(--muted); font-size: var(--fs-sm); margin: .15rem 0 0; }
+.row { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+.mono { font-family: var(--mono); }
+label.field { display: block; }
+label.field > span.lbl { display: block; font-weight: 600; margin-bottom: var(--s1); }
+input, select, textarea { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: .45rem .6rem; width: 100%; min-height: var(--h-control); box-sizing: border-box; }
+textarea { min-height: 5rem; resize: vertical; }
+textarea.mono, input.mono { font-family: var(--mono); font-size: .88rem; }
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.form-grid { display: grid; gap: var(--sp-8) var(--sp-12); grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.purpose { background: var(--sel); border-radius: var(--radius-sm); padding: var(--sp-6) var(--sp-10); margin-bottom: var(--sp-8); font-size: var(--fs-sm); }
+.badge { display: inline-flex; align-items: center; gap: .3rem; padding: .05rem .55rem; border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+.badge.ok { background: var(--green-soft); color: var(--green); }
+.badge.warn { background: var(--amber-soft); color: var(--amber-text); }
+.badge.info { background: var(--sel); color: var(--link); }
+.banner { padding: var(--s3) var(--s4); border-radius: var(--radius-sm); margin: 0; background: var(--amber-soft); color: var(--text); border: 1px solid var(--amber-text); font-size: 13px; }
+.banner.bad { background: var(--red-soft); border-color: var(--red); }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; box-sizing: border-box; }
+.bt:hover:not(:disabled) { background: var(--raised); }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.p:hover:not(:disabled) { background: var(--blue-hover); border-color: var(--blue-hover); }
+.bt[aria-expanded="true"] { background: var(--sel); border-color: var(--blue); color: var(--link); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt.dz { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
+.bt.i { width: 28px; padding: 0; font-size: 15px; }
+.bt:disabled { opacity: .45; cursor: not-allowed; }
+.bt-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.bt-seg-item { font: 600 12px/1 var(--sans); min-height: 28px; padding: 0 10px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--text); }
+.bt-seg-item:last-child { border-right: 0; }
+.bt-seg-item[aria-pressed="true"] { background: var(--sel); color: var(--link); }
+.phone .bt-seg-item { min-height: var(--h-touch); }
+.menu-wrap { position: relative; display: inline-block; }
+.menu-wrap .menu { position: absolute; top: 34px; right: 0; min-width: 230px; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s1); box-shadow: var(--pop); }
+.menu .mi { display: flex; justify-content: space-between; gap: var(--s3); width: 100%; padding: var(--s2) var(--s3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; }
+.menu .mi:hover { background: var(--raised); }
+.menu .mi small { color: var(--faint); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
+.phone .menu .mi { min-height: var(--h-touch); align-items: center; }
+
+.app-layout { display: grid; gap: var(--gutter); grid-template-columns: var(--left-col) minmax(0, 1fr); align-items: start; }
+.settings-page .settings-left { display: grid; gap: var(--gutter); min-width: 0; }
+.settings-page .card { padding: var(--sp-12); margin: 0; }
+.settings-page .set-search { width: 100%; }
+.settings-page .set-nav { padding: 0; overflow: hidden; }
+.settings-page .set-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); height: 36px; padding: 0 var(--sp-12); border-top: 1px solid var(--line); color: var(--text); font-weight: 600; font-size: 13px; text-decoration: none; box-sizing: border-box; }
+.settings-page .set-row:first-child { border-top: 0; }
+.settings-page .set-row:hover { background: var(--raised); }
+.settings-page .set-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.settings-page .set-row.current { background: var(--blue-soft); box-shadow: inset 3px 0 0 var(--blue); }
+.settings-page .set-row.dirty .set-row-name::after { content: " *"; color: var(--amber-text); }
+.settings-page .set-row-value { flex: none; color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.settings-page .set-group { display: grid; gap: var(--sp-8); }
+.settings-page .set-sentence { margin: 0; color: var(--muted); font-size: 13px; }
+.settings-page .set-default { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
+.settings-page .set-more { border-top: 1px solid var(--line); padding-top: var(--sp-8); }
+.settings-page .set-more > summary { cursor: pointer; font-weight: 600; color: var(--link); font-size: 13px; }
+.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-12); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.settings-page .set-bar.dirty { border-color: var(--amber); }
+.settings-page .set-bar > span { flex: 1 1 12em; min-width: 0; font-size: 13px; }
+.settings-page .stack > * + * { margin-top: var(--sp-8); }
+.settings-page .card h3 { margin: 0 0 var(--sp-8); font-size: var(--fs-body); }
+
+/* Proposed: the section head (title, sentence, ⋯) and the job shortcuts on the left */
+.set-head { display: flex; align-items: flex-start; gap: var(--sp-12); }
+.set-head > div { flex: 1; min-width: 0; }
+.set-head h2 { margin: 0; font-size: var(--fs-lg); }
+.set-jobs { padding: var(--sp-8) var(--sp-12); }
+.set-jobs h3 { margin: 0 0 var(--sp-4); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.set-jobs a { display: flex; align-items: center; min-height: 28px; color: var(--link); font-size: 13px; text-decoration: none; }
+.set-jobs a:hover { text-decoration: underline; }
+.phone .set-jobs a { min-height: var(--h-touch); }
+.set-back { display: inline-flex; align-items: center; min-height: var(--h-touch); color: var(--link); font-weight: 600; font-size: 14px; text-decoration: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip-path { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 8px; border: 1px solid var(--line); border-radius: 6px; font: 12px var(--mono); background: var(--raised); }
+.chip-path .bt.i { width: 22px; height: 22px; min-height: 22px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
+.phone .chip-path .bt.i { width: 44px; height: 44px; min-height: 44px; margin: -10px -4px -10px 0; }
+.sticky-bottom { position: sticky; bottom: 0; }
+.legend { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 12px; margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<div class="mk-note">
+  <h1>Task 837 · Settings: a left list of sections and one Save per section (option a)</h1>
+  <div>Design only. The rules from <code>docs/knowledge/ui/actions.md</code>:</div>
+  <ul>
+    <li><b>Links go somewhere</b>: the section list, the "I want to…" shortcuts, "Open … ↗", "‹ All sections" on a phone. They are <code>&lt;a&gt;</code>.</li>
+    <li><b>Buttons do something</b>: only the <code>.bt</code> family. One <code>.bt.p</code> per section: <b>Save &lt;Section&gt;</b> in the bar at the bottom, disabled while there are no changes.</li>
+    <li><b>Rare actions under ⋯</b> in the section head: Check, Detect from the repository, Import tasks, Raw JSON…. Danger last, in red.</li>
+    <li><b>Reset to default</b> and <b>Undo</b> are <code>.bt.g</code> (they change the draft in place; nothing is saved until Save).</li>
+    <li>Every extra Save inside a section (Save name, Save releases, Save models, Save intake, Save notifications, the schedule) folds into the section's Save.</li>
+  </ul>
+</div>
+
+<!-- 1. Desktop, light: Agent section with an unsaved change, the ⋯ menu open -->
+<div class="mk-frame theme-light">
+  <div class="mk-cap">1 · Desktop, light · Agent, one unsaved change · ⋯ open</div>
+  <div class="mk-top"><span class="mk-ring"></span>Autopilot <span class="muted" style="font-weight:500;margin-left:auto;font-size:12px">sample-project</span></div>
+  <nav class="mk-tabs"><span>Tasks</span><span>Pipeline</span><span>Pool</span><span>Knowledge</span><span class="on">Settings</span></nav>
+  <main class="mk-main settings-page">
+    <div class="app-layout">
+      <div class="settings-left">
+        <input type="search" class="set-search" placeholder="Search all settings" aria-label="Search all settings">
+        <nav class="card set-nav" aria-label="Settings sections">
+          <a class="set-row" href="#/settings/general"><span class="set-row-name">General</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/build"><span class="set-row-name">Build and tests</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/access"><span class="set-row-name">Access and safety</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/tasks"><span class="set-row-name">Tasks and tracker</span><span class="set-row-value"><span class="badge warn">Needs attention</span></span></a>
+          <a class="set-row" href="#/settings/pool"><span class="set-row-name">Pool</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/releases"><span class="set-row-name">Releases</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row current dirty" href="#/settings/agent" aria-current="page"><span class="set-row-name">Agent</span><span class="set-row-value">● <span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/context"><span class="set-row-name">Context and skills</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/advanced"><span class="set-row-name">Advanced</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+        </nav>
+        <nav class="card set-jobs" aria-label="Common jobs">
+          <h3>I want to…</h3>
+          <a href="#/settings/agent?field=implementer.model">Change a model</a>
+          <a href="#/settings/access?field=writablePaths">Let the agent write to a folder</a>
+          <a href="#/settings/pool?field=maxAgentRuns">Set the pool budget</a>
+          <a href="#/settings/tasks?field=taskSource">Connect the tracker</a>
+          <a href="#/settings/context?field=repoAssets">Turn on a repository file</a>
+        </nav>
+      </div>
+
+      <section class="set-group" aria-labelledby="h-agent">
+        <div class="set-head">
+          <div>
+            <h2 id="h-agent">Agent</h2>
+            <p class="set-sentence">Who the agent commits as, which model each role uses and its limits.</p>
+          </div>
+          <div class="menu-wrap">
+            <button type="button" class="bt i" aria-label="More actions for Agent" title="More actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
+            <div class="menu" role="menu">
+              <button type="button" class="mi" role="menuitem">Check <small>runs the checks</small></button>
+              <button type="button" class="mi" role="menuitem">Detect from the repository</button>
+              <hr>
+              <button type="button" class="mi" role="menuitem">Reset all of Agent to defaults…</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <h3>Models</h3>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Triage</span>
+              <select><option>Default</option></select>
+              <span class="hint set-default">Default: the claude CLI picks</span></label>
+            <label class="field"><span class="lbl">Implementer</span>
+              <select style="border-color:var(--amber)"><option>claude-opus-5-5</option></select>
+              <span class="hint set-default">Default: the claude CLI picks <button type="button" class="bt g">Reset to default</button></span></label>
+            <label class="field"><span class="lbl">Reviewer</span>
+              <select><option>Default</option></select>
+              <span class="hint set-default">Default: the claude CLI picks</span></label>
+            <label class="field"><span class="lbl">Pool master</span>
+              <select><option>Default</option></select>
+              <span class="hint set-default">Default: the claude CLI picks</span></label>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <h3>Identity</h3>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Commit name</span><input value="Sample Agent"></label>
+            <label class="field"><span class="lbl">Commit email</span><input value="agent@example.com"></label>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <details class="set-more"><summary>Limits (time, tool calls, change size)</summary></details>
+        </div>
+
+        <div class="set-bar dirty sticky-bottom" role="group" aria-label="Save Agent">
+          <span><b>1 unsaved change</b> in Agent: Implementer model.</span>
+          <button type="button" class="bt g">Undo</button>
+          <button type="button" class="bt p">Save Agent</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- 2. Desktop, dark: Pool section, nothing changed; then the error state after Save -->
+<div class="mk-frame theme-dark">
+  <div class="mk-cap">2 · Desktop, dark · Pool, no changes (Save disabled) · below: the "Not saved" error of a save</div>
+  <div class="mk-top"><span class="mk-ring"></span>Autopilot <span class="muted" style="font-weight:500;margin-left:auto;font-size:12px">sample-project</span></div>
+  <nav class="mk-tabs"><span>Tasks</span><span>Pipeline</span><span>Pool</span><span>Knowledge</span><span class="on">Settings</span></nav>
+  <main class="mk-main settings-page">
+    <div class="app-layout">
+      <div class="settings-left">
+        <input type="search" class="set-search" placeholder="Search all settings" aria-label="Search all settings">
+        <nav class="card set-nav" aria-label="Settings sections">
+          <a class="set-row" href="#/settings/general"><span class="set-row-name">General</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/build"><span class="set-row-name">Build and tests</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/access"><span class="set-row-name">Access and safety</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/tasks"><span class="set-row-name">Tasks and tracker</span><span class="set-row-value"><span class="badge">Not set</span></span></a>
+          <a class="set-row current" href="#/settings/pool" aria-current="page"><span class="set-row-name">Pool</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/releases"><span class="set-row-name">Releases</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/agent"><span class="set-row-name">Agent</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/context"><span class="set-row-name">Context and skills</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+          <a class="set-row" href="#/settings/advanced"><span class="set-row-name">Advanced</span><span class="set-row-value"><span class="badge ok">OK</span></span></a>
+        </nav>
+      </div>
+
+      <section class="set-group" aria-labelledby="h-pool">
+        <div class="set-head">
+          <div>
+            <h2 id="h-pool">Pool</h2>
+            <p class="set-sentence">How many agents work at once, whether they run without a person, when, and on what budget.</p>
+          </div>
+          <div class="menu-wrap">
+            <button type="button" class="bt i" aria-label="More actions for Pool" title="More actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div class="purpose">A change applies to the next task. Working agents finish first.</div>
+          <div class="form-grid">
+            <label class="field"><span class="lbl">Agents at once</span>
+              <span class="row"><input type="range" min="1" max="4" value="2" style="flex:1;width:auto" aria-label="Agents at once"><output>2</output><span class="muted">of 4</span></span>
+              <span class="hint set-default">Default: 1</span></label>
+            <label class="field"><span class="lbl">Budget: agent runs per day</span>
+              <input type="number" value="40" placeholder="no limit">
+              <span class="hint set-default">Default: no limit</span></label>
+            <label class="field"><span class="lbl">Stop at usage %</span>
+              <input type="number" value="80">
+              <span class="hint set-default">Default: 80</span></label>
+            <label class="field"><span class="lbl">Schedule</span>
+              <select><option>Weekdays 09:00–18:00</option></select>
+              <span class="hint set-default">Saved with Save Pool</span></label>
+          </div>
+          <details class="set-more"><summary>More options</summary></details>
+        </div>
+
+        <div class="set-bar sticky-bottom" role="group" aria-label="Save Pool">
+          <span class="muted">No changes in Pool.</span>
+          <button type="button" class="bt p" disabled title="Nothing to save">Save Pool</button>
+        </div>
+
+        <div class="set-bar dirty" role="group" aria-label="Save Pool (error example)">
+          <span><b>2 unsaved changes</b> in Pool.</span>
+          <button type="button" class="bt g">Undo</button>
+          <button type="button" class="bt p">Save Pool</button>
+        </div>
+        <div class="banner bad" role="alert"><b>Not saved.</b> Stop at usage % must be between 1 and 100.</div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- 3. Phone, 375px: the list of sections, then a section; light and dark -->
+<div class="mk-row">
+  <div class="mk-frame mk-phone theme-light phone">
+    <div class="mk-cap">3a · Phone 375px, light · the section list</div>
+    <main class="mk-main settings-page">
+      <div class="settings-left">
+        <input type="search" class="set-search" placeholder="Search all settings" aria-label="Search all settings">
+        <nav class="card set-nav" aria-label="Settings sections">
+          <a class="set-row" href="#/settings/general"><span class="set-row-name">General</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/build"><span class="set-row-name">Build and tests</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/access"><span class="set-row-name">Access and safety</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/tasks"><span class="set-row-name">Tasks and tracker</span><span class="set-row-value"><span class="badge warn">Needs attention</span> ›</span></a>
+          <a class="set-row" href="#/settings/pool"><span class="set-row-name">Pool</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/releases"><span class="set-row-name">Releases</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/agent"><span class="set-row-name">Agent</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/context"><span class="set-row-name">Context and skills</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+          <a class="set-row" href="#/settings/advanced"><span class="set-row-name">Advanced</span><span class="set-row-value"><span class="badge ok">OK</span> ›</span></a>
+        </nav>
+        <nav class="card set-jobs" aria-label="Common jobs">
+          <h3>I want to…</h3>
+          <a href="#/settings/agent?field=implementer.model">Change a model</a>
+          <a href="#/settings/access?field=writablePaths">Let the agent write to a folder</a>
+          <a href="#/settings/pool?field=maxAgentRuns">Set the pool budget</a>
+        </nav>
+      </div>
+    </main>
+  </div>
+
+  <div class="mk-frame mk-phone theme-dark phone">
+    <div class="mk-cap">3b · Phone 375px, dark · Access and safety, one change</div>
+    <main class="mk-main settings-page">
+      <section class="set-group" aria-labelledby="h-access">
+        <a class="set-back" href="#/settings">‹ All sections</a>
+        <div class="set-head">
+          <div>
+            <h2 id="h-access">Access and safety</h2>
+            <p class="set-sentence">Where the agent may write and which changes always need a person.</p>
+          </div>
+          <div class="menu-wrap">
+            <button type="button" class="bt i" aria-label="More actions for Access and safety" title="More actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+          </div>
+        </div>
+        <div class="card stack">
+          <label class="field"><span class="lbl">The agent may write to</span>
+            <span class="chips">
+              <span class="chip-path">src/<button type="button" class="bt i" aria-label="Remove src/" title="Remove">✕</button></span>
+              <span class="chip-path">tests/<button type="button" class="bt i" aria-label="Remove tests/" title="Remove">✕</button></span>
+              <span class="chip-path" style="border-color:var(--amber)">docs/<button type="button" class="bt i" aria-label="Remove docs/" title="Remove">✕</button></span>
+            </span>
+          </label>
+          <div class="row">
+            <input class="mono" placeholder="folder/" aria-label="Add a folder" style="flex:1;width:auto">
+            <button type="button" class="bt">Add</button>
+          </div>
+          <p class="hint set-default">Default: src/, tests/ <button type="button" class="bt g">Reset to default</button></p>
+          <details class="set-more"><summary>Risk paths, test paths, trust level</summary></details>
+        </div>
+        <div class="set-bar dirty sticky-bottom" role="group" aria-label="Save Access and safety">
+          <span><b>1 unsaved change</b></span>
+          <button type="button" class="bt g">Undo</button>
+          <button type="button" class="bt p">Save Access and safety</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<!-- 4. Tasks and tracker: the source is a choice in the form, not a primary "Connect" button -->
+<div class="mk-frame theme-light">
+  <div class="mk-cap">4 · Desktop, light · Tasks and tracker, the source not set yet (empty state) · Import tasks lives under ⋯</div>
+  <main class="mk-main settings-page">
+    <section class="set-group" aria-labelledby="h-tasks" style="max-width:760px">
+      <div class="set-head">
+        <div>
+          <h2 id="h-tasks">Tasks and tracker</h2>
+          <p class="set-sentence">Where the work comes from: written here, or read from Azure DevOps.</p>
+        </div>
+        <div class="menu-wrap">
+          <button type="button" class="bt i" aria-label="More actions for Tasks and tracker" title="More actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
+          <div class="menu" role="menu">
+            <button type="button" class="mi" role="menuitem">Check</button>
+            <button type="button" class="mi" role="menuitem">Preview work items</button>
+            <button type="button" class="mi" role="menuitem">Import tasks…</button>
+            <button type="button" class="mi" role="menuitem">Check GitHub intake now</button>
+          </div>
+        </div>
+      </div>
+      <div class="card stack">
+        <span class="lbl" style="font-weight:600">Where tasks come from</span>
+        <div class="bt-seg" role="group" aria-label="Task source">
+          <button type="button" class="bt-seg-item" aria-pressed="false">Written here</button>
+          <button type="button" class="bt-seg-item" aria-pressed="true">Azure DevOps</button>
+        </div>
+        <div class="form-grid">
+          <label class="field"><span class="lbl">Organization URL</span><input placeholder="https://dev.azure.com/example"></label>
+          <label class="field"><span class="lbl">Project</span><input placeholder="Sample"></label>
+        </div>
+        <p class="hint">Fill both, then Save. <a href="#/help/azure-devops" style="color:var(--link)">Open the setup guide ↗</a></p>
+      </div>
+      <div class="set-bar dirty" role="group" aria-label="Save Tasks and tracker">
+        <span><b>1 unsaved change</b> in Tasks and tracker.</span>
+        <button type="button" class="bt g">Undo</button>
+        <button type="button" class="bt p">Save Tasks and tracker</button>
+      </div>
+      <div class="legend muted">
+        <b>Link</b><span>section rows, "I want to…", "‹ All sections", "Open … ↗"</span>
+        <b>.bt.p</b><span>Save &lt;Section&gt;, once per section, disabled with "Nothing to save" when clean</span>
+        <b>.bt.g</b><span>Undo, Reset to default</span>
+        <b>.bt</b><span>Add (a path), the segmented source choice</span>
+        <b>.bt.i ⋯</b><span>Check, Detect, Preview, Import, Raw JSON…; danger last in red</span>
+      </div>
+    </section>
+  </main>
+</div>
+
+</body>
+</html>
