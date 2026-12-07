@@ -169,6 +169,12 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
     /// names the missing approvers and changes nothing about merging. Null when the task has no gate report.
     /// </summary>
     public string? Approval { get; init; }
+
+    /// <summary>
+    /// Set on a parked task of a tracker project (#857): the task's link in its tracker, or empty when it has none.
+    /// The card then says "Answer in its tracker" instead of offering endings that only local tasks have. Null for local tasks.
+    /// </summary>
+    public string? TrackerUrl { get; init; }
 }
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
@@ -590,6 +596,7 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
+        var urls = items.ToDictionary(i => i.Id, i => i.Url, StringComparer.Ordinal);
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
         store.PruneParked(titles.Keys.ToHashSet(StringComparer.Ordinal));
         var parkedEntries = store.Parked();
@@ -632,6 +639,8 @@ public sealed class TaskOperations(WebUiOptions options)
                 Leftover = ParkedEndings.Leftover(p.Reason),
                 Master = MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null),
                 Approval = ApprovalAdvice(scope, p.WorkItemId),
+                // A tracker project ends its tasks in the tracker: the card links there instead of offering endings that fail.
+                TrackerUrl = scope.LocalTasks is null ? urls.GetValueOrDefault(p.WorkItemId) ?? string.Empty : null,
             });
         // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
         var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
@@ -657,7 +666,40 @@ public sealed class TaskOperations(WebUiOptions options)
         // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
         var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
             .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
-        return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
+        // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes (#857).
+        var dismissed = InboxDismissals.For(scope).All();
+        return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+            .Where(i => !InboxDismissals.Hides(i, dismissed))];
+    }
+
+    /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
+    public async Task<object> DismissInboxItemAsync(ProjectScope scope, string kind, string id, CancellationToken ct)
+    {
+        if (!InboxDismissals.CanDismiss(kind))
+        {
+            throw new ArgumentException($"A {kind} item cannot be dismissed; only {string.Join(", ", InboxDismissals.Kinds)} items can.");
+        }
+
+        var item = (await InboxAsync(scope, ct).ConfigureAwait(false)).FirstOrDefault(i => i.Kind == kind && i.Id == id)
+            ?? throw new NotFoundException($"The Inbox has no {kind} item {id}.");
+        InboxDismissals.For(scope).Dismiss(item);
+        return new { dismissed = true };
+    }
+
+    /// <summary>Shows a dismissed Inbox item again (the Undo of Dismiss).</summary>
+    public static object RestoreInboxItem(ProjectScope scope, string kind, string id) =>
+        new { restored = InboxDismissals.For(scope).Restore(kind, id) };
+
+    /// <summary>The text of a research report of the Inbox (#857: "Read the report").</summary>
+    public static object InboxReport(ProjectScope scope, string id)
+    {
+        var path = ProjectPaths.IsValidId(id) ? Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research", id + ".md") : null;
+        if (path is null || !File.Exists(path))
+        {
+            throw new NotFoundException($"There is no report of task {id}.");
+        }
+
+        return new { id, text = File.ReadAllText(path) };
     }
 
     /// <summary>
