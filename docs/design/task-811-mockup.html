@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 811 mockup: tab labels stay as they are, each one is a Word in docs/VOCABULARY.md</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --link: #0062ad; --green: #107c10; --red: #c4314b; --amber-text: #8a5300;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --link: #4fa3e3; --green: #54b054; --red: #e05a52; --amber-text: #f1a940;
+}
+:root {
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-lg: 15px;
+  --radius-panel: 8px; --radius-control: 6px; --page-pad: 24px; --h-tab: 34px;
+}
+body { margin: 0; font-family: var(--sans); font-size: 14px; background: #888; }
+.frame { background: var(--page); color: var(--text); padding: 16px 0 24px; margin: 0 0 16px; }
+.frame h2 { font-size: var(--fs-lg); margin: 0 var(--page-pad) 4px; }
+.frame p.note { margin: 0 var(--page-pad) 8px; color: var(--muted); font-size: var(--fs-sm); }
+/* .tabs and .tabs a as in app.css */
+.tabs { padding: 0 var(--page-pad); display: flex; gap: 4px; margin-top: 16px; flex-wrap: wrap;
+  background: linear-gradient(var(--line), var(--line)) var(--page-pad) 100% / calc(100% - 2 * var(--page-pad)) 2px no-repeat; }
+.tabs a { display: inline-flex; align-items: center; min-height: var(--h-tab); padding: 8px 14px 10px; margin-bottom: -2px;
+  color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0;
+  white-space: nowrap; font-weight: 600; letter-spacing: .02em; }
+.tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--blue); }
+.tabs .count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px;
+  border-radius: 9px; background: var(--red); color: var(--surface); font-size: 11px; font-weight: 800; }
+.card { margin: 16px var(--page-pad) 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); overflow: auto; }
+table { border-collapse: collapse; width: 100%; font-size: var(--fs-body); }
+th { background: var(--raised); color: var(--muted); font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .04em; text-align: left; padding: 6px 10px; }
+td { padding: 6px 10px; border-top: 1px solid var(--line-soft); }
+td.word { font-weight: 700; }
+.ok { color: var(--green); font-weight: 700; }
+.log { margin: 12px var(--page-pad) 0; background: var(--log); border-radius: var(--radius-control); padding: 10px 12px;
+  font-family: var(--mono); font-size: var(--fs-sm); white-space: pre-wrap; color: var(--text); }
+.log .bad { color: var(--red); font-weight: 700; }
+.phone { width: 375px; }
+.phone .tabs a { min-height: 44px; }
+</style>
+</head>
+<body>
+
+<section class="frame light">
+  <h2>Light: the tab bar does not change</h2>
+  <p class="note">The eight labels come from <code>const TABS</code> in app.js. The test reads them; no label is renamed.</p>
+  <nav class="tabs" aria-label="Project">
+    <a href="#" aria-current="page">Inbox<span class="count">3</span></a><a href="#">Tasks</a><a href="#">Pipeline</a><a href="#">Pool</a>
+    <a href="#">Automations</a><a href="#">Knowledge</a><a href="#">Decisions</a><a href="#">Settings</a>
+  </nav>
+  <div class="card">
+    <table>
+      <thead><tr><th>Tab label (app.js)</th><th>Word row in docs/VOCABULARY.md</th><th>Status</th><th>Test</th></tr></thead>
+      <tbody>
+        <tr><td>Inbox</td><td class="word">Inbox</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Tasks</td><td class="word">Tasks</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Pipeline</td><td class="word">Pipeline</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Pool</td><td class="word">Pool</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Automations</td><td class="word">Automations</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Knowledge</td><td class="word">Knowledge</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Decisions</td><td class="word">Decisions</td><td>Available</td><td class="ok">found</td></tr>
+        <tr><td>Settings</td><td class="word">Settings</td><td>Available</td><td class="ok">found</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="log">Failure messages the test gives (sample):
+<span class="bad">No tab labels found in const TABS of src/Autopilot.Web/wwwroot/js/app.js; the format changed.</span>
+<span class="bad">Tab label "Reports" is not a Word in docs/VOCABULARY.md. Add a row: | Reports | ... | UI tab | Available |</span></div>
+</section>
+
+<section class="frame dark">
+  <h2>Dark: the tab bar does not change</h2>
+  <p class="note">Same labels, same order, same styles.</p>
+  <nav class="tabs" aria-label="Project">
+    <a href="#">Inbox<span class="count">3</span></a><a href="#" aria-current="page">Tasks</a><a href="#">Pipeline</a><a href="#">Pool</a>
+    <a href="#">Automations</a><a href="#">Knowledge</a><a href="#">Decisions</a><a href="#">Settings</a>
+  </nav>
+  <div class="card">
+    <table>
+      <thead><tr><th>Word</th><th>Meaning (one sentence)</th><th>Today</th><th>Status</th></tr></thead>
+      <tbody>
+        <tr><td class="word">Pipeline</td><td>Where you follow each task through its steps.</td><td>UI tab</td><td>Available</td></tr>
+        <tr><td class="word">Pool</td><td>Where the queue of work for the agents is run.</td><td>UI tab</td><td>Available</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="frame light phone">
+  <h2>375px phone</h2>
+  <p class="note">Tabs wrap as today; each tab is at least 44px high.</p>
+  <nav class="tabs" aria-label="Project">
+    <a href="#" aria-current="page">Inbox<span class="count">3</span></a><a href="#">Tasks</a><a href="#">Pipeline</a><a href="#">Pool</a>
+    <a href="#">Automations</a><a href="#">Knowledge</a><a href="#">Decisions</a><a href="#">Settings</a>
+  </nav>
+</section>
+
+</body>
+</html>
