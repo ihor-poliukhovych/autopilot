@@ -283,6 +283,33 @@ public sealed class AttemptStartTests : IDisposable
         Assert.DoesNotContain("merged with main", log, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task The_rebuild_keeps_the_tasks_own_spec_mockup_and_drops_another_tasks()
+    {
+        // Task 856: the Spec step commits docs/design/task-001-mockup.html; Paths names only src/**.
+        await InitAsync("# A
+Do A.
+Paths: src/**
+");
+        await KeepAttemptAsync(
+            ("src/a.txt", "a
+"),
+            ("docs/design/task-001-mockup.html", "<p>mockup</p>
+"),
+            ("docs/design/task-002-mockup.html", "<p>other</p>
+"));
+        await LandOnMainAsync("src/other.txt", "other
+");
+
+        var result = await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var changed = await GitAsync("diff", "--name-only", "main", Branch);
+        Assert.Equal(["docs/design/task-001-mockup.html", "src/a.txt"], changed.Split('
+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        Assert.Contains("Dropped: docs/design/task-002-mockup.html", _log.ToString(), StringComparison.Ordinal);
+    }
+
     // The kept branch changed src/shared.txt, main changed it too: the conflict is resolved, then the tests run.
     private async Task<(AutopilotPipeline Pipeline, List<string> Folders)> ConflictPipelineAsync(bool baseFails)
     {

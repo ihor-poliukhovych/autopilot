@@ -839,7 +839,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var changes = await _git.GetChangesAsync(mergeBase, start, ct).ConfigureAwait(false);
-        bool Allowed(string path) => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, allowed);
+        // The mockup the Spec step committed for this task is the harness's own file and is always kept (task 856). It is
+        // compared as an exact path, never as a glob, so another task's mockup is still dropped.
+        var ownMockup = Spec.SpecSection.MockupPath(id);
+        bool Allowed(string path) =>
+            Autopilot.Core.Paths.GlobMatcher.IsMatch(path, allowed)
+            || string.Equals(Autopilot.Core.Paths.GlobMatcher.Normalize(path), ownMockup, StringComparison.OrdinalIgnoreCase);
         var dropped = changes
             .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path])
             .Where(p => !Allowed(p)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();

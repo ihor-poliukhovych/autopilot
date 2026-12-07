@@ -3,7 +3,7 @@ title: Continuing after a conflict or a stopped slice review
 kind: feature
 tags: [pool, restart, merge-conflict, slices, review]
 status: current
-updated: 2026-12-06
+updated: 2026-12-07
 sources: [pool-restarts-2026-12-01]
 roles: [implementer, reviewer]
 ---
@@ -34,6 +34,7 @@ task. Four rules came out of it.
   checked against the task's paths (`Paths:` line, else triage `writePaths`). A file outside them: no merge; the branch is
   rebuilt from base with only the allowed files' changes, and the log names the dropped files
   (`RebuildWithoutOutsideFilesAsync`).
+  The task's own Spec mockup, `docs/design/task-<id>-mockup.html` for this id only, is always kept (task 856).
 - **A red base is not an attempt.** A failed post-merge test run (`CheckAfterMergeAsync`) whose failed tests match no
   touched file is run once on a clean base worktree (`<id>-base-check`). The same failure there parks the task with
   `ParkCode.BaseRed`; otherwise the failure counts as before. The match is by name and only reads `Failed <name>` lines.
