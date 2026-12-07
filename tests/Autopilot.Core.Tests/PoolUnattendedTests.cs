@@ -114,8 +114,16 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>How many times the fault of a task is thrown before it is gone; without an entry, every time.</summary>
     public Dictionary<string, int> FaultTimes { get; } = [];
 
+    /// <summary>A real clean-up in place of the scripted one.</summary>
+    public Func<string, CancellationToken, Task<string?>>? Release { get; set; }
+
     public Task<string?> ReleaseLeftoversAsync(string id, CancellationToken ct)
     {
+        if (Release is { } release)
+        {
+            return release(id, ct);
+        }
+
         if (Faults.TryGetValue(id, out var fault))
         {
             if (FaultTimes.TryGetValue(id, out var left))

@@ -1935,9 +1935,22 @@ public sealed class PoolRunner(
             var gatedEarlier = _options.Tasks is { } waitingTasks ? await waitingTasks.GatedEarlierAsync(id, ct).ConfigureAwait(false) : null;
 
             // We hold the task's lock, so no live run owns it: what a dead run left (its branch, its worktree) goes.
-            if (gatedEarlier is null && _options.Tasks is { } cleaning && await cleaning.ReleaseLeftoversAsync(id, ct).ConfigureAwait(false) is { } cleaned)
+            if (gatedEarlier is null && _options.Tasks is { } cleaning)
             {
-                lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
+                try
+                {
+                    if (await cleaning.ReleaseLeftoversAsync(id, ct).ConfigureAwait(false) is { } cleaned)
+                    {
+                        lock (cleanedUp) { cleanedUp.Add($"{id}: {cleaned}"); }
+                    }
+                }
+                catch (Autopilot.Core.Git.GitException ex) when (!TransientLocks.Is(ex))
+                {
+                    // Saving or keeping what a dead run left failed: the repository, not the task. No retry is used and
+                    // the re-check puts the task back. A held git lock goes to WorkAsync (ADR 0037).
+                    var reason = $"Infrastructure problem: {ex.Message}";
+                    return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
+                }
             }
 
             // Failures already counted for this task, also by an earlier pool run: a restart gives no fresh retries (D-037).
