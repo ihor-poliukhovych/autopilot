@@ -517,7 +517,9 @@ public static class PromptLibrary
         text.AppendLine($"- Build: `{commands.Build}`");
         text.AppendLine($"- Test: `{commands.Test}`");
         text.AppendLine();
-        text.AppendLine("Both must pass before you finish.");
+        text.AppendLine(commands.FullTestsInGateOnly
+            ? "The build and the tests of your change must pass before you finish. Do not run the whole test suite, even when the item asks for it: it takes longer than one command may run, and the merge gate runs it. Run only your tests, with `--filter FullyQualifiedName=<full test name>` (`~` is denied)."
+            : "Both must pass before you finish.");
         text.AppendLine();
         if (redTests is { Count: > 0 })
         {
@@ -556,6 +558,11 @@ public static class PromptLibrary
         text.AppendLine($"- Test: `{commands.Test}`");
         text.AppendLine();
         text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
+        if (commands.FullTestsInGateOnly)
+        {
+            text.AppendLine("Do not run the whole test suite: run only the new tests, with `--filter`.");
+        }
+
         text.AppendLine();
         text.Append(context?.Render(AgentRole.RedTest));
         return text.ToString();

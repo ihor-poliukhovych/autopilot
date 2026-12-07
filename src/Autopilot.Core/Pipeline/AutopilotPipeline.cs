@@ -1869,9 +1869,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // The implementer and the reviewer may always run the project's own commands (setup, build, test), exactly as configured,
         // whatever the language of the project.
         IReadOnlyList<string>? configuredCommands = null;
+        string? gateOnlyTestCommand = null;
         if (overrides is null && role is AgentRole.Implementer or AgentRole.RedTest or AgentRole.Reviewer)
         {
             configuredCommands = ConfiguredCommands(_config);
+            gateOnlyTestCommand = _config.Commands is { FullTestsInGateOnly: true } commands ? commands.Test : null;
             roleConfig = roleConfig with
             {
                 AllowedCommands = roleConfig.AllowedCommands.Concat(configuredCommands).Distinct(StringComparer.Ordinal).ToList(),
@@ -1925,7 +1927,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             sessionId,
             resumeSession,
             images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList(),
-            Environment: environment);
+            Environment: environment,
+            GateOnlyTestCommand: gateOnlyTestCommand);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round);
