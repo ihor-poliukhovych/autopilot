@@ -1448,6 +1448,16 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tb-menu { position: relative; }
 .tb-menu > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }
 .tb-menu-list { position: absolute; right: 0; z-index: 5; min-width: 12rem; }
+/* Task 860: the quiet toolbar buttons (Select, View ▾, Clear) are grey text; the View menu holds ticked toggles and grouping. */
+.bt.g.tb-quiet { color: var(--muted); }
+.bt.g.tb-quiet:hover:not(:disabled), .bt.g.tb-quiet[aria-pressed="true"] { color: var(--text); text-decoration: none; }
+.tb-menu > summary.bt.g.tb-quiet::-webkit-details-marker { display: none; }
+.tb-menu-list { padding: 4px; gap: 0; z-index: 30; }
+.tb-menu-list .bt.tb-mi { justify-content: flex-start; width: 100%; color: var(--text); height: 30px; padding: 0 8px; }
+.tb-menu-list .bt.tb-mi:hover:not(:disabled) { background: var(--raised); text-decoration: none; }
+.tb-tick { display: inline-block; width: 14px; color: var(--link); }
+.group-actions { align-items: center; }
+.group-line { margin-left: var(--s2, 4px); }
 .tb-filters { font-size: 12px; }
 
 .tb-searchbox { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-6); width: 250px; max-width: 100%; height: 28px; padding: 0 var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); }
@@ -2059,9 +2069,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-group .tt-ttl { font-weight: 700; flex: 0 1 auto; }
 .tt-title .tt-twist, .tt-title .tt-twist-gap { flex: none; width: 20px; height: 20px; }
 .tt-tri-wrap { display: inline-flex; align-items: center; gap: var(--sp-4); }
-.tt-refresh { all: unset; box-sizing: border-box; color: var(--muted); font-size: 13px; line-height: 1; padding: 4px; cursor: pointer; border-radius: 4px; }
-.tt-refresh:hover { color: var(--text); background: var(--raised); }
-.tt-refresh:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .tt-gsum { display: flex; align-items: center; gap: var(--sp-8); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tt-gsum .tt-prog s { width: 120px; height: 6px; }
 .tt .tt-stage { margin-top: 0; }

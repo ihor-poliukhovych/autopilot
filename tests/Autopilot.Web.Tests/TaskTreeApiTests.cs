@@ -107,14 +107,15 @@ public sealed class TaskTreeApiTests
         // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
         var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
-            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-actions.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("type: 'checkbox', class: 'tree-check'", js); // only while Select is on (task 646)
         Assert.Contains("ev.stopPropagation(); if (ev.currentTarget.checked) selected.add(String(node.id))", js);
-        Assert.Contains("`${selected.size} selected`", js);
-        Assert.Contains("'Move'", js);
+        Assert.Contains("`${list.length} selected`", js);
+        Assert.Contains("'Move to a group…'", js); // in the Select bar's ⋯ (#860)
         Assert.Contains("'Add to the pool'", js);
-        Assert.Contains("'Clear selection'", js);
+        Assert.Contains("'Clear')", js);
         Assert.Contains("bar.hidden = !queue && !(selectMode && selected.size > 0)", js);
         Assert.Contains("/parent`, { parentId }", js);
         Assert.Contains("/pool`, { id: String(id) }", js);
@@ -127,11 +128,12 @@ public sealed class TaskTreeApiTests
     }
 
     [Fact]
-    public void Tasks_tab_shows_a_group_panel_with_children_and_three_buttons()
+    public void Tasks_tab_shows_a_group_panel_with_children_and_its_actions()
     {
         // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
         var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
-        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"));
+        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-actions.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("group && group.counts", js);
         Assert.Contains("renderGroupPanel(", js);
@@ -143,7 +145,7 @@ public sealed class TaskTreeApiTests
         Assert.Contains("onclick: () => select(ch.id)", js);
         Assert.Contains("'+ New task in this group'", js);
         Assert.Contains("'+ New sub-group'", js);
-        Assert.Contains("'Move group...'", js);
+        Assert.Contains("'Move group…'", js); // in the group's ⋯ (#860)
         Assert.Contains("post(`${base(key)}/tasks`, { title, body, labels: [] })", js);
         Assert.Contains("/parent`, { parentId: group.id }", js);
         Assert.Contains("g.id !== group.id && !excluded.has(g.id)", js);
