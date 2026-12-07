@@ -30,6 +30,9 @@ public sealed partial record GithubIntakeConfig
     /// <summary>How often the pool loop looks, while the pool runs.</summary>
     public int IntervalMinutes { get; init; } = DefaultIntervalMinutes;
 
+    /// <summary>Comment on and close the issue when its task reaches main. Stored only: nothing reads it yet.</summary>
+    public bool CloseOnMerge { get; init; }
+
     public static bool IsRepository(string? text) => !string.IsNullOrWhiteSpace(text) && RepositoryPattern().IsMatch(text.Trim());
 
     public static bool IsLabel(string? text) => !string.IsNullOrWhiteSpace(text) && LabelPattern().IsMatch(text.Trim());

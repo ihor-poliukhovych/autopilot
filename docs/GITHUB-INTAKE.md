@@ -14,6 +14,7 @@ It is a safe import only: it reads GitHub, it never writes to it, and nothing it
 | `repository` | none | `owner/name`. Required when the intake is on. |
 | `labels` | `["bug", "enhancement"]` | An issue with any of these labels is taken in. |
 | `intervalMinutes` | `30` | How often the pool loop looks (5 to 1440). The Settings page offers 15, 30 and 60. |
+| `closeOnMerge` | `false` | Comment on and close the GitHub issue when its task reaches main. Saved only: it has no effect yet. |
 
 ## What it does
 
