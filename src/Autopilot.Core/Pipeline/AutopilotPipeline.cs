@@ -176,6 +176,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 return [new TriageItemResult(workItemId, string.Empty, null, $"Work item {workItemId} was not found.")];
             }
 
+            // The list of open items leaves a finished item out; asking for it by id gets the same answer (ADR 0078).
+            if (item.Finished)
+            {
+                return [new TriageItemResult(item.Id, item.Title, null, $"Work item {item.Id} is finished in the tracker (state {item.State}); it is not triaged.")];
+            }
+
             items = [item];
         }
 

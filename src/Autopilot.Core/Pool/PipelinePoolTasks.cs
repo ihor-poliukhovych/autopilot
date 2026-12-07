@@ -30,7 +30,7 @@ public sealed class PipelinePoolTasks(
     public async Task<bool> IsGoneAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
-        return item is null || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
+        return item is null || item.Finished || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)

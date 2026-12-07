@@ -9,17 +9,15 @@ public sealed record TrackerImportReport(int Created, int Updated, int Unchanged
 /// </summary>
 public sealed class TrackerImportService(LocalTaskService tasks)
 {
-    /// <summary>Tracker states that count as finished; any other state keeps the task open.</summary>
-    private static readonly string[] ClosedStates = ["Closed", "Done", "Removed", "Resolved", "Completed"];
-
-    public async Task<TrackerImportReport> ImportAsync(IWorkItemSource source, int? limit, bool dryRun, CancellationToken ct)
+    /// <param name="doneStates">The tracker states that count as finished (the tracker's <c>doneStates</c> setting); null or empty: <see cref="TrackerDoneStates.BuiltIn"/>.</param>
+    public async Task<TrackerImportReport> ImportAsync(IWorkItemSource source, int? limit, bool dryRun, CancellationToken ct, IReadOnlyCollection<string>? doneStates = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         var items = await source.ListOpenAsync(ct).ConfigureAwait(false);
         int created = 0, updated = 0, unchanged = 0;
         foreach (var item in items.Take(limit is > 0 ? limit.Value : int.MaxValue))
         {
-            var import = ToImport(item);
+            var import = ToImport(item, doneStates);
             var outcome = dryRun ? Predict(import) : tasks.Import(import).Outcome;
             switch (outcome)
             {
@@ -37,11 +35,12 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         return new TrackerImportReport(created, updated, unchanged, dryRun);
     }
 
-    public static TaskImport ToImport(WorkItem item) =>
-        new(item.Id, item.Title, item.Body, item.Labels, IsClosed(item.State), item.Url);
+    public static TaskImport ToImport(WorkItem item, IReadOnlyCollection<string>? doneStates = null) =>
+        new(item.Id, item.Title, item.Body, item.Labels, item.Finished || IsClosed(item.State, doneStates), item.Url);
 
-    public static bool IsClosed(string? state) =>
-        state is not null && ClosedStates.Contains(state.Trim(), StringComparer.OrdinalIgnoreCase);
+    /// <summary>True when the state counts as finished: one of <paramref name="doneStates"/>, or of the built-in list when none is configured.</summary>
+    public static bool IsClosed(string? state, IReadOnlyCollection<string>? doneStates = null) =>
+        TrackerDoneStates.IsDone(state, doneStates);
 
     private ImportOutcome Predict(TaskImport item)
     {

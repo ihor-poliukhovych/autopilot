@@ -10,6 +10,13 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
 {
     /// <summary>The stored images the description refers to (see <see cref="Tasks.TaskAttachments"/>); null or empty: none.</summary>
     public IReadOnlyList<WorkItemImage>? Images { get; init; }
+
+    /// <summary>
+    /// True when the tracker says the work is finished: the item's state is one of the done states the project configured
+    /// for its tracker (ADR 0078). Such an item can still be opened, but it is not triaged and the pool does not run it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Finished { get; init; }
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>

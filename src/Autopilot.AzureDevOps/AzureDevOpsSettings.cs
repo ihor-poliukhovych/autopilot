@@ -84,6 +84,20 @@ public sealed record AzureDevOpsSettings
     /// <summary>Work item state to move to for each <see cref="WorkflowEvent"/>. An event that is not listed changes no state.</summary>
     public IReadOnlyDictionary<WorkflowEvent, string> StateMap { get; init; } = new Dictionary<WorkflowEvent, string>();
 
+    /// <summary>
+    /// Work item states that mean the work is finished (<c>doneStates</c>, ADR 0078). An item in one of them is left out of
+    /// the list of open items and its imported copy is closed. Empty (the default): the list is what the query returns.
+    /// </summary>
+    public IReadOnlyList<string> DoneStates { get; init; } = [];
+
+    /// <summary>True when <paramref name="state"/> is one of <see cref="DoneStates"/>; letter case and surrounding spaces do not count.</summary>
+    public bool IsDoneState(string? state) => DoneStates.Count > 0 && Autopilot.Core.Tasks.TrackerDoneStates.Contains(DoneStates, state);
+
+    /// <summary>One line for doctor: which states count as finished.</summary>
+    public string DoneStatesDescription => DoneStates.Count == 0
+        ? "not set: every item the query returns is listed as open (set \"doneStates\", for example [\"Closed\", \"Removed\", \"Resolved\"], to leave finished items out)"
+        : $"items in state {string.Join(", ", DoneStates)} are finished: they are not listed as open, not triaged and not run";
+
     public string TokenVariable { get; init; } = DefaultTokenVariable;
 
     /// <summary>For <see cref="AzureDevOpsAuth.ServicePrincipal"/>: names of the variables, never their values.</summary>
@@ -222,6 +236,7 @@ public sealed record AzureDevOpsSettings
         }
 
         var stateMap = ParseStateMap(Get("stateMap"), problems);
+        var doneStates = ParseDoneStates(Get("doneStates"), problems);
 
         var queryTag = Get("queryTag") ?? DefaultQueryTag;
         if (queryTag.Contains('\'', StringComparison.Ordinal) || queryTag.Contains(';', StringComparison.Ordinal))
@@ -257,7 +272,57 @@ public sealed record AzureDevOpsSettings
             RecordTriage = recordTriage,
             MaxItems = maxItems,
             StateMap = stateMap,
+            DoneStates = doneStates,
         };
+    }
+
+    /// <summary>
+    /// Reads <c>["Closed", "Removed", "Resolved"]</c>: a list of state names, none of them empty. The same name twice
+    /// (in any letter case) counts once. Anything else is a problem.
+    /// </summary>
+    internal static IReadOnlyList<string> ParseDoneStates(string? text, List<string> problems)
+    {
+        if (text is null)
+        {
+            return [];
+        }
+
+        var states = new List<string>();
+        var valid = false;
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                valid = true;
+                foreach (var element in document.RootElement.EnumerateArray())
+                {
+                    var name = element.ValueKind == System.Text.Json.JsonValueKind.String ? element.GetString()!.Trim() : string.Empty;
+                    if (name.Length == 0)
+                    {
+                        valid = false;
+                        break;
+                    }
+
+                    if (!states.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    {
+                        states.Add(name);
+                    }
+                }
+            }
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            valid = false;
+        }
+
+        if (!valid)
+        {
+            problems.Add($"\"doneStates\" must be a list of work item state names, none of them empty, for example [\"Closed\", \"Removed\", \"Resolved\"]; got {text}.");
+            return [];
+        }
+
+        return states;
     }
 
     /// <summary>

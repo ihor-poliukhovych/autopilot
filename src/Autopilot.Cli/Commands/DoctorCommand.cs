@@ -849,6 +849,7 @@ public static partial class DoctorCommand
                 // The work item source reads its own block; recordTriage lives there.
                 var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote);
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: triage results", itemSettings.RecordTriageDescription));
+                results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: done states", itemSettings.DoneStatesDescription));
             }
 
             var checks = await ado.Doctor.RunAsync(ct).ConfigureAwait(false);
