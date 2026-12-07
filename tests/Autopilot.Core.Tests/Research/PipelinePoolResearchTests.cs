@@ -43,11 +43,14 @@ public sealed class PipelinePoolResearchTests : IDisposable
 
         public int MostAtOnce { get; private set; }
 
+        /// <summary>A run works until this completes.</summary>
+        public Task Release { get; init; } = Task.CompletedTask;
+
         public async Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
         {
             var now = Interlocked.Increment(ref _active);
             MostAtOnce = Math.Max(MostAtOnce, now);
-            await Task.Delay(40, ct); // pause-allowed: slow fake, so that runs at the same time are counted
+            await Release.WaitAsync(ct);
             Interlocked.Decrement(ref _active);
             var json = JsonSerializer.SerializeToElement(new
             {
@@ -66,10 +69,14 @@ public sealed class PipelinePoolResearchTests : IDisposable
     [Fact]
     public async Task Two_research_runs_never_work_at_the_same_time()
     {
-        var agent = new SlowAgent();
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agent = new SlowAgent { Release = release.Task };
         var adapter = Adapter(agent, new WorkItem("1", "A", "", ["research"]), new WorkItem("2", "B", "", ["research"]));
 
-        await Task.WhenAll(adapter.RunAsync("1", CancellationToken.None), adapter.RunAsync("2", CancellationToken.None));
+        // Everything before the agent is synchronous here: on return each call is at the agent or waits for its turn.
+        var both = Task.WhenAll(adapter.RunAsync("1", CancellationToken.None), adapter.RunAsync("2", CancellationToken.None));
+        release.SetResult();
+        await both;
 
         Assert.Equal(1, agent.MostAtOnce);
     }

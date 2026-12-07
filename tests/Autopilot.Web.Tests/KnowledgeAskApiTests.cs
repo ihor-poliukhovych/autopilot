@@ -208,6 +208,7 @@ public sealed class KnowledgeAskApiTests
         var runner = new FakeRunner(async (_, ct) =>
         {
             started.SetResult();
+            // pause-allowed: fake agent that works until it is cancelled
             try { await Task.Delay(Timeout.Infinite, ct); }
             catch (OperationCanceledException) { seen.SetResult(true); throw; }
             return Fail("unreachable");

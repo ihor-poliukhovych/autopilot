@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
@@ -14,7 +13,7 @@ namespace Autopilot.Core.Tests;
 public sealed class PoolDatabaseBusyTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
-    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 5, 1, 0, 0, TimeSpan.Zero));
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 5, 1, 0, 0, TimeSpan.Zero));
 
     public void Dispose()
     {
@@ -36,6 +35,43 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         return holder;
     }
 
+    /// <summary>
+    /// A read lock: the pool can start a write but cannot commit it. Unlike a write lock, it lets a test see that a
+    /// write waits (<see cref="AWriteIsWaiting"/>). It needs the rollback journal the test projects use (D-099).
+    /// </summary>
+    private static SqliteConnection HoldReadLock(Ws workspace)
+    {
+        var holder = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = workspace.DatabasePath, Pooling = false }.ToString());
+        holder.Open();
+        using var begin = holder.CreateCommand();
+        begin.CommandText = "BEGIN; SELECT count(*) FROM sqlite_master";
+        begin.ExecuteScalar();
+        return holder;
+    }
+
+    /// <summary>
+    /// True while a writer waits to commit: SQLite then holds its PENDING lock, which refuses every new reader.
+    /// With only the read lock of the test, a new reader gets in.
+    /// </summary>
+    private static bool AWriteIsWaiting(Ws workspace)
+    {
+        using var probe = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = workspace.DatabasePath, Pooling = false, DefaultTimeout = 1 }.ToString());
+        probe.Open();
+        using var command = probe.CreateCommand();
+        command.CommandText = "PRAGMA busy_timeout = 0";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT count(*) FROM sqlite_master";
+        try
+        {
+            command.ExecuteScalar();
+            return false;
+        }
+        catch (SqliteException e) when (e.SqliteErrorCode == 5)
+        {
+            return true;
+        }
+    }
+
     private static void Release(SqliteConnection holder)
     {
         using (var end = holder.CreateCommand())
@@ -49,19 +85,21 @@ public sealed class PoolDatabaseBusyTests : IDisposable
 
     /// <summary>
     /// Adds the item first and starts the run on its own task. Once the task's work has started, the write lock is
-    /// taken; the task finishes after that, so the pool's next writes meet the lock.
+    /// taken with <paramref name="hold"/>; the task finishes after that, so the pool's next writes meet the lock.
     /// </summary>
-    private async Task<(Task<PoolRunResult> Run, SqliteConnection Holder)> StartLockedAsync(Ws workspace)
+    private async Task<(Task<PoolRunResult> Run, SqliteConnection Holder, Task AfterTheTask)> StartLockedAsync(Ws workspace, Func<Ws, SqliteConnection> hold)
     {
         var pool = new PoolService(workspace, "demo");
         pool.Add("1");
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var proceed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var returning = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
             async (id, _) =>
             {
                 started.TrySetResult();
                 await proceed.Task;
+                returning.TrySetResult();
                 return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
             },
             new PoolRunOptions
@@ -76,10 +114,10 @@ public sealed class PoolDatabaseBusyTests : IDisposable
             });
         var report = Path.Combine(_temp, "report");
         var run = Task.Run(() => runner.RunAsync(null, report, CancellationToken.None));
-        await started.Task.WaitAsync(TimeSpan.FromSeconds(30));
-        var holder = HoldWriteLock(workspace);
+        await Wait.ForAsync(started.Task, "the task to start");
+        var holder = hold(workspace);
         proceed.SetResult();
-        return (run, holder);
+        return (run, holder, returning.Task);
     }
 
     [Fact]
@@ -112,13 +150,14 @@ public sealed class PoolDatabaseBusyTests : IDisposable
     }
 
     [Fact]
-    public async Task A_write_lock_held_for_a_few_seconds_does_not_stop_the_pool()
+    public async Task A_lock_that_holds_up_a_write_does_not_stop_the_pool()
     {
         var workspace = new Ws(Path.Combine(_temp, "ws"));
-        var (run, holder) = await StartLockedAsync(workspace);
+        var (run, holder, afterTheTask) = await StartLockedAsync(workspace, HoldReadLock);
         try
         {
-            await Task.Delay(TimeSpan.FromSeconds(3)); // pause-allowed: holds the write lock for a few seconds, the case under test
+            await Wait.ForAsync(afterTheTask, "the task to end while the lock is held");
+            await Wait.UntilAsync(() => AWriteIsWaiting(workspace), "a write of the pool to wait for the lock");
             Assert.False(run.IsCompleted, "the pool should be waiting for the lock");
         }
         finally
@@ -126,7 +165,7 @@ public sealed class PoolDatabaseBusyTests : IDisposable
             Release(holder);
         }
 
-        var result = await run.WaitAsync(TimeSpan.FromSeconds(60));
+        var result = await Wait.ForAsync(run, "the run to end");
 
         Assert.DoesNotContain("locked", result.StoppedBecause ?? "", StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("unexpected error", result.StoppedBecause ?? "", StringComparison.OrdinalIgnoreCase);
@@ -137,21 +176,26 @@ public sealed class PoolDatabaseBusyTests : IDisposable
     public async Task A_lock_that_outlasts_the_wait_is_an_infrastructure_stop_that_names_the_store()
     {
         var workspace = new Ws(Path.Combine(_temp, "ws")) { BusyTimeout = TimeSpan.FromMilliseconds(100) };
-        var (run, holder) = await StartLockedAsync(workspace);
+        // The configured wait applies (rounded up to one second), not the 30 s default of the SQLite provider.
+        using (var connection = workspace.Open())
+        {
+            Assert.Equal(1, connection.DefaultTimeout);
+            using var timeout = connection.CreateCommand();
+            timeout.CommandText = "PRAGMA busy_timeout";
+            Assert.Equal(100L, timeout.ExecuteScalar());
+        }
+
+        var (run, holder, _) = await StartLockedAsync(workspace, HoldWriteLock);
         PoolRunResult result;
-        var watch = Stopwatch.StartNew();
         try
         {
-            result = await run.WaitAsync(TimeSpan.FromSeconds(20));
+            result = await Wait.ForAsync(run, "the run to stop on the lock");
         }
         finally
         {
             Release(holder);
         }
 
-        // The configured wait applies (rounded up to one second), not the 30 s default of the SQLite provider.
-        // pause-allowed: the time limit is the behaviour under test, half of the 30 s default
-        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(15), "waited " + watch.Elapsed);
         Assert.NotNull(result.StoppedBecause);
         Assert.Contains("database busy in ", result.StoppedBecause, StringComparison.Ordinal);
         Assert.Matches("database busy in \\w*(Store|Service|Index)", result.StoppedBecause);

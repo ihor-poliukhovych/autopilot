@@ -198,6 +198,7 @@ public sealed class FeedbackCommandTests : IDisposable
         var id = await PreviewAsync($"password={Password}");
         var previewed = Store().Get(id)!.Text;
 
+        var before = DateTimeOffset.UtcNow;
         var (exit, output, _) = await RunAsync(adapter, null, "feedback", "confirm", id);
 
         Assert.Equal(0, exit);
@@ -213,7 +214,7 @@ public sealed class FeedbackCommandTests : IDisposable
         Assert.Equal(FeedbackComposer.Sha256(previewed), entry.TextSha256);
         Assert.Equal(Store().Get(id)!.Kind, entry.Kind);
         Assert.True(entry.Ok);
-        Assert.True(entry.At > DateTimeOffset.UtcNow.AddMinutes(-5));
+        Assert.InRange(entry.At, before, DateTimeOffset.UtcNow);
         Assert.Null(entry.TokenEnv);
         Assert.DoesNotContain(previewed, File.ReadAllText(Path.Combine(Store().Folder, "audit.jsonl")));
         Assert.DoesNotContain(Password, StoredFiles());

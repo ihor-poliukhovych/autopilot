@@ -78,6 +78,7 @@ public sealed class PoolPauseNowTests : IDisposable
             try
             {
                 // An agent that would work for much longer than the test waits.
+                // pause-allowed: fake agent that works until it is cancelled
                 await Task.Delay(Timeout.InfiniteTimeSpan, ct);
             }
             catch (OperationCanceledException)
