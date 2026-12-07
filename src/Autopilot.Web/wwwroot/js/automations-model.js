@@ -95,7 +95,7 @@ export const TEMPLATES = [
   { key: 'nightly-docs', label: 'Nightly docs cleanup', name: 'Nightly docs cleanup', repeat: 'daily', at: '03:00',
     prompt: 'Read the documentation of this repository (README, docs/) and fix what is out of date or wrong against the code: renamed files, commands that no longer exist, broken links. Change only documentation. Finish with a short list of what you changed, or say that nothing needed a change.' },
   { key: 'daily-exceptions', label: 'Daily exception check', name: 'Daily exception check', repeat: 'daily', at: '08:30',
-    prompt: 'Check the exceptions and errors of this project from the last 24 hours (logs, the error tracker, or the sources named in the project docs). Group them by cause and say which are new. If something needs a person, say so on the first line with the word "blocked".' },
+    prompt: 'Check the exceptions and errors of this project from the last 24 hours (logs, the error tracker, or the sources named in the project docs). Group them by cause and say which are new. If something needs a person, start your answer with the word "blocked" and say what.' },
   { key: 'weekly-report', label: 'Weekly report of pool results and usage', name: 'Weekly pool report', repeat: 'mon', at: '08:00',
     prompt: 'Write a short report of the last 7 days of the Autopilot pool in this project: tasks merged, parked or failed, the cost of the runs, and the usage. Read the pool report files and the workspace logs. Put the report in the final answer.' },
   // The same text as docs/schedules/stale-task-triage.md.

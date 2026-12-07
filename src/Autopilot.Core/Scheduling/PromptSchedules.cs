@@ -118,20 +118,17 @@ public static partial class PromptRunRules
 {
     public const int SummaryLength = 2000;
 
-    [GeneratedRegex(@"\b(stopped|halted|blocked)\b|остановлен|остановил", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    // Anchored to the start of the line, after optional markdown: a report may mention these words about something else.
+    [GeneratedRegex(@"^[\s*_#>`-]*(?:(?:stopped|halted|blocked)(?![\p{L}\p{Nd}])|остановлен|остановил)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex StoppedPattern();
 
-    /// <summary>True when the final text says the agent stopped, halted or was blocked.</summary>
-    public static bool IsStopped(string? text) => !string.IsNullOrWhiteSpace(text) && StoppedPattern().IsMatch(text);
+    /// <summary>True when the first non-empty line of the final text starts by saying the agent stopped, halted or was blocked.</summary>
+    public static bool IsStopped(string? text) => StoppedPattern().IsMatch(FirstLine(text));
 
-    /// <summary>The first line of the text that says it stopped; the first line when none does; empty for no text.</summary>
-    public static string StoppedSummary(string? text)
-    {
-        var lines = (text ?? string.Empty).ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return lines.FirstOrDefault(IsStopped) ?? lines.FirstOrDefault() ?? string.Empty;
-    }
+    /// <summary>The line that says it stopped, which is the first non-empty line; empty for no text.</summary>
+    public static string StoppedSummary(string? text) => FirstLine(text);
 
-    /// <summary>A run needs a look when it failed (or was stopped at the time limit), or its final text says it stopped.</summary>
+    /// <summary>A run needs a look when it failed (or was stopped at the time limit), or its final text starts by saying it stopped.</summary>
     public static bool NeedsLook(string state, string? summary) =>
         state is PromptRunStates.Failed or PromptRunStates.Stopped || (state == PromptRunStates.Done && IsStopped(summary));
 

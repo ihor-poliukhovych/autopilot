@@ -22,7 +22,7 @@ public static class ScheduleInbox
                 continue;
             }
 
-            var line = PromptRunRules.IsStopped(last.Summary) ? PromptRunRules.StoppedSummary(last.Summary) : PromptRunRules.FirstLine(last.Summary);
+            var line = PromptRunRules.StoppedSummary(last.Summary);
             result.Add(new ScheduleInboxEntry(schedule.Id, schedule.Name, last.Id, last.FinishedAt ?? last.StartedAt,
                 $"Schedule {schedule.Name} stopped: {line}", last.Summary ?? string.Empty));
         }

@@ -10,7 +10,8 @@ public sealed record IntakeConfig
 
 /// <summary>
 /// <c>intake.github</c>: open issues of one public repository become tasks in the Inbox. Read with the gh CLI the
-/// person is signed in with, or the public REST API; no secret is stored and nothing is written to GitHub.
+/// person is signed in with, or the public REST API; no secret is stored. The intake only reads GitHub; the one write
+/// is the comment and close of <see cref="CloseOnMerge"/>, off by default (ADR 0062).
 /// </summary>
 public sealed partial record GithubIntakeConfig
 {
@@ -30,7 +31,10 @@ public sealed partial record GithubIntakeConfig
     /// <summary>How often the pool loop looks, while the pool runs.</summary>
     public int IntervalMinutes { get; init; } = DefaultIntervalMinutes;
 
-    /// <summary>Comment on and close the issue when its task reaches main. Stored only: nothing reads it yet.</summary>
+    /// <summary>
+    /// Comment on the issue and close it when its task is merged to main. Writes with the gh sign-in.
+    /// No effect yet: nothing calls <c>GitHubIssueCloseOnMerge</c>.
+    /// </summary>
     public bool CloseOnMerge { get; init; }
 
     public static bool IsRepository(string? text) => !string.IsNullOrWhiteSpace(text) && RepositoryPattern().IsMatch(text.Trim());

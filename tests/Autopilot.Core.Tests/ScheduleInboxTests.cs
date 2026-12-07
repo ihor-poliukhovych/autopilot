@@ -66,6 +66,26 @@ public sealed class ScheduleInboxTests : IDisposable
     }
 
     [Fact]
+    public void A_done_report_that_only_mentions_stopped_gives_no_item()
+    {
+        var store = NewStore();
+        Run(store, PromptRunStates.Done, "I found three problems ... the implementer was stopped at 60 minutes");
+
+        Assert.False(store.Runs("hello")[0].NeedsLook);
+        Assert.Empty(ScheduleInbox.Entries(store));
+    }
+
+    [Fact]
+    public void A_done_run_that_starts_with_blocked_gives_an_item_titled_with_that_line()
+    {
+        var store = NewStore();
+        Run(store, PromptRunStates.Done, "blocked: cannot read the run folder\nmore");
+
+        Assert.True(store.Runs("hello")[0].NeedsLook);
+        Assert.Equal("Schedule Hello stopped: blocked: cannot read the run folder", Assert.Single(ScheduleInbox.Entries(store)).Title);
+    }
+
+    [Fact]
     public void A_running_run_keeps_the_item_until_it_finishes()
     {
         var store = NewStore();
