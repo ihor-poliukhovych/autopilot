@@ -96,6 +96,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             TestNamesBefore = before.Counts.Names,
             TestNamesAfter = after.Counts.Names,
             NewTestsOnBase = newTestsOnBase,
+            FlakyTests = after.FlakyTests ?? [],
         };
         return new GateInput(changes, tests, evidence);
     }

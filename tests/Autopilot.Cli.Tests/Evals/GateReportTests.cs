@@ -65,6 +65,8 @@ public sealed class GateReportTests
         Assert.Contains("| Files changed | 4 (1 binary) |", table);
         Assert.Contains("| Test count (base -> branch) | 12 -> 13 |", table);
         Assert.Contains("| Tests newly skipped | 1 |", table);
+        Assert.Contains("| Flaky tests (passed when run again alone) | none |", table);
+        Assert.Equal(0, root.GetProperty("flakyTests").GetArrayLength());
         Assert.Contains("| `src/Old.cs -> src/New.cs` | renamed | 1 | 1 |", table);
         Assert.Contains("| `docs/logo.png` | added | binary | binary |", table);
     }
@@ -90,6 +92,21 @@ public sealed class GateReportTests
         Assert.Contains("everything: 9 people needed.", strictReport.FactsTable());
         using var json = JsonDocument.Parse(report.ToJson());
         Assert.Equal("code", json.RootElement.GetProperty("approval").GetProperty("tier").GetString());
+    }
+
+    [Fact]
+    public void Flaky_tests_reach_the_facts_table_and_gate_json()
+    {
+        var input = Input() with
+        {
+            Tests = new TestFacts(true, true, 12, 13, 1, "log", TestCountsKnown: true) { FlakyTests = ["A.One", "B.Two"] },
+        };
+
+        var report = GateReport.Create(input, new GateDecision(GateOutcome.Passed, []), new AutopilotConfig());
+
+        Assert.Contains("| Flaky tests (passed when run again alone) | 2: `A.One`, `B.Two` |", report.FactsTable());
+        using var json = JsonDocument.Parse(report.ToJson());
+        Assert.Equal(new[] { "A.One", "B.Two" }, json.RootElement.GetProperty("flakyTests").EnumerateArray().Select(e => e.GetString()!).ToArray());
     }
 
     [Fact]
