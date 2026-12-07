@@ -3,6 +3,7 @@
 The short command list is in the [README](../README.md#command-list). This page holds the
 long form: a guide for a new user, the common command blocks, and every command with its help text
 (taken from `autopilot --help`).
+The words Autopilot uses, current and planned, are in the [glossary](VOCABULARY.md).
 
 ## Common commands
 
