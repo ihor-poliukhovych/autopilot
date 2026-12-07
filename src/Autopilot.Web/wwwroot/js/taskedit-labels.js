@@ -87,7 +87,7 @@ export function LabelChips(labels, onChange, { readOnly = false } = {}) {
 
     const submit = v => { input.value = ''; add(v); };
     const input = entry('te-label-input', 'Add a label', 'Add a label', submit, () => {});
-    const addButton = h('button', { type: 'button', class: 'te-label-add', onclick: () => submit(input.value) }, 'Add');
+    const addButton = h('button', { type: 'button', class: 'bt te-label-add', onclick: () => submit(input.value) }, 'Add');
     el.append(h('div', { class: 'te-label-row' }, input, addButton));
 
     const sugg = h('div', { class: 'te-suggest' });

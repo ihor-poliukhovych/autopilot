@@ -42,6 +42,30 @@ public sealed class PoolInsightsJsTests
           taskRows: find(panel, e => e.attrs['data-group'] === 'By task')[0].kids.length && text(find(panel, e => e.attrs['data-group'] === 'By task')[0]),
           emptyText: text(find(empty, e => e.attrs['data-part'] === 'insights-empty')[0]),
           emptyGroups: find(empty, e => e.attrs['data-group']).length,
+          quality: (() => {
+            const m = (id, title, over) => ({ id, title, definition: `def of ${id}`, threshold: 'Warns above 1.', available: true, warn: false, trend: [], values: [{ key: 'v', label: 'Value', value: 5, unit: 'h' }], ...over });
+            const q = insightsPanel({ ...full, quality: [
+              m('waiting-for-person', 'Waiting for a person', { warn: true }),
+              m('restarts', 'Restarts', { values: [{ key: 's', label: 'Restarted', value: 12.4, unit: '%' }] }),
+              m('cost-per-merged-task', 'Cost per merged task', { available: false, values: [{ key: 'median', label: 'Median', value: null, unit: 'usd' }] }),
+              m('merged-per-week', 'Merged tasks per week', { threshold: null, trend: [{ week: '2026-11-30', count: 3 }] }),
+            ] });
+            const card = id => find(q, e => e.attrs['data-metric'] === id)[0];
+            const part = (id, p) => text(find(card(id), e => e.attrs['data-part'] === p)[0]);
+            return {
+              states: ['waiting-for-person', 'restarts', 'cost-per-merged-task'].map(id => card(id).attrs['data-state']),
+              warnFlag: find(card('waiting-for-person'), e => e.attrs['data-part'] === 'quality-warn').length,
+              okFlag: find(card('restarts'), e => e.attrs['data-part'] === 'quality-warn').length,
+              naText: part('cost-per-merged-task', 'quality-na'),
+              naHasZero: text(card('cost-per-merged-task')).includes('$0'),
+              definition: part('restarts', 'quality-definition'),
+              threshold: part('restarts', 'quality-threshold'),
+              value: text(find(card('restarts'), e => e.attrs['data-value'] === 's')[0]),
+              trendThreshold: part('merged-per-week', 'quality-threshold'),
+              trend: part('merged-per-week', 'quality-trend'),
+              withoutQuality: find(panel, e => e.attrs['data-part'] === 'insights-quality').length,
+            };
+          })(),
         }));
         """;
 
@@ -106,5 +130,23 @@ public sealed class PoolInsightsJsTests
         Assert.Contains("#7", r.GetProperty("taskRows").GetString());
         Assert.Equal("No agent has run in this project yet.", r.GetProperty("emptyText").GetString());
         Assert.Equal(0, r.GetProperty("emptyGroups").GetInt32());
+    }
+
+    [Fact]
+    public void A_warned_metric_a_normal_one_and_a_metric_with_no_data_each_show_their_state_and_definition()
+    {
+        if (RunNode() is not { } r) return;
+        var q = r.GetProperty("quality");
+        Assert.Equal(["warn", "ok", "na"], q.GetProperty("states").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(1, q.GetProperty("warnFlag").GetInt32());
+        Assert.Equal(0, q.GetProperty("okFlag").GetInt32());
+        Assert.Equal("not available", q.GetProperty("naText").GetString());
+        Assert.False(q.GetProperty("naHasZero").GetBoolean());
+        Assert.Equal("def of restarts", q.GetProperty("definition").GetString());
+        Assert.Equal("Warns above 1.", q.GetProperty("threshold").GetString());
+        Assert.Equal("Restarted: 12%", q.GetProperty("value").GetString());
+        Assert.Equal("No threshold: trend only.", q.GetProperty("trendThreshold").GetString());
+        Assert.Equal("2026-11-30: 3", q.GetProperty("trend").GetString());
+        Assert.Equal(0, q.GetProperty("withoutQuality").GetInt32());
     }
 }

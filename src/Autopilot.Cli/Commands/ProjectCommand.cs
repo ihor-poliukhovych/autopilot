@@ -21,8 +21,47 @@ public static class ProjectCommand
             CreateList(options, context),
             CreateShow(options, context),
             CreateRemove(options, context),
+            CreateRename(options, context),
             CreateImportLocal(options, context),
         };
+        return command;
+    }
+
+    private static Command CreateRename(ProjectOptions options, CliContext context)
+    {
+        var oldKey = new Argument<string>("old") { Description = "The current project key." };
+        var newKey = new Argument<string>("new") { Description = "The new project key." };
+        var yes = new Option<bool>("--yes") { Description = "Do the rename. Without it the command only prints what would move." };
+        var command = new Command("rename", "Rename a project key: moves its workspace folder and every row keyed by it, and keeps the old key as an alias. Refused while a pool run, a job or a triage of the project is active. A dry run without --yes.") { oldKey, newKey, yes };
+        command.SetAction(async (parse, _) =>
+        {
+            var workspace = options.OpenWorkspace(parse);
+            var rename = new ProjectRename(workspace, context.IsProcessAlive);
+            var from = parse.GetRequiredValue(oldKey);
+            var to = parse.GetRequiredValue(newKey);
+            var apply = parse.GetValue(yes);
+            ProjectRenamePlan plan;
+            try
+            {
+                plan = apply ? rename.Apply(from, to) : rename.Plan(from, to);
+            }
+            catch (ProjectRenameException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            await context.Out.WriteLineAsync(apply ? $"Renamed project {plan.OldKey} to {plan.NewKey}." : $"Dry run: project {plan.OldKey} would be renamed to {plan.NewKey}. Nothing was changed.").ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"  Folder:  {plan.OldFolder} -> {plan.NewFolder}{(plan.FolderExists ? string.Empty : " (no folder yet, nothing to move)")}").ConfigureAwait(false);
+            foreach (var (table, rows) in plan.Rows.Where(r => r.Rows > 0))
+            {
+                await context.Out.WriteLineAsync($"  {table,-28} {rows} row(s)").ConfigureAwait(false);
+            }
+
+            await context.Out.WriteLineAsync(apply
+                ? $"  Alias:   {plan.OldKey} -> {plan.NewKey} (old links and --project {plan.OldKey} still work)"
+                : "Add --yes to do it. Pause the pool first, and start it again with --project " + plan.NewKey + ".").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
         return command;
     }
 
@@ -218,7 +257,13 @@ public static class ProjectCommand
         {
             var workspace = options.OpenWorkspace(parse);
             var k = parse.GetRequiredValue(key);
-            var p = new ProjectRegistry(workspace).Get(k) ?? throw new UsageException($"There is no project \"{k}\" in {workspace.Root}.");
+            var found = new ProjectRegistry(workspace).Resolve(k) ?? throw new UsageException($"There is no project \"{k}\" in {workspace.Root}.");
+            var p = found.Project;
+            if (found.ViaAlias is not null)
+            {
+                await context.Error.WriteLineAsync(ProjectOptions.AliasNote(found.ViaAlias, p.Key)).ConfigureAwait(false);
+            }
+
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(Describe(p) with { DataFolder = workspace.ProjectFolder(p.Key) }, Json)).ConfigureAwait(false);

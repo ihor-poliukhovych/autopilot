@@ -676,8 +676,55 @@ public sealed class GitClient
             : [];
     }
 
+    /// <summary>
+    /// Undoes a merge in progress and does not throw when git refuses. The index is refreshed first (a stale stat cache
+    /// gives "not uptodate"), and <c>git reset --merge</c> is tried when <c>git merge --abort</c> fails.
+    /// </summary>
     public async Task AbortMergeAsync(string worktreePath, CancellationToken ct = default) =>
-        await RunGitAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
+        await TryAbortMergeAsync(worktreePath, ct).ConfigureAwait(false);
+
+    /// <summary>For tests: answers a command of the merge abort instead of git; null lets git run.</summary>
+    internal Func<IReadOnlyList<string>, ProcessResult?>? MergeAbortIntercept { get; init; }
+
+    // False when a merge is still in progress.
+    private async Task<bool> TryAbortMergeAsync(string worktreePath, CancellationToken ct)
+    {
+        Task<ProcessResult> Git(params string[] arguments) =>
+            MergeAbortIntercept?.Invoke(arguments) is { } answered ? Task.FromResult(answered) : RunGitAsync(worktreePath, arguments, ct);
+
+        await Git("update-index", "-q", "--refresh").ConfigureAwait(false);
+
+        // Without a merge in progress a reset --merge would only drop what is staged.
+        return (await Git("merge", "--abort").ConfigureAwait(false)).Succeeded
+            || !await MergeInProgressAsync(worktreePath, ct).ConfigureAwait(false)
+            || (await Git("reset", "--merge").ConfigureAwait(false)).Succeeded;
+    }
+
+    private static async Task<bool> MergeInProgressAsync(string worktreePath, CancellationToken ct) =>
+        (await RunGitAsync(worktreePath, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], ct).ConfigureAwait(false)).Succeeded;
+
+    // The last resort when git refuses to undo a merge: forget that there is one, so what is in the worktree can be
+    // committed as it is. A conflicted file that still has conflict markers goes back to the branch's own version.
+    private async Task ForgetMergeAsync(string worktreePath, CancellationToken ct)
+    {
+        var unmerged = await RunCheckedAsync(worktreePath, ["diff", "--name-only", "--diff-filter=U", "-z"], ct).ConfigureAwait(false);
+        foreach (var file in unmerged.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal))
+        {
+            var full = Path.Combine(worktreePath, file);
+            if (File.Exists(full) && File.ReadLines(full).Any(line => line.StartsWith("<<<<<<< ", StringComparison.Ordinal))
+                && !(await RunGitAsync(worktreePath, ["--literal-pathspecs", "checkout", "HEAD", "--", file], ct).ConfigureAwait(false)).Succeeded)
+            {
+                // The branch does not have the file.
+                File.Delete(full);
+            }
+        }
+
+        foreach (var name in (string[])["MERGE_HEAD", "MERGE_MSG", "MERGE_MODE"])
+        {
+            var path = (await RunCheckedAsync(worktreePath, ["rev-parse", "--git-path", name], ct).ConfigureAwait(false)).Trim();
+            File.Delete(Path.GetFullPath(path, Path.GetFullPath(worktreePath)));
+        }
+    }
 
     /// <summary>Moves the checked-out branch of a worktree back to a commit, dropping what came after.</summary>
     public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
@@ -722,23 +769,50 @@ public sealed class GitClient
     /// <summary>
     /// Keeps what an agent had not committed when its run stopped: everything in the worktree becomes one commit on
     /// its branch. The repository's hooks are skipped, because unfinished work need not pass them and must not be
-    /// lost over them. A merge in progress is aborted first, so no conflict markers are committed. Returns the new
-    /// commit, or null when there was nothing to keep (also for a missing folder or a detached checkout).
+    /// lost over them. A merge in progress is aborted first, so no conflict markers are committed; when git refuses,
+    /// the merge is forgotten and the worktree is committed as it is. Returns the new commit, or null when there was
+    /// nothing to keep (also for a missing folder or a detached checkout) or when it could not be committed, which is
+    /// said through <paramref name="warn"/>. It does not throw a <see cref="GitException"/>.
     /// </summary>
-    public async Task<string?> SaveUnfinishedWorkAsync(string worktreePath, string message, CancellationToken ct = default)
+    public async Task<string?> SaveUnfinishedWorkAsync(string worktreePath, string message, CancellationToken ct = default, Action<string>? warn = null) =>
+        (await TrySaveUnfinishedWorkAsync(worktreePath, message, ct, warn).ConfigureAwait(false)).Commit;
+
+    /// <summary>
+    /// Like <see cref="SaveUnfinishedWorkAsync"/>, and tells a failed save (<c>Error</c> is set: the folder must stay)
+    /// apart from a worktree with nothing to keep.
+    /// </summary>
+    public async Task<(string? Commit, string? Error)> TrySaveUnfinishedWorkAsync(string worktreePath, string message, CancellationToken ct = default, Action<string>? warn = null)
     {
         if (!Directory.Exists(worktreePath)
             || !(await RunGitAsync(worktreePath, ["symbolic-ref", "--quiet", "HEAD"], ct).ConfigureAwait(false)).Succeeded)
         {
-            return null;
+            return (null, null);
         }
 
-        if ((await RunGitAsync(worktreePath, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], ct).ConfigureAwait(false)).Succeeded)
+        try
         {
-            await RunCheckedAsync(worktreePath, ["merge", "--abort"], ct).ConfigureAwait(false);
-        }
+            if (await MergeInProgressAsync(worktreePath, ct).ConfigureAwait(false)
+                && !await TryAbortMergeAsync(worktreePath, ct).ConfigureAwait(false))
+            {
+                await ForgetMergeAsync(worktreePath, ct).ConfigureAwait(false);
+            }
 
-        return await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false);
+            return (await CommitAsync(worktreePath, message, ["--no-verify"], allowEmpty: false, ct).ConfigureAwait(false), null);
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            var warning = $"The unfinished work in {worktreePath} could not be committed: {ex.Message}";
+            if (warn is null)
+            {
+                System.Diagnostics.Trace.TraceWarning(warning);
+            }
+            else
+            {
+                warn(warning);
+            }
+
+            return (null, ex.Message);
+        }
     }
 
     /// <summary>
@@ -829,6 +903,33 @@ public sealed class GitClient
         var nameStatus = await RunCheckedAsync(RepositoryPath, ["diff", "--no-color", "--no-ext-diff", "--name-status", "-M", "-z", baseRevision, headRevision], ct).ConfigureAwait(false);
         var raw = await RunCheckedAsync(RepositoryPath, ["diff", "--no-color", "--no-ext-diff", "--raw", "-M", "-z", baseRevision, headRevision], ct).ConfigureAwait(false);
         return ParseChanges(numstat, nameStatus, raw);
+    }
+
+    /// <summary>
+    /// Every file the worktree at <paramref name="worktreePath"/> differs in from the merge base of <paramref name="baseRevision"/>
+    /// and its HEAD: committed changes, uncommitted changes and untracked files. Null when there is no merge base.
+    /// </summary>
+    public async Task<IReadOnlyList<FileChange>?> GetWorktreeChangesAsync(string worktreePath, string baseRevision, CancellationToken ct = default)
+    {
+        var mergeBase = await RunGitAsync(worktreePath, ["merge-base", baseRevision, "HEAD"], ct).ConfigureAwait(false);
+        if (!mergeBase.Succeeded || mergeBase.StandardOutput.Trim() is not { Length: > 0 } since)
+        {
+            return null;
+        }
+
+        var numstat = await RunCheckedAsync(worktreePath, ["diff", "--no-color", "--no-ext-diff", "--numstat", "-M", "-z", since], ct).ConfigureAwait(false);
+        var nameStatus = await RunCheckedAsync(worktreePath, ["diff", "--no-color", "--no-ext-diff", "--name-status", "-M", "-z", since], ct).ConfigureAwait(false);
+        var changes = ParseChanges(numstat, nameStatus).ToList();
+        var untracked = await RunCheckedAsync(worktreePath, ["-c", "core.quotepath=false", "ls-files", "--others", "--exclude-standard", "-z"], ct).ConfigureAwait(false);
+        foreach (var path in untracked.Split('\0', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!changes.Any(c => c.Path == path))
+            {
+                changes.Add(new FileChange(path, FileChangeKind.Added, 0, 0));
+            }
+        }
+
+        return changes;
     }
 
     /// <summary>Paths whose old or new mode is a symlink (120000) or a submodule (160000), read from <c>--raw -z</c> output.</summary>

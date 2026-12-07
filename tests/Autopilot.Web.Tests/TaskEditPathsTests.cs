@@ -8,7 +8,7 @@ namespace Autopilot.Web.Tests;
 /// Runs the real path chips and parent select (js/taskedit-paths.js, js/taskedit-parent.js) in Node on a tiny fake DOM.
 /// The Node tests do nothing on a machine without Node.
 /// </summary>
-public sealed class TaskEditPathsTests
+public sealed class TaskEditPathsTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -34,26 +34,17 @@ public sealed class TaskEditPathsTests
         const texts = (el, c) => cls(el, c).map(e => e.textContent);
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var paths = new Uri(WwwrootFiles.FullPath("js/taskedit-paths.js")).AbsoluteUri;
-        var parent = new Uri(WwwrootFiles.FullPath("js/taskedit-parent.js")).AbsoluteUri;
-        var panel = new Uri(WwwrootFiles.FullPath("js/taskedit-panel.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst m = await import('{paths}'); const pa = await import('{parent}'); const p = await import('{panel}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditPathsTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var paths = NodeRunner.Wwwroot("js/taskedit-paths.js");
+        var parent = NodeRunner.Wwwroot("js/taskedit-parent.js");
+        var panel = NodeRunner.Wwwroot("js/taskedit-panel.js");
+        var script = FakeDom + $"\nconst m = await import('{paths}'); const pa = await import('{parent}'); const p = await import('{panel}');\n{body}";
+        return node.RunJson(script);
     }
 
     private static string Json(JsonElement? r) => r!.Value.GetRawText();
@@ -234,9 +225,11 @@ public sealed class TaskEditPathsTests
     [Fact]
     public void Path_and_parent_css_uses_tokens_only_and_44px_phone_targets()
     {
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-path-text, \.te-path-input\s*\{[^}]*font-family: var\(--mono\)", css);
-        Assert.Matches(@"\.te-path-input, \.te-path-add, \.te-parent-select, \.te-parent-move\s*\{\s*height: var\(--h-touch\)", css);
-        Assert.DoesNotMatch(new Regex(@"\.te-(path|parent)[\w-]*[^{]*\{[^}]*#[0-9a-fA-F]{3,6}"), css);
+        var css = CssSheet.Load();
+        Assert.Equal("var(--mono)", css.Value(".te-path-text", "font-family"));
+        Assert.Equal("var(--mono)", css.Value(".te-path-input", "font-family"));
+        foreach (var selector in new[] { ".te-path-input", ".te-path-add", ".te-parent-select", ".te-parent-move" })
+            Assert.Equal("var(--h-touch)", css.Value(selector, "height", "(max-width: 640px)"));
+        Assert.Empty(css.RawColours(@"\.te-(path|parent)"));
     }
 }

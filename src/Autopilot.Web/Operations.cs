@@ -68,7 +68,41 @@ public sealed record ReleasesView(IReadOnlyList<ReleaseView> Releases, string? C
 
 public sealed record GroupingPreview(IReadOnlyList<GroupProposal> Groups, bool CanUndo);
 
-public sealed record TaskTreeCounts(int Done, int InProgress, int NeedsYou, int NotStarted);
+/// <summary>
+/// A group's leaf counts. <see cref="Done"/> is also the merged count (closed leaves). <see cref="Ready"/> counts open leaves that
+/// triage marked agent-ready and no job runs. <see cref="Open"/> is what a group pool run would take: the size of <see cref="GroupSelection.OpenLeaves"/>.
+/// </summary>
+public sealed record TaskTreeCounts(int Done, int InProgress, int NeedsYou, int NotStarted, int Ready = 0, int Open = 0);
+
+/// <summary>The one place that says which tasks of a group a pool run takes: every open leaf below it, at any depth.</summary>
+public static class GroupSelection
+{
+    /// <summary>The leaf tasks (no children) below a group, closed ones included.</summary>
+    public static IReadOnlyList<LocalTask> Leaves(TaskNode group)
+    {
+        var into = new List<LocalTask>();
+        Collect(group, into);
+        return into;
+    }
+
+    /// <summary>The open leaf tasks below a group: what <c>PoolOperations.RunGroup</c> adds and what the tree counts as the group's open count.</summary>
+    public static IReadOnlyList<LocalTask> OpenLeaves(TaskNode group) => [.. Leaves(group).Where(t => !t.Closed)];
+
+    private static void Collect(TaskNode node, List<LocalTask> into)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.IsGroup)
+            {
+                Collect(child, into);
+            }
+            else
+            {
+                into.Add(child.Task);
+            }
+        }
+    }
+}
 
 /// <summary>One node of the task tree. <see cref="Counts"/> is set on groups (tasks with children) only.</summary>
 public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Closed, string? Kind, TaskTreeCounts? Counts, IReadOnlyList<TaskTreeNode> Children)
@@ -81,6 +115,9 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
 
     /// <summary>True when the pool parked this task and it waits for a person.</summary>
     public bool Parked { get; init; }
+
+    /// <summary>True for an open leaf that triage marked agent-ready and no job runs.</summary>
+    public bool Ready { get; init; }
 
     /// <summary>Task ids this task waits for (from its depends-on labels).</summary>
     public IReadOnlyList<string> DependsOn { get; init; } = [];
@@ -436,6 +473,8 @@ public sealed class TaskOperations(WebUiOptions options)
 
         var parkedIds = new PoolStateStore(scope.Workspace, scope.Project.Key).Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var labelsById = entries.ToDictionary(e => e.Id, e => e.Labels ?? [], StringComparer.Ordinal);
+        var readyIds = entries.Where(i => i.Triage is { Label: "agent-ready" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        bool IsReady(LocalTask t) => !t.Closed && readyIds.Contains(t.Id) && !active.Contains(t.Id);
 
         TaskTreeNode Build(TaskNode node)
         {
@@ -446,11 +485,12 @@ public sealed class TaskOperations(WebUiOptions options)
             if (children.Count == 0)
             {
                 var bucket = t.Closed ? 0 : active.Contains(t.Id) ? 1 : needsYou.Contains(t.Id) ? 2 : 3;
-                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, DependsOn = dependsOn };
+                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, Ready = IsReady(t), DependsOn = dependsOn };
             }
 
             var counts = new TaskTreeCounts(
-                children.Sum(c => c.Leaf(0)), children.Sum(c => c.Leaf(1)), children.Sum(c => c.Leaf(2)), children.Sum(c => c.Leaf(3)));
+                children.Sum(c => c.Leaf(0)), children.Sum(c => c.Leaf(1)), children.Sum(c => c.Leaf(2)), children.Sum(c => c.Leaf(3)),
+                GroupSelection.Leaves(node).Count(IsReady), GroupSelection.OpenLeaves(node).Count);
             var total = counts.Done + counts.InProgress + counts.NeedsYou + counts.NotStarted;
             var word = counts.Done == total ? 0 : counts.InProgress > 0 ? 1 : counts.NeedsYou > 0 ? 2 : 3;
             return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word], Parked = parked, DependsOn = dependsOn };
@@ -1239,9 +1279,8 @@ public sealed class PoolOperations(WebUiOptions options)
     {
         var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
         var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
-        var leaves = new List<LocalTask>();
-        CollectLeaves(group, leaves);
-        var open = leaves.Where(t => !t.Closed).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        var leaves = GroupSelection.Leaves(group);
+        var open = GroupSelection.OpenLeaves(group).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
         if (open.Count == 0)
         {
             throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
@@ -1318,9 +1357,8 @@ public sealed class PoolOperations(WebUiOptions options)
         var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
         var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
 
-        var leaves = new List<LocalTask>();
-        CollectLeaves(group, leaves);
-        var open = leaves.Where(t => !t.Closed).ToList();
+        var leaves = GroupSelection.Leaves(group);
+        var open = GroupSelection.OpenLeaves(group);
         var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         var pool = ReadPool(scope);
@@ -1354,21 +1392,6 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         return null;
-    }
-
-    private static void CollectLeaves(TaskNode node, List<LocalTask> into)
-    {
-        foreach (var child in node.Children)
-        {
-            if (child.IsGroup)
-            {
-                CollectLeaves(child, into);
-            }
-            else
-            {
-                into.Add(child.Task);
-            }
-        }
     }
 
     public async Task<SchedulePlanView> PlanAsync(ProjectScope scope, ScheduleBody body, CancellationToken ct)
@@ -1497,7 +1520,7 @@ public sealed class PoolOperations(WebUiOptions options)
         });
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
             currentPause,
             parked,
             state.Decisions(50),
@@ -1527,6 +1550,10 @@ public sealed class PoolOperations(WebUiOptions options)
             LeftOver = leftOver,
         };
     }
+
+    // Task 663: a depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
+    private static bool KeepsOwnWait(string? detail) =>
+        detail is not null && (detail.StartsWith("waits for task ", StringComparison.Ordinal) || detail.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal));
 
     /// <summary>The queue in the pool's planned order (pool entries, then parked tasks no longer in it), each with one readiness word.</summary>
     private static List<PoolQueueTaskView> QueueOf(ProjectScope scope, PoolStateStore state, IReadOnlyList<ParkedTask> parked, IReadOnlyDictionary<string, WorkItemListEntry> entries)
@@ -1873,10 +1900,11 @@ public sealed class PoolOperations(WebUiOptions options)
 
     /// <summary>
     /// The status and sub-status a person pause shows: "Paused" with "finishing current tasks" while a task still
-    /// runs, and no sub-status once none does. Null when the pause is not a person pause.
+    /// runs, and no sub-status once none does. Task 663: any pause record counts (person, infrastructure, usage limit,
+    /// budget). Null when there is no pause record.
     /// </summary>
     public static (string Status, string SubStatus)? PersonPauseStatus(PoolPause? pause, IEnumerable<PoolSlot> slots) =>
-        pause is not null && PoolStateStore.IsPersonPause(pause)
+        pause is not null
             ? ("Paused", slots.Any(s => s.State == "running") ? PoolStateStore.FinishingCurrentTasks : nameof(PoolRunSubStatus.None))
             : null;
 
@@ -1909,7 +1937,7 @@ public sealed record RunOverview(
     IReadOnlyList<JobView> Jobs,
     RunStatus Status);
 
-public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate);
+public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate, int Regressions = 0);
 
 public sealed record JobView(JobRecord Job, string? LogTail);
 
@@ -1932,7 +1960,7 @@ public sealed class RunOperations(WebUiOptions options)
 
         return new RunOverview(
             scope.Runs.List(null, 100),
-            new RunStatsView(s.TotalRuns, s.GatePassed, s.GateRejected, s.Decided, s.Agreed, s.GateTooLenient, s.GateTooStrict, s.AgreementRate),
+            new RunStatsView(s.TotalRuns, s.GatePassed, s.GateRejected, s.Decided, s.Agreed, s.GateTooLenient, s.GateTooStrict, s.AgreementRate, s.Regressions),
             jobs,
             TaskOperations.Status(scope));
     }

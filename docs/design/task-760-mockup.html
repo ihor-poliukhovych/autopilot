@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 760 mockup: Knowledge page, "Changed this week" group</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --track: #c8c6c4; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --track: #605e5c; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+.light, .dark {
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent);
+  --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px;
+  --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans);
+}
+/* Phone frame: the touch query of app.css raises these. */
+.phone { --fs-body: 14px; --h-control: 44px; width: 375px; }
+
+body { margin: 0; padding: 24px; background: #8a8886; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+.doc { max-width: 1200px; margin: 0 auto; display: grid; gap: 24px; }
+.doc > header, .note { background: #fff; color: #201f1e; padding: 12px 16px; border-radius: 8px; }
+.doc h1 { margin: 0 0 4px; font-size: 20px; }
+.doc h2 { margin: 0 0 8px; font-size: 15px; }
+.row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.frame { padding: 16px; border-radius: 8px; }
+.frame-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+
+/* Classes of app.css used by the page (Knowledge page block and .tree-*). */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); }
+.kb-tree-card { padding: 0; overflow: hidden; width: 340px; }
+.phone .kb-tree-card { width: auto; }
+.kb-search { padding: var(--sp-8); }
+.kb-search-input { width: 100%; box-sizing: border-box; height: var(--h-control); padding: 0 var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--faint); font: var(--fs-body) var(--sans); display: flex; align-items: center; }
+.kb-nav { display: flex; align-items: center; gap: var(--sp-8); width: calc(100% - 12px); margin: var(--sp-6); padding: 0 var(--sp-10); height: 34px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--text); font: 600 var(--fs-body)/1 var(--sans); text-align: left; box-sizing: border-box; }
+.phone .kb-nav { min-height: var(--h-touch); }
+.kb-nav-label { flex: 1; }
+.kb-nav-count { font: 600 11px/1 var(--mono); padding: 3px 7px; border-radius: var(--radius-pill); background: var(--amber-soft); color: var(--amber-text); }
+.kb-tree { --tree-indent: 30px; border-top: 1px solid var(--line-soft); }
+.tree-row { position: relative; display: flex; align-items: center; gap: var(--sp-6); min-height: var(--h-control); height: var(--h-control); box-sizing: border-box; padding: 0 var(--sp-8) 0 calc(var(--sp-8) + var(--depth, 0) * var(--tree-indent)); font-size: var(--fs-body); border-left: 3px solid transparent; cursor: pointer; min-width: 0; }
+.phone .tree-row { min-height: var(--h-touch); height: auto; }
+.tree-row:hover { background: var(--raised); }
+.tree-row.selected { border-left-color: var(--blue); background: var(--sel); }
+.tree-row.focus { outline: 2px solid var(--blue); outline-offset: -2px; }
+.tree-chevron { color: var(--muted); padding: 0 var(--sp-4); }
+.tree-icon { flex: 0 0 auto; color: var(--muted); }
+.tree-group .tree-icon { color: var(--blue); }
+.tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-count { flex: 0 0 auto; white-space: nowrap; min-width: 18px; text-align: center; font-size: var(--fs-label); color: var(--muted); background: var(--line-soft); border-radius: var(--radius-pill); padding: 0 var(--sp-6); }
+.kb-tree .tree-group .tree-title { font-size: var(--fs-label); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.kb-pdot { flex: none; width: 7px; height: 7px; margin-right: var(--sp-4); border-radius: 50%; background: var(--blue); }
+.kb-tree .tree-entry.has-summary { height: auto; padding-block: var(--sp-4); }
+.kb-tree .kb-entry-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.kb-tree .kb-entry-summary { font-size: var(--fs-sm); line-height: 1.3; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* NEW (task 760): the date on the right of a row in the "Changed this week" group. */
+.kb-date { flex: none; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* NEW: the recent group gets a thin rule under it so the kind groups below read as a new section. */
+.kb-tree .kb-recent-end { border-bottom: 1px solid var(--line-soft); }
+</style>
+</head>
+<body>
+<div class="doc">
+<header>
+  <h1>Task 760: "Changed this week" at the top of the Knowledge list</h1>
+  <p>Only the left column of the Knowledge page changes. Today in the sample is 2026-12-06. The group holds entries whose front matter <code>updated</code> is from 2026-11-30 to 2026-12-06, newest first, the date on the right. Each entry also stays in its kind group below. Everything else on the page stays as it is.</p>
+</header>
+
+<!-- Symbols -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-group" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+  <symbol id="i-entry" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3M6.5 8h4M6.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+</svg>
+
+<section class="note">
+  <h2>1. Desktop, light and dark: the group is open, one entry is selected</h2>
+  <p>The selected entry is marked in both places it appears: in the group and in its kind group. The group row works like a kind group row: chevron, count, and it opens and closes with Enter, Space and the arrow keys.</p>
+</section>
+<div class="row">
+  <div class="frame light">
+    <div class="frame-label">Light, 340px left column</div>
+    <section class="card kb-tree-card">
+      <div class="kb-search"><div class="kb-search-input">Search entries</div></div>
+      <div class="kb-nav"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></div>
+      <div class="kb-tree" role="tree" aria-label="Knowledge entries by kind">
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" data-kind="recent" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Changed this week</span><span class="tree-count" aria-label="3 entries">3</span>
+        </div>
+        <div class="tree-row tree-entry selected" role="treeitem" aria-level="2" aria-selected="true" style="--depth:1" title="docs/knowledge/rules/naming.md">
+          <svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg>
+          <span class="tree-title">Naming of files and folders</span>
+          <span class="kb-date" title="Updated 2026-12-06">today</span>
+        </div>
+        <div class="tree-row tree-entry has-summary" role="treeitem" aria-level="2" aria-selected="false" style="--depth:1">
+          <svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg>
+          <span class="kb-entry-text"><span class="tree-title">Release checklist</span><span class="kb-entry-summary">What to check before a version goes out</span></span>
+          <span class="kb-pdot" role="img" aria-label="Pending in PR #12" title="Pending in PR #12"></span>
+          <span class="kb-date" title="Updated 2026-12-04">Dec 4</span>
+        </div>
+        <div class="tree-row tree-entry kb-recent-end" role="treeitem" aria-level="2" aria-selected="false" style="--depth:1">
+          <svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg>
+          <span class="tree-title">Sample glossary term with a long title that is cut at the end</span>
+          <span class="kb-date" title="Updated 2026-11-30">Nov 30</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">System</span><span class="tree-count">2</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Rules</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Commit messages</span></div>
+        <div class="tree-row tree-entry selected" role="treeitem" aria-level="2" aria-selected="true" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming of files and folders</span></div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Tests before merge</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Features</span><span class="tree-count">5</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Glossary</span><span class="tree-count">4</span>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="frame dark">
+    <div class="frame-label">Dark, keyboard focus on the group row</div>
+    <section class="card kb-tree-card">
+      <div class="kb-search"><div class="kb-search-input">Search entries</div></div>
+      <div class="kb-nav"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></div>
+      <div class="kb-tree" role="tree" aria-label="Knowledge entries by kind">
+        <div class="tree-row tree-group focus" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Changed this week</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-entry selected" role="treeitem" aria-level="2" aria-selected="true" style="--depth:1">
+          <svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg>
+          <span class="tree-title">Naming of files and folders</span><span class="kb-date">today</span>
+        </div>
+        <div class="tree-row tree-entry has-summary" role="treeitem" aria-level="2" style="--depth:1">
+          <svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg>
+          <span class="kb-entry-text"><span class="tree-title">Release checklist</span><span class="kb-entry-summary">What to check before a version goes out</span></span>
+          <span class="kb-pdot" role="img" aria-label="Pending in PR #12"></span><span class="kb-date">Dec 4</span>
+        </div>
+        <div class="tree-row tree-entry kb-recent-end" role="treeitem" aria-level="2" style="--depth:1">
+          <svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg>
+          <span class="tree-title">Sample glossary term with a long title that is cut at the end</span><span class="kb-date">Nov 30</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">System</span><span class="tree-count">2</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Rules</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Commit messages</span></div>
+        <div class="tree-row tree-entry selected" role="treeitem" aria-level="2" aria-selected="true" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming of files and folders</span></div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Tests before merge</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Features</span><span class="tree-count">5</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="note">
+  <h2>2. Closed group, and no change this week</h2>
+  <p>Closed: only the group row and its count show, and the page remembers the choice like the kind groups (<code>autopilot.kb.closed.&lt;key&gt;</code>). With nothing updated in the last 7 days the group is not drawn at all: no empty row and no message. While the search box has text, the search results replace the whole list, this group included.</p>
+</section>
+<div class="row">
+  <div class="frame light">
+    <div class="frame-label">Light, group closed</div>
+    <section class="card kb-tree-card">
+      <div class="kb-tree" role="tree">
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Changed this week</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">System</span><span class="tree-count">2</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Rules</span><span class="tree-count">3</span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="frame dark">
+    <div class="frame-label">Dark, nothing changed this week (no group)</div>
+    <section class="card kb-tree-card">
+      <div class="kb-tree" role="tree">
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">System</span><span class="tree-count">2</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Rules</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Features</span><span class="tree-count">5</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<section class="note">
+  <h2>3. Phone, 375px: the list screen</h2>
+  <p>Rows are at least 44px high. The title is cut with an ellipsis, so the date always stays visible on the right.</p>
+</section>
+<div class="row">
+  <div class="frame light phone">
+    <div class="frame-label">Light, 375px</div>
+    <section class="card kb-tree-card">
+      <div class="kb-search"><div class="kb-search-input">Search entries</div></div>
+      <div class="kb-nav"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></div>
+      <div class="kb-tree" role="tree">
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Changed this week</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming of files and folders</span><span class="kb-date">today</span></div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Release checklist</span><span class="kb-pdot" role="img" aria-label="Pending in PR #12"></span><span class="kb-date">Dec 4</span></div>
+        <div class="tree-row tree-entry kb-recent-end" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Sample glossary term with a long title that is cut</span><span class="kb-date">Nov 30</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">System</span><span class="tree-count">2</span>
+        </div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Rules</span><span class="tree-count">3</span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="frame dark phone">
+    <div class="frame-label">Dark, 375px</div>
+    <section class="card kb-tree-card">
+      <div class="kb-search"><div class="kb-search-input">Search entries</div></div>
+      <div class="kb-nav"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></div>
+      <div class="kb-tree" role="tree">
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="true" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▾</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">Changed this week</span><span class="tree-count">3</span>
+        </div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Naming of files and folders</span><span class="kb-date">today</span></div>
+        <div class="tree-row tree-entry" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Release checklist</span><span class="kb-pdot" role="img" aria-label="Pending in PR #12"></span><span class="kb-date">Dec 4</span></div>
+        <div class="tree-row tree-entry kb-recent-end" role="treeitem" aria-level="2" style="--depth:1"><svg class="tree-icon" width="14" height="14"><use href="#i-entry"/></svg><span class="tree-title">Sample glossary term with a long title that is cut</span><span class="kb-date">Nov 30</span></div>
+        <div class="tree-row tree-group" role="treeitem" aria-level="1" aria-expanded="false" style="--depth:0">
+          <span class="tree-chevron" aria-hidden="true">▸</span><svg class="tree-icon" width="14" height="14"><use href="#i-group"/></svg>
+          <span class="tree-title">System</span><span class="tree-count">2</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</div>
+</body>
+</html>

@@ -38,10 +38,10 @@ function answerQuote(q) {
 /** "Change the answer": opens a small form that saves through the same answer endpoint as the Inbox card. */
 function changeAnswer(q, ctx) {
   const holder = h('div', { class: 'q-change' });
-  const button = h('button', { type: 'button', class: 'link', 'data-action': 'change-answer', onclick: () => {
+  const button = h('button', { type: 'button', class: 'bt g', 'data-action': 'change-answer', onclick: () => {
     const text = h('textarea', { rows: 3, 'aria-label': 'Your new answer' });
     text.value = q.answer;
-    const save = h('button', { type: 'button', class: 'primary sm', 'data-action': 'save-new-answer', onclick: () => busy(save, async () => {
+    const save = h('button', { type: 'button', class: 'bt p', 'data-action': 'save-new-answer', onclick: () => busy(save, async () => {
       const value = text.value.trim();
       if (!value) { toast('Write an answer first.', true); return; }
       try {
@@ -50,7 +50,7 @@ function changeAnswer(q, ctx) {
         if (ctx.onChanged) await ctx.onChanged();
       } catch (e) { toast(e.message, true); }
     }) }, 'Save answer');
-    holder.replaceChildren(text, h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'sm', onclick: () => holder.replaceChildren(button) }, 'Cancel')));
+    holder.replaceChildren(text, h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'bt', onclick: () => holder.replaceChildren(button) }, 'Cancel')));
   } }, 'Change the answer');
   holder.append(button);
   return holder;
@@ -124,6 +124,10 @@ export function gateChecks(detail, baseText) {
     g.testCountsKnown ? ` · ${g.testCountBefore} tests before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''));
   const sizeBad = findings.some(f => /size|file|line/i.test(f.ruleId || f.rule || ''));
   checks.push(lineOf('Size', sizeBad, `${g.filesChanged} files · ${g.sourceLinesChanged} source lines · ${g.testLinesChanged} test lines`));
+  if ((g.limits || []).length) {
+    checks.push(lineOf('Limits', false, h('span', { 'data-part': 'gate-limits' },
+      g.limits.map(l => h('div', {}, `${l.used} of ${l.limit} ${l.name} (${l.source})`)))));
+  }
   const pathBad = findings.some(f => /path|writable|forbidden/i.test(f.ruleId || f.rule || ''));
   checks.push(lineOf('Paths', pathBad, pathBad ? 'Some files are outside the writable paths' : 'All inside the writable paths'));
   if (detail.base) checks.push(lineOf('Base', false, h('code', {}, baseText(detail.base))));
@@ -169,7 +173,7 @@ export function resultRows({ result, note, next }) {
   if (next) {
     rows.push(h('dt', {}, 'Next'),
       h('dd', { 'data-row': 'next' }, next.text ? [next.text, ' '] : null,
-        h('button', { type: 'button', class: 'primary sm', 'data-action': 'result-next', disabled: !!next.disabled, title: next.disabled || '', onclick: next.onclick }, next.label)));
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'result-next', disabled: !!next.disabled, title: next.disabled || '', onclick: next.onclick }, next.label)));
   }
   return h('dl', { class: 'facts pdetail-rows result-rows' }, rows);
 }

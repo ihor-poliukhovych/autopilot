@@ -207,6 +207,39 @@ public sealed class ProjectAndWizardTests
     }
 
     [Fact]
+    public async Task Import_with_a_release_passes_its_iteration_and_an_unknown_release_imports_nothing()
+    {
+        await using var ui = new UiFixture();
+        var ado = new { organizationUrl = "https://dev.azure.com/acme", project = "Shop", repository = "shop", auth = "az" };
+        await ui.PostAsync("/api/projects", ui.Draft("shop", "azure-devops", ado));
+
+        var (status, body) = await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = false, release = "9.9" });
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("9.9", body.GetProperty("error").GetString());
+        Assert.Null(ui.Ado.SeenDryRun);
+
+        var folder = ui.Workspace.ProjectFolder("shop");
+        ConfigLoader.Save(ConfigLoader.Load(ui.RepoFolder, folder) with
+        {
+            Releases = new ReleasesConfig
+            {
+                Items =
+                [
+                    new ReleaseConfig { Name = "7.14", Branch = "release/7.14", Iteration = "Shop\\7.14" },
+                    new ReleaseConfig { Name = "7.15", Branch = "release/7.15" },
+                ],
+            },
+        }, ui.RepoFolder, folder);
+
+        await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = true, release = "7.14" });
+        Assert.Equal("Shop\\7.14", ui.Ado.SeenIteration);
+        await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = true, release = "7.15" });
+        Assert.Null(ui.Ado.SeenIteration);
+        await ui.PostAsync("/api/projects/shop/azure-devops/import", new { dryRun = true });
+        Assert.Null(ui.Ado.SeenIteration);
+    }
+
+    [Fact]
     public async Task Settings_are_saved_through_the_same_draft_and_bad_values_change_nothing()
     {
         await using var ui = new UiFixture();
@@ -272,11 +305,12 @@ public sealed class ProjectAndWizardTests
         var draft = await LoadDraftAsync(ui);
         draft["maxFilesChanged"] = 200;
         draft["maxSourceLinesChanged"] = 10;
+        var sent = DateTimeOffset.UtcNow;
         var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
         Assert.True(status == HttpStatusCode.OK, body.ToString());
 
         var after = ConfigLoader.Load(ui.RepoFolder, folder);
-        Assert.Equal((200, 10), (after.Gate.MaxFilesChanged, after.Gate.MaxSourceLinesChanged));
+        Assert.Equal((200, 10),(after.Gate.MaxFilesChanged, after.Gate.MaxSourceLinesChanged));
         var expected = before with { Gate = before.Gate with { MaxFilesChanged = 200, MaxSourceLinesChanged = 10 } };
         Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected), System.Text.Json.JsonSerializer.Serialize(after));
 
@@ -284,7 +318,60 @@ public sealed class ProjectAndWizardTests
         Assert.Equal(2, history.Count);
         var files = Assert.Single(history, c => c.Field == "gate.maxFilesChanged");
         Assert.Equal(("6", "200"), (files.OldValue, files.NewValue));
-        Assert.True(files.At > DateTimeOffset.UtcNow.AddMinutes(-5));
+        Assert.InRange(files.At, sent, DateTimeOffset.UtcNow);
+    }
+
+    [Fact]
+    public async Task Changing_only_the_gate_preset_moves_the_limits_and_an_unknown_preset_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var folder = ui.Workspace.ProjectFolder("demo");
+        var draft = await LoadDraftAsync(ui);
+        draft["gatePreset"] = "large";
+        var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.True(status == HttpStatusCode.OK, body.ToString());
+        var saved = ConfigLoader.Load(ui.RepoFolder, folder);
+        Assert.Equal("large", saved.Gate.Preset);
+        Assert.Equal((15, 600), (saved.Gate.MaxFilesChanged, saved.Gate.MaxSourceLinesChanged));
+        Assert.Null(saved.Gate.ConfiguredMaxFilesChanged);
+        Assert.Null(saved.Gate.ConfiguredMaxSourceLinesChanged);
+
+        draft = await LoadDraftAsync(ui);
+        draft["gatePreset"] = "huge";
+        (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("gate.preset", body.ToString());
+        Assert.Equal("large", ConfigLoader.Load(ui.RepoFolder, folder).Gate.Preset);
+    }
+
+    [Fact]
+    public async Task A_wizard_project_saves_only_the_preset_and_its_limits_name_it_as_the_source()
+    {
+        await using var ui = new UiFixture();
+        var folder = ui.Workspace.ProjectFolder("demo");
+        var (_, analyzed) = await ui.PostAsync("/api/wizard/analyze", new { folder = ui.RepoFolder });
+        var wizard = System.Text.Json.Nodes.JsonNode.Parse(analyzed.GetProperty("draft").GetRawText())!;
+        Assert.Equal("normal", wizard["gatePreset"]!.GetValue<string>());
+
+        // The wizard posts the analyzed draft back, with what the person filled in.
+        wizard["key"] = "demo";
+        wizard["buildCommand"] = "dotnet build";
+        wizard["testCommand"] = "dotnet test";
+        wizard["writablePaths"] = new System.Text.Json.Nodes.JsonArray("src/**");
+        var (status, body) = await ui.PostAsync("/api/projects", wizard);
+        Assert.True(status == HttpStatusCode.Created, body.ToString());
+
+        // Outside gate.presets the file holds no limit numbers.
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigLoader.ConfigPath(ui.RepoFolder, folder)))!["gate"]!.AsObject();
+        Assert.Equal("normal", file["preset"]!.GetValue<string>());
+        Assert.False(file.ContainsKey("maxFilesChanged"));
+        Assert.False(file.ContainsKey("maxSourceLinesChanged"));
+        var gate = ConfigLoader.Load(ui.RepoFolder, folder).Gate;
+        Assert.Null(gate.ConfiguredMaxFilesChanged);
+        Assert.Null(gate.ConfiguredMaxSourceLinesChanged);
+        var limits = Autopilot.Core.Gate.GateLimitResolver.Resolve(null, gate);
+        Assert.Equal(("preset normal", "preset normal"), (limits.FilesSource, limits.SourceLinesSource));
     }
 
     [Fact]

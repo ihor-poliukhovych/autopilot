@@ -44,7 +44,54 @@ public static class McpCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("mcp", "MCP servers that Claude Code starts during an agent run.") { diagnostics };
+        var kb = new Command("kb", "Serve the project's knowledge base (kb_search and kb_read only) as a read-only MCP server over stdio, for the Ask box.");
+        kb.SetAction(async (parse, ct) =>
+        {
+            var target = projectOption.Resolve(parse);
+            var workspace = target.Workspace ?? projectOption.OpenWorkspace(parse);
+            var index = Path.Combine(Path.GetTempPath(), "autopilot-kb-ask", $"index-{Guid.NewGuid():N}.db");
+            try
+            {
+                var connector = new Autopilot.Core.Tools.KbToolConnector(target.RepoRoot, null, index,
+                    new Autopilot.Core.Knowledge.KbProposalStore(workspace, target.Project?.Key ?? "ask"), "ask");
+                await KbMcpServer.RunStdioAsync(connector, ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                foreach (var file in new[] { index, index + "-wal", index + "-shm", index + "-journal" })
+                {
+                    try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* a temp file */ }
+                }
+            }
+
+            return ExitCodes.Ok;
+        });
+
+        return new Command("mcp", "MCP servers that Claude Code starts during an agent run.") { diagnostics, kb };
+    }
+}
+
+public static class KbServerCommand
+{
+    /// <summary>The program and arguments Claude Code runs to start <c>autopilot mcp kb</c> for a workspace project.</summary>
+    public static McpServerSpec Build(string? processPath, string? entryAssemblyPath, string projectKey, string workspaceRoot, Func<string, bool>? fileExists = null)
+    {
+        if (string.IsNullOrEmpty(processPath))
+        {
+            throw new InvalidOperationException("Cannot tell which program is running, so the knowledge base server command cannot be built.");
+        }
+
+        fileExists ??= File.Exists;
+        string[] serverArgs = ["mcp", "kb", "--project", projectKey, "--workspace", workspaceRoot];
+        if (string.Equals(Path.GetFileNameWithoutExtension(processPath), "dotnet", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrEmpty(entryAssemblyPath))
+        {
+            var appHost = HookCommandLine.AppHostPath(entryAssemblyPath, OperatingSystem.IsWindows());
+            return appHost is not null && fileExists(appHost)
+                ? new McpServerSpec(appHost, serverArgs)
+                : new McpServerSpec(processPath, [entryAssemblyPath, .. serverArgs]);
+        }
+
+        return new McpServerSpec(processPath, serverArgs);
     }
 }
 

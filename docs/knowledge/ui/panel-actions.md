@@ -29,6 +29,14 @@ A panel does not show every action at once. It shows where the task is and the o
    (red outline, never filled), icon-only `.bt.i` with a title. No `class: 'link'` buttons for actions: a link only
    goes somewhere (Open in a new tab is an icon button ↗ next to ✕).
 
+Built (task 786): `editButton` in `pipeline.js` is the pencil (`.bt.i`, `data-action="edit-task"`); the head one
+(`data-part="head-edit"`) opens the Task tab from another tab, or presses the Description one
+(`data-part="description-edit"`) on the Task tab. Open in a new tab is `a.bt.i` next to the close `button.bt.i`. The
+buttons of the panels and of the files they draw (`tasks.js`, `pipeline.js`, `taskedit-*.js`, `acceptance.js`,
+`linecomments.js`, `logviewer.js`, `modelpanel.js`, `taskcomments.js`, `taskquestions.js`) use no old class;
+`PanelButtonSystemTests` renders both panels and fails on one, and `OldButtonClassGuardTests` keeps the files off its
+allowlist. A needs-a-person state has no Edit button in the bar: the pencil is the way in.
+
 ## The bar per state
 
 | State | Sentence | Primary | Second |
@@ -36,13 +44,21 @@ A panel does not show every action at once. It shows where the task is and the o
 | Not triaged | Not triaged yet | Triage | |
 | Agent-ready | Ready for an agent | Start | Queue |
 | Triage is stale | The text changed after triage | Re-triage | |
-| Needs a person | Waits on you, and what is missing | Edit task | |
+| Needs a person | Waits on you, and what is missing | none; the pencil next to the title opens the edit form | |
 | Queued, pool stopped or paused | Queued, the pool is stopped; the place in the queue | Run pool | |
 | Running | The step and how long it runs, with the step dots | none; Stop as `.bt.dz` | |
 | Merged | Merged in PR #n | Close task | |
 | Closed | Closed and the day | none; Reopen as `.bt` | |
 
 Close task is primary only when the task is merged. In every other state it waits in ⋯ with its confirm.
+
+## Code
+
+`js/nextbar.js`: `barModel(next, item)` is the pure state-to-bar table, `nextBar(key, item, next, ctx)` draws it.
+`detailPanel` in `pipeline.js` calls it once under the title and meta line, outside the tab content, with the `next`
+from `nextState` (states: not-triaged, triaging, agent-ready, stale, needs-human, pool-stopped, queued, running, merged,
+closed). Merged is the card status pill "Merged". Stop of a job goes through `stop()` (confirm); a pool slot pauses the
+pool now. Tests: `NextBarTests`.
 
 ## The group panel
 
@@ -52,6 +68,11 @@ Close task is primary only when the task is merged. In every other state it wait
 - ⋯: New sub-group, Move group….
 - Adding a task is the last row of the group's task list: "+ Add a task to this group". Each row shows its state on
   the right (merged, ready, waits on you).
+
+Built (task 787): the button reads "Run N open", not "Run N ready" (decided by the pool master). N is the group run's own
+selection, every open leaf at any depth, from one helper (`GroupSelection.OpenLeaves` in `Operations.cs`) that
+`PoolOperations.RunGroup`, the run summary and the task tree all use. The tree's group `counts` also carry `ready`
+(open, agent-ready, no job running) and `open`; `done` is the merged count. A leaf node has `ready` too, for the row state.
 
 ## Names
 

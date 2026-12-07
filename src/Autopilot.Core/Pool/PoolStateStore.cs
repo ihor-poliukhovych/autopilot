@@ -31,6 +31,18 @@ public sealed record PoolDecision(
     DateTimeOffset? RevertedAt,
     bool SelfAnsweredForHuman = false);
 
+/// <summary>Why a task was not active (task 817). None of this time counts against its hours.</summary>
+public static class TaskWaitKinds
+{
+    public const string Gate = "gate";
+    public const string Parked = "parked";
+    public const string Queued = "queued";
+
+    /// <summary>The master's decision window holds the task.</summary>
+    public const string Held = "held";
+    public const string UsageLimit = "usage-limit";
+}
+
 /// <summary>A task the pool left for a person.</summary>
 public sealed record ParkedTask(string WorkItemId, string? Category, string Reason, DateTimeOffset ParkedAt, string? Code = null);
 
@@ -254,6 +266,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT note FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i ORDER BY id", ("$k", projectKey), ("$i", workItemId));
     }
 
+    /// <summary>Stores a regression link for a task whose merge was undone or whose check after the merge failed (task 681). It only records.</summary>
+    public bool RecordRegression(string workItemId, string kind) =>
+        new Runs.RegressionStore(workspace, projectKey).Record(workItemId, kind);
+
     /// <summary>Forgets the notes of a task, for example once its draft is published.</summary>
     public void ClearNotes(string workItemId)
     {
@@ -355,6 +371,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         Db.Execute(connection, "INSERT INTO pool_parked (project_key, work_item_id, category, reason, parked_at, code) VALUES ($k, $i, $c, $r, $t, $code)",
             ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)),
             ("$code", code is { } c ? ParkCodes.Name(c) : null));
+        StartTaskIdle(workItemId, TaskWaitKinds.Parked, at);
     }
 
     /// <summary>
@@ -720,6 +737,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
                 ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool; the next run continues from the work saved so far."),
                 ("$k", projectKey), ("$i", slot.Id));
             interrupted.Add(slot.Id);
+            StartTaskIdle(slot.Id, TaskWaitKinds.Queued, seen);
         }
 
         Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND state = 'waiting'", ("$k", projectKey));
@@ -835,6 +853,18 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     /// <summary>
+    /// Gives back the newest run of a task that <see cref="CountAgentRun"/> reserved for <paramref name="kind"/>, when the
+    /// agent never got to work (a usage limit, ADR 0059). True when a run was removed.
+    /// </summary>
+    public bool ReleaseAgentRun(string workItemId, string kind)
+    {
+        using var connection = workspace.Open();
+        return Db.Execute(connection,
+            "DELETE FROM pool_agent_runs WHERE rowid = (SELECT rowid FROM pool_agent_runs WHERE project_key = $k AND work_item_id = $i AND kind = $kind ORDER BY started_at DESC, rowid DESC LIMIT 1)",
+            ("$k", projectKey), ("$i", workItemId), ("$kind", kind)) > 0;
+    }
+
+    /// <summary>
     /// When the budget of <paramref name="max"/> agent runs in 24 hours has room again: the moment the oldest run
     /// that still counts leaves the window. Null while there is room now.
     /// </summary>
@@ -899,11 +929,33 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         )
         """;
 
+    // The kind column came with task 817; a row without one (or written by an older build) is a gate wait.
+    // pool_task_idle holds the one interval of a task that is still going on.
+    private static void EnsureWaits(SqliteConnection connection)
+    {
+        Db.Execute(connection, CreateTaskWaits);
+        if (Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM pragma_table_info('pool_task_waits') WHERE name = 'kind'").FirstOrDefault() == 0)
+        {
+            Db.Execute(connection, "ALTER TABLE pool_task_waits ADD COLUMN kind TEXT NULL");
+        }
+
+        Db.Execute(connection, """
+            CREATE TABLE IF NOT EXISTS pool_task_idle (
+                project_key TEXT NOT NULL,
+                work_item_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                since TEXT NOT NULL,
+                PRIMARY KEY (project_key, work_item_id)
+            )
+            """);
+    }
+
     /// <summary>
-    /// Stores that the task's gate waited for another task's build and test (ADR 0052): from <paramref name="started"/>,
-    /// for <paramref name="waited"/>. That time does not count against the task's hours.
+    /// Stores time the task was not active, from <paramref name="started"/> for <paramref name="waited"/>: its gate waited
+    /// for another task's build and test (ADR 0052), or it was parked, queued, held or paused (see <see cref="TaskWaitKinds"/>).
+    /// That time does not count against the task's hours.
     /// </summary>
-    public void AddTaskWait(string workItemId, DateTimeOffset started, TimeSpan waited)
+    public void AddTaskWait(string workItemId, DateTimeOffset started, TimeSpan waited, string kind = TaskWaitKinds.Gate)
     {
         if (waited <= TimeSpan.Zero)
         {
@@ -911,20 +963,74 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateTaskWaits);
-        Db.Execute(connection, "INSERT INTO pool_task_waits (project_key, work_item_id, started_at, seconds) VALUES ($k, $i, $t, $s)",
-            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(started)), ("$s", (long)Math.Round(waited.TotalSeconds)));
+        EnsureWaits(connection);
+        Db.Execute(connection, "INSERT INTO pool_task_waits (project_key, work_item_id, started_at, seconds, kind) VALUES ($k, $i, $t, $s, $kind)",
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(started)), ("$s", (long)Math.Round(waited.TotalSeconds)), ("$kind", kind));
     }
 
-    /// <summary>The waits of the tasks' gates, oldest first. <paramref name="workItemId"/> narrows it to one task.</summary>
-    public IReadOnlyList<(string WorkItemId, DateTimeOffset StartedAt, TimeSpan Waited)> TaskWaits(string? workItemId = null)
+    /// <summary>The stored waits of the tasks, oldest first. <paramref name="workItemId"/> narrows it to one task.</summary>
+    public IReadOnlyList<(string WorkItemId, DateTimeOffset StartedAt, TimeSpan Waited, string Kind)> TaskWaits(string? workItemId = null)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateTaskWaits);
-        var rows = Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1)), TimeSpan.FromSeconds(r.GetInt64(2))),
-            "SELECT work_item_id, started_at, seconds FROM pool_task_waits WHERE project_key = $k" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
+        EnsureWaits(connection);
+        var rows = Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1)), TimeSpan.FromSeconds(r.GetInt64(2)), Db.StringOrNull(r, 3) ?? TaskWaitKinds.Gate),
+            "SELECT work_item_id, started_at, seconds, kind FROM pool_task_waits WHERE project_key = $k" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
             ("$k", projectKey), ("$i", workItemId));
         return [.. rows.OrderBy(r => r.Item2)];
+    }
+
+    /// <summary>
+    /// The task is not worked on from <paramref name="at"/>, until <see cref="EndTaskIdle"/>. A call with another kind
+    /// stores the interval so far and goes on with the new kind; the same kind changes nothing.
+    /// </summary>
+    public void StartTaskIdle(string workItemId, string kind, DateTimeOffset at)
+    {
+        var open = TaskIdle(workItemId).FirstOrDefault();
+        if (open.Kind is not null)
+        {
+            if (open.Kind == kind || at < open.Since)
+            {
+                return;
+            }
+
+            AddTaskWait(workItemId, open.Since, at - open.Since, open.Kind);
+        }
+
+        using var connection = workspace.Open();
+        EnsureWaits(connection);
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_task_idle (project_key, work_item_id, kind, since) VALUES ($k, $i, $kind, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>The task is worked on again: stores the interval that was going on.</summary>
+    public void EndTaskIdle(string workItemId, DateTimeOffset at)
+    {
+        var open = TaskIdle(workItemId).FirstOrDefault();
+        if (open.Kind is null)
+        {
+            return;
+        }
+
+        AddTaskWait(workItemId, open.Since, at - open.Since, open.Kind);
+        using var connection = workspace.Open();
+        Db.Execute(connection, "DELETE FROM pool_task_idle WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>The intervals still going on. <paramref name="workItemId"/> narrows it to one task.</summary>
+    public IReadOnlyList<(string WorkItemId, string Kind, DateTimeOffset Since)> TaskIdle(string? workItemId = null)
+    {
+        using var connection = workspace.Open();
+        EnsureWaits(connection);
+        return Db.Query(connection, r => (r.GetString(0), r.GetString(1), Db.ParseStamp(r.GetString(2))),
+            "SELECT work_item_id, kind, since FROM pool_task_idle WHERE project_key = $k" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
+            ("$k", projectKey), ("$i", workItemId));
+    }
+
+    /// <summary>The stored run steps of the tasks (<c>agent_runs</c>). <paramref name="workItemId"/> narrows it to one task.</summary>
+    public IReadOnlyList<Runs.AgentRunRecord> TaskSteps(string? workItemId = null)
+    {
+        var steps = new Runs.AgentRunStore(workspace, projectKey);
+        return workItemId is null ? steps.All() : steps.ForTask(workItemId);
     }
 
     /// <summary>Starts a fresh budget for the task: runs before <paramref name="at"/> no longer count.</summary>

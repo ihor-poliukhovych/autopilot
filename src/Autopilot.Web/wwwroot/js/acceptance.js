@@ -64,7 +64,7 @@ const circle = (state, n) => h('span', { class: `num${state === 'passed' ? ' ok'
 function clampedText(text, long = LONG_ROW) {
   const body = h('span', { class: text.length > long ? 'clamp' : '' }, text);
   if (text.length <= long) return body;
-  const more = h('button', { type: 'button', class: 'link more', 'data-action': 'show-more', 'aria-expanded': 'false', onclick: () => {
+  const more = h('button', { type: 'button', class: 'bt g more', 'data-action': 'show-more', 'aria-expanded': 'false', onclick: () => {
     const open = body.classList.contains('clamp');
     body.classList.toggle('clamp', !open);
     more.setAttribute('aria-expanded', String(open));
@@ -82,7 +82,7 @@ function clampedText(text, long = LONG_ROW) {
 export function acceptanceBlock(items, criteria, opts = {}) {
   const list = items || [];
   const states = opts.states || [];
-  const edit = opts.onEdit ? h('button', { type: 'button', class: 'link act', 'data-action': 'edit-at', onclick: opts.onEdit }, 'Edit') : null;
+  const edit = opts.onEdit ? h('button', { type: 'button', class: 'bt g act', 'data-action': 'edit-at', onclick: opts.onEdit }, 'Edit') : null;
   const at = list.length
     ? h('ol', { class: 'at-list ol', 'data-part': 'at-list' }, list.map((t, i) => {
       const st = states[i] || null;
@@ -90,14 +90,14 @@ export function acceptanceBlock(items, criteria, opts = {}) {
       return h('li', { class: 'at-row' }, circle(st && st.state, i + 1), h('span', {}, t), h('span', { class: `st ${st ? (st.state === 'passed' ? 'ok' : 'bad') : ''}` }, label));
     }))
     : h('div', { class: 'at-empty empty', 'data-part': 'at-empty' }, 'No acceptance tests yet.',
-      opts.onEdit ? h('button', { type: 'button', class: 'sm', 'data-action': 'add-at', onclick: opts.onEdit }, 'Add acceptance tests') : null);
+      opts.onEdit ? h('button', { type: 'button', class: 'bt', 'data-action': 'add-at', onclick: opts.onEdit }, 'Add acceptance tests') : null);
   let tri = null;
   if (criteria && criteria.length) {
     const rows = criteria.map((t, i) => h('li', { class: 'at-row' }, circle(null, i + 1), clampedText(t), h('span', {})));
     const list2 = h('ol', { class: 'at-list at-triage ol', 'data-part': 'triage-criteria' }, rows.slice(0, FIRST_CRITERIA));
     if (rows.length > FIRST_CRITERIA) {
       const rest = rows.length - FIRST_CRITERIA;
-      const more = h('button', { type: 'button', class: 'link more', 'data-action': 'show-criteria', onclick: () => { more.parentElement.remove(); list2.append(...rows.slice(FIRST_CRITERIA)); } }, `Show ${rest} more`);
+      const more = h('button', { type: 'button', class: 'bt g more', 'data-action': 'show-criteria', onclick: () => { more.parentElement.remove(); list2.append(...rows.slice(FIRST_CRITERIA)); } }, `Show ${rest} more`);
       list2.append(h('li', { class: 'at-row at-more' }, h('span', {}), more, h('span', {})));
     }
     tri = list2;

@@ -8,7 +8,7 @@ namespace Autopilot.Web.Tests;
 /// Runs the special-line parser, the helper bar and the 'Read from the text' strip (js/taskedit-lines.js) in Node
 /// on a tiny fake DOM. The Node tests do nothing on a machine without Node.
 /// </summary>
-public sealed class TaskEditLinesTests
+public sealed class TaskEditLinesTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -33,27 +33,18 @@ public sealed class TaskEditLinesTests
         const texts = (el, c) => cls(el, c).map(e => e.textContent);
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var lines = new Uri(WwwrootFiles.FullPath("js/taskedit-lines.js")).AbsoluteUri;
-        var editor = new Uri(WwwrootFiles.FullPath("js/taskedit-editor.js")).AbsoluteUri;
-        var store = new Uri(WwwrootFiles.FullPath("js/taskedit-store.js")).AbsoluteUri;
-        var shell = new Uri(WwwrootFiles.FullPath("js/taskedit.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst m = await import('{lines}'); const ed = await import('{editor}'); const st = await import('{store}'); const sh = await import('{shell}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditLinesTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var lines = NodeRunner.Wwwroot("js/taskedit-lines.js");
+        var editor = NodeRunner.Wwwroot("js/taskedit-editor.js");
+        var store = NodeRunner.Wwwroot("js/taskedit-store.js");
+        var shell = NodeRunner.Wwwroot("js/taskedit.js");
+        var script = FakeDom + $"\nconst m = await import('{lines}'); const ed = await import('{editor}'); const st = await import('{store}'); const sh = await import('{shell}');\n{body}";
+        return node.RunJson(script);
     }
 
     private static string Json(JsonElement? r) => r!.Value.GetRawText();
@@ -248,10 +239,12 @@ public sealed class TaskEditLinesTests
     [Fact]
     public void Helper_and_strip_css_use_tokens_only_and_44px_phone_targets()
     {
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-read-warn\s*\{[^}]*color: var\(--amber-text\); background: var\(--amber-soft\)", css);
-        Assert.Matches(@"\.te-read-ok\s*\{[^}]*color: var\(--green\)", css);
-        Assert.Matches(@"@media \(max-width: 640px\)\s*\{\s*\.te-helper-btn\s*\{\s*height: var\(--h-touch\); min-width: var\(--h-touch\)", css);
-        Assert.DoesNotMatch(new Regex(@"\.te-(helper|read)[\w-]*[^{]*\{[^}]*(#[0-9a-fA-F]{3,6}|rgb)"), css);
+        var css = CssSheet.Load();
+        Assert.Equal("var(--amber-text)", css.Value(".te-read-warn", "color"));
+        Assert.Equal("var(--amber-soft)", css.Value(".te-read-warn", "background"));
+        Assert.Equal("var(--green)", css.Value(".te-read-ok", "color"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-helper-btn", "height", "(max-width: 640px)"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-helper-btn", "min-width", "(max-width: 640px)"));
+        Assert.Empty(css.RawColours(@"\.te-(helper|read)", includeRgb: true));
     }
 }

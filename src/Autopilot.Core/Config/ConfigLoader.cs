@@ -58,8 +58,9 @@ public static class ConfigLoader
 
             var merged = JsonSerializer.SerializeToNode(new AutopilotConfig(), JsonOptions)!.AsObject();
             MergeInto(merged, user);
-            return merged.Deserialize<AutopilotConfig>(JsonOptions)
+            var config = merged.Deserialize<AutopilotConfig>(JsonOptions)
                 ?? throw new ConfigException($"{source} is empty.");
+            return ApplyGatePreset(config);
         }
         catch (JsonException ex)
         {
@@ -67,6 +68,14 @@ public static class ConfigLoader
             throw new ConfigException($"{source} is not valid JSON{where}: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The preset step: a limit counts as the project's own setting only when the file sets it and it differs from
+    /// what applies without it (the preset's value, or the built-in default). Anything else is dropped here, so the
+    /// preset or the default is its source and a later change of gate.preset moves it.
+    /// </summary>
+    private static AutopilotConfig ApplyGatePreset(AutopilotConfig config) =>
+        config.Gate is null ? config : config with { Gate = Autopilot.Core.Gate.GateLimitResolver.DropRedundant(config.Gate) };
 
     /// <summary>Copies <paramref name="overlay"/> onto <paramref name="target"/>: objects merge, everything else replaces. Keys match ignoring case.</summary>
     public static void MergeInto(JsonObject target, JsonObject overlay)
@@ -236,6 +245,24 @@ public static class ConfigLoader
             AddIfNotPositive(problems, "gate.maxFilesChanged", config.Gate.MaxFilesChanged);
             AddIfNotPositive(problems, "gate.maxSourceLinesChanged", config.Gate.MaxSourceLinesChanged);
             AddIfNotPositive(problems, "gate.maxSliceMultiplier", config.Gate.MaxSliceMultiplier);
+            foreach (var (name, preset) in config.Gate.Presets ?? new Dictionary<string, GatePreset>())
+            {
+                if (preset is null)
+                {
+                    problems.Add($"gate.presets.{name} is empty. Give it maxFilesChanged and maxSourceLinesChanged.");
+                    continue;
+                }
+
+                AddIfNotPositive(problems, $"gate.presets.{name}.maxFilesChanged", preset.MaxFilesChanged);
+                AddIfNotPositive(problems, $"gate.presets.{name}.maxSourceLinesChanged", preset.MaxSourceLinesChanged);
+            }
+
+            if (!string.IsNullOrWhiteSpace(config.Gate.Preset) && GatePreset.Find(config.Gate, config.Gate.Preset) is null)
+            {
+                var names = string.Join(", ", (config.Gate.Presets ?? new Dictionary<string, GatePreset>()).Keys);
+                problems.Add($"gate.preset is \"{config.Gate.Preset}\". Use one of: {names}, or remove it.");
+            }
+
             if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
             {
                 problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");

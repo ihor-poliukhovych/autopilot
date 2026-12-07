@@ -35,7 +35,7 @@ public static class PromptLibrary
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         if (gate is not null)
         {
-            text.AppendLine(SizeLimitsSection(gate));
+            text.AppendLine(SizeLimitsSection(gate, item.Labels));
         }
 
         if (branchWork is not null)
@@ -118,11 +118,12 @@ public static class PromptLibrary
     /// The size one round may change, so triage plans slices only past it (D-097): a big pull request in one round is
     /// faster than slices, which each cost an agent run and a test run.
     /// </summary>
-    public static string SizeLimitsSection(GateConfig gate)
+    public static string SizeLimitsSection(GateConfig gate, IReadOnlyList<string>? labels = null)
     {
         ArgumentNullException.ThrowIfNull(gate);
+        var limits = Autopilot.Core.Gate.GateLimitResolver.Resolve(null, gate, labels);
         return "## Size limits of one round\n\n" +
-            $"One round may change up to {gate.MaxFilesChanged} files and {gate.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
+            $"One round may change up to {limits.MaxFilesChanged} files and {limits.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
             "Leave `slices` empty when the change fits these limits, however big the pull request gets.\n";
     }
 

@@ -48,6 +48,7 @@ public static class UiCommand
                 KbPullRequests = backend.KbPullRequestsAsync,
                 LineMirror = backend,
                 ClaudeAccount = backend,
+                KbAsk = project => KbAskFor(context, workspace, project),
                 Updates = context.Updates,
                 Program = new ProgramInfo(file, arguments),
                 Launcher = context.JobLauncher ?? new Autopilot.Core.Jobs.DetachedProcessLauncher(),
@@ -99,6 +100,25 @@ public static class UiCommand
         command.Subcommands.Add(CreateLink(projectOption, context));
         command.Subcommands.Add(CreateRequireKey(projectOption, context));
         return command;
+    }
+
+    /// <summary>
+    /// The Ask box's run for one project (task 728): the usual Claude Code runner, at most 20 turns, and the kb MCP server of this
+    /// program for the project. Null when the project's settings cannot be read, so the box says it is not available.
+    /// </summary>
+    private static Autopilot.Core.Knowledge.KbAsk? KbAskFor(CliContext context, Workspace workspace, ProjectRecord project)
+    {
+        Autopilot.Core.Config.AutopilotConfig config;
+        try { config = Autopilot.Core.Config.ConfigLoader.Load(project.RepositoryFolder, workspace.ProjectFolder(project.Key)); }
+        catch (Autopilot.Core.Config.ConfigException) { return null; }
+        var options = ProjectServices.RunnerOptions(context, config) with
+        {
+            MaxTurns = Autopilot.Core.Knowledge.KbAskLimits.MaxSteps,
+            Timeout = Autopilot.Core.Knowledge.KbAskLimits.Timeout,
+        };
+        Autopilot.Core.IAgentRunner runner = context.RunnerFactory?.Invoke() ?? new Autopilot.ClaudeCode.ClaudeCodeRunner(options);
+        var server = KbServerCommand.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location, project.Key, workspace.Root);
+        return new Autopilot.Core.Knowledge.KbAsk(runner, server);
     }
 
     private static AutostartPlan PlanFor(CliContext context, Workspace workspace)

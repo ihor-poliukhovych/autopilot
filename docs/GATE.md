@@ -101,14 +101,14 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | Rule | Fails when | High risk |
 |---|---|---|
 | `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files do not count | |
-| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit | |
+| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit. `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail | |
-| `tests.count` | fewer tests than on the base | |
+| `tests.count` | fewer tests than on the base (a warning instead, with a person's `consolidation` label: see below) | |
 | `tests.cut-off` | the branch's test run ended without complete results, for the second time in a run (see below) | |
 | `tests.skips` | tests newly skipped | |
 | `tests.deleted` | a test file deleted or renamed out of the test paths | |
@@ -124,6 +124,38 @@ Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON repo
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
 `gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
+
+The gate facts table also has the rows "Tests added" and "Tests removed": the full test names that ran on only one side,
+with the count and the first 20 names (`gate.json` lists all, as `addedTests` and `removedTests`). When the names of
+either side cannot be read, or the branch run was cut off, the rows say "unknown". A theory's cases count as one name.
+
+## A labelled drop in the test count (ADR 0061)
+
+A person may set the label `consolidation` on a task that merges duplicate tests (letter case is ignored). With it, a
+lower test count is not a finding: `gate.json`, the gate log and `PULL_REQUEST.md` show a `tests.count` warning that
+names every test that ran on the base and not on the branch, by full name, none cut off. Any drop is allowed.
+
+- The names come from the same report files that are counted (TRX and JUnit XML), for the base (also from the cache)
+  and for the branch. If they cannot be read (for example a Jest report), the drop stays the finding `tests.count`.
+- The label affects only this rule. `tests.pass`, `tests.build`, `tests.skips`, `tests.cut-off` and `tests.deleted` are
+  judged as without it.
+- Only a person sets the label. The gate receives the task's labels through `Evidence.Labels`.
+
+## The affected scope and docs-only changes
+
+With `gate.scope: affected` the gate runs only the test projects that `GateScopeSelector` picks from the changed files
+(a shared file, an unowned file or a project with no test falls back to the full suite, and the gate log says why).
+Since ADR 0071:
+
+- A change whose files are all under `docs/` or end in `.md` runs the build and no tests. The gate log says "tests
+  skipped: only documentation changed, the build still runs". Base and head both count zero tests, so there is no
+  `tests.count` or `tests.pass` finding. Docs files in a change that also has code files add no project and cause no fallback.
+- With `gate.scope: full` (or unset) a docs-only change still runs the full suite.
+- The test step after each slice and after a resolved merge conflict uses the same selection, taken from the worktree's
+  changes against the merge base: one `dotnet test "<project>" --no-build` per picked project, the flaky-test rerun
+  (D-029) per project. A build-only selection runs the build command and skips the test command; the check passes when
+  the build passes. A full or fallback selection runs the configured test command unchanged. The final merge into the
+  integration branch is not changed.
 
 ## A rejection the gate already knows
 
