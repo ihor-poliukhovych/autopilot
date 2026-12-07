@@ -36,6 +36,27 @@ public sealed class PoolQueueClosedTasksTests
     }
 
     [Fact]
+    public async Task The_queue_shows_started_tasks_first_and_marks_them()
+    {
+        var (ui, tasks, pool) = await SetupAsync();
+        await using var _ = ui;
+        var first = tasks.Add("Untouched task");
+        var second = tasks.Add("Interrupted task");
+        pool.Add(first.Id);
+        pool.Add(second.Id);
+        new PoolStateStore(ui.Workspace, "alpha").CountAgentRun(second.Id, "implement", DateTimeOffset.UtcNow);
+
+        var (_, status) = await ui.GetAsync("/api/projects/alpha/pool/status");
+        var (_, items) = await ui.GetAsync("/api/projects/alpha/pool");
+
+        var queue = status.GetProperty("queue").EnumerateArray().ToList();
+        Assert.Equal([second.Id, first.Id], queue.Select(q => q.GetProperty("id").GetString()));
+        Assert.Equal([true, false], queue.Select(q => q.GetProperty("started").GetBoolean()));
+        Assert.Equal([second.Id, first.Id], items.EnumerateArray().Select(i => i.GetProperty("id").GetString()));
+        Assert.Equal(2, items[0].GetProperty("position").GetInt32()); // its place in the list stays what "move" changes
+    }
+
+    [Fact]
     public async Task A_missing_task_in_the_queue_says_it_was_not_found()
     {
         var (ui, _, pool) = await SetupAsync();

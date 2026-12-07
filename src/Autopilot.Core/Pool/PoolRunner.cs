@@ -572,7 +572,8 @@ public sealed class PoolRunner(
         }
 
         var infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
-        var pending = new List<string>(queue);
+        // ADR 0075: tasks whose pipeline has started go before the others; each group keeps the pool-list order.
+        var pending = PoolOrder.StartedFirst(queue, state?.StartedTasks() ?? new HashSet<string>());
         var handled = new HashSet<string>(StringComparer.Ordinal);
         // Handled tasks that were seen out of the pool; one that shows up in the pool again was put back by a person.
         var handledGone = new HashSet<string>(StringComparer.Ordinal);
@@ -751,9 +752,9 @@ public sealed class PoolRunner(
                 lastWait.Remove(gone);
             }
 
-            pending = current;
+            pending = PoolOrder.StartedFirst(current, state?.StartedTasks() ?? new HashSet<string>());
 
-            // Fill the free slots, in queue order, with tasks that may start now.
+            // Fill the free slots, in run order (started tasks first, ADR 0075), with tasks that may start now.
             if (stopped is null)
             {
                 var slots = Math.Clamp(_options.Config().Concurrency, 1, PoolConfig.MaxConcurrency);

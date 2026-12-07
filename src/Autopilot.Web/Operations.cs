@@ -828,7 +828,8 @@ public sealed record GroupPoolSettingsView(
     int Concurrency, int Retries, string Overlap, bool Unattended, string? Model, string? Effort,
     int? MaxAgentRuns, int StopAtUsagePercent, bool IntegrationEnabled, string BaseBranch);
 
-public sealed record PoolItemView(string Id, string Title, int Position, string? Triage, string? Risk, bool Stale);
+/// <summary>A pool task. <c>Started</c>: its pipeline has started, so the pool takes it before tasks that have not (ADR 0075).</summary>
+public sealed record PoolItemView(string Id, string Title, int Position, string? Triage, string? Risk, bool Stale, bool Started = false);
 
 public sealed record SchedulePlanView(string ProjectKey, string JobName, string AtTime, int? Limit, string Command, string Scheduler, string Summary, IReadOnlyList<PoolItemView> Items)
 {
@@ -1085,7 +1086,8 @@ public sealed record PoolWaitView(string Id, string Group, string Code, string? 
 }
 
 /// <summary>Readiness is one of: ready, needs an answer, not triaged, waits for &lt;id&gt;, parked.</summary>
-public sealed record PoolQueueTaskView(string Id, string Title, string Readiness);
+/// <summary>A queued task. <c>Started</c>: its pipeline has started, so the pool takes it before tasks that have not (ADR 0075).</summary>
+public sealed record PoolQueueTaskView(string Id, string Title, string Readiness, bool Started = false);
 
 /// <summary>
 /// One task in the pool's task list. <c>Part</c> is "done", "running" or "queue". Done entries fill MergedAt, Result
@@ -1108,6 +1110,9 @@ public sealed record PoolTaskEntryView(string Part, string Id, string Title)
     public DateTimeOffset? Since { get; init; }
 
     public string? Readiness { get; init; }
+
+    /// <summary>A queue entry whose pipeline has started: the pool takes it before tasks that have not (ADR 0075).</summary>
+    public bool Started { get; init; }
 }
 
 /// <summary>Counts of the task list: each part, this run (merged of planned) and all time since the last approved final PR.</summary>
@@ -1183,7 +1188,7 @@ public static class PoolTaskList
 
         foreach (var q in queue.Where(q => seen.Add(q.Id)))
         {
-            list.Add(new PoolTaskEntryView("queue", q.Id, q.Title) { Readiness = q.Readiness });
+            list.Add(new PoolTaskEntryView("queue", q.Id, q.Title) { Readiness = q.Readiness, Started = q.Started });
         }
 
         return list;
@@ -1212,7 +1217,8 @@ public sealed class PoolOperations(WebUiOptions options)
             options.ListCache.Invalidate(scope.Project.Key);
         }
 
-        var entries = scope.Pool.List();
+        // ADR 0075: in the order the pool runs them, started tasks first.
+        var entries = scope.Pool.RunOrder(new PoolStateStore(scope.Workspace, scope.Project.Key).StartedTasks());
         if (entries.Count == 0)
         {
             return [];
@@ -1222,8 +1228,8 @@ public sealed class PoolOperations(WebUiOptions options)
         return [.. entries
             .Where(e => ReleaseCatalog.Matches(release, titles.TryGetValue(e.WorkItemId, out var known) ? known.Release : null))
             .Select(e => titles.TryGetValue(e.WorkItemId, out var item)
-                ? new PoolItemView(e.WorkItemId, item.Title, e.Position, item.Triage?.Label, item.Triage?.Risk, item.Triage?.Stale ?? false)
-                : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false))];
+                ? new PoolItemView(e.WorkItemId, item.Title, e.Position, item.Triage?.Label, item.Triage?.Risk, item.Triage?.Stale ?? false, e.Started)
+                : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false, e.Started))];
     }
 
     public bool Add(ProjectScope scope, string id) =>
@@ -1538,11 +1544,15 @@ public sealed class PoolOperations(WebUiOptions options)
         };
     }
 
-    /// <summary>The queue in the pool's planned order (pool entries, then parked tasks no longer in it), each with one readiness word.</summary>
+    /// <summary>
+    /// The queue in the pool's planned order (pool entries in run order, started tasks first as ADR 0075 says, then parked
+    /// tasks no longer in it), each with one readiness word.
+    /// </summary>
     private static List<PoolQueueTaskView> QueueOf(ProjectScope scope, PoolStateStore state, IReadOnlyList<ParkedTask> parked, IReadOnlyDictionary<string, WorkItemListEntry> entries)
     {
         var parkedIds = parked.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
-        var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToList();
+        var started = state.StartedTasks();
+        var inPool = scope.Pool.RunOrder(started).Select(e => e.WorkItemId).ToList();
         var ids = inPool.Concat(parkedIds.Where(id => !inPool.Contains(id, StringComparer.Ordinal))).ToList();
 
         // The task list leaves closed tasks out, so an id without an entry is looked up: a closed task leaves the queue
@@ -1591,7 +1601,7 @@ public sealed class PoolOperations(WebUiOptions options)
         return [.. ids.Where(id => !dropped.Contains(id)).Select(id =>
         {
             entries.TryGetValue(id, out var entry);
-            return new PoolQueueTaskView(id, entry?.Title ?? titles.GetValueOrDefault(id) ?? id, Readiness(id, entry, parkedIds, inPoolSet));
+            return new PoolQueueTaskView(id, entry?.Title ?? titles.GetValueOrDefault(id) ?? id, Readiness(id, entry, parkedIds, inPoolSet), inPoolSet.Contains(id) && started.Contains(id));
         })];
     }
 

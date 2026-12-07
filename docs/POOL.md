@@ -305,6 +305,16 @@ the dead run left for it: edits the agent had not committed are committed on the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
 
+## Started tasks go first (ADR 0075)
+
+When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list
+order, then at the rest, in their pool-list order. A task has started when the workspace database holds an
+`implement`, `retry` or `research` agent run for it, or its slot is "interrupted" (see above). Dependencies,
+`overlap` and `serialPaths`, parked tasks and pauses work as before: a started task that waits for another task
+still waits, and the next task takes the slot. `autopilot pool list` and the Pool page show the queue in this
+order and mark the started tasks; the number `pool list` prints is the place in the pool list that
+`autopilot pool move` changes.
+
 ## Restarting the pool or the site
 
 **The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
