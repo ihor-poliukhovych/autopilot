@@ -107,6 +107,38 @@ public sealed class GateFactsCollectorTests
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
     }
 
+    [Fact]
+    public async Task A_docs_only_change_with_scope_affected_builds_base_and_head_and_runs_no_tests()
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        Directory.CreateDirectory(Path.Combine(agentWorktree, "docs"));
+        File.WriteAllText(Path.Combine(agentWorktree, "docs", "GATE.md"), "text\n");
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "docs");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+
+        // The test command fails when it runs: a docs-only change must not run it.
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test-that-must-not-run" },
+        };
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.BuildSucceeded);
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(input.Tests.TestCountBefore, input.Tests.TestCountAfter);
+        Assert.Equal(0, input.Tests.SkipsAdded);
+        Assert.Contains("tests skipped: only documentation changed", input.Tests.Log, StringComparison.Ordinal);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(input.Tests.Log, "== gate-(head|base) \\(").Count);
+        Assert.DoesNotContain("--logger trx", input.Tests.Log, StringComparison.Ordinal);
+        var decision = MergeGate.Evaluate(input, config);
+        Assert.DoesNotContain(decision.Findings, f => f.RuleId is "tests.count" or "tests.pass");
+    }
+
     private static async Task<(CheckoutRun Run, string Log)> RunWithSetupAsync(string? setup)
     {
         using var repo = await TestRepo.CreateAsync(Files(Trx(1, 0)));

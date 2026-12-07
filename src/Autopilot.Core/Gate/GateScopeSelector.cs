@@ -7,8 +7,11 @@ namespace Autopilot.Core.Gate;
 /// What the gate runs after the one solution build: every test (<see cref="IsAffected"/> false) or only
 /// <see cref="TestProjects"/>. <see cref="Description"/> is the line the gate log shows.
 /// </summary>
-public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProjects, string Description)
+public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProjects, string Description, bool BuildOnly = false)
 {
+    /// <summary>Only docs changed: the build runs, no test does (ADR 0061).</summary>
+    public static TestPlan DocsOnly { get; } = new(true, [], "gate scope: affected (tests skipped: only documentation changed, the build still runs)", BuildOnly: true);
+
     public static TestPlan Full { get; } = new(false, [], "gate scope: full (all tests of the solution)");
 
     public static TestPlan FullByFallback(string reason) => new(false, [], $"gate scope: full by fallback ({reason})");
@@ -96,14 +99,19 @@ public static class GateScopeSelector
             return TestPlan.Full;
         }
 
-        if (graph.TestProjects.Count == 0)
-        {
-            return TestPlan.FullByFallback("the solution has no test project");
-        }
-
         if (changes.Count == 0)
         {
             return TestPlan.FullByFallback("no changed files");
+        }
+
+        if (changes.All(c => IsDoc(c.Path) && (c.OldPath is null || IsDoc(c.OldPath))))
+        {
+            return TestPlan.DocsOnly;
+        }
+
+        if (graph.TestProjects.Count == 0)
+        {
+            return TestPlan.FullByFallback("the solution has no test project");
         }
 
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -117,6 +125,11 @@ public static class GateScopeSelector
                 }
 
                 var normalized = path.Replace('\\', '/');
+                if (IsDoc(normalized))
+                {
+                    continue;
+                }
+
                 if (IsShared(normalized))
                 {
                     return TestPlan.FullByFallback($"{normalized} is a shared file that can affect every project");
@@ -162,6 +175,14 @@ public static class GateScopeSelector
 
         return new TestPlan(true, tests,
             $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})");
+    }
+
+    /// <summary>A file under <c>docs/</c> or a Markdown file: it can change no test result.</summary>
+    internal static bool IsDoc(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        return normalized.StartsWith("docs/", StringComparison.OrdinalIgnoreCase)
+            || normalized.EndsWith(".md", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsShared(string path)

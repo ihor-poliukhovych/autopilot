@@ -314,7 +314,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
     // An affected run counts only some projects, so the projects are part of the key.
     private string TestKey(TestPlan? plan) =>
-        plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
+        plan is { BuildOnly: true } ? config.Commands.Test + " #build-only"
+        : plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
 
     /// <summary>The base commit's facts: from the cache when a matching entry exists, otherwise built and tested.</summary>
     private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
@@ -567,6 +568,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             try
             {
                 var plan = fixedPlan ?? planner?.Invoke(path);
+                if (plan is { BuildOnly: true })
+                {
+                    // Docs only: the build ran, no test runs. Zero tests on both sides, counted, so no count or pass finding.
+                    log.AppendLine($"== {label}: {plan.Description}");
+                    return new CheckoutRun(true, true, new TrxCounts(1, 0, 0, 0), build, null, config.Commands.Test, Plan: plan);
+                }
+
                 if (plan is { IsAffected: true } && !IsDotnetTest(config.Commands.Test))
                 {
                     plan = TestPlan.FullByFallback("the test command is not dotnet test");
@@ -709,6 +717,37 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
     private Func<string, CancellationToken, Task<ProcessResult>> InCheckout(string path) =>
         (command, ct) => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment);
+
+    /// <summary>
+    /// The plan for the checks after a slice or a resolved conflict (ADR 0061): the gate's selection, with the same fallbacks to the
+    /// full command when it is not plain <c>dotnet test</c> or <c>gate.testReport</c> is set. <paramref name="changes"/> null (no merge base)
+    /// falls back to full. Scope full gives <see cref="TestPlan.Full"/>.
+    /// </summary>
+    public TestPlan PlanForCheck(string root, IReadOnlyList<FileChange>? changes)
+    {
+        if (!string.Equals(config.Gate.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        {
+            return TestPlan.Full;
+        }
+
+        if (changes is null)
+        {
+            return TestPlan.FullByFallback("the merge base of the branch could not be found");
+        }
+
+        var plan = PlanFor(root, changes);
+        if (plan.BuildOnly || !plan.IsAffected)
+        {
+            return plan;
+        }
+
+        if (!IsDotnetTest(config.Commands.Test))
+        {
+            return TestPlan.FullByFallback("the test command is not dotnet test");
+        }
+
+        return UsesHarnessTrx() ? plan : TestPlan.FullByFallback("gate.testReport is set, so the configured report is read from a full run");
+    }
 
     private TestPlan PlanFor(string root, IReadOnlyList<FileChange> changes)
     {

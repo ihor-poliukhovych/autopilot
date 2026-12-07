@@ -89,7 +89,7 @@ public sealed class AttemptStartTests : IDisposable
         return result.StandardOutput.Trim();
     }
 
-    private async Task InitAsync(string taskText = "# A\nDo A.\n")
+    private async Task InitAsync(string taskText = "# A\nDo A.\n", bool withProjects = false)
     {
         Directory.CreateDirectory(Path.Combine(Root, ".autopilot", "tasks"));
         _git = new GitClient(Root);
@@ -101,6 +101,18 @@ public sealed class AttemptStartTests : IDisposable
         File.WriteAllText(Path.Combine(Root, ".gitignore"), ".autopilot/out/\n");
         File.WriteAllText(TaskFile, taskText);
         Write(Root, "src/shared.txt", "base\n");
+        Write(Root, "docs/shared.md", "base\n");
+        if (withProjects)
+        {
+            // src/App.csproj owns src/shared.txt; App.Tests and Other.Tests are the two test projects.
+            const string plain = "<Project Sdk=\"Microsoft.NET.Sdk\" />";
+            const string tests = "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" Version=\"1\" /><ProjectReference Include=\"{0}\" /></ItemGroup></Project>";
+            Write(Root, "src/App.csproj", plain);
+            Write(Root, "src/Other/Other.csproj", plain);
+            Write(Root, "tests/App.Tests/App.Tests.csproj", string.Format(System.Globalization.CultureInfo.InvariantCulture, tests, "..\\..\\src\\App.csproj"));
+            Write(Root, "tests/Other.Tests/Other.Tests.csproj", string.Format(System.Globalization.CultureInfo.InvariantCulture, tests, "..\\..\\src\\Other\\Other.csproj"));
+        }
+
         await _git.CommitAllAsync(Root, "initial");
     }
 
@@ -110,13 +122,13 @@ public sealed class AttemptStartTests : IDisposable
         Commands = new CommandsConfig { Build = "build", Test = test ?? "test" },
     };
 
-    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult> implement, Func<string, string, SliceCommandResult>? check = null)
+    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult> implement, Func<string, string, SliceCommandResult>? check = null, AutopilotConfig? config = null)
     {
         _log.GetStringBuilder().Clear();
         return new AutopilotPipeline(new AutopilotPipelineOptions
         {
             ProjectRoot = Root,
-            Config = Config(),
+            Config = config ?? Config(),
             WorkItems = new LocalWorkItemSource(Root),
             Runner = new Agent(request => request.Role switch
             {
@@ -330,6 +342,68 @@ public sealed class AttemptStartTests : IDisposable
         Assert.Null(result.BaseRedReason);
         Assert.Contains(folders, f => f.EndsWith("-base-check", StringComparison.Ordinal));
         Assert.Contains("After a merge conflict with main was resolved, the test command failed", _log.ToString(), StringComparison.Ordinal);
+    }
+
+    // A conflict in `path` between the kept branch and main is resolved, then the checks run with gate.scope "affected" (ADR 0061).
+    private async Task<List<string>> CommandsAfterConflictAsync(string path, string scope)
+    {
+        await InitAsync(withProjects: true);
+        await KeepAttemptAsync((path, "task\n"));
+        await LandOnMainAsync(path, "other\n");
+        var commands = new List<string>();
+        var config = Config("dotnet test") with { Gate = new GateConfig { Scope = scope } };
+        var pipeline = Pipeline(
+            r =>
+            {
+                if (r.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal))
+                {
+                    Write(r.WorkingDirectory, path, "other and task\n");
+                }
+
+                return Implemented();
+            },
+            (command, _) =>
+            {
+                lock (commands) { commands.Add(command); }
+                return new SliceCommandResult(true, "ok");
+            },
+            config);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.True(result.Outcome == ImplementOutcome.Published, _log.ToString());
+        return commands;
+    }
+
+    [Fact]
+    public async Task With_scope_affected_the_test_step_after_a_resolved_conflict_runs_only_the_picked_test_project()
+    {
+        var commands = await CommandsAfterConflictAsync("src/shared.txt", "affected");
+
+        var tests = commands.Where(c => c.StartsWith("dotnet test", StringComparison.Ordinal)).ToList();
+        Assert.Contains(tests, c => c.Contains("\"tests/App.Tests/App.Tests.csproj\"", StringComparison.Ordinal) && c.Contains("--no-build", StringComparison.Ordinal));
+        Assert.DoesNotContain(tests, c => c.Contains("Other.Tests", StringComparison.Ordinal));
+        Assert.Contains("after the merge: gate scope: affected (1 of 2 test projects", _log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_scope_affected_a_docs_only_conflict_runs_the_build_and_skips_the_test_command()
+    {
+        var commands = await CommandsAfterConflictAsync("docs/shared.md", "affected");
+
+        Assert.Contains("build", commands);
+        Assert.DoesNotContain(commands, c => c.StartsWith("dotnet test", StringComparison.Ordinal));
+        Assert.Contains("tests skipped: only documentation changed", _log.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task With_scope_full_the_test_step_after_a_resolved_conflict_runs_the_configured_command_unchanged()
+    {
+        var commands = await CommandsAfterConflictAsync("docs/shared.md", "full");
+
+        var tests = commands.Where(c => c.StartsWith("dotnet test", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(tests);
+        Assert.All(tests, c => Assert.DoesNotContain(".csproj", c, StringComparison.Ordinal));
     }
 
     [Fact]
