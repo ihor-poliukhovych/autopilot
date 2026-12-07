@@ -287,26 +287,18 @@ public sealed class AttemptStartTests : IDisposable
     public async Task The_rebuild_keeps_the_tasks_own_spec_mockup_and_drops_another_tasks()
     {
         // Task 856: the Spec step commits docs/design/task-001-mockup.html; Paths names only src/**.
-        await InitAsync("# A
-Do A.
-Paths: src/**
-");
+        await InitAsync("# A\nDo A.\nPaths: src/**\n");
         await KeepAttemptAsync(
-            ("src/a.txt", "a
-"),
-            ("docs/design/task-001-mockup.html", "<p>mockup</p>
-"),
-            ("docs/design/task-002-mockup.html", "<p>other</p>
-"));
-        await LandOnMainAsync("src/other.txt", "other
-");
+            ("src/a.txt", "a\n"),
+            ("docs/design/task-001-mockup.html", "<p>mockup</p>\n"),
+            ("docs/design/task-002-mockup.html", "<p>other</p>\n"));
+        await LandOnMainAsync("src/other.txt", "other\n");
 
         var result = await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         var changed = await GitAsync("diff", "--name-only", "main", Branch);
-        Assert.Equal(["docs/design/task-001-mockup.html", "src/a.txt"], changed.Split('
-', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        Assert.Equal(["docs/design/task-001-mockup.html", "src/a.txt"], changed.Split('\n',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         Assert.Contains("Dropped: docs/design/task-002-mockup.html", _log.ToString(), StringComparison.Ordinal);
     }
 
