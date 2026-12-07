@@ -26,7 +26,7 @@ A pool that stops (pause, Ctrl+C, kill, reboot) goes on with its tasks instead o
   process.
 
 - **Conflict with the base.** `CreateWorktreeAsync` has `ResolveConflictsAsync` (also used before the gate) resolve
-  it and `CheckAfterMergeAsync` run the build (the tests are left to the gate, ADR 0068). See [Continuing after a conflict or a stopped slice
+  it and `CheckAfterMergeAsync` run the build (the tests are left to the gate, ADR 0069). See [Continuing after a conflict or a stopped slice
   review](continue-without-losses.md).
 
 ## Traps

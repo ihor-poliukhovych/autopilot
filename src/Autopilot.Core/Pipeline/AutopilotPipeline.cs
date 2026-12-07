@@ -923,7 +923,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     // The build after a resolved conflict. Null when it passes, else the finding for the next implementer round: the work
     // may have been unfinished before the merge, so a red result is no reason to throw it away. The tests are left to the
-    // gate, which runs them on this tree anyway and sends a failure back to the implementer (ADR 0068).
+    // gate, which runs them on this tree anyway and sends a failure back to the implementer (ADR 0069).
     private async Task<string?> CheckAfterMergeAsync(string id, string worktree, string runFolder, CancellationToken ct)
     {
         if (_config.Commands?.Build?.Trim() is not { Length: > 0 } command)

@@ -1,4 +1,4 @@
-# 0068. After a resolved conflict only the build runs; the gate runs the tests
+# 0069. After a resolved conflict only the build runs; the gate runs the tests
 
 ## Status
 
