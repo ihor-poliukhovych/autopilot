@@ -162,7 +162,7 @@ public sealed class PoolPageLookTests
         Assert.Contains("'pool-tiles'", js);
         Assert.Contains("'Running now'", js);
         Assert.Contains("'Settings in effect'", js);
-        Assert.Contains("'Pause pool'", js);
+        Assert.Contains("'Pause')", js);
         Assert.Contains("estimateLines(status", js);
         Assert.Contains("slotSteps(", js);
         // Kept from earlier work: Resume and run, the timed pause, put-back, moving tasks, adding tasks.
@@ -170,7 +170,7 @@ public sealed class PoolPageLookTests
         Assert.Contains("putBack(key, row.id", js);
         Assert.Contains("/move`", js);
         Assert.Contains("'Add tasks'", js);
-        Assert.Contains("'Resume now'", js);
+        Assert.Contains("resumeNow()", js);
         // Old big parts of the page are gone: no "Working now" list, no stats card of its own.
         Assert.DoesNotContain("'Working now'", js);
     }
@@ -181,7 +181,7 @@ public sealed class PoolPageLookTests
         var css = WwwrootFiles.Read("app.css");
         Assert.Contains(".pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));", css);
         Assert.Contains(".pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);", css);
-        Assert.Contains(".pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px;", css);
+        Assert.Contains(".pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px 24px;", css); // the last column is the row's ⋯ (#858)
         Assert.Contains("@media (max-width: 640px) { .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr));", css);
     }
 }

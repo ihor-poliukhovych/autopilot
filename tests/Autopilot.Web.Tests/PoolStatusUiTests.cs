@@ -65,7 +65,7 @@ public sealed class PoolStatusUiTests
         Assert.Contains("entry?.taskId", status);
         Assert.Contains("queueRowView(row, slot, waitOf(status, row.id))", js);
         Assert.Contains("queueWindow(rows, showAllRows)", js);
-        Assert.Contains("eventWindow(status?.timeline, showAllEvents)", js);
+        Assert.Contains("eventWindow(timeline, showAllEvents)", js); // the timeline, narrowed to TaskSignal from the signals line (#858)
         Assert.Contains("/pool/status", js);
         Assert.Contains("Nothing has run yet", js);
     }
@@ -84,12 +84,12 @@ public sealed class PoolStatusUiTests
     }
 
     [Fact]
-    public void Queue_rows_are_34px_drag_rows_with_a_keyboard_way_and_no_menu()
+    public void Queue_rows_are_34px_drag_rows_with_a_keyboard_way_and_one_quiet_menu()
     {
         var js = Wwwroot("js/pool.js");
         var css = Wwwroot("app.css");
-        // #648: no ⋮ menu with Move up/down/top; the order is saved through the existing move endpoint.
-        foreach (var gone in new[] { "kebab(", "'Move to top'", "'Move up'", "'Move down'", "pool-menu", "'aria-haspopup': 'menu'" })
+        // #648: no ⋮ menu with Move up/down; #858: one quiet ⋯ per row (Move to the top, Open in Pipeline, Remove from the pool).
+        foreach (var gone in new[] { "kebab(", "'Move to top'", "'Move up'", "'Move down'", "pool-menu'" })
         {
             Assert.DoesNotContain(gone, js);
         }
@@ -187,14 +187,16 @@ public sealed class PoolStatusUiTests
         Assert.DoesNotContain("data-part': 'final-pr'", unattended);
         Assert.DoesNotContain("mergesList", unattended);
         var pool = Wwwroot("js/pool.js");
-        Assert.Contains("finalPrControl(key, i,", pool);
+        Assert.Contains("finalPrControl(key, i)", pool);
+        Assert.Contains("openFinalPr(key, status.integration,", pool);
         Assert.Contains("mergedTasks(i)", pool);
         Assert.Contains("h('code', { class: 'pool-branch' }, branch)", pool);
         var js = Wwwroot("js/poolintegration.js");
-        // Open PR: the link. Otherwise the way to prepare it (needs merged tasks) stays.
-        Assert.Contains("if (i.finalPrUrl) return h('a'", js);
-        Assert.Contains("if (!(i.merges || []).length) return null;", js);
-        Assert.Contains("'Open the final PR (draft)…'", js);
+        // #858: the meta line shows only the link to an open PR; opening the draft is the state line's step or a ⋯ item.
+        Assert.Contains("if (!i || !i.enabled || !i.branch || !i.finalPrUrl) return null;", js);
+        Assert.Contains("'Final PR (draft) ↗'", js);
+        Assert.Contains("export async function openFinalPr(", js);
+        Assert.DoesNotContain("'Open the final PR (draft)…'", js);
         Assert.Contains("/pool/integration/pr", js);
         Assert.Contains("'data-part': 'pool-merged'", js);
     }

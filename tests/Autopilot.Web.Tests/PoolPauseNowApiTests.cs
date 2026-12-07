@@ -46,7 +46,7 @@ public sealed class PoolPauseNowApiTests
 
         var js = await ui.Client.GetStringAsync("/js/pool.js");
 
-        Assert.Contains("'Pause now')", js, StringComparison.Ordinal);
+        Assert.Contains("confirm: 'Pause now', danger: true", js, StringComparison.Ordinal);
         Assert.Contains("{ now: true }", js, StringComparison.Ordinal);
     }
 }

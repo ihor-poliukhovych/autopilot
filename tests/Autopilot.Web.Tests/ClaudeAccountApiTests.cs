@@ -96,9 +96,10 @@ public sealed class ClaudeAccountApiTests
     [Fact]
     public void An_account_pause_offers_the_sign_in_on_the_pool_page_and_in_the_inbox()
     {
-        // The Pool page shows it in the banner under the site header (PauseBannerTests); its own box is for other pauses.
+        // Other pages show it in the banner under the site header (PauseBannerTests); the Pool page in its state line (#858).
         Assert.Contains("signInButton('sm primary', 'Sign in with another account'", WwwrootFiles.Read("js/pausebanner.js"));
-        Assert.Contains("status?.pause && !status.pause.accountProblem", WwwrootFiles.Read("js/pool.js"));
+        Assert.Contains("(pause && pause.accountProblem)", WwwrootFiles.Read("js/poolstatus.js"));
+        Assert.Contains("if (x.action === 'sign-in') return signInButton(cls, x.label", WwwrootFiles.Read("js/pool.js"));
         Assert.Contains("if (pause.accountProblem) return signInButton('bt p', 'Sign in');", WwwrootFiles.Read("js/inbox.js"));
     }
 
