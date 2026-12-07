@@ -15,7 +15,9 @@ public sealed class TasksToolbarTests
         Assert.Contains("class: 'tb-stats'", js);
         Assert.Contains("class: 'tb-controls'", js);
         Assert.Contains("liveIndicator({ every: 5", js);
-        Assert.Contains("groupMenu(ctx, go)", js);
+        Assert.Contains("viewMenu()", js); // #860: Flat list, Labels and grouping live in the quiet View ▾ menu
+        Assert.DoesNotContain("groupMenu(", js);
+        Assert.DoesNotContain("columnsMenu(", js);
         Assert.Contains("'+ New task'", js);
         Assert.DoesNotContain("'Refresh')", js);
         Assert.DoesNotContain("'Search')", js);
