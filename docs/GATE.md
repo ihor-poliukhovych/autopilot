@@ -125,6 +125,10 @@ Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON repo
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
 `gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
 
+The gate facts table also has the rows "Tests added" and "Tests removed": the full test names that ran on only one side,
+with the count and the first 20 names (`gate.json` lists all, as `addedTests` and `removedTests`). When the names of
+either side cannot be read, or the branch run was cut off, the rows say "unknown". A theory's cases count as one name.
+
 ## A labelled drop in the test count (ADR 0061)
 
 A person may set the label `consolidation` on a task that merges duplicate tests (letter case is ignored). With it, a
