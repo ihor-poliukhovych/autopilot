@@ -732,11 +732,14 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         // Tracker task: the workspace has no copy of it. This is information, not an error.
         holder.append(h('div', { class: 'card stack', 'data-part': 'tracker-empty' },
           h('p', { class: 'task-note muted', role: 'note' }, e.message),
-          emptyState(`Task #${number} lives in the tracker, so its text and history are not shown here. Open it in the tracker to read or edit it, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
+          emptyState(`Task #${number} is not imported from the tracker yet, so its text and history are not shown here. Open it in the tracker to read or edit it, import the work items in Settings to read it here, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
       } else holder.append(h('div', { class: 'banner bad' }, e.message));
       return;
     }
     const t = detail.task;
+    // The imported copy of a tracker's work item is read only; its actions go by the tracker id (detail.workItemId).
+    const wid = detail.workItemId ?? t.id;
+    const locked = !!detail.readOnly;
     const tr = detail.triage;
     const pill = triagePill({ triage: tr });
     const deps = dependsOn(t.labels);
@@ -752,7 +755,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
-      inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
+      inPanel ? null : h('h1', {}, `#${wid} ${t.title}`),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
         fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text)),
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
@@ -761,12 +764,12 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         githubIssue(t) ? fact('Source', h('a', { class: 'chip', 'data-part': 'task-github', href: githubIssue(t).url, target: '_blank', rel: 'noopener noreferrer' }, githubIssue(t).text + ' ↗')) : null,
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
-      modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
-      editing
+      locked ? null : modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
+      editing && !locked
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
-      editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, { onEdit: () => { editing = true; load(); } }),
-      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
+      editing && !locked ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, locked ? {} : { onEdit: () => { editing = true; load(); } }),
+      commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
         detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);
