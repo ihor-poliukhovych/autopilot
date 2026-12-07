@@ -127,6 +127,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal("1", r.GetProperty("selected").GetString());
         Assert.False(r.GetProperty("closedDetail").GetBoolean());
         Assert.Equal(0, r.GetProperty("closedPanels").GetInt32());
+        Assert.Equal(0, r.GetProperty("closeLinks").GetInt32());
         Assert.Equal(1, r.GetProperty("lists").GetInt32());
     }
 

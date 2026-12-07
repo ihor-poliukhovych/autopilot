@@ -357,8 +357,8 @@ export function attemptGroups(subSteps) {
 export function openLogLink(line, ctx, row) {
   if (!line || !line.logDir || !ctx || !ctx.key) return null;
   let viewer = null;
-  // A failed or stopped step gets a visible outline button next to its reason; the others a quiet link.
-  const button = h('button', { type: 'button', class: line.problem ? 'outline sm open-log prominent' : 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+  // A failed or stopped step gets a visible red-outlined button next to its reason; the others a quiet text button.
+  const button = h('button', { type: 'button', class: line.problem ? 'bt dz open-log prominent' : 'bt g open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
     onclick: async () => {
       if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
       const { logViewer } = await import('./logviewer.js');
@@ -530,7 +530,7 @@ export function gateReport(detail, ctx = null) {
     (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
       g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
     detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null,
-    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'lnk', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
+    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff ↗')) : null);
 }
 
 /** The gate report of the last run as one row (taskquestions.js); it is read from the server when the row is drawn. */
@@ -637,14 +637,18 @@ export function diffFrame(src) {
 /** The address of a run's raw diff for one scope (whole, redtest, implement, selfreview), served by the diff endpoint. */
 export const rawDiffUrl = (key, runId, scope) => `${base(key)}/runs/${encodeURIComponent(runId)}/diff${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`;
 
-/** The raw diff with its scope selector (whole branch, Red Test, Implement/Fix, Self-review). The server lists the scopes this run has. */
+/**
+ * The raw diff with its scope selector, one segmented filter (whole branch, Red Test, Implement/Fix, Self-review; #854).
+ * The server lists the scopes this run has.
+ */
 export function rawDiff(key, run) {
-  const bar = h('div', { class: 'row', role: 'group', 'aria-label': 'Diff scope', 'data-part': 'diff-scopes' });
+  const bar = h('div', { class: 'bt-seg', role: 'group', 'aria-label': 'Diff scope', 'data-part': 'diff-scopes', hidden: true });
   const body = h('pre', { class: 'raw-diff', 'data-part': 'raw-diff' }, 'Loading the diff…');
   const note = h('p', { class: 'small muted', 'data-part': 'raw-diff-note' });
   const show = scope => get(rawDiffUrl(key, run.id, scope)).then(r => {
-    bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: `sm${s.id === r.scope ? ' active on' : ''}`, 'data-scope': s.id,
+    bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: 'bt-seg-item', 'data-scope': s.id,
       'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
+    bar.hidden = !(r.scopes || []).length;
     body.replaceChildren(r.diff || 'No changes in this scope.');
     note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
   }).catch(e => { body.replaceChildren(`The diff could not be read: ${e.message}`); });
@@ -759,16 +763,16 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   // every tab (#853). The run actions are only on the bar.
   return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
+      // The head has only icon buttons (rule 6 of panel-actions.md, #854): ↗ opens the task in a new tab, ✕ closes the panel.
       h('div', { class: 'end' },
-        h('a', { href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab' }, 'Open in a new tab ↗'),
-        opts.onClose ? h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
-          svgIcon('M3 3l6 6M9 3l-6 6', 14, 12)) : null)),
+        h('a', { class: 'bt i pico', href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab', title: 'Open in a new tab', 'aria-label': 'Open in a new tab' }, '↗'),
+        opts.onClose ? h('button', { type: 'button', class: 'bt i pico', title: 'Close the panel', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose }, '✕') : null)),
     h('div', { class: 'rp-head pdetail-head' },
       h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
         h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
-      // A plain Edit until the head gets its pencil (#854); the Task tab has its own. Nothing to edit under a running agent.
-      active !== 'task' && !working ? h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'bt', 'data-action': 'edit-task', onclick: edit }, 'Edit')) : null),
+      // ✎ by the title on every tab opens the Task tab's edit form. Nothing to edit under a running agent, and a group has its own panel.
+      !working && !isGroup ? h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'edit-task', title: 'Edit the task', 'aria-label': 'Edit the task', onclick: edit }, '✎')) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     bar,
     body || h('div', { class: 'pdetail-pipeline' },

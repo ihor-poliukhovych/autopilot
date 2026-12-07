@@ -196,13 +196,13 @@ switch (scenario) {
     const { view, stop } = await mount(['2']);
     const tabsOf = () => view.querySelectorAll('.ptab').map(b => b.getAttribute('data-tab'));
     const selected = view.querySelectorAll('.ptab').find(b => b.getAttribute('aria-selected') === 'true')?.getAttribute('data-tab');
-    const hasForm = view.querySelectorAll('.task-acts').some(c => c.textContent.includes('Edit'));
+    const hasEdit = view.querySelectorAll('.pdetail-head').some(c => walk(c).some(e => e.getAttribute('data-action') === 'edit-task' && e.textContent === '✎'));
     const panels = view.querySelectorAll('.pdetail').length;
     const tabs = tabsOf();
     view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
     const pipelineTabs = tabsOf().filter(t => t === 'progress');
     stop();
-    result = { tabs, selected, hasForm, panels, pipelineTabs };
+    result = { tabs, selected, hasEdit, panels, pipelineTabs };
     break;
   }
   case 'table': {
@@ -213,11 +213,13 @@ switch (scenario) {
     const open = { detail: layout().hasClass('has-detail'), panels: panels(), rows: view.querySelectorAll('.tt-item').length };
     view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
     const clicked = { detail: layout().hasClass('has-detail'), panels: panels(), selected: view.querySelectorAll('.tt-item').find(r => r.hasClass('selected'))?.dataset.id ?? null };
-    view.querySelectorAll('.tt-close')[0].fire('click'); await settle();
+    // #854: no Close link above the panel; the panel's ✕ closes it.
+    const closeLinks = view.querySelectorAll('.tt-close').length;
+    walk(view).find(e => e.getAttribute('data-action') === 'close-panel').fire('click'); await settle();
     const closed = { detail: layout().hasClass('has-detail'), panels: panels() };
     stop();
     result = { openDetail: open.detail, openPanels: open.panels, rows: open.rows, clickedDetail: clicked.detail, clickedPanels: clicked.panels,
-      selected: clicked.selected, closedDetail: closed.detail, closedPanels: closed.panels, lists: lists() };
+      selected: clicked.selected, closedDetail: closed.detail, closedPanels: closed.panels, closeLinks, lists: lists() };
     break;
   }
   case 'panel-missing': {
@@ -271,16 +273,32 @@ switch (scenario) {
     const facts = view.querySelectorAll('.tfacts')[0];
     const dts = walk(facts).filter(e => e.tagName === 'dt').map(e => e.textContent);
     const dds = walk(facts).filter(e => e.tagName === 'dd').map(e => e.textContent);
-    const actions = view.querySelectorAll('.task-acts')[0];
-    const buttons = walk(actions).filter(e => e.tagName === 'button').map(b => b.textContent);
+    const actions = view.querySelectorAll('.pdetail-head')[0];
+    const headButtons = walk(actions).filter(e => e.tagName === 'button');
+    const buttons = headButtons.map(b => b.getAttribute('title'));
+    const headText = headButtons.map(b => b.textContent);
+    const taskTabEdits = walk(view.querySelectorAll('.task-tab')[0]).filter(e => e.getAttribute('data-action') === 'edit-task').length;
     const body = view.querySelectorAll('.task-body')[0]?.textContent;
     const comments = view.querySelectorAll('.task-sec').map(e => e.textContent);
     const formBefore = view.querySelectorAll('.task-edit').length;
+    // #854: Add comment is outlined and only enabled once there is text.
+    const isHidden = e => e.hidden !== undefined ? !!e.hidden : e.getAttribute('hidden') !== null;
+    const add = walk(view).find(e => e.getAttribute('data-action') === 'add-comment');
+    const area = walk(view).find(e => e.getAttribute('aria-label') === 'Comment');
+    const addBefore = !!add.disabled;
+    area.value = 'Looks good'; area.fire('input');
+    const comment = { before: addBefore, after: !!add.disabled, cls: add.className };
     walk(actions).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
     const form = view.querySelectorAll('.task-edit')[0];
     const formText = form ? form.textContent : '';
+    // #854: Save changes shows, blue, only once a field differs from the task.
+    const saveEl = walk(form).find(e => e.getAttribute('data-action') === 'save-task');
+    const saveBefore = isHidden(saveEl);
+    const titleInput = walk(form).find(e => e.tagName === 'input');
+    titleInput.value = titleInput.value + ' (changed)'; form.fire('input');
+    const save = { before: saveBefore, after: isHidden(saveEl), cls: saveEl.className };
     stop();
-    result = { dts, dds, buttons, body, comments, formBefore, formText };
+    result = { dts, dds, buttons, headText, taskTabEdits, body, comments, formBefore, formText, comment, save };
     break;
   }
   case 'at-page': {

@@ -89,8 +89,8 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
         h('div', {}, h('h1', {}, 'Needs a person'),
           h('p', {}, 'Triage could not decide these alone. Pick an answer or write one: it is stored on the task, so the next triage and the agent read it.')),
         h('div', { class: 'row' },
-          h('button', { type: 'button', onclick: () => refresh().catch(e => toast(e.message, true)) }, 'Refresh'),
-          h('button', { type: 'button', class: 'primary', disabled: !answered.length || batchRunning, title: 'Triage every task that has an answer and put it in the pool', onclick: ev => triageAll(ev.currentTarget, answered) },
+          h('button', { type: 'button', class: 'bt', onclick: () => refresh().catch(e => toast(e.message, true)) }, 'Refresh'),
+          h('button', { type: 'button', class: 'bt p', disabled: !answered.length || batchRunning, title: 'Triage every task that has an answer and put it in the pool', onclick: ev => triageAll(ev.currentTarget, answered) },
             answered.length ? `Triage all answered (${answered.length})` : 'Triage all answered'))),
       h('label', { class: 'check-row' }, continueBox, h('span', {}, 'After an answer is saved, triage the task again and put it in the pool.')));
   }
@@ -241,9 +241,9 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
       }
       put(buttonsHost, note,
         h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'primary', disabled: working, onclick: () => save(chosen) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
-          item.stale && !continueBox.checked ? h('button', { type: 'button', disabled: working, onclick: async () => { working = true; paintButtons(); await triageLater(); working = false; paintButtons(); } }, 'Triage again') : null,
-          h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
+          h('button', { type: 'button', class: 'bt p', disabled: working, onclick: () => save(chosen) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
+          item.stale && !continueBox.checked ? h('button', { type: 'button', class: 'bt', disabled: working, onclick: async () => { working = true; paintButtons(); await triageLater(); working = false; paintButtons(); } }, 'Triage again') : null,
+          h('a', { class: 'bt', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
     }
 
     function paint() {

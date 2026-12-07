@@ -853,6 +853,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .badge-dashed { border: 1px dashed var(--muted); color: var(--muted); border-radius: 999px; padding: 0 .5rem; font-size: var(--fs-sm, .8rem); }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
 .raw-diff-block { margin-bottom: 1rem; }
+.raw-diff-block .bt-seg { margin-bottom: 8px; }
 .raw-diff { max-height: 60vh; font-size: var(--fs-sm); }
 .diff-frame { display: block; width: 100%; height: 70vh; min-height: 12rem; border: 0; background: transparent; color-scheme: normal; }
 /* ===== Pipeline page, GoOps look (#571, D-055) ===== */
@@ -912,6 +913,9 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .rp-head .train { font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -.01em; color: var(--blue); text-decoration: none; }
 .rp-head .title { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .rp-head .acts { margin-left: auto; display: flex; gap: 10px; align-items: center; flex: none; }
+/* The quiet icon buttons of the task panel (#854): ✎ by the title and in Acceptance tests, ↗ and ✕ in the tab strip. */
+.bt.i.pico { border-color: transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 400; }
+.bt.i.pico:hover:not(:disabled), a.bt.i.pico:hover { background: var(--raised); color: var(--text); }
 .rp .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .rp h4.sec { display: flex; gap: 10px; align-items: baseline; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-soft); font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .rp h4.sec .c { font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 12px; }
@@ -1508,7 +1512,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-label.p1 { color: var(--red); border-color: var(--red); font-weight: 600; }
 .tt-label.p2 { color: var(--amber-text); border-color: var(--amber); font-weight: 400; }
 .tt-last { color: var(--muted); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
-.tt-close-row { display: flex; justify-content: flex-end; margin-bottom: var(--sp-4); }
 
 /* With a task open the table is the narrow tree (task 586): one line per row on the .tree-row indent lines, #id, title, status ring. */
 .tasks-layout.has-detail .tt-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "lead task last"; column-gap: 10px; padding: 9px 12px; }
@@ -1559,8 +1562,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 
 /* The Task tab of the shared panel (task 572, js/tasks.js renderDetail). Tokens only. */
 .task-tab { display: block; min-width: 0; }
-.task-acts { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; padding: var(--sp-4) 0 var(--sp-10); border-bottom: 1px solid var(--line-soft); }
-.task-acts-end { margin-left: auto; display: flex; gap: var(--sp-8); flex-wrap: wrap; }
 .tfacts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 14px 0; font-size: 13px; }
 .tfacts dt { color: var(--muted); }
 .tfacts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
