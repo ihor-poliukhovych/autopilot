@@ -14,14 +14,30 @@ public sealed record AutopilotConfig
     /// <summary>Branch that agent branches start from and that draft PRs target.</summary>
     public string BaseBranch { get; init; } = "main";
 
+    /// <summary>Git remote that the base branch is compared with and published to. Default "origin".</summary>
+    public string Remote { get; init; } = "origin";
+
+    /// <summary>
+    /// Fetch <c>&lt;remote&gt;/&lt;baseBranch&gt;</c> (<c>git fetch &lt;remote&gt; &lt;base&gt;</c>) before triage, implement and a pool
+    /// run, so the base is not stale. A failed fetch is a warning in the run log. Default true; false never fetches.
+    /// </summary>
+    public bool FetchBeforeRun { get; init; } = true;
+
     /// <summary>Prefix for agent branches, followed by the work item id.</summary>
     public string BranchPrefix { get; init; } = "autopilot/";
 
     /// <summary>
     /// How the agent's commits and draft pull request titles are worded: "conventional" (a Conventional
-    /// Commits subject, accepted by the usual commit-msg hooks) or "plain" (<c>&lt;id&gt;: &lt;title&gt;</c>).
+    /// Commits subject, accepted by the usual commit-msg hooks), "id-conventional" (the same with the task id
+    /// first, <c>#784 fix(gate): subject</c>) or "plain" (<c>&lt;id&gt;: &lt;title&gt;</c>).
     /// </summary>
     public string CommitStyle { get; init; } = CommitStyles.Conventional;
+
+    /// <summary>
+    /// When true, the commits the pool makes lose agent trailers: Co-Authored-By lines and "Generated with" lines.
+    /// Default false: messages stay as they are. Commits already made are never rewritten.
+    /// </summary>
+    public bool StripAgentTrailers { get; init; }
 
     /// <summary>
     /// Optional branch name template with {id}, {slug}, {subject}, {type}, {title}; must contain {id}.
@@ -48,6 +64,9 @@ public sealed record AutopilotConfig
     /// <summary>The tracker field the target branch is read from, for example "iteration". Unset: not used.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetBranchField { get; init; }
+
+    /// <summary>The releases the project defines by hand (name, target branch, iteration, dates, state). Empty: no releases.</summary>
+    public ReleasesConfig Releases { get; init; } = new();
 
     /// <summary>Project-wide model for every role (a known model id). Unset: the built-in default of the role.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -113,11 +132,61 @@ public sealed record AutopilotConfig
     /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
     public NotificationsConfig Notifications { get; init; } = new();
 
+    /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
+    public IntakeConfig Intake { get; init; } = new();
+
+    /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
+    public SyncConfig Sync { get; init; } = new();
+
     public GateConfig Gate { get; init; } = new();
+
+    /// <summary>Approval policy by risk tier. Missing: the default tiers.</summary>
+    public ApprovalConfig Approval { get; init; } = new();
 
     public RolesConfig Roles { get; init; } = new();
 
+    /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
+    public SpecConfig Spec { get; init; } = new();
+
+    /// <summary>The optional model step that words the review guide of a draft pull request.</summary>
+    public ReviewGuideConfig ReviewGuide { get; init; } = new();
+
     public ModulesConfig Modules { get; init; } = new();
+
+    /// <summary>The optional second-opinion reviewer: off by default.</summary>
+    public SecondOpinionConfig SecondOpinion { get; init; } = new();
+
+    /// <summary>Where the project keeps its architecture decision records (markdown files). Read by the Decisions page.</summary>
+    public AdrConfig Adr { get; init; } = new();
+}
+
+/// <summary>The architecture decision records of the project: one markdown file per decision in <see cref="Path"/>.</summary>
+public sealed record AdrConfig
+{
+    public const string DefaultPath = "docs/adr";
+
+    /// <summary>Folder of the ADR files, relative to the project root. Never outside the project.</summary>
+    public string Path { get; init; } = DefaultPath;
+}
+
+/// <summary>
+/// The second-opinion reviewer: a read-only agent on a different model that reads the finished change after the review and
+/// lists findings with cited lines. It is advice for the person only: it never changes the verdict, never edits a file and
+/// never blocks the gate. It runs only when the task's triage risk is at least <see cref="MinRisk"/>, so it is off for most tasks.
+/// </summary>
+public sealed record SecondOpinionConfig
+{
+    /// <summary>Off by default. When true, <see cref="Model"/> must be set.</summary>
+    public bool Enabled { get; init; }
+
+    /// <summary>The lowest triage risk that gets a second opinion. High by default, so only the riskiest tasks pay for it.</summary>
+    public RiskLevel MinRisk { get; init; } = RiskLevel.High;
+
+    /// <summary>The model of the second opinion. It must differ from the reviewer's model: a second opinion on the same model shares its blind spots.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>The most findings kept; the rest are dropped.</summary>
+    public const int MaxFindings = 5;
 }
 
 public sealed record MergeConfig
@@ -147,7 +216,10 @@ public static class CommitStyles
     public const string Conventional = "conventional";
     public const string Plain = "plain";
 
-    public static IReadOnlyList<string> All { get; } = [Conventional, Plain];
+    /// <summary>The task id first, then a Conventional Commits header: <c>#784 fix(gate): subject</c>, with no <c>Refs:</c> footer.</summary>
+    public const string IdConventional = "id-conventional";
+
+    public static IReadOnlyList<string> All { get; } = [Conventional, Plain, IdConventional];
 }
 
 public static class TrustLevels
@@ -208,6 +280,19 @@ public sealed record GateConfig
 
     /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
     public TestReportConfig TestReport { get; init; } = new();
+
+    /// <summary>The default of <see cref="CommandTimeoutMinutes"/>.</summary>
+    public const int DefaultCommandTimeoutMinutes = 30;
+
+    /// <summary>
+    /// How long one gate command (setup, build, or one test run) may take on a clean checkout. A command that runs out of it
+    /// is an infrastructure stop, not a task failure. Null means <see cref="DefaultCommandTimeoutMinutes"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? CommandTimeoutMinutes { get; init; }
+
+    /// <summary>The timeout of one gate command: the project's <see cref="CommandTimeoutMinutes"/> or the default.</summary>
+    public TimeSpan CommandTimeout() => TimeSpan.FromMinutes(CommandTimeoutMinutes ?? DefaultCommandTimeoutMinutes);
 }
 
 /// <summary>One named set of gate size limits. A null test limit means tests are not limited.</summary>
@@ -285,12 +370,24 @@ public sealed record RolesConfig
     /// <summary>The test-first step's agent: writes failing tests only, in the test paths.</summary>
     public RoleConfig RedTest { get; init; } = RoleConfig.RedTestDefault;
 
+    /// <summary>The research agent: reads the web and the repository, returns a report as its answer, writes nothing.</summary>
+    public RoleConfig Research { get; init; } = RoleConfig.ResearchDefault;
+
+    /// <summary>The Spec step's agent: writes the mockup file of a task and nothing else.</summary>
+    public RoleConfig Spec { get; init; } = RoleConfig.SpecDefault;
+
+    /// <summary>The review-guide wording agent: gets facts in the prompt, needs no tool, returns prose only.</summary>
+    public RoleConfig ReviewGuide { get; init; } = RoleConfig.ReviewGuideDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
         AgentRole.Implementer => Implementer,
         AgentRole.Reviewer => Reviewer,
         AgentRole.RedTest => RedTest,
+        AgentRole.Research => Research,
+        AgentRole.Spec => Spec,
+        AgentRole.ReviewGuide => ReviewGuide,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -300,8 +397,38 @@ public sealed record RoleConfig
     /// <summary>Claude Code model name or alias. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
 
-    /// <summary>Maximum tool calls; the hook denies every call after this.</summary>
-    public int MaxToolCalls { get; init; } = 40;
+    /// <summary>
+    /// The hard ceiling of tool calls in one run; the hook denies every call after it and says so. It is high on purpose:
+    /// it only stops a run that never ends, while <see cref="StallCalls"/> stops one that makes no progress. An older
+    /// config's <c>maxToolCalls</c> is read as this ceiling.
+    /// </summary>
+    public int MaxToolCalls { get; init; } = DefaultMaxToolCalls;
+
+    /// <summary>
+    /// The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file
+    /// change and no new build or test run. A role that only reads (triage, reviewer, research) has no stall check, because
+    /// reading is its work; for it only <see cref="MaxToolCalls"/> applies.
+    /// </summary>
+    public int StallCalls { get; init; } = DefaultStallCalls;
+
+    /// <summary>
+    /// Minutes one run of the role may take before it is stopped. Null: the default of the role
+    /// (<see cref="DefaultTimeoutMinutes"/>: 60 for the implementer, 30 for the others).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? TimeoutMinutes { get; init; }
+
+    public const int DefaultMaxToolCalls = 300;
+    public const int DefaultStallCalls = 40;
+
+    /// <summary>The run timeout of a role when the project sets none: 60 minutes for the implementer, 30 for the others.</summary>
+    public static int DefaultTimeoutMinutes(AgentRole role) => role == AgentRole.Implementer ? 60 : 30;
+
+    /// <summary>The timeout of a run of the given role: the project's <see cref="TimeoutMinutes"/> or the role's default.</summary>
+    public TimeSpan TimeoutFor(AgentRole role) => TimeSpan.FromMinutes(TimeoutMinutes ?? DefaultTimeoutMinutes(role));
+
+    /// <summary>True when the role may change files, so the stall check applies to it.</summary>
+    public bool CanChangeFiles => (AllowedTools ?? []).Any(t => t is "Edit" or "Write" or "MultiEdit" or "NotebookEdit");
 
     /// <summary>Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash.</summary>
     public IReadOnlyList<string> AllowedTools { get; init; } = [];
@@ -314,29 +441,54 @@ public sealed record RoleConfig
 
     public static RoleConfig TriageDefault { get; } = new()
     {
-        MaxToolCalls = 20,
+        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob"],
     };
 
     public static RoleConfig ImplementerDefault { get; } = new()
     {
-        MaxToolCalls = 60,
         AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
     public static RoleConfig RedTestDefault { get; } = new()
     {
-        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
         AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git status"],
     };
 
+    /// <summary>
+    /// Web access and read-only repository tools. No Bash, Edit or Write: the report is the agent's answer and
+    /// Autopilot stores it, so the role cannot change the repository or anything else on disk.
+    /// </summary>
+    public static RoleConfig ResearchDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "WebFetch", "WebSearch"],
+    };
+
+    /// <summary>
+    /// Read-only repository tools plus Write, which the harness limits to the one mockup file of the task. No Bash and no Edit:
+    /// the requirements are the agent's answer and Autopilot stores them in the task.
+    /// </summary>
+    public static RoleConfig SpecDefault { get; } = new()
+    {
+        MaxToolCalls = 40,
+        AllowedTools = ["Read", "Grep", "Glob", "Write"],
+    };
+
+    /// <summary>Read only, and a few calls: the facts are in the prompt, so the agent has nothing to look up.</summary>
+    public static RoleConfig ReviewGuideDefault { get; } = new()
+    {
+        MaxToolCalls = 5,
+        AllowedTools = ["Read"],
+    };
+
     public static RoleConfig ReviewerDefault { get; } = new()
     {
-        MaxToolCalls = 30,
+        MaxToolCalls = 40,
         AllowedTools = ["Read", "Grep", "Glob", "Bash"],
-        AllowedCommands = ["git diff", "git log", "git status"],
+        AllowedCommands = ["dotnet build", "dotnet test", "git diff", "git log", "git show", "git status"],
     };
 }
 
@@ -346,6 +498,28 @@ public enum AgentRole
     Implementer,
     Reviewer,
     RedTest,
+    Research,
+    Spec,
+    ReviewGuide,
+}
+
+/// <summary>The review-guide wording step. Off by default; the guide's files and facts are always chosen by code.</summary>
+public sealed record ReviewGuideConfig
+{
+    public bool Enabled { get; init; }
+}
+
+/// <summary>
+/// The Spec step. A task is a UI task when its paths touch <see cref="UiPaths"/> or its title or labels hold one of
+/// <see cref="UiWords"/> (whole words). Only this setting decides it, never the text of a task. A project with no UI turns the step off.
+/// </summary>
+public sealed record SpecConfig
+{
+    public bool Enabled { get; init; } = true;
+
+    public IReadOnlyList<string> UiPaths { get; init; } = ["src/Autopilot.Web/wwwroot/**", "**/app.css"];
+
+    public IReadOnlyList<string> UiWords { get; init; } = ["ui", "design", "page", "banner", "dialog", "wizard", "form", "screen"];
 }
 
 public sealed record ModulesConfig

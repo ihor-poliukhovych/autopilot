@@ -95,10 +95,14 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Draft = "draft";
         public const string Split = "split";
         public const string Webhook = "webhook";
+        public const string Pool = "pool";
     }
 
     /// <summary>The images of this project's task descriptions.</summary>
     public TaskAttachments Attachments => TaskAttachments.For(workspace, projectKey);
+
+    /// <summary>The goal checks of this project's tasks (D-071).</summary>
+    public GoalCheckStore GoalChecks => new(workspace, projectKey);
 
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
         Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created.");
@@ -110,7 +114,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     public bool Update(int number, string? title, string? body, string? author = null)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
         var newTitle = title is null ? task.Title : RequireTitle(title);
         var newBody = body ?? task.Body;
@@ -136,9 +140,9 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     {
         var who = string.IsNullOrWhiteSpace(by) ? DefaultAuthor() : by.Trim();
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
-        if (task.Closed || new PoolRunEventStore(workspace).MergedTaskIds().Contains(task.Id, StringComparer.Ordinal))
+        if (task.Closed || new PoolRunEventStore(workspace, projectKey).MergedTaskIds().Contains(task.Id, StringComparer.Ordinal))
         {
             throw new WorkspaceException($"Task {number} is closed or merged; it cannot be changed.");
         }
@@ -294,7 +298,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     public LocalTask SetParent(int number, int? parentNumber)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
         if (parentNumber is { } parent)
         {
@@ -331,7 +335,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     public bool DeleteChildless(int number)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         if (GetCore(connection, number) is null || ChildrenCore(connection, number).Count > 0)
         {
             return false;
@@ -395,6 +399,29 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return Db.Query(connection, r => Db.ParseStampOrNull(r, 0), "SELECT last_synced_at FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
     }
 
+    /// <summary>Stores when the GitHub issues were last read and what that did (projects.last_intake_at, last_intake_note).</summary>
+    public void MarkIntake(DateTimeOffset at, string note)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE projects SET last_intake_at = $t, last_intake_note = $n WHERE key = $k", ("$t", Db.Stamp(at)), ("$n", note), ("$k", projectKey));
+    }
+
+    /// <summary>The last GitHub issue check: when and what it did; null before the first one.</summary>
+    public (DateTimeOffset At, string Note)? LastIntake()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.ParseStampOrNull(r, 0) is { } at ? ((DateTimeOffset, string)?)(at, Db.StringOrNull(r, 1) ?? string.Empty) : null,
+            "SELECT last_intake_at, last_intake_note FROM projects WHERE key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
+
+    /// <summary>How many tasks carry an external id that starts with <paramref name="prefix"/> (for example "github:owner/repo#").</summary>
+    public int CountByExternalPrefix(string prefix)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => r.GetInt32(0),
+            "SELECT COUNT(*) FROM tasks WHERE project_key = $k AND external_id IS NOT NULL AND substr(external_id, 1, length($p)) = $p", ("$k", projectKey), ("$p", prefix)).FirstOrDefault();
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();
@@ -450,7 +477,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     public IReadOnlyList<string> ChangeLabels(int number, IEnumerable<string>? add, IEnumerable<string>? remove)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
         var labels = task.Labels.ToList();
         var removed = NormalizeLabels(remove);
@@ -504,13 +531,18 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var now = DateTimeOffset.UtcNow;
         Db.Execute(connection,
             "UPDATE tasks SET title = $t, body = $b, labels_json = $l, state = $s, external_url = $u, updated_at = $now, closed_at = $c WHERE project_key = $k AND number = $n",
             ("$t", title), ("$b", item.Body), ("$l", JsonSerializer.Serialize(labels)), ("$s", item.Closed ? ClosedState : OpenState), ("$u", item.Url),
             ("$now", Db.Stamp(now)), ("$c", item.Closed ? Db.Stamp(existing.ClosedAt ?? now) : null), ("$k", projectKey), ("$n", existing.Number));
         AddHistory(connection, existing.Number, HistoryKind.Updated, $"Updated from {item.ExternalId}.", null, now, synced: true);
+        if (item.Closed)
+        {
+            LeavePool(connection, existing.Number, now);
+        }
+
         transaction.Commit();
         return (Get(existing.Number)!, ImportOutcome.Updated);
     }
@@ -558,7 +590,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     public void MarkSynced(IEnumerable<long> commentIds, IEnumerable<long> historyIds)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var now = Db.Stamp(DateTimeOffset.UtcNow);
         foreach (var id in commentIds)
         {
@@ -596,7 +628,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     private LocalTask Create(string title, string body, List<string> labels, string author, string? externalId, string? url, bool closed, string kind, string summary, int? parentNumber = null)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         using var max = Db.Command(connection, "SELECT COALESCE(MAX(number), 0) + 1 FROM tasks WHERE project_key = $k", ("$k", projectKey));
         var number = Convert.ToInt32(max.ExecuteScalar(), CultureInfo.InvariantCulture);
         var now = DateTimeOffset.UtcNow;
@@ -606,6 +638,12 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             ("$k", projectKey), ("$n", number), ("$t", title), ("$b", body), ("$s", closed ? ClosedState : OpenState), ("$l", JsonSerializer.Serialize(labels)),
             ("$e", externalId), ("$u", url), ("$a", author), ("$now", Db.Stamp(now)), ("$c", closed ? Db.Stamp(now) : null), ("$p", parentNumber));
         AddHistory(connection, number, kind, summary, null, now, synced: externalId is not null);
+        if (labels.Contains("bug", StringComparer.OrdinalIgnoreCase))
+        {
+            // Task 681: a bug task that names a task merged in the last 14 days is a regression link for that task.
+            new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordBugTaskIn(connection, number, title, body, now);
+        }
+
         transaction.Commit();
         return GetCore(connection, number)!;
     }
@@ -625,12 +663,22 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $t, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", ClosedState), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", parentNumber));
         AddHistory(connection, parentNumber, HistoryKind.Closed, "Closed automatically: all child tasks are closed.", null, now);
+        LeavePool(connection, parentNumber, now);
+    }
+
+    /// <summary>A closed task leaves the pool queue in the same step; the history says so.</summary>
+    private void LeavePool(SqliteConnection connection, int number, DateTimeOffset now)
+    {
+        if (new PoolService(workspace, projectKey).RemoveIn(connection, number.ToString(CultureInfo.InvariantCulture)))
+        {
+            AddHistory(connection, number, HistoryKind.Pool, "Removed from the pool: closed.", null, now);
+        }
     }
 
     private bool SetState(int number, bool close, string? author)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
         if (task.Closed == close)
         {
@@ -641,9 +689,20 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", close ? ClosedState : OpenState), ("$c", close ? Db.Stamp(now) : null), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", number));
         AddHistory(connection, number, close ? HistoryKind.Closed : HistoryKind.Reopened, (close ? "Closed" : "Reopened") + $" by {author ?? DefaultAuthor()}.", null, now);
+        if (!close)
+        {
+            // Task 681: a task merged in the last 14 days that is reopened is a regression link.
+            new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordReopenedIn(connection, number.ToString(CultureInfo.InvariantCulture), now);
+        }
+
         if (close && task.ParentNumber is { } parentNumber)
         {
             CloseParentWhenDone(connection, parentNumber, number, now);
+        }
+
+        if (close)
+        {
+            LeavePool(connection, number, now);
         }
 
         transaction.Commit();

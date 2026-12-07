@@ -1,6 +1,7 @@
-import { get, post, put, del } from './api.js';
+import { get, post, del } from './api.js';
 import { h, clear, put as place, toast, badge, field, ask } from './dom.js';
 import { overrides } from './poolstatus.js';
+import { initialDraft, buildChange, isDirty, MIN_SELF_CHECK } from './poolsettingsdraft.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/pool`;
 
@@ -9,39 +10,43 @@ const DAYS = [['mon', 'Mon'], ['tue', 'Tue'], ['wed', 'Wed'], ['thu', 'Thu'], ['
 /**
  * The part of the Pool page for unattended runs: the settings panel (agents at once, the unattended switch, the
  * budget, the integration branch, the scheduled run). The parked, answered and master-decision tables are gone from
- * the Pool page (#613): their actions are in the Inbox and on the Needs you page. `reload` redraws the page after a change.
+ * the Pool page (#613): their actions are in the Inbox and on the Needs you page. The fields are a draft that
+ * Save in the dialog sends (`collect()`); `reload` is only for the schedule block, whose "Review and schedule" and
+ * "Cancel the run" act at once (they are not part of Save) and redraw the page behind the dialog.
  */
-export async function render({ key, reload }) {
+export async function render({ key, reload, onChange = () => {}, onSubmit = () => {} }) {
   const holder = h('div', { class: 'stack' });
   const [status, schedule] = await Promise.all([get(`${base(key)}/status`), get(`${base(key)}/schedule`)]);
-  paint(holder, key, status, schedule, reload);
-  return { element: holder };
+  const s = status.settings;
+  // The dialog edits this draft (#618); nothing is sent until Save. `collect()` says what Save would send.
+  const draft = initialDraft(s);
+  const stage = patch => { Object.assign(draft, patch); onChange(); };
+  paint(holder, key, status, schedule, reload, draft, stage, onSubmit);
+  return { element: holder, collect: () => buildChange(s, draft), dirty: () => isDirty(s, draft) };
 }
 
-function paint(holder, key, status, schedule, reload) {
+function paint(holder, key, status, schedule, reload, draft, stage, onSubmit) {
   clear(holder);
   const s = status.settings;
-  const save = async change => {
-    try { await put(`${base(key)}/settings`, change); await reload(); }
-    catch (e) { toast(e.message, true); await reload(); }
-  };
-
-  place(holder, h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(s, save)), settingsPanel(key, s, status, schedule, save, reload));
+  place(holder, h('section', { class: 'card', 'data-part': 'pool-selfcheck-settings' }, selfCheckField(draft, stage, onSubmit), noCommitField(draft, stage, onSubmit)), settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit));
 }
 
-/** pool.selfCheckMinutes, next to the Autopilot mode switch. It saves when it loses focus or Enter is pressed. */
-function selfCheckField(s, save) {
-  const min = 5;
-  const current = s.selfCheckMinutes ?? 20;
-  const input = h('input', { id: 'set-selfcheck', type: 'number', inputmode: 'numeric', min, max: 1440, step: 1, class: 'pool-num', 'aria-describedby': 'set-selfcheck-hint' });
-  input.value = current;
-  input.addEventListener('change', () => {
-    const n = Number(input.value.trim());
-    if (n === current) return;
-    if (!Number.isInteger(n) || n < min || n > 1440) { toast(`Enter a whole number of minutes from ${min} to 1440.`, true); input.value = current; return; }
-    save({ selfCheckMinutes: n });
-  });
+/** pool.selfCheckMinutes, next to the Autopilot mode switch. It is part of the dialog's draft and goes with Save. */
+function selfCheckField(draft, stage, onSubmit) {
+  const input = h('input', { id: 'set-selfcheck', type: 'number', inputmode: 'numeric', min: MIN_SELF_CHECK, max: 1440, step: 1, class: 'pool-num', 'aria-describedby': 'set-selfcheck-hint' });
+  input.value = draft.selfCheckMinutes;
+  input.addEventListener('input', () => stage({ selfCheckMinutes: input.value }));
+  input.addEventListener('keydown', ev => { if (ev.key === 'Enter') onSubmit(); });
   return setting('set-selfcheck', 'Self-check every (minutes)', 'While Autopilot mode is on, the pool checks itself on this timer and writes what it found to the pool events. Off when Autopilot mode is off.', input);
+}
+
+/** pool.taskSignalNoCommitHours, under the self-check timer: the self-check writes the task signals. */
+function noCommitField(draft, stage, onSubmit) {
+  const input = h('input', { id: 'set-nocommit', type: 'number', inputmode: 'numeric', min: 1, max: 168, step: 1, class: 'pool-num', 'aria-describedby': 'set-nocommit-hint' });
+  input.value = draft.taskSignalNoCommitHours;
+  input.addEventListener('input', () => stage({ taskSignalNoCommitHours: input.value }));
+  input.addEventListener('keydown', ev => { if (ev.key === 'Enter') onSubmit(); });
+  return setting('set-nocommit', 'Task signal after hours without a commit', 'A running task with no new commit for this long gets a task signal. Task signals are written with Autopilot mode on or off.', input);
 }
 
 /** One settings row: the label (and a short hint) on the left, the control on the right. */
@@ -55,7 +60,7 @@ function setting(id, label, hint, control, overridden = false) {
 }
 
 /** The settings panel: single-line rows. On a phone it is a closed details element under the queue. */
-function settingsPanel(key, s, status, schedule, save, reload) {
+function settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit) {
   // A value counts as changed only where the API sends the project default next to it.
   const changed = overrides(s);
   const defaults = s.defaults ?? {};
@@ -65,33 +70,25 @@ function settingsPanel(key, s, status, schedule, save, reload) {
 
   const seg = h('div', { class: 'pool-seg', role: 'radiogroup', id: 'set-concurrency', 'aria-labelledby': 'set-concurrency-label', 'aria-describedby': 'set-concurrency-hint' },
     Array.from({ length: s.maxConcurrency }, (_, i) => i + 1).map(n => h('label', { class: 'pool-seg-item' },
-      h('input', { type: 'radio', name: 'set-concurrency', value: n, checked: n === s.concurrency, 'aria-label': `${n} at once`, onchange: () => save({ concurrency: n }) }),
+      h('input', { type: 'radio', name: 'set-concurrency', value: n, checked: n === s.concurrency, 'aria-label': `${n} at once`, onchange: () => stage({ concurrency: n }) }),
       h('span', { 'aria-hidden': 'true' }, String(n)))));
 
   const toggle = (id, on, change) => {
-    const box = h('input', { id, type: 'checkbox', checked: on, role: 'switch', class: 'pool-switch', 'aria-describedby': id + '-hint', onchange: () => save(change(box.checked)) });
+    const box = h('input', { id, type: 'checkbox', checked: on, role: 'switch', class: 'pool-switch', 'aria-describedby': id + '-hint', onchange: () => stage(change(box.checked)) });
     return h('span', { class: 'pool-switch-hit' }, box);
   };
 
-  // A number field saves when it loses focus or Enter is pressed, and says so if the value is not allowed.
-  const number = (id, current, min, max, placeholder, allowEmpty, apply, unit) => {
+  // A number field keeps its text in the draft; Save checks it and the dialog says what is not allowed.
+  const number = (id, name, min, max, placeholder, unit) => {
     const input = h('input', { id, type: 'number', inputmode: 'numeric', min, max, step: 1, placeholder, class: 'pool-num', 'aria-describedby': id + '-hint' });
-    input.value = current ?? '';
-    const commit = () => {
-      const text = input.value.trim();
-      if (String(current ?? '') === text) return;
-      const n = text === '' ? 0 : Number(text);
-      const allowed = text === '' ? allowEmpty : Number.isInteger(n) && n >= min && n <= max;
-      if (!allowed) { toast(`Enter a whole number from ${min} to ${max}.`, true); input.value = current ?? ''; return; }
-      save(apply(n));
-    };
-    input.addEventListener('change', commit);
-    input.addEventListener('keydown', ev => { if (ev.key === 'Enter') commit(); });
+    input.value = draft[name];
+    input.addEventListener('input', () => stage({ [name]: input.value }));
+    input.addEventListener('keydown', ev => { if (ev.key === 'Enter') onSubmit(); });
     // Every number field has the same box; a unit is a suffix inside it, right aligned.
     return h('span', { class: 'pool-numbox' }, input, unit ? h('span', { class: 'pool-unit', 'aria-hidden': 'true' }, unit) : null);
   };
-  const maxRuns = number('set-max-runs', s.maxAgentRuns, 1, 100000, 'none', true, n => ({ maxAgentRuns: n }));
-  const stopAt = number('set-stop-at', s.stopAtUsagePercent, 1, 100, '80', false, n => ({ stopAtUsagePercent: n }), '%');
+  const maxRuns = number('set-max-runs', 'maxAgentRuns', 1, 100000, 'none');
+  const stopAt = number('set-stop-at', 'stopAtUsagePercent', 1, 100, '80', '%');
 
   // Overlap: when a task waits for a running one. One line per mode; the hot-file list is a textarea that saves when it changes.
   const overlapModes = [
@@ -99,13 +96,20 @@ function settingsPanel(key, s, status, schedule, save, reload) {
     ['serial-list', 'Hot files only', 'Only tasks that both change a hot file wait for each other. For files that clash without a text conflict, such as numbered migrations.'],
     ['strict', 'Any shared path', 'A task waits when its Paths overlap with a running task. Few tasks run side by side.'],
   ];
-  const overlapNow = s.overlap ?? 'off';
-  const overlapSelect = h('select', { id: 'set-overlap', 'aria-describedby': 'set-overlap-hint', onchange: () => save({ overlap: overlapSelect.value }) },
-    overlapModes.map(([value, text]) => h('option', { value, selected: value === overlapNow }, text)));
-  const overlapHint = (overlapModes.find(([value]) => value === overlapNow) ?? overlapModes[0])[2];
+  const overlapNow = draft.overlap;
+  const hintOf = mode => (overlapModes.find(([value]) => value === mode) ?? overlapModes[0])[2];
+  const overlapSelect = h('select', { id: 'set-overlap', 'aria-describedby': 'set-overlap-hint', onchange: () => {
+    stage({ overlap: overlapSelect.value });
+    // The dialog stays open, so the hint and the hot-files row follow the choice at once.
+    overlapRow.querySelector('#set-overlap-hint').textContent = hintOf(overlapSelect.value);
+    hotRow.hidden = overlapSelect.value !== 'serial-list';
+  } }, overlapModes.map(([value, text]) => h('option', { value, selected: value === overlapNow }, text)));
   const serialText = h('textarea', { id: 'set-serial-paths', rows: 5, class: 'pool-paths', 'aria-describedby': 'set-serial-paths-hint', spellcheck: 'false' });
-  serialText.value = (s.serialPaths ?? []).join('\n');
-  serialText.addEventListener('change', () => save({ serialPaths: serialText.value.split(/[\r\n,]+/).map(p => p.trim()).filter(Boolean) }));
+  serialText.value = draft.serialPaths;
+  serialText.addEventListener('input', () => stage({ serialPaths: serialText.value }));
+  const overlapRow = setting('set-overlap', 'Tasks that share files', hintOf(overlapNow), overlapSelect);
+  const hotRow = setting('set-serial-paths', 'Hot files', 'One path per line. Tasks that both name one of these (a file, or its folder) wait for each other. Broad globs such as src/** and paths under tests/ never count.', serialText);
+  hotRow.hidden = overlapNow !== 'serial-list';
 
   const i = status.integration;
   const integrationHint = !i.enabled
@@ -113,7 +117,22 @@ function settingsPanel(key, s, status, schedule, save, reload) {
     : i.branch ? [h('code', {}, i.branch), ` collects the tasks. One final draft PR into ${i.baseBranch}.`]
       : `Task PRs go to a new branch from ${i.baseBranch}. One final draft PR, merged by a person.`;
 
-  const sched = scheduleBlock(key, s, schedule, reload);
+  // "Review and schedule" and "Cancel the run" act at once. Repaint only the schedule row and form from the new state,
+  // so the draft values in the other fields stay, then redraw the card behind the dialog.
+  let sched = scheduleBlock(key, s, schedule, repaintSchedule);
+  async function repaintSchedule() {
+    const next = await get(`${base(key)}/schedule`);
+    const wasOpen = !sched.form.hidden;
+    const fresh = scheduleBlock(key, s, next, repaintSchedule);
+    fresh.form.hidden = !wasOpen;
+    const opener = fresh.row.querySelector('button');
+    opener.setAttribute('aria-expanded', String(wasOpen));
+    sched.row.replaceWith(fresh.row);
+    sched.form.replaceWith(fresh.form);
+    sched = fresh;
+    opener.focus();
+    await reload();
+  }
   return h('details', { class: 'card pool-panel', open: true, 'data-part': 'pool-settings' },
     h('summary', { class: 'pool-panel-head' },
       h('span', { class: 'pool-panel-title' },
@@ -123,8 +142,8 @@ function settingsPanel(key, s, status, schedule, save, reload) {
       h('span', { class: 'pool-chev', 'aria-hidden': 'true' })),
     h('div', { class: 'pool-sets' },
       setting('set-concurrency', 'Agents at once', defaultHint('concurrency') ?? `Up to ${s.maxConcurrency}`, seg, isChanged('concurrency')),
-      setting('set-overlap', 'Tasks that share files', overlapHint, overlapSelect),
-      overlapNow === 'serial-list' ? setting('set-serial-paths', 'Hot files', 'One path per line. Tasks that both name one of these (a file, or its folder) wait for each other. Broad globs such as src/** and paths under tests/ never count.', serialText) : null,
+      overlapRow,
+      hotRow,
       setting('set-unattended', 'Run without a person', defaultHint('unattended') ?? `Questions about ${s.alwaysAsk.join(', ')} always wait for you.`, toggle('set-unattended', s.unattended, v => ({ unattended: v })), isChanged('unattended')),
       setting('set-master', 'Pool master', 'Answers questions when running without a person.', toggle('set-master', s.masterEnabled, v => ({ masterEnabled: v }))),
       setting('set-max-runs', 'Most agent runs per day', defaultHint('maxAgentRuns') ?? 'Empty means no limit.', maxRuns, isChanged('maxAgentRuns')),

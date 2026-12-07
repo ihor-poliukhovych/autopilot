@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text;
 using Autopilot.Core.Config;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Prompts;
 
@@ -19,17 +20,143 @@ public static class PromptLibrary
         IReadOnlyList<string>? riskPaths = null,
         IReadOnlyList<string>? protectedPaths = null,
         ProjectContext? context = null,
-        IReadOnlyList<TriageDependency>? dependencies = null)
+        IReadOnlyList<TriageDependency>? dependencies = null,
+        IReadOnlyList<TaskQuestion>? earlierAnswers = null,
+        GateConfig? gate = null,
+        TaskBranchWork? branchWork = null,
+        GatedText? gated = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
         AppendWorkItem(text, item, criteria: null);
+        AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
+        if (gate is not null)
+        {
+            text.AppendLine(SizeLimitsSection(gate));
+        }
+
+        if (branchWork is not null)
+        {
+            text.AppendLine(BranchWorkSection(branchWork));
+        }
+
+        if (gated is not null)
+        {
+            text.AppendLine(GatedTextSection(gated));
+        }
+
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
     }
+
+    /// <summary>The title and text of the work item as they were when its change passed the merge gate (ADR 0056).</summary>
+    public sealed record GatedText(string Title, string Body);
+
+    /// <summary>Heading of the section that asks triage whether an edited text has the scope of the gated one.</summary>
+    public const string GatedTextHeading = "The text that already passed the gate";
+
+    /// <summary>
+    /// Shows triage the text a finished and approved change was made for, and asks for <c>sameScope</c>: whether the
+    /// edited text asks for the same thing, so that only the difference is implemented and reviewed (ADR 0056).
+    /// </summary>
+    public static string GatedTextSection(GatedText gated)
+    {
+        ArgumentNullException.ThrowIfNull(gated);
+        var text = new StringBuilder();
+        text.AppendLine($"## {GatedTextHeading}");
+        text.AppendLine();
+        text.AppendLine("A change for this work item was implemented, reviewed and approved, and it passed the merge gate, for the earlier text below. A person edited the text after that. Compare the two texts and set `sameScope`:");
+        text.AppendLine("- true when the edit is small and asks for the same thing: a clarification, a corrected detail, a renamed thing, one more small requirement inside the same behaviour and the same files. The approved change then stays, and only the difference is implemented and reviewed.");
+        text.AppendLine("- false when the edit adds or removes a requirement of its own, changes the approach, changes an acceptance test in substance, or reaches into another area. The whole flow then runs again.");
+        text.AppendLine("When you are not sure, answer false. Judge the item itself (label, reason, criteria) on the text as it is now.");
+        text.AppendLine();
+        text.AppendLine("### Earlier title");
+        text.AppendLine();
+        text.AppendLine(gated.Title);
+        text.AppendLine();
+        text.AppendLine("### Earlier text");
+        text.AppendLine();
+        text.AppendLine(string.IsNullOrWhiteSpace(gated.Body) ? "(no description)" : gated.Body.TrimEnd());
+        return text.ToString();
+    }
+
+    /// <summary>Work an earlier run already committed on the task branch: its tip, and the files it changed against the base.</summary>
+    public sealed record TaskBranchWork(string Branch, string Commit, IReadOnlyList<string> Files);
+
+    /// <summary>
+    /// Tells triage that it reads the task branch, not the base, and which files that branch already changed, so it judges
+    /// what is left instead of reporting done work as missing.
+    /// </summary>
+    public static string BranchWorkSection(TaskBranchWork work)
+    {
+        ArgumentNullException.ThrowIfNull(work);
+        var text = new StringBuilder();
+        text.AppendLine("## Work already on the task branch");
+        text.AppendLine();
+        text.AppendLine($"An earlier run already committed work on `{work.Branch}`. The code you read is that branch, not the base branch. It changed these files against the base:");
+        foreach (var file in work.Files.Take(MaxBranchWorkFiles))
+        {
+            text.AppendLine($"- {file}");
+        }
+
+        if (work.Files.Count > MaxBranchWorkFiles)
+        {
+            text.AppendLine($"- ... and {work.Files.Count - MaxBranchWorkFiles} more");
+        }
+
+        text.AppendLine();
+        text.AppendLine("Judge what is still left against the acceptance tests. Do not report as missing what this branch already has; say what it already covers.");
+        return text.ToString();
+    }
+
+    private const int MaxBranchWorkFiles = 40;
+
+    /// <summary>
+    /// The size one round may change, so triage plans slices only past it (D-097): a big pull request in one round is
+    /// faster than slices, which each cost an agent run and a test run.
+    /// </summary>
+    public static string SizeLimitsSection(GateConfig gate)
+    {
+        ArgumentNullException.ThrowIfNull(gate);
+        return "## Size limits of one round\n\n" +
+            $"One round may change up to {gate.MaxFilesChanged} files and {gate.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
+            "Leave `slices` empty when the change fits these limits, however big the pull request gets.\n";
+    }
+
+    /// <summary>The rule triage applies to a question a person already answered on this task.</summary>
+    public const string EarlierAnswerRule =
+        "If your question is one of these, or one of your options is the option that was chosen, do not ask it again: apply the answer and judge the item with it.";
+
+    private static void AppendEarlierAnswers(StringBuilder text, IReadOnlyList<TaskQuestion> earlier)
+    {
+        var answered = EarlierAnswers.Answered(earlier);
+        if (answered.Count == 0)
+        {
+            return;
+        }
+
+        text.AppendLine("## Questions already answered on this task");
+        text.AppendLine();
+        foreach (var q in answered)
+        {
+            text.AppendLine($"- Question: {q.Question.ReplaceLineEndings(" ")}");
+            text.AppendLine($"  Answer: {q.Answer!.ReplaceLineEndings(" ")}");
+        }
+
+        text.AppendLine();
+        text.AppendLine(EarlierAnswerRule);
+        text.AppendLine();
+    }
+
+    /// <summary>Added to the triage prompt when the first answer asked a question a person already answered.</summary>
+    public static string AskedAgainNote(TaskQuestion earlier) =>
+        "## This question was already answered\n\n" +
+        $"Your previous answer asked a person: {earlier.Question.ReplaceLineEndings(" ")}\n" +
+        $"A person already answered it: {earlier.Answer!.ReplaceLineEndings(" ")}\n" +
+        "Do not ask it again. Apply that answer and give your verdict for the item.";
 
     /// <summary>A task this work item declares with a <c>depends-on:N</c> label, and whether it is already in the base branch.</summary>
     public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null, IReadOnlyList<WorkItemImage>? Images = null);
@@ -114,7 +241,17 @@ public static class PromptLibrary
     /// A retry that continues from the previous attempt: which attempt, and what its reviewer and gate found.
     /// <paramref name="Interrupted"/> says the attempt did not finish, so nothing judged its change.
     /// </summary>
-    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false);
+    /// <summary>
+    /// A command the harness ran on the agent's work that failed: <paramref name="Name"/> is "build" or "test",
+    /// <paramref name="Output"/> the end of what it printed. The next implementer round gets it to fix.
+    /// </summary>
+    public sealed record CheckFailure(string Name, string Output);
+
+    public sealed record RetryContinuation(int Attempt, IReadOnlyList<string> Findings, bool Interrupted = false)
+    {
+        /// <summary>Set in a delta attempt (ADR 0056): the head, shortened, at which the change passed review and the gate.</summary>
+        public string? ApprovedHead { get; init; }
+    }
 
     /// <summary>
     /// The prompt of a resumed session: that it was interrupted and may find other files than it remembers, then the
@@ -127,11 +264,26 @@ public static class PromptLibrary
         "## The step as it stands now\n\n" + prompt;
 
     /// <summary>A merge of the moved base branch into the task branch that stopped on conflicts in these files.</summary>
-    public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files);
+    public sealed record MergeConflicts(string BaseBranch, IReadOnlyList<string> Files)
+    {
+        /// <summary>Set in a delta attempt (ADR 0056): the head, shortened, at which the change passed review and the gate.</summary>
+        public string? ApprovedHead { get; init; }
+    }
+
+    /// <summary>
+    /// The point the implementer of a delta attempt gets when a person edited the task text after the change passed the
+    /// gate and triage found the scope unchanged (ADR 0056).
+    /// </summary>
+    public static string TextEditedNote(string gatedHead) =>
+        $"The text of this work item was edited after the change passed review and the gate at commit {gatedHead[..Math.Min(12, gatedHead.Length)]}. " +
+        "That part is approved and committed here. Read the work item as it is now and change only what the edit asks for; do not rewrite the rest. A reviewer will read only what you change now.";
 
     /// <summary>The slice of a slice plan this implementer round works on (1-based), with the whole plan.</summary>
     public sealed record SliceStep(int Number, IReadOnlyList<TriageSlice> Plan)
     {
+        /// <summary>Set when the round before found this slice too big and split it: what it did so far is in the worktree, not committed.</summary>
+        public string? ReplanReason { get; init; }
+
         /// <summary>"slice K of N: title", as the run log and the Pool page show it.</summary>
         public string Label => SliceLabel(Number, Plan.Count, Plan[Number - 1].Title);
     }
@@ -155,7 +307,10 @@ public static class PromptLibrary
         RetryContinuation? retry = null,
         MergeConflicts? conflicts = null,
         SliceStep? slice = null,
-        IReadOnlyList<string>? redTests = null)
+        IReadOnlyList<string>? redTests = null,
+        IReadOnlyList<string>? blockedPaths = null,
+        CheckFailure? checkFailure = null,
+        bool fixStep = false)
     {
         var text = new StringBuilder();
         if (conflicts is null && slice is not null)
@@ -166,6 +321,13 @@ public static class PromptLibrary
                 ? $"Slices 1 to {slice.Number - 1} are done and committed in this worktree: build on them and do not redo them."
                 : "This is the first slice: the tracer bullet through every layer the item touches.");
             text.AppendLine("Do only this slice; later slices come in their own rounds. When you finish, the build and the tests must pass: the harness runs them before the next slice starts. Answer with a self-review of this slice.");
+            text.AppendLine("If this slice is too big to finish in one round, do not fail it and do not leave it half done: split it. Finish what already builds and passes, and give `replan` in your answer with the slices that replace this one and every later one (at least two, each a thin end-to-end change). The harness runs the plan you gave.");
+            text.AppendLine("If earlier slices already met the goal of this slice and nothing is left to change, do not invent a change: give `alreadyDone` in your answer with the reason and the evidence (file and line in the code). The harness checks the evidence and runs the build and the tests before it counts the slice as done.");
+            if (slice.ReplanReason is { Length: > 0 } replanned)
+            {
+                text.AppendLine($"The round before found this slice too big and split it ({replanned}). What it did so far is in this worktree, not committed yet: keep it if it is right, and finish only this smaller slice.");
+            }
+
             if (current.Description.Length > 0)
             {
                 text.AppendLine();
@@ -224,6 +386,10 @@ public static class PromptLibrary
         {
             text.AppendLine($"Your change for this item is committed in this worktree. Other tasks have changed `{conflicts.BaseBranch}` since you started, and a merge of its head into this branch is in progress. It conflicts in the files below.");
             text.AppendLine("Resolve every conflict: keep what the other tasks changed and what your change needs, and remove every conflict marker. Do not abort the merge, do not commit, and change nothing else. Run the build and the tests, then answer with a new self-review of the whole change.");
+            if (conflicts.ApprovedHead is { Length: > 0 } approved)
+            {
+                text.AppendLine($"Your change passed review and the merge gate at commit `{approved}`. That part is approved and stays as it is: only this merge is new, and a reviewer will read only what you change in these files now.");
+            }
             text.AppendLine();
             text.AppendLine("## Files with conflicts");
             text.AppendLine();
@@ -241,9 +407,11 @@ public static class PromptLibrary
         }
         else if (retry is not null)
         {
-            text.AppendLine($"An earlier attempt (attempt {retry.Attempt}) at this item was not accepted. Its change is already committed in this worktree (merged with the current base). Continue the existing change: fix exactly the points below and do not rewrite what works. Then answer with a new self-review of the whole change.");
+            text.AppendLine(retry.ApprovedHead is { Length: > 0 } approvedHead
+                ? $"The change for this item passed review and the merge gate at commit `{approvedHead}`. It is committed in this worktree (merged with the current base), and that part is approved: keep it. Do exactly the points below and nothing else; a reviewer will read only what you change now. Then answer with a new self-review of the whole change."
+                : $"An earlier attempt (attempt {retry.Attempt}) at this item was not accepted. Its change is already committed in this worktree (merged with the current base). Continue the existing change: fix exactly the points below and do not rewrite what works. Then answer with a new self-review of the whole change.");
             text.AppendLine();
-            text.AppendLine("## Findings of the previous attempt");
+            text.AppendLine(retry.ApprovedHead is { Length: > 0 } ? "## What is left after the approval" : "## Findings of the previous attempt");
             text.AppendLine();
             if (retry.Findings.Count == 0)
             {
@@ -270,9 +438,26 @@ public static class PromptLibrary
 
             text.AppendLine();
         }
+        else if (checkFailure is not null)
+        {
+            text.AppendLine("Your earlier work on this item is committed in this worktree, but the harness ran the project's commands on it and one failed. Fix that, then answer with a new self-review of the whole change.");
+            text.AppendLine();
+        }
         else
         {
             text.AppendLine("Implement this work item.");
+            text.AppendLine();
+        }
+
+        if (checkFailure is not null)
+        {
+            text.AppendLine($"## The {checkFailure.Name} command failed");
+            text.AppendLine();
+            text.AppendLine($"The harness ran the project's {checkFailure.Name} command on your work and it failed. This is its output (the end of it). Fix the cause in the code, not by weakening, skipping or deleting a test. The harness runs the command again when you finish.");
+            text.AppendLine();
+            text.AppendLine("```");
+            text.AppendLine(checkFailure.Output.TrimEnd());
+            text.AppendLine("```");
             text.AppendLine();
         }
 
@@ -300,6 +485,19 @@ public static class PromptLibrary
         }
 
         text.AppendLine();
+        var blocked = (blockedPaths ?? Autopilot.Core.Gate.MergeGate.ProtectedPaths).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
+        text.AppendLine("The tool policy blocks only these paths for this run (glob patterns):");
+        text.AppendLine();
+        foreach (var path in blocked)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine("Every other path in the list above may be written, whatever it is: a workflow file, a build file or a config file in the list is yours to change. Do not treat a file as \"only a person may change it\" unless it is blocked here.");
+        text.AppendLine();
+        text.AppendLine("Write run output (test results, `.trx` files, coverage, logs) to the system temp folder, never into the worktree. Files of those kinds are not committed.");
+        text.AppendLine();
         text.AppendLine("## Commands");
         text.AppendLine();
         text.AppendLine($"- Build: `{commands.Build}`");
@@ -310,6 +508,11 @@ public static class PromptLibrary
         if (redTests is { Count: > 0 })
         {
             AppendRedTests(text, redTests);
+        }
+
+        if (fixStep || redTests is { Count: > 0 })
+        {
+            AppendFixStepRules(text);
         }
 
         text.Append(context?.Render(AgentRole.Implementer));
@@ -377,6 +580,19 @@ public static class PromptLibrary
             text.AppendLine($"- `{file}`");
         }
 
+    }
+
+    /// <summary>The rules of the fix step: they hold whether or not it has red tests.</summary>
+    private static void AppendFixStepRules(StringBuilder text)
+    {
+        text.AppendLine("## Fix step rules");
+        text.AppendLine();
+        text.AppendLine("- Read the decision records for the area before coding.");
+        text.AppendLine("- Build only what the task asks: no flags, fallbacks, migrations or retries added for safety.");
+        text.AppendLine("- Do not edit, skip or delete any existing test (not only the red ones) and do not change an assert. The harness compares every existing test file with its version at the base commit and rejects the change, even when build and tests are green.");
+        text.AppendLine("- Do not replace the task's check with an easier one.");
+        text.AppendLine("- Do not contradict a decision record.");
+        text.AppendLine("- Stored data, existing public contracts, secrets or configuration, paid resources and old integrations are reserved: build nothing for them and ask a question that names the record.");
         text.AppendLine();
     }
 
@@ -415,6 +631,79 @@ public static class PromptLibrary
             text.Append(rules);
         }
 
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// The reviewer's prompt of a delta attempt (ADR 0056): the change was approved at <paramref name="gatedHead"/> and
+    /// passed the gate there; <paramref name="diff"/> is only what changed since, in <paramref name="files"/>.
+    /// </summary>
+    public static string DeltaReviewerPrompt(
+        WorkItem item, TriageResult triage, string diff, string gatedHead, Pipeline.DeltaReason reason, IReadOnlyList<string> files,
+        ProjectContext? context = null, string depth = "standard")
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Review the new part of this change.");
+        text.AppendLine();
+        text.AppendLine($"The change for this work item was reviewed and approved at commit `{gatedHead}`, and it passed the merge gate there. After that, {reason.Sentence}. The diff below is only the new part: what changed since `{gatedHead}` in the files that part touched. The earlier approval stays valid: do not review the approved part again and do not ask for changes to it.");
+        text.AppendLine();
+        text.AppendLine(reason.Kind == Pipeline.DeltaReason.MergeConflict
+            ? "Check that the new part keeps both what the other tasks changed and what this change needs, that it leaves no conflict marker, and that it changes nothing else."
+            : "Check that the new part does what the edited text of the work item asks for, and nothing else.");
+        if (string.Equals(depth, "deep", StringComparison.OrdinalIgnoreCase))
+        {
+            text.AppendLine("Review this part in depth: check edge cases and error handling.");
+        }
+
+        text.AppendLine("Do not judge the acceptance tests against this diff alone: their statuses stay as the earlier review gave them. Leave `acceptanceTestResults` empty unless this part changes the status of an acceptance test.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        text.AppendLine("## Files of the new part");
+        text.AppendLine();
+        foreach (var file in files)
+        {
+            text.AppendLine($"- `{file}`");
+        }
+
+        text.AppendLine();
+        text.AppendLine($"## Diff since `{gatedHead}`");
+        text.AppendLine();
+        var shown = diff.Length > MaxDiffChars
+            ? diff[..MaxDiffChars] + $"\n... (diff cut here; run `git diff {gatedHead} HEAD` on the files above to see the rest)\n"
+            : diff;
+        text.AppendLine("```diff");
+        text.AppendLine(shown.TrimEnd());
+        text.AppendLine("```");
+        var rules = context?.Render(AgentRole.Reviewer);
+        if (!string.IsNullOrEmpty(rules))
+        {
+            text.AppendLine();
+            text.Append(rules);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>The system prompt of the second-opinion reviewer.</summary>
+    public static string SecondOpinionSystemPrompt() => ReadResource("second-opinion.md");
+
+    public static string SecondOpinionSchema() => ReadResource("second-opinion.schema.json");
+
+    /// <summary>The prompt of the second opinion: the work item and the diff, nothing from the first review, so the read stays independent.</summary>
+    public static string SecondOpinionPrompt(WorkItem item, TriageResult triage, string diff)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Give a second opinion on this change.");
+        text.AppendLine();
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        text.AppendLine("## Diff");
+        text.AppendLine();
+        var shown = diff.Length > MaxDiffChars
+            ? diff[..MaxDiffChars] + "\n... (diff cut here; read the files for the rest)\n"
+            : diff;
+        text.AppendLine("```diff");
+        text.AppendLine(shown.TrimEnd());
+        text.AppendLine("```");
         return text.ToString();
     }
 
@@ -498,6 +787,9 @@ public static class PromptLibrary
         AgentRole.Implementer => "implementer",
         AgentRole.Reviewer => "reviewer",
         AgentRole.RedTest => "red-test",
+        AgentRole.Research => "research",
+        AgentRole.Spec => "spec",
+        AgentRole.ReviewGuide => "review-guide",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 

@@ -73,7 +73,7 @@ public sealed class ProjectScope
             source = new CachedWorkItemSource(source, Options.ListCache, Project.Key);
         }
 
-        return new WorkItemListService(source, Triage, Pool, Runs);
+        return new WorkItemListService(source, Triage, Pool, Runs, new ReleaseCatalog(config.Releases));
     }
 
     public ScheduleServiceFactory Schedule => new(this);
@@ -101,7 +101,7 @@ public sealed class ProjectScopes(WebUiOptions options)
 {
     public ProjectScope Get(string key)
     {
-        var project = new ProjectRegistry(options.Workspace).Get(key)
+        var project = new ProjectRegistry(options.Workspace).Resolve(key)?.Project
             ?? throw new NotFoundException($"There is no project \"{key}\".");
         return new ProjectScope(options, project);
     }

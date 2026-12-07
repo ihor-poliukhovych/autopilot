@@ -4,6 +4,47 @@
     "summary": { "type": "string" },
     "testsThatProveIt": { "type": "array", "items": { "type": "string" } },
     "doubts": { "type": "array", "items": { "type": "string" } },
+    "notFixed": {
+      "description": "Only when you were given reviewer findings or a failing build or test to fix and you did not fix one of them: one entry per finding or check that is still open, with why (for example a command you may not run). Leave out when you fixed everything you were given.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "replan": {
+      "description": "Only when the slice you were given is too big to finish in one round: do not fail it. Split it. 'slices' replace the current slice and every later slice of the plan (at least two, thin end-to-end slices, each with a title and a description). Leave out when the slice fits.",
+      "type": "object",
+      "properties": {
+        "reason": { "type": "string" },
+        "slices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "title": { "type": "string" }, "description": { "type": "string" } },
+            "required": ["title"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["reason", "slices"],
+      "additionalProperties": false
+    },
+    "alreadyDone": {
+      "description": "Only when you made no change to this slice because its goal is already met by earlier work in this worktree. 'reason' says why; 'evidence' names the places in the code that show it (file relative to the repository root, 1-based line, and what that line shows). Leave out when you changed something.",
+      "type": "object",
+      "properties": {
+        "reason": { "type": "string" },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": { "file": { "type": "string" }, "line": { "type": "integer", "minimum": 1 }, "text": { "type": "string" } },
+            "required": ["file", "line"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["reason", "evidence"],
+      "additionalProperties": false
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {

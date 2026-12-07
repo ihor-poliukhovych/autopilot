@@ -229,6 +229,83 @@ public class MergeGateTests
         Assert.False(decision.HighRisk);
     }
 
+    // ---------- paths.needs-person ----------
+
+    private static readonly AutopilotConfig AllWritable = Config with { WritablePaths = ["**"] };
+
+    private static GateDecision RunWith(params FileChange[] extra) =>
+        Run(Clean([Source(), Test(), .. extra]), AllWritable);
+
+    [Fact]
+    public void Needs_person_list_has_the_built_in_patterns()
+    {
+        string[] expected =
+            ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md"];
+        Assert.Equal(expected, MergeGate.NeedsPersonPaths);
+    }
+
+    [Theory]
+    [InlineData("CLAUDE.md")]
+    [InlineData("AGENTS.md")]
+    [InlineData(".claude/settings.json")]
+    [InlineData(".claude/agents/deep/x.md")]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData(".gitattributes")]
+    [InlineData("src/Autopilot.Core/Prompts/implementer.md")]
+    [InlineData("claude.MD")]
+    public void Needs_person_path_gets_a_high_risk_finding(string path)
+    {
+        var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));
+
+        var finding = Single(decision, "paths.needs-person");
+        Assert.True(finding.HighRisk);
+        Assert.True(decision.HighRisk);
+        Assert.Contains(path, finding.Message);
+    }
+
+    [Fact]
+    public void Needs_person_path_with_backslashes_matches()
+    {
+        var decision = RunWith(new FileChange(@".github\workflows\ci.yml", FileChangeKind.Modified, 1, 0));
+
+        Assert.Contains(".github/workflows/ci.yml", Single(decision, "paths.needs-person").Message);
+    }
+
+    [Fact]
+    public void Rename_where_only_the_old_path_matches_gets_the_finding()
+    {
+        var rename = new FileChange("docs/Agents-old.md", FileChangeKind.Renamed, 0, 0, OldPath: "AGENTS.md");
+
+        var finding = Single(RunWith(rename), "paths.needs-person");
+        Assert.Contains("AGENTS.md", finding.Message);
+        Assert.DoesNotContain("docs/Agents-old.md", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("docs/CLAUDE.md.bak")]
+    [InlineData("src/Other/prompts.md")]
+    [InlineData("src/Autopilot.Core/Prompts/sub/x.md")]
+    [InlineData("src/Autopilot.Core/Prompts/x.txt")]
+    [InlineData("docs/AGENTS.md")]
+    public void Other_paths_do_not_get_the_needs_person_finding(string path)
+    {
+        var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));
+
+        Assert.DoesNotContain("paths.needs-person", Rules(decision));
+    }
+
+    [Fact]
+    public void Needs_person_finding_names_every_matching_file()
+    {
+        var decision = RunWith(
+            new FileChange("CLAUDE.md", FileChangeKind.Modified, 1, 0),
+            new FileChange(".gitattributes", FileChangeKind.Modified, 1, 0));
+
+        var message = Single(decision, "paths.needs-person").Message;
+        Assert.Contains("CLAUDE.md", message);
+        Assert.Contains(".gitattributes", message);
+    }
+
     // ---------- tests.* ----------
 
     [Fact]
@@ -344,6 +421,48 @@ public class MergeGateTests
         Single(Run(Clean(evidence: GoodEvidence() with { Review = review })), "evidence.review");
     }
 
+    // ---------- evidence.review of a delta attempt (ADR 0056) ----------
+
+    private static readonly ReviewResult Approve = new(ReviewVerdict.Approve, []);
+
+    private static Evidence DeltaEvidence(IReadOnlyList<Autopilot.Core.Pipeline.ApprovedRound> earlier, bool fullReview = false, ReviewResult? now = null) =>
+        GoodEvidence() with
+        {
+            Review = now ?? Approve,
+            Delta = new Autopilot.Core.Pipeline.DeltaEvidence("abc123", "the merge conflicted", earlier, fullReview, ["src/App/Service.cs"]),
+        };
+
+    [Fact]
+    public void A_delta_approval_passes_with_the_earlier_approval()
+    {
+        var decision = Run(Clean(evidence: DeltaEvidence([new("abc123", 1, Approve)])));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void A_delta_approval_without_an_earlier_approval_is_rejected()
+    {
+        Assert.Contains("no approved review", Single(Run(Clean(evidence: DeltaEvidence([]))), "evidence.review").Message, StringComparison.Ordinal);
+
+        var asked = new Autopilot.Core.Pipeline.ApprovedRound("abc123", 1, new ReviewResult(ReviewVerdict.RequestChanges, ["bug"]));
+        Assert.Contains("abc123", Single(Run(Clean(evidence: DeltaEvidence([asked]))), "evidence.review").Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_delta_review_that_asks_for_changes_is_rejected_whatever_was_approved_before()
+    {
+        var evidence = DeltaEvidence([new("abc123", 1, Approve)], now: new ReviewResult(ReviewVerdict.RequestChanges, ["bug"]));
+
+        Single(Run(Clean(evidence: evidence)), "evidence.review");
+    }
+
+    [Fact]
+    public void A_delta_attempt_whose_reviewer_read_the_whole_change_needs_only_that_verdict()
+    {
+        Assert.Equal(GateOutcome.Passed, Run(Clean(evidence: DeltaEvidence([], fullReview: true))).Outcome);
+    }
+
     [Fact]
     public void Source_change_without_test_change_is_rejected()
     {
@@ -416,6 +535,37 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void Symlink_change_is_high_risk_and_named()
+    {
+        var decision = Run(Clean([Source(), Test(), new("src/App/link", FileChangeKind.Added, 1, 0, IsSymlink: true)]));
+
+        var finding = Single(decision, "paths.symlink");
+        Assert.True(finding.HighRisk);
+        Assert.Contains("src/App/link", finding.Message);
+        Assert.DoesNotContain("paths.submodule", Rules(decision));
+    }
+
+    [Fact]
+    public void Submodule_change_is_high_risk_and_named()
+    {
+        var decision = Run(Clean([Source(), Test(), new("src/App/lib", FileChangeKind.Modified, 1, 1, IsSubmodule: true)]));
+
+        var finding = Single(decision, "paths.submodule");
+        Assert.True(finding.HighRisk);
+        Assert.Contains("src/App/lib", finding.Message);
+        Assert.DoesNotContain("paths.symlink", Rules(decision));
+    }
+
+    [Fact]
+    public void No_symlink_or_submodule_finding_without_the_flags()
+    {
+        var decision = Run(Clean([Source(), Test()]));
+
+        Assert.DoesNotContain("paths.symlink", Rules(decision));
+        Assert.DoesNotContain("paths.submodule", Rules(decision));
+    }
+
+    [Fact]
     public void Unknown_test_counts_are_a_warning_not_a_rejection()
     {
         var decision = Run(Clean(tests: GoodTests() with { TestCountsKnown = false }));
@@ -455,6 +605,78 @@ public class MergeGateTests
         Assert.Equal(GateOutcome.Rejected, decision.Outcome);
         Assert.Contains("tests.count", Rules(decision));
         Assert.Empty(decision.Warnings);
+    }
+
+    private static TestFacts DroppedWithNames(int removed, IReadOnlyList<string>? before = null, IReadOnlyList<string>? after = null)
+    {
+        var kept = Enumerable.Range(0, 3).Select(i => $"Ns.Kept.Test{i}").ToList();
+        var gone = Enumerable.Range(0, removed).Select(i => $"Ns.Duplicate.Test{i:00}").ToList();
+        return GoodTests() with
+        {
+            TestCountBefore = kept.Count + removed,
+            TestCountAfter = kept.Count,
+            TestNamesBefore = before ?? [.. kept, .. gone],
+            TestNamesAfter = after ?? kept,
+        };
+    }
+
+    private static Evidence Labelled(params string[] labels) => GoodEvidence() with { Labels = labels };
+
+    [Fact]
+    public void Test_count_drop_without_the_consolidation_label_is_rejected()
+    {
+        var decision = Run(Clean(tests: DroppedWithNames(2), evidence: Labelled("proposal")));
+
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
+    }
+
+    [Theory]
+    [InlineData("consolidation")]
+    [InlineData("Consolidation")]
+    public void Test_count_drop_with_the_consolidation_label_is_a_warning_naming_every_removed_test(string label)
+    {
+        var decision = Run(Clean(tests: DroppedWithNames(14), evidence: Labelled("proposal", label)));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Empty(decision.Findings);
+        var warning = Assert.Single(decision.Warnings, w => w.RuleId == "tests.count");
+        for (var i = 0; i < 14; i++)
+        {
+            Assert.Contains($"Ns.Duplicate.Test{i:00}", warning.Message);
+        }
+
+        Assert.DoesNotContain("Ns.Kept", warning.Message);
+        Assert.DoesNotContain("more", warning.Message);
+    }
+
+    [Fact]
+    public void Test_count_drop_with_the_label_stays_rejected_when_the_names_cannot_be_read()
+    {
+        var facts = DroppedWithNames(2) with { TestNamesBefore = null };
+
+        var decision = Run(Clean(tests: facts, evidence: Labelled("consolidation")));
+
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
+        Assert.Contains("tests.count", Rules(Run(Clean(tests: DroppedWithNames(2) with { TestNamesAfter = null }, evidence: Labelled("consolidation")))));
+    }
+
+    [Fact]
+    public void The_consolidation_label_changes_no_other_rule()
+    {
+        var facts = DroppedWithNames(2) with { BuildSucceeded = false, TestsSucceeded = false, SkipsAdded = 1 };
+        var changes = new List<FileChange> { Source(), new("tests/Old/DuplicateTests.cs", FileChangeKind.Deleted, 0, 40) };
+
+        var plain = Run(Clean(changes, facts, Labelled()));
+        var labelled = Run(Clean(changes, facts, Labelled("consolidation")));
+
+        Assert.Contains("tests.count", Rules(plain));
+        Assert.Equal(Rules(plain).Where(r => r != "tests.count"), Rules(labelled));
+        Assert.Contains("tests.deleted", Rules(labelled));
+        Assert.Contains("tests.build", Rules(labelled));
+        Assert.Contains("tests.pass", Rules(labelled));
+        Assert.Contains("tests.skips", Rules(labelled));
     }
 
     [Fact]

@@ -7,7 +7,7 @@ namespace Autopilot.Web.Tests;
 /// Runs the real markdown renderer and TextEditor (js/taskedit-editor.js) in Node on a tiny fake DOM.
 /// The Node tests do nothing on a machine without Node.
 /// </summary>
-public sealed class TaskEditEditorTests
+public sealed class TaskEditEditorTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -32,26 +32,17 @@ public sealed class TaskEditEditorTests
         const cls = (el, c) => all(el).filter(e => e.className.split(' ').includes(c));
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var editor = new Uri(WwwrootFiles.FullPath("js/taskedit-editor.js")).AbsoluteUri;
-        var store = new Uri(WwwrootFiles.FullPath("js/taskedit-store.js")).AbsoluteUri;
-        var shell = new Uri(WwwrootFiles.FullPath("js/taskedit.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst m = await import('{editor}'); const st = await import('{store}'); const sh = await import('{shell}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditEditorTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var editor = NodeRunner.Wwwroot("js/taskedit-editor.js");
+        var store = NodeRunner.Wwwroot("js/taskedit-store.js");
+        var shell = NodeRunner.Wwwroot("js/taskedit.js");
+        var script = FakeDom + $"\nconst m = await import('{editor}'); const st = await import('{store}'); const sh = await import('{shell}');\n{body}";
+        return node.RunJson(script);
     }
 
     private static string Json(JsonElement? r) => r!.Value.GetRawText();
@@ -69,6 +60,19 @@ public sealed class TaskEditEditorTests
             """);
         if (r is null) return;
         Assert.Equal("""["<h1>Title</h1>","<p>a <strong>b</strong> and <em>c</em> and <code>d</code></p>","<ul><li>x</li><li>y</li></ul>\n<ol><li>one</li></ol>","<pre><code>let a = 1;</code></pre>","<p><a href=\"https://example.com/a?b=1\" rel=\"noopener noreferrer\" target=\"_blank\">ok</a></p>"]""", Json(r));
+    }
+
+    [Fact]
+    public void Renderer_draws_a_table_with_a_separator_row_and_leaves_other_pipes_as_text()
+    {
+        var r = Run("""
+            console.log(JSON.stringify([
+              m.renderMarkdown('| A | **B** |\n|---|:-:|\n| 1 | `2` |\n| a \\| b |\n\nafter'),
+              m.renderMarkdown('x | y\n---'),
+              m.renderMarkdown('| <i>h</i> |\n|---|\n| c |')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""["<table><thead><tr><th>A</th><th><strong>B</strong></th></tr></thead><tbody><tr><td>1</td><td><code>2</code></td></tr><tr><td>a | b</td><td></td></tr></tbody></table>\n<p>after</p>","<p>x | y\n---</p>","<table><thead><tr><th>&lt;i&gt;h&lt;/i&gt;</th></tr></thead><tbody><tr><td>c</td></tr></tbody></table>"]""", Json(r));
     }
 
     [Fact]
@@ -227,9 +231,11 @@ public sealed class TaskEditEditorTests
     [Fact]
     public void Editor_css_is_mono_13px_28_rows_and_uses_tokens_only()
     {
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-textarea\s*\{[^}]*font-family: var\(--mono\); font-size: 13px;[^}]*min-height: calc\(28 \*", css);
-        Assert.Matches(@"\.te-textarea\s*\{[^}]*overflow: hidden", css);
-        Assert.DoesNotMatch(new System.Text.RegularExpressions.Regex(@"\.te-(textarea|preview|mode)[\w-]*[^{]*\{[^}]*#[0-9a-fA-F]{3,6}"), css);
+        var css = CssSheet.Load();
+        Assert.Equal("var(--mono)", css.Value(".te-textarea", "font-family"));
+        Assert.Equal("13px", css.Value(".te-textarea", "font-size"));
+        Assert.StartsWith("calc(28 *", css.Value(".te-textarea", "min-height"));
+        Assert.Equal("hidden", css.Value(".te-textarea", "overflow"));
+        Assert.Empty(css.RawColours(@"\.te-(textarea|preview|mode)"));
     }
 }

@@ -18,6 +18,26 @@ public sealed class LookBaseTests
         return m.Groups[2].Value;
     }
 
+    // D-089: the tab icon is the header's brand ring with the green gate dot, in the token colours of each theme.
+    [Fact]
+    public void The_tab_icon_is_the_brand_ring_with_the_gate_dot_in_token_colours()
+    {
+        var index = WwwrootFiles.Read("index.html");
+        Assert.Contains("<link rel=\"icon\" href=\"favicon.svg\" type=\"image/svg+xml\">", index, StringComparison.Ordinal);
+        var icon = WwwrootFiles.Read("favicon.svg");
+        Assert.Equal(2, Regex.Matches(icon, "<circle ").Count);
+        Assert.DoesNotContain("<path", icon, StringComparison.Ordinal);
+        var css = Css();
+        string Token(string name, int nth) => Regex.Matches(css, Regex.Escape(name) + @":\s*(#[0-9a-fA-F]{6})")[nth].Groups[1].Value.ToLowerInvariant();
+        var light = icon[..icon.IndexOf("@media", StringComparison.Ordinal)].ToLowerInvariant();
+        var dark = icon[icon.IndexOf("prefers-color-scheme:dark", StringComparison.Ordinal)..].ToLowerInvariant();
+        Assert.Contains("stroke:" + Token("--blue", 0), light, StringComparison.Ordinal);
+        Assert.Contains("fill:" + Token("--green", 0), light, StringComparison.Ordinal);
+        Assert.Contains("stroke:" + Token("--blue", 1), dark, StringComparison.Ordinal);
+        Assert.Contains("fill:" + Token("--green", 1), dark, StringComparison.Ordinal);
+        Assert.Contains("fill:" + Token("--surface", 1), dark, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Old_colour_tokens_are_gone_from_every_file()
     {
@@ -42,7 +62,7 @@ public sealed class LookBaseTests
     public void Fonts_are_Overpass_served_from_the_app_with_the_Sep_face_first()
     {
         var css = Css();
-        Assert.Contains("@font-face { font-family: \"Sep\"; src: local(\"Segoe UI\"), local(\"Arial\"), local(\"Helvetica\"); font-weight: 100 900; unicode-range: U+00B7; }", css);
+        Assert.Contains("@font-face { font-family: \"Sep\"; src: local(\"Segoe UI\"), local(\"Arial\"), local(\"Helvetica\"); font-weight: 100 900; unicode-range: U+0060, U+00A8, U+00B4, U+00B7; }", css);
         Assert.Matches(@"--sans: Sep, Overpass, ""Segoe UI"", system-ui, sans-serif;", css);
         Assert.Matches(@"--mono: ""Overpass Mono"", ", css);
         Assert.Contains("font: 14px/1.5 var(--sans)", Rule(css, "body"));
@@ -114,25 +134,22 @@ public sealed class LookBaseTests
     public void Header_reads_project_pool_chip_autopilot_mode_theme_then_feedback()
     {
         var html = WwwrootFiles.Read("index.html");
-        string[] order = ["class=\"brand-ring\"", "id=\"project-switch\"", "id=\"status-chip\"", "id=\"autopilot-toggle\"", "data-part=\"theme\"", "id=\"feedback-slot\""];
+        string[] order = ["class=\"brand-ring\"", "id=\"project-switch\"", "id=\"status-chip\"", "id=\"autopilot-toggle\"", "id=\"theme-toggle\"", "id=\"feedback-slot\""];
         var at = order.Select(s => html.IndexOf(s, StringComparison.Ordinal)).ToArray();
         Assert.All(at, i => Assert.True(i > 0));
         Assert.Equal(at.OrderBy(i => i), at);
-        foreach (var choice in new[] { "auto", "light", "dark" })
-            Assert.Contains($"data-theme-choice=\"{choice}\"", html);
         Assert.Contains("class=\"knob\"", html);
         Assert.Contains("getElementById('feedback-slot')", WwwrootFiles.Read("js/feedback.js"));
         var css = Css();
-        Assert.Contains("border-color: var(--violet)", Rule(css, ".apm[aria-checked=\"true\"]"));
+        Assert.Contains("var(--violet)", Rule(css, ".apm[aria-checked=\"true\"]"));
         Assert.Contains("background: var(--violet)", Rule(css, ".apm-badge"));
     }
 
     [Fact]
-    public void The_theme_icons_pick_auto_light_or_dark_and_mark_the_choice()
+    public void The_theme_is_one_button_wired_by_theme_js()
     {
-        var app = WwwrootFiles.Read("js/app.js");
-        Assert.Contains("data-theme-choice", app);
-        Assert.Contains("aria-pressed", app);
+        Assert.Contains("themeButton(document.getElementById('theme-toggle'))", WwwrootFiles.Read("js/app.js"));
+        Assert.DoesNotContain("data-theme-choice", WwwrootFiles.Read("index.html"));
     }
 
     [Fact]

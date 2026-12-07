@@ -40,6 +40,10 @@ that the branch grew.
   cached result. Only a complete result (build passed, tests counted) is cached; delete
   the folder to force a fresh run.
 - An optional setup step (`commands.setup`, see below) runs on each clean checkout before build and test.
+- A setup, build or test command may run for `gate.commandTimeoutMinutes` (default 30, between 1 and 1440, checked like
+  `roles.<role>.timeoutMinutes`). A command that runs out of it is an infrastructure stop, not a task failure: see
+  "A gate command that times out" below. The same limit applies to the build and test after a merge into the integration
+  branch, to the slice commands and to the named-test rerun of a parked task.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.
@@ -104,13 +108,14 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail | |
-| `tests.count` | fewer tests than on the base | |
+| `tests.count` | fewer tests than on the base (a warning instead, with a person's `consolidation` label: see below) | |
+| `tests.cut-off` | the branch's test run ended without complete results, for the second time in a run (see below) | |
 | `tests.skips` | tests newly skipped | |
 | `tests.deleted` | a test file deleted or renamed out of the test paths | |
 | `evidence.work-item` | no work item id | |
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
-| `evidence.review` | no review, or the reviewer did not approve | |
+| `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
 | `evidence.test-change` | non-test code changed but no test file gained a line (`gate.requireTestChange`) | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
@@ -119,6 +124,64 @@ Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON repo
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
 `gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
+
+The gate facts table also has the rows "Tests added" and "Tests removed": the full test names that ran on only one side,
+with the count and the first 20 names (`gate.json` lists all, as `addedTests` and `removedTests`). When the names of
+either side cannot be read, or the branch run was cut off, the rows say "unknown". A theory's cases count as one name.
+
+## A labelled drop in the test count (ADR 0061)
+
+A person may set the label `consolidation` on a task that merges duplicate tests (letter case is ignored). With it, a
+lower test count is not a finding: `gate.json`, the gate log and `PULL_REQUEST.md` show a `tests.count` warning that
+names every test that ran on the base and not on the branch, by full name, none cut off. Any drop is allowed.
+
+- The names come from the same report files that are counted (TRX and JUnit XML), for the base (also from the cache)
+  and for the branch. If they cannot be read (for example a Jest report), the drop stays the finding `tests.count`.
+- The label affects only this rule. `tests.pass`, `tests.build`, `tests.skips`, `tests.cut-off` and `tests.deleted` are
+  judged as without it.
+- Only a person sets the label. The gate receives the task's labels through `Evidence.Labels`.
+
+## A rejection the gate already knows
+
+The reviewer's verdict is evidence the gate has before it builds anything. When it is missing or not Approve, the gate
+rejects on the evidence and the diff alone and does not build or test (ADR 0052). `gate-log.txt`, `REJECTED.md` and
+`gate.json` (`notBuiltOrTested`) say "not built or tested: the reviewer did not approve this head". The size, path, risk
+and evidence rules still run. The implementer gets its fix round with the reviewer's findings as before; the build and
+the tests run once the reviewer approves. A fix round that changes nothing, or whose implementer says in `notFixed`
+that the finding is open while the reviewer still asks for changes, ends the run for a person: the pool parks the task.
+
+## A test run that was cut off
+
+When the branch's test command fails but the result files it left name no failed test, the run did not finish: it was
+stopped, killed or its test process crashed. Its count is not compared with the base, so there is no `tests.count`
+"drop" and no `tests.pass` (ADR 0052). The first time in a run the gate ends with the infrastructure error "The gate's
+test run was cut off ...", handled like the timeout below, and the next run goes straight to the gate. A second time in
+the same run it is the finding `tests.cut-off`. A test command that leaves no report at all fails as before.
+
+## Waiting for another task's base result
+
+Two gates with the same base share one build and test of it; the second waits. The gate log says how long ("-> waited
+27 min for the other task"), the wait is stored as a step of its own (`gate-wait`), and it does not count against the
+task's hours (`pool.budget.taskHours`).
+
+## A gate command that times out
+
+When the setup, build or a test run on a clean checkout does not finish in `gate.commandTimeoutMinutes` (default 30), the
+machine was too slow, not the change wrong (typical: several pool slots building and testing at once). The gate does not
+judge the change:
+
+- No finding is made: no `tests.pass`, no `tests.build`, and no `tests.count` "drop" from the partial result files of the
+  stopped run. Those files are not read, and the run is never kept as a cached base result.
+- The run ends with the infrastructure error "The gate timed out after N minutes ...". The pool handles it like a usage limit
+  or a lost network: the task stays queued, no retry is used, and the pool pauses for the `network` wait of `onFailure`.
+- The gate log (`gate-log.txt` in the run folder) holds the output up to the timeout.
+
+```json
+"gate": { "commandTimeoutMinutes": 60 }
+```
+
+Raise the value when a full test run on a loaded machine needs more than 30 minutes. `autopilot doctor` keeps its own
+fixed time for its build and test check.
 
 ## Rules enforced before the gate
 

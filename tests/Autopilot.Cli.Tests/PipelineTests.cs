@@ -7,8 +7,20 @@ using Autopilot.Core.Pipeline;
 
 namespace Autopilot.Cli.Tests;
 
+[Trait("Category", "E2E")]
 public sealed class PipelineTests
 {
+    /// <summary>A well-formed blocking reviewer finding: file and line, a failing scenario, a fix.</summary>
+    internal static readonly object NegativeCaseFinding = new
+    {
+        severity = "major",
+        file = "tests/CalcTests.cs",
+        line = 1,
+        text = "add a negative case",
+        scenario = "Add(-1, 1) is not tested, so a sign bug would pass.",
+        fix = "Add a test that asserts Add(-1, 1) == 0.",
+    };
+
     internal static readonly AutopilotConfig Config = new()
     {
         Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
@@ -56,7 +68,7 @@ public sealed class PipelineTests
                 return FakeAgentRunner.Answer(new { summary = "Added Calc.Add and a negative case.", testsThatProveIt = new[] { "CalcTests.Add", "CalcTests.Negative" }, doubts = Array.Empty<string>() });
 
             case AgentRole.Reviewer when call == 1 && reviewerAsksForChanges:
-                return FakeAgentRunner.Answer(new { verdict = "request-changes", findings = new[] { "tests/CalcTests.cs: add a negative case" } });
+                return FakeAgentRunner.Answer(new { verdict = "request-changes", findings = new[] { NegativeCaseFinding } });
 
             default:
                 return FakeAgentRunner.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
@@ -223,7 +235,7 @@ public sealed class PipelineTests
 
             await pipeline.RunAsync(limit: null, CancellationToken.None);
 
-            var runs = store.ForTask("001");
+            var runs = store.ForTask("001").Where(r => r.Role != Autopilot.Core.Runs.AgentRunRoles.Spec).ToList(); // the Spec step is skipped for this task
             Assert.Equal(
                 ["triage", "implementer round 1", "reviewer round 1", "implementer round 2", "reviewer round 2", "gate", "publish"],
                 runs.Select(r => r.Name));
@@ -234,6 +246,60 @@ public sealed class PipelineTests
             Assert.Equal(0m, runs[5].CostUsd);
             Assert.Equal(TokenUsage.Zero, runs[6].Usage);
             Assert.Equal(new TokenUsage(500, 250, 50, 25), Autopilot.Core.Runs.AgentRunStore.Total(runs).Usage);
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(workspaceFolder, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task A_step_stores_the_usage_and_context_the_agent_reported_and_a_step_without_usage_is_stored_as_unknown_not_zero()
+    {
+        using var repo = await CreateProjectAsync();
+        var workspaceFolder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.Runs.AgentRunStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder), "demo");
+            var scripted = ScriptedRunner();
+            // Reviewers report usage with a context size; implementers report nothing; triage reports usage without a context size.
+            var runner = new FakeAgentRunner((request, call) =>
+            {
+                var result = scripted.RunAsync(request, CancellationToken.None).GetAwaiter().GetResult();
+                return request.Role switch
+                {
+                    AgentRole.Reviewer => result with { Usage = new TokenUsage(7, 3, 2, 1), ContextTokens = 48_000 },
+                    AgentRole.Implementer => result with { Usage = TokenUsage.Zero },
+                    _ => result,
+                };
+            });
+            var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved);
+            pipeline.AgentRunRecorder = new Autopilot.Core.Runs.AgentRunRecorder(store);
+
+            await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+            var runs = store.ForTask("001");
+            var reviews = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Reviewer).ToList();
+            Assert.Equal(2, reviews.Count);
+            Assert.All(reviews, r =>
+            {
+                Assert.True(r.UsageKnown);
+                Assert.Equal(new TokenUsage(7, 3, 2, 1), r.Usage);
+                Assert.Equal(48_000, r.ContextTokens);
+            });
+            var triage = Assert.Single(runs, r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Triage);
+            Assert.True(triage.UsageKnown);
+            Assert.Equal(new TokenUsage(100, 50, 10, 5), triage.Usage);
+            Assert.Null(triage.ContextTokens);
+
+            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Implementer).ToList();
+            Assert.Equal(2, implementers.Count);
+            Assert.All(implementers, r => { Assert.False(r.UsageKnown); Assert.True(r.UsageUnknown); Assert.Null(r.ContextTokens); });
+
+            var totals = Autopilot.Core.Runs.AgentRunStore.Total(runs);
+            Assert.Equal(2, totals.RunsWithUnknownUsage);
+            Assert.Equal(new TokenUsage(100 + 14, 50 + 6, 10 + 4, 5 + 2), totals.Usage);
         }
         finally
         {
@@ -353,9 +419,10 @@ public sealed class PipelineTests
         await pipeline.TriageAsync("001", CancellationToken.None);
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
-        // The reviewer asked for changes, but only one round is allowed: no fixes, no second review; the gate rejects.
-        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
-        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
+        // The reviewer asked for changes, but the review step has one round: no fixes there. The gate then gives one fix round (task 641)
+        // and the reviewer reads the change again.
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
     }
 
     [Fact]

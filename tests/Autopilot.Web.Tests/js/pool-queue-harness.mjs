@@ -1,0 +1,164 @@
+// Runs the real Pool page (pool.js) and drives the queue the way a person does: drag a row, use the keyboard, and see the
+// row go back when the move fails. (#648)  Usage: node pool-queue-harness.mjs <scenario> <js folder>. Prints one JSON object.
+import { FakeElement, FakeNode, FakeText } from './fakedom.mjs';
+
+globalThis.Node = FakeNode;
+globalThis.CSS = { escape: s => s };
+const toasts = new FakeElement('div');
+const askDialog = new FakeElement('dialog');
+globalThis.document = {
+  body: new FakeElement('body'), createElement: t => new FakeElement(t), createTextNode: t => new FakeText(t), createElementNS: (ns, t) => new FakeElement(t),
+  getElementById: id => (id === 'toasts' ? toasts : id === 'dialog' ? askDialog : null), addEventListener() {}, removeEventListener() {}, hidden: false, activeElement: null,
+};
+document.body.parentNode = null;
+// Every row is 34px high and stacked in the order of the list.
+FakeElement.prototype.getBoundingClientRect = function () { const i = this.parentNode ? this.parentNode.children.indexOf(this) : 0; return { top: i * 34, height: 34 }; };
+
+const settings = { concurrency: 2, maxConcurrency: 4, overlap: 'off', serialPaths: [], unattended: false, masterEnabled: false, maxAgentRuns: 0, stopAtUsagePercent: 80, integrationEnabled: true, selfCheckMinutes: 20, alwaysAsk: [], defaults: {} };
+// The server's order: 1 to 4. A move puts the task at the position of the task it lands on, like the real endpoint.
+let order = [['11', 'First'], ['12', 'Second'], ['13', 'Third'], ['14', 'Fourth']];
+const posts = [];
+const scenarioName = process.argv[2];
+const dashData = scenarioName === 'dash' || scenarioName === 'dashOk';
+const problem = scenarioName === 'dash' || scenarioName === 'dashWarn'
+  ? { selfCheck: { intervalMinutes: 20, stale: false, nextAt: new Date(Date.now() + 600000).toISOString(), last: { verdict: scenarioName === 'dash' ? 'problem' : 'warning', reason: '3 of 4 slots idle', action: 'start the pool', at: new Date(Date.now() - 600000).toISOString() } } }
+  : {};
+let failMoves = false;
+// #664: a run in a paused sub-status with or without a pause record.
+const pausedStatus = {
+  resumeSub: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: null },
+  resumeSubBudget: { busy: true, status: 'Running', subStatus: 'PausedBudget', pause: null },
+  resumeWorking: { busy: true, status: 'Running', subStatus: 'Working', pause: null },
+  resumeAccount: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'Signed out', accountProblem: true, retryAt: null } },
+  resumeRecord: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'A tool failed.', accountProblem: false, retryAt: null } },
+}[scenarioName] ?? {};
+const statusBody = () => ({
+  status: 'Idle', subStatus: '', busy: false, pause: null, queue: order.map(([id, title]) => ({ id, title, readiness: 'ready' })), slots: [], parked: [], settings,
+  integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [] }, agentRunsToday: 0, waitCounts: { slot: 4, you: 0, other: 0, pool: 0 }, progress: { done: 0, total: 4, inRun: 0 },
+  timeline: [{ time: new Date().toISOString(), event: 'Enqueue' }], estimate: null,
+  ...(dashData ? {
+    waitCounts: { slot: 2, you: 2, otherTask: 1, pool: 0 }, progress: { done: 3, total: 8, inRun: 1 }, agentRunsToday: 7,
+    waiting: [{ id: '11', group: 'you', code: 'owner-only', waitsFor: null, text: 'parked' }, { id: '12', group: 'you', code: 'owner-only', waitsFor: null, text: 'parked' }, { id: '13', group: 'otherTask', code: 'depends-on', waitsFor: '99', text: 'waits for #99' }],
+  } : {}),
+  ...problem,
+  ...pausedStatus,
+});
+const json = (body, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
+globalThis.fetch = async (url, options = {}) => {
+  const path = String(url).split('?')[0];
+  if (options.method === 'POST' && /\/pool\/[^/]+\/move$/.test(path)) {
+    const id = /\/pool\/([^/]+)\/move$/.exec(path)[1];
+    const body = JSON.parse(options.body);
+    posts.push({ id, position: body.position });
+    if (failMoves) return json({ error: 'The pool is busy.' }, 409);
+    const from = order.findIndex(r => r[0] === id);
+    const [row] = order.splice(from, 1);
+    order.splice(body.position - 1, 0, row);
+    return json({});
+  }
+  if (options.method === 'POST' && path.endsWith('/pool/resume')) { posts.push({ resume: path }); return json({ resumed: false }); }
+  if (path.endsWith('/pool/status')) return json(statusBody());
+  if (path.endsWith('/pool/tasks')) return json({ counts: null });
+  if (path.endsWith('/pool/models')) return json({ model: '', effort: '', knownModels: [], efforts: [], roles: [], problems: [] });
+  if (path.endsWith('/autopilot-mode')) return json({ enabled: false, stayHuman: [] });
+  if (path.endsWith('/schedule')) return json({ set: false });
+  if (path.endsWith('/pool')) return json(order.map(([id, title], i) => ({ id, title, position: i + 1 })));
+  return json({});
+};
+
+const [, , scenario, jsDir] = process.argv;
+const { pathToFileURL } = await import('node:url');
+const { join } = await import('node:path');
+const poolPage = await import(pathToFileURL(join(jsDir, 'pool.js')).href);
+const tick = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
+const view = new FakeElement('div');
+const stop = await poolPage.render({ view, key: 'demo', rest: [] });
+document.body.replaceChildren(view);
+const ids = () => view.querySelectorAll('.pool-q').map(r => r.getAttribute('data-id'));
+const list = () => view.querySelector('.pool-q-list');
+const row = id => view.querySelector(`.pool-q[data-id="${id}"]`);
+const drag = async (id, fromY, toY, { release = true } = {}) => {
+  const target = row(id).querySelector('.ttl');
+  target.fire('pointerdown', { button: 0, pointerId: 1, pointerType: 'mouse', clientY: fromY });
+  list().fire('pointermove', { pointerId: 1, clientY: (fromY + toY) / 2 });
+  list().fire('pointermove', { pointerId: 1, clientY: toY });
+  if (release) list().fire('pointerup', { pointerId: 1, clientY: toY });
+  await tick();
+};
+const key = async (id, k) => { const r = row(id); const e = r.fire('keydown', { key: k, altKey: true, target: r }); await tick(); return e.prevented; };
+const out = {};
+
+if (scenario === 'shape') {
+  out.ids = ids();
+  out.handles = view.querySelectorAll('.pool-q-handle').length;
+  out.menus = view.querySelectorAll('.pool-kebab').length;
+  out.header = view.querySelector('[data-part="pool-status"]').textContent.replace(/\s+/g, ' ');
+}
+if (dashData) {
+  const text = el => el.textContent.replace(/\s+/g, ' ');
+  const part = name => view.querySelector(`[data-part="${name}"]`);
+  const legend = view.querySelectorAll('[data-part="pool-legend"]');
+  out.header = text(part('pool-status'));
+  out.dash = text(part('pool-dash'));
+  out.strip = part('pool-selfcheck-problem') ? text(part('pool-selfcheck-problem')) : null;
+  out.why = view.querySelectorAll('.why').length;
+  out.legend = legend.map(a => text(a) + (a.getAttribute('href') ? ' -> ' + a.getAttribute('href') : ' (filter)'));
+  out.tiles = view.querySelectorAll('.tile').map(tile => text(tile.querySelector('.k')));
+  out.youTile = text(part('pool-tile-you'));
+  out.youHref = part('pool-tile-you').getAttribute('href');
+  out.meta = text(part('pool-meta'));
+  out.bar = view.querySelectorAll('.pool-bar span').length;
+  legend.find(a => text(a).includes('wait for another task')).click();
+  await tick();
+  out.filtered = ids();
+  out.chip = part('pool-q-filter') ? text(part('pool-q-filter')) : null;
+}
+if (scenario === 'dashWarn') {
+  const dash = view.querySelector('[data-part="pool-dash"]');
+  out.order = dash.children.map(c => c.getAttribute('data-part') ?? c.className);
+  out.meta = dash.querySelector('[data-part="pool-meta"]').textContent;
+  out.warning = dash.querySelector('[data-part="pool-selfcheck-warning"]')?.textContent ?? null;
+}
+if (scenario === 'drag') {
+  // Row 1 (y 17) dragged to the middle of row 3 (y 85): it lands after row 3.
+  await drag('11', 17, 88);
+  out.posts = posts; out.ids = ids();
+}
+if (scenario === 'dragUp') {
+  await drag('14', 119, 10);
+  out.posts = posts; out.ids = ids();
+}
+if (scenario === 'dragLine') {
+  await drag('11', 17, 88, { release: false });
+  out.marked = view.querySelectorAll('.pool-q').filter(r => r.className.includes('drop-before') || r.className.includes('drop-after')).map(r => r.getAttribute('data-id') + ':' + (r.className.includes('drop-before') ? 'before' : 'after'));
+  out.lifted = row('11').className.includes('drag');
+  list().fire('pointerup', { pointerId: 1, clientY: 88 }); await tick();
+  out.after = view.querySelectorAll('.pool-q').filter(r => r.className.includes('drop-')).length;
+}
+if (scenario === 'noMove') {
+  await drag('12', 51, 52); // less than a few pixels: a click, not a drag
+  await drag('12', 51, 60); // moved, but still inside its own place
+  out.posts = posts; out.ids = ids();
+}
+if (scenario === 'keyDown') { out.prevented = await key('11', 'ArrowDown'); out.posts = posts; out.ids = ids(); out.focus = document.activeElement?.getAttribute('data-id'); }
+if (scenario === 'keyUp') { await key('13', 'ArrowUp'); out.posts = posts; out.ids = ids(); }
+if (scenario === 'keyHome') { await key('14', 'Home'); out.posts = posts; out.ids = ids(); }
+if (scenario === 'keyEdge') { await key('11', 'ArrowUp'); await key('14', 'ArrowDown'); out.posts = posts; out.ids = ids(); }
+if (scenario === 'noAlt') { const r = row('11'); r.fire('keydown', { key: 'ArrowDown', altKey: false, target: r }); await tick(); out.posts = posts; }
+if (scenario === 'error') {
+  failMoves = true;
+  await drag('11', 17, 88);
+  out.posts = posts; out.ids = ids(); out.toast = toasts.textContent;
+  await key('12', 'ArrowDown');
+  out.idsAfterKey = ids(); out.toastAfterKey = toasts.textContent;
+}
+if (scenario.startsWith('resume')) {
+  const sub = view.querySelector('[data-part="pool-resume-sub"]');
+  out.sub = !!sub;
+  out.buttons = view.querySelectorAll('button').map(b => b.textContent).filter(t => t === 'Resume now').length;
+  if (sub) { sub.querySelector('button').click(); await tick(); }
+  out.posts = posts;
+}
+console.log(JSON.stringify(out));
+stop();
+process.exit(0);

@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Autopilot.Core.Git;
+using Autopilot.Core.Paths;
 using Autopilot.Core.Process;
 using Autopilot.Core.Workspace;
 
@@ -14,7 +15,7 @@ public static partial class ProjectAnalyzer
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(30);
 
-    public static async Task<ProjectAnalysis> AnalyzeAsync(string folder, CancellationToken ct = default)
+    public static async Task<ProjectAnalysis> AnalyzeAsync(string folder, CancellationToken ct = default, string remote = "origin")
     {
         if (string.IsNullOrWhiteSpace(folder))
         {
@@ -33,7 +34,7 @@ public static partial class ProjectAnalyzer
         var remotes = isGit ? await ReadRemotesAsync(root, ct).ConfigureAwait(false) : [];
         var (baseBranch, candidates) = isGit ? await ChooseBaseBranchAsync(root, ct).ConfigureAwait(false) : (new Detected("main", "This folder is not a git repository, so there is no branch yet; main is the usual name", Confidence.Low), []);
 
-        var (index, readFrom) = isGit ? await IndexAsync(root, baseBranch.Value, warnings, ct).ConfigureAwait(false) : (FolderIndex.Build(root), null);
+        var (index, readFrom) = isGit ? await IndexAsync(root, baseBranch.Value, remote, warnings, ct).ConfigureAwait(false) : (FolderIndex.Build(root), null);
         if (index.Truncated)
         {
             warnings.Add($"The folder is very large; only the first {FolderIndex.MaxEntries} entries were looked at.");
@@ -122,7 +123,6 @@ public static partial class ProjectAnalyzer
             TestPaths = testPaths,
             Tools = tools,
             RiskPaths = risk,
-            RootEntries = [.. index.Entries.Where(e => e.Parent == ".").Select(e => e.IsDirectory ? e.Path + "/" : e.Path)],
             Context = context,
             TaskSource = taskSource,
             AzureDevOps = ado,
@@ -141,14 +141,32 @@ public static partial class ProjectAnalyzer
             return (folder, new Detected(folder, ".git found in this folder", Confidence.High));
         }
 
-        var root = await GitClient.FindRepositoryRootAsync(folder, ct).ConfigureAwait(false);
-        if (root is null)
+        var gitRoot = await GitClient.FindRepositoryRootAsync(folder, ct).ConfigureAwait(false);
+        if (gitRoot is null)
         {
             return (folder, null);
         }
 
+        var root = InTheFolderSpelling(folder, gitRoot);
         warnings.Add($"{folder} is inside the git repository at {root}. The whole repository is analyzed, because a project is always a whole repository.");
         return (root, new Detected(root, $"git rev-parse --show-toplevel from {folder}", Confidence.High));
+    }
+
+    /// <summary>
+    /// The repository root written the way the chosen folder is written: git resolves symbolic links
+    /// (on macOS /var/... comes back as /private/var/...), and the folder the person chose should stay as they wrote it.
+    /// </summary>
+    private static string InTheFolderSpelling(string folder, string gitRoot)
+    {
+        for (var current = new DirectoryInfo(folder); current is not null; current = current.Parent)
+        {
+            if (SamePathComparer.Same(current.FullName, gitRoot))
+            {
+                return Path.TrimEndingDirectorySeparator(current.FullName);
+            }
+        }
+
+        return gitRoot;
     }
 
     /// <summary>
@@ -156,10 +174,10 @@ public static partial class ProjectAnalyzer
     /// The checks and the runs use the same commit, so what is detected is what they build. The working tree is read only
     /// when the base has no commit with files yet.
     /// </summary>
-    private static async Task<(FolderIndex Index, Detected ReadFrom)> IndexAsync(string root, string branch, List<string> warnings, CancellationToken ct)
+    private static async Task<(FolderIndex Index, Detected ReadFrom)> IndexAsync(string root, string branch, string remote, List<string> warnings, CancellationToken ct)
     {
         var git = new GitClient(root);
-        var resolution = await git.ResolveBaseAsync(branch, ct).ConfigureAwait(false);
+        var resolution = await git.ResolveBaseAsync(branch, remote, ct).ConfigureAwait(false);
         if (resolution is not null)
         {
             var commit = resolution.Branch.Commit;
@@ -173,7 +191,7 @@ public static partial class ProjectAnalyzer
                     + (current is not null && current != branch ? $"; {current} is checked out and was not read" : string.Empty);
                 if (resolution.StaleLocal)
                 {
-                    warnings.Add($"The {resolution.Note}. Detection and checks use that old code: push the local commits or merge origin/{branch} into it.");
+                    warnings.Add($"The {resolution.Note}. Detection and checks use that old code: push the local commits or merge {remote}/{branch} into it.");
                 }
 
                 return (index, new Detected(resolution.Branch.ShortRef, evidence, Confidence.High));

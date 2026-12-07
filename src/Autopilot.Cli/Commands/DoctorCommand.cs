@@ -61,6 +61,9 @@ public sealed record DoctorOptions
 
     /// <summary>How often the build and test step prints an elapsed-time line. Null means 30 seconds.</summary>
     public TimeSpan? ProgressInterval { get; init; }
+
+    /// <summary>The stored integration branch of the project (the one the pool merges into). Null when there is none yet.</summary>
+    public string? IntegrationBranch { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -70,7 +73,7 @@ public static partial class DoctorCommand
     private static readonly TimeSpan BuildTimeout = TimeSpan.FromMinutes(30);
 
     /// <summary>Most lines of a failed build or test shown in the doctor output.</summary>
-    public const int MaxExcerptLines = 20;
+    public const int MaxExcerptLines = 300;
 
     /// <summary>Name of the clean checkout doctor builds in (internal names start with '@').</summary>
     public const string CheckoutName = "doctor";
@@ -95,6 +98,9 @@ public static partial class DoctorCommand
                 WorktreeRoot = context.WorktreeRoot,
                 DataFolder = target.DataFolder,
                 AppContainerDetector = context.AppContainerDetector,
+                IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
+                    ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
+                    : null,
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
@@ -203,10 +209,15 @@ public static partial class DoctorCommand
 
         // Config.
         AutopilotConfig? config = null;
+        var configProblem = "needs a valid config";
         try
         {
             var loaded = ConfigLoader.Load(projectRoot, options.DataFolder);
             var problems = ConfigLoader.Validate(loaded);
+            if (problems.Count > 0)
+            {
+                configProblem = $"needs a valid config; the setting to fix: {problems[0]}";
+            }
             if (problems.Count == 0)
             {
                 config = loaded;
@@ -228,11 +239,11 @@ public static partial class DoctorCommand
         GitClient? git = isRepoRoot ? new GitClient(projectRoot) : null;
         if (config is null || git is null)
         {
-            await Report(new CheckResult(CheckStatus.Skip, "base branch", "needs a valid config and a git repository")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "base branch", git is null && config is not null ? "needs a git repository" : configProblem)).ConfigureAwait(false);
         }
         else
         {
-            resolution = await git.ResolveBaseAsync(config.BaseBranch, ct).ConfigureAwait(false);
+            resolution = await git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
             baseBranch = resolution?.Branch;
             if (baseBranch is null)
             {
@@ -245,21 +256,24 @@ public static partial class DoctorCommand
             }
             else
             {
-                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from origin/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
+                await Report(new CheckResult(CheckStatus.Ok, "base branch", $"{config.BaseBranch} ({Short(baseBranch.Commit)}{(resolution!.UsesOrigin ? $", from {config.Remote}/{config.BaseBranch}" : string.Empty)})")).ConfigureAwait(false);
                 if (resolution.UsesOrigin)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch}; the checks and runs use origin/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch}; the checks and runs use {config.Remote}/{config.BaseBranch} ({Short(baseBranch.Commit)}) because the local branch has no commit of its own",
                         "Nothing is needed: runs use origin until the local branch catches up. Run 'git fetch' now and then to see newer commits.")).ConfigureAwait(false);
                 }
                 else if (resolution.StaleLocal)
                 {
                     await Report(new CheckResult(CheckStatus.Warn, "base freshness",
-                        $"{config.BaseBranch} is {resolution.Behind} commits behind origin/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
-                        $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
+                        $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
+                        $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
             }
         }
+
+        await Report(await IntegrationBranchCheckAsync(config, git, options.IntegrationBranch,
+            options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot), ct).ConfigureAwait(false)).ConfigureAwait(false);
 
         // Writable paths point at something that exists.
         if (config is not null)
@@ -293,7 +307,7 @@ public static partial class DoctorCommand
         // Modules.
         if (config is null)
         {
-            await Report(new CheckResult(CheckStatus.Skip, "work items", "needs a valid config")).ConfigureAwait(false);
+            await Report(new CheckResult(CheckStatus.Skip, "work items", configProblem)).ConfigureAwait(false);
         }
         else
         {
@@ -344,7 +358,7 @@ public static partial class DoctorCommand
 
     /// <summary>
     /// The lines of a build or test log a person should see first: lines that look like errors or
-    /// failures (each once, in order), then the last lines of the log, at most <paramref name="max"/> in all.
+    /// failures (each once, in order), then the last lines of the log, at most <paramref name="max"/> in all. A log of at most <paramref name="max"/> lines is returned whole.
     /// </summary>
     public static IReadOnlyList<string> RelevantLines(string output, int max = MaxExcerptLines)
     {
@@ -352,9 +366,9 @@ public static partial class DoctorCommand
             .Select(l => l.TrimEnd())
             .Where(l => l.Trim().Length > 0)
             .ToList();
+        // A log that fits is shown whole, in order: nothing is dropped from the middle.
         if (lines.Count <= max)
         {
-            // Nothing to cut: keep every line in its own order, with no "..." in the middle.
             return lines;
         }
 
@@ -364,7 +378,7 @@ public static partial class DoctorCommand
             .Take(max)
             .ToList();
         var tail = lines.Where(l => !errors.Contains(l, StringComparer.Ordinal)).TakeLast(max - errors.Count).ToList();
-        return [.. errors, .. tail];
+        return errors.Count == 0 || tail.Count == 0 ? [.. errors, .. tail] : [.. errors, "[the lines in between are not shown]", .. tail];
     }
 
     [GeneratedRegex(@"\berror\b|\[FAIL\]|\bfailed\b|\bexception\b|\bFAILED\b", RegexOptions.IgnoreCase)]
@@ -377,6 +391,37 @@ public static partial class DoctorCommand
     public static CheckResult AppContainerCheck(bool redirected) => redirected
         ? new CheckResult(CheckStatus.Warn, AppContainer.CheckName, AppContainer.WarningDetail, AppContainer.WarningFix)
         : new CheckResult(CheckStatus.Ok, AppContainer.CheckName, "not inside a packaged app; %LOCALAPPDATA% is not redirected");
+
+    /// <summary>Name of the doctor line about the pool's integration branch.</summary>
+    public const string IntegrationBranchCheckName = "integration branch";
+
+    /// <summary>
+    /// FAIL when the integration branch the pool merges into is checked out in a folder that is not the pool's own
+    /// (ADR 0051): the merge step would refuse it after implement, review and gate. Reads git only.
+    /// </summary>
+    public static async Task<CheckResult> IntegrationBranchCheckAsync(AutopilotConfig? config, GitClient? git, string? branch, string worktreeRoot, CancellationToken ct)
+    {
+        const string Name = IntegrationBranchCheckName;
+        if (config is null || git is null)
+        {
+            return new CheckResult(CheckStatus.Skip, Name, "needs a valid config and a git repository");
+        }
+
+        if (!config.Pool.Integration.Enabled)
+        {
+            return new CheckResult(CheckStatus.Skip, Name, "pool.integration is off");
+        }
+
+        if (branch is null || !await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            return new CheckResult(CheckStatus.Skip, Name, "none yet; the next pool run creates it");
+        }
+
+        return await Autopilot.Core.Pool.IntegrationService.BusyFolderAsync(git, branch, worktreeRoot, ct).ConfigureAwait(false) is { } folder
+            ? new CheckResult(CheckStatus.Fail, Name, Autopilot.Core.Pool.IntegrationBranchBusyException.Text(branch, folder),
+                $"git -C \"{folder}\" switch --detach (or 'git worktree remove \"{folder}\"'). For a manual merge use a detached worktree; CONTRIBUTING.md, \"Integration and pool branches\", has the commands.")
+            : new CheckResult(CheckStatus.Ok, Name, $"{branch} is not checked out in a folder of your own");
+    }
 
     /// <summary>Name of the doctor line about core.longpaths.</summary>
     public const string LongPathsCheckName = "git longpaths";
@@ -586,11 +631,11 @@ public static partial class DoctorCommand
                 return [new(CheckStatus.Skip, "build command", Reason), new(CheckStatus.Skip, "test command", Reason)];
             }
 
-            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? "origin/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
+            where = $"on a clean checkout of {(resolution?.UsesOrigin == true ? config.Remote + "/" : string.Empty)}{config.BaseBranch} ({Short(baseBranch.Commit)}), like the gate";
             var worktreeRoot = options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot);
             var collector = new GateFactsCollector(git, config, worktreeRoot)
             {
-                CommandTimeout = BuildTimeout,
+                CommandTimeoutOverride = BuildTimeout,
                 SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, options.DataFolder),
             };
             await output.WriteLineAsync("running build and tests on a clean checkout (can take minutes; use --skip-build to skip) ...").ConfigureAwait(false);
@@ -609,7 +654,7 @@ public static partial class DoctorCommand
         // On a local base that is behind origin, the old code is the first suspect of a failure.
         var stale = !options.InPlace && resolution is { StaleLocal: true } ? resolution : null;
         string Cause(string detail) => stale is null ? detail : $"Likely cause: {stale.Note}; the check ran on that old code.{Environment.NewLine}        {detail}";
-        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge origin/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
+        string StaleFix(string fix) => stale is null ? fix : $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch} first, then run the checks again. Otherwise: {fix}";
 
         var checks = new List<CheckResult>();
         await File.WriteAllTextAsync(buildLog, build.Output, ct).ConfigureAwait(false);
@@ -629,7 +674,7 @@ public static partial class DoctorCommand
         int? total;
         if (counts.Found)
         {
-            countText = $", {counts.Total} tests, {counts.Skipped} skipped (from TRX)";
+            countText = $", {counts.Total} .NET test{(counts.Total == 1 ? string.Empty : "s")} counted (only .NET TRX results are counted), {counts.Skipped} skipped";
             total = counts.Total;
         }
         else
@@ -797,12 +842,12 @@ public static partial class DoctorCommand
         var module = forPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher);
+            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher, projectRemote: config.Remote);
             var results = new List<CheckResult>();
             if (forItems)
             {
                 // The work item source reads its own block; recordTriage lives there.
-                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false);
+                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote);
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: triage results", itemSettings.RecordTriageDescription));
             }
 
@@ -932,8 +977,5 @@ public static partial class DoctorCommand
         return Directory.Exists(path) || File.Exists(path);
     }
 
-    private static bool SamePath(string a, string b) => string.Equals(
-        Path.GetFullPath(a).TrimEnd('\\', '/'),
-        Path.GetFullPath(b).TrimEnd('\\', '/'),
-        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    private static bool SamePath(string a, string b) => Autopilot.Core.Paths.SamePathComparer.Same(a, b);
 }

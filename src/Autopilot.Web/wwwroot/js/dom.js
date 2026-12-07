@@ -34,19 +34,65 @@ export function toast(message, bad = false) {
   setTimeout(() => item.remove(), bad ? 8000 : 3500);
 }
 
+/**
+ * A toast with one Undo button (task 674). Call it only after the action's request has succeeded; a failed action keeps
+ * the red `toast(e.message, true)`. `undo` is an async function that sends the way-back request; while it runs the button
+ * is disabled and reads "Undoing…", and a second press does nothing. On success the toast becomes a plain toast with
+ * `done` and `after()` (the view's reload) runs; on failure a red "Could not undo: <message>" shows. The toast removes
+ * itself after `ms`; hover or focus inside it holds that timer, and Esc dismisses it. It never takes focus.
+ */
+export function undoToast(message, undo, { ms = 10000, done = 'Undone.', after } = {}) {
+  const box = document.getElementById('toasts');
+  let started = false;
+  let timer = null;
+  let left = ms;
+  let since = 0;
+  const holds = new Set();
+  const clearTimer = () => { if (timer !== null) { clearTimeout(timer); timer = null; } };
+  const dismiss = () => { clearTimer(); item.remove(); };
+  const run = () => {
+    if (timer !== null || started || holds.size) return;
+    since = Date.now();
+    timer = setTimeout(dismiss, Math.max(left, 0));
+  };
+  const hold = (why, on) => {
+    if (started) return;
+    if (on) { if (timer !== null) left -= Date.now() - since; clearTimer(); holds.add(why); } else { holds.delete(why); run(); }
+  };
+  const button = h('button', { type: 'button', class: 'bt g', 'data-action': 'undo', onclick: async () => {
+    if (started) return;
+    started = true; clearTimer();
+    button.disabled = true;
+    button.textContent = 'Undoing…';
+    try { await undo(); } catch (e) { dismiss(); toast(`Could not undo: ${e.message}`, true); return; }
+    dismiss();
+    toast(done);
+    if (after) { try { await after(); } catch { /* the undo itself worked; the next refresh shows the state */ } }
+  } }, 'Undo');
+  const item = h('div', { class: 'toast undo',
+    onmouseenter: () => hold('hover', true), onmouseleave: () => hold('hover', false),
+    onfocusin: () => hold('focus', true), onfocusout: () => hold('focus', false),
+    onkeydown: ev => { if (ev.key === 'Escape' && !started) dismiss(); } },
+  h('span', { class: 'toast-msg' }, message), button);
+  box.append(item);
+  run();
+  return item;
+}
+
 export function ask({ title, body, confirm = 'Confirm', danger = false, cancel = 'Cancel' }) {
   const dialog = document.getElementById('dialog');
   return new Promise(resolve => {
     const done = value => { dialog.close(); resolve(value); };
     clear(dialog);
-    dialog.append(
-      h('h2', {}, title), h('div', { class: 'stack' }, body),
-      h('div', { class: 'row end' },
-        h('button', { type: 'button', onclick: () => done(false) }, cancel),
-        h('button', { type: 'button', class: danger ? 'danger' : 'primary', onclick: () => done(true) }, confirm)));
+    const no = h('button', { type: 'button', onclick: () => done(false) }, cancel);
+    const yes = h('button', { type: 'button', class: danger ? 'danger' : 'primary', onclick: () => done(true) }, confirm);
+    dialog.append(h('h2', {}, title), h('div', { class: 'stack' }, body), h('div', { class: 'row end' }, no, yes));
     dialog.addEventListener('cancel', () => resolve(false), { once: true });
     dialog.onkeydown = ev => trapTab(dialog, ev);
     dialog.showModal();
+    // The focus starts on the default button, not on the first field of the body (an optional field looked required).
+    // A danger dialog starts on Cancel, so Enter never deletes by accident.
+    (danger ? no : yes).focus();
   });
 }
 
@@ -120,6 +166,9 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
   const el = h('span', { class: 'live', 'data-part': 'live', 'data-state': 'wait', role: 'status' },
     h('span', { class: 'live-dot', 'aria-hidden': 'true' }), h('span', {}, label, stamp), everyText,
     button, h('span', { class: 'tick', 'aria-hidden': 'true' }));
+  // Task 662: in the header box "every N s" is the tooltip, and the bar fills in the time of this page's interval.
+  el.title = `Updated every ${every} s`;
+  if (el.style && typeof el.style.setProperty === 'function') el.style.setProperty('--live-every', `${every}s`);
   let busy = null;
   let timer = null;
   const run = () => {
@@ -135,6 +184,7 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
   el.beat = (ok, at = new Date()) => {
     el.setAttribute('data-state', ok ? 'ok' : 'error');
     if (ok) stamp.textContent = clock(at);
+    el.title = ok ? `Updated ${stamp.textContent} · every ${every} s` : `Not updated since ${stamp.textContent}`;
     label.textContent = ok ? 'Updated ' : 'Not updated since ';
     everyText.hidden = !ok;
     el.classList.toggle('beat', false);
@@ -147,8 +197,31 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
     timer = setInterval(() => (globalThis.document && document.hidden ? undefined : run().catch(() => {})), every * 1000);
     if (timer && typeof timer.unref === 'function') timer.unref();
   };
-  el.stop = () => { if (timer) clearInterval(timer); timer = null; };
+  el.stop = () => { if (timer) clearInterval(timer); timer = null; if (mounted === el) { mounted = null; const slot = globalThis.document && document.getElementById(LIVE_SLOT); if (slot) { slot.replaceChildren();} } };
   return el;
+}
+
+// Task 654: the one place the live indicator lives, in the header between the pool state and the Autopilot switch.
+// A page mounts its indicator here (one at a time); the router clears the slot and stops the old one on every page change.
+const LIVE_SLOT = 'header-live';
+let mounted = null;
+export function mountLive(el) {
+  const slot = globalThis.document && document.getElementById(LIVE_SLOT);
+  if (!slot) return el;
+  if (mounted && mounted !== el && typeof mounted.stop === 'function') mounted.stop();
+  mounted = el;
+  slot.replaceChildren(el);
+  slot.hidden = false;
+  return el;
+}
+export const hasLive = () => !!mounted;
+export function clearLive() {
+  const slot = globalThis.document && document.getElementById(LIVE_SLOT);
+  if (mounted && typeof mounted.stop === 'function') mounted.stop();
+  mounted = null;
+  if (!slot) return;
+  // The slot stays in the header with the width of the refresh icon, so the buttons after it do not move while a page loads.
+  slot.replaceChildren();
 }
 
 export function statsStrip({ counts = [], onRefresh, every = 10000 } = {}) {

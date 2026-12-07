@@ -15,10 +15,10 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 ```json
 "pool": {
   "unattended": false,
-  "master": { "enabled": true, "model": null, "maxDecisionsPerRun": 100 },
+  "master": { "enabled": true, "model": null, "maxDecisions": 100, "decisionWindowHours": 6 },
   "onFailure": { "retries": 1, "then": "park", "pauseMinutes": 30 },
   "alwaysAsk": ["secrets", "stored-data", "contracts", "paid", "settings", "rules"],
-  "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80 },
+  "budget": { "maxAgentRuns": null, "stopAtUsagePercent": 80, "taskRuns": 8, "taskHours": 24 },
   "retry": { "continue": true },
   "concurrency": 1,
   "overlap": "off",
@@ -31,17 +31,20 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | --- | --- |
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
-| `master.maxDecisionsPerRun` | After this many answers in one run the master parks the rest (default 100; it was 10, which parked ready tasks in long runs). |
+| `master.maxDecisions`, `master.decisionWindowHours` | The master makes at most `maxDecisions` decisions (default 100) in any `decisionWindowHours` (default 6, 1 to 168), a sliding window kept across runs. Only a real decision counts. At the limit a task is not parked: it stays queued, shows "waits for the pool master's decision window" in the Pool group, and goes on when the window has room; an unattended run with nothing else to do waits for it, never past `--until` (ADR 0045). The old key `maxDecisionsPerRun` still counts as the limit while a file has it. |
 | `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
-| `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. |
+| `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. |
+| `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. `steps` is a table of rows by failure kind (`network`, `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`), each with `retries` (0 to 3) or `waitMinutes`; a kind without a row uses `retries` and `pauseMinutes`, except `goalCheck`, which defaults to 0 retries because the goal check already loops within its caps (D-072). `helperFailure` (a master or triage run without an answer, default 2 retries) and `transientLock` (a file in use by another process or a git lock, default 2 retries) are tried again after 30 s, 2 min (and 10 min), plus jitter, without using the task's retries; `helperFailure`'s `waitMinutes` is the pause when every try failed, and `maxHelperPauses` (default 3) caps those pauses in a row per task before the task is parked for the re-check (ADR 0037). |
 | `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build and test commands run; a command that fails is a finding for the next implementer round. Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
-| `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. |
+| `budget` | `maxAgentRuns` is the most agent runs (implement attempts and master calls) in a rolling 24 hours. `stopAtUsagePercent` stops the pool when the subscription usage is known and at or above it. `taskRuns` (default 8) and `taskHours` (default 24) are the budget of one task; `null` turns either off. The time a task's gate waits for another task's build and test of the same base does not count against `taskHours` (ADR 0052). See "The budget of one task". |
 | `concurrency` | 1 to 4 agents at once. |
+| `maxWaitingForYou` | Default 0 (off); a negative number is a config problem. Per project. Above 0, the pool starts no new task while the number of tasks that wait for a person (the "Waiting for you" count of the Pool page: parked tasks, agent failures, questions) is at or above it. The next task stays queued, not parked, and its slot reads "held: waiting for you: N task(s) wait for you (limit L) ..." (wait code `review-limit`, Pool group, so it does not count itself). Tasks that already run finish and merge. The count is read again before each task starts, so queued tasks start in the same run once it falls below the limit; a run with nothing running ends and leaves them queued. See ADR 0048. |
+| `resources` | `maxCpuPercent` (default 75) and `maxMemoryPercent` (default 80), each 1 to 100. While the machine is above either limit the pool starts no further agent: the next task stays queued and its slot reads "machine busy: CPU is over 75%" (or memory). It is looked at again every few seconds and is never marked blocked or parked. The first agent always starts, so a busy machine slows the pool but never stops it. A reading that cannot be taken counts as free. 100 turns a check off. Works on Windows, Linux and macOS. |
 | `overlap` | When a task waits for a running one because of its `Paths`: `off` (default), `serial-list` or `strict`. See "Several agents at once". |
 | `serialPaths` | The hot files of `serial-list` mode, empty by default. Use it for files that clash without a text conflict, such as numbered migrations. |
 | `integration` | See below. |
@@ -101,6 +104,17 @@ When a task comes back as needs-human and the pool is unattended:
    answer is not reversible, when the master did not decide, or when the per-run limit is used up.
 4. A usable answer is written into the task as `Answer: option N (pool master)` with a
    `Reason:` line, the task is triaged again and, if it is agent-ready now, implemented.
+   When triage gave the question options, the master picks one option number from that list (a number
+   outside the list is no answer, and the task is parked) and the choice is also written as a fact,
+   `Decided (pool master): option N — <option text>`, so the second triage reads it as decided.
+5. **Default instead of a park (Autopilot mode only, ADR 0036).** When the second triage still says
+   needs-human and the question has a recommended option, the pool applies that default: it writes
+   `Assumed (pool master): option N — <text>` into the task, stores a decision with `selfAnsweredForHuman`
+   (listed under "Answered in Autopilot mode", with Undo) and does not park the task. It never does this
+   with the mode off, for contracts, stored-data, rules, settings, secrets, paid or a `master.stayHuman`
+   category, for a question about security or authentication (also when filed as `other`), or for a task
+   whose write paths match a risk path; those park as before. Undo removes the assumption and parks the
+   task again.
 
 A failed run is first checked by code for infrastructure signs (signed out, usage limit, a program
 that cannot start). The pool pauses with the reason and a retry time. Other failures go to the master:
@@ -145,6 +159,33 @@ the Pool page shows "Budget used up, resets at ..." (the time the oldest counted
 window). That message is only informational: the next run checks the budget again, so a raised limit
 applies at once.
 
+## The budget of one task
+
+Retries and the re-check give a failing task new attempts, and without a total a task can loop put-back, failure,
+put-back for days. So each task has a budget, counted in the workspace from `pool_agent_runs` for that task: at most
+`budget.taskRuns` work runs (implement, retry and research; triage and master runs do not count) and at most
+`budget.taskHours` hours since its first work run. The task card shows the use in its meta line, for example
+"budget 3 of 8 runs, 5 of 24 hours".
+
+In an unattended run a task whose budget is used up does not run again, and the re-check never puts it back. Instead
+the pool master chooses its final outcome once, from a closed list:
+
+- **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
+  task is parked until a person closes it. A subtask of a split is never split again.
+- **rewrite**: a simpler title and text replace the task's; it goes back in the pool with a fresh budget.
+- **close**: the task is closed as won't-do, with the reason as a comment.
+- **person**: the task is parked for a person.
+
+Code checks the answer (the number and size of subtasks, a changed and long enough text, a reason, the safety net)
+and leaves the task to a person when it does not hold, or when the task source cannot do it (a tracker's tasks). The
+work branch is cleaned up first, as for a run that died: commits that the base lacks are kept as
+`<branch>-attempt-N`. When the master's decision window is full the task is parked as "budget pending" in the Pool
+group, and the re-check asks the master when there is room. A task whose master already chose once goes to a person
+without a new master run.
+
+The outcome is a `budget-end` decision on the Inbox's answered list. **Undo** restores the task (its old text, or
+reopened; the subtasks of a split are closed) and puts it back in the pool with a fresh budget (ADR 0046).
+
 ## A big task runs as vertical slices (slice plans)
 
 A task that is too big for one implementer round is not split into new items, and size alone is never
@@ -167,6 +208,14 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge. A slice is
   committed before its review. A review or fix that a stop or a usage limit interrupted is not lost: without an
   answer the reviewer reads the slice again, and its findings go to the next slice, which must fix them (D-065).
+- **The pool checks the slice itself (task 628).** When an implementer reports a slice done, the pool runs the project's
+  build and test commands. If one fails, the agent gets the failing output (the end of it) in a second round of the same
+  slice; if the second round fails too, the slice fails as before. The extra round is an ordinary run of the role: it counts
+  toward the role's limits and the retry limits, and there is no new setting.
+- **A slice that is too big can be split (task 637).** The implementer may answer with `replan`: new slices (at least two)
+  that replace the current slice and every later one. The pipeline checks the new plan like triage's (at most 6 slices in total,
+  no bare layers), runs it, keeps what the round did in the worktree, and writes the re-plan into the history of the task. At
+  most two re-plans per run; the plan is kept in the run folder (`slice-plan.json`), so the next attempt works the new plan.
 - **A failed slice keeps the earlier ones.** When slice 3 fails (the run, its build or its tests), slices
   1 and 2 stay committed on the kept branch, and the retry (with `retry.continue`) starts at slice 3.
 - **Shown while it runs.** The run log writes `implementer, slice 2 of 4: <title>` and the Pool page
@@ -228,10 +277,60 @@ N times as much, so a planned task is not rejected for its size. The multiplier 
 
 | Setting | Meaning |
 | --- | --- |
+| `gate.commandTimeoutMinutes` | How long one gate setup, build or test command may run on a clean checkout. Default 30, between 1 and 1440 (`ConfigLoader` refuses anything else). A command that runs out of it is an infrastructure stop: the task stays queued, no retry is used, no test finding is made, and the pool pauses like for any network error. See `docs/GATE.md`. |
 | `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits, and a limit set by a task override (`files=`, `source=`) is never multiplied. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
 
 When the gate refuses a planned task for its size, its finding names the slice count, for example
 "(3 slices)".
+
+## A failed gate gets a fix round, not a new attempt (task 641)
+
+The gate was the slowest step and failed in 46% of its runs, and a failed gate threw the whole attempt away. Now a gate that
+fails **only** because the reviewer asked for changes, or because the build or the tests failed on the clean checkout, does
+not end the attempt:
+
+1. The implementer gets one fix round on the same branch, with the reviewer's blocking findings, or the end of the failing
+   output, or both. It is an implementer run recorded as the next round.
+2. Only the failed part is repeated: the reviewer reads the change again when it was the reviewer who failed it (not when only
+   the tests failed). The gate then collects its facts again, because the head moved, and decides as before.
+3. After that one round the gate decides as it always did. A fix round that changes nothing does not run the gate again.
+
+Size, paths, risk, deleted or skipped tests, a missing triage or a missing reviewer verdict still end the attempt at once.
+The step "Gate" of the task keeps one stored row for all of it; its outcome is `fixed-after-review` or `fixed-after-tests`
+with the detail "1 round" (or `rejected-after-fix`), which is what the Pipeline page shows as "Gate: fixed after review,
+1 round".
+
+**Blocking and non-blocking findings.** The reviewer's answer has `findings` (blocking: wrong behaviour, a missing acceptance
+criterion, a broken or weakened test, a security problem) and `notes` (everything else: style, naming, a possible clean-up).
+Only a blocking finding makes `request-changes`. The notes go into the draft ("Reviewer notes (not blocking)") and never
+block. What an approving reviewer lists as findings is read as notes.
+
+**Findings carry evidence (task 203, [ADR 0029](adr/0029-review-findings-need-evidence-and-code-drops-the-rest.md)).** A finding is an
+object: `severity` (`blocker`, `major`, `minor`), `file`, `line`, `text`, `scenario` or `ruleId`, `fix`. An answer that does not match is
+asked for once more; two bad answers are no verdict, and the gate rejects. Code drops a finding with no file and line, no fix, no scenario
+or rule id, a style-only text (linters cover that) or speculative wording; merges repeats; and keeps at most 5 blocker or major findings
+per round, with minors in one note. The model's verdict is never changed: a `request-changes` still rejects, and the dropped findings with
+their reasons are shown in `REJECTED.md` ("Reviewer findings dropped by code") and the draft. The second opinion follows the same evidence rules.
+
+**A new attempt starts from the last green commit.** The pipeline keeps the last commit of the task branch whose build and tests
+passed (a finished slice, or a head the gate built and tested) in `green-commit.txt` of the run folder. A retry continues from
+that commit, not from the broken head of the kept `-attempt-N` branch; the kept branch keeps the later commits.
+
+## Limits protect, they do not stop work (task 637)
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `roles.<role>.maxToolCalls` | 300 for the implementer and the red-test agent, 40 for triage, reviewer, research and spec | The **hard ceiling**: every call after it is denied, and the message says it is the ceiling. A value from an older config is read as the ceiling. |
+| `roles.<role>.stallCalls` | 40 | The **stall check**: a role that can change files stops after this many tool calls in a row with no new file change and no new build or test run. The message says it is a stall. A role that only reads has no stall check (reading is its work), only the ceiling. |
+| `roles.<role>.timeoutMinutes` | 60 for the implementer, 30 for the others | How long one run may take. |
+
+- **Always allowed.** The read-only git commands (`git log`, `git show`, `git diff`, `git status`, `git rev-parse`,
+  `git ls-files`, and `git branch` to list only) are allowed for every role that has the shell. The project's own
+  `commands.setup`, `commands.build` and `commands.test` are always allowed for the implementer, the red-test agent and the
+  reviewer, whatever the language of the project.
+- **A run that ran out of time is not a failure the first time.** The pipeline commits what is there as "not finished" and
+  the pool starts the next attempt from it without using up a retry. A second time counts as a failure as usual.
+- **The settings page** (Agent) shows the three values per role with their hints.
 
 ## A run that died
 
@@ -272,7 +371,8 @@ window, a killed process, a reboot) goes on with its work too (D-059):
 | merge | the change and the review; a merge that landed counts | if it did not land: the gate, publish and the merge (no agent) |
 
 Ctrl+C commits the edits before the process ends. After a kill or a reboot the next run does it. A run
-starts over when the task text changed, when a conflict between the base and the kept branch stays unresolved, or
+starts over when the task text changed (a small edit after a passed gate, which triage finds to have the same
+scope, gets a delta attempt instead: ADR 0056), when a conflict between the base and the kept branch stays unresolved, or
 with `retry.continue: false`. A repeated agent run counts against `budget.maxAgentRuns`. A restart uses no
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
@@ -287,6 +387,14 @@ lists them; `pool decisions revert <id>` (or the button in the UI) takes the ans
 puts the task back in the pool (an answer given for you parks it for your answer) and counts the undo. That count
 will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
+
+**An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
+still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
+decision a person already made, a count only a person can run). Each such answer counts. After two of them
+the master does not answer the task a third time: the park says so, and the re-check does not put the task
+back. A person who puts it back (an answer in the Inbox, `pool unpark`, an ending) resets the count. The
+Inbox row and `pool parked` show how often the master answered, its last answer, why the task is still
+there and what a person must do (`master` in `pool parked --json`).
 
 **Parked tasks in Autopilot mode.** The pool looks at them again after a park, after a merge and at each
 self-check (D-067). A task comes back when a task it waited for has merged, and once after an infrastructure
@@ -325,8 +433,12 @@ are working finish first. Rules:
   glob such as `src/**` and any path under `tests/` never counts), for files that clash without a text
   conflict, such as numbered migrations. `strict`: the rule in the next item. A conflict that is still
   there at the merge into the integration branch (the implementer could not resolve it, or the branch
-  moved again) sends the task back to the queue once with the conflicting files named; a second
-  conflict uses one of the `onFailure` retries, and after the last one the task is parked;
+  moved again) is not written into the task text: the task gets a delta attempt on top of the head that
+  passed the gate (ADR 0056). That attempt merges the integration branch, an implementer run resolves
+  only the conflicting files, the reviewer reads only the part since the gated head (the whole change
+  when that part touches a risk path or a protected path), and the gate runs again. No triage runs.
+  The first conflict uses no retry; a second one uses one of the `onFailure` retries, and after the
+  last one the task is parked;
 - in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
   a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected
   write paths triage stored for it (`writePaths`, a structured field), else the project's
@@ -336,8 +448,12 @@ are working finish first. Rules:
   wildcard names one file and overlaps only a pattern that matches it). Triage can guess wrong: the
   implementer may still write inside the project's writable paths, and two such tasks then meet at the
   integration branch, where a merge conflict or a red build parks the later one;
-- a label `depends-on:<id>` holds a task back until that task is done; if that task is rejected or
-  parked the dependent task is parked too;
+- a label `depends-on:<id>` holds a task back until that task has merged: a task that is queued, running or parked
+  (in this run or an earlier one) holds it back. While Autopilot mode may still put a parked dependency back, the
+  dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the
+  re-check will not put back), the dependent and its own dependents are parked with the code `DependencyParked`
+  and that root task; they come back when the root merges, without the master and outside the daily cap of
+  put-backs (ADR 0044);
 - all agents share one budget, and an infrastructure failure stops the whole pool;
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
@@ -370,7 +486,7 @@ With `integration.enabled` (the default) the pool does not send each task to the
    when the branch changed since (see [GATE.md](GATE.md)).
 
 The pool refuses to use the base branch, `main` or `master` as the integration branch, and it never
-marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run.
+marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
 

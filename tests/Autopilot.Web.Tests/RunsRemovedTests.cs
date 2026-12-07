@@ -70,7 +70,7 @@ public sealed class RunsRemovedTests
         Assert.Equal("gate", v.GetProperty("part").GetString());
         Assert.Contains("Rejected", t);
         Assert.Contains("high risk", t);
-        Assert.Contains("10 before, 12 after", t);
+        Assert.Contains("10 tests before, 12 after", t);
         Assert.Contains("3 files", t);
         Assert.Contains("main (0123456789ab)", t);
         Assert.Equal(["size Too many files"], v.GetProperty("findings").EnumerateArray().Select(x => x.GetString()));
@@ -83,8 +83,8 @@ public sealed class RunsRemovedTests
     {
         var r = Run("""
             const pl = await import('./pipeline-list.js');
-            const with_ = pl.statsOf([], {}, new Map(), { decided: 8, agreed: 7, agreementRate: 0.875 });
-            const without = pl.statsOf([], {}, new Map(), { decided: 0, agreed: 0, agreementRate: 0 });
+            const with_ = pl.statsOf([], {}, new Map(), 2, { decided: 8, agreed: 7, agreementRate: 0.875 });
+            const without = pl.statsOf([], {}, new Map(), 2, { decided: 0, agreed: 0, agreementRate: 0 });
             console.log(JSON.stringify({ with_: with_.map(s => `${s.label}=${s.n}`), without: without.map(s => s.label) }));
             """);
         if (r is not { } v) return;

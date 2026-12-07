@@ -54,7 +54,8 @@ public sealed class ProjectSwitchTests
         Assert.Equal(JsonValueKind.Null, r.GetProperty("enterNone").ValueKind);
         Assert.True(r.GetProperty("esc").GetProperty("close").GetBoolean());
         Assert.Equal(JsonValueKind.Null, r.GetProperty("other").ValueKind);
-        Assert.True(r.GetProperty("ctrlK").GetBoolean());
+        Assert.False(r.GetProperty("ctrlK").GetBoolean()); // Ctrl+K opens the command palette now (task 675)
+        Assert.False(r.GetProperty("metaK").GetBoolean());
         Assert.True(r.GetProperty("altP").GetBoolean());
         Assert.False(r.GetProperty("plainK").GetBoolean());
         Assert.Equal("shop-site", r.GetProperty("remembered").GetString());
@@ -86,13 +87,13 @@ public sealed class ProjectSwitchTests
     }
 
     [Fact]
-    public void Rows_carry_the_source_and_the_counters_and_a_missing_count_is_zero()
+    public void Rows_carry_the_source_and_the_counters_and_a_missing_count_is_loading()
     {
         if (Run("counts") is not { } r) return;
         var items = r.GetProperty("items").EnumerateArray().ToArray();
         Assert.Equal(["local", "azure", "local"], items.Select(i => i.GetProperty("source").GetString()!).ToArray());
-        Assert.Equal([2, 3, 0], items.Select(i => i.GetProperty("inbox").GetInt32()).ToArray());
-        Assert.Equal([1, 0, 0], items.Select(i => i.GetProperty("running").GetInt32()).ToArray());
+        Assert.Equal([2, 3, -1], items.Select(i => i.GetProperty("inbox").ValueKind == System.Text.Json.JsonValueKind.Null ? -1 : i.GetProperty("inbox").GetInt32()).ToArray()); // not read yet: loading, not 0
+        Assert.Equal([1, 0, -1], items.Select(i => i.GetProperty("running").ValueKind == System.Text.Json.JsonValueKind.Null ? -1 : i.GetProperty("running").GetInt32()).ToArray());
     }
 
     [Fact]
@@ -163,13 +164,14 @@ public sealed class ProjectSwitchTests
         Assert.False(r.GetProperty("addInList").GetBoolean());
         Assert.Equal("BUTTON", r.GetProperty("addIsButton").GetString());
         var parts = r.GetProperty("dividerBeforeAdd").GetString()!.Split('|');
-        Assert.Equal(["ps-list", "ps-divider", "ps-add"], parts);
+        Assert.Equal(["ps-list", "ps-legend", "ps-divider", "ps-add"], parts);
     }
 
     [Fact]
     public void The_keyboard_shortcut_opens_and_closes_the_popover()
     {
         if (Run("shortcut", Dom) is not { } r) return;
+        Assert.False(r.GetProperty("ctrlKOpened").GetBoolean());
         Assert.True(r.GetProperty("opened").GetBoolean());
         Assert.True(r.GetProperty("closedAgain").GetBoolean());
     }

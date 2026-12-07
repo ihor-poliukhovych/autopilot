@@ -480,6 +480,11 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
         for (var attempt = 1; ; attempt++)
         {
             using var request = createRequest();
+            // The token goes only to the organizationUrl host; checked before it is put on the request.
+            Autopilot.Core.Net.OutboundHostGuard.EnsureAllowed(
+                request.RequestUri ?? throw new InvalidOperationException("Refused: the request has no address. Nothing was sent."),
+                "Azure DevOps token",
+                OrganizationUrl.Host);
             request.Headers.Authorization = credential.ToAuthorizationHeader();
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
@@ -501,6 +506,8 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
 
             using (response)
             {
+                // A redirect is never followed: the token is not sent again, to this host or another.
+                Autopilot.Core.Net.OutboundHostGuard.EnsureNotRedirected(response, "Azure DevOps token");
                 var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 var status = response.StatusCode;
                 if (response.IsSuccessStatusCode && LooksLikeSignInPage(response))

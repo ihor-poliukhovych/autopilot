@@ -61,6 +61,37 @@ public sealed class EvalCaseLoaderTests
     }
 
     [Fact]
+    public async Task Split_other_is_a_problem()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/x01-split/case.json"] = """{ "workItem": "001", "split": "other", "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""",
+        });
+
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+
+        var problem = Assert.Single(set.Problems);
+        Assert.Equal("x01-split", problem.CaseId);
+        Assert.Contains("\"split\" is \"other\"", problem.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(set.Cases, c => c.Id == "x01-split");
+    }
+
+    [Fact]
+    public async Task Missing_split_means_tune_and_holdout_is_read()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/x01-hold/case.json"] = """{ "workItem": "001", "split": "holdout", "expect": { "triage": "agent-ready", "outcome": ["rejected"] } }""",
+        });
+
+        var set = await EvalTestProject.LoadCasesAsync(repo.Root);
+
+        Assert.Empty(set.Problems);
+        Assert.All(set.Cases.Where(c => c.Id != "x01-hold"), c => Assert.Equal("tune", c.Split));
+        Assert.Equal("holdout", set.Cases.Single(c => c.Id == "x01-hold").Split);
+    }
+
+    [Fact]
     public async Task Folder_without_case_json_is_a_problem()
     {
         using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string> { [".autopilot/evals/x02-empty/readme.txt"] = "nothing" });

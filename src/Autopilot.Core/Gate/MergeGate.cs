@@ -8,6 +8,20 @@ public static class MergeGate
     /// <summary>Paths no agent may change, whatever the config says.</summary>
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
 
+    /// <summary>
+    /// Built-in paths that always need a person to review (ADR 0058). Agents may still change them;
+    /// the gate only adds a high-risk finding. This is the one place to change the list.
+    /// </summary>
+    public static IReadOnlyList<string> NeedsPersonPaths { get; } =
+    [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/**",
+        ".github/workflows/**",
+        ".gitattributes",
+        "src/Autopilot.Core/Prompts/*.md",
+    ];
+
     private const int MaxNamesInMessage = 10;
 
     public static GateDecision Evaluate(GateInput input, AutopilotConfig config)
@@ -100,12 +114,43 @@ public static class MergeGate
                 $"Changed high-risk files; a person must review: {Names(riskHits)}.", HighRisk: true));
         }
 
+        var needsPersonHits = touched.Where(p => GlobMatcher.IsMatch(p, NeedsPersonPaths)).ToList();
+        if (needsPersonHits.Count > 0)
+        {
+            findings.Add(new("paths.needs-person",
+                $"Changed files that always need a person to review: {Names(needsPersonHits)}.", HighRisk: true));
+        }
+
+        var symlinks = changes.Where(c => c.IsSymlink).Select(c => GlobMatcher.Normalize(c.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (symlinks.Count > 0)
+        {
+            findings.Add(new("paths.symlink",
+                $"Symbolic links changed; a link can point outside the repository, so a person must review: {Names(symlinks)}.", HighRisk: true));
+        }
+
+        var submodules = changes.Where(c => c.IsSubmodule).Select(c => GlobMatcher.Normalize(c.Path)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        if (submodules.Count > 0)
+        {
+            findings.Add(new("paths.submodule",
+                $"Submodule pointers changed; a person must review: {Names(submodules)}.", HighRisk: true));
+        }
+
         // ---------- Tests ----------
 
         var tests = input.Tests;
         if (tests is null)
         {
             findings.Add(new("tests.build", "No build and test facts were collected."));
+        }
+        else if (tests.NotRun is not null)
+        {
+            // The gate did not build or test because the evidence below already rejects the change (ADR 0052). No
+            // tests.* rule reads the empty facts; the check at the end fails closed when nothing else rejects.
+        }
+        else if (tests.TestsCutOff)
+        {
+            // A run that was cut off says nothing about the tests or their number: no drop is reported (ADR 0052).
+            findings.Add(new(TestsCutOffRule, TestsCutOffMessage));
         }
         else
         {
@@ -126,8 +171,23 @@ public static class MergeGate
             }
             else if (tests.TestCountAfter < tests.TestCountBefore)
             {
-                findings.Add(new("tests.count",
-                    $"Test count dropped from {tests.TestCountBefore} to {tests.TestCountAfter}."));
+                if (HasConsolidationLabel(input.Evidence) && tests.TestNamesBefore is { } namesBefore && tests.TestNamesAfter is { } namesAfter)
+                {
+                    // A person labelled the task as a consolidation (ADR 0061): the drop is allowed, and every test that
+                    // ran on the base and not on the branch is named, none cut off.
+                    var after = new HashSet<string>(namesAfter, StringComparer.Ordinal);
+                    var removed = namesBefore.Where(n => !after.Contains(n)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                    var list = removed.Count > 0
+                        ? $" {removed.Count} test(s) ran on the base and not on the branch: {string.Join(", ", removed)}."
+                        : " No test name is missing on the branch (the removed tests are cases of a theory or a repeated name).";
+                    warnings.Add(new("tests.count",
+                        $"Test count dropped from {tests.TestCountBefore} to {tests.TestCountAfter}; allowed because the task has the label '{ConsolidationLabel}'.{list}"));
+                }
+                else
+                {
+                    findings.Add(new("tests.count",
+                        $"Test count dropped from {tests.TestCountBefore} to {tests.TestCountAfter}."));
+                }
             }
 
             if (tests.SkipsAdded > 0)
@@ -170,14 +230,9 @@ public static class MergeGate
             findings.Add(new("evidence.self-review", "The implementer gave no self-review."));
         }
 
-        if (evidence?.Review is null)
+        if (ReviewFinding(evidence) is { } reviewFinding)
         {
-            findings.Add(new("evidence.review", "No reviewer verdict."));
-        }
-        else if (evidence.Review.Verdict != Core.ReviewVerdict.Approve)
-        {
-            findings.Add(new("evidence.review",
-                $"The reviewer said {evidence.Review.Verdict}, not Approve."));
+            findings.Add(reviewFinding);
         }
 
         if (gate.RequireTestChange)
@@ -192,10 +247,67 @@ public static class MergeGate
             }
         }
 
+        if (tests?.NotRun is not null && findings.Count == 0)
+        {
+            // Never a pass without a build and a test run.
+            findings.Add(new("tests.build", "No build and test facts were collected."));
+        }
+
         var limitLines = GateLimitsView.Build(gate, resolved, taskOverride, sourceFiles, sourceLines,
             changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines));
         return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings, Limits = limitLines };
     }
+
+    /// <summary>The label a person sets on a task that merges duplicate tests; it lets the test count drop (ADR 0061).</summary>
+    public const string ConsolidationLabel = "consolidation";
+
+    /// <summary>True when the task carries the <c>consolidation</c> label (case ignored).</summary>
+    public static bool HasConsolidationLabel(Evidence? evidence) =>
+        evidence?.Labels?.Any(l => string.Equals(l?.Trim(), ConsolidationLabel, StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>The rule id of the reviewer's verdict.</summary>
+    public const string ReviewRule = "evidence.review";
+
+    /// <summary>The <c>evidence.review</c> finding of a verdict that is missing or not Approve; null for an approval.</summary>
+    public static GateFinding? ReviewFinding(ReviewResult? review) =>
+        review is null ? new(ReviewRule, "No reviewer verdict.")
+        : review.Verdict != Core.ReviewVerdict.Approve ? new(ReviewRule, $"The reviewer said {review.Verdict}, not Approve.")
+        : null;
+
+    /// <summary>
+    /// The <c>evidence.review</c> finding of the evidence. The current verdict must be an approval. When it is a delta
+    /// review (ADR 0056: it read only the part since a gated head), every earlier round it stands on must be an approval
+    /// too, and there must be one; a delta attempt whose reviewer read the whole change needs only the current verdict.
+    /// </summary>
+    public static GateFinding? ReviewFinding(Evidence? evidence)
+    {
+        if (ReviewFinding(evidence?.Review) is { } current)
+        {
+            return current;
+        }
+
+        if (evidence?.Delta is not { FullReview: false } delta)
+        {
+            return null;
+        }
+
+        if (delta.Earlier.Count == 0)
+        {
+            return new(ReviewRule, "The review read only the part since an earlier head, and no approved review of that head is in the evidence.");
+        }
+
+        return delta.Earlier.FirstOrDefault(r => r.Review.Verdict != Core.ReviewVerdict.Approve) is { } open
+            ? new(ReviewRule, $"The review read only the part since an earlier head, and the earlier review of {open.Head} said {open.Review.Verdict}, not Approve.")
+            : null;
+    }
+
+    /// <summary>The rule of a branch test run that was cut off. It is not <c>tests.pass</c>: nothing failed, the run did not finish.</summary>
+    public const string TestsCutOffRule = "tests.cut-off";
+
+    /// <summary>What the gate says about a cut-off run. The pool reads the first sentence to tell it from a task defect.</summary>
+    public const string TestsCutOffMessage =
+        "The test run on the branch did not finish: the test command ended without complete results (stopped, killed or crashed), again on the same commit. "
+        + "Its test count says nothing about the change. See the gate log.";
 
     /// <summary>The size limits of a whole task with this many slices, and the multiplier used.</summary>
     public sealed record TaskSizeLimits(int MaxFilesChanged, int MaxSourceLinesChanged, int Multiplier);

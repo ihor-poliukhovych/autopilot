@@ -129,10 +129,25 @@ public static class ConfigLoader
         File.WriteAllText(path, Serialize(config) + Environment.NewLine);
     }
 
+    private static void ValidateAdrPath(string? path, List<string> problems)
+    {
+        var slashed = (path ?? string.Empty).Trim().Replace('\\', '/');
+        if (slashed.Length == 0 || Path.IsPathRooted(slashed) || slashed.StartsWith('/') || slashed.Contains(':')
+            || slashed.Split('/').Any(part => part is ".." or "."))
+        {
+            problems.Add($"adr.path is \"{path}\". Use a folder inside the project, for example \"docs/adr\".");
+        }
+    }
+
     /// <summary>Returns every problem in plain English. An empty list means the config is usable.</summary>
     public static IReadOnlyList<string> Validate(AutopilotConfig config)
     {
         var problems = new List<string>();
+
+        if (string.IsNullOrWhiteSpace(config.Remote) || config.Remote.StartsWith('-'))
+        {
+            problems.Add("remote must be the name of a git remote, for example \"origin\".");
+        }
 
         if (string.IsNullOrWhiteSpace(config.BaseBranch))
         {
@@ -231,7 +246,11 @@ public static class ConfigLoader
             problems.Add($"targetBranchTemplate is \"{config.TargetBranchTemplate}\". It needs a wildcard (*) or a placeholder such as {{major}} or {{minor}}, for example \"release/release-{{major}}.{{minor}}.*\". Remove it to take no target from the task.");
         }
 
+        problems.AddRange(ReleaseCatalog.Validate(config.Releases));
+        ValidateAdrPath(config.Adr?.Path, problems);
         ValidateWebhook(config.Notifications?.Webhook, problems);
+        ValidateIntake(config.Intake?.Github, problems);
+        ValidateSync(config.Sync?.OnChange, problems);
         ValidatePool(config, problems);
         ValidateModelSettings("", config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
@@ -271,6 +290,12 @@ public static class ConfigLoader
                 var names = string.Join(", ", (config.Gate.Presets ?? new Dictionary<string, GatePreset>()).Keys);
                 problems.Add($"gate.preset is \"{config.Gate.Preset}\". Use one of: {names}, or remove it.");
             }
+
+            if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
+            {
+                problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");
+            }
+
             if (!GateScopes.All.Contains(config.Gate.Scope ?? string.Empty, StringComparer.Ordinal))
             {
                 problems.Add($"gate.scope is \"{config.Gate.Scope}\". Use one of: {string.Join(", ", GateScopes.All)}.");
@@ -303,12 +328,28 @@ public static class ConfigLoader
                 }
 
                 AddIfNotPositive(problems, $"roles.{name}.maxToolCalls", roleConfig.MaxToolCalls);
+                AddIfNotPositive(problems, $"roles.{name}.stallCalls", roleConfig.StallCalls);
+                if (roleConfig.TimeoutMinutes is { } minutes && minutes is <= 0 or > 24 * 60)
+                {
+                    problems.Add($"roles.{name}.timeoutMinutes is {minutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {RoleConfig.DefaultTimeoutMinutes(role)}.");
+                }
                 if (roleConfig.AllowedTools is null || roleConfig.AllowedTools.Count == 0)
                 {
                     problems.Add($"roles.{name}.allowedTools is empty. The {name} agent needs at least Read, Grep and Glob.");
                 }
             }
         }
+
+        if (config.Spec is null)
+        {
+            problems.Add("spec is missing. Remove the \"spec\" key to use the defaults.");
+        }
+        else if (config.Spec.UiPaths is null || config.Spec.UiWords is null)
+        {
+            problems.Add("spec.uiPaths and spec.uiWords must be lists. Remove them to use the defaults, or use [] for none.");
+        }
+
+        ValidateSecondOpinion(config, problems);
 
         foreach (var name in config.PassEnvironment ?? [])
         {
@@ -356,6 +397,35 @@ public static class ConfigLoader
             || normalized.StartsWith(".*", StringComparison.Ordinal);
     }
 
+    private static void ValidateSecondOpinion(AutopilotConfig config, List<string> problems)
+    {
+        var second = config.SecondOpinion;
+        if (second is null)
+        {
+            problems.Add("secondOpinion is missing. Remove the \"secondOpinion\" key to use the defaults.");
+            return;
+        }
+
+        if (!second.Enabled)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(second.Model))
+        {
+            problems.Add("secondOpinion.model is empty. Name the model of the second opinion, or set secondOpinion.enabled to false.");
+            return;
+        }
+
+        ValidateModelSettings("secondOpinion.", second.Model, null, problems);
+        var same = new[] { config.Roles?.Reviewer?.Model, config.Model }
+            .Any(m => !string.IsNullOrWhiteSpace(m) && string.Equals(m.Trim(), second.Model.Trim(), StringComparison.OrdinalIgnoreCase));
+        if (same)
+        {
+            problems.Add($"secondOpinion.model is \"{second.Model}\", the same as the reviewer's model. A second opinion must use a different model.");
+        }
+    }
+
     private static void ValidateModelSettings(string prefix, string? model, string? effort, List<string> problems)
     {
         var known = Autopilot.Core.Models.KnownModels.Default;
@@ -367,6 +437,69 @@ public static class ConfigLoader
         if (effort is not null && !Autopilot.Core.Models.EffortLevels.IsValid(effort))
         {
             problems.Add($"{prefix}effort is \"{effort}\". Use one of: {string.Join(", ", Autopilot.Core.Models.EffortLevels.All)}, or remove it.");
+        }
+    }
+
+    private static void ValidateSync(SyncOnChangeConfig? onChange, List<string> problems)
+    {
+        if (onChange is null)
+        {
+            return;
+        }
+
+        var hasCommand = !string.IsNullOrWhiteSpace(onChange.Command);
+        var events = onChange.Events ?? [];
+        foreach (var name in events)
+        {
+            if (!SyncEvents.All.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.onChange.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.All)}.");
+            }
+        }
+
+        if (hasCommand && events.Count == 0)
+        {
+            problems.Add("sync.onChange.command is set but sync.onChange.events is empty. List the events that run it, or remove the command.");
+        }
+        else if (!hasCommand && events.Count > 0)
+        {
+            problems.Add("sync.onChange.events is set but sync.onChange.command is empty. Set the command, or remove the events.");
+        }
+    }
+
+    private static void ValidateIntake(GithubIntakeConfig? github, List<string> problems)
+    {
+        if (github is null)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(github.Repository) && !GithubIntakeConfig.IsRepository(github.Repository))
+        {
+            problems.Add("intake.github.repository must look like owner/name, for example \"acme/widgets\".");
+        }
+
+        if (github.Enabled && string.IsNullOrWhiteSpace(github.Repository))
+        {
+            problems.Add("intake.github is on but intake.github.repository is empty. Set it to owner/name or switch the intake off.");
+        }
+
+        foreach (var label in github.Labels ?? [])
+        {
+            if (!GithubIntakeConfig.IsLabel(label))
+            {
+                problems.Add($"intake.github.labels entry \"{label}\" is not a plain label name.");
+            }
+        }
+
+        if (github.Enabled && (github.Labels is null || github.Labels.Count == 0))
+        {
+            problems.Add("intake.github.labels is empty. List at least one label (for example bug).");
+        }
+
+        if (github.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
+        {
+            problems.Add($"intake.github.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
         }
     }
 
@@ -410,6 +543,16 @@ public static class ConfigLoader
             problems.Add($"pool.selfCheckMinutes is {pool.SelfCheckMinutes}. Use a number of {PoolConfig.MinSelfCheckMinutes} or more.");
         }
 
+        if (pool.MaxWaitingForYou < 0)
+        {
+            problems.Add($"pool.maxWaitingForYou is {pool.MaxWaitingForYou}. Use 0 (off) or a positive number.");
+        }
+
+        if (pool.TaskSignalNoCommitHours < PoolConfig.MinTaskSignalNoCommitHours)
+        {
+            problems.Add($"pool.taskSignalNoCommitHours is {pool.TaskSignalNoCommitHours}. Use a number of {PoolConfig.MinTaskSignalNoCommitHours} or more.");
+        }
+
         if (!PoolOverlapModes.All.Contains(pool.Overlap ?? string.Empty, StringComparer.OrdinalIgnoreCase))
         {
             problems.Add($"pool.overlap is \"{pool.Overlap}\". Use one of: {string.Join(", ", PoolOverlapModes.All)}.");
@@ -429,13 +572,43 @@ public static class ConfigLoader
             problems.Add($"pool.triage.concurrency is {pool.Triage.Concurrency}. Use a number of 1 or more.");
         }
 
+        if (pool.Resources is null)
+        {
+            problems.Add("pool.resources is missing. Remove it to use the defaults.");
+        }
+        else
+        {
+            if (pool.Resources.MaxCpuPercent is < 1 or > 100)
+            {
+                problems.Add($"pool.resources.maxCpuPercent is {pool.Resources.MaxCpuPercent}. Use a number from 1 to 100.");
+            }
+
+            if (pool.Resources.MaxMemoryPercent is < 1 or > 100)
+            {
+                problems.Add($"pool.resources.maxMemoryPercent is {pool.Resources.MaxMemoryPercent}. Use a number from 1 to 100.");
+            }
+        }
+
         if (pool.Master is null)
         {
             problems.Add("pool.master is missing. Remove it to use the defaults.");
         }
-        else if (pool.Master.MaxDecisionsPerRun < 0)
+        else
         {
-            problems.Add("pool.master.maxDecisionsPerRun cannot be negative.");
+            if (pool.Master.MaxDecisions < 0)
+            {
+                problems.Add("pool.master.maxDecisions cannot be negative.");
+            }
+
+            if (pool.Master.MaxDecisionsPerRun < 0)
+            {
+                problems.Add("pool.master.maxDecisionsPerRun cannot be negative. It is the old name of maxDecisions: remove it and set maxDecisions.");
+            }
+
+            if (pool.Master.DecisionWindowHours is < 1 or > 168)
+            {
+                problems.Add($"pool.master.decisionWindowHours is {pool.Master.DecisionWindowHours}. Use a number of hours from 1 to 168.");
+            }
         }
 
         foreach (var category in pool.Master?.StayHuman ?? [])
@@ -462,9 +635,38 @@ public static class ConfigLoader
                 problems.Add($"pool.onFailure.then is \"{pool.OnFailure.Then}\". The only value is \"{PoolFailureActions.Park}\".");
             }
 
+            foreach (var (key, row) in pool.OnFailure.Steps ?? new Dictionary<string, StepRetryPolicy>())
+            {
+                if (!Enum.GetValues<StepFailureKind>().Any(k => string.Equals(PoolFailureConfig.KeyOf(k), key, StringComparison.Ordinal)))
+                {
+                    problems.Add($"pool.onFailure.steps has an unknown kind \"{key}\". Use any of: {string.Join(", ", Enum.GetValues<StepFailureKind>().Select(PoolFailureConfig.KeyOf))}.");
+                }
+                else if (row is null)
+                {
+                    problems.Add($"pool.onFailure.steps.{key} is empty. Remove it to use the defaults.");
+                }
+                else
+                {
+                    if (row.Retries is < 0 or > PoolFailureConfig.MaxRetries)
+                    {
+                        problems.Add($"pool.onFailure.steps.{key}.retries must be from 0 to {PoolFailureConfig.MaxRetries}.");
+                    }
+
+                    if (row.WaitMinutes is < 1)
+                    {
+                        problems.Add($"pool.onFailure.steps.{key}.waitMinutes must be at least 1.");
+                    }
+                }
+            }
+
             if (pool.OnFailure.PauseMinutes < 1)
             {
                 problems.Add("pool.onFailure.pauseMinutes must be at least 1.");
+            }
+
+            if (pool.OnFailure.MaxHelperPauses is < 0 or > PoolFailureConfig.MaxHelperPausesLimit)
+            {
+                problems.Add($"pool.onFailure.maxHelperPauses must be from 0 to {PoolFailureConfig.MaxHelperPausesLimit}.");
             }
         }
 
@@ -495,6 +697,16 @@ public static class ConfigLoader
             if (pool.Budget.StopAtUsagePercent is < 1 or > 100)
             {
                 problems.Add("pool.budget.stopAtUsagePercent must be from 1 to 100.");
+            }
+
+            if (pool.Budget.TaskRuns is <= 0)
+            {
+                problems.Add("pool.budget.taskRuns must be greater than 0, or null for no run limit per task.");
+            }
+
+            if (pool.Budget.TaskHours is <= 0)
+            {
+                problems.Add("pool.budget.taskHours must be greater than 0, or null for no time limit per task.");
             }
         }
 

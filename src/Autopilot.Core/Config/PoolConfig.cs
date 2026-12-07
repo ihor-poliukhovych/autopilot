@@ -52,6 +52,8 @@ public sealed record PoolConfig
 
     public PoolTriageConfig Triage { get; init; } = new();
 
+    public PoolResourceConfig Resources { get; init; } = new();
+
     public const int MaxConcurrency = 4;
 
     public const int DefaultSelfCheckMinutes = 20;
@@ -60,6 +62,22 @@ public sealed record PoolConfig
 
     /// <summary>How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5.</summary>
     public int SelfCheckMinutes { get; init; } = DefaultSelfCheckMinutes;
+
+    /// <summary>
+    /// pool.maxWaitingForYou: while this many tasks or more wait for a person (the "You" group of
+    /// <see cref="Autopilot.Core.Pool.PoolWaiting"/>), the pool starts no new task; running ones finish. 0 (default) is off.
+    /// </summary>
+    public int MaxWaitingForYou { get; init; }
+
+    public const int DefaultTaskSignalNoCommitHours = 3;
+
+    public const int MinTaskSignalNoCommitHours = 1;
+
+    /// <summary>
+    /// A running task with no new commit on its branch for this many hours gets a "no-commit" task signal (ADR 0054).
+    /// Default 3, at least 1.
+    /// </summary>
+    public int TaskSignalNoCommitHours { get; init; } = DefaultTaskSignalNoCommitHours;
 }
 
 /// <summary>The values of <c>pool.overlap</c>.</summary>
@@ -70,6 +88,24 @@ public static class PoolOverlapModes
     public const string Strict = "strict";
 
     public static IReadOnlyList<string> All { get; } = [Off, SerialList, Strict];
+}
+
+/// <summary>
+/// How busy the machine may be before the pool starts one more agent. Over a limit the next task stays queued
+/// ("machine busy") and is looked at again; it is never marked blocked. The first agent always starts, so a busy machine
+/// slows the pool down but never stops it. A limit of 100 turns that check off.
+/// </summary>
+public sealed record PoolResourceConfig
+{
+    public const int DefaultMaxCpuPercent = 75;
+
+    public const int DefaultMaxMemoryPercent = 80;
+
+    /// <summary>No new agent starts while the machine's CPU use is above this percent, 1 to 100.</summary>
+    public int MaxCpuPercent { get; init; } = DefaultMaxCpuPercent;
+
+    /// <summary>No new agent starts while the machine's memory use is above this percent, 1 to 100.</summary>
+    public int MaxMemoryPercent { get; init; } = DefaultMaxMemoryPercent;
 }
 
 public sealed record PoolTriageConfig
@@ -100,8 +136,29 @@ public sealed record PoolMasterConfig
     /// <summary>Claude Code model name or alias for the master. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
 
-    /// <summary>The master decides at most this many questions in one pool run; later ones are parked.</summary>
-    public int MaxDecisionsPerRun { get; init; } = 100;
+    /// <summary>
+    /// The master makes at most this many decisions in any <see cref="DecisionWindowHours"/> (a sliding window, task 747).
+    /// At the limit a task stays queued and waits; it is not parked.
+    /// </summary>
+    public int MaxDecisions { get; init; } = 100;
+
+    /// <summary>The length of the sliding window of <see cref="MaxDecisions"/>, in hours.</summary>
+    public int DecisionWindowHours { get; init; } = 6;
+
+    /// <summary>
+    /// The old key of the limit, once per pool run. A file that still has it keeps its number as the limit of the
+    /// window; nothing writes it any more.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxDecisionsPerRun { get; init; }
+
+    /// <summary>The limit that counts: the old key when a file still has it, else <see cref="MaxDecisions"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int DecisionLimit => MaxDecisionsPerRun ?? MaxDecisions;
+
+    /// <summary>The sliding window of <see cref="DecisionLimit"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public TimeSpan DecisionWindow => TimeSpan.FromHours(DecisionWindowHours);
 
     /// <summary>
     /// The old place of Autopilot mode. The mode is now one switch for the whole workspace
@@ -125,6 +182,66 @@ public sealed record PoolFailureConfig
 
     /// <summary>How long the pool stays paused after an infrastructure failure, in minutes.</summary>
     public int PauseMinutes { get; init; } = 30;
+
+    /// <summary>The most any kind of failure may be tried again.</summary>
+    public const int MaxRetries = 3;
+
+    /// <summary>
+    /// The retry table: rows by <see cref="StepFailureKind"/> name in camel case (<c>testFailure</c>, <c>network</c>), each
+    /// overriding the defaults of its kind. Without a row a kind uses <see cref="Retries"/> and <see cref="PauseMinutes"/>,
+    /// except the goal check, which already loops inside the run within its caps and defaults to no retry, and the two free
+    /// kinds (<c>helperFailure</c> 2, <c>transientLock</c> 2), whose tries never use the task's retries.
+    /// </summary>
+    public IReadOnlyDictionary<string, StepRetryPolicy> Steps { get; init; } = new Dictionary<string, StepRetryPolicy>();
+
+    /// <summary>The key of a kind in <see cref="Steps"/>.</summary>
+    public static string KeyOf(StepFailureKind kind) => char.ToLowerInvariant(kind.ToString()[0]) + kind.ToString()[1..];
+
+    /// <summary>The tries of a failed helper run (master or triage) after the first one, by default (task 745).</summary>
+    public const int DefaultHelperRetries = 2;
+
+    /// <summary>The tries of a task after a held file or git lock, by default (task 745).</summary>
+    public const int DefaultTransientLockRetries = 2;
+
+    /// <summary>
+    /// How many free pauses in a row a failed helper run (master or triage) may cause for one task, 0 to 10 (task 745).
+    /// One more parks the task with the HelperFailed code, which the re-check puts back.
+    /// </summary>
+    public int MaxHelperPauses { get; init; } = 3;
+
+    /// <summary>The most <see cref="MaxHelperPauses"/> may be.</summary>
+    public const int MaxHelperPausesLimit = 10;
+
+    /// <summary>
+    /// The pauses before the free tries of a kind that does not use the task's retries: before the first try again,
+    /// the second, and so on; the last one repeats. Jitter is added on top by the pool.
+    /// </summary>
+    public static IReadOnlyList<TimeSpan> FreeRetryWaits(StepFailureKind kind) => kind switch
+    {
+        StepFailureKind.TransientLock => [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2), TimeSpan.FromMinutes(10)],
+        _ => [TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)],
+    };
+
+    /// <summary>Whether a kind is tried again without using the task's retries.</summary>
+    public static bool IsFree(StepFailureKind kind) => kind is StepFailureKind.HelperFailure or StepFailureKind.TransientLock;
+
+    /// <summary>The numbers for a kind: its row where set, else the default of the kind.</summary>
+    public ResolvedStepPolicy PolicyFor(StepFailureKind kind)
+    {
+        StepRetryPolicy? row = null;
+        Steps?.TryGetValue(KeyOf(kind), out row);
+        var retries = kind switch
+        {
+            StepFailureKind.GoalCheck => 0,
+            StepFailureKind.HelperFailure => DefaultHelperRetries,
+            StepFailureKind.TransientLock => DefaultTransientLockRetries,
+            _ => Retries,
+        };
+        return new ResolvedStepPolicy(row?.Retries ?? retries, row?.WaitMinutes ?? PauseMinutes);
+    }
+
+    /// <summary>The highest number of retries any kind that uses the task's retries may use.</summary>
+    public int HighestRetries() => Enum.GetValues<StepFailureKind>().Where(k => !IsFree(k)).Max(k => PolicyFor(k).Retries);
 }
 
 public static class PoolFailureActions
@@ -139,6 +256,18 @@ public sealed record PoolBudgetConfig
 
     /// <summary>The pool stops starting tasks when the subscription usage reaches this percent, when it is known.</summary>
     public int StopAtUsagePercent { get; init; } = 80;
+
+    /// <summary>
+    /// The budget of one task (task 748): most work runs (implement, retry and research) since its budget started.
+    /// When it is used up the master chooses a final outcome once. Null means no run limit.
+    /// </summary>
+    public int? TaskRuns { get; init; } = 8;
+
+    /// <summary>
+    /// The budget of one task in hours since its first work run. When it is over, the master chooses a final outcome once.
+    /// Null means no time limit.
+    /// </summary>
+    public int? TaskHours { get; init; } = 24;
 }
 
 /// <summary>

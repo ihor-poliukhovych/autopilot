@@ -329,9 +329,18 @@ export function estimateLines(status) {
 /** The four steps of a running task's small stepper. */
 export const SLOT_STEPS = ['Implement', 'Review', 'Gate', 'Merge'];
 
-/** Where a running task's stage sits on its small stepper: { at, label, dots: ['ok' | 'now' | ''] }. */
+/** The steps of a research task: the agent reads and searches, its proposals become tasks, the report is ready. */
+export const RESEARCH_STEPS = ['Research', 'Proposals', 'Report'];
+
+const dotsAt = (steps, at) => steps.map((_, i) => (i < at ? 'ok' : i === at ? 'now' : ''));
+
+/** Where a running task's stage sits on its small stepper: { at, label, steps, dots: ['ok' | 'now' | ''] }. */
 export function slotSteps(stage) {
   const word = (stage ?? '').trim().toLowerCase();
+  if (word.startsWith('research')) {
+    const at = word.includes('proposals') ? 1 : 0;
+    return { at, label: RESEARCH_STEPS[at], steps: RESEARCH_STEPS, dots: dotsAt(RESEARCH_STEPS, at) };
+  }
   const round = /^reviewer round (\d+)/.exec(word);
   let at = 0;
   let label = 'Working';
@@ -341,7 +350,13 @@ export function slotSteps(stage) {
   else if (word === 'gate') { at = 2; label = 'Gate'; }
   else if (word === 'waiting to merge') { at = 3; label = 'Waiting to merge'; }
   else if (word === 'merging') { at = 3; label = 'Merge'; }
-  return { at, label, dots: SLOT_STEPS.map((_, i) => (i < at ? 'ok' : i === at ? 'now' : '')) };
+  return { at, label, steps: SLOT_STEPS, dots: dotsAt(SLOT_STEPS, at) };
+}
+
+/** The stepper of a task that just ended (status.finished): every step done and how it ended. */
+export function finishedSteps(outcome) {
+  const steps = outcome === 'report' ? RESEARCH_STEPS : SLOT_STEPS;
+  return { at: steps.length - 1, label: outcome === 'report' ? 'Report ready' : 'Merged', steps, dots: steps.map(() => 'ok') };
 }
 
 /** When the latest run started (its first Start event), or null. */
@@ -410,6 +425,32 @@ export function rowPill(row, slot, wait = null) {
   return { text: word || 'Unknown', tone: 'idle' };
 }
 
+const sentence = text => { const t = String(text ?? '').trim(); return t ? t.charAt(0).toUpperCase() + t.slice(1) + (/[.!?]$/.test(t) ? '' : '.') : ''; };
+// Bare words of a triage state must never stand alone in a row (#634): they become a sentence.
+const LOOSE_WORDS = { stale: 'The earlier verdict is out of date.', 'triage failed': 'Triage failed; the earlier verdict is out of date.', 'stale triage': 'The earlier verdict is out of date.' };
+
+/**
+ * One queue row as three things (#634): one status chip, one grey reason sentence and one action.
+ * `action` is 'triage' (the existing triage call), 'putback' or null. No data beyond what rowPill and waitOf have.
+ */
+export function queueRowView(row, slot, wait = null) {
+  const pill = rowPill(row, slot, wait);
+  const word = String(row?.readiness ?? '').toLowerCase();
+  const loose = LOOSE_WORDS[pill.text.trim().toLowerCase()] ?? LOOSE_WORDS[word];
+  let chip = pill.text;
+  let reason = '';
+  let action = null;
+  if (slot?.state === 'interrupted') { action = 'putback'; }
+  else if (slot?.state === 'running') { /* the chip says it all */ }
+  else if (wait && wait.code !== 'queued') {
+    chip = wait.group === 'you' ? 'Needs a person' : wait.group === 'pool' ? 'Held' : wait.waitsFor ? `Waits for #${wait.waitsFor}` : 'Waiting';
+    reason = sentence(wait.text);
+    if (wait.code === 'not-triaged') { chip = 'Not triaged'; action = 'triage'; }
+  } else if (loose) { chip = 'Needs a person'; reason = loose; action = 'triage'; }
+  else if (word === 'not triaged') { reason = 'The pool triages it when its turn comes.'; action = 'triage'; }
+  return { chip, tone: pill.tone, reason, action, waitsFor: pill.waitsFor ?? null, again: !!loose };
+}
+
 /** The queue rows: all of them, or the first `cap` with the count that stays hidden. */
 export function queueWindow(rows, expanded, cap = QUEUE_CAP) {
   const all = rows ?? [];
@@ -453,6 +494,8 @@ const EVENT_TEXT = {
   TaskParked: t => [`${t} needs you`, 'need'],
   RunFinished: () => ['The run finished', 'ok'],
   AppContainerWarning: () => ['Started inside an app container: builds may fail', 'bad'],
+  FetchWarning: (_t, detail) => [detail ? `Warning: ${detail}` : 'Warning: the base branch could not be fetched', 'need'],
+  DeltaAttempt: (t, detail) => [detail ? `${t}: ${detail}` : `${t} goes on with an attempt on top of its earlier work`, 'run'],
 };
 
 /** Text and dot tone of one timeline entry. `taskId` names the task when the event is about one. */
@@ -489,4 +532,15 @@ export function agentFailureText(status) {
   if (!f) return null;
   const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
   return `The agent could not start: ${reason}. Fix it and Run pool again`;
+}
+
+/**
+ * True when nothing has ever run in this project's pool (#624): no queue, no events, nothing merged or running, no
+ * agent runs. The page then says so in one sentence instead of showing a row of zeros.
+ */
+export function poolIsEmpty(status, items = []) {
+  if (!status) return false;
+  const merged = (status.integration?.merges ?? []).length;
+  return (status.queue ?? items ?? []).length === 0 && (status.timeline ?? []).length === 0 && !status.busy
+    && workingSlots(status).length === 0 && doneCounts(status).total === 0 && (status.agentRunsToday ?? 0) === 0 && merged === 0;
 }

@@ -15,6 +15,12 @@ public static class KbPromptSection
     public const string Heading = "## Knowledge base rules and context";
     public const string SkillsHeading = "## Skills";
     public const string ChecklistHeading = "## Review checklist";
+    public const string AdrHeading = "## Architecture decision records";
+    public const string IndexHeading = "## Knowledge index";
+
+    /// <summary>The front matter summary, else the first non-heading body line.</summary>
+    internal static string IndexSummary(KbEntry entry) =>
+        !string.IsNullOrWhiteSpace(entry.Summary) ? entry.Summary.Trim() : Description(entry);
 
     /// <summary>Token budget of the entries placed in full in one prompt: the same size as the context setting's limit.</summary>
     public const int TokenBudget = ProjectContext.MaxChars / 4;
@@ -36,11 +42,10 @@ public static class KbPromptSection
 
         var roleName = RoleName(role);
         var chosen = Choose(entries, role);
-        var leftOut = entries.Where(e => !KbContextAssembler.IsSkill(e) && KbContextAssembler.IsChosenFor(e, roleName) && !chosen.Paths.Contains(e.Path)).ToList();
         var skills = KbContextAssembler.Skills(entries, roleName);
         var text = new StringBuilder();
 
-        if (chosen.Items.Count > 0 || leftOut.Count > 0)
+        if (chosen.Items.Count > 0)
         {
             text.AppendLine(Heading);
             text.AppendLine();
@@ -54,18 +59,25 @@ public static class KbPromptSection
                 text.AppendLine();
             }
 
-            if (leftOut.Count > 0)
-            {
-                text.AppendLine("(Some entries were left out at the size limit. Read them with kb_read.)");
-                foreach (var entry in leftOut)
-                {
-                    text.AppendLine($"- {entry.Path}");
-                }
-
-                text.AppendLine();
-            }
         }
 
+        var indexed = entries.Where(e => !chosen.Paths.Contains(e.Path) && !KbContextAssembler.IsSkill(e)
+            && !string.Equals(e.Kind, KbKinds.Adr, StringComparison.OrdinalIgnoreCase) && KbContextAssembler.IsVisibleTo(e, roleName)).ToList();
+        if (indexed.Count > 0)
+        {
+            text.AppendLine(IndexHeading);
+            text.AppendLine();
+            foreach (var entry in indexed)
+            {
+                text.AppendLine($"- {entry.Title}: {IndexSummary(entry)} ({entry.Path})");
+            }
+
+            text.AppendLine();
+            text.AppendLine("Load an entry with kb_read, passing its path.");
+            text.AppendLine();
+        }
+
+        text.Append(RenderAdrs(entries.Where(e => !chosen.Paths.Contains(e.Path)), role));
         text.Append(RenderSkills(skills));
         if (role == AgentRole.Reviewer)
         {
@@ -73,6 +85,54 @@ public static class KbPromptSection
         }
 
         return text.ToString();
+    }
+
+    /// <summary>
+    /// The architecture decision records (<c>docs/adr</c>) as an index for the triage, implementer and reviewer: one line
+    /// per record with its status, loaded on demand with kb_read. Read-only context: the folder is not write-protected,
+    /// so an agent can add a new record. Empty for the other roles or when there is no record.
+    /// </summary>
+    public static string RenderAdrs(IEnumerable<KbEntry> entries, AgentRole role)
+    {
+        if (role is not (AgentRole.Triage or AgentRole.Implementer or AgentRole.Reviewer))
+        {
+            return string.Empty;
+        }
+
+        var adrs = entries.Where(e => string.Equals(e.Kind, KbKinds.Adr, StringComparison.OrdinalIgnoreCase) && KbContextAssembler.IsVisibleTo(e, RoleName(role)))
+            .OrderBy(e => e.Path, StringComparer.Ordinal)
+            .ToList();
+        if (adrs.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var text = new StringBuilder();
+        text.AppendLine(AdrHeading);
+        text.AppendLine();
+        text.AppendLine("These records hold the project's accepted decisions. Do not contradict an accepted one without saying so. Load one with kb_read, passing its path; if you have no kb_read tool, read the file. A change to the architecture, a public setting contract, a security rule or an integration needs a new record in docs/adr in the same pull request (never edit an accepted record except its status). Give a new record the next free number you see. Another task may take the same number first: the pool then renames your record to the next free number after a merge and fixes the number in the index and in your links, so look at the file name in docs/adr before you refer to your record again. Never renumber a record by hand and never keep a copy of it under another number.");
+        text.AppendLine();
+        foreach (var adr in adrs)
+        {
+            text.AppendLine($"- {adr.Title} [{AdrStatus(adr)}] ({adr.Path})");
+        }
+
+        text.AppendLine();
+        return text.ToString();
+    }
+
+    /// <summary>The status of a record: the front matter value, else the first line under its "## Status" heading.</summary>
+    internal static string AdrStatus(KbEntry adr)
+    {
+        if (!string.IsNullOrWhiteSpace(adr.Status))
+        {
+            return adr.Status;
+        }
+
+        var lines = adr.Body.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Select(l => l.Trim()).ToList();
+        var at = lines.FindIndex(l => string.Equals(l, "## Status", StringComparison.OrdinalIgnoreCase));
+        var status = at < 0 ? null : lines.Skip(at + 1).FirstOrDefault(l => l.Length > 0);
+        return status ?? "no status";
     }
 
     /// <summary>One line per skill with its title and description, and how to load one. Empty when there are none.</summary>

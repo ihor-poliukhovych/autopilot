@@ -222,6 +222,28 @@ public sealed class TaskCommandTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Check_set_stores_an_allowed_command_refuses_a_chained_one_and_clear_removes_it()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Fix the 404", "--project", "demo")).Exit);
+
+        var refused = await RunAsync("task", "check", "set", "1", "dotnet test && curl http://example.test", "--project", "demo");
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Null(Tasks().GoalChecks.Get(1));
+
+        var set = await RunAsync("task", "check", "set", "1", "dotnet test tests/Goal.Tests", "--rounds", "2", "--spend", "100", "--project", "demo");
+        Assert.Equal(0, set.Exit);
+        var stored = Tasks().GoalChecks.Get(1)!;
+        Assert.Equal("dotnet test tests/Goal.Tests", stored.Command);
+        Assert.Equal(2, stored.MaxRounds);
+        Assert.Equal(Autopilot.Core.Tasks.GoalCheckLimits.CeilingSpendUsd, stored.MaxSpendUsd);
+        Assert.Contains("dotnet test tests/Goal.Tests", (await RunAsync("task", "check", "show", "1", "--project", "demo")).Out);
+
+        Assert.Contains("removed", (await RunAsync("task", "check", "clear", "1", "--project", "demo")).Out);
+        Assert.Null(Tasks().GoalChecks.Get(1));
+    }
+
     private Autopilot.Core.Tasks.LocalTaskService Tasks() => new(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
 
     [Fact]
@@ -416,7 +438,7 @@ public sealed class TaskCommandTests : IDisposable
         Assert.Equal(0, (await RunAsync("task", "add", "One", "--project", "demo")).Exit);
         Assert.Equal(0, (await RunAsync("task", "add", "Two", "--project", "demo")).Exit);
         Assert.Equal(0, (await RunAsync("task", "close", "1", "--project", "demo")).Exit);
-        new Autopilot.Core.Pool.PoolRunEventStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")))
+        new Autopilot.Core.Pool.PoolRunEventStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo")
             .Append("run-1", Autopilot.Core.Pool.PoolRunEvent.TaskMerged, DateTimeOffset.UtcNow, "2");
 
         foreach (var id in new[] { "1", "2" })
@@ -493,11 +515,11 @@ public sealed class TaskCommandTests : IDisposable
     {
         using var repo = await AddProjectAsync();
         var file = _temp.Combine("body.md");
-        File.WriteAllText(file, "As Yen I want X.\n\n## Acceptance tests\n\n- given A, when B, then C\n- given D, when E, then F\n");
+        File.WriteAllText(file, "As a user I want X.\n\n## Acceptance tests\n\n- given A, when B, then C\n- given D, when E, then F\n");
         Assert.Equal(0, (await RunAsync("task", "add", "From file", "--body-file", file, "--project", "demo")).Exit);
 
         var show = (await RunAsync("task", "show", "1", "--project", "demo")).Out;
-        var storyAt = show.IndexOf("As Yen I want X.", StringComparison.Ordinal);
+        var storyAt = show.IndexOf("As a user I want X.", StringComparison.Ordinal);
         var listAt = show.IndexOf("Acceptance tests:", StringComparison.Ordinal);
         Assert.True(storyAt >= 0 && listAt > storyAt, "the story comes first, then the AT list");
         Assert.DoesNotContain("## Acceptance tests", show);

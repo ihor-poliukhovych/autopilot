@@ -1,0 +1,52 @@
+[
+  {
+    "name": "success",
+    "stdout": "result-success.json",
+    "exitCode": 0,
+    "expectStructuredOutput": false,
+    "succeeded": true,
+    "resultText": "OK",
+    "turns": 1,
+    "model": "claude-haiku-5-5",
+    "inputTokens": 2,
+    "outputTokens": 4
+  },
+  {
+    "name": "structured",
+    "stdout": "result-structured.json",
+    "exitCode": 0,
+    "expectStructuredOutput": true,
+    "succeeded": true,
+    "turns": 2,
+    "model": "claude-haiku-5-5",
+    "inputTokens": 2,
+    "outputTokens": 121
+  },
+  {
+    "name": "hook-denied",
+    "stdout": "result-hook-denied.json",
+    "exitCode": 0,
+    "expectStructuredOutput": false,
+    "succeeded": true
+  },
+  {
+    "name": "unknown-model",
+    "stdout": "result-error-model.json",
+    "exitCode": 1,
+    "expectStructuredOutput": false,
+    "succeeded": false,
+    "errorContains": "api_error"
+  },
+  {
+    "name": "stream-json-transcript",
+    "stdout": "replay/stream-success.jsonl",
+    "exitCode": 0,
+    "expectStructuredOutput": false,
+    "succeeded": true,
+    "resultText": "DONE",
+    "turns": 2,
+    "model": "claude-haiku-5-5",
+    "inputTokens": 8,
+    "outputTokens": 13
+  }
+]

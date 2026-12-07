@@ -13,12 +13,35 @@ public sealed class GitClientTests
         var root = await GitClient.FindRepositoryRootAsync(repo.Root);
         var commit = await repo.Git.GetCommitAsync("main");
 
-        Assert.Equal(Path.GetFullPath(repo.Root), root, ignoreCase: OperatingSystem.IsWindows());
+        Assert.True(Autopilot.Core.Paths.SamePathComparer.Same(repo.Root, root!));
         Assert.Matches("^[0-9a-f]{40}$", commit);
         Assert.True(await repo.Git.BranchExistsAsync("main"));
         Assert.False(await repo.Git.BranchExistsAsync("nope"));
         Assert.Null(await repo.Git.TryGetCommitAsync("nope"));
         Assert.Equal("main", await repo.Git.GetCurrentBranchAsync());
+    }
+
+    [Fact]
+    public async Task A_commit_that_drops_run_output_leaves_out_install_folders_and_run_output_and_keeps_the_work()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        repo.Write("src/App.cs", "class App { }\n");
+        repo.Write("web/node_modules/lib/index.js", "x\n");
+        repo.Write(".venv/lib/site.py", "x\n");
+        repo.Write("tests/TestResults/run.trx", "<x/>\n");
+        repo.Write("build/output.log", "log\n");
+        repo.Write("coverage/report.xml", "<x/>\n");
+
+        var commit = await repo.Git.CommitAllAsync(repo.Root, "work", dropRunOutput: true);
+
+        Assert.NotNull(commit);
+        var files = await repo.GitAsync("ls-tree", "-r", "--name-only", "HEAD");
+        Assert.Contains("src/App.cs", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("node_modules", files, StringComparison.Ordinal);
+        Assert.DoesNotContain(".venv", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("TestResults", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("output.log", files, StringComparison.Ordinal);
+        Assert.DoesNotContain("coverage", files, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -218,6 +241,73 @@ public sealed class GitClientTests
         Assert.Equal(
             [new FileChange("img.png", FileChangeKind.Added, 0, 0, Binary: true), new FileChange("b.cs", FileChangeKind.Added, 5, 0)],
             changes);
+    }
+
+    [Fact]
+    public void ParseChanges_reads_symlink_and_submodule_modes_from_raw()
+    {
+        var sha = new string('a', 40);
+        var zero = new string('0', 40);
+        var raw = $":000000 120000 {zero} {sha} A\0link\0"
+            + $":120000 100644 {sha} {sha} T\0was-link\0"
+            + $":000000 160000 {zero} {sha} A\0vendor/lib\0"
+            + $":100644 100644 {sha} {sha} M\0plain.cs\0";
+        var numstat = "1\t0\tlink\0" + "1\t1\twas-link\0" + "0\t0\tvendor/lib\0" + "1\t1\tplain.cs\0";
+        var nameStatus = "A\0link\0M\0was-link\0A\0vendor/lib\0M\0plain.cs\0";
+
+        var byPath = GitClient.ParseChanges(numstat, nameStatus, raw).ToDictionary(c => c.Path);
+
+        Assert.True(byPath["link"].IsSymlink);
+        Assert.True(byPath["was-link"].IsSymlink);
+        Assert.True(byPath["vendor/lib"].IsSubmodule);
+        Assert.False(byPath["vendor/lib"].IsSymlink);
+        Assert.False(byPath["plain.cs"].IsSymlink);
+        Assert.False(byPath["plain.cs"].IsSubmodule);
+    }
+
+    [Fact]
+    public async Task GetChanges_sets_IsSymlink_and_IsSubmodule_in_a_real_repo()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+
+        // Plumbing makes a real symlink entry (mode 120000) without needing the symlink privilege on Windows.
+        repo.Write("target.txt", "README.md");
+        var blob = (await repo.GitAsync("hash-object", "-w", "target.txt")).Trim();
+        await repo.GitAsync("update-index", "--add", "--cacheinfo", $"120000,{blob},link");
+        await repo.GitAsync("update-index", "--add", "--cacheinfo", $"160000,{new string('b', 40)},vendor/lib");
+        await repo.GitAsync("commit", "--quiet", "-m", "add link and submodule");
+
+        var changes = (await repo.Git.GetChangesAsync(baseCommit, "HEAD")).ToDictionary(c => c.Path);
+
+        Assert.True(changes["link"].IsSymlink);
+        Assert.False(changes["link"].IsSubmodule);
+        Assert.True(changes["vendor/lib"].IsSubmodule);
+        Assert.False(changes["vendor/lib"].IsSymlink);
+        Assert.DoesNotContain("target.txt", changes.Keys); // the helper file was never added
+    }
+
+    [Fact]
+    public async Task GetChanges_sets_IsSymlink_for_a_symlink_made_by_the_file_system()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(repo.Root, "fslink"), "README.md");
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            return; // symlinks cannot be created here (Windows without the privilege)
+        }
+
+        await repo.GitAsync("config", "core.symlinks", "true");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("commit", "--quiet", "-m", "add fs link");
+
+        var changes = (await repo.Git.GetChangesAsync(baseCommit, "HEAD")).ToDictionary(c => c.Path);
+
+        Assert.True(changes["fslink"].IsSymlink);
     }
 
     [Fact]

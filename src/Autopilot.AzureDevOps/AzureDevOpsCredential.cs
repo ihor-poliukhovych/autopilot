@@ -188,12 +188,19 @@ public sealed class ServicePrincipalTokenProvider : IAzureDevOpsTokenProvider
     private readonly string _clientIdVariable;
     private readonly string _clientSecretVariable;
     private readonly Func<string, string?> _lookup;
+    private readonly Uri _authority;
 
+    /// <summary>The only host the client secret may go to.</summary>
+    public const string EntraHost = "login.microsoftonline.com";
+
+    /// <param name="authority">Base address of the token endpoint; only for tests of the refusal. Default: https://login.microsoftonline.com/.</param>
     public ServicePrincipalTokenProvider(
-        HttpClient http, string tenantVariable, string clientIdVariable, string clientSecretVariable, Func<string, string?>? lookup = null)
+        HttpClient http, string tenantVariable, string clientIdVariable, string clientSecretVariable, Func<string, string?>? lookup = null,
+        Uri? authority = null)
     {
         ArgumentNullException.ThrowIfNull(http);
         _http = http;
+        _authority = authority ?? new Uri("https://" + EntraHost + "/");
         _tenantVariable = tenantVariable;
         _clientIdVariable = clientIdVariable;
         _clientSecretVariable = clientSecretVariable;
@@ -210,7 +217,10 @@ public sealed class ServicePrincipalTokenProvider : IAzureDevOpsTokenProvider
             throw new AzureDevOpsAuthException($"The value of {_tenantVariable} is not a tenant id or domain name.");
         }
 
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token")
+        var endpoint = new Uri(_authority, $"{tenant}/oauth2/v2.0/token");
+        // The client secret goes only to login.microsoftonline.com; checked before the request (and its body) exists.
+        Autopilot.Core.Net.OutboundHostGuard.EnsureAllowed(endpoint, "service principal client secret", EntraHost);
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = new FormUrlEncodedContent(new Dictionary<string, string>
             {
@@ -221,6 +231,7 @@ public sealed class ServicePrincipalTokenProvider : IAzureDevOpsTokenProvider
             }),
         };
         using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+        Autopilot.Core.Net.OutboundHostGuard.EnsureNotRedirected(response, "service principal client secret");
         var body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {

@@ -4,7 +4,7 @@ kind: feature
 tags: [setup, wizard, detection, node, monorepo]
 status: current
 updated: 2026-11-29
-sources: [328, 329, 327, 325]
+sources: [328, 329, 327, 325, 691]
 roles: [implementer, reviewer]
 ---
 # How the add-project flow detects a project's settings

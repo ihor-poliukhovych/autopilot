@@ -12,6 +12,15 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
 {
     public ClaudeCodeRunnerOptions Options { get; } = options ?? throw new ArgumentNullException(nameof(options));
 
+    /// <summary>
+    /// Resume (<c>--resume</c> of a stored session), tokens (the CLI's <c>usage</c>), the tool allow-list (<c>--tools</c>,
+    /// <c>--allowedTools</c> and the PreToolUse hook) and read-only runs (the hook denies every write when no path is
+    /// writable). Streaming is not declared: the runner starts <c>claude -p --output-format json</c> and gets the whole
+    /// result when the process ends.
+    /// </summary>
+    public AgentCapabilities Capabilities =>
+        AgentCapabilities.Resume | AgentCapabilities.ReportsTokens | AgentCapabilities.EnforcesToolAllowList | AgentCapabilities.ReadOnlyRun;
+
     public async Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -52,6 +61,9 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
 
         ClaudeEnvironment.Apply(startInfo.Environment, Options.PassEnvironment);
+        ClaudeEnvironment.AddRunEnvironment(startInfo.Environment, request.Environment);
+
+        Options.ConfigureProcess?.Invoke(startInfo);
 
         using var process = new Process { StartInfo = startInfo };
         try
@@ -66,9 +78,15 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         TextCapture stdoutCapture = TextCapture.Start(process.StandardOutput);
         TextCapture stderrCapture = TextCapture.Start(process.StandardError);
 
-        using var timeout = new CancellationTokenSource(Options.Timeout);
+        // The project's roles.<role>.timeoutMinutes wins; without it the runner's own timeout, then the role's default.
+        TimeSpan limit = request.RoleConfig.TimeoutMinutes is { } minutes
+            ? TimeSpan.FromMinutes(minutes)
+            : Options.Timeout ?? request.RoleConfig.TimeoutFor(request.Role);
+        using var timeout = new CancellationTokenSource(limit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
+        bool expectAnswer = !string.IsNullOrWhiteSpace(request.OutputJsonSchema);
+        (System.Text.Json.JsonElement Answer, string Text)? answered = null;
         bool killed = false;
         try
         {
@@ -86,7 +104,28 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
                 process.StandardInput.Close();
             }
 
-            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            Task exit = process.WaitForExitAsync(linked.Token);
+            if (expectAnswer)
+            {
+                TimeSpan poll = TimeSpan.FromMilliseconds(Math.Clamp(Options.AnswerGrace.TotalMilliseconds / 4, 50, 5000));
+                while (answered is null && !exit.IsCompleted)
+                {
+                    await Task.WhenAny(exit, Task.Delay(poll, linked.Token)).ConfigureAwait(false);
+                    if (!exit.IsCompleted && !linked.IsCancellationRequested)
+                    {
+                        answered = FinalAnswerFile.TryRead(files.RunDirectory, Options.AnswerGrace);
+                    }
+                }
+            }
+
+            if (answered is null)
+            {
+                await exit.ConfigureAwait(false);
+            }
+            else
+            {
+                Kill(process);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -104,9 +143,23 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         if (killed)
         {
             ct.ThrowIfCancellationRequested();
+
+            // The time limit came during the grace period: the answer is there, so the run is finished.
+            answered = expectAnswer ? FinalAnswerFile.TryRead(files.RunDirectory, TimeSpan.Zero) : null;
+        }
+
+        if (answered is { } final)
+        {
+            // Claude Code printed no result, so turns, tokens and cost are unknown.
+            return new AgentRunResult(true, final.Text, final.Answer, 0, TokenUsage.Zero, clock.Elapsed, null, null);
+        }
+
+        if (killed)
+        {
             return ClaudeResultParser.Failure(
-                $"Claude Code did not finish within {Options.Timeout} and was stopped.",
-                clock.Elapsed);
+                Autopilot.Core.Pool.AgentTimeout.Message(limit),
+                clock.Elapsed,
+                AgentFailureKind.Timeout);
         }
 
         AgentRunResult result = ClaudeResultParser.Parse(
@@ -156,6 +209,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         {
             Succeeded = false,
             Error = $"the policy hook did not run: Claude Code reported {result.Turns} turns but {PreToolUseHook.LogFileName} is missing or empty, so the run is not trusted.",
+            Kind = AgentFailureKind.Policy,
         };
     }
 

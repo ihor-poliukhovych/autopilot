@@ -3,8 +3,8 @@ title: The Tasks page (table, filters, Task tab)
 kind: feature
 tags: [ui, tasks, table, groups, panel, filters]
 status: current
-updated: 2026-11-29
-sources: [436, 399, 567, 572]
+updated: 2026-12-05
+sources: [436, 399, 567, 572, 'D-068', 'D-086']
 roles: [implementer, reviewer]
 ---
 # The Tasks page
@@ -29,7 +29,9 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
   sort and the flat toggle work on that copy in the page (`tasks-filter.js`) and send no request; the search follows
   `TaskQuery` (title words, or the exact `#id`).
 - The page opens on State = Open, so closed tasks show only when Closed is ticked. Clear goes back to that.
-- A filtered tree keeps a group when a task inside it matches (`pruneTree`). Depends-on labels are not chips; they show
+- A filtered tree keeps a group when a task inside it matches, and a group found by its own number or title with all
+  its tasks (`pruneTree`, D-083). Only the search keeps a whole group; chips match tasks, never the group's own
+  list item (`keptIds`), so State Open hides the closed tasks of an open group. Depends-on labels are not chips; they show
   as "Depends on".
 - The column header is the shared `sortHeader`: Task (number), Triage, Autopilot steps (how far), Updated. No sort keeps
   the server's order; a sort orders siblings inside each group.
@@ -55,13 +57,15 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
 
 ## A task open
 
-- A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. The grid is
-  `minmax(380px, 1fr) minmax(0, 2fr)` inside the centred width: the list takes 1 part, the panel 2 (D-053). Below
-  900 px the panel replaces the list.
+- A row click or Enter opens the shared panel (D-036) on its Task tab and sets `#/p/{key}/tasks/{id}`. A group opens
+  in the same panel; its Task tab is the group view (`renderTaskTab`). The panel shows at the top of its column and the
+  page scrolls up to it when that top is above the screen (D-083). The grid is
+  `340px minmax(0, 1fr)`: the list is 340 px, the same as the Pipeline list, and the panel takes the rest (D-068,
+  it was 1 part to 2 in D-053). Below 900 px the panel replaces the list.
 - The list is a one-line tree (task 586), drawn by `treeTaskRow` in `js/task-row.js` on `.tree-row` (height
-  `var(--h-control)`, indent lines from `::before`): chevron or indent, `#id` (mono, muted), the title on one line with
-  an ellipsis (full title in the tooltip), the status ring at the right end. A task under a group is indented one level;
-  nested groups indent further. A group row has the chevron, the count of its open tasks and, when something waits, a
+  `var(--h-control)` at least, indent lines from `::before`): chevron or indent, `#id` (mono, muted), the title on up to
+  2 lines with an ellipsis after that (D-068; full title in the tooltip, the row grows), the status ring at the right end. A task under a group is indented one level;
+  nested groups indent further. A group row has the chevron, a progress bar (closed out of all its tasks, `progressEl`; the count of open tasks is gone, D-068) and, when something waits, a
   small red "needs you" chip; clicking the chevron collapses it as on the Knowledge page. No checkboxes, triage, labels,
   meta, step dots or updated time (the time is only in the full table). The selected row has the `--sel` tint and a blue
   edge. "Close" goes back to the whole table. The Pipeline page list uses the same row.
@@ -75,7 +79,10 @@ Used by the Tasks page and, through the same panel, the Pipeline page. In order:
    (`#n` links with the title from the tree; on the Tasks page they open the task in place), Created (author · date ·
    updated date).
 3. The triage reason with its risk and age, a running or failed triage.
-4. The description (`.task-body`, raised box), or the edit form.
+4. The description (`.task-body`, raised box), or the edit form. A link to `docs/design/task-<id>-mockup.html` (the
+   Spec step's `### Mockup` line) shows the mockup in a sandboxed frame (`.desc-mockup`, `data-part="mockup-preview"`)
+   from `GET tasks/{id}/mockup`, with a link to open it in a new tab (D-086). Tests: `TaskDescriptionUiTests`,
+   `TaskMockupEndpointTests`.
 5. "Comments · N" with the add-comment box, then History in a closed `<details>`.
 
 **Hook for task editing:** `editTaskForm({ key, task, onSaved, onCancel })` in `tasks.js` is the edit form Edit opens
@@ -84,12 +91,40 @@ the Task tab only calls it. The full editor route `#/p/{key}/tasks/{id}/edit` (`
 
 ## Moving tasks
 
-Checkboxes feed the selection bar (Move to group..., Triage selected, Add to the pool, Close). A row dragged onto a
+Checkboxes feed the selection bar (Move to group..., Add to the pool, Triage again, Close). A row dragged onto a
 group row moves into that group; dropped on the header row it leaves its group. Both go to `POST /tasks/{id}/parent`,
 and `canMoveTo` from `tree.js` refuses a move into the task itself or its own descendants.
+
+## Triage again and stale triage
+
+**Triage again** (bulk bar, `tasks-triage.js`) queues the ticked tasks one after another through the existing triage job
+queue: `POST /tasks/{id}/triage`, then follow the job until it ends, then the next. While it runs the bar shows
+"Triage again · n of m" (n = finished) with a progress bar and "Stop after this one". A 409 (another triage holds the
+queue, for example the pool) is not shown: the queue waits for that job and asks again. A failed triage is counted and the
+queue goes on; at the end one toast says how many, the selection is cleared and the list reloads.
+
+A verdict stores the triage prompt version (`PromptVersion` in `TriageRecord`, a hash of the triage system prompt and schema,
+`TriagePromptVersion`). When the version differs (or the record has none) the task is **Stale triage**: the row shows the chip,
+`triage.stale` is true and `triage.rulesChanged` says why, and the stats strip / Triage chip filter "Stale triage" finds them.
+`autopilot triage <id>` goes through the same pipeline and saves its verdict with the current version.
+
+**New task** (`showAddForm`): after Add task succeeds the form is cleared and closed (a second press while it posts is ignored)
+and the toast stays. A task with no verdict shows a **Run triage** button in its Triage cell.
 
 ## Tests
 
 `TasksLookTests` (chips, live indicator, Task tab, split), `TasksToolbarTests`, `CompactTasksPageTests`,
-`TasksPageRequestTests`, `TasksCentredWidthTests`, `SharedTaskPanelTests`; the Node harness is
+`TasksBulkTriageTests` (scenarios `bulk-triage`, `triage-queue`, `add-task`), `TriagePromptVersionTests`, `TasksPageRequestTests`, `TasksCentredWidthTests`, `SharedTaskPanelTests`; the Node harness is
 `tests/Autopilot.Web.Tests/js/tasks-harness.mjs` (scenarios `look-filters`, `look-tasktab`).
+
+## Lists redesign (task 646)
+
+- **Toolbar**: the triage counts are one segmented filter (All, Needs you, Ready, Not triaged; counts in muted text); then
+  "In the pool". Buttons: **Select** (toggle, same label), **Columns ▾**, Group ▾, **New task** (the one primary).
+- **Wide list**: columns Task, Triage, Autopilot steps, Updated (Labels only after Columns ▾ → Labels, remembered in
+  `autopilot.tasks.columns.{key}`); 52px rows, the title on one line with an ellipsis. No "parked · depends on" text in the
+  row: it is the tooltip of the amber dot. Triage is one chip (Ready, Needs you, Not triaged); a verdict from older rules
+  keeps its chip and gets a small ↻ with a tooltip. Checkboxes and the bulk bar (Move, Add to the pool, Triage again, Clear
+  selection) exist only while Select is on.
+- **Compact list** (task open, or a phone width): a tree of cards (`task-row.js`: `taskCard`, `groupNode`): #id and age,
+  the bold title (two lines), the step dots and the next action as a pill. The selected card has a blue bar on the left.

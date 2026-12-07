@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1660 290" width="1660" height="290" role="img" aria-label="From a task to a merged change: tasks from prod errors, stories and bugs go to Qualify, Implement, Merge and Verify; a person decides at Qualify and Merge.">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8FA0C6"/></marker></defs>
+<rect width="1660" height="290" rx="28" fill="#0B111E"/>
+<g transform="translate(40,50)">
+<rect x="0" y="0" width="300" height="54" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
+<text x="24" y="35.64" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="24" fill="#F7F6F2">Prod errors</text>
+<path d="M300 27 C 345 27, 335 55, 380 55" fill="none" stroke="#5A6C95" stroke-width="3"/>
+<rect x="0" y="66" width="300" height="54" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
+<text x="24" y="101.64" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="24" fill="#F7F6F2">Stories and bugs</text>
+<path d="M300 93 C 345 93, 335 55, 380 55" fill="none" stroke="#5A6C95" stroke-width="3"/>
+<rect x="0" y="132" width="300" height="54" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3" stroke-dasharray="8 7"/>
+<text x="24" y="167.64" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="24" fill="#9AA6BF">Client feedback</text>
+<path d="M300 159 C 345 159, 335 55, 380 55" fill="none" stroke="#5A6C95" stroke-width="3" stroke-dasharray="7 7"/>
+<text x="24" y="202" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-size="0"></text>
+<rect x="380" y="0" width="270" height="110" rx="16" fill="#243764" stroke="#8FB0FF" stroke-width="3"/>
+<text x="404" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Qualify</text>
+<rect x="404" y="68" width="97" height="34" rx="17" fill="#223559"/><text x="452.5" y="92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="600" font-size="20" text-anchor="middle" fill="#8FB0FF">agent</text>
+<rect x="690" y="0" width="270" height="110" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
+<text x="714" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Implement</text>
+<rect x="714" y="68" width="97" height="34" rx="17" fill="#223559"/><text x="762.5" y="92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="600" font-size="20" text-anchor="middle" fill="#8FB0FF">agent</text>
+<rect x="1000" y="0" width="270" height="110" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
+<text x="1024" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Merge</text>
+<rect x="1024" y="68" width="84" height="34" rx="17" fill="#2A3552"/><text x="1066.0" y="92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="600" font-size="20" text-anchor="middle" fill="#C9D2E3">code</text>
+<rect x="1310" y="0" width="270" height="110" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
+<text x="1334" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Verify</text>
+<rect x="1334" y="68" width="97" height="34" rx="17" fill="#223559"/><text x="1382.5" y="92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="600" font-size="20" text-anchor="middle" fill="#8FB0FF">agent</text>
+<path d="M652 55 L 686 55" stroke="#8FA0C6" stroke-width="3" marker-end="url(#a)"/>
+<path d="M962 55 L 996 55" stroke="#8FA0C6" stroke-width="3" marker-end="url(#a)"/>
+<path d="M1272 55 L 1306 55" stroke="#8FA0C6" stroke-width="3" marker-end="url(#a)"/>
+<path d="M515 112 L 515 142" stroke="#F2A65A" stroke-width="3" stroke-dasharray="6 6"/>
+<rect x="380" y="144" width="270" height="44" rx="16" fill="#2A2218" stroke="#F2A65A" stroke-width="3"/>
+<text x="404" y="173.92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="22" fill="#F2A65A">Person decides</text>
+<path d="M1135 112 L 1135 142" stroke="#F2A65A" stroke-width="3" stroke-dasharray="6 6"/>
+<rect x="1000" y="144" width="270" height="44" rx="16" fill="#2A2218" stroke="#F2A65A" stroke-width="3"/>
+<text x="1024" y="173.92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="22" fill="#F2A65A">Person decides</text>
+</g></svg>

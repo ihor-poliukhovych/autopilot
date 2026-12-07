@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Header: one live indicator for every page: mockup</title>
+<style>
+:root{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;--blue:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--q-bg:#3a3226;
+--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sans:Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,ui-monospace,monospace}
+:root[data-theme=light]{--page:#faf9f8;--surface:#fff;--raised:#f3f2f1;--log:#f3f2f1;--line:#d2d0ce;--line-soft:#e1dfdd;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;--blue:#0078d4;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--q-bg:#fdf3e1}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--text);font:13px/1.45 var(--sans)}
+main{max-width:1000px;margin:0 auto;padding:16px;overflow-wrap:anywhere}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:14px;margin:0 0 8px}h3{font-size:13px;margin:0 0 6px}
+.muted{color:var(--muted)}.faint{color:var(--faint)}
+.top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.frames{display:flex;flex-wrap:wrap;gap:16px;margin-top:14px;align-items:flex-start}
+.frame{flex:1 1 460px;min-width:0}
+.frame.phone{flex:0 0 375px;max-width:375px}
+.cap{font-size:12px;color:var(--muted);margin:0 0 6px}.cap b{color:var(--text)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+button,.btn{font:inherit;font-weight:600;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);padding:5px 12px;cursor:pointer;text-decoration:none;display:inline-block}
+button.primary{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+button.danger{border-color:var(--red);color:var(--red)}
+button.link{background:none;border:0;color:var(--blue);padding:0}
+button[disabled]{opacity:.55;cursor:not-allowed}
+.phone button,.phone .btn{min-height:44px}
+a{color:var(--blue)}
+.chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--raised);white-space:nowrap}
+.chip.green{background:var(--green-soft);color:var(--green)}.chip.red{background:var(--red-soft);color:var(--red)}.chip.amber{background:var(--amber-soft);color:var(--amber-text)}.chip.blue{background:var(--blue-soft);color:var(--blue)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--unlit);vertical-align:middle}
+.dot.g{background:var(--green)}.dot.r{background:var(--red)}.dot.a{background:var(--amber)}.dot.b{background:var(--blue)}
+input[type=text],input[type=number],textarea,select{font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:5px 8px;width:100%}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}.seg span{padding:4px 12px;border-right:1px solid var(--line)}.seg span:last-child{border:0}.seg .on{background:var(--blue);color:var(--surface);font-weight:600}
+.toggle{display:inline-block;width:34px;height:18px;border-radius:9px;background:var(--blue);position:relative;vertical-align:middle}.toggle:after{content:"";position:absolute;right:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--surface)}
+.scrim{background:color-mix(in srgb,#000 55%,transparent);border-radius:8px;padding:18px;display:flex;justify-content:center}
+.dialog{background:var(--surface);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.4);width:100%;max-width:520px;padding:14px 16px}
+.dialog .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.note{margin-top:18px;padding:10px 14px;border-left:3px solid var(--violet);background:var(--raised);border-radius:0 8px 8px 0;font-size:12px}
+.note ol,.note ul{margin:4px 0 0;padding-left:18px}
+.tag{display:inline-block;min-width:18px;text-align:center;border-radius:9px;background:var(--violet);color:var(--surface);font-size:11px;font-weight:700;padding:0 5px;margin-right:4px}
+pre{margin:6px 0 0;padding:8px 10px;background:var(--log);border:1px solid var(--line-soft);border-radius:6px;font:12px/1.4 var(--mono);white-space:pre-wrap}
+code{font-family:var(--mono);font-size:12px}
+
+.top{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
+.logo{display:flex;align-items:center;gap:8px;font-weight:700;font-size:20px}.logo i{width:18px;height:18px;border-radius:50%;border:4px solid var(--blue)}
+.sp{flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:999px;border:1px solid var(--line);font-size:12px;font-weight:600}
+.pr{border-radius:6px}.pr .av{width:18px;height:18px;border-radius:50%;background:#a0305a;color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center}
+.live{position:relative;overflow:hidden;font-family:var(--mono);font-weight:500;color:var(--muted)}
+.live .d{width:8px;height:8px;border-radius:50%;background:var(--green)}
+.live b{color:var(--text)}
+.live .bar{position:absolute;left:0;bottom:0;height:2px;width:40%;background:var(--blue)}
+.live .r{color:var(--blue)}
+.apm{border-color:var(--violet);color:var(--violet)}.apm .k{width:26px;height:14px;border-radius:7px;background:var(--violet);position:relative}.apm .k:after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:50%;background:var(--surface)}
+.ic{color:var(--muted);font-size:15px}
+.tabs{display:flex;gap:22px;padding:12px 14px 0;font-weight:600;color:var(--muted)}.tabs .on{color:var(--text);border-bottom:2px solid var(--blue);padding-bottom:8px}
+.old{opacity:.45;text-decoration:line-through}
+</style>
+</head>
+<body>
+<main>
+<div class="top"><div><h1>Header: one live indicator for every page: mockup</h1><div class="muted">Owner feedback of 2 Dec: the Updated · every 10 s indicator is on every page; put it once in the header next to Autopilot mode.</div></div>
+<button onclick="var r=document.documentElement;r.dataset.theme=r.dataset.theme==='dark'?'light':'dark'">Switch dark / light</button></div>
+<div class="frames">
+<div class="frame" style="flex-basis:100%"><p class="cap"><span class="tag">1</span><b>The live indicator moves into the header,</b> between the pool state (Idle) and Autopilot mode. One indicator for the whole site: it shows the time of the current page's last read, its dot beats on each read (red when a read failed), a thin bar fills toward the next read, and a click refreshes the page now. Pages without a live read (Settings) leave the slot empty. The pages' own toolbars no longer have it.</p>
+<div class="top"><span class="logo"><i></i>Autopilot</span><span class="sp"></span><span class="pill pr"><span class="av">A</span>Autopilot ▾</span><span class="pill">● Idle</span><span class="pill live" title="Updated 17:23:25 · every 10 s. Click to refresh now"><span class="d"></span>Updated <b>17:23:25</b> · every 10 s <span class="r">↻</span><span class="bar"></span></span><span class="pill apm"><span class="k"></span>Autopilot mode</span><span class="ic">◐ ☼ ☾</span><a href="#" style="font-size:13px">Feedback</a></div><div class="tabs"><span>Inbox</span><span class="on">Tasks</span><span>Pipeline</span><span>Pool</span><span>Knowledge</span><span>Settings</span></div>
+<p class="cap" style="margin-top:12px">Before, removed from every page toolbar: <span class="pill live old"><span class="d"></span>Updated <b>17:23:25</b> · every 10 s ↻</span></p></div>
+<div class="frame phone"><p class="cap"><span class="tag">2</span><b>375px:</b> only the dot, the time and ↻; the header wraps to two lines before anything is cut.</p><div class="top"><span class="logo"><i></i>Autopilot</span><span class="sp"></span><span class="pill pr"><span class="av">A</span>Autopilot ▾</span><span class="pill">● Idle</span><span class="pill live" title="Updated 17:23:25 · every 10 s. Click to refresh now"><span class="d"></span><b>17:23:25</b> <span class="r">↻</span><span class="bar"></span></span><span class="pill apm"><span class="k"></span>Autopilot mode</span><span class="ic">◐ ☼ ☾</span><a href="#" style="font-size:13px">Feedback</a></div></div>
+</div>
+<div class="note"><b>Notes for the builder.</b> Static mockup, sketch only: build with the classes and tokens of app.css (docs/ui-tokens.md); the CSS here is not to be copied. Sample data is neutral. Nothing is shown that the task does not ask for.</div>
+</main>
+</body></html>

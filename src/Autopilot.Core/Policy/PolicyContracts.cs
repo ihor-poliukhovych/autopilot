@@ -16,6 +16,7 @@ public sealed record ToolPolicy(
     /// <summary>Always denied for writing, even when inside WritablePaths (for example ".autopilot/**").</summary>
     IReadOnlyList<string> ProtectedPaths,
     IReadOnlyList<string> AllowedCommands,
+    /// <summary>The hard ceiling of tool calls in the run (see RoleConfig.MaxToolCalls).</summary>
     int MaxToolCalls,
     /// <summary>File where the hook keeps its call counter.</summary>
     string CounterFile,
@@ -29,7 +30,27 @@ public sealed record ToolPolicy(
     /// Absolute paths of single files outside the worktree that the Read tool may open (the images of the work
     /// item). No other tool and no other path gets this exception. Null or empty: none.
     /// </summary>
-    IReadOnlyList<string>? ReadableFiles = null);
+    IReadOnlyList<string>? ReadableFiles = null,
+    /// <summary>
+    /// The stall check: the run stops after this many tool calls in a row with no new file change and no new build or
+    /// test run. 0 or less: no stall check (the roles that only read).
+    /// </summary>
+    int StallCalls = 0,
+    /// <summary>
+    /// Absolute folders outside the worktree where the file tools may read and write (the extra write folders of a
+    /// scheduled prompt). Only a full path inside one of them counts; Bash keeps refusing absolute paths. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? ExtraFolders = null,
+    /// <summary>
+    /// Absolute folders outside the worktree where the file tools may only read (Read, Grep, Glob): the run folders of the
+    /// scheduled run's own project. Write, Edit and the rest are denied there. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? ReadOnlyFolders = null,
+    /// <summary>
+    /// Shell command lines (an allowed prefix) mapped to the most times the run may use each. A call over the cap is denied.
+    /// Null or empty: no cap.
+    /// </summary>
+    IReadOnlyDictionary<string, int>? CommandLimits = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);

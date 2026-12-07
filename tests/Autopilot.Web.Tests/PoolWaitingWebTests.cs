@@ -52,11 +52,53 @@ public sealed class PoolWaitingWebTests
         Assert.Equal("not-triaged", waiting["4"].GetProperty("code").GetString());
     }
 
+    [Theory]
+    [InlineData("person")]
+    [InlineData("person-now")]
+    [InlineData("infrastructure")]
+    [InlineData("usage-limit")]
+    [InlineData("budget")]
+    public async Task While_the_pool_is_paused_every_waiting_task_says_paused_and_the_status_is_Paused(string kind)
+    {
+        await using var ui = await WithTasksAsync(3);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        var pool = new PoolService(ui.Workspace, "demo");
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            pool.Add(id);
+            state.SetSlot(id, "waiting", "all 4 slot(s) are busy", now);
+        }
+
+        switch (kind)
+        {
+            case "person": state.PauseByPerson(now); break;
+            case "person-now": state.PauseByPerson(now, true); break;
+            case "infrastructure": state.Pause("A git command failed: the lock is held.", now.AddMinutes(30), now); break;
+            case "usage-limit": state.Pause(Autopilot.Core.Evals.UsageLimit.Reason, now.AddHours(2), now); break;
+            default: state.Pause(PoolRunner.BudgetPausePrefix + ". 40 agent runs are used up.", now.AddHours(1), now); break;
+        }
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        Assert.Equal("Paused", body.GetProperty("status").GetString());
+        var waiting = body.GetProperty("waiting").EnumerateArray().ToList();
+        Assert.Equal(3, waiting.Count);
+        Assert.All(waiting, w =>
+        {
+            Assert.StartsWith("Paused: ", w.GetProperty("text").GetString(), StringComparison.Ordinal);
+            Assert.Equal("paused", w.GetProperty("code").GetString());
+        });
+        Assert.All(body.GetProperty("slots").EnumerateArray(), s =>
+            Assert.DoesNotContain("slot(s) are busy", s.GetProperty("detail").GetString(), StringComparison.Ordinal));
+        Assert.Equal(waiting.Count, body.GetProperty("waitCounts").GetProperty("pool").GetInt32());
+    }
+
     [Fact]
     public async Task The_status_carries_percent_done_and_the_estimate_state()
     {
         await using var ui = await WithTasksAsync(3);
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-30);
         events.Append("r", PoolRunEvent.Enqueue, t);
         events.Append("r", PoolRunEvent.Start, t);

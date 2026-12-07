@@ -3,345 +3,7 @@
 Short records of choices made while building Dev Autopilot. Newest at the bottom.
 Status is one of: proposed, accepted, rejected, superseded.
 
-## D-001 A tool, not a demo (accepted)
-
-Dev Autopilot is a reusable tool that anyone can install and connect to their own
-project, not a one-off showcase. The example project in `examples/` exists to try the
-tool and to run evals.
-
-## D-002 Written from scratch (accepted)
-
-All code and text in this repository are written from scratch. Only general,
-widely known engineering ideas are reused (worktree per task, a gate in code,
-read-only diagnostics, evals with repeated runs). `VERIFY.md` records the checks
-run before each change of visibility.
-
-## D-003 Agent runs through Claude Code on a subscription (accepted)
-
-The agent runs as Claude Code in headless mode (`claude -p`), signed in with a
-Claude subscription. No API key is needed or supported for now.
-
-Why: it works with the plan people already have, and Claude Code ships good file and
-search tools. Limits are still enforced in code: per-role tool lists on the command
-line, isolated settings sources, and a PreToolUse hook that checks every call.
-
-Trade-off: runs use the subscription's usage limits, and turn and token numbers come
-from Claude Code's JSON output rather than from our own API client. An API-key runner
-can be added later behind the same `IAgentRunner` interface.
-
-## D-004 Local tasks by default, integrations as modules (accepted)
-
-With no configuration the tool reads tasks from `.autopilot/tasks/*.md` and writes
-results to `.autopilot/out/`. Integrations are modules switched on in
-`autopilot.json`. Azure DevOps (work items and draft pull requests) comes first,
-GitHub later.
-
-## D-005 Project settings live in the project, out of the agent's reach (accepted)
-
-Settings are in `.autopilot/autopilot.json` inside the project. The agent cannot
-write to `.autopilot/`: the hook denies it and the gate rejects any diff touching it.
-Organisation-specific settings stay in the project that uses them.
-
-## D-006 Secrets (accepted)
-
-Secrets are read only from user environment variables with the `AUTOPILOT_` prefix,
-for example `AUTOPILOT_ADO_PAT`. Never written to files or settings.
-
-## D-007 Model per role (accepted)
-
-The model is configurable per role in `autopilot.json`. Default: Claude Code's
-default model. Eval reports name the model next to every number.
-
-## D-008 Licence (proposed)
-
-MIT.
-
-## D-009 Visibility (accepted)
-
-The GitHub repository starts private. It becomes public only after the owner has
-reviewed it and the checks in `VERIFY.md` pass.
-
-## D-010 Publishing is allowed (accepted, 2026-11-26)
-
-The author confirmed that his work agreements allow publishing this tool, which was
-written from scratch without any employer or client code or data. The repository is public.
-
-## D-011 Name: Dev Autopilot (accepted, 2026-11-26)
-
-Product name "Dev Autopilot", repository `dev-autopilot`, NuGet package `DevAutopilot`.
-Projects and code namespaces are `DevAutopilot.*`, and the default Azure DevOps tag and
-the local working folders are `dev-autopilot`. The command stays `autopilot` and the
-settings folder stays `.autopilot/`, because people type them by hand.
-
-
-## D-012 Project data lives in a per-user workspace (accepted, 2026-11-26)
-
-Dev Autopilot is generic: projects are added at run time and none is built in. Settings,
-tasks and run output of a project live in a per-user workspace, `%USERPROFILE%\.dev-autopilot`
-(`--workspace` or `AUTOPILOT_WORKSPACE` override it), never in the project's repository.
-The workspace has one SQLite database `autopilot.db` (Microsoft.Data.Sqlite, numbered
-embedded SQL migrations, a `schema_version` table) holding the project registry (key,
-display name, repository folder, base branch, task source `local` or `azure-devops`,
-settings json), and a `projects/<key>/` folder with `autopilot.json`, `tasks/` and `out/`.
-Removing a project only unlinks it; its data is deleted only with `--delete-data --yes`.
-`--project` takes a registered key first and otherwise a repository folder, so the
-repository-local `.autopilot/` flow keeps working unchanged. Rejected: files only (no
-way to list or query projects), and a database per project (harder to list and move).
-
-
-## D-013 Pool, jobs, runs and schedule live in the workspace database (accepted, 2026-11-26)
-
-The task pool, background jobs, run history, the per-project run lock and the night schedule
-are tables in `autopilot.db` (migration 002), not json files next to the project. The
-logic is in services in `DevAutopilot.Core` (`PoolService`, `PoolRunner`, `JobService`,
-`RunStore`, `ScheduleService`, `ProjectSettingsService`, `WorkItemListService`); the CLI only
-parses arguments and prints, so the web UI calls the same services.
-
-- One run per project: a lock row with the process id; a row whose process is gone is stale
-  and is taken over. Pool runs, direct `implement` and jobs all take it.
-- A job is one detached process with a row (status, current step, times) and `log.txt`.
-  Cancel kills that process tree only and frees the lock it held.
-- A pool run stops on infrastructure errors (signed out, usage limit, program missing), because
-  every later item would fail the same way. Other failures are reported and the run goes on.
-- Every run stores the gate verdict ("would have merged") and, once a person records it
-  (`decide`), what they did. `stats` counts agreement; trust levels will use it later.
-- The schedule uses Task Scheduler (`schtasks`, current user, no administrator rights) or one
-  marked crontab line, behind `IScheduler`. Without `--yes` only the plan is printed.
-- `merge.by` accepts only `human`. `autoQueue` and `trust` are parsed and validated, with no
-  behaviour yet. Azure DevOps `auth: "service-principal"` takes tenant, client id and secret
-  from variables named in the settings; values are never stored.
-
-Rejected: a `pool.json` file (no safe concurrent writes, no query), and a job queue daemon
-(one detached process per job is enough for a local tool).
-
-
-## D-014 Local tasks are the hub; trackers sync to them (accepted, 2026-11-26)
-
-Tasks, comments and history of a project are tables in `autopilot.db` (migration 003), with a
-number per project that is never reused. `LocalTaskService` holds the logic; `task ...` commands
-only parse and print. A registered project whose task source is `local` reads its work items from
-these tables, and the gate verdict, triage reason and draft location are appended to the task's
-history. A tracker is a thin adapter behind `IWorkItemTracker` (read items in, write labels,
-comments, state and draft link out); `TaskSyncService` matches by external id and sends each
-comment and result once. See docs/TRACKERS.md.
-
-- The repository-local `.autopilot/tasks/*.md` flow is unchanged for a plain folder. A registered
-  project that still has task files in its workspace folder and no database tasks keeps reading
-  the files until `task import-files` moves them, so nothing disappears silently.
-- Rejected: task files as the single source (no comments or history, no safe concurrent writes,
-  nothing to link to a tracker), and a database row per tracker with its own model (every tracker
-  would need its own triage, list and pool code).
-- The Azure DevOps module still serves its work items directly; moving it onto the sync service
-  is a later step.
-
-
-## D-015 Azure DevOps write-back is idempotent, draft-only and checked in words (accepted, 2026-11-26)
-
-The Azure DevOps module is complete for read and write-back, as services behind interfaces
-(`IAzureDevOpsReader`, `IAzureDevOpsWriteback`, `IAzureDevOpsPullRequests`,
-`IAzureDevOpsConnectionChecker`) so a UI can call them without the CLI. Settings come from the
-project's module settings (`organizationUrl`, `project`, `query`, `auth`, variable names, `stateMap`,
-`maxItems`); secrets are only ever environment variable names.
-
-- Every write reads first and changes only what differs. Comments carry a visible `ref:<kind>:<key>`
-  line that later calls search for; a visible marker survives HTML sanitising, a hidden one may not.
-  Tags and state go in one revision-guarded patch, retried once from a fresh read.
-- Items already in a finished state are never moved by `stateMap`.
-- Pull requests are drafts. The module has no call to mark ready, vote, auto-complete or complete,
-  so merging stays with a person; a test checks that no request it sends can do so.
-- The write check uses `validateOnly`, so connection checks never change data. The checks return
-  plain words and a fix hint, and are shared by `doctor`, `autopilot ado check` and a future wizard.
-- The services have their own types for now. The tracker-neutral `IWorkItemTracker` (D-014) comes from the
-  local-tasks work; an adapter maps one to the other after both are merged (see docs/AZURE-DEVOPS.md).
-
-Rejected: updating a comment in place (needs the comment id and loses history), and a hidden
-HTML-comment marker (not reliably kept by Azure DevOps).
-
-## D-016 The UI is a local minimal API with static pages (accepted, 2026-11-26)
-
-`autopilot ui` serves `DevAutopilot.Web`: ASP.NET minimal API endpoints and plain HTML, CSS and
-JavaScript modules compiled into the assembly. No Node toolchain, no framework, no outside
-requests, so the tool stays one package that works offline. Endpoints only call services; the
-rules stay in the core library and in `SetupService`, `TaskOperations`, `PoolOperations` and
-`RunOperations`, which the tests call through an in-memory host.
-
-- Access: 127.0.0.1 only; changes need a custom header and a matching `Origin`; only local host
-  names are served; a strict content policy. The UI is for one person on one computer, not a
-  shared server. (The one-time sign-in key was replaced by D-020.)
-- Setup is one draft object. The wizard and the settings page edit it and the same code turns it
-  into the settings file, so there is one place that decides what a valid project is. The checks
-  are the `doctor` checks, run against a temporary copy of the draft. A step passes only if its
-  checks ran and passed; the server repeats the cheap ones when creating the project.
-- The web project cannot reference the command line project (which references it), so the
-  command line supplies the `doctor` checks, the folder defaults and the tracker modules behind
-  three small interfaces. Tests replace them with fakes.
-- Secrets: only environment variable names are stored. Fields for names refuse values that do not
-  look like a name, so a pasted token never reaches the settings file.
-- Settings gain an optional `identity` (name and address of the agent's commits), and local tasks
-  can be edited (`LocalTaskService.Update`); an edit changes the text hash, so stored triage shows
-  as stale. A person's answer to a triage question is added to the task as a comment and as a
-  section of its text.
-- Rejected: a Node front end (a second toolchain for a local tool), serving the UI on a network
-  address with accounts (a different product with a different threat model), and polling the
-  filesystem instead of calling the services.
-
-## D-017 Adding a project starts from an analysis of the folder (accepted, 2026-11-26)
-
-A six step wizard asked people for values the folder already knows. Now a person picks a folder and
-`ProjectAnalyzer` (core library) suggests every setting; the person reviews and edits.
-
-- Deterministic and read-only: it lists the folder (bounded: dependency and build folders, most dot
-  folders and links are skipped, at most 30,000 entries, depth 5) and asks git read-only questions
-  (`config --get-regexp`, `for-each-ref`, `symbolic-ref`). No model, no network, nothing written.
-- Every value is a `Detected`: the value, the file or rule that produced it, and a confidence
-  (high: a file or git setting says exactly this; medium: a convention or a choice among several;
-  low: a fallback). Values that are low confidence or unknown become `needsInput` questions; the
-  rest is only shown. Secrets are never detected: for Azure DevOps only the variable name is asked.
-- A folder inside a repository means the whole repository, because a project is a repository.
-- Several stacks in one repository: the root stack (dotnet, node, python, go, rust, maven,
-  gradle, in that order) provides the commands, with medium confidence; the other stacks'
-  commands are listed as alternatives. Node commands install first, because the gate builds on a
-  clean checkout. Python's build is only a syntax check and is marked low.
-- Risk paths: conventional folders and file kinds that exist in the folder (project, lock, pipeline,
-  settings, migration and infrastructure files), plus a fixed precaution set (`.claude/**`,
-  authentication, security, secrets). Context candidates: rule documents (CLAUDE.md, AGENTS.md,
-  `.claude/rules`, decision and architecture folders), capped by the 40 KB prompt budget.
-- A remote on `dev.azure.com` or `visualstudio.com` (https or ssh) fills organisation, project and
-  repository and suggests Azure DevOps; GitHub and others suggest local tasks. Credentials in a
-  remote address are dropped.
-- The wizard keeps one `ProjectDraft`: Analyze fills it, a single review page edits it and runs the
-  same live checks as before, and the old step by step view stays as *Advanced*. The CLI offers
-  `project analyze` and `project add --detect`.
-- Rejected: asking a model to configure the project (not reproducible, costs subscription use, and
-  the result could not be tested); it stays an optional later step (see the roadmap). Also rejected:
-  making `init` use the analyzer now, which would change settings of existing projects.
-
-
-## D-018 Start the Azure CLI by its full path; import is read only (accepted, 2026-11-26)
-
-On Windows `az.cmd` started by its bare name from another process prints "Failed to load python
-executable." and exits 1, because the batch file cannot find its own folder. The token provider
-resolves `az.cmd` or `az.exe` from `PATH`, starts it by full path and removes `PYTHONHOME` and
-`PYTHONPATH` for the child. `autopilot ado import` reads the configured query and writes only local
-tasks (matched by work item number, so it is idempotent); it never writes to Azure DevOps. The import is a
-core service (`TrackerImportService`) that the command line and the web UI both call; the UI offers a
-preview (dry run) first and a confirmed import in the project settings.
-
-
-## D-019 Rename the product to Autopilot (accepted, 2026-11-27)
-
-The product, repository (`autopilot`), NuGet package id (`Autopilot`), projects and namespaces
-(`Autopilot.*`) and the solution (`Autopilot.slnx`) drop the "Dev" prefix. The command stays
-`autopilot`. D-011 and the older records keep the old name as history. Check that the NuGet
-package id `Autopilot` is free before the first publish; if it is not, only `PackageId` changes.
-
-Compatibility, because real workspaces exist:
-- The default workspace is `%USERPROFILE%\.autopilot`. On the first start with the default
-  location, if that folder does not exist and `.dev-autopilot` does, the old folder is moved (not
-  copied) and a note file is left in it. If both exist the new one is used and a message names the
-  old one; nothing is overwritten or deleted. If the move fails, the old folder is used for that run.
-  `--workspace` and `AUTOPILOT_WORKSPACE` are unchanged and never trigger a move.
-- The default Azure DevOps tag is now the `queryTag` setting, default `autopilot`. A project that
-  stores a `query` or a `queryTag` is unchanged; one that relied on the implicit old default must
-  set `queryTag` to `dev-autopilot` (or tag its items `autopilot`).
-- The scheduled job name is `autopilot-<key>`. A job installed as `dev-autopilot-<key>` keeps
-  running; `schedule show` finds it and `schedule remove` / `set` remove it.
-- Registered project keys, stored settings and task data are data and are not rewritten. A project
-  whose settings name the old solution file (`DevAutopilot.slnx`) needs that command edited.
-
-## D-020 The UI needs no sign-in on this computer (accepted, 2026-11-27)
-
-The tool runs on one local machine and is not hosted, so a one-time link in a log was friction
-without much protection. The UI now listens on loopback and needs no key. The protection stays,
-invisible: a strict `Host` check (DNS rebinding) and an `Origin` plus custom header check on every
-change. A persistent key (`ui.requireKey`, `autopilot ui link`, a one-year cookie) is opt-in for
-shared machines and mandatory off loopback. The port is picked once per machine from 5100-5999 and
-saved in the workspace so the address is stable. `autopilot ui install` starts it at sign-in with
-per-user means only (Startup script, systemd user unit, launchd agent). Tracker lists are cached
-for 30 seconds and refreshed in the background, so a page does not wait for the tracker each time.
-
-
-## D-021 Unattended pool, pool master and integration branch (accepted, 2026-11-28)
-
-The pool can run without a person watching (`pool.unattended`, `pool run --unattended`). A pool master,
-a read-only `claude -p` run, answers needs-human questions and classifies failures. The model only
-suggests: code checks every answer, parks the task when the topic is in `pool.alwaysAsk`
-(secrets, stored data, contracts, paid things, settings, rules), when the answer is not reversible or the
-per-run decision limit is used up, and never lets the master touch those topics. All decisions are stored
-and a person can undo one; the number of undone decisions is kept for the trust levels.
-
-Up to four agents work at once (`pool.concurrency`, read again before each task starts). Tasks that may
-write the same files or depend on each other run one after the other; each task has its own lock and the
-budget is shared.
-
-Task PRs go into an integration branch by default (`pool.integration`): the pool merges a task into
-`integration/<name>` only after build and tests pass, never into the base branch, never marks a PR ready.
-A person merges the one final draft PR. Turning this off is an explicit setting.
-
-Schedules take a date, a repeat, a stop time and a task limit, and a missed run is started at the next
-sign-in. Details: [docs/POOL.md](docs/POOL.md).
-
-## D-022 External systems are tools of the agent, built when someone asks (accepted, 2026-11-28)
-
-The agent never learns an external API and never calls one directly: no `az`, `gh`, `curl` or raw REST
-in its prompt or its allowed commands. Every external system (a tracker, a git host, CI, logs) is a
-connector that offers typed tools with a tier (read, write, destructive), per-project enablement, an
-audit record for every write, and one MCP server that hosts them for people, Claude Code sessions and
-agent runs.
-
-A connector is built only when someone needs it. No connector is added on speculation. When a user asks
-for an integration with a new system, it is implemented as tools on this framework, not as a one-off
-script, a direct API call from the agent, or a manual step in the UI.
-
-## D-023 Pool tasks do not wait for each other's files; conflicts are resolved before the gate (accepted, 2026-11-29)
-
-Measured on 29.11: four slots, but on average 1.9 busy. Tasks waited for each other on hot files
-(`app.css` held about 14 tasks behind one), and every task was built and tested three times: the base and
-the branch in the gate, and again after the merge into the integration branch, inside the merge lock that
-all agents share.
-
-Decision: before its gate a task merges the current head of the integration branch into its own branch.
-A conflict is resolved in place by one implementer run; when that fails the merge is undone and the
-conflict shows at the merge into the integration branch, as before. The gate then checks the files that
-will be merged, so the post-merge check is skipped when the merged tree equals the gated tree
-(`pool.integration.verify: changed`). `pool.overlap` is `off` by default and the default hot file list is
-empty; `serial-list` stays for files that clash without a text conflict, such as numbered migrations.
-The gate cache is keyed by tree, not commit, and keeps the branch's result, so the next task's base is
-not built again.
-
-Consequences: one full build per task instead of three in the common case, and the merge lock lasts
-seconds. A conflict costs one implementer run instead of a whole new attempt. An unresolvable conflict
-still parks the task. Alternative rejected: more hot files, which serialized the pool.
-
-## D-024 A task is not triaged while its dependency is still open (accepted, 2026-11-29)
-
-About 50 of 77 Inbox questions on 29.11 asked whether to wait for a dependency that had not merged
-("there is no Pipeline/Full folder"). The pool triaged queued tasks ahead of time, also the ones behind a
-depends-on.
-
-Decision: background triage skips a task while one of its dependencies is in the pool, and the Inbox hides
-the question of a task whose dependency is still open. The task is triaged again when its dependency is
-done (the stored verdict goes stale when the integration branch moves).
-
-Consequences: fewer agent runs and an Inbox with only real questions. A question that is about something
-else than the dependency waits until the dependency is done.
-
-## D-025 A big task runs as vertical slices on one branch, not as new items (accepted, 2026-11-29)
-
-Triage asked to split tasks that were "too big for one agent task", and neither triage nor the pool
-master can create items, so the same question came back after every answer. Splitting into new items is
-also wrong in general: tasks can come from an outside tracker, where the tool must not add items on its
-own, and a chain of small items costs a full triage, review and gate each and runs one after another.
-
-Decision: a big task gets a plan of 2 to 6 vertical slices and runs as one task on one branch. A slice is
-a thin end-to-end change through every layer it needs (a tracer bullet first), with its own tests, that
-builds and passes before the next slice starts. Layers (all models, then all endpoints, then the UI) are
-not slices. One review, one gate and one merge for the whole task; the gate limits take the slice count
-into account. Task 565 builds it.
-
-Consequences: no items are created in a tracker, a person is not asked to split, and each slice is
-checked by the build and tests. Splitting into items stays for work that is really independent and can
-run in parallel slots.
+Decisions D-001 to D-025 moved to `docs/adr` (see `docs/adr/README.md` for the D-number to ADR mapping).
 
 ## D-026 Front-end repositories are detected as front-end repositories (accepted, 2026-11-29)
 
@@ -746,7 +408,7 @@ stage and how long it has run.
 
 Consequences: one more read of the pool slots per list read (a small table).
 
-## D-045 Opening a task never moves the list (accepted, 2026-11-29)
+## D-045 Opening a task never moves the list (superseded by D-083, 2026-12-04)
 
 In a long Pipeline or Tasks list, a click on a task opened its panel at the top of the right column, far above the
 row. A panel taller than the screen does not stick, so nothing seemed to happen until the person scrolled up, and the
@@ -860,7 +522,6 @@ answered (`InboxApiTests`).
 Consequences: the Inbox draws its own question card (`inbox.js`); the Pipeline panel keeps `needs.js`. Both store the
 same answer text ("Option A: ..."), though the Inbox shows the options as 1, 2, 3.
 
-
 ## D-053 The Tasks page: shared filter chips over the loaded list, list 1 : panel 2 (accepted, 2026-11-29)
 
 The Tasks page had its own head (count buttons, Refresh, a search that asked the server for a paged flat list) and,
@@ -947,7 +608,7 @@ change, the base commit, the findings, and folded the draft text or why it was r
 build and test log), read from `GET /runs/<id>` when the person opens it; "Person agrees with gate" (n %) joins the
 Pipeline stats once a person has recorded a decision. The draft-PR decision buttons were already in the panel (D-051).
 
-Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (the System diff
+Dropped: the run history table (the panel's log and cost cover each task), the raw diff view of a run (replaced by D-069: the System diff
 tab and the branch hold it), the Running card with Stop (the panel's job section has Stop), the "gate too lenient /
 too strict" counts and the first-pass rate and time-to-merge tiles (unused code). The `/runs` API stays: the Pipeline
 page reads its jobs and stats, and the panel reads one run.
@@ -1190,3 +851,841 @@ Consequences: the tables `pool_park_reviews` and `pool_put_back_undo` are create
 A new used-up park costs up to one master run, and an already-done check also one test run. "Already done" parks of
 older builds are recognised by their text and triaged once more to get criteria. Verification needs a
 `dotnet test` command; with another one the criteria stay unproven. The close button exists only for local tasks.
+
+## D-068 The lists beside the panel are 340px wide, titles take 2 lines, a group shows progress (accepted, 2026-12-02)
+
+Context: with a task open, the Pipeline list was 340px and the Tasks list 459px (`minmax(380px, 1fr) minmax(0, 2fr)`,
+D-053). Both cut a title to one line, the Pipeline list had no `Last` column and an empty gap before `#id`, and a group
+row on the Tasks page showed the count of open tasks, which says little. The owner asked for one width and the mockup
+`docs/design/list-width-mockup.html` was approved.
+
+Decision:
+
+- **One width.** `.tasks-layout.has-detail` is `340px minmax(0, 1fr)`, as the Pipeline list.
+- **2-line titles.** `.tt-ttl` of the shared tree row is clamped to 2 lines; the row grows (`height: auto`, at least
+  `--h-control`).
+- **Pipeline list.** Each item shows the `Last` age before the ring, the head says `Work item` and `Last`, and the
+  chevron gap of the shared row is dropped for tasks (`noGap`).
+- **Group progress.** A group row shows a bar, closed tasks out of all its tasks (`progressEl`), in place of the count
+  of open tasks.
+
+Consequences: `treeTaskRow` takes `last` and `noGap`; `openCountEl` is replaced by `progressEl`. A list row is taller
+than one line when the title wraps, so the row height is no longer fixed beside the panel.
+
+## D-069 The System diff tab shows a raw diff with a scope selector, also without an explainer page (accepted, 2026-12-02)
+
+Context: D-056 dropped the raw diff of a run in favour of the System diff tab and the branch. The tab only existed when an
+explainer page had been generated, and no code generates one yet, so a reviewer could not see what a task changed, nor
+what each step (red test, fix, review fixes) changed on its own (task #215). The owner chose to show it in the tab.
+
+Decision: this replaces the part of D-056 that dropped the raw diff.
+
+- The System diff tab is shown for every task with a run. It opens with the raw diff of the task branch, read from the
+  repository by `GET /runs/<id>/diff?scope=<scope>` (base commit from `base.txt` against the branch head).
+- Scopes: **Whole branch** (always), **Red Test**, **Implement/Fix** and **Self-review**. Self-review means the commits
+  that fix review findings (gate review rounds and slice reviews); it is not a runnable step.
+- The pipeline records the commit of each of those steps in `diff-scopes.json` in the run folder (`DiffScopes`). A step
+  scope is the diff of each recorded commit against its parent. A scope with no commits is not offered; a commit that is no
+  longer on the branch is ignored. The diff is cut at the same limit as the gate report diff.
+- When an explainer page exists, its frame and "Open in a new tab" link stay below the raw diff, as before. The panel still
+  opens on System diff while the draft waits at Merge only when a page exists.
+
+Consequences: runs made before this change have the Whole branch scope only.
+
+## D-070 One more agent starts only while the machine has room (accepted, 2026-12-02)
+
+Context: with `pool.concurrency` above 1 the pool started agents as soon as a slot was free, however busy the machine
+was. A loaded machine made every agent slower and could push builds and tests into timeouts, which looked like task
+failures. Task 88 asked for the start to depend on free CPU and memory and for the task to stay queued instead of
+failing. The owner chose a setting with conservative defaults; measuring one agent over three runs to tune them is
+left for later.
+
+Decision:
+
+- **Setting.** `pool.resources.maxCpuPercent` (default 75) and `pool.resources.maxMemoryPercent` (default 80), 1 to 100;
+  100 turns a check off.
+- **Gate.** `PoolRunner` asks `IMachineLoad` before it starts a task while at least one agent already runs. Over a
+  limit the task keeps waiting with the reason "machine busy: CPU is over N%" (or memory) and is looked at again at the
+  next pool poll. It is not parked and not marked blocked.
+- **First agent.** With nothing running the task always starts, otherwise a busy machine would leave the pool idle and
+  the "nothing can start" check would park the queue.
+- **Reader.** `SystemMachineLoad` reads Windows (`GetSystemTimes`, `GlobalMemoryStatusEx`), Linux (`/proc/stat`,
+  `/proc/meminfo`) and macOS (`sysctl`, `vm_stat`; CPU is the one-minute load average per core). A reading that fails
+  or is not yet available is null and never holds a task back.
+
+Consequences: the reason text names the limit, not the reading, so the slot detail does not change at every look. The
+default limits are guesses until measured. A task queued behind the gate is not shown anywhere but its slot detail.
+
+## D-071 A task can store a goal check that Autopilot runs itself, within caps (accepted, 2026-12-02)
+
+Context: task 219 asks that the implementer keeps working until a stated command passes. The risks are a loop without an
+end and a model that says "done" when it is not. Running a stored command is also a security question. The owner chose to
+settle the design first and then build the first slice.
+
+Decision:
+
+- **Stored per task, set by a person.** The command and its caps are a row in the workspace table `task_goal_checks`
+  (`GoalCheckStore`, created by the store itself like D-030). It is not read from the task text, because the pool master
+  and the spec step edit that text. The row is written only by `autopilot task check set <id> "<command>"` (and cleared by
+  `task check clear`). A history line names who set it. The site does not write it yet.
+- **Autopilot runs it, the exit code decides.** The new pipeline step `goal-check` runs after the implementer (Simple
+  pipeline: in the Implement stage; Full: after green-test) and before the review. It uses the same shell path as the
+  build and test commands (`RunCommandAsync`: the child gets the allow-listed environment, in the task's worktree). Exit
+  code 0 passes. The implementer's own claims are never read. A task without a stored check passes through the step.
+- **The command policy is the agents' shell policy.** `GoalCheckPolicy` runs the command through
+  `ToolPolicyEvaluator` as a Bash call of the implementer role: a configured project command exactly as written, or a
+  command of the role's allowed list, with no chaining, redirection, substitution, variables or quotes and none of the
+  forbidden argument prefixes. It is checked when a person sets the command and again before every run. A command that
+  fails the check is not run and the run is rejected. Autopilot never writes a goal check and an agent cannot.
+- **Caps are mandatory and conservative.** Rounds: 3 checks by default, at most 6 (a fix round runs between two checks).
+  Minutes: 30 for the whole loop, at most 120; a command still running at the deadline is stopped and counts as failed.
+  Spend: 5 USD for the fix rounds by default, at most 20; it is the API-price equivalent the agent CLI reports
+  (`CostUsd`) and is checked before each fix round, so a run can pass the cap by at most one round. A task may lower a cap
+  or raise it up to the ceiling, never past it. The loop also stops when a fix round changes nothing.
+- **Each round is recorded and shown.** Each check is a stored step with role `goal-check` and its round (the same
+  `agent_runs` rows as every step), with the outcome `passed`, `capped` or `no-change`. The pipeline page and the log show
+  it as "Goal check N" in the Implement stage; a failed round shows its reason. The output of each check is kept in the run
+  folder as `goal-check-round-N.txt`.
+- **A stop is a rejection.** At a cap, or after a fix round that changed nothing, the run is rejected with the finding
+  `goalcheck.failed` that names the cap. The merge gate still runs after a pass: the goal check adds a condition and never
+  replaces one.
+
+Rejected: reading the command from the task text (an agent can change it), letting the agent choose or run the command and
+report the result (the model would declare success), and no cap on spend (a loop that costs without an end).
+
+Consequences: the next slices are the site (a field on the task page that shows and sets the check and a round list) and
+spend for the whole run instead of the fix rounds only. The pipeline definitions have a new step id, so a custom
+definition without it never runs a goal check.
+
+## D-072 Each kind of failure has its own retry policy, in a table in the pool config (accepted, 2026-12-02)
+
+Context: task 222. The pool had one number, `pool.onFailure.retries`, for every failure of an agent run, and one wait,
+`pool.onFailure.pauseMinutes`. A network error, a usage limit, a failed test, a failed goal check (D-071) and a timeout
+fail for different reasons and cost differently to try again. Resuming already works: a retry goes through
+`PrepareRetryAsync`, which keeps the attempt's branch and `RunCheckpoint`, so a retried step continues from there
+(`pool.retry.continue`).
+
+Decision:
+
+- **A table by failure kind.** `pool.onFailure.steps` holds rows named by `StepFailureKind` in camel case: `network`,
+  `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`. A row sets `retries` (0 to 3) for
+  the kinds that run again and `waitMinutes` (at least 1) for the kinds that pause the pool. A field that is not set keeps
+  the default of its kind.
+- **Defaults are conservative and change nothing today.** Without a row a kind uses `onFailure.retries` (1) and
+  `onFailure.pauseMinutes` (30). The one exception is `goalCheck`, whose default is 0: the goal check already loops inside
+  the run within its own caps, so a retry would pay for the same loop again. A reset time that is known still wins over
+  `waitMinutes`.
+- **One counter.** The failures counted for a task (D-037) stay one number; each failure compares it with the retries of
+  its own kind. A timeout counts `timeout.retries` free continuations first, then is an `agentFailure`. A merge conflict
+  counts `mergeConflict.retries`, the first conflict still free.
+- **The kind comes from the result.** `StepFailures.Classify` reads the run's message and the gate findings
+  (`goalcheck.failed`, `tests.build`, `tests.pass`, `greentest.failed`, `slice.failed`); the pool master still decides
+  whether a failure is the task's own, infrastructure or an Autopilot defect.
+- **Replaced:** the single use of `onFailure.retries` and `onFailure.pauseMinutes` in the pool runner. The two keys stay as
+  the base numbers of the table, so no config file breaks.
+
+Out of scope, left for follow-up tasks: a "restart from step" action in the web UI and the CLI, and a new run state machine.
+
+Rejected: a separate retry path next to the old one, and a counter per kind (more state for the same behaviour).
+
+## D-073 Scheduled prompts run as headless agents in the repository folder, one OS job each; the Claude app tasks are imported once and start off (accepted, 2026-12-01)
+
+Context: the Go-OPS project runs seven prompts on a timer as Claude app scheduled tasks (exception watches, daily
+status, weekly chat signal, nightly docs and test cleanup, weekly review). The old GoOps Autopilot showed them on
+its Automations tab from a daily export; Dev Autopilot had no place for them. The owner wants Dev Autopilot to run
+them, and expects to need timed prompts in every project (task 585).
+
+Decision:
+- An automation is a prompt with a trigger: a schedule, a single date or an event of the project. Automations and
+  their runs are per project in the workspace database, in tables their store creates (D-030).
+- Dev Autopilot runs them itself. A timed one that is on has its own OS scheduler job (Windows Task Scheduler or
+  crontab, through `IScheduler`) named `Autopilot <project> schedule <id>`. An event one has no job: the UI process
+  and `schedule tick` check the events, and each event fires an automation once.
+- A run is one headless Claude Code run in the project's repository folder: no worktree, no gate, no merge and no PR
+  of its own. The stored prompt is not changed; an event's facts, or why and next step, are put above it. The path
+  guard allows the repository folder and the extra folders of the automation, `--permission-mode dontAsk` stays, and
+  a run stops at its time limit.
+- The Claude app tasks are copied once, not synced: the prompt is edited in Dev Autopilot afterwards. An imported
+  automation starts off, so nothing runs twice. A person turns the Claude app task off and then turns this one on;
+  Autopilot never edits or turns off a Claude app task.
+
+Rejected:
+- Showing the Claude app's tasks on the tab: the Claude app keeps its schedule to itself, so the old site needed a
+  daily export. The list would be only as fresh as that export, and Dev Autopilot could not run or change a task.
+- Running them in a worktree with the gate: these prompts do not change code, and they must see the repository as it
+  is.
+
+Consequences: a run works in the folder the person works in, and nothing checks or merges what it writes. A run needs
+this computer and its Claude Code sign-in. The import needs the repository's
+`.claude/autopilot-runs/automations.json`, which only Go-OPS has.
+
+## D-074 The pull request watcher only reports and asks, and it has hard stop rules (accepted, 2026-12-03)
+
+Context: task 212. After a pull request opens, Autopilot should follow replies, votes and checks, but never loop for ever and
+never let text from a pull request drive an agent that pushes. The owner chose option A on the task: report only.
+
+Decision:
+
+- **Report only.** `PrWatcher` (`Autopilot.Core/PullRequests`) reads a pull request through `IPrTracker` and tells a person
+  through the same interface. The interface has two methods, `GetSnapshotAsync` and `NotifyAsync`; it offers no push, no
+  ready-marking and no merge, so the watcher cannot do them. A test pins the method list. The notice never goes in as a
+  comment under the pull request, or the watcher would read its own notice.
+- **What it sees.** New comments (asks a person), changed votes (asks only for a negative vote), failed check runs (asks).
+  Comments and votes that exist at the first read are the baseline and are not reported; a failed check is.
+- **Stop rules, all finite.** `PrWatchLimits`, in the style of D-071 with a default and a ceiling: 200 polls (ceiling 1000),
+  2880 minutes (ceiling 10080), 5 USD spent under the pull request (ceiling 20), a poll every 60 seconds (at least 10).
+  The failed check runs the watch reports are the first failure plus `pool.onFailure.steps.testFailure.retries` (D-072), at
+  most 4; there is no second retry table. When a limit is hit the watcher asks a person once, stops and reads no more.
+  A merged or abandoned pull request ends the watch.
+- **Cost** is read from `IPrWatchSpend`; the watcher spends nothing itself, the number is what agents spent under the pull
+  request.
+
+Not built, left for follow-up tasks: the Azure DevOps implementation of `IPrTracker` (threads exist in the client; votes and
+policy evaluations do not), a caller in the pool, and settings for the limits in the config file. Task 64 (re-read the pull
+request before `Resolved` and merge mode) stays open until merge mode is decided.
+
+Rejected: fix rounds that push to the agent branch (untrusted text would drive a pushing agent), and a retry counter of the
+watcher's own.
+
+## D-075 An agent runner declares what it can do, and a caller checks the flag (accepted, 2026-12-03)
+
+Context: `IAgentRunner` had one method and `ClaudeCodeRunner` is its only implementation. Callers assumed what Claude
+Code does (a stored session can be resumed, tokens are reported, the tool list is enforced). A second runner could not
+say which of these it lacks (task 220).
+
+Decision:
+- `IAgentRunner` gets `AgentCapabilities Capabilities` (flags: Streaming, Resume, ReportsTokens, EnforcesToolAllowList,
+  ReadOnlyRun). The default is `None`, so a runner states each capability it really has; the same interface is evolved,
+  there is no second one.
+- `ClaudeCodeRunner` declares Resume, ReportsTokens, EnforcesToolAllowList and ReadOnlyRun, and each has a test that
+  shows the behaviour behind it. It does not declare Streaming: it starts `claude -p --output-format json` and gets one
+  result when the process ends.
+- A caller checks the flag. The pipeline starts a resumable session only when the runner has Resume, even when
+  `pool.retry.resumeSession` is on.
+- Replay fixtures: a recorded output is a file under `tests/Autopilot.ClaudeCode.Tests/Fixtures`, listed with its
+  expected result in `Fixtures/replay/replays.json`, and replayed through `ClaudeResultParser`. The recordings are the
+  existing real Claude Code 2.1.332 outputs; the stream-json transcript is hand-written and says so.
+
+Rejected: a second provider before the interface had proved itself; a capability that a wrapper imitates (a runner that
+cannot resume does not get a fake session); a new interface next to `IAgentRunner`.
+
+Consequences: a new runner starts with no capabilities and gains each by implementing and testing it. Other callers
+(token budgets, the read-only roles) can check their flag the same way when a second runner exists. Real streaming is
+open: it needs a runner that reads `--output-format stream-json`.
+
+## D-076 A project can define releases; a selector filters the lists and a run of one task builds on its release's branch (accepted, 2026-12-03)
+
+Context: task 198. Work in one project often belongs to more than one release (a current one and the next), each with its
+own branch. Until now a project had one `baseBranch`, and every list showed every task.
+
+The old tool's selector was read at the previous site, read-only: one drop-down in the page header with each release found
+on the work items, the current one marked, "All releases" last; it filters the Pipeline page only, and the choice lasts
+until the page is reloaded. What is built here follows the task text and widens that (four pages, remembered per
+project); it is not a copy and is not claimed to match.
+
+Decision:
+
+- **Releases are defined by hand** in the project settings: `releases.items` (name, branch, optional tracker iteration,
+  optional start and end date, state `current`, `upcoming` or `shipped`; at most one is current) and
+  `releases.defaultForNewTasks`. Branch patterns and reading releases from the tracker are not built yet.
+- **A task has a release** by a `release:<name>` label (set by hand, or the default for a new local task), or else by its
+  tracker iteration matching the release's `iteration` (whole path or last segment). The label wins. A task that matches
+  none has no release.
+- **The selector** sits at the end of the tab row and only exists when the project has releases. It offers each release
+  with its open tasks, "No release" when some tasks have none, and "All releases". The default is the current release.
+  The choice is kept per project in the browser, so it survives a restart. Tasks, Pipeline, Inbox (list and badge) and the
+  Pool queue ask the server with `?release=`, so the counters follow the choice. Choosing only re-reads the page: it never
+  starts or changes a run.
+- **A run of one task** (`implement`) builds on the branch of the task's release, and its draft pull request targets it.
+  A task without a release keeps today's base branch.
+
+Left for the next slice: pool runs per release with `integration/<release>` and the final pull request to the release
+branch (option A of the answer on the task: one release per run, fixed at start). The tool still never opens or merges
+a pull request into a release's main branch.
+
+Consequences: a project without `releases` behaves exactly as before and sends the same requests.
+
+Slice 2 (same task), also decided here:
+
+- **Settings has a Releases section** with its own Save button (`PUT /releases`, which runs the same checks as the
+  settings file; nothing is written when one fails). It lists the releases, their iteration, dates and state, and the
+  release new tasks get.
+- **A wrong target is only flagged.** The run's recorded base branch is compared with the branch of the task's own
+  release; a difference shows as a red "Target" line in the run's gate report. A task without a release is not judged.
+  Nothing is changed or blocked.
+- **Counts follow the release.** The Pool task list and its counts take `?release=`; a finished task that is no longer
+  open has no readable release and shows under "All releases" only. The project switcher counts (Inbox and running)
+  use each project's remembered choice, or the current release when none was made.
+
+## D-077 A secret goes only to its own host, checked in code (accepted, 2026-12-03)
+
+Context: task 28. A person listed each secret and the one host it may reach and confirmed the agent may build the checks. Same record as ADR 0032; the table is `docs/SECRETS.md`.
+
+Decision:
+
+- **One check in code.** `OutboundHostGuard` compares the host of the target address with the allowed host before the request is built (https only, loopback http for local fakes). A mismatch is refused and nothing is sent.
+- **Redirects are never followed.** Clients that send a secret have automatic redirects off, a 3xx answer is an error, git runs with `http.followRedirects=false`.
+- **Hosts.** Azure DevOps token and git header: the `organizationUrl` host. Service principal client secret: `login.microsoftonline.com` only (no sovereign clouds, not configurable). GitHub token: `api.github.com` or the host of the `HttpClient` base address. Webhook address: its own configured host.
+- **One refusal test per secret** (another host refused, nothing sent; redirect not followed).
+
+Consequences: a new secret needs a code check, a test and a row in the table. A secret found going to a host that is not in the table is reported, not allowed. The GitHub connector takes its `HttpClient` from the caller, who must build it with `NoRedirectHandler()`; nothing builds the connector yet.
+
+## D-078 Task events go to another system through a command hook and an outbox (accepted, 2026-12-03)
+
+Context: task 588, the outbound half of the sync with a team's own task system (task 587 is the inbound half). Record: docs/adr/0033.
+
+Decision:
+
+- `sync.onChange` (`command`, `events`) per project, off by default. Only a task with an external id and a listed event runs the command, with the event as JSON on stdin and a 10 second timeout.
+- The command's environment is `ChildEnvironment` plus the project's `passEnvironment`, nothing else.
+- Every event is written to a persistent outbox first; an idempotency key (also in the payload) stops a second delivery, also after a restart.
+- A failed delivery is retried after 5 s, 30 s, 2 min and 10 min beside the pool; the pool never waits for it. One warning and one Inbox entry for the project while it fails.
+- `autopilot sync log` and the Settings page show the last deliveries. docs/SYNC.md has the payload, an example script and the security notes (the command is trusted config, set only by the owner).
+
+Consequences: delivery is at least once, so the receiving script must use the key.
+
+## D-079 A slice with nothing left to do is done, not failed (accepted, 2026-12-03)
+
+Context: on 3 Dec 2026 three pool tasks were parked with "the implementer made no changes" twice, with no failing test
+and no review finding. The goal of the slice was already met by earlier slices, but a slice without a change counted as a
+failed attempt, the retries were used up and the task waited for a person (task 693).
+
+Decision:
+- The implementer's schema has an optional `alreadyDone` object: a `reason` and `evidence`, a list of `file` and `line`
+  (with a short `text`). It is advice: `OutputParser.TryParseAlreadyDone` reads it, and an answer without a reason or
+  without one complete evidence entry is no claim.
+- Code decides. A slice that produces no commit goes on only when there is a claim, every evidence file exists inside the
+  worktree (never in `.git`) with the named line, and the slice's build and tests, which run before the commit, passed.
+  The slice is then marked done by an empty commit with the usual slice marker and the evidence in its body. The run
+  log and the task history say "done without changes". The last slice goes on to the reviewer and the gate as any other.
+- Everything else keeps today's behaviour: the slice fails, the pool retries, then parks. The park reason now ends with
+  the implementer's own reason (its claim, else its summary and doubts, 400 characters at most). A claim followed by a
+  failing build or test keeps the one extra round and shows the claim in the stop reason.
+- A retry on a kept branch whose earlier attempt already holds the slice (D-069) is unchanged.
+
+Rejected: counting a slice done on the claim alone; running a second agent to ask whether the goal is met; a new slice
+state on the Pool page (the marker commit and the log are the record).
+
+Consequences: one more optional field in the implementer's answer, which older runs and recorded answers do not have.
+
+## D-080 A gate command that times out is an infrastructure stop, not a task failure (accepted, 2026-12-03)
+
+Context: task 694. Tasks 679 and 685 were parked for "tests failed" and "test count dropped" after the head test run hit the fixed 30 minute timeout under four busy slots. Same record as ADR 0034.
+
+Decision:
+
+- **No verdict from a timeout.** A setup, build or test command that runs out of its time throws `GateTimedOutException`: no `tests.pass`, `tests.build` or `tests.count` finding, partial result files are not read, the run is not cached as a base result.
+- **Pool treatment.** `InfrastructureErrors` recognises the text "The gate timed out after N minutes ...": the task stays queued, no retry is used, the pool pauses like for a network error.
+- **Configurable.** `gate.commandTimeoutMinutes`, default 30, 1 to 1440, refused outside that range like `roles.<role>.timeoutMinutes`.
+
+Consequences: a real hang is retried after the pause instead of rejected after two tries. Doctor keeps its own fixed build time.
+
+## D-081 Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm (accepted, 2026-12-03)
+
+Context: task 213. A person points at lines of a run's diff and the agent reworks exactly that. The owner chose Azure
+DevOps only, and a run only after a confirm click. Full record: ADR 0035.
+
+Decision:
+
+- **The diff lines are drawn by the app**, in a "Changed lines" section under the explainer frame of the System diff
+  tab (the frame is sandboxed and cannot host an editor). GET /runs/{id}/diff-lines parses the run's branch against
+  the base branch; a branch that cannot be read is an error with a reason, never an empty list.
+- **Comments** (task, run, file, side, line, text, author, time) are kept in the project's data folder. Edit and delete
+  work until the comment is sent into a rework run; then it is read-only with the run number.
+- **The mirror is Azure DevOps only** and writes one pull request thread per comment, idempotent by the comment id. An
+  edit is not posted again; a delete removes only the local copy. A failure keeps the comment as "Not sent to PR" with
+  the reason and "Send again". Other trackers and runs without a pull request stay local, and the section says so.
+- **A rework starts only from the confirm dialog** (POST /tasks/{id}/rework with confirm and the listed comment
+  ids): one run of the same task on its existing branch (implement --rework-file), the comments as the instruction,
+  each prefixed with ile:line. The server refuses with 409 while a run of the task is active or when a listed comment
+  is already locked. Comment text is data for the agent, never a command.
+
+Consequences: a person should check that posting comment text to the pull request is acceptable for their
+organisation, and that threads do not follow edits or deletes. The run number shown on a locked comment is the id of
+the job that took it.
+
+## D-082 Research proposals stay in the feature's group (accepted, 2026-12-04)
+
+Context: a research task created its proposals as tasks without a parent, so a feature split into tasks by research
+could not be seen or run as one group; a person had to find the proposals one by one.
+
+Decision: `PipelinePoolResearch` creates each proposal as a child task: in the research task's group when it has one,
+under the research task itself when it has none. The proposals still get the label `proposal` and nothing puts them
+in the pool.
+
+Consequences: a feature is one group page (description, research task, proposals) with one "Run pool for this group".
+A group run adds only leaf tasks: a research task without a group becomes the group, so the run takes only its
+proposals; a research task inside a group is a leaf, so a person closes it before the group run, or it runs again.
+
+## D-083 One task panel at the top, and a group is found and opened like a task (accepted, 2026-12-04)
+
+Context: D-045 opened the panel level with the view. On the Tasks page the list changes shape when a task opens, so
+the panel landed in the middle of the page. A group opened in its own panel without the Pipeline and System diff
+tabs, and the Tasks search counted a group found by its number but drew no row for it.
+
+Decision: the panel always shows at the top of its column; when that top is above the screen the page scrolls up to
+it (`revealPanel` in `pipeline.js`). Tasks and Pipeline open the same tabbed panel for a task and for a group; only
+the first tab differs. The Task tab of a group is the group view (its tasks and buttons, `renderTaskTab` in
+`tasks.js`). A search that matches a group shows the group row with all its tasks. Only the search does: a chip
+(State Open, say) never keeps a whole group, so an open group shows only its tasks that pass the chips (`keptIds`).
+
+Consequences: picking a task far down a long list scrolls the page up to the panel, so the clicked row leaves the
+screen; the row stays marked and Close returns to the list. D-045 is superseded; `overflow-anchor: none` stays.
+
+## D-084 A research proposal carries its own acceptance tests (accepted, 2026-12-04)
+
+Context: the research agent wrote the acceptance tests of each proposal only in the report (`research/<n>.md` in the
+workspace, outside the repository) and the proposal task said "Acceptance tests are under task A in the report".
+Triage and the pool master read the task and the repository, never the report, so they had no contract: task 724 was
+parked for a person, and the pool master answered the other three by making up tests of its own.
+
+Decision: each proposal in the research answer has `acceptanceTests` (required in the schema), and the prompt says a
+proposal never refers to the report or to another proposal. `PipelinePoolResearch` writes them into the task as its
+`## Acceptance tests` section (`AcceptanceTestsSection.Render`).
+
+Consequences: a proposal from research is a task triage can mark agent-ready on its own. The report still lists the
+tests for a person who reads it; the task is the copy the agents work from.
+
+## D-085 Research reads the pool's integration branch in its own worktree (accepted, 2026-12-04)
+
+Context: the research agent ran in the project folder. It read untracked files there (drafts under `docs/knowledge/`
+that were never committed), and proposal 738 named them as files to change. The implementer works on the integration
+branch, where those files do not exist, so the task would park for a person.
+
+Decision: in a pool run `ResearchRunner` resolves the integration branch and runs the agent in a detached worktree of it
+(`@research-<id>` under the worktree root), removed after the run, the same way the pool master reads the branch
+(`PoolMaster`, `@master-`). Without git or a branch it keeps the project folder.
+
+Consequences: research sees exactly what the implementer will see. Work that exists only in the project folder is
+invisible to it until it is committed.
+
+## D-086 The task description shows the Spec mockup in a sandboxed frame (accepted, 2026-12-05)
+
+Context: the Spec step writes `### Mockup` with a link to `docs/design/task-<id>-mockup.html`. The link is relative, so
+the description showed it as plain text, and a person had to find the file on a branch to see the mockup.
+
+Decision: `GET /api/projects/{key}/tasks/{id}/mockup` reads that file from git (`TaskMockups`): the task's newest run
+branches first, then the pool's integration branch, then the base branch. It is served with a policy that allows no
+scripts and no requests (`default-src 'none'`, `sandbox`, `frame-ancestors 'self'`). In the description, a link whose
+target is exactly that path becomes a frame with `sandbox` (no `allow-same-origin`, no `allow-scripts`) plus a link
+that opens the page in a new tab. Other relative links stay text.
+
+Consequences: a mockup that needs JavaScript or loads pictures from the network shows without them. The Spec agent
+already draws static pages with inline styles, so nothing changes for it.
+
+## D-087 A panel shows the next step, not every action (accepted, 2026-12-05)
+
+Context: the task panel showed every action at once (Start now and Add to pool as links, Edit, Triage, Close task on
+the Task tab, Edit task and Triage again in the head, Implement now and Add to the pool in the Pipeline banner), in
+four looks and under two names for the same action, with nothing saying which one to press. The group panel had four
+equal buttons with its main one, Run pool for this group, last.
+
+Decision: one next-step bar under the title, the same on every tab: the state in a sentence, one primary button for
+the next step, a second only when there are two real choices, the rest under a ⋯ menu in a fixed order. Edit becomes a
+pencil next to the text it edits. The group panel shows its progress and "Run N ready". All panel buttons use the
+`.bt` system. The rules and the table per state are in `docs/knowledge/ui/panel-actions.md`; the drawing is
+`docs/design/panel-actions-mockup.html`.
+
+Consequences: Re-triage and Close take two clicks except when they are the next step. The panels show three new
+facts: the place in the pool queue, how long a running step runs, and a group's progress.
+
+## D-088 The Automations page uses the shared base (accepted, 2026-12-05)
+
+Context: the Automations tab (task 585, D-073) was drawn before the shared base settled. It had its own header, a table
+with small faint column titles, the old `primary` / `sm` / `danger` buttons, its own panel head, an empty state outside
+any panel, and a stray "null" text under the header when there was nothing to import (the page called the browser's
+`append` with a missing banner). It did not look like Tasks, Pipeline, Pool or Inbox.
+
+Decision: visuals only, the same fields and data. The header is the Pool page's (h1, state chips, the scheduler hint, the
+live indicator and New schedule on the right). The list is a `.panel` with the `.sort-head` column row. Every button is
+from the `.bt` system: one primary per view (Save or Create in the panel, New schedule in the empty state), Delete is
+`.bt.dz`, the days are a `.bt-seg`, the MCP servers are `.bt` toggles. The side panel is the Pipeline's (`.rp`,
+`.rp-head`, `.xbtn`, `h4.sec` for Runs). The empty state sits in a panel with the templates as `.bt` buttons. Parts that
+may be missing go through `put`. Drawing: `docs/design/automations-look-mockup.html`.
+
+Rejected: a button style of the page's own; it would make the page differ from the others again.
+
+Consequences: `AutomationsPageTests` fail when a button leaves the `.bt` system or a second primary appears. The
+automations proposed with this change (close merged tasks, pool run report, stale task triage, GitHub intake) are tasks
+763-766; they need task 762 first, because a scheduled run cannot call the Autopilot CLI today.
+
+## D-089 The tab icon is the brand ring with the gate dot (accepted, 2026-12-05)
+
+Context: the tab icon was a blue square with a white "A", unlike the blue ring the header shows as the brand. The owner
+picked one of five drawn options (the ring, the ring with a gate dot, the step dots, a heading dial, the gate dot with
+an Inbox badge).
+
+Decision: `favicon.svg` is the header's ring with a green dot inside: work that passed the gate. It uses the token
+colours, with the dark ones under `prefers-color-scheme: dark`, so it reads at 16 px on light and dark browser tabs.
+
+Rejected: the step dots and the heading dial (they blur at 16 px), and a red Inbox badge on the icon (a new behaviour;
+the Inbox tab already shows the count).
+
+Consequences: the icon follows the system theme, not the site's own theme switch. `LookBaseTests` checks its colours
+against the tokens.
+
+## D-090 The Automations form shows the fields of its trigger (accepted, 2026-12-05)
+
+Context: the form of task 585 built a Trigger select, the event fields and Why and Next step, but never put them on the
+panel, and its selects called a `sync()` that did not exist. Changing Repeats threw, the days of the week never showed,
+and an automation that runs once or on an event could be made only with the CLI. The server already took every field.
+
+Decision: the form shows Trigger under Name and only the fields of the picked trigger. A schedule: Repeats and At, and
+Days for "days of the week". Once: Date, At, Why and Next step. On an event: the event, and the label for "a task gets a
+label". The save sends what the trigger needs: repeat `none` and the date for once, the event kind (an empty one turns an
+event trigger off) and its label for an event, why and next step only for once. A group of buttons (Days, MCP servers)
+sits in a `div.f`, not a label, because a click on a label's text presses its first button.
+
+Consequences: `AutomationsPageTests` checks which fields each trigger shows and what each save sends.
+
+## D-091 A confirm dialog opens on its default button (accepted, 2026-12-05)
+
+Context: `ask` in `dom.js` left the first focus to `showModal`, which puts it on the first field of the body. In the
+Run pool dialog that is the optional "Most tasks" field: it lit up with a focus ring as if it had to be filled in,
+while the usual answer is to leave it empty and confirm.
+
+Decision: `ask` moves the focus to its confirm button after `showModal`, so Enter confirms with the defaults. A
+`danger` dialog starts on Cancel instead, so Enter never deletes or stops something by accident.
+
+Consequences: every confirm dialog behaves the same; a field in a dialog body gets the focus only when the person
+clicks or tabs to it.
+
+## D-092 The Knowledge page opens on what waits for a person (accepted, 2026-12-05)
+
+Context: the Knowledge page was the last page on the old look. Its column head held the title, the count and three
+buttons in 340px, so "Knowledge" broke into letters; the right pane showed every proposal with its full diff at once,
+named by its path and a kind such as "ChangeEntry"; the pending pull request listed its files above the list; tag chips
+cut the titles; the reader printed Markdown tables as raw pipes; and the paid repository analysis sat under 57 rows.
+
+Decision: the page asks what a person comes for. Reviewing what agents propose is the one job that waits on someone, so
+the page opens on it: a "Proposals to review" row at the top of the list and a queue on the right with one next-step bar
+per proposal (the D-087 style): Change "entry title", New entry "title", Needs a rewrite or Out of date (the server
+found the diff no longer fits the file, so only Reject is offered), the reason, the source tasks, Reject and Accept;
+Accept shows "Saving to the pull request…" at once, because the commit and push take many seconds; only the first is open, a long diff shows 14 lines and "Show all", and after a decision the next one
+opens. A bar above the columns holds the counts (entries, proposals that wait, changes pending in the pull request, its
+files behind a toggle) and the page actions (New entry the one primary, Add skill, Analyze the repository as a text
+button, hidden when the build has no analysis). The list shows whole titles; a pending file gets a dot. The reader puts
+the title first, one line of facts, Edit as a pencil and Delete as the red outline button; a generated page and a page
+with a pending change get a bar. The shared Markdown renderer draws tables, so task descriptions get them too. All
+buttons are the `.bt` system. Rules: `docs/knowledge/ui/knowledge-page.md`; drawing: `docs/design/knowledge-page-mockup.html`.
+
+Consequences: no new data on the page. Two ideas that need dates on `/kb/tree` are tasks 760 (a "Changed this week"
+group) and 761 (a marker for entries not reviewed for a long time).
+
+## D-093 The knowledge base pull request is titled like a pipeline one, and an accepted ADR takes a free number (accepted, 2026-12-05)
+
+Context: pull request #175 (knowledge base updates) could not be merged. Its title came from the default title template,
+`[autopilot] Knowledge base updates`, which the repository's title check refuses, while the pipeline titles its own
+pull requests as conventional commits. And three accepted ADRs were all named 0034, next to a 0034 already on main:
+the keeper picks the number when it writes a proposal, and accept wrote that name as it was.
+
+Decision: the knowledge base pull request takes the title the pipeline would give (`docs(kb): knowledge base updates`
+with conventional commits, else the title template). On accept, a new ADR whose number is already taken in the ADR
+folder of the branch gets the next free number, in its file name and its heading.
+
+Consequences: a repository that checks titles accepts the pull request; records accepted together never share a number.
+References to the old number inside the text of another proposal are not rewritten.
+
+## D-094 A new integration branch starts from origin when the local base is only behind (accepted, 2026-12-05)
+
+Context: the pool run of group #767 cut `integration/20261205-group-767` from the local `main` of the project folder,
+which nobody had pulled: it was more than 25 merges behind `origin/main`. Every task of the group built on old code,
+and triage parked the main task because the spec files it names were merged after that commit.
+
+Decision: the integration branch is created from the same base the task branches use (`ResolveBaseAsync`):
+`origin/<base>` when the local branch is behind it and has no commit of its own, else the local branch. The final PR's
+changed files are compared against that base too. The local branch is never changed.
+
+Consequences: a stale project checkout no longer makes a pool run build on old code. A local base with commits of its
+own is still used as it is, as for task branches.
+
+## D-095 A merged or closed knowledge base pull request ends what was pending (accepted, 2026-12-05)
+
+Context: the Knowledge page showed "1 change pending in PR #175" after #175 was squash-merged. Pending was the diff of
+the touched files against the base branch; a squash merge leaves the branch with its own copies, and #200 changed
+`docs/adr/README.md` on main again, so the diff never became empty and the stored state still named #175. The next save
+would also have failed: merging main into the branch conflicts on such a file (add/add or the same lines).
+
+Decision: the publisher is asked for the state of the stored pull request (`gh pr view --json state`, the Azure DevOps
+status) when the branch differs from the base branch. Merged or closed means nothing is pending: the stored number is
+cleared and the branch head is kept with that answer, so later reads do not ask again; an "open" answer is kept 30
+seconds. A publisher that cannot answer counts as open. The next save asks afresh and, when the pull request is no
+longer open, starts the branch again from the base branch with a merge commit that takes the base branch's files, so the
+push stays a fast-forward and nothing conflicts.
+
+Consequences: a closed (not merged) pull request drops its changes from the page and the next pull request; they stay in
+the branch history. A page opened within 30 seconds of a merge may still show the old pull request once.
+
+## D-096 Running now follows a research task step by step and keeps a finished task for two minutes (accepted, 2026-12-05)
+
+Context: in the demo video of feature #767 the research task showed one frozen "Working" on the Pool page (the first of
+the four implementation steps) for its whole run, then vanished from Running now when the report was ready, so nobody
+saw it move or end. Merged tasks vanished the same way.
+
+Decision: a research run reports its own stages, `research` while the agent reads and searches and
+`research, adding proposals` while its proposals become tasks, and the slot stepper shows them as Research, Proposals,
+Report. The pool status lists the tasks that merged or got their report in the last two minutes (`finished`); Running
+now shows each as a muted "done" row with every step done and "Merged" or "Report ready".
+
+Consequences: the research step itself is one long agent run, so its dot stays on Research for most of the run, with
+the time beside it. The agent's single actions are not shown in the row.
+
+## D-097 An acceptance gap gets a fix round in the gate, and triage slices only past the size limits (accepted, 2026-12-05)
+
+Context: task 768 (group #767) ran as three slices, passed review and the gate with 5790 green tests, then publishing
+refused it because two acceptance tests counted as not covered. The pool master sent it back, the task was triaged
+again into four new slices and started over: about three hours of work on a second lap. The project allows 40 files
+in one round, so the slices were not needed either.
+
+Decision: the gate computes the acceptance results as before; a failed or not covered acceptance test gets the gate's
+one fix round on the same branch, also when the gate passed. The implementer gets each gap with its reason as a point
+to fix, and the reviewer reads the change again so its new status counts. Triage gets the size limits of one round in
+its prompt and plans slices only when the change would go past them.
+
+Consequences: a gap still open after the round is refused at publishing as before, and the pool's retry rules apply.
+A big task now usually runs as one implementer run and one review; it may take longer per run but saves the runs and
+test runs of the slices.
+
+## D-098 Test repositories are copied from a template built once per test host (accepted, 2026-12-06)
+
+Context: the CLI test project took 25 to 31 minutes on a loaded Windows computer, and almost all of it was starting
+`git` processes: about 11,100 per run, of which about 4,000 only set up test repositories (`git init`, config and a
+first commit, 9 calls each). Measurements are in `docs/knowledge/testing/test-repositories-from-templates.md`.
+
+Decision: `TestRepo.CreateAsync` builds each set of files once per test host in a template folder and copies the
+folder for every test. A test class does not run `git init` and a first commit itself. Rejected: more test threads (no
+gain on a saturated computer, and the limit of four protects the pool tests), a fake git for the pipeline tests, and
+merging tests.
+
+Consequences: tests that only need a repository start no process to get it; the command tests run more than twice as
+fast. Pipeline, eval and pool tests gain less because their `git` calls are the product's. Copies of one template
+share commit hashes.
+
+## D-100 A commit drops install folders and run output in one git call, and a git client reads core.longpaths once (accepted, 2026-12-06)
+
+Context: on a loaded Windows computer each `git` process takes 0.25 to 0.6 s to start, and a pipeline run starts
+about 40. A commit of a run reset install folders and run output in two `git reset` calls, and every worktree add
+read `core.longpaths` again, although nothing in Autopilot turns it off. Measurements are in
+`docs/knowledge/pipeline/git-processes-per-run.md`.
+
+Decision: one `git reset` with both pathspec lists; a pathspec that matches nothing does not fail it. A `GitClient`
+that has seen `core.longpaths` on, or turned it on, does not read it again; a new client reads it. Rejected: skipping
+the base fetch when the project has no remote, because finding that out costs a `git remote` call in every project
+that has one.
+
+Consequences: about one `git` process fewer per commit and per worktree add after the first. A person who turns
+`core.longpaths` off while a client lives is not corrected until the next client; worktree adds still pass
+`-c core.longpaths=true`.
+
+## D-099 Test databases keep their journal in memory, and the tasks page harness builds its folder once (accepted, 2026-12-06)
+
+Context: a two-minute Microsoft Defender recording on 6 Dec 2026, with pool gate runs going, showed 57,605
+real-time scans and 263 s of scan time, mostly files closed by test hosts: 15,325 scans of `.js` files (124 s), from
+the Web tests that copy the page modules into a new folder per test, and 26,511 scans of `.db-journal` files (81 s),
+from SQLite test workspaces. `git.exe` hardly appeared. Human chose a fix in the tests over antivirus exclusions.
+
+Decision: `SqliteJournal.InMemory` (internal to Autopilot.Core) makes every connection that Autopilot opens use
+`PRAGMA journal_mode=MEMORY`. Only the Core, Web and CLI test projects turn it on, in a module initializer; product
+defaults do not change, because a journal in memory can leave a database broken after a crash. `TasksHarness` copies
+the page modules, the fake DOM and the harness scripts into one folder per test host and runs every scenario there;
+the folder is read only after it is built and deleted when the host ends.
+
+Consequences: a test workspace writes no journal file, and the tasks page tests copy about 115 files once per host
+instead of per test. Other Web test classes still copy a few modules per test. A test that needs the real journal
+behaviour must turn the switch off in the `ProcessState` collection and restore it.
+
+## D-101 Git reads run in-process with libgit2; git.exe keeps every write (accepted, 2026-12-06)
+
+Context: `GitClient` started one `git.exe` per operation, 80 to 600 ms each on the Windows computer that runs the pool;
+one run of the CLI tests started 11,917 git processes and one pipeline run 41 of its own. Measurements are in
+`docs/knowledge/pipeline/git-reads-in-process.md`.
+
+Decision: ref, commit, tree, config and repository-root reads in `GitClient` run in-process with LibGit2Sharp, opening
+the repository for each read; worktrees, add, reset, status, commit, merge, diff, fetch and push stay on `git.exe`.
+A repository libgit2 cannot open, and any read that fails in libgit2, is answered by `git.exe`. A fetch from a remote
+that is not configured returns git's error line without starting git. The full record is ADR 0047.
+
+Consequences: the CLI tests start 7,356 git processes instead of 11,917 and a pipeline test 20 of its own instead of
+41; reads are the cheap calls, so the time saved is smaller than the count. Autopilot ships libgit2's native library
+(GPLv2 with the linking exception). `worktree prune` after each remove stays: it also clears worktrees deleted outside
+git, and the pool reuses worktree paths.
+
+## D-102 The implementer may git rm files inside its writable paths (accepted, 2026-12-06)
+
+Context: the implementer could not delete a file, so a reviewer finding that asked for a deletion came back every
+round (task 762 looped for about five hours). Full record: `docs/adr/0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md`.
+
+Decision: the tool policy allows `git rm [-q|--quiet] [--] <file>...` for a role with writable paths and a write tool;
+each path passes the Write checks. Folders, patterns, `..` and other options are denied. Rejected: plain `rm`, a
+Delete tool of our own.
+
+Consequences: no path becomes writable that was not; a change to Write checks must also be made in the git rm check.
+
+## D-103 End-to-end test classes carry a trait, and a local run may leave them out (accepted, 2026-12-06)
+
+Context: after D-098 the CLI test project still spent about three quarters of its time in 19 classes that run the
+whole pipeline, a pool run or an eval run against a real repository, each test starting dozens of `git` processes.
+A person waited for them on every local run.
+
+Decision: these classes have `[Trait("Category", "E2E")]`. A local run while working may use
+`dotnet test --filter "Category!=E2E"`; before a push and in CI on all three systems, `dotnet test` runs everything.
+No test is skipped, removed or made conditional. A new class of this kind gets the trait.
+
+Consequences: a local run without the end-to-end classes finds most mistakes in minutes; a mistake that only those
+classes catch shows in the full run before the push or in CI.
+
+## D-104 The task id can start the first line of the agent's commits and pull requests, as a separate style (accepted, 2026-12-06)
+
+Context: the agent's commits and pull request titles were `type(scope): subject` with the task id only in a
+`Refs: #<id>` footer, and the group pull request was `feat(pool): merge N tasks from <branch>`. In a list of
+commits or pull requests the task behind a line could not be seen without opening it. The owner asked for the id
+at the start, `#784 fix(gate): subject`, the form the owner's other projects use (`#{id} Short description`).
+
+Decision: a third `commitStyle`, `id-conventional`, writes `#<id> ` and then the conventional header in every
+commit the pipeline makes (round 1, review rounds, the mockup, the failing tests, unfinished work) and in the
+draft pull request title; the whole first line still fits in 72 characters. The `Refs:` footer is left out in
+this style, since it would repeat the first line. The final pull request of an integration branch starts with the
+group's id when the branch is a group's (`...-group-767`), else with the task's id when one task was merged. An id
+that is not a task id (the knowledge base branch's `kb/updates`) gets no prefix. Commits pass
+`--cleanup=whitespace`, so a `commit.cleanup=strip` setting does not drop a first line that starts with `#`. This
+repository's commit-msg hook and pull request title check accept an optional `#<digits> ` before the type.
+Rejected: changing the `conventional` style, because the usual commitlint hooks of other projects reject a subject
+that does not start with the type; the default stays `conventional`.
+
+Consequences: a project switches by setting `"commitStyle": "id-conventional"`. The ids are local Autopilot ids,
+not GitHub issue numbers, so on GitHub a `#784` in a title may link to an unrelated issue or pull request.
+
+## D-105 A merge that finds the integration branch checked out is not a failure of the task (accepted, 2026-12-06)
+
+Context: a person had the integration branch of group run 767 checked out in a worktree of their own. Task 762
+passed review and the gate and was published; its merge then stopped with "The integration branch ... is checked
+out in ...". The pool recorded the run as failed, left the task for a person, and the next start ran implement,
+review and gate again on one more of the task's 8 budgeted runs. The cause showed only at the merge step.
+
+Decision: `autopilot pool run` checks at its start, and `autopilot doctor` in an `integration branch` line, whether
+the integration branch is checked out in a folder that is not the pool's own; if so they name the branch and the
+folder and no task starts. When the merge step finds it, the task is parked with the park code `MergeWaiting`: no
+failure is counted, the run stays published and the checkpoint keeps the gated head. The re-check or a person puts
+the task back, and that pass only merges, as long as the task text is the same and the task branch still points at
+the gated head; no agent runs and no run of the task's budget is used. Full record: ADR 0051. Rejected: waiting
+inside the merge step, moving the branch under the person's folder, and reusing the held-lock park code.
+
+Consequences: `CONTRIBUTING.md` tells people to use `git worktree add --detach <folder> <branch>` and
+`git push . HEAD:<branch>` for a manual merge. A detached checkout left behind is not detected.
+
+## D-106 The gate does not build for a rejection it already knows; a cut-off test run is not judged; waiting is not the task's time (accepted, 2026-12-06)
+
+Context: task 762 ran for about 13 hours. Its reviewer said RequestChanges and its implementer wrote "I did not fix
+the finding", yet the gate built and ran the full suite (40 to 60 minutes) before it rejected, three times. A gate
+whose test process was killed reported "Test count dropped from 5929 to 5208", and the master passed that on as a
+finding. The gate also waited 27 minutes for the gate of task 779 on the same base, and that counted against the
+task's 24 hours.
+
+Decision: (1) when the reviewer's verdict for the head is missing or not Approve, the gate rejects on the evidence and
+the diff without building or testing, and says "not built or tested: the reviewer did not approve this head" in the
+gate log and `gate.json`; an approved head runs as before. (2) A fix round for reviewer findings that commits nothing,
+or whose implementer lists the finding in `notFixed` while the reviewer still asks for changes, ends the run for a
+person: the pool parks the task (`FindingStands`) without a master run or a retry. (3) A branch test command that
+fails while its result files name no failed test was cut off: the first time the gate stops like a timeout and runs
+again, a second time it is the finding `tests.cut-off`; `tests.count` is never reported for it. (4) The time a gate
+waits for another task's base result is measured, logged, stored as the step `gate-wait` and left out of the task's
+hours. Record: ADR 0052.
+
+Consequences: a head without approval costs seconds at the gate. A head the reviewer rejected has no green commit, so
+the next attempt starts from the kept branch. The pipeline page does not show `gate-wait` yet.
+
+## D-107 The self-check writes task signals, and the master decides once per problem (accepted, 2026-12-06)
+
+Context: the self-check (D-039) looks at the pool as a whole, so a task that goes in circles is not seen while
+other tasks merge: task 762 got the same reviewer finding in round after round on an unchanged head. D-039 also
+left the automatic actions for later. This extends D-039; the full record is ADR 0054.
+
+Decision: at each self-check `TaskSignalSensor` reads the stored run data of every running task and appends a
+`TaskSignal` pool event (task, kind, verdict, head, facts, evidence paths) for: the same reviewer or gate finding
+twice on an unchanged head (`same-finding`, problem); the gate next or started without an Approve for the head
+(`gate-without-approve`, warning); no new commit for `pool.taskSignalNoCommitHours` (default 3; `no-commit`,
+warning); more than half of the budget used and no gate passed (`budget-half`, warning). One signal per task,
+kind and head. No model call, no change, in both modes. While Autopilot mode is on, a problem signal gets one
+decision of the pool master from a closed list (park, one more attempt with a note, leave), checked by code,
+stored as a `task-signal` decision with Undo; person topics, security and risk paths are parked without the
+model. `autopilot pool signals` and the Pool page show the signals.
+
+Consequences: a stuck task is seen with its facts within one self-check after the second round, and in Autopilot
+mode it stops spending runs. The strongest action is a park. The head of a review round is not stored, so after a
+restart the sensor sees a repeated finding one round later.
+
+## D-108 The pool renumbers a task's ADR when another record took its number (accepted, 2026-12-06)
+
+Context: parallel pool tasks each pick "the next free number" for a new record in `docs/adr`, from the commit they
+started on. Task 762 and another task both wrote 0047; the files have different names, so the merge had no conflict
+and the branch held two records numbered 0047. `AdrStructureTests` failed, a triage note said "use 0048", the agent
+could not finish the renumbering, and the task looped for hours. A person renumbered by hand twice more that day.
+
+Decision (ADR 0053, [the record](docs/adr/0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md)):
+`AdrNumberRepair` runs in code after the pool merges the base branch into a task branch (the catch-up before the
+gate, and the merge that continues a kept attempt) and after it merges a task branch into the integration branch.
+A record that is neither on the other side of the merge nor in the merge base is the task's. When such a record
+shares its number with a record that is not the task's, it moves with `git mv` to the highest number plus one; its
+heading, its row in the index, links to its file and the words `ADR NNNN` on the task's own lines follow; the step
+commits `docs(adr): renumber NNNN to MMMM`. Nothing to renumber means no change and no commit. `docs/adr/README.md`
+and `DECISIONS.md` merge as a union (`.gitattributes`), so two tasks that both append to them do not conflict. The
+prompts tell agents not to renumber by hand. Rejected: a placeholder name until the merge, because it changes the
+file name rule, the validator, the Decisions page and the knowledge keeper.
+
+Consequences: a number an agent wrote outside the repository (a summary, an earlier pull request body) can differ
+from the final one. The `D-NNN` numbers of this file are picked the same way and are not repaired.
+
+## D-109 A scheduled run may call the Autopilot CLI of its own project (accepted, 2026-12-06)
+
+Extends D-073. Context: a scheduled run could not call `autopilot`, and the `autopilot` on PATH may be an older global
+tool. The automations that close merged tasks, report on the pool, triage stale tasks and run the GitHub intake need the
+CLI of the build that runs them. Record: ADR 0055.
+
+Decision: the child gets the running build's folder first on PATH, `AUTOPILOT` and `AUTOPILOT_WORKSPACE`. For scheduled
+runs only, nine commands are allowed, each with `--project <own key>` fixed: `task list`, `task show`, `task comment`,
+`task close-merged`, `list`, `pool status`, `runs`, `intake github`, `stats`. The tool policy denies a second
+`--project`, the `--project=other` form, any `--workspace`, a command without the fixed project, `pool run`,
+`task close <id>` and the shell metacharacters. The implementer's commands are unchanged.
+
+Consequences: a run can comment on and close merged tasks of its own project, never start a pool, merge, delete or
+change settings, and never reach another project.
+
+## D-110 A small change after a passed gate is a delta attempt on the gated head (accepted, 2026-12-06)
+
+Context: task 703 passed review and the gate, and its merge then conflicted in one file because the integration
+branch had moved a minute earlier. The pool wrote the conflict into the task text. The stored triage and the run
+checkpoint count only for the hash of that text, and the merge step deleted the checkpoint, so the task was triaged
+again, implemented in full, reviewed as a whole and gated again, with unchanged requirements and approved code.
+
+Decision (ADR 0056, [the record](docs/adr/0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md)):
+a passed gate with an approving review is kept as `gated.json` in the run folder (`GatedRecord`: the task text and its
+hash, the gated head, the approved review rounds). A merge conflict is no longer written into the task text: the merge
+step notes it in `gated.json` and the pool writes a `DeltaAttempt` event, so no triage runs. The next attempt is a
+delta attempt: the existing continued attempt on the kept branch, merged with the integration branch by the existing
+conflicts step, without a new implementer run when nothing else is open. Its reviewer reads `git diff <gated head>
+<head>` limited to the files that conflicted or differ from both the gated head and the base. The gate runs as before;
+`Evidence.Delta` carries the earlier approved rounds, `evidence.review` needs them and the current verdict to be
+approvals, and `PULL_REQUEST.md` lists the rounds. Limits in code: only a head that passed the gate and is on the kept
+branch; a delta on a risk path or a protected path, or a conflict resolved by keeping only the task's version, gets
+the review of the whole change; the attempt is one run of the task's budget. A person's edit of the task text after a
+passed gate takes the same path when triage, shown the gated text, answers `sameScope` (stored by code as
+`TriageResult.SameScopeAs`, the hash of the gated text); otherwise the full flow runs. Rejected: leaving the note in
+the text but out of the hash; an unlimited diff since the gated head; no review of a conflict resolution; a second
+merge mechanism; keeping the gated result in the checkpoint.
+
+Consequences: `gated.json` is one more file of a run folder and `evidence.json` can hold a review history. Files the
+delta did not touch rest on the earlier approval and on the gate's build and tests. The triage schema has `sameScope`.
+
+## D-111 A scheduled run may add process-improvement tasks, move them in the pool and read its run folders (accepted, 2026-12-06)
+
+Extends D-109. Context: the daily process review (schedule `process-review`) must read the project's run folders, add
+tasks and put a critical one first in the pool. Owner's answer (6 Dec): option A. Record: ADR 0057.
+
+Decision: `pool decisions` and `pool parked` are allowed; `task add` only with the fixed `--label process-improvement`;
+`pool add` and `pool move` only with the fixed `--require-label process-improvement`, which makes the CLI refuse, and
+change nothing, for a task without the label. A second `--label` or `--require-label` is denied. `pool remove`, `pause`,
+`resume`, `unpark`, `clear` and `run` stay denied. The policy gets `ReadOnlyFolders` (Read, Grep, Glob, never writes): a
+scheduled run gets its own project's `out` folder, so another project's runs stay unreachable. The prompt is
+`docs/schedules/process-review.md`. `task add` and `task comment` accept several unquoted words.
+
+Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.

@@ -7,11 +7,14 @@ namespace Autopilot.Core.Knowledge;
 /// <summary>Stores knowledge base proposals in the workspace database. It never reads or writes knowledge base files.</summary>
 public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTimeOffset>? now = null)
 {
-    private const string Columns = "id, kind, target_path, content, reason, source_task_ids, status, created_at, decided_at";
+    private const string Columns = "id, kind, target_path, content, reason, source_task_ids, status, created_at, decided_at, rewrite_reason, keeper_prompt_version";
     private readonly Func<DateTimeOffset> _now = now ?? (() => DateTimeOffset.UtcNow);
 
-    /// <summary>Adds a pending proposal; returns null when an equal one was rejected before or is still pending.</summary>
-    public KbProposal? Add(KbProposal proposal)
+    /// <summary>
+    /// Adds a pending proposal; returns null when an equal one was rejected before or is still pending.
+    /// <paramref name="rewriteReason"/> marks it "needs a rewrite" (it cannot apply to the files as they are).
+    /// </summary>
+    public KbProposal? Add(KbProposal proposal, string? rewriteReason = null)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         using var connection = workspace.Open();
@@ -25,11 +28,11 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
         var created = _now();
         Db.Execute(
             connection,
-            "INSERT INTO kb_proposals (project_key, kind, target_path, content, reason, source_task_ids, status, fingerprint, content_hash, created_at) VALUES ($p, $k, $t, $c, $r, $s, 'pending', $f, $h, $at)",
+            "INSERT INTO kb_proposals (project_key, kind, target_path, content, reason, source_task_ids, status, fingerprint, content_hash, created_at, rewrite_reason, keeper_prompt_version) VALUES ($p, $k, $t, $c, $r, $s, 'pending', $f, $h, $at, $w, $v)",
             ("$p", projectKey), ("$k", proposal.Kind.ToString()), ("$t", proposal.TargetPath), ("$c", proposal.Content), ("$r", proposal.Reason),
-            ("$s", string.Join('\n', proposal.SourceTaskIds)), ("$f", fingerprint), ("$h", proposal.ContentHash), ("$at", Db.Stamp(created)));
+            ("$s", string.Join('\n', proposal.SourceTaskIds)), ("$f", fingerprint), ("$h", proposal.ContentHash), ("$at", Db.Stamp(created)), ("$w", string.IsNullOrWhiteSpace(rewriteReason) ? "" : rewriteReason.Trim()), ("$v", proposal.KeeperPromptVersion ?? ""));
         var id = Scalar(connection, "SELECT last_insert_rowid()");
-        return proposal with { Id = id, Status = KbProposalStatus.Pending, CreatedAt = created };
+        return proposal with { Id = id, Status = KbProposalStatus.Pending, CreatedAt = created, RewriteReason = string.IsNullOrWhiteSpace(rewriteReason) ? "" : rewriteReason.Trim() };
     }
 
     public IReadOnlyList<KbProposal> List(KbProposalStatus? status = null)
@@ -62,7 +65,7 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
     private bool Decide(long id, bool accepted)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var stamp = Db.Stamp(_now());
         using (var update = Db.Command(connection, "UPDATE kb_proposals SET status = $s, decided_at = $at WHERE project_key = $p AND id = $i AND status = 'pending'",
             ("$s", accepted ? "accepted" : "rejected"), ("$at", stamp), ("$p", projectKey), ("$i", id)))
@@ -101,5 +104,15 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
             Status = Enum.Parse<KbProposalStatus>(r.GetString(6), ignoreCase: true),
             CreatedAt = Db.ParseStamp(r.GetString(7)),
             DecidedAt = Db.ParseStampOrNull(r, 8),
+            RewriteReason = r.GetString(9),
+            KeeperPromptVersion = r.GetString(10),
         };
+
+    /// <summary>Accepted, rejected and pending proposals per keeper prompt version (empty version: person or older); versions in first-seen order.</summary>
+    public IReadOnlyList<KeeperVersionStats> KeeperStats() =>
+        List().GroupBy(p => p.KeeperPromptVersion).Select(g => new KeeperVersionStats(
+            g.Key,
+            g.Count(p => p.Status == KbProposalStatus.Accepted),
+            g.Count(p => p.Status == KbProposalStatus.Rejected),
+            g.Count(p => p.Status == KbProposalStatus.Pending))).ToList();
 }

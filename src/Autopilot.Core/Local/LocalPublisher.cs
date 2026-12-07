@@ -11,9 +11,6 @@ namespace Autopilot.Core.Local;
 /// </summary>
 public sealed class LocalPublisher(string projectRoot, string? dataFolder = null) : IPublisher
 {
-    /// <summary>The draft's description in the run folder. A published run without it has no draft left to review.</summary>
-    public const string PullRequestFileName = "PULL_REQUEST.md";
-
     public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
     {
         if (BlockingResults(request.Evidence) is { Count: > 0 } blocking)
@@ -30,7 +27,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             var gateJson = request.Report?.ToJson() ?? JsonSerializer.Serialize(request.Decision, ConfigLoader.JsonOptions);
             await File.WriteAllTextAsync(Path.Combine(folder, GateReport.FileName), gateJson, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(folder, "evidence.json"), JsonSerializer.Serialize(request.Evidence, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(folder, PullRequestFileName), PullRequestText(request), ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, "PULL_REQUEST.md"), PullRequestText(request), ct).ConfigureAwait(false);
             return new PublishResult(true, folder, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -54,6 +51,9 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     public static IReadOnlyList<AtResult> BlockingResults(Evidence evidence) =>
         (evidence.AcceptanceTestResults ?? []).Where(r => r.Status is AtStatus.Failed or AtStatus.NotCovered).ToList();
 
+    /// <summary>Who merges. <c>merge.by</c> accepts only "human" (config check), so the draft always says so.</summary>
+    public const string MergedByLine = "- Merged by: a person";
+
     public static string PullRequestText(PublishRequest request)
     {
         var item = request.WorkItem;
@@ -70,7 +70,10 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         text.AppendLine($"- Work item: {item.Id}");
         text.AppendLine($"- Branch: `{request.BranchName}`");
         text.AppendLine($"- Patch: `change.patch` in this folder");
+        text.AppendLine(MergedByLine);
         text.AppendLine();
+
+        text.Append(ReviewGuide.Render(request.Diff, request.Decision, evidence, request.ReviewGuideWording, request.RiskPaths, request.TestPaths));
 
         text.AppendLine("## Work item");
         text.AppendLine();
@@ -154,12 +157,65 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             AppendList(text, review.Findings);
         }
 
+        if (evidence.Review is { Notes.Count: > 0 } noted)
+        {
+            text.AppendLine("### Reviewer notes (not blocking)");
+            text.AppendLine();
+            AppendList(text, noted.Notes!);
+        }
+
+        if (evidence.Review is { PreExisting.Count: > 0 } older)
+        {
+            text.AppendLine("### Pre-existing problems (not blocking)");
+            text.AppendLine();
+            AppendList(text, older.PreExisting!);
+        }
+
+        if (evidence.Review is { Dropped.Count: > 0 } withDropped)
+        {
+            text.AppendLine("### Reviewer findings dropped by code (not posted)");
+            text.AppendLine();
+            text.AppendLine("Kept for measurement. They had no evidence, were style-only or speculative, repeated another finding, or went over the limit of 5 per round. The verdict above is the reviewer's own.");
+            text.AppendLine();
+            AppendList(text, withDropped.Dropped!.Select(d => $"{d.Finding} (dropped: {d.Reason})").ToList());
+        }
+
+        if (evidence.Delta is { } delta)
+        {
+            AppendReviewRounds(text, evidence, delta);
+        }
+
+        if (evidence.SecondOpinion is { } second)
+        {
+            text.AppendLine("## Second opinion (advice only)");
+            text.AppendLine();
+            text.AppendLine($"Read by a second reviewer on the model `{second.Model}`. It is advice: it did not change the verdict above and it did not touch any file.");
+            text.AppendLine();
+            if (second.Findings.Count == 0)
+            {
+                text.AppendLine("It found nothing to report.");
+                text.AppendLine();
+            }
+            else
+            {
+                AppendList(text, second.Findings.Select(f => $"`{f.File}:{f.Line}`: {f.Text}"
+                    + (string.IsNullOrWhiteSpace(f.Scenario) ? string.Empty : $" Fails when: {f.Scenario}")
+                    + (string.IsNullOrWhiteSpace(f.RuleId) ? string.Empty : $" Rule: {f.RuleId}.")
+                    + (string.IsNullOrWhiteSpace(f.Fix) ? string.Empty : $" Fix: {f.Fix}")).ToList());
+            }
+        }
+
         text.AppendLine("## Gate result");
         text.AppendLine();
         text.AppendLine(request.Decision.Outcome == GateOutcome.Passed ? "Passed." : "Rejected.");
         foreach (var finding in request.Decision.Findings)
         {
             text.AppendLine($"- [{finding.RuleId}] {finding.Message}{(finding.HighRisk ? " (high risk)" : string.Empty)}");
+        }
+
+        foreach (var warning in request.Decision.Warnings)
+        {
+            text.AppendLine($"- Warning [{warning.RuleId}] {warning.Message}");
         }
 
         text.AppendLine();
@@ -172,10 +228,47 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             text.Append(report.FactsTable());
         }
 
+        if (Evals.LabNote.Line(request.Diff) is { } lab)
+        {
+            text.AppendLine("## Lab");
+            text.AppendLine();
+            text.AppendLine(lab);
+            text.AppendLine();
+        }
+
         text.AppendLine("## Waiting for a person");
         text.AppendLine();
         text.AppendLine($"To take the change: `git merge {request.BranchName}` on your base branch after reviewing it, or open a pull request from the branch.");
         return text.ToString();
+    }
+
+    /// <summary>Heading of the review history of a delta attempt (ADR 0056).</summary>
+    public const string ReviewRoundsHeading = "Review rounds";
+
+    // Which part was reviewed in which round: the rounds approved before, then what the review of this run read.
+    private static void AppendReviewRounds(StringBuilder text, Evidence evidence, Pipeline.DeltaEvidence delta)
+    {
+        static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
+        static string Files(IReadOnlyList<string>? files) => files is { Count: > 0 } ? string.Join(", ", files.Select(f => $"`{f}`")) : "(no file)";
+        static string Verdict(ReviewResult? review) => review is null ? "no verdict" : review.Verdict == ReviewVerdict.Approve ? "approve" : "request-changes";
+
+        text.AppendLine($"## {ReviewRoundsHeading}");
+        text.AppendLine();
+        text.AppendLine($"This change passed review and the gate before, at `{Short(delta.GatedHead)}`. After that, {delta.Reason}. The approval of the earlier part stays valid; the verdict above is the one of this round.");
+        text.AppendLine();
+        foreach (var round in delta.Earlier)
+        {
+            text.AppendLine(round.Since is null
+                ? $"- Round {round.Round}: {Verdict(round.Review)}. The reviewer read the whole change at `{Short(round.Head)}`."
+                : $"- Round {round.Round}: {Verdict(round.Review)}. The reviewer read only the part since `{Short(round.Since)}`, in {Files(round.Files)}.");
+        }
+
+        text.AppendLine(delta.FullReview
+            ? $"- This round: {Verdict(evidence.Review)}. The reviewer read the whole change again, because {delta.Why ?? "the new part needs it"}."
+            : delta.Files.Count == 0
+                ? $"- This round: no reviewer ran, because nothing of this task changed since `{Short(delta.GatedHead)}`."
+                : $"- This round: {Verdict(evidence.Review)}. The reviewer read only the part since `{Short(delta.GatedHead)}`, in {Files(delta.Files)}.");
+        text.AppendLine();
     }
 
     private static void AppendList(StringBuilder text, IReadOnlyList<string>? items)

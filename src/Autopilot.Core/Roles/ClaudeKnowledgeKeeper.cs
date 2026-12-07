@@ -18,8 +18,11 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
         You get the tasks merged since the last run (text, diff summary, changed paths) and the current entries.
         Propose only what a future agent or person would miss without it:
         - "new-entry": a topic no entry covers. content is the full entry: front matter (title, kind, tags, sources) and a short body.
+          Every new entry has a one-line `summary:` in its front matter that names the symptom or question the entry answers.
           path is a new file under docs/knowledge.
-        - "change-entry": an entry is now wrong or incomplete. path is that entry, content is a unified diff against it.
+        - "change-entry": an entry is now wrong or incomplete. path is that entry, content is a unified diff against it with
+          standard hunk headers that carry line numbers (@@ -start,count +start,count @@), never a section name. Copy the context and
+          removed lines exactly from the current file.
         - "mark-stale": an entry may no longer be true after a task. path is that entry, content is the evidence, one or two sentences.
 
         Also propose an ADR when a merged task made a decision that the code does not show: a default changed, a rule was added,
@@ -87,8 +90,14 @@ public sealed class ClaudeKnowledgeKeeper(IAgentRunner runner, string workingDir
             throw new InvalidOperationException("The knowledge keeper returned no structured output.");
         }
 
-        return Parse(json, finishedTasks.Select(t => t.Id));
+        return Parse(json, finishedTasks.Select(t => t.Id)).Select(p => p with { KeeperPromptVersion = PromptVersion }).ToList();
     }
+
+    /// <summary>The first 12 lowercase hex characters of the SHA-256 of <see cref="SystemPrompt"/> plus <see cref="Schema"/>.</summary>
+    public static readonly string PromptVersion = ComputeVersion(SystemPrompt, Schema);
+
+    public static string ComputeVersion(string systemPrompt, string schema) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(systemPrompt + schema))).ToLowerInvariant()[..12];
 
     public static string BuildPrompt(IReadOnlyList<FinishedTask> tasks, IReadOnlyList<KbEntry> entries)
     {

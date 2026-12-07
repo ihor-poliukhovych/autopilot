@@ -91,7 +91,15 @@ public sealed class ProjectRunLock(Workspace.Workspace workspace, Func<int, bool
         {
             if (Interlocked.Exchange(ref _released, 1) == 0)
             {
-                owner.ReleaseIfHeldBy(key, pid);
+                try
+                {
+                    owner.ReleaseIfHeldBy(key, pid);
+                }
+                catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
+                {
+                    // The database stayed busy past the wait: the run has already reported it. The lock row goes stale
+                    // with the process and is taken over by the next run, so a throwing Dispose must not hide the result.
+                }
             }
         }
     }

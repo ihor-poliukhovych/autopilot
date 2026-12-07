@@ -20,10 +20,14 @@ export const SECTIONS = [
   // The pool settings are not in /setup: settingspool.js reads and saves them (PUT /pool/settings), so no draft fields here.
   { id: 'pool', title: 'Pool', sentence: 'How many agents work at once, whether they run without a person, when, and on what budget.',
     steps: [], fields: [], required: [], pool: true },
+  // The releases are not in /setup either: releasessettings.js reads and saves them (PUT /releases) with its own button.
+  { id: 'releases', title: 'Releases', sentence: 'The releases of this project: their branches, and which one new work goes to.',
+    steps: [], fields: [], required: [], releases: true },
   { id: 'agent', title: 'Agent', sentence: 'Who the agent commits as, which model each role uses and its limits.',
     steps: [5], required: ['identity.name', 'identity.email'],
     fields: ['identity.name', 'identity.email', 'triage.model', 'implementer.model', 'reviewer.model', 'masterModel',
       'triage.maxToolCalls', 'implementer.maxToolCalls', 'reviewer.maxToolCalls',
+      'implementer.stallCalls', 'triage.timeoutMinutes', 'implementer.timeoutMinutes', 'reviewer.timeoutMinutes',
       'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'maxTestLinesChanged', 'gatePreset', 'requireTestChange'] },
   { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
     steps: [], fields: ['repoAssets'], required: [] },

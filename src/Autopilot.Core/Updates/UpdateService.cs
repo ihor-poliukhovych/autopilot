@@ -39,7 +39,8 @@ public sealed record UpdateResult(UpdateState State, string Message, string? Com
 public sealed record UpdateStatus(AppVersion Current, bool CheckEnabled, DateTimeOffset? CheckedAt, UpdateInfo? Latest, InstallKind Install, UpdateOutcome? Outcome, string? ClonePath, string? CloneSource);
 
 /// <summary>The program that starts Autopilot's UI again after an update, and a UI process that must be stopped first (Windows locks its files).</summary>
-public sealed record UpdateRestart(string File, IReadOnlyList<string> Arguments, int? StopPid = null);
+/// <param name="AlsoStart">Programs the helper starts after the update, such as pool runs that were stopped for it (Windows).</param>
+public sealed record UpdateRestart(string File, IReadOnlyList<string> Arguments, int? StopPid = null, IReadOnlyList<PoolRunCommand>? AlsoStart = null);
 
 /// <summary>A snapshot of the update log: the lines so far and how it ended (null while it still runs).</summary>
 public sealed record UpdateProgress(IReadOnlyList<string> Lines, string? Result);
@@ -441,7 +442,18 @@ public sealed class UpdateService
         text.AppendLine(":restart");
         if (restart is { } ui)
         {
-            text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(Quote))}");
+            if (ui.File.Length > 0)
+            {
+                text.AppendLine($"start \"\" {string.Join(' ', new[] { ui.File }.Concat(ui.Arguments).Select(Quote))}");
+            }
+
+            foreach (var run in ui.AlsoStart ?? [])
+            {
+                text.AppendLine($">>\"%LOG%\" echo Starting the pool run again: {run.Line}");
+                text.AppendLine($"pushd \"{run.WorkingDirectory}\"");
+                text.AppendLine($"start \"\" {run.Line}");
+                text.AppendLine("popd");
+            }
         }
 
         return text.ToString().ReplaceLineEndings("\r\n");

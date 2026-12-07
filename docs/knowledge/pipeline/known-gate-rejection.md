@@ -1,0 +1,35 @@
+---
+title: The gate does not build for a rejection it already knows
+kind: rule
+tags: [gate, review, fix-round, tests, budget, pool]
+status: current
+updated: 2026-12-06
+sources: [762, 779]
+roles: [triage, implementer, reviewer]
+---
+# The gate does not build for a rejection it already knows
+
+Task 762 (5-6 Dec 2026) built and tested for an hour three times although the reviewer had said RequestChanges on the
+same commit. Four rules came out of it.
+
+- **No approval, no build.** When the reviewer's verdict for the head is missing or not Approve, the gate rejects on
+  the evidence and the diff alone. `gate-log.txt`, `REJECTED.md` and `gate.json` (`notBuiltOrTested`) say "not built or
+  tested: the reviewer did not approve this head". Code: `KnownRejection`, `GateStep` in `AutopilotPipeline.Steps.cs`.
+  An approved head runs as before.
+- **A finding that stands goes to a person.** A fix round for reviewer findings that commits nothing ends the run:
+  no second review, no gate, no new attempt. So does a round whose implementer lists the finding in `notFixed` while
+  the reviewer still asks for changes. The task is parked with the code `FindingStands`; the re-check never puts it
+  back. The stop reason in `review-rounds.json` is "finding still open after a fix round".
+- **Implementer: say what you did not fix.** Put each open finding or failing check in `notFixed`, with why. Do not
+  report it as fixed. After a test fix round with `notFixed` the gate does not run again.
+- **A cut-off test run is not a count drop.** The test command failed but its result files name no failed test: the
+  run was stopped, killed or crashed. The first time the gate stops like a timeout ("The gate's test run was cut off
+  ..."), with no finding and no retry used, and runs again. A second time in the same run it is the finding
+  `tests.cut-off`. `tests.count` is never reported for such a run. Do not read a count from it.
+- **Waiting for another task's gate is not the task's time.** Two gates with the same base share one base run; the
+  second waits. The wait is in the gate log ("-> waited 27 min for the other task"), stored as the step `gate-wait`
+  and in `pool_task_waits`, and `TaskBudget` takes it off the hours.
+
+Not done yet: the pipeline page does not show `gate-wait`, and its Gate chip still spans the wait.
+
+Decision: ADR 0052 (D-106). See also `testing/a-gate-timeout-is-not-a-task-failure.md`. Reference: `docs/GATE.md`.

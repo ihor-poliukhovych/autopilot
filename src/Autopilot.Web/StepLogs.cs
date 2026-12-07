@@ -18,6 +18,7 @@ public static partial class StepLogs
     {
         AgentRunRoles.Implementer or AgentRunRoles.Conflicts => "implementer",
         AgentRunRoles.Reviewer => "reviewer",
+        AgentRunRoles.SecondOpinion => "secondopinion",
         AgentRunRoles.RedTest => "redtest",
         AgentRunRoles.Triage => "triage",
         _ => null,

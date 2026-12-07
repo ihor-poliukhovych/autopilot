@@ -35,24 +35,63 @@ public static partial class FailureExplainer
             }
         }
 
+        if (exitCode != 0 && Cause(output) is { } cause)
+        {
+            lines.Add(cause.Explanation);
+        }
+
         if (exitCode != 0 && LooksLikeMissingDependency(output))
         {
             lines.Add(DependenciesHint);
         }
 
-        if (exitCode != 0 && DifferentPython().Match(output ?? string.Empty) is { Success: true } other)
-        {
-            lines.Add($"the project needs a different Python than the one found: found {other.Groups[1].Value}, needed {other.Groups[2].Value}; install that version or use a virtual environment made with it");
-        }
-
         return lines;
     }
 
-    [GeneratedRegex(@"requires a different Python:\s*([\w.]+)\s+not in\s+'([^']+)'", RegexOptions.IgnoreCase)]
-    private static partial Regex DifferentPython();
+    /// <summary>
+    /// A Python failure with a known cause: a module that is not installed for the interpreter, or an interpreter outside the
+    /// range the project requires. The explanation names the cause; the fix says what to change.
+    /// </summary>
+    public static (string Explanation, string Fix)? Cause(string? output)
+    {
+        if (string.IsNullOrEmpty(output))
+        {
+            return null;
+        }
+
+        var different = DifferentPython().Match(output);
+        if (different.Success)
+        {
+            var found = different.Groups[1].Value;
+            var needed = different.Groups[2].Value;
+            return ($"the project needs a different Python than the one found: {found} is not in '{needed}'",
+                $"This project needs Python {needed}, and the interpreter found is {found}. Install a matching Python and put it first on PATH, " +
+                $"or build a virtual environment with it in the setup command, or use uv ({UvAdvice}). Then check again.");
+        }
+
+        var module = NoModule().Match(output);
+        if (module.Success)
+        {
+            var name = module.Groups[1].Value;
+            return ($"{name} is not installed in this Python: the project's dependencies were not installed for the interpreter that runs the command",
+                $"{name} is not installed in this Python. Install the project's dependencies in the interpreter that runs the command: " +
+                $"add an install step to the command (for example python -m pip install -e .[test]), or use a virtual environment, or use uv ({UvAdvice}). " +
+                "If the install itself says \"requires a different Python\", the Python version is the cause.");
+        }
+
+        return null;
+    }
+
+    private const string UvAdvice = "\"uv run pytest\" installs the dependencies and picks the Python the project asks for";
 
     public static bool LooksLikeMissingDependency(string? output) =>
         !string.IsNullOrEmpty(output) && MissingDependency().IsMatch(output);
+
+    [GeneratedRegex(@"requires a different Python:\s*(\S+)\s+not in\s+['""]([^'""]+)['""]", RegexOptions.IgnoreCase)]
+    private static partial Regex DifferentPython();
+
+    [GeneratedRegex(@"No module named ['""]?([\w.\-]+)", RegexOptions.IgnoreCase)]
+    private static partial Regex NoModule();
 
     [GeneratedRegex(@"ModuleNotFoundError|ImportError|No module named|Cannot find module|MODULE_NOT_FOUND|Cannot find package|cannot find package", RegexOptions.IgnoreCase)]
     private static partial Regex MissingDependency();

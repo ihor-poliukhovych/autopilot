@@ -12,7 +12,7 @@ public enum FileChangeKind
 /// One file in the diff between the base commit and the agent branch. <paramref name="Binary"/> is true
 /// when git counts no lines for it (numstat shows "-"), so the line limits cannot see its size.
 /// </summary>
-public sealed record FileChange(string Path, FileChangeKind Kind, int AddedLines, int RemovedLines, string? OldPath = null, bool Binary = false);
+public sealed record FileChange(string Path, FileChangeKind Kind, int AddedLines, int RemovedLines, string? OldPath = null, bool Binary = false, bool IsSymlink = false, bool IsSubmodule = false);
 
 /// <summary>Facts the gate collected itself by running build and tests on a clean checkout.</summary>
 public sealed record TestFacts(
@@ -24,7 +24,67 @@ public sealed record TestFacts(
     int SkipsAdded,
     string Log,
     /// <summary>False when no supported test report was found for the base or the branch run.</summary>
-    bool TestCountsKnown = true);
+    bool TestCountsKnown = true)
+{
+    /// <summary>
+    /// Set when the gate did not build or test at all because its rejection was already known from the evidence
+    /// (ADR 0052): the text says why. The other facts are then empty and no <c>tests.*</c> rule reads them.
+    /// </summary>
+    public string? NotRun { get; init; }
+
+    /// <summary>
+    /// True when the branch's test command ended without complete results (stopped, killed or crashed): it failed, yet
+    /// its result files name no failed test, or fewer result files were written than for the base (ADR 0052). The counts
+    /// of such a run are not a fact about the branch.
+    /// </summary>
+    public bool TestsCutOff { get; init; }
+
+    /// <summary>
+    /// The full names of the tests that ran on the base, read from the same report files that were counted (ADR 0061).
+    /// Null when the names could not be read, for example for a report kind that carries none.
+    /// </summary>
+    public IReadOnlyList<string>? TestNamesBefore { get; init; }
+
+    /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
+    public IReadOnlyList<string>? TestNamesAfter { get; init; }
+
+    /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? AddedTests { get; init; }
+
+    /// <summary>Tests that ran on the base and not on the branch; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? RemovedTests { get; init; }
+
+    /// <summary>How long the gate waited for another task's build and test of the same base. Not the gate's own work.</summary>
+    public TimeSpan Waited { get; init; }
+
+    /// <summary>When that waiting began; null when the gate did not wait.</summary>
+    public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>
+    /// How the branch's new or changed test classes behave on the base commit, one entry per class. Null when the branch
+    /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
+    /// </summary>
+    public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
+
+    /// <summary>Tests of the branch run that failed first and passed when run again alone. Advice only; empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
+}
+
+/// <summary>What happened to a new or changed test class when it ran on the base commit.</summary>
+public enum BaseTestOutcome
+{
+    /// <summary>At least one test of the class fails on the base: it tests the new behaviour.</summary>
+    FailsOnBase,
+
+    /// <summary>The class builds and all its tests pass on the base.</summary>
+    PassesOnBase,
+
+    /// <summary>The base with the class copied in does not build, or its run timed out or gave no result.</summary>
+    DoesNotBuildOnBase,
+}
+
+/// <summary>One test class from a test file the branch added or changed, and its outcome on the base commit.</summary>
+public sealed record BaseTestResult(string ClassName, string File, BaseTestOutcome Outcome);
 
 public sealed record GateInput(
     IReadOnlyList<FileChange> Changes,

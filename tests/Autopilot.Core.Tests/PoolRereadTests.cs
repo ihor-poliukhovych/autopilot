@@ -66,6 +66,30 @@ public sealed class PoolRereadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_task_this_run_finished_and_a_person_put_back_runs_again_in_the_same_run()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        var started = new List<string>();
+        var result = await RunAsync(async id =>
+        {
+            int runsOfOne;
+            lock (started) { started.Add(id); runsOfOne = started.Count(s => s == "1"); }
+            if (id == "2")
+            {
+                // What "pool unpark 1" does while the pool runs: task 1 is back at the end of the queue.
+                _pool.Add("1");
+                await Task.Yield();
+            }
+
+            return id == "1" && runsOfOne == 1 ? new ImplementResult(id, ImplementOutcome.Rejected, "gate", null) : Published(id);
+        });
+
+        Assert.Equal(["1", "2", "1"], started);
+        Assert.Contains(result.Done, d => d.WorkItemId == "1");
+    }
+
+    [Fact]
     public async Task A_waiting_task_moved_with_Move_changes_which_task_is_picked_next()
     {
         _pool.Add("1");
@@ -104,5 +128,30 @@ public sealed class PoolRereadTests : IDisposable
         Assert.Equal(["1"], started);
         Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
         Assert.Empty(result.NotReached);
+    }
+
+    [Fact]
+    public async Task A_closed_task_in_the_queue_is_dropped_with_a_pool_event_and_never_started()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        var tasks = new FakeTasks();
+        tasks.Gone.Add("2");
+        var events = new PoolRunEventStore(_workspace, "demo");
+        var started = new List<string>();
+        var result = await new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false, () => 1, TimeProvider.System), "demo",
+            (id, _) => { lock (started) { started.Add(id); } return Task.FromResult(Published(id)); },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                HeartbeatInterval = TimeSpan.FromMilliseconds(20),
+                Tasks = tasks,
+                Events = events,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(["1"], started);
+        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
+        Assert.Contains(events.OfKind(PoolRunEvent.TaskDropped), e => e.TaskId == "2");
     }
 }

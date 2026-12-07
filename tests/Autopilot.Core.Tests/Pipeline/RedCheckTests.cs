@@ -225,9 +225,9 @@ public sealed class RedCheckTests
                 {
                     Stages =
                     [
-                        simple.Stages[0],
+                        .. simple.Stages.Take(2),
                         new PipelineStage("test-first", "Test first", [new PipelineStep("red-test", "Red test"), new PipelineStep("fix", "Fix")]),
-                        .. simple.Stages.Skip(2),
+                        .. simple.Stages.Skip(3),
                     ],
                 };
             },

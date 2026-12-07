@@ -67,7 +67,7 @@ public sealed class PoolPauseWebTests
     }
 
     [Fact]
-    public void Status_derivation_is_only_for_a_person_pause()
+    public void Status_derivation_is_for_every_pause_kind_and_null_without_one()
     {
         var now = DateTimeOffset.UtcNow;
         var running = new[] { new PoolSlot("1", "running", null, now) };
@@ -76,7 +76,8 @@ public sealed class PoolPauseWebTests
 
         Assert.Equal(("Paused", "finishing current tasks"), PoolOperations.PersonPauseStatus(person, running));
         Assert.Equal(("Paused", "None"), PoolOperations.PersonPauseStatus(person, waiting));
-        Assert.Null(PoolOperations.PersonPauseStatus(new PoolPause("Budget used up", now.AddHours(1), now), running));
+        Assert.Equal(("Paused", "finishing current tasks"), PoolOperations.PersonPauseStatus(new PoolPause("Budget used up", now.AddHours(1), now), running));
+        Assert.Equal(("Paused", "None"), PoolOperations.PersonPauseStatus(new PoolPause("Overloaded", now.AddHours(1), now), waiting));
         Assert.Null(PoolOperations.PersonPauseStatus(null, running));
     }
 }

@@ -8,7 +8,7 @@ namespace Autopilot.Web.Tests;
 /// js/taskedit-actions.js): the request body, the busy state, the double-submit guard and the error banner.
 /// Runs in Node on a tiny fake DOM. Does nothing without Node.
 /// </summary>
-public sealed class TaskEditSaveTests
+public sealed class TaskEditSaveTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -37,24 +37,16 @@ public sealed class TaskEditSaveTests
         const typeText = (p, v) => { const a = p.editor.textarea; a.value = v; a.fire('input'); };
         """;
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditSaveTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom.Replace("const tick", $"const S = await import('{Uri("taskedit-store.js")}'); const T = await import('{Uri("taskedit.js")}');"
             + $" const A = await import('{Uri("taskedit-actions.js")}'); const V = await import('{Uri("taskedit-save.js")}');\nconst tick") + "\n" + body;
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
 
     [Fact]
@@ -173,19 +165,24 @@ public sealed class TaskEditSaveTests
     [Fact]
     public void Save_state_css_uses_tokens_60_percent_opacity_and_a_red_banner()
     {
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-page\.is-saving \.te-title, \.te-page\.is-saving \.te-columns\s*\{[^}]*opacity: \.6", css);
-        Assert.Matches(@"\.te-banner\s*\{[^}]*border: 1px solid var\(--red\)", css);
-        Assert.Matches(@"\.te-unsaved\.is-failed\s*\{[^}]*color: var\(--red\)", css);
-        foreach (var rule in new[] { ".te-banner {", ".te-spinner {", ".te-progress {", ".te-unsaved.is-failed {" })
+        var css = CssSheet.Load();
+        Assert.Equal(".6", css.Value(".te-page.is-saving .te-title", "opacity"));
+        Assert.Equal(".6", css.Value(".te-page.is-saving .te-columns", "opacity"));
+        Assert.Equal("1px solid var(--red)", css.Value(".te-banner", "border"));
+        Assert.Equal("var(--red)", css.Value(".te-unsaved.is-failed", "color"));
+        foreach (var selector in new[] { ".te-banner", ".te-spinner", ".te-progress", ".te-unsaved.is-failed" })
         {
-            var start = css.IndexOf(rule, StringComparison.Ordinal);
-            Assert.True(start >= 0, rule);
-            var block = css[start..css.IndexOf('}', start)];
-            Assert.DoesNotMatch("#[0-9a-fA-F]{3,6}", block);
+            Assert.True(css.Has(selector), selector);
+            Assert.Empty(css.RawColours("^" + System.Text.RegularExpressions.Regex.Escape(selector) + "$"));
         }
-        var js = File.ReadAllText(WwwrootFiles.FullPath("js/taskedit-save.js"));
-        Assert.DoesNotContain("fetch(", js);
-        Assert.DoesNotContain("api.js", js);
+
+        // The save flow never reaches the network by itself: the page hands it the action that sends. A fetch that counts
+        // its calls stays at zero through a failed save, a retry and a saved change.
+        var r = Run("let fetched = 0; globalThis.fetch = async () => { fetched++; throw new Error('network'); }; let fail = true;"
+            + "const save = async () => { if (fail) { fail = false; throw new Error('version 7 vs yours 6'); } return { version: 9 }; };"
+            + "const p = T.renderShell(12, { store: mkStore(), version: 6, actions: { save } }); typeTitle(p, 'Mine'); await p.header.find('te-save').click();"
+            + "await p.find('te-banner').find('te-banner-retry').click(); typeTitle(p, 'Mine again'); await p.header.find('te-save').click();"
+            + "console.log(JSON.stringify([fetched, p.saver.version()]));");
+        if (r is not null) Assert.Equal("[0,9]", r.Value.GetRawText());
     }
 }

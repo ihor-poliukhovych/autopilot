@@ -9,7 +9,7 @@ namespace Autopilot.Web.Tests;
 /// Accessibility of the task edit page (step 15): focus order, aria-expanded, role=alert, Ctrl+S and the colour contrast
 /// of the page's token pairs in both themes. JS runs in Node on a tiny fake DOM; the contrast is computed from app.css.
 /// </summary>
-public sealed class TaskEditA11yTests
+public sealed class TaskEditA11yTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -37,23 +37,15 @@ public sealed class TaskEditA11yTests
         const typeTitle = (p, v) => { const t = p.header.find('te-title'); t.value = v; t.fire('input'); };
         """;
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditA11yTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom.Replace("const tick", $"const S = await import('{Uri("taskedit-store.js")}'); const T = await import('{Uri("taskedit.js")}');\nconst tick") + "\n" + body;
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
 
     [Fact]
@@ -81,18 +73,19 @@ public sealed class TaskEditA11yTests
             + " const ps = ph.find('te-accordion').children.concat(ph.find('te-accordion-2').children); const pBefore = ok(check(ps));"
             + " for (const s of ps) await s.children[0].click(); const pOpen = check(ps); const pAfter = ok(pOpen);"
             + " console.log(JSON.stringify([ds.length, before, afterOpen, afterClose, ps.length, pBefore, pAfter, ps.every(s => s.children[0].getAttribute('aria-expanded') !== null),"
-            + " ph.find('te-more').getAttribute('aria-expanded')]));");
+            + " ph.find('te-sheet-layer').hidden]));");
         if (r is null) return;
-        Assert.Equal("[5,true,true,true,8,true,true,true,\"false\"]", r.Value.GetRawText());
+        Assert.Equal("[5,true,true,true,8,true,true,true,true]", r.Value.GetRawText());
     }
 
     [Fact]
     public void Errors_on_the_page_render_with_role_alert()
     {
         var r = Run("const save = async () => { throw new Error('Sample failure'); };"
-            + " const p = T.renderShell(7, { store: mkStore(), actions: { save }, onTriage: async () => { throw new Error('Triage failed'); } });"
-            + " typeTitle(p, 'Changed'); await p.header.find('te-save').click(); await p.header.find('te-triage').click();"
-            + " const b = p.find('te-banner'); const e = p.header.find('te-error');"
+            + " const p = T.renderShell(7, { store: mkStore(), actions: { save } });"
+            + " typeTitle(p, 'Changed'); await p.header.find('te-save').click();"
+            + " const n = T.renderShell(null, { isNew: true, actions: { create: async () => { throw new Error('Triage failed'); } } }); typeTitle(n, 'New one'); await n.header.find('te-save').click();"
+            + " const b = p.find('te-banner'); const e = n.header.find('te-error');"
             + " console.log(JSON.stringify([b.getAttribute('role'), b.hidden, b.find('te-banner-text').textContent, e.getAttribute('role'), e.hidden, e.textContent]));");
         if (r is null) return;
         Assert.Equal("[\"alert\",false,\"Sample failure\",\"alert\",false,\"Triage failed\"]", r.Value.GetRawText());
@@ -116,42 +109,36 @@ public sealed class TaskEditA11yTests
 
     // ---- contrast ----
 
-    private static string Css() => File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n");
+    private static readonly CssSheet Sheet = CssSheet.Load();
 
-    private static (string Light, string AutoDark, string ForcedDark) Blocks()
+    // The three places the theme tokens live in app.css: :root (light), the dark system preference, and an explicit dark choice.
+    private static IEnumerable<CssSheet.Rule> ThemeRules(string theme) => theme switch
     {
-        var css = Css();
-        var light = Regex.Match(css, @"^:root\s*\{(.*?)\n\}", RegexOptions.Singleline | RegexOptions.Multiline).Groups[1].Value;
-        var auto = Regex.Match(css, @"@media \(prefers-color-scheme: dark\)\s*\{\s*:root:not\(\[data-theme=""light""\]\)\s*\{(.*?)\}", RegexOptions.Singleline).Groups[1].Value;
-        var forced = Regex.Match(css, @":root\[data-theme=""dark""\]\s*\{(.*?)\}", RegexOptions.Singleline).Groups[1].Value;
-        Assert.NotEmpty(light);
-        Assert.NotEmpty(auto);
-        Assert.NotEmpty(forced);
-        return (light, auto, forced);
+        "light" => Sheet.For(":root"),
+        "auto-dark" => Sheet.For(":root:not([data-theme=\"light\"])", "(prefers-color-scheme: dark)"),
+        _ => Sheet.For(":root[data-theme=\"dark\"]"),
+    };
+
+    private static string Token(string theme, string name)
+    {
+        var value = ThemeRules(theme).Select(r => r.Get(name)).LastOrDefault(v => v is not null);
+        Assert.True(value is not null && Regex.IsMatch(value, "^#[0-9a-fA-F]{6}$"), $"token {name} is not a hex colour in {theme}: {value}");
+        return value!.ToLowerInvariant();
     }
 
-    private static string Token(string block, string name)
+    /// <summary>A page token (--te-edge, --te-error, --te-ok) for a theme: a hex value, or a var(--x) resolved from the theme tokens.</summary>
+    private static string PageToken(string theme, string name)
     {
-        var m = Regex.Match(block, @"(?<![\w-])" + Regex.Escape(name) + @":\s*(#[0-9a-fA-F]{6})");
-        Assert.True(m.Success, "token " + name + " missing");
-        return m.Groups[1].Value.ToLowerInvariant();
-    }
-
-    /// <summary>A page token (--te-edge, --te-error, --te-ok) for a theme: a hex value, or a var(--x) resolved from the theme block.</summary>
-    private static string PageToken(string theme, string block, string name)
-    {
-        var css = Css();
-        var prefix = theme switch
+        var selector = theme switch
         {
-            "light" => @"^",
-            "auto-dark" => @":root:not\(\[data-theme=""light""\]\) ",
-            _ => @"^:root\[data-theme=""dark""\] ",
+            "light" => "[data-part=\"task-edit\"]",
+            "auto-dark" => ":root:not([data-theme=\"light\"]) [data-part=\"task-edit\"]",
+            _ => ":root[data-theme=\"dark\"] [data-part=\"task-edit\"]",
         };
-        var m = Regex.Match(css, prefix + @"\[data-part=""task-edit""\] \{([^}]*)\}", RegexOptions.Multiline);
-        Assert.True(m.Success, "page tokens missing for " + theme);
-        var v = Regex.Match(m.Groups[1].Value, Regex.Escape(name) + @":\s*(#[0-9a-fA-F]{6}|var\((--[\w-]+)\))");
-        Assert.True(v.Success, name + " missing for " + theme);
-        return v.Groups[2].Success ? Token(block, v.Groups[2].Value) : v.Groups[1].Value.ToLowerInvariant();
+        var value = Sheet.Rules.Where(r => r.Selectors.Contains(selector)).Select(r => r.Get(name)).LastOrDefault(v => v is not null);
+        Assert.True(value is not null, $"{name} missing for {theme}");
+        var alias = Regex.Match(value!, @"^var\((--[\w-]+)\)$");
+        return alias.Success ? Token(theme, alias.Groups[1].Value) : value!.ToLowerInvariant();
     }
 
     private static (double R, double G, double B) Rgb(string hex) =>
@@ -184,9 +171,7 @@ public sealed class TaskEditA11yTests
     [InlineData("forced-dark")]
     public void Task_edit_colour_pairs_meet_the_contrast_thresholds_in_each_theme(string theme)
     {
-        var (light, auto, forced) = Blocks();
-        var block = theme switch { "light" => light, "auto-dark" => auto, _ => forced };
-        string T(string n) => Token(block, n);
+        string T(string n) => Token(theme, n);
         var surface = T("--surface");
         var failures = new List<string>();
         void Need(string name, string fg, string bg, double min)
@@ -200,10 +185,10 @@ public sealed class TaskEditA11yTests
         {
             Need("main text on " + bg, T("--text"), T(bg), 4.5);
             Need("muted text on " + bg, T("--muted"), T(bg), 4.5);
-            Need("error text on " + bg, PageToken(theme, block, "--te-error"), T(bg), 4.5);
+            Need("error text on " + bg, PageToken(theme, "--te-error"), T(bg), 4.5);
         }
         // State pill: open (green on its tint), draft (amber text on its tint), closed (muted on --line-soft); the pill sits on the header surface.
-        Need("open pill", PageToken(theme, block, "--te-ok"),Over(T("--green"), 14, surface), 4.5);
+        Need("open pill", PageToken(theme, "--te-ok"), Over(T("--green"), 14, surface), 4.5);
         Need("draft pill", T("--amber-text"), Over(T("--amber"), 16, surface), 4.5);
         Need("closed pill", T("--muted"), T("--line-soft"), 4.5);
         // Buttons: primary (text on --blue, and on hover), secondary (text on --raised), the unsaved note.
@@ -213,7 +198,7 @@ public sealed class TaskEditA11yTests
         Need("unsaved note", T("--amber-text"), surface, 4.5);
         // UI parts need 3:1: the focus ring and the page's own field and button border.
         Need("focus ring", T("--blue"), surface, 3);
-        var edge = PageToken(theme, block, "--te-edge");
+        var edge = PageToken(theme, "--te-edge");
         foreach (var bg in new[] { "--surface", "--raised", "--page" })
             Need("field and button border on " + bg, edge, T(bg), 3);
 
@@ -223,9 +208,13 @@ public sealed class TaskEditA11yTests
     [Fact]
     public void The_page_edge_colour_is_scoped_to_the_task_edit_page_and_used_for_fields_and_buttons()
     {
-        var css = Css();
-        Assert.Matches(@"\[data-part=""task-edit""\] \.te-title, [^{]*\{ border-color: var\(--te-edge\); \}", css);
-        Assert.DoesNotMatch(@"^:root[^{]*\{[^}]*--te-edge", css);
-        Assert.Matches(@"button:not\(\.primary\)", css);
+        // Fields and buttons of the page take their border from --te-edge ...
+        Assert.Equal("var(--te-edge)", Sheet.Value("[data-part=\"task-edit\"] .te-title", "border-color"));
+        Assert.Contains(Sheet.Rules, r => r.Get("border-color") == "var(--te-edge)"
+            && r.Selectors.Any(s => s.StartsWith("[data-part=\"task-edit\"]", StringComparison.Ordinal) && s.Contains("button:not(.primary)")));
+        // ... and the token is defined only under the page's own data-part, never on :root.
+        Assert.DoesNotContain(Sheet.Rules, r => r.Selectors.Any(s => s.StartsWith(":root", StringComparison.Ordinal) && !s.Contains("[data-part=\"task-edit\"]"))
+            && r.Declarations.Any(d => d.Property == "--te-edge"));
+        Assert.Contains(Sheet.Rules, r => r.Selectors.Contains("[data-part=\"task-edit\"]") && r.Get("--te-edge") is not null);
     }
 }

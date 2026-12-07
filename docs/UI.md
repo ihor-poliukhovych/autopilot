@@ -167,6 +167,20 @@ page, *Review the project*, shows all of it at once:
   passed result is reused", and *Run the checks again* (in the step view *Check this step*) always runs
   them for real. The decision is made on the server; the browser can only ask for a real run
   (`force`), a result or flag it sends is ignored. The cheap checks run every time.
+- **A git URL instead of a folder (task 645).** Step 1 takes a folder or a git URL. For an `https://` or ssh URL
+  (`ssh://` or `git@host:owner/repo.git`) the page asks for a parent folder (the folder that holds the newest project is
+  proposed), shows where the clone goes, and runs `git clone` with your own git credentials (nothing is stored;
+  a password or token inside an https URL is refused). The clone is a background job (`POST /wizard/clone`, state
+  `GET /wizard/clone/{id}`): the page shows the seconds and the size so far, then analyzes the folder. A target folder
+  that exists and is not empty is refused before git runs; a failed clone shows git's own message and output. Git runs
+  with the URL and the folder as separate arguments (no shell) and `protocol.allow=never` except https and ssh.
+- **A new or empty repository (task 644).** When the checks fail only on the build, the tests or what an empty
+  repository lacks (no commit, no commands, no paths yet), the page offers *Add without a passing build and test*,
+  off by default, with a warning. After the choice the project is added: empty commands get a placeholder that
+  fails on purpose, the first local task *Set up build and test* is created once (with the detected stack in its text),
+  and the project's registry settings hold `{"setupWarning":{"task":N}}`. The Pool page of the project shows the
+  warning with *Turn the warning off*, and the pool refuses every other task of the project (`PoolRunOptions.SetupTask`)
+  until task N is closed (merged) or the warning is turned off (`POST /projects/{key}/setup-warning/off`).
 - **No analysis in the wizard.** The agent analysis of the repository (knowledge base proposals) is not
   part of adding a project. It is a button on the Knowledge page, *Analyze the repository*: it reads the
   estimate (`GET /onboarding/estimate`), shows the cost (agent runs, steps, tokens) and asks. Only the

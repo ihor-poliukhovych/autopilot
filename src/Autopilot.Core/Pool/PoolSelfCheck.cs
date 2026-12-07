@@ -28,6 +28,8 @@ public sealed record SelfCheckResult(string Verdict, IReadOnlyList<string> Facts
 /// The watchdog of Autopilot mode. While the mode is on, <see cref="Tick"/> runs a check once per
 /// <c>pool.selfCheckMinutes</c> and writes one pool event "Self-check: ...". It is plain code, no model call, and it
 /// only reads: the pool, its tasks, pauses and settings stay as they are.
+/// On the same interval, in both modes, it also looks at every running task and writes a task signal when one looks
+/// stuck (<see cref="TaskSignalSensor"/>, ADR 0054); that needs <c>runFolder</c>, the run folder of a task.
 /// </summary>
 public sealed class PoolSelfCheck(
     PoolStateStore state,
@@ -35,7 +37,8 @@ public sealed class PoolSelfCheck(
     PoolService pool,
     Func<PoolConfig> config,
     TimeProvider clock,
-    Func<double?>? usagePercent = null)
+    Func<double?>? usagePercent = null,
+    Func<string, string?>? runFolder = null)
 {
     public const string Prefix = "Self-check:";
     internal const string WhyMarker = "Why: ";
@@ -50,6 +53,9 @@ public sealed class PoolSelfCheck(
     private readonly DateTimeOffset _startedAt = clock.GetUtcNow();
     private DateTimeOffset? _nextAt;
     private DateTimeOffset? _lastCheckAt;
+    private readonly TaskSignalSensor? _sensor = runFolder is null ? null : new TaskSignalSensor(state, events, config, runFolder);
+    private DateTimeOffset? _nextSignalsAt;
+    private readonly List<TaskSignal> _newSignals = [];
 
     /// <summary>When the next check is due. Null while Autopilot mode is off.</summary>
     public DateTimeOffset? NextAt => _nextAt;
@@ -62,14 +68,15 @@ public sealed class PoolSelfCheck(
     public SelfCheckResult? Tick(string runId)
     {
         var settings = config();
+        var now = clock.GetUtcNow();
+        var interval = TimeSpan.FromMinutes(Math.Max(settings.SelfCheckMinutes, PoolConfig.MinSelfCheckMinutes));
+        TickSignals(runId, now, interval);
         if (!ModeOn(settings, state.AutopilotMode()))
         {
             _nextAt = null;
             return null;
         }
 
-        var now = clock.GetUtcNow();
-        var interval = TimeSpan.FromMinutes(Math.Max(settings.SelfCheckMinutes, PoolConfig.MinSelfCheckMinutes));
         if (_nextAt is null)
         {
             // The first check comes one interval after the timer starts (pool start or the mode turned on).
@@ -88,6 +95,46 @@ public sealed class PoolSelfCheck(
         _lastCheckAt = now;
         _nextAt = now + interval;
         return result;
+    }
+
+    /// <summary>
+    /// The task signals written since the last call, oldest first. The caller (the pool run) hands the ones with the
+    /// verdict "problem" to the pool master while Autopilot mode is on; the self-check itself never acts on them.
+    /// </summary>
+    public IReadOnlyList<TaskSignal> TakeSignals()
+    {
+        if (_newSignals.Count == 0)
+        {
+            return [];
+        }
+
+        TaskSignal[] taken = [.. _newSignals];
+        _newSignals.Clear();
+        return taken;
+    }
+
+    // The sensor for single tasks runs in both modes, on the interval of the self-check: a signal is a fact about a
+    // task, and it is written and shown also when nothing acts on it.
+    private void TickSignals(string runId, DateTimeOffset now, TimeSpan interval)
+    {
+        if (_sensor is null)
+        {
+            return;
+        }
+
+        if (_nextSignalsAt is null)
+        {
+            _nextSignalsAt = now + interval;
+            return;
+        }
+
+        if (now < _nextSignalsAt)
+        {
+            return;
+        }
+
+        _nextSignalsAt = now + interval;
+        _newSignals.AddRange(_sensor.Check(runId, now));
     }
 
     /// <summary>The newest self-check of any run read back from its event, or null when there is none.</summary>
@@ -188,6 +235,38 @@ public sealed class PoolSelfCheck(
             if (held.Any(d => d.Contains("depends-on", StringComparison.OrdinalIgnoreCase)))
             {
                 why.Add("dependencies");
+            }
+
+            if (held.Any(d => d.Contains("decision window", StringComparison.OrdinalIgnoreCase) || d.Contains("decision limit", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("decision limit");
+            }
+
+            if (held.Any(d => d.Contains("machine busy", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("machine busy");
+            }
+
+            if (held.Any(d => d.Contains("slot(s) are busy", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("all slots busy");
+            }
+
+            if (held.Any(d => d.StartsWith("starts after", StringComparison.OrdinalIgnoreCase) || d.Contains("stopped", StringComparison.OrdinalIgnoreCase)))
+            {
+                why.Add("the run takes no new tasks");
+            }
+
+            // A queued task with no slot row at all has not been looked at by the run yet.
+            var rowIds = slots.Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
+            if (waitingIds.Any(id => !rowIds.Contains(id)))
+            {
+                why.Add("not yet seen by the run");
+            }
+
+            if (pause is not null)
+            {
+                why.Insert(0, $"paused: {pause.Reason.TrimEnd('.')}");
             }
 
             if (why.Count == 0)

@@ -59,6 +59,6 @@ public sealed class StackSettingsDraftTests
         Assert.Equal(["**/*.spec.ts", "**/*.test.tsx"], saved.Gate.TestPaths);
         var form = Js("setupform.js");
         Assert.Contains("lines(draft, 'testPaths'", form, StringComparison.Ordinal);
-        Assert.Contains("analysis.testPaths", form, StringComparison.Ordinal);
+        Assert.Contains("a.testPaths", form, StringComparison.Ordinal);
     }
 }

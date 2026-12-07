@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Autopilot.Core.Analysis;
 
 /// <summary>Finds the stacks in a folder and the build and test commands, and writable paths that fit them.</summary>
@@ -31,6 +33,7 @@ internal static class StackDetector
         }
 
         AddTopmost(stacks, "node", [.. index.Files.Where(f => f.NameIs("package.json"))]);
+        AddWebSubfolders(index, stacks);
         AddTopmost(stacks, "python", [.. index.Files.Where(f => f.NameIs("pyproject.toml") || f.NameIs("setup.py") || f.NameIs("setup.cfg") || IsRequirements(f))]);
         AddTopmost(stacks, "go", [.. index.Files.Where(f => f.NameIs("go.mod"))]);
         AddTopmost(stacks, "rust", [.. index.Files.Where(f => f.NameIs("Cargo.toml"))]);
@@ -38,6 +41,53 @@ internal static class StackDetector
         AddTopmost(stacks, "gradle", [.. index.Files.Where(f => f.NameIs("build.gradle") || f.NameIs("build.gradle.kts"))]);
 
         return [.. stacks.OrderBy(s => s.Path == "." ? 0 : 1).ThenBy(s => Array.IndexOf(KindOrder, s.Kind)).ThenBy(s => s.Path, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
+    /// A root package.json hides every package.json below it from <see cref="AddTopmost"/>. A subfolder that the root does not list as
+    /// a workspace (a React app in web/ next to a .NET API) is a stack of its own, so its folder reaches the writable paths.
+    /// </summary>
+    private static void AddWebSubfolders(FolderIndex index, List<DetectedStack> stacks)
+    {
+        if (!stacks.Any(s => s.Kind == "node" && s.Path == ".") || NodeProject.Read(index, ".") is not { } root)
+        {
+            return;
+        }
+
+        var workspaces = root.WorkspaceFolders().Select(w => w.Folder).ToList();
+        var below = index.Files
+            .Where(f => f.NameIs("package.json") && f.Parent != "." && !f.Path.Split('/').Any(part => NotCodeFolders.Contains(part, StringComparer.OrdinalIgnoreCase) || part.StartsWith('.')))
+            .Where(f => !workspaces.Any(w => f.Parent == w || f.Parent.StartsWith(w + "/", StringComparison.Ordinal)))
+            .ToList();
+        var folders = below.GroupBy(f => f.Parent).OrderBy(g => g.Key.Count(c => c == '/')).ThenBy(g => g.Key, StringComparer.Ordinal);
+        var kept = new List<string>();
+        foreach (var group in folders)
+        {
+            if (kept.Any(k => group.Key.StartsWith(k + "/", StringComparison.Ordinal)))
+            {
+                continue;
+            }
+
+            kept.Add(group.Key);
+            stacks.Add(new DetectedStack("node", group.Key, "package.json below the root package.json, not one of its workspaces"));
+        }
+    }
+
+    /// <summary>True when the root package.json has build and test scripts that also run another detected stack (a dotnet call, or the other stack's folder).</summary>
+    private static bool RootScriptsCoverOtherStacks(FolderIndex index, IReadOnlyList<DetectedStack> stacks)
+    {
+        if (NodeProject.Read(index, ".") is not { } root || root.Script("build") is not { } build || root.Script("test") is not { } test)
+        {
+            return false;
+        }
+
+        var text = build + " " + test;
+        return stacks.Where(s => !(s.Kind == "node" && s.Path == ".")).Any(s =>
+            (s.Path != "." && text.Contains(s.Path, StringComparison.Ordinal))
+            || (s.Kind == "dotnet" && text.Contains("dotnet", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "python" && text.Contains("pytest", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "go" && text.Contains("go test", StringComparison.OrdinalIgnoreCase))
+            || (s.Kind == "rust" && text.Contains("cargo", StringComparison.OrdinalIgnoreCase)));
     }
 
     /// <summary>Build and test commands: those of the primary stack, with the other stacks' commands as alternatives.</summary>
@@ -48,48 +98,67 @@ internal static class StackDetector
             return (null, null, []);
         }
 
-        if (stacks.Count == 1)
+        var all = stacks.Select(s => (Stack: s, Commands: For(index, s, warnings))).ToList();
+        // A root package.json whose scripts run both stacks is the project's own entry point: it leads.
+        if (all.Count > 1 && all[0].Stack.Kind != "node" && RootScriptsCoverOtherStacks(index, stacks))
         {
-            var only = For(index, stacks[0], warnings);
-            Detected? Same(Detected? d) => d is null ? null : d with { Alternatives = [.. (d.Alternatives ?? []).Distinct()] };
-            return (Same(only.Build), Same(only.Test), only.Checks ?? []);
-        }
-
-        // More than one stack: every stack's command runs in its own folder, chained with && into the one string
-        // the config holds. Each stack's commands are worked out as seen from its own folder.
-        var all = stacks.Select(s => (Stack: s, Commands: For(index.Scope(s.Path), s with { Path = "." }, warnings))).ToList();
-        return (Chain(all, c => c.Build), Chain(all, c => c.Test), []);
-    }
-
-    private static Detected? Chain(List<(DetectedStack Stack, StackCommands Commands)> all, Func<StackCommands, Detected?> pick)
-    {
-        var steps = all.Select(a => (a.Stack, Command: pick(a.Commands))).Where(s => s.Command is not null).Select(s => (s.Stack, Command: s.Command!)).ToList();
-        if (steps.Count == 0)
-        {
-            return null;
-        }
-
-        var parts = new List<string>();
-        for (var i = 0; i < steps.Count; i++)
-        {
-            var (stack, command) = steps[i];
-            if (stack.Path == ".")
+            var root = all.First(a => a.Stack.Kind == "node" && a.Stack.Path == ".");
+            all.Remove(root);
+            all.Insert(0, (root.Stack, root.Commands with
             {
-                parts.Add(command.Value);
-                continue;
+                Build = root.Commands.Build is { } b ? b with { Evidence = b.Evidence + "; the root scripts run the other stacks too" } : null,
+                Test = root.Commands.Test is { } t ? t with { Evidence = t.Evidence + "; the root scripts run the other stacks too" } : null,
+            }));
+        }
+
+        var primary = all[0];
+        var mixed = all.Count > 1;
+        var rootLeads = mixed && primary.Stack.Kind == "node" && primary.Stack.Path == "." && RootScriptsCoverOtherStacks(index, stacks);
+        Detected? Finish(Detected? chosen, Func<StackCommands, Detected?> pick)
+        {
+            if (!mixed)
+            {
+                return chosen;
             }
 
-            parts.Add($"cd {stack.Path} && {command.Value}");
-            if (i < steps.Count - 1)
+            if (rootLeads)
             {
-                parts.Add($"cd {string.Join('/', stack.Path.Split('/').Select(_ => ".."))}");
+                // A root package.json whose scripts already run the others leads unchanged; they are not chained a second time.
+                if (chosen is null)
+                {
+                    return null;
+                }
+
+                var others = all.Skip(1).Select(a => pick(a.Commands)).Where(d => d is not null).Select(d => d!.Value).Distinct().ToList();
+                var rootConfidence = chosen.Confidence == Confidence.High ? Confidence.Medium : chosen.Confidence;
+                return chosen with { Confidence = rootConfidence, Alternatives = [.. (chosen.Alternatives ?? []).Concat(others).Distinct()] };
             }
+
+            // Several stacks: one line, "a && b && c". Each command already names its own folder (a path, --prefix,
+            // -C, ...). The shell that runs the line (cmd or /bin/sh, see ADR 0038) supports && and stops at the first failure.
+            var parts = all.Select(a => (a.Stack, Command: pick(a.Commands))).Where(p => p.Command is not null).ToList();
+            if (parts.Count == 0)
+            {
+                return null;
+            }
+
+            if (parts.Count == 1)
+            {
+                return parts[0].Command;
+            }
+
+            var value = string.Join(" && ", parts.Select(p => p.Command!.Value));
+            var confidence = parts.Min(p => p.Command!.Confidence);
+            if (confidence == Confidence.High)
+            {
+                confidence = Confidence.Medium;
+            }
+
+            var evidence = "More than one stack, chained with && in this order: " + string.Join("; ", parts.Select(p => $"{p.Stack.Kind} in {Display(p.Stack.Path)}: {p.Command!.Evidence}"));
+            return new Detected(value, evidence, confidence);
         }
 
-        var included = string.Join("; ", steps.Select(s => $"{s.Stack.Kind} in {Display(s.Stack.Path)}: {s.Command.Evidence}"));
-        var evidence = $"This repository has more than one stack, so the command chains the {string.Join(", ", steps.Select(s => $"{s.Stack.Kind} ({Display(s.Stack.Path)})"))} commands with &&, each in its own folder. {included}";
-        var confidence = steps.Min(s => s.Command.Confidence) == Confidence.Low ? Confidence.Low : Confidence.Medium;
-        return new Detected(string.Join(" && ", parts), evidence, confidence);
+        return (Finish(primary.Commands.Build, c => c.Build), Finish(primary.Commands.Test, c => c.Test), primary.Commands.Checks ?? []);
     }
 
     /// <summary>Top folders of a Node repository that are never code the agent writes.</summary>
@@ -369,49 +438,142 @@ internal static class StackDetector
     private static StackCommands Python(FolderIndex index, string d, List<string> warnings)
     {
         var scope = d == "." ? string.Empty : d + "/";
-        var pytest = false;
-        var evidence = string.Empty;
-        foreach (var name in new[] { "pyproject.toml", "setup.cfg", "tox.ini", "pytest.ini", "conftest.py" })
+        var inScope = index.Files.Where(f => f.Path.StartsWith(scope, StringComparison.Ordinal)).ToList();
+        var pytestEvidence = PytestEvidence(index, d, inScope, out var strong);
+        var testFiles = inScope.Where(f => f.HasExtension(".py") && (f.Name.StartsWith("test_", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase))).ToList();
+        var unittestFile = testFiles.FirstOrDefault(f => Regex.IsMatch(index.Read(f.Path, 20_000), @"^\s*(import unittest|from unittest\b)", RegexOptions.Multiline));
+        var hasTests = testFiles.Count > 0 || TestFolders.Any(t => index.DirectoryExists(Rel(d, t)));
+        var target = d == "." ? string.Empty : " " + d;
+        // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
+        var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
+        var pytestCommand = $"{py} -m pytest{target}";
+        var unittestCommand = $"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}";
+        var others = new List<string>();
+        if (index.FileExists(Rel(d, "uv.lock")))
         {
-            var path = Rel(d, name);
+            others.Add($"{PythonHints.UvTest} (uv.lock exists)");
+        }
+
+        if (index.FileExists(Rel(d, "tox.ini")))
+        {
+            others.Add("tox (tox.ini exists)");
+        }
+
+        if (index.FileExists(Rel(d, "noxfile.py")))
+        {
+            others.Add("nox (noxfile.py exists)");
+        }
+
+        if (index.FileExists(Rel(d, "Makefile")) && Regex.IsMatch(index.Read(Rel(d, "Makefile")), @"^test\s*:", RegexOptions.Multiline))
+        {
+            others.Add("make test (Makefile has a test target)");
+        }
+
+        foreach (var script in new[] { "scripts/test", "scripts/test.sh" })
+        {
+            if (index.FileExists(Rel(d, script)))
+            {
+                others.Add($"{script} ({script} exists)");
+                break;
+            }
+        }
+
+        Detected? test;
+        if (pytestEvidence is not null && strong)
+        {
+            test = new Detected(pytestCommand, pytestEvidence, Confidence.High, others.Count > 0 ? others : null);
+        }
+        else if (unittestFile is not null)
+        {
+            var alt = pytestEvidence is null ? others : [.. others, $"{pytestCommand} ({pytestEvidence}, but nothing shows it is the test runner)"];
+            test = new Detected(unittestCommand, $"{unittestFile.Path} imports unittest", Confidence.Medium, alt.Count > 0 ? alt : null);
+        }
+        else if (pytestEvidence is not null)
+        {
+            test = new Detected(pytestCommand, $"{pytestEvidence}, but nothing shows it is the test runner (no pytest section, no test files, no dependency entry). Confirm before relying on it", Confidence.Low, others.Count > 0 ? others : null);
+        }
+        else if (hasTests)
+        {
+            test = new Detected(unittestCommand, $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low, others.Count > 0 ? others : null);
+        }
+        else
+        {
+            test = null;
+            warnings.Add($"Python: no tests found in {Display(d)}. The test command can stay empty on purpose; the gate's \"requires a test change\" rule then has nothing to run against.");
+        }
+
+        var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
+        var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);
+        warnings.Add("Python: the build and test commands run on a clean checkout, so the dependencies must already be installed for the interpreter that runs them (a virtual environment on PATH, or an install step in the command).");
+        return new StackCommands(build, test);
+    }
+
+    /// <summary>
+    /// Why pytest looks like the test runner, or null when nothing mentions it. <paramref name="strong"/> is true only for real
+    /// evidence: a pytest section or file, or pytest in the declared dependencies together with pytest-style test files.
+    /// A bare mention (a comment, a lint config) returns a description with <paramref name="strong"/> false.
+    /// </summary>
+    private static string? PytestEvidence(FolderIndex index, string d, List<IndexEntry> inScope, out bool strong)
+    {
+        strong = true;
+        foreach (var name in new[] { "pytest.ini", "conftest.py" })
+        {
+            if (index.FileExists(Rel(d, name)))
+            {
+                return $"{Rel(d, name)} exists";
+            }
+        }
+
+        var sections = new (string File, string Pattern)[]
+        {
+            ("pyproject.toml", @"^\s*\[tool\.pytest[^\]]*\]"),
+            ("setup.cfg", @"^\s*\[(tool:pytest|pytest)\]"),
+            ("tox.ini", @"^\s*\[pytest\]"),
+        };
+        foreach (var (file, pattern) in sections)
+        {
+            var path = Rel(d, file);
             if (!index.FileExists(path))
             {
                 continue;
             }
 
-            if (name is "pytest.ini" or "conftest.py" || index.Read(path).Contains("pytest", StringComparison.OrdinalIgnoreCase))
+            var match = Regex.Match(index.Read(path), pattern, RegexOptions.Multiline);
+            if (match.Success)
             {
-                pytest = true;
-                evidence = $"{path} mentions pytest";
-                break;
+                return $"{path} has a {match.Value.Trim()} section";
             }
         }
 
-        if (!pytest)
+        var hasTestFiles = inScope.Any(f => f.HasExtension(".py") && (f.Name.StartsWith("test_", StringComparison.OrdinalIgnoreCase) || f.Name.EndsWith("_test.py", StringComparison.OrdinalIgnoreCase)));
+        var requirement = inScope.FirstOrDefault(f => IsRequirements(f) && Regex.IsMatch(index.Read(f.Path), @"^\s*pytest\s*($|[<>=!~\[;#])", RegexOptions.Multiline | RegexOptions.IgnoreCase));
+        var declared = requirement is not null ? $"{requirement.Path} lists pytest" : null;
+        if (declared is null && index.FileExists(Rel(d, "pyproject.toml")) && Regex.IsMatch(index.Read(Rel(d, "pyproject.toml")), @"[""']pytest\s*(\[[^\]""']*\])?\s*([<>=!~][^""']*)?[""']", RegexOptions.IgnoreCase))
         {
-            var requirement = index.Files.FirstOrDefault(f => f.Path.StartsWith(scope, StringComparison.Ordinal) && IsRequirements(f) && index.Read(f.Path).Contains("pytest", StringComparison.OrdinalIgnoreCase));
-            if (requirement is not null)
+            declared = $"{Rel(d, "pyproject.toml")} lists pytest as a dependency";
+        }
+
+        if (declared is not null && hasTestFiles)
+        {
+            return declared;
+        }
+
+        strong = false;
+        if (declared is not null)
+        {
+            return declared;
+        }
+
+        foreach (var name in new[] { "pyproject.toml", "setup.cfg", "tox.ini" })
+        {
+            var path = Rel(d, name);
+            if (index.FileExists(path) && index.Read(path).Contains("pytest", StringComparison.OrdinalIgnoreCase))
             {
-                pytest = true;
-                evidence = $"{requirement.Path} lists pytest";
+                return $"{path} mentions pytest";
             }
         }
 
-        var hasTests = TestFolders.Any(t => index.DirectoryExists(Rel(d, t)));
-        var target = d == "." ? string.Empty : " " + d;
-        // When a setup command is proposed it creates .venv, so the commands must use that interpreter.
-        var py = index.FileExists(Rel(d, "requirements.txt")) || index.FileExists(Rel(d, "pyproject.toml")) ? VenvPython(d) : "python";
-        // uv.lock means uv manages the environment: "uv run pytest" syncs it from the lock file with the right Python.
-        var uv = pytest && index.FileExists(Rel(d, "uv.lock"));
-        Detected? test = uv
-            ? new Detected($"uv run pytest{target}", $"{Rel(d, "uv.lock")} exists, so uv builds the environment from the lock file with the Python version the project asks for. It needs uv installed (https://docs.astral.sh/uv/)", Confidence.High, [$"{py} -m pytest{target}"])
-            : pytest
-            ? new Detected($"{py} -m pytest{target}", evidence, Confidence.High)
-            : hasTests ? new Detected($"{py} -m unittest discover{(d == "." ? string.Empty : " -s " + d)}", $"A test folder exists in {Display(d)} but nothing says which runner; unittest is the standard one", Confidence.Low) : null;
-        var source = index.DirectoryExists(Rel(d, "src")) ? Rel(d, "src") : d;
-        var build = new Detected($"{py} -m compileall -q {source}","Python has no build step; this only checks that the code compiles. Replace it if the project has a real one", Confidence.Low);
-        warnings.Add("Python: the build and test commands run on a clean checkout, so the dependencies must already be installed for the interpreter that runs them (a virtual environment on PATH, or an install step in the command).");
-        return new StackCommands(build, test);
+        return null;
     }
 
     private static void AddTopmost(List<DetectedStack> stacks, string kind, List<IndexEntry> files)

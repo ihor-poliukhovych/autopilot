@@ -40,7 +40,7 @@ public sealed class PoolRunStatusWebTests
     public async Task The_latest_run_gives_status_sub_status_progress_and_timeline()
     {
         await using var ui = await WithProjectAsync();
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-10);
         events.Append("old", PoolRunEvent.Enqueue, t);
         events.Append("old", PoolRunEvent.Cancel, t.AddSeconds(1));
@@ -70,7 +70,7 @@ public sealed class PoolRunStatusWebTests
     public async Task Without_an_integration_branch_the_status_lists_tasks_merged_since_the_last_final_PR()
     {
         await using var ui = await WithProjectAsync();
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-10);
         events.Append("a", PoolRunEvent.TaskMerged, t, "1");
         events.Append("a", PoolRunEvent.PersonApproved, t.AddSeconds(1));
@@ -81,6 +81,24 @@ public sealed class PoolRunStatusWebTests
 
         Assert.Equal(["2"], body.GetProperty("mergedTaskIds").EnumerateArray().Select(e => e.GetString()!));
         Assert.Equal(0, body.GetProperty("progress").GetProperty("done").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_task_that_ended_in_the_last_two_minutes_is_listed_as_just_finished()
+    {
+        // A finished task vanished from Running now at once, so nobody saw it end.
+        await using var ui = await WithProjectAsync();
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        events.Append("r", PoolRunEvent.Start, now.AddMinutes(-10));
+        events.Append("r", PoolRunEvent.TaskMerged, now.AddMinutes(-5), "1");
+        events.Append("r", PoolRunEvent.ReportReady, now.AddSeconds(-30), "2", "research/2.md");
+        events.Append("r", PoolRunEvent.TaskMerged, now.AddSeconds(-20), "3");
+
+        var (_, body) = await ui.GetAsync(StatusUrl);
+
+        var finished = body.GetProperty("finished").EnumerateArray().ToList();
+        Assert.Equal(["3:merged", "2:report"], finished.Select(f => f.GetProperty("id").GetString() + ":" + f.GetProperty("outcome").GetString()));
     }
 
     [Fact]
@@ -141,7 +159,7 @@ public sealed class PoolRunStatusWebTests
                 await release.Task;
                 return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
             },
-            new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace), PollInterval = TimeSpan.FromMilliseconds(20) });
+            new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace, "demo"), PollInterval = TimeSpan.FromMilliseconds(20) });
         var run = runner.RunAsync(null, Path.Combine(ui.Workspace.ProjectFolder("demo"), "report"), CancellationToken.None);
         await Wait.ForAsync(started.Task, "the pool to start the task");
 
@@ -178,7 +196,7 @@ public sealed class PoolRunStatusWebTests
     public async Task Timeline_entries_name_their_task_and_the_status_counts_agent_runs_of_the_day()
     {
         await using var ui = await WithProjectAsync();
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         var t = DateTimeOffset.UtcNow.AddMinutes(-10);
         events.Append("new", PoolRunEvent.Enqueue, t);
         events.Append("new", PoolRunEvent.TaskMerged, t.AddMinutes(1), "7", "merged");
@@ -202,7 +220,7 @@ public sealed class PoolRunStatusWebTests
         pool.Add("1");
         var runner = new PoolRunner(pool, new Autopilot.Core.Runs.RunStore(ui.Workspace, "demo"), new ProjectRunLock(ui.Workspace, _ => false), "demo",
             (id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id)),
-            new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace), AppContainerDetector = () => true });
+            new PoolRunOptions { Config = () => new Autopilot.Core.Config.PoolConfig(), Events = new PoolRunEventStore(ui.Workspace, "demo"), AppContainerDetector = () => true });
         await runner.RunAsync(null, Path.Combine(ui.Workspace.ProjectFolder("demo"), "report"), CancellationToken.None);
 
         var (_, body) = await ui.GetAsync(StatusUrl);
@@ -215,7 +233,7 @@ public sealed class PoolRunStatusWebTests
     public async Task A_normal_run_has_no_warning_in_the_status()
     {
         await using var ui = await WithProjectAsync();
-        var events = new PoolRunEventStore(ui.Workspace);
+        var events = new PoolRunEventStore(ui.Workspace, "demo");
         events.Append("normal", PoolRunEvent.Enqueue, DateTimeOffset.UtcNow);
         events.Append("normal", PoolRunEvent.Start, DateTimeOffset.UtcNow);
 

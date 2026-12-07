@@ -55,7 +55,33 @@ public static class KbCommand
             return ExitCodes.Ok;
         });
 
-        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context), KeeperCommand(projectOption, context) };
+        return new Command("kb", "Search the project knowledge base.") { index, search, ProposalsCommand(projectOption, context), MigrateContextCommand(projectOption, context), KeeperCommand(projectOption, context), KeeperStatsCommand(projectOption, context) };
+    }
+
+    private static Command KeeperStatsCommand(ProjectOptions projectOption, CliContext context)
+    {
+        var stats = new Command("keeper-stats", "Show how many proposals of each knowledge keeper prompt version were accepted, rejected or are pending, and the acceptance rate (accepted / (accepted + rejected)).");
+        stats.SetAction(async (parse, ct) =>
+        {
+            var (project, workspace) = projectOption.Resolve(parse).RequireRegistered();
+            var rows = new KbProposalStore(workspace, project.Key).KeeperStats();
+            if (rows.Count == 0)
+            {
+                await context.Out.WriteLineAsync("No knowledge base proposals yet.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            await context.Out.WriteLineAsync("version       accepted  rejected  pending  rate").ConfigureAwait(false);
+            foreach (var r in rows)
+            {
+                var version = r.Version.Length == 0 ? "(none)" : r.Version;
+                var rate = r.Rate is { } value ? value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) : "-";
+                await context.Out.WriteLineAsync($"{version,-12}  {r.Accepted,8}  {r.Rejected,8}  {r.Pending,7}  {rate}").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+        return stats;
     }
 
     private static Command KeeperCommand(ProjectOptions projectOption, CliContext context)
@@ -132,12 +158,13 @@ public static class KbCommand
             var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
                 ProjectServices.CreateRunner(context, config), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
             var maintenance = new KbMaintenanceRun(
-                new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace), Describe),
+                new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace, project.Key), Describe),
                 keeper,
                 new KbProposalStore(workspace, project.Key),
                 new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
                 new PoolAgentRunBudget(new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System),
-                () => KnowledgeScanner.Scan(target.RepoRoot).Entries);
+                () => KnowledgeScanner.Scan(target.RepoRoot).Entries,
+                p => KbProposalApplier.CannotApplyReason(target.RepoRoot, p));
             var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
                 .RunAsync(trigger, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);

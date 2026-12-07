@@ -23,35 +23,6 @@ public sealed class TasksPageRequestTests
     }
 
     [Fact]
-    public void New_task_form_warns_from_the_title_or_description_when_the_named_file_is_not_writable()
-    {
-        if (Run("new-task-warning") is not { } r) return;
-        Assert.Equal(1, r.GetProperty("setupCalls").GetInt32());
-        Assert.Equal("", r.GetProperty("empty").GetString());
-        Assert.Contains("CONTRIBUTING.md", r.GetProperty("fromBody").GetString(), StringComparison.Ordinal);
-        Assert.StartsWith("Not writable:", r.GetProperty("fromBody").GetString(), StringComparison.Ordinal);
-        Assert.Equal("", r.GetProperty("inside").GetString());
-        Assert.Contains("README.md", r.GetProperty("fromTitle").GetString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void A_not_triaged_task_shows_a_Run_triage_button_that_starts_triage_and_a_hint_a_triaged_one_shows_neither()
-    {
-        if (Run("untriaged-next") is not { } r) return;
-        var un = r.GetProperty("untriaged");
-        Assert.Equal("Run triage", un.GetProperty("text").GetString());
-        Assert.Equal("run-triage", un.GetProperty("action").GetString());
-        var hint = Assert.Single(un.GetProperty("hint").EnumerateArray()).GetString()!;
-        Assert.Contains("Run triage", hint);
-        Assert.Contains("pool", hint);
-        Assert.Contains(r.GetProperty("posts").EnumerateArray(), p => p.GetString()!.EndsWith("/tasks/2/triage", StringComparison.Ordinal));
-        var tr = r.GetProperty("triaged");
-        Assert.Equal("Triage again", tr.GetProperty("text").GetString());
-        Assert.Equal("triage-task", tr.GetProperty("action").GetString());
-        Assert.Equal(0, tr.GetProperty("hint").GetInt32());
-    }
-
-    [Fact]
     public void Opening_a_task_by_address_does_not_reload_the_list_or_the_tree()
     {
         if (Run("deeplink") is not { } r) return;

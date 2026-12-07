@@ -33,6 +33,20 @@ public sealed class AdrStructureTests
         { 9, "Visibility", "accepted", "Not recorded" },
         { 10, "Publishing is allowed", "accepted", "2026-11-26" },
         { 11, "Name: Dev Autopilot", "accepted", "2026-11-26" },
+        { 15, "Project data lives in a per-user workspace", "accepted", "2026-11-26" },
+        { 16, "Pool, jobs, runs and schedule live in the workspace database", "accepted", "2026-11-26" },
+        { 17, "Local tasks are the hub; trackers sync to them", "accepted", "2026-11-26" },
+        { 18, "Azure DevOps write-back is idempotent, draft-only and checked in words", "accepted", "2026-11-26" },
+        { 19, "The UI is a local minimal API with static pages", "accepted", "2026-11-26" },
+        { 20, "Adding a project starts from an analysis of the folder", "accepted", "2026-11-26" },
+        { 21, "Start the Azure CLI by its full path; import is read only", "accepted", "2026-11-26" },
+        { 22, "Rename the product to Autopilot", "accepted", "2026-11-27" },
+        { 23, "The UI needs no sign-in on this computer", "accepted", "2026-11-27" },
+        { 24, "Unattended pool, pool master and integration branch", "accepted", "2026-11-28" },
+        { 25, "External systems are tools of the agent, built when someone asks", "accepted", "2026-11-28" },
+        { 26, "Pool tasks do not wait for each other's files; conflicts are resolved before the gate", "accepted", "2026-11-29" },
+        { 27, "A task is not triaged while its dependency is still open", "accepted", "2026-11-29" },
+        { 28, "A big task runs as vertical slices on one branch, not as new items", "accepted", "2026-11-29" },
     };
 
     [Theory]
@@ -122,19 +136,44 @@ public sealed class AdrStructureTests
     }
 
     [Fact]
-    public void Readme_index_has_no_rows_while_there_are_no_adrs()
+    public void Readme_index_lists_every_adr_file_and_no_missing_file()
     {
         var folder = AdrFolder();
-        if (Directory.GetFiles(folder, "*.md").Any(f => AdrFileName.IsMatch(Path.GetFileName(f))))
-        {
-            return; // Index completeness for real ADRs is checked in a later part.
-        }
-
-        var rows = File.ReadAllLines(Path.Combine(folder, "README.md"))
-            .Where(l => l.TrimStart().StartsWith('|'))
+        var onDisk = Directory.GetFiles(folder, "*.md")
+            .Select(Path.GetFileName)
+            .OfType<string>()
+            .Where(n => AdrFileName.IsMatch(n))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        var linked = File.ReadAllLines(Path.Combine(folder, "README.md"))
+            .Where(l => l.TrimStart().StartsWith("| [", StringComparison.Ordinal))
+            .Select(l => Regex.Match(Cells(l)[0], @"^\[(\d{4})\]\(([^)]+)\)$", RegexOptions.CultureInvariant))
             .ToList();
 
-        Assert.Equal(2, rows.Count); // header and separator only
+        Assert.All(linked, m => Assert.True(m.Success, "index row without a '[NNNN](file)' link"));
+        var rows = linked.Select(m => m.Groups[2].Value).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(onDisk, rows);
+        Assert.All(linked, m => Assert.StartsWith(m.Groups[1].Value + "-", m.Groups[2].Value, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Readme_index_row_matches_title_status_and_date_of_its_file()
+    {
+        var folder = AdrFolder();
+        var rows = File.ReadAllLines(Path.Combine(folder, "README.md"))
+            .Where(l => l.TrimStart().StartsWith("| [", StringComparison.Ordinal))
+            .Select(Cells)
+            .ToList();
+
+        foreach (var cells in rows)
+        {
+            var file = Regex.Match(cells[0], @"\(([^)]+)\)").Groups[1].Value;
+            var lines = File.ReadAllLines(Path.Combine(folder, file));
+
+            Assert.Equal(lines[0][(lines[0].IndexOf(". ", StringComparison.Ordinal) + 2)..], cells[1]);
+            Assert.Equal(Section(lines, "Status"), cells[2]);
+            Assert.Equal(Section(lines, "Date"), cells[3]);
+        }
     }
 
     [Fact]
@@ -212,7 +251,8 @@ public sealed class AdrStructureTests
         Assert.Contains("title", problem);
     }
 
-    private static List<string> Validate(string folder)
+    // Also called by AdrNumberRepairTests, on the folder the repair step leaves.
+    internal static List<string> Validate(string folder)
     {
         var problems = new List<string>();
         var files = Directory.GetFiles(folder, "*.md")

@@ -1,12 +1,14 @@
 using System.CommandLine;
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// <c>autopilot task add|list|show|comment|close|reopen|label|import-files</c>: the tasks of a registered project,
+/// <c>autopilot task add|list|show|comment|close|reopen|label|check|import-files</c>: the tasks of a registered project,
 /// kept in the workspace. Each command parses arguments and prints; the work is in <see cref="LocalTaskService"/>.
 /// </summary>
 public static class TaskCommand
@@ -23,10 +25,89 @@ public static class TaskCommand
         CreateState(options, context, "close", "Close a task.", close: true),
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),
         CreateLabel(options, context),
+        CreateCloseMerged(options, context),
         CreateImportFiles(options, context),
+        CreateGoalCheck(options, context),
         CreateUpsert(options, context),
         CreateFind(options, context),
     };
+
+    // The goal check of a task (D-071): a command a person stores; Autopilot runs it and only its exit code counts.
+    private static Command CreateGoalCheck(ProjectOptions options, CliContext context)
+    {
+        var json = JsonOption();
+
+        var setId = IdArgument();
+        var commandText = new Argument<string>("command") { Description = "The command line to run in the task's worktree. It must be allowed by the implementer's shell policy." };
+        var rounds = new Option<int?>("--rounds") { Description = $"Most checks, one fix round between two (default {GoalCheckLimits.DefaultRounds}, at most {GoalCheckLimits.CeilingRounds})." };
+        var minutes = new Option<int?>("--minutes") { Description = $"Most minutes for the whole loop (default {GoalCheckLimits.DefaultMinutes}, at most {GoalCheckLimits.CeilingMinutes})." };
+        var spend = new Option<decimal?>("--spend") { Description = $"Most USD the fix rounds may cost (default {GoalCheckLimits.DefaultSpendUsd}, at most {GoalCheckLimits.CeilingSpendUsd})." };
+        var set = new Command("set", "Store the goal check of a task. Replaces an earlier one.") { setId, commandText, rounds, minutes, spend, json };
+        set.SetAction(async (parse, _) =>
+        {
+            var number = Number(parse.GetRequiredValue(setId));
+            var target = options.Resolve(parse);
+            var service = Service(options, parse);
+            if (service.Get(number) is null)
+            {
+                throw new UsageException($"Task {number} does not exist.");
+            }
+
+            var text = parse.GetRequiredValue(commandText).Trim();
+            AutopilotConfig config;
+            try
+            {
+                config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            }
+            catch (ConfigException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            var decision = GoalCheckPolicy.Evaluate(config, text);
+            if (!decision.Allowed)
+            {
+                throw new UsageException($"The goal check command is not allowed: {decision.Reason}");
+            }
+
+            var who = LocalTaskService.DefaultAuthor();
+            var check = service.GoalChecks.Set(number, text, parse.GetValue(rounds), parse.GetValue(minutes), parse.GetValue(spend), who, DateTimeOffset.UtcNow);
+            service.AppendHistory(number, LocalTaskService.HistoryKind.Updated, $"Goal check set by {who}.", GoalCheckText(check));
+            await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(check, Json) : $"Task {number} goal check: {GoalCheckText(check)}").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        var showId = IdArgument();
+        var show = new Command("show", "Show the goal check of a task.") { showId, json };
+        show.SetAction(async (parse, _) =>
+        {
+            var number = Number(parse.GetRequiredValue(showId));
+            var check = Service(options, parse).GoalChecks.Get(number);
+            await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(check, Json) : check is null ? $"Task {number} has no goal check." : $"Task {number} goal check: {GoalCheckText(check)}").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        var clearId = IdArgument();
+        var clear = new Command("clear", "Remove the goal check of a task.") { clearId };
+        clear.SetAction(async (parse, _) =>
+        {
+            var number = Number(parse.GetRequiredValue(clearId));
+            var service = Service(options, parse);
+            var removed = service.GoalChecks.Clear(number);
+            if (removed)
+            {
+                service.AppendHistory(number, LocalTaskService.HistoryKind.Updated, $"Goal check removed by {LocalTaskService.DefaultAuthor()}.");
+            }
+
+            await Print(context, removed ? $"Task {number} goal check removed." : $"Task {number} has no goal check.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        return new Command("check", "The goal check of a task: Autopilot runs a command you store and keeps fixing until its exit code is 0, within caps.") { set, show, clear };
+    }
+
+    private static string GoalCheckText(GoalCheck check) =>
+        $"{check.Command} (up to {check.MaxRounds} checks, {check.MaxMinutes} minutes, ${check.MaxSpendUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)} for fix rounds; set by {check.SetBy})";
 
     private static Command CreateFind(ProjectOptions options, CliContext context)
     {
@@ -218,10 +299,12 @@ public static class TaskCommand
 
     private static Command CreateAdd(ProjectOptions options, CliContext context)
     {
-        var title = new Argument<string>("title") { Description = "Short title." };
+        // Several words are joined with a space, so a scheduled run (no quotes in its shell commands) can give a title.
+        var title = new Argument<string[]>("title") { Description = "Short title. Words after the first are joined with a space.", Arity = ArgumentArity.OneOrMore };
         var body = new Option<string?>("--body") { Description = "Description in markdown." };
         var bodyFile = new Option<string?>("--body-file") { Description = "Read the description from a file ('-' reads standard input)." };
-        var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
+        // One value per --label, so the words of an unquoted title after it are not taken as labels.
+        var label = new Option<string[]>("--label") { Description = "A label. Repeat or separate with commas." };
         var image = new Option<string[]>("--image") { Description = $"An image file ({TaskAttachments.AllowedTypesText}) to keep with the task and add to the end of the description. Repeat for more." };
         var at = AtOption();
         var atFile = AtFileOption();
@@ -257,7 +340,7 @@ public static class TaskCommand
                 text = AcceptanceTestsSection.Compose(AcceptanceTestsSection.Parse(text).Story, ats.Select(a => a.Trim()).Where(a => a.Length > 0).ToList());
             }
 
-            var task = service.Add(parse.GetRequiredValue(title), text, parse.GetValue(label));
+            var task = service.Add(string.Join(' ', parse.GetRequiredValue(title)), text, parse.GetValue(label));
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -397,12 +480,12 @@ public static class TaskCommand
     private static Command CreateComment(ProjectOptions options, CliContext context)
     {
         var id = IdArgument();
-        var text = new Argument<string>("text") { Description = "The comment (markdown)." };
+        var text = new Argument<string[]>("text") { Description = "The comment (markdown). Several words are joined with a space.", Arity = ArgumentArity.OneOrMore };
         var command = new Command("comment", "Add a comment to a task.") { id, text };
         command.SetAction(async (parse, _) =>
         {
             var number = Number(parse.GetRequiredValue(id));
-            Service(options, parse).Comment(number, parse.GetRequiredValue(text));
+            Service(options, parse).Comment(number, string.Join(' ', parse.GetRequiredValue(text)));
             await Print(context, $"Commented on task {number}.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -491,6 +574,46 @@ public static class TaskCommand
             var service = Service(options, parse);
             var changed = close ? service.Close(number) : service.Reopen(number);
             await Print(context, changed ? $"Task {number} {(close ? "closed" : "reopened")}." : $"Task {number} was already {(close ? "closed" : "open")}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
+    private static Command CreateCloseMerged(ProjectOptions options, CliContext context)
+    {
+        var dryRun = new Option<bool>("--dry-run") { Description = "List the tasks that would be closed and change nothing." };
+        var yes = new Option<bool>("--yes") { Description = "Close them." };
+        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task).") { dryRun, yes };
+        command.SetAction(async (parse, ct) =>
+        {
+            if (parse.GetValue(dryRun) == parse.GetValue(yes))
+            {
+                throw new UsageException("Give exactly one of --dry-run and --yes.");
+            }
+
+            var target = options.Resolve(parse);
+            var (project, workspace) = target.RequireRegistered();
+            var tasks = new LocalTaskService(workspace, project.Key);
+            var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            var repoRoot = await Autopilot.Core.Git.GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false)
+                ?? throw new UsageException($"{target.RepoRoot} is not in a git repository.");
+            var closer = new MergedTaskCloser(tasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key),
+                new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch);
+            var found = await closer.FindAsync(ct).ConfigureAwait(false);
+            foreach (var task in found)
+            {
+                await Print(context, $"#{task.Number} {task.Title} ({task.Branch})").ConfigureAwait(false);
+            }
+
+            if (parse.GetValue(dryRun))
+            {
+                await Print(context, $"{found.Count} task(s) are already in {config.BaseBranch}. Run with --yes to close them.").ConfigureAwait(false);
+            }
+            else
+            {
+                await Print(context, $"Closed {closer.Close(found)} task(s).").ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

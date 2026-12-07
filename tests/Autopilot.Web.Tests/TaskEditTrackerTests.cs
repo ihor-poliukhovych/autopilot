@@ -7,7 +7,7 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Read-only mode of the task edit page for tracker projects (step 12): run in Node on a tiny fake DOM, CSS read as text.</summary>
-public sealed class TaskEditTrackerTests
+public sealed class TaskEditTrackerTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -31,29 +31,19 @@ public sealed class TaskEditTrackerTests
         """;
 
     private const string Mk = "const mk = () => S.createChangeStore({ title: { label: 'Title', value: 'Sample task' }, text: { label: 'Text', value: 'Some text' }, labels: { label: 'Labels', value: ['ui'] }, paths: { label: 'Paths', value: [] } });\n"
-        + "const opts = (o = {}) => ({ readOnly: true, trackerUrl: 'https://tracker.example/7', lastSyncedAt: new Date(2026, 10, 30, 14, 5), openTracker: u => opened.push(u), onTriage: async () => { tri++; }, onAddToPool: async () => { pool++; }, ...o });\n"
-        + "const opened = []; let tri = 0, pool = 0; let closed = 0;\n";
+        + "const opts = (o = {}) => ({ readOnly: true, trackerUrl: 'https://tracker.example/7', lastSyncedAt: new Date(2026, 10, 30, 14, 5), openTracker: u => opened.push(u), ...o });\n"
+        + "const opened = [];\n";
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditTrackerTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const T = await import('{Uri("taskedit.js")}'); const L = await import('{Uri("taskedit-lock.js")}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
-
-    private static string Css() => File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n");
 
     [Fact]
     public void TrackerProps_marks_a_task_with_an_external_id_or_url_as_read_only()
@@ -130,9 +120,25 @@ public sealed class TaskEditTrackerTests
     [Fact]
     public void The_tasks_page_builds_the_edit_shell_from_shellOptions()
     {
-        var js = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
-        Assert.Contains("await shellOptions(ctx.key, sel.id, get,", js);
-        Assert.Contains("renderShell(sel.id, opts)", js);
+        // The Tasks page (js/tasks.js, fake API) reads the task detail and hands its tracker props to the shell: a tracker
+        // task opens read only with the banner and the Open in tracker link, a local task opens editable.
+        var script = $$"""
+            const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
+            const run = async detail => {
+              const e = env.install({ routes: env.tasksRoutes({ detail }) });
+              const tasks = await import('{{NodeRunner.Wwwroot("js/tasks.js")}}');
+              const view = e.element('div');
+              await tasks.render({ view, key: 'k', rest: ['2', 'edit'], project: {}, state: {}, go() {}, refreshState() {} });
+              await e.settle();
+              const one = sel => view.querySelector(sel);
+              return { read: e.calls.filter(c => c === 'GET /projects/k/tasks/2').length > 0, banner: !!one('[data-part="te-tracker-banner"]'),
+                link: one('[data-part="te-open-tracker"]')?.getAttribute('href') ?? null, locked: one('[data-part="te-title"]').className.includes('is-locked') };
+            };
+            console.log(JSON.stringify([await run({ externalId: 'T-7', externalUrl: 'https://tracker.example/7' }), await run({})]));
+            """;
+        var r = node.RunJson(script);
+        if (r is null) return;
+        Assert.Equal("""[{"read":true,"banner":true,"link":"https://tracker.example/7","locked":true},{"read":true,"banner":false,"link":null,"locked":false}]""", r.Value.GetRawText());
     }
 
     [Fact]
@@ -145,14 +151,14 @@ public sealed class TaskEditTrackerTests
     }
 
     [Fact]
-    public void Local_task_has_no_banner_and_keeps_Save_Discard_Close_and_editable_fields()
+    public void Local_task_has_no_banner_and_keeps_Save_Discard_and_editable_fields_but_no_Close()
     {
-        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { store: s, onTriage: async () => {}, actions: { close: async () => {} } });"
+        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { store: s, actions: { close: async () => {} } });"
             + " const t = e.find('te-title'); t.value = 'Changed'; t.fire('input');"
-            + " console.log(JSON.stringify([e.find('te-tracker-banner'), e.find('te-save').hidden, e.find('te-discard').hidden, e.find('te-close').textContent, e.find('te-open-tracker').hidden,"
+            + " console.log(JSON.stringify([e.find('te-tracker-banner'), e.find('te-save').hidden, e.find('te-discard').hidden, e.find('te-close'), e.find('te-open-tracker').hidden,"
             + " t.readOnly, e.editor.textarea.readOnly, s.isDirty(), e.find('te-title-lock'), e.find('te-text-lock'), e.panel.labelChips.findAll('te-chip-x').length, e.panel.labelChips.findAll('te-label-input').length]));");
         if (r is null) return;
-        Assert.Equal("[null,false,false,\"Close\",true,false,false,true,null,null,1,1]", r.Value.GetRawText());
+        Assert.Equal("[null,false,false,null,true,false,false,true,null,null,1,1]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -170,28 +176,18 @@ public sealed class TaskEditTrackerTests
     public void Tracker_header_has_no_Save_or_Discard_and_the_primary_action_is_a_safe_link()
     {
         var r = Run(Mk + "const e = T.renderShell(7, { store: mk(), ...opts() }); const link = e.find('te-open-tracker');"
-            + " console.log(JSON.stringify([e.find('te-save').hidden, e.find('te-discard').hidden, link.tagName, link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.hidden, link.className.includes('primary')]));");
+            + " console.log(JSON.stringify([e.find('te-save').hidden, e.find('te-discard').hidden, link.tagName, link.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.hidden, link.className.split(' ').includes('p')]));");
         if (r is null) return;
         Assert.Equal("[true,true,\"a\",\"Open in tracker\",\"https://tracker.example/7\",\"_blank\",\"noopener noreferrer\",false,true]", r.Value.GetRawText());
     }
 
     [Fact]
-    public void Close_in_tracker_opens_the_link_without_asking_or_calling_close()
+    public void Tracker_header_has_no_Close_Triage_or_Add_to_pool_button()
     {
-        var r = Run(Mk + "let asked = 0; const e = T.renderShell(7, { store: mk(), confirm: async () => { asked++; return true; }, actions: { close: async () => { closed++; }, reopen: async () => { closed++; } }, ...opts() });"
-            + " const c = e.find('te-close'); const label = c.textContent; await c.click();"
-            + " console.log(JSON.stringify([label, c.disabled, opened, asked, closed, e.header.mode.state]));");
+        var r = Run(Mk + "const e = T.renderShell(7, { store: mk(), ...opts() });"
+            + " console.log(JSON.stringify([e.find('te-close'), e.find('te-triage'), e.find('te-add-pool'), opened, e.header.mode.state, e.panel.inert === true]));");
         if (r is null) return;
-        Assert.Equal("[\"Close in tracker\",false,[\"https://tracker.example/7\"],0,0,\"open\"]", r.Value.GetRawText());
-    }
-
-    [Fact]
-    public void Triage_and_Add_to_pool_still_act_at_once_in_tracker_mode()
-    {
-        var r = Run(Mk + "const e = T.renderShell(7, { store: mk(), ...opts() }); await e.find('te-triage').click(); await e.find('te-add-pool').click();"
-            + " console.log(JSON.stringify([tri, pool, e.find('te-triage').disabled, e.find('te-add-pool').disabled, e.panel.inert === true]));");
-        if (r is null) return;
-        Assert.Equal("[1,1,false,false,false]", r.Value.GetRawText());
+        Assert.Equal("[null,null,null,[],\"open\",false]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -209,26 +205,28 @@ public sealed class TaskEditTrackerTests
     }
 
     [Fact]
-    public void Phone_tracker_bar_has_no_Save_or_Discard_and_Close_reads_Close_in_tracker()
+    public void Phone_tracker_bar_has_no_Save_Discard_or_run_action_and_the_sheet_only_opens_the_tracker()
     {
         var r = Run(Mk + "const e = T.renderShell(7, { phone: true, store: mk(), ...opts() }); const bar = e.find('te-bottombar');"
             + " const parts = bar.children.map(c => c.attrs['data-part']); await e.find('te-more').click();"
-            + " console.log(JSON.stringify([parts, e.find('te-sheet-close').textContent, !!e.find('te-tracker-banner')]));");
+            + " console.log(JSON.stringify([parts, e.find('te-sheet-close'), !!e.find('te-tracker-banner')]));");
         if (r is null) return;
-        Assert.Equal("[[\"te-bar-triage\",\"te-open-tracker\",\"te-more\"],\"Close in tracker\",true]", r.Value.GetRawText());
+        Assert.Equal("[[\"te-open-tracker\",\"te-more\"],null,true]", r.Value.GetRawText());
     }
 
     [Fact]
     public void Tracker_css_uses_warm_tokens_a_dashed_border_and_44px_touch_targets()
     {
-        var css = Css();
-        Assert.Contains(".te-title.is-locked, .te-textarea.is-locked { background: transparent; border: 1px dashed var(--muted); }", css);
-        var start = css.IndexOf("/* Task edit, tracker projects", StringComparison.Ordinal);
-        var end = css.IndexOf("/* Task edit, phone layout", StringComparison.Ordinal);
-        Assert.True(start >= 0 && end > start);
-        var block = css[start..end];
-        Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b", block);
-        Assert.Contains(".te-info {", block);
-        Assert.Contains("min-height: var(--h-touch)", block);
+        var css = CssSheet.Load();
+        foreach (var selector in new[] { ".te-title.is-locked", ".te-textarea.is-locked" })
+        {
+            Assert.Equal("transparent", css.Value(selector, "background"));
+            Assert.Equal("1px dashed var(--muted)", css.Value(selector, "border"));
+        }
+
+        Assert.True(css.Has(".te-info"));
+        Assert.Empty(css.RawColours(@"\.te-(info|lock|tracker-link)|is-locked"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-tracker-link", "min-height", "(max-width: 600px)"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-tracker-link", "min-width", "(max-width: 600px)"));
     }
 }

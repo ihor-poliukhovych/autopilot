@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
@@ -85,6 +86,15 @@ public static class InitCommand
     public static async Task<AutopilotConfig> BuildDefaultsAsync(string projectRoot, CancellationToken ct, string? baseBranch = null)
     {
         var defaults = new AutopilotConfig();
+        var branch = baseBranch ?? await DetectBaseBranchAsync(projectRoot, ct).ConfigureAwait(false) ?? defaults.BaseBranch;
+
+        // The same analysis as 'project add' and the web setup: build, test, setup, writable, test and risk paths come from the stacks found.
+        var detection = await ProjectProposal.DetectAsync(projectRoot, ct).ConfigureAwait(false);
+        if (detection.Analysis.Stacks.Count > 0)
+        {
+            var proposed = AnalysisApplier.ToConfig(detection.Analysis);
+            return proposed with { BaseBranch = branch, WritablePaths = [.. proposed.WritablePaths.OrderBy(p => p.Replace("/**", string.Empty, StringComparison.Ordinal), StringComparer.OrdinalIgnoreCase)] };
+        }
 
         var solution = Directory.EnumerateFiles(projectRoot, "*.slnx")
             .Concat(Directory.EnumerateFiles(projectRoot, "*.sln"))
@@ -111,7 +121,7 @@ public static class InitCommand
 
         return defaults with
         {
-            BaseBranch = baseBranch ?? await DetectBaseBranchAsync(projectRoot, ct).ConfigureAwait(false) ?? defaults.BaseBranch,
+            BaseBranch = branch,
             Commands = commands,
             WritablePaths = writable,
         };
@@ -293,7 +303,11 @@ public static class InitCommand
         - `gate.requireTestChange`: when non-test code changed, a test file must change too.
         - `roles.triage`, `roles.implementer`, `roles.reviewer`:
           - `model`: Claude Code model name or alias; null for Claude Code's default.
-          - `maxToolCalls`: the hook denies every tool call after this many.
+          - `maxToolCalls`: the hard ceiling: the hook denies every tool call after this many in one run (default 300 for the implementer).
+          - `stallCalls`: the stall check: a run that can change files stops after this many tool calls in a row with no new file
+            change and no new build or test run (default 40).
+          - `timeoutMinutes`: how long one run may take (default 60 for the implementer, 30 for the others). A slice that runs out
+            of time is committed as not finished and the next attempt continues it.
           - `allowedTools`: Claude Code tools the role may use (Read, Grep, Glob, Edit, Write, Bash).
           - `allowedCommands`: shell commands the role may run through Bash. A command is allowed
             when it equals an entry or starts with an entry followed by a space.

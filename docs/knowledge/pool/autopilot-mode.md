@@ -3,8 +3,8 @@ title: Autopilot mode, the agent answers questions for a person
 kind: feature
 tags: [pool, pool-master, autopilot-mode, ui]
 status: current
-updated: 2026-12-01
-sources: [359, 360, 361, 431]
+updated: 2026-12-06
+sources: [359, 360, 361, 431, 791]
 roles: [triage, implementer, reviewer]
 ---
 # Autopilot mode
@@ -19,7 +19,7 @@ main stays with a person.
   workspace database (`WorkspaceSettings`). There is no per-project or pool-level value of the mode (D-038);
   `pool.master.stayHuman` stays per project.
 - The switch is the "Autopilot mode" pill in the site header, on every page (`PUT /api/autopilot-mode`).
-  Turning it on asks first: type `AUTOPILOT` or hold the button for 2 seconds. Turning it off is at once.
+  Turning it on asks once, with one confirm dialog. Turning it off is at once.
 - The Pool page shows the state: the badge with "Back to normal", or a line that it is off.
 - After the switch-on, `wwwroot/js/warp.js` plays a 2-second warp of light streaks over the page; a key or a
   click skips it, reduced motion gets a short fade.
@@ -32,6 +32,21 @@ main stays with a person.
 - The Pool page lists them under "Answered in Autopilot mode", each with Undo (it reopens the question and
   parks the task again, `SelfAnsweredAudit`). `POOL-REPORT.md` has the same section.
 
+## Options, the chosen fact and the default (task 749, ADR 0036)
+
+- A question with options is answered by option number. A number outside the list is no answer (no free-text
+  fallback) and the task is parked. The pick is written into the task as `Decided (pool master): option N — <text>`
+  before the second triage runs.
+- When the second triage still says needs-human, the mode applies the question's recommended option instead of
+  parking: the task gets `Assumed (pool master): option N — <text>`, a self-answered decision with Undo is stored, and
+  the task goes on (`PoolRunner.ApplyDefaultAsync`, `IPoolTasks.AcceptAssumptionAsync`).
+- It does not apply the default, and parks as before, when the mode is off, there is no recommended option, the
+  category is contracts, stored-data, rules, settings, secrets, paid or in `pool.master.stayHuman`, the text is about
+  security or authentication (`MasterGuard.IsSecurityOrAuth`, also under topic `other`), or the task's write paths
+  match a risk path (`PoolRunOptions.RiskPaths`).
+- Undo (`SelfAnsweredAudit`) removes the assumption (`MasterGuard.RetractAnswers`), reopens the question and parks the
+  task again.
+
 ## Parked tasks
 
 The mode also looks at parked tasks again, may give one extra attempt and verifies "already done" tasks:
@@ -43,5 +58,8 @@ While the mode is on, the pool checks itself every `pool.selfCheckMinutes` (defa
 in the Pool settings, per project). `PoolSelfCheck` is plain code with no model: running or paused, idle
 slots and why, time since the last merge, tasks parked in a row since the last merge, tasks parked since the
 last check, and the budget. Each check writes one `SelfCheck` pool event. The Pool page shows the last one in
-the live block, and a banner only for a problem. The check never changes anything (D-039); automatic
-re-queue and pause are not built yet.
+the live block, and a banner only for a problem. The pool-wide check never changes anything (D-039).
+
+The same check also looks at every running task and writes task signals, and in this mode the pool master
+decides once about a task signal with the verdict problem: see [task signals](task-signals.md).
+Automatic re-queue and pause of the whole pool are not built.

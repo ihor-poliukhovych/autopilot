@@ -2,7 +2,32 @@
   "type": "object",
   "properties": {
     "verdict": { "type": "string", "enum": ["approve", "request-changes"] },
-    "findings": { "type": "array", "items": { "type": "string" } },
+    "findings": {
+      "description": "Real defects only, each with evidence. Blocker or major findings make the change need a fix; minor ones are collected in one optional summary. A finding without a file, a line, a failing scenario or rule id, and a fix is dropped by code.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "severity": { "type": "string", "enum": ["blocker", "major", "minor"], "description": "blocker: breaks the work item or security. major: a wrong behaviour, a missing acceptance criterion or a broken test. minor: a small real defect that does not block." },
+          "file": { "type": "string", "description": "Relative path of the file the finding is about." },
+          "line": { "type": "integer", "minimum": 1, "description": "Line number in the changed file." },
+          "text": { "type": "string", "description": "One sentence: what is wrong." },
+          "scenario": { "type": "string", "description": "The concrete failing case: the input or state and the wrong result. Required unless ruleId is given." },
+          "ruleId": { "type": "string", "description": "The violated rule, for example an acceptance criterion or a project rule. Required unless scenario is given." },
+          "fix": { "type": "string", "description": "The suggested fix, one sentence." }
+        },
+        "required": ["severity", "file", "line", "text", "fix"],
+        "additionalProperties": false
+      }
+    },
+    "notes": {
+      "description": "Non-blocking remarks. They go into the draft for the person and never block the change. Nothing a linter or analyzer covers.",
+      "type": "array", "items": { "type": "string" }
+    },
+    "preExisting": {
+      "description": "Problems that were already in the code before this change. They are reported to the person and never block the change.",
+      "type": "array", "items": { "type": "string" }
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {

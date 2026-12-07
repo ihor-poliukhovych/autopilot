@@ -24,6 +24,17 @@ autopilot init --base-branch develop  # or name it
 `init` prints the base branch it chose and how to change it (`autopilot init --force
 --base-branch <name>`, or edit `baseBranch`).
 
+Two more settings in `autopilot.json` decide how fresh the base is:
+
+- `remote` (default `"origin"`): the git remote the base branch is compared with, and that
+  doctor, the pipeline's base warning and the Azure DevOps publisher name. Set it when your
+  remote has another name, for example `"remote": "upstream"`. The Azure DevOps module's own
+  `remote` wins over it; without one, the module uses this value.
+- `fetchBeforeRun` (default `true`): before triage, implement and a pool run, Autopilot runs
+  `git fetch <remote> <baseBranch>`, so the base is not as old as your last manual fetch. A
+  failed fetch (no network, no access) is a warning in the run log, or a "FetchWarning" event on
+  the Pool page, and the run goes on with the refs it has. Set it to `false` to never fetch.
+
 This writes:
 
 | File | What it is |
@@ -56,7 +67,17 @@ Open `.autopilot/autopilot.json` and check at least:
   `ci`, `build`, `chore`/`maintenance`; anything else is `feat`), an optional scope from a
   `scope:xyz` label, and the subject is the task title in lower case, cut at a word so the
   first line is at most 72 characters. The task id goes in a `Refs: #<id>` footer. No
-  agent or co-author trailer is ever added. `"plain"` keeps the old `<id>: <title>`.
+  agent or co-author trailer is ever added. `"id-conventional"` puts the task id first
+  instead, `#784 fix(gate): subject` for commits and pull request titles, with no footer; the
+  whole first line still fits in 72 characters. Pick it only when your commit-msg hook accepts
+  a `#<id> ` before the type: the usual Conventional Commits hooks reject it. `"plain"` keeps
+  the old `<id>: <title>`.
+- `stripAgentTrailers`: `true` removes `Co-Authored-By:` and "Generated with ..." lines from the
+  commits the pool makes. Default `false`: messages stay as they are. Commits already made are
+  not rewritten.
+- `adr.path`: the folder of your architecture decision records (markdown files named
+  `NNNN-title.md`), default `docs/adr`. The Decisions page lists, edits, supersedes and deletes them
+  there; it only touches files in this folder and never commits.
 - `roles.*.model`: the Claude model per role, for example `"sonnet"`. Empty means
   Claude Code's default.
 

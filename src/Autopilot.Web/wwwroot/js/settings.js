@@ -6,10 +6,13 @@ import { importPanel } from './importpanel.js';
 import { connectAzureDevOps } from './connect.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
+import { syncLogBlock } from './synclog.js';
+import { intakePanel } from './intakepanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
+import { releasesBody } from './releasessettings.js';
 import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
 import { buildIndex, search } from './settingssearch.js';
 import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
@@ -206,7 +209,7 @@ export async function render({ view, key, refreshState }) {
     serial.addEventListener('input', () => { d.serialPaths = serial.value.split(/[\r\n,]+/).map(p => p.trim()).filter(Boolean); });
     const sched = scheduleBlock(key, s, schedule, () => open('pool'));
     const more = h('details', { class: 'set-more' }, h('summary', {}, 'More options'),
-      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))));
+      row(f('masterEnabled'), check(f('masterEnabled'))), row(f('overlap'), overlap), row(f('serialPaths'), serial), row(f('selfCheckMinutes'), num(f('selfCheckMinutes'))), row(f('taskSignalNoCommitHours'), num(f('taskSignalNoCommitHours'))));
     body.append(h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, 'A change applies to the next task. Working agents finish first.'),
       h('div', { class: 'form-grid' },
@@ -295,6 +298,7 @@ export async function render({ view, key, refreshState }) {
       h('div', { class: 'purpose' }, 'How the agent names branches, commits and pull request titles. Saved in autopilot.json.'),
       settingsNamingBlock(draft, { projectKey: key })));
     rare.append(notifyPanel({ url: `${base(key)}/notifications` }));
+    rare.append(syncLogBlock(key));
     rare.append(claudeAccountBlock(key));
     rare.append(updateBlock());
     const area = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'Advanced settings as JSON' });
@@ -339,6 +343,7 @@ export async function render({ view, key, refreshState }) {
     }
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
+    if (id === 'tasks' && draft.taskSource === 'local') body.append(intakePanel({ url: `${base(key)}/intake-github` }));
     if (id === 'agent') {
       if (knownModels === null) {
         try { knownModels = await get('/models/known'); } catch { knownModels = []; /* the selectors then offer Default and Other only */ }
@@ -351,6 +356,9 @@ export async function render({ view, key, refreshState }) {
     if (id === 'pool') {
       try { await poolBody(body); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The pool settings could not be read: ${e.message}`)); }
       paintBar();
+    }
+    if (id === 'releases') {
+      try { await releasesBody(body, key); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The releases could not be read: ${e.message}`)); }
     }
     if (id === 'context') await contextBody(body);
     if (id === 'advanced') advancedBody(body);

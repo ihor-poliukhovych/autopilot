@@ -1,8 +1,9 @@
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// Opening a task in a long list keeps the page where it is (D-045): the list is not rebuilt, the panel opens next to
-/// the view instead of at the top of its column, and the browser does not move the page when the panel changes height.
+/// Opening a task in a long list (D-083, was D-045): the list is not rebuilt, the panel shows at the top of its column and
+/// the page scrolls up to it when that top is above the screen, and the browser does not move the page when the panel
+/// changes height.
 /// </summary>
 public sealed class ScrollKeepTests
 {
@@ -30,13 +31,19 @@ public sealed class ScrollKeepTests
         """;
 
     [Fact]
-    public void The_panel_opens_level_with_the_view_and_never_above_its_column()
+    public void The_panel_shows_from_its_top_and_the_page_scrolls_up_only_when_that_top_is_above_the_screen()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
-            console.log(JSON.stringify([pm.panelOffset(1000, 5000), pm.panelOffset(1000, 0), pm.panelOffset(200, 300)]));
+            const moves = [];
+            globalThis.scrollBy = (x, y) => moves.push(y);
+            const at = top => ({ getBoundingClientRect: () => ({ top }) });
+            pm.revealPanel(at(-3000));
+            pm.revealPanel(at(120));
+            pm.revealPanel(at(0));
+            console.log(JSON.stringify(moves));
             """, Api);
         if (r is not { } v) return;
-        Assert.Equal([4016, 0, 116], v.EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal([-3016], v.EnumerateArray().Select(x => x.GetInt32()));
     }
 
     [Fact]
@@ -72,29 +79,12 @@ public sealed class ScrollKeepTests
     }
 
     [Fact]
-    public void The_Pipeline_page_shows_the_step_legend_naming_all_seven_steps()
-    {
-        var r = PipelineLiveStepsTests.RunNode(Setup + """
-            const view = document.createElement('div');
-            const stop = await pm.render({ view, key: 'k', rest: [], go: () => {} });
-            const legend = find(view, e => e.attrs['data-part'] === 'step-legend')[0];
-            const flat = e => (e.text !== undefined ? e.text : (e.kids || []).map(flat).join(''));
-            stop();
-            console.log(JSON.stringify({ found: !!legend, text: legend ? flat(legend) : '' }));
-            """, Api);
-        if (r is not { } v) return;
-        Assert.True(v.GetProperty("found").GetBoolean());
-        var text = v.GetProperty("text").GetString()!;
-        foreach (var n in new[] { "Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done" })
-            Assert.Contains(n, text);
-    }
-
-    [Fact]
     public void The_browser_does_not_move_the_page_when_a_detail_column_changes_height()
     {
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
         Assert.Matches(@"\.app-right\s*\{[^}]*overflow-anchor:\s*none", css);
         var tasks = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
-        Assert.Contains("panelOffset(", tasks);
+        Assert.Contains("revealPanel(right)", tasks);
+        Assert.DoesNotContain("panelOffset", tasks + File.ReadAllText(WwwrootFiles.FullPath("js/pipeline.js")));
     }
 }

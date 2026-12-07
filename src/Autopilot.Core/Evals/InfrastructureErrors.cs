@@ -10,6 +10,9 @@ public static class InfrastructureErrors
     private const string NotSignedIn = "Claude Code is not signed in. Run 'claude' once and sign in, then try again.";
     private const string CouldNotAuthenticate = "Claude Code could not authenticate. Run 'claude' once and sign in, then try again.";
 
+    /// <summary>Start of the message of a failed setup in the implementer's worktree; the gate's own setup message differs.</summary>
+    public const string SetupFailedMarker = "Setup of the task worktree failed";
+
     private static readonly (string Needle, string Reason)[] Patterns =
     [
         ("not logged in", NotSignedIn),
@@ -21,6 +24,7 @@ public static class InfrastructureErrors
         ("rate_limit", "Claude Code was rate limited. Wait a while, then try again."),
         ("overloaded", "The Claude service is overloaded. Try again later."),
         ("could not start", "A program could not be started (is Claude Code or git installed and on PATH?)."),
+        (SetupFailedMarker, "The setup command (commands.setup) failed in the task's worktree. Fix it or the environment, then try again."),
         ("the policy hook did not run", "The policy hook did not run, so agent runs cannot be trusted. Run 'autopilot doctor'."),
     ];
 
@@ -37,6 +41,11 @@ public static class InfrastructureErrors
             return UsageLimit.Reason;
         }
 
+        if (Facts.GateTimeout.Reason(message) is { } gateTimeout)
+        {
+            return gateTimeout;
+        }
+
         foreach (var (needle, reason) in Patterns)
         {
             if (message.Contains(needle, StringComparison.OrdinalIgnoreCase))
@@ -46,6 +55,29 @@ public static class InfrastructureErrors
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The reason of a failed run: the kind when it says (usage limit, sign-in, policy hook are infrastructure; timeout and
+    /// protocol are not), the text check when the kind is null or Other.
+    /// </summary>
+    public static string? ClassifyRun(AgentRunResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return ClassifyKind(result.Kind, result.Error);
+    }
+
+    /// <summary>Same as <see cref="ClassifyRun"/> for a kind and message that travelled apart from the run result.</summary>
+    public static string? ClassifyKind(AgentFailureKind? kind, string? error)
+    {
+        return kind switch
+        {
+            AgentFailureKind.UsageLimit => UsageLimit.Reason,
+            AgentFailureKind.Auth => NotSignedIn,
+            AgentFailureKind.Policy => Classify("the policy hook did not run"),
+            AgentFailureKind.Timeout or AgentFailureKind.Protocol => null,
+            _ => Classify(error),
+        };
     }
 
     /// <summary>

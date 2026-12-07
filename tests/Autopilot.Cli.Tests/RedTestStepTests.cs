@@ -9,6 +9,7 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The test-first red-test step: order, write restriction, revert, and the cases where it does not run.</summary>
+[Trait("Category", "E2E")]
 public sealed class RedTestStepTests
 {
     private sealed class PassingFacts : IGateFactsCollector
@@ -213,7 +214,7 @@ public sealed class RedTestStepTests
             await pipeline.RunAsync(limit: null, CancellationToken.None);
 
             var runs = store.ForTask("001");
-            Assert.Equal(["triage", "red-test", "implementer round 1", "reviewer round 1", "gate", "publish"], runs.Select(r => r.Name));
+            Assert.Equal(["triage", "spec", "red-test", "implementer round 1", "reviewer round 1", "gate", "publish"], runs.Select(r => r.Name));
             var step = runs.Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.RedTest);
             Assert.True(step.Skipped);
             Assert.Null(step.Succeeded);

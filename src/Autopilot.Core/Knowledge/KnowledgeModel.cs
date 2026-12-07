@@ -22,6 +22,8 @@ public sealed record KbEntry
     public required string Kind { get; init; }
     public IReadOnlyList<string> Tags { get; init; } = [];
     public string? Status { get; init; }
+    /// <summary>Optional one-line summary (front matter <c>summary</c>); null when missing.</summary>
+    public string? Summary { get; init; }
     public DateOnly? Updated { get; init; }
     public DateOnly? Reviewed { get; init; }
     /// <summary>Ids of the tasks that produced or changed the entry.</summary>

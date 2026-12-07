@@ -27,10 +27,10 @@ public sealed class PipelineRegistryTests
     }
 
     [Fact]
-    public void Simple_has_the_five_steps()
+    public void Simple_has_the_six_steps_and_the_goal_check_after_implement()
     {
         var steps = PipelineRegistry.Get("simple").Steps.ToList();
-        Assert.Equal(["triage", "implement", "review", "gate", "publish"], steps.Select(s => s.Id));
+        Assert.Equal(["triage", "spec", "implement", "goal-check", "review", "gate", "publish"], steps.Select(s => s.Id));
         Assert.Equal("2", steps.Single(s => s.Id == "review").Parameters["rounds"]);
         Assert.Equal("build,tests", steps.Single(s => s.Id == "gate").Parameters["checks"]);
     }
@@ -40,9 +40,9 @@ public sealed class PipelineRegistryTests
     {
         var full = PipelineRegistry.Get("full");
         Assert.Equal(
-            ["triage", "red-test", "fix", "green-test", "review-1", "review-2", "gate", "merge-pool-branch", "post-merge-check"],
+            ["triage", "spec", "red-test", "fix", "green-test", "goal-check", "review-1", "review-2", "gate", "merge-pool-branch", "post-merge-check"],
             full.Steps.Select(s => s.Id));
-        Assert.Equal(["red-test", "fix", "green-test"], full.Stages.Single(s => s.Id == "test-first").Steps.Select(s => s.Id));
+        Assert.Equal(["red-test", "fix", "green-test", "goal-check"], full.Stages.Single(s => s.Id == "test-first").Steps.Select(s => s.Id));
         Assert.Contains("security-detectors", full.Steps.Single(s => s.Id == "gate").Parameters["checks"], StringComparison.Ordinal);
     }
 

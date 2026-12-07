@@ -14,11 +14,16 @@ public static class KnowledgeReader
             roots.Add(Node(tree.AdrRoot));
         }
 
-        return new { roots };
+        return new { roots, system = KnowledgeSystemPages.TreeEntries() };
     }
 
     public static object Entry(ProjectScope scope, string? path)
     {
+        if (KnowledgeSystemPages.IsSystemPath(path))
+        {
+            return KnowledgeSystemPages.Entry(scope, path!);
+        }
+
         var wanted = (path ?? string.Empty).Replace('\\', '/').Trim().Trim('/');
         // Only entries the scanner found are served, so a traversal or any other file is never read.
         var tree = wanted.Length == 0 || wanted.Split('/').Contains("..") ? null : KnowledgeScanner.Scan(scope.Project.RepositoryFolder);
@@ -68,6 +73,8 @@ public static class KnowledgeReader
         type = n.IsFolder ? "folder" : "entry",
         kind = n.Entry?.Kind,
         title = n.Entry?.Title,
+        summary = n.Entry?.Summary,
+        updated = n.Entry?.Updated?.ToString("yyyy-MM-dd"),
         tags = n.Entry?.Tags ?? [],
         children = n.Children.Select(Node).ToList(),
     };

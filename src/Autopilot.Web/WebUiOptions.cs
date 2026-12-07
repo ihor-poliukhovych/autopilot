@@ -20,17 +20,41 @@ public sealed class WebUiOptions
 
     public IAzureDevOpsProbe? AzureDevOps { get; init; }
 
+    /// <summary>
+    /// The project's publisher for the knowledge base pull request (repository folder, config). Null, or a null result,
+    /// means the project has none, so knowledge and decision changes stay uncommitted files in the project folder.
+    /// </summary>
+    public Func<string, Autopilot.Core.Config.AutopilotConfig, CancellationToken, Task<Autopilot.Core.Knowledge.IKbPullRequests?>>? KbPullRequests { get; init; }
+
+    /// <summary>Mirrors line comments to the pull request of the project's tracker. Null means comments stay local.</summary>
+    public ILineThreadMirror? LineMirror { get; set; }
+
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
     public IClaudeAccount? ClaudeAccount { get; init; }
 
     /// <summary>Test seams of the Update button (fake release feed, runner, tool folder). Null means the real ones.</summary>
     public Autopilot.Core.Updates.UpdateOptions? Updates { get; init; }
 
+    /// <summary>Reads the open GitHub issues for the intake (task 625). Null means gh, then the public REST API; a test gives a fake.</summary>
+    public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();
 
     public IScheduler? Scheduler { get; init; }
+
+    /// <summary>The Claude app's scheduled-tasks folder the import reads. Null means <c>~/.claude/scheduled-tasks</c>.</summary>
+    public string? ClaudeTasksFolder { get; init; }
+
+    /// <summary>The clock and local time zone of the Automations page (next runs, the zone shown). Tests set a fake one.</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// The read-only run that answers a question on the Knowledge page (task 728), made for one project. Null means the build has
+    /// none: the endpoint then says so with 503. A test gives one over a fake runner.
+    /// </summary>
+    public Func<Autopilot.Core.Workspace.ProjectRecord, Autopilot.Core.Knowledge.KbAsk?>? KbAsk { get; init; }
 
     public Func<int, bool>? IsProcessAlive { get; init; }
 
@@ -55,12 +79,6 @@ public sealed class WebUiOptions
     /// <summary>Test seam: the head commit of a base branch (folder, branch). Null reads it with git.</summary>
     public Func<string, string, CancellationToken, Task<string?>>? BaseCommit { get; init; }
 
-    /// <summary>Test seam: the version text of the Python interpreter (folder). Null runs <c>python --version</c>.</summary>
-    public Func<string, CancellationToken, Task<string?>>? PythonVersion { get; init; }
-
-    /// <summary>Test seam: the version text of uv (folder). Null means uv is not installed. Null here runs <c>uv --version</c>.</summary>
-    public Func<string, CancellationToken, Task<string?>>? UvVersion { get; init; }
-
     internal WorkItemCache ListCache => _cache.Value;
 
     private readonly Lazy<WorkItemCache> _cache;
@@ -70,5 +88,5 @@ public sealed class WebUiOptions
         _cache = new Lazy<WorkItemCache>(() => new WorkItemCache(TrackerCacheTtl), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
-    public string Version { get; init; } = "0.1.0";
+    public string Version { get; init; } = "1.0.0";
 }

@@ -8,6 +8,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>The final merge is bound to the head commit the person reviewed; a commit after the review blocks it.</summary>
+[Trait("Category", "E2E")]
 public sealed class IntegrationMergeGuardTests : IDisposable
 {
     private readonly TempFolder _temp = new();
@@ -131,6 +132,29 @@ public sealed class IntegrationMergeGuardTests : IDisposable
         var at = merge.ToList().IndexOf("--match-head-commit");
         Assert.True(at > 0, string.Join(' ', merge));
         Assert.Equal(reviewed, merge[at + 1]);
+    }
+
+    [Theory]
+    [InlineData("src/seven.cs", "code: 1 person needed")]
+    [InlineData("docs/seven.md", "docs: 0 people needed")]
+    [InlineData("src/Billing/Seven.cs", "sensitive: 2 people needed, one from payments")]
+    public async Task The_final_pr_body_names_the_approval_tier_of_the_diff_as_advice(string file, string expected)
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo);
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/7", file, "x\n");
+        Assert.True((await service.MergeAsync("7", "autopilot/7", default)).Merged);
+        var calls = new List<IReadOnlyList<string>>();
+
+        await service.OpenFinalPrAsync(Fake(repo, calls), default);
+
+        var create = calls.Single(c => c.Count > 2 && c[0] == "gh" && c[1] == "pr" && c[2] == "create");
+        var body = create[create.ToList().IndexOf("--body") + 1];
+        Assert.Contains("## Approval tier (advice only)", body, StringComparison.Ordinal);
+        Assert.Contains(expected, body, StringComparison.Ordinal);
+        Assert.Contains("A person still merges.", body, StringComparison.Ordinal);
+        Assert.Contains("--draft", create);
     }
 
     [Fact]

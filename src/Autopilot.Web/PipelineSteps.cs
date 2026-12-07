@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 
@@ -13,7 +11,7 @@ public static class DotState
     public const string Current = "current";
     public const string Problem = "problem";
 
-    /// <summary>Stopped by a usage limit: shown in the amber pause style, not as a problem.</summary>
+    /// <summary>Stopped by a usage limit or a gate timeout (the machine, not the task): shown in the amber pause style, not as a problem.</summary>
     public const string Paused = "paused";
 }
 
@@ -29,19 +27,30 @@ public sealed record PipelineInput(
     bool JobActive = false,
     bool InPool = false,
     bool StoppedByUsageLimit = false,
-    ParkedTask? Parked = null,
-    string? RunMessage = null,
-    bool DraftFilesMissing = false);
+    string? ParkReason = null,
+    string? MergedInto = null,
+    string? RunMessage = null);
+
+/// <summary>Tones of the status line under the steps: the colour rule is red = failure, hold = waits for a person (amber), ok = merged or done.</summary>
+public static class StatusTone
+{
+    public const string Ok = "ok";
+    public const string Wait = "wait";
+    public const string Bad = "bad";
+    public const string Idle = "idle";
+}
+
+/// <summary>
+/// What a row says under its steps: the text, its tone (<see cref="StatusTone"/>) and, when the current step has a name
+/// of its own, that name ("Merged", "Review draft", "Gate failed"). Derived from the stored run and pool events.
+/// </summary>
+public sealed record PipelineStatus(string Text, string Tone, string? Pill = null);
 
 /// <summary>One dot: the stage name and its state.</summary>
 public sealed record PipelineDot(string Step, string State);
 
-/// <summary>
-/// What the Pipeline card needs: the dots, the outside-autopilot flag, the release and the action-due flag.
-/// <see cref="ActionLabel"/> says what to do or what is wrong. When that is a long text, <see cref="ActionShort"/> is the
-/// one word for the NEXT column. <see cref="ActionHint"/> says what unparks a parked task.
-/// </summary>
-public sealed record PipelineCard(IReadOnlyList<PipelineDot> Dots, bool OutsideAutopilot, string? Release, bool ActionDue, string? ActionLabel, IReadOnlyList<string> Labels, IReadOnlyList<PipelineStage>? Stages = null, PipelineDetail? Detail = null, bool HasSystemDiff = false, bool ByPool = false, string? Cost = null, string? ActionShort = null, string? ActionHint = null);
+/// <summary>What the Pipeline card needs: the dots, the outside-autopilot flag, the release and the action-due flag.</summary>
+public sealed record PipelineCard(IReadOnlyList<PipelineDot> Dots, bool OutsideAutopilot, string? Release, bool ActionDue, string? ActionLabel, IReadOnlyList<string> Labels, IReadOnlyList<PipelineStage>? Stages = null, PipelineDetail? Detail = null, bool HasSystemDiff = false, bool ByPool = false, string? Cost = null, PipelineStatus? Status = null);
 
 /// <summary>One field of the detail meta line: its text and an optional link.</summary>
 public sealed record PipelineMetaPart(string Text, string? Href = null);
@@ -57,9 +66,14 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 
 /// <summary>
 /// One sub-step (chip) of a stage: its state (pending, current, done, problem or off), how long it took, and when
-/// it started while it runs (the page counts the time from there).
+/// it started while it runs (the page counts the time from there). <paramref name="Seconds"/> is the length of a finished
+/// step in seconds, for the total of the collapsed Implement line.
 /// </summary>
-public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null);
+/// <param name="Note">A short reason in plain words for a chip that did not pass on its merits, for example "gate timed out, not judged" or "fixed after review".</param>
+/// <param name="Hint">A longer explanation of the note, shown in the chip's title.</param>
+/// <param name="Attempt">For an Implement chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
+/// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
+public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps);
@@ -83,35 +97,25 @@ public static class PipelineSteps
     public const string VerifiedDev = "verified:dev";
     public const string VerifiedProd = "verified:prod";
 
-    /// <summary>
-    /// The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it,
-    /// <paramref name="parked"/> is the pool's park of it, and <paramref name="draftFilesMissing"/> says that the files of
-    /// its published draft are gone.
-    /// </summary>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, ParkedTask? parked = null, bool draftFilesMissing = false)
+    /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
+    /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null)
     {
         var run = item.LastRun;
         var input = new PipelineInput(
             item.State, item.Labels, item.Triage?.Label, run is not null, run?.Outcome, run?.GateVerdict,
             run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool, run?.StoppedByUsageLimit == true,
-            parked, run?.Message, draftFilesMissing);
+            parkReason, mergedInto, run?.Message);
         var dots = Dots(input);
-        var action = ActionOf(input, dots);
-        var detail = DetailOf(item, eventCount);
-        // A parked task says why it is parked and what unparks it, ahead of any older triage or run text.
-        if (action.Hint is not null)
-        {
-            detail = detail with { Note = $"{action.Label}. {action.Hint} Park reason: {parked!.Reason}" };
-        }
-
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), action.Due, action.Label, item.Labels ?? [], Stages(dots), detail, hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, action.Short, action.Hint);
+        var (due, label) = ActionDue(dots);
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
     }
 
     /// <summary>
     /// The meta line, Result and Note from data the app has. A field with no data is left out. The tracker name and a
     /// pull request link are not in the list data, so the link is the task's own URL.
     /// </summary>
-    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount)
+    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount, string? budget = null)
     {
         var run = item.LastRun;
         var meta = new List<PipelineMetaPart>();
@@ -120,6 +124,7 @@ public static class PipelineSteps
         if (!string.IsNullOrWhiteSpace(item.Url)) meta.Add(new PipelineMetaPart("Open task", item.Url));
         if (eventCount > 0) meta.Add(new PipelineMetaPart($"{eventCount} event{(eventCount == 1 ? "" : "s")}"));
         if (run is not null) meta.Add(new PipelineMetaPart($"last activity {run.FinishedAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC"));
+        if (!string.IsNullOrWhiteSpace(budget)) meta.Add(new PipelineMetaPart($"budget {budget}"));
 
         var result = run is null ? "" : string.Join(" · ", new[]
         {
@@ -164,11 +169,11 @@ public static class PipelineSteps
     }
 
     /// <summary>
-    /// An item that never went through the tool: no run and no triage. A job that is running, a pool entry or a park
+    /// An item that never went through the tool: no run and no triage. A job that is running or a pool entry
     /// also counts as going through the tool.
     /// </summary>
     public static bool IsOutsideAutopilot(PipelineInput i) =>
-        !i.HasRun && string.IsNullOrEmpty(i.TriageLabel) && !i.JobActive && !i.InPool && i.Parked is null;
+        !i.HasRun && string.IsNullOrEmpty(i.TriageLabel) && !i.JobActive && !i.InPool;
 
     /// <summary>The release of an item: the name in its <c>release:&lt;name&gt;</c> label, or null.</summary>
     public static string? ReleaseOf(IReadOnlyList<string>? labels) =>
@@ -188,11 +193,8 @@ public static class PipelineSteps
     /// <para>
     /// Rules: Start is done once the item has a triage, a run, a pool entry or a running job, otherwise current.
     /// Qualify is done for agent-ready (or an item that already ran), problem for needs-human, otherwise pending.
-    /// Implement is current while a job runs or the item waits to be implemented, problem when the pool parked the item,
-    /// the person rejected it or the last run ended without a draft (current instead when the item is back in the pool,
-    /// which will run it again), done once a run produced a draft. A needs-human question is the problem of Qualify, and
-    /// Implement then stays pending. Merge is current only while a draft waits for a person: the last run's outcome is in
-    /// <see cref="DraftOutcomes"/>, the gate passed, the draft files exist and the item is not parked. It is
+    /// Implement is current while a job runs or the item waits to be implemented, problem when the run failed or
+    /// the gate rejected it, done once a run produced a draft. Merge is current while a draft waits for a person,
     /// problem when the person rejected it, done when merged, when the tracker state is closed, or when a
     /// verified label exists. Verify dev is current once merged and not yet labelled <c>verified:dev</c>; Verify prod
     /// follows the same way after <c>verified:dev</c>. Done is done when the tracker state is closed
@@ -204,26 +206,29 @@ public static class PipelineSteps
     {
         var labels = i.Labels ?? [];
         // A run that ended as "not ready" or "not found" made no draft (the agent could not run, or the item has no triage).
-        var hasRun = i.HasRun && !string.Equals(i.RunOutcome, "notready", StringComparison.OrdinalIgnoreCase) && !string.Equals(i.RunOutcome, "notfound", StringComparison.OrdinalIgnoreCase);
+        var hasRun = i.HasRun && !RunOutcomes.Is(i.RunOutcome, RunOutcomes.NotReady) && !RunOutcomes.Is(i.RunOutcome, RunOutcomes.NotFound);
         bool Has(string l) => labels.Any(x => string.Equals(x.Trim(), l, StringComparison.OrdinalIgnoreCase));
         var prod = Has(VerifiedProd);
         var dev = Has(VerifiedDev) || prod;
         var closed = i.TrackerState is { } s && new[] { "done", "closed", "resolved", "completed" }.Contains(s.Trim(), StringComparer.OrdinalIgnoreCase);
         var ready = string.Equals(i.TriageLabel, "agent-ready", StringComparison.OrdinalIgnoreCase);
         var needsHuman = string.Equals(i.TriageLabel, "needs-human", StringComparison.OrdinalIgnoreCase);
-        var merged = string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase) || closed || dev;
+        // The pool merged the task into its branch (the event "Merged into <branch> as <sha>"): it is Merged, whatever the last run says.
+        var merged = string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase) || closed || dev || !string.IsNullOrEmpty(i.MergedInto);
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
         var gateRejected = string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase);
         // A run a usage limit stopped is neither a failure nor a draft: the task waits to run again.
         var paused = i.StoppedByUsageLimit && !merged;
-        var parked = i.Parked is not null && !merged;
-        var published = DraftOutcomes.Contains(i.RunOutcome);
-        var gatePassed = string.Equals(i.GateVerdict, "passed", StringComparison.OrdinalIgnoreCase);
-        var draft = i.HasRun && published && gatePassed && !i.DraftFilesMissing && !paused && !parked && !merged && !rejectedByPerson;
-        // The last run ended and left nothing to review.
-        var noDraft = i.HasRun && (!published || gateRejected || i.DraftFilesMissing) && !paused && !merged;
+        var failed = RunOutcomes.Is(i.RunOutcome, RunOutcomes.Failed) && !paused;
+        // A task the pool parked is never a draft, whatever its last run says.
+        var parked = !string.IsNullOrWhiteSpace(i.ParkReason) && !merged;
+        // A draft exists only when the last run really published one (outcome Published and the gate passed).
+        var draft = hasRun && RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict) && !paused && !merged && !rejectedByPerson && !parked;
+        // A run that ended without a draft (the harness rejected it, it published nothing): the problem is Implement,
+        // or Implement is current again when the pool will retry it.
+        var stopped = hasRun && !draft && !RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict) && !merged && !paused && !gateRejected && !failed && !rejectedByPerson && i.RunOutcome is not null;
 
-        var started = !string.IsNullOrEmpty(i.TriageLabel) || i.HasRun || i.InPool || i.JobActive || parked || merged;
+        var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
         var start = started ? DotState.Done : DotState.Current;
         var qualify = needsHuman && !hasRun && !merged ? DotState.Problem
             : ready || hasRun || merged ? DotState.Done
@@ -232,22 +237,57 @@ public static class PipelineSteps
         string implement;
         if (merged) implement = DotState.Done;
         else if (i.JobActive) implement = DotState.Current;
-        else if (qualify == DotState.Problem) implement = DotState.Pending;
-        else if (parked || rejectedByPerson) implement = DotState.Problem;
+        else if (gateRejected || failed || rejectedByPerson) implement = DotState.Problem;
+        else if (stopped) implement = i.InPool && !parked ? DotState.Current : DotState.Problem;
+        else if (parked) implement = DotState.Pending;
         else if (paused) implement = DotState.Paused;
-        // A task back in the pool is run again by the pool, so nobody has to act on the old run.
-        else if (noDraft) implement = i.InPool ? DotState.Current : DotState.Problem;
         else if (hasRun) implement = DotState.Done;
         else if (ready) implement = DotState.Current;
         else implement = DotState.Pending;
 
         var merge = merged ? DotState.Done : rejectedByPerson ? DotState.Problem : draft ? DotState.Current : DotState.Pending;
-        var verifyDev = dev ? DotState.Done : merged ? DotState.Current : DotState.Pending;
+        // The pool's merge into its branch is not a person's merge: nothing waits on Verify until the work reaches main and a person checks it.
+        var poolOnly = !string.IsNullOrEmpty(i.MergedInto) && !closed && !dev && !string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase);
+        var verifyDev = dev ? DotState.Done : merged && !poolOnly ? DotState.Current : DotState.Pending;
         var verifyProd = prod ? DotState.Done : dev ? DotState.Current : DotState.Pending;
         var done = closed || prod ? DotState.Done : DotState.Pending;
 
         string[] states = [start, qualify, implement, merge, verifyDev, verifyProd, done];
         return Steps.Select((step, n) => new PipelineDot(step, states[n])).ToList();
+    }
+
+    /// <summary>
+    /// The line under the steps and the name of the current step, from the stored run and pool events, not from the step
+    /// name (task 623, 626). Red is a failure, amber a task that waits for a person, green merged or done. A parked task
+    /// says why; a run with no draft says what went wrong instead of "Review draft".
+    /// </summary>
+    public static PipelineStatus? StatusOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)
+    {
+        string StateOf(string step) => dots.First(d => d.Step == step).State;
+        var closed = StateOf(Steps[6]) == DotState.Done;
+        var merged = StateOf(Steps[3]) == DotState.Done;
+        var message = FirstLine(i.RunMessage);
+        string WithMessage(string head) => message.Length > 0 ? $"{head}: {message}" : head;
+
+        if (closed) return new PipelineStatus("Done", StatusTone.Ok);
+        if (merged) return new PipelineStatus(string.IsNullOrWhiteSpace(i.MergedInto) ? "Merged" : FirstLine(i.MergedInto).TrimEnd('.'), StatusTone.Ok, "Merged");
+        if (!string.IsNullOrWhiteSpace(i.ParkReason))
+            return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}", StateOf(Steps[2]) == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
+        if (StateOf(Steps[1]) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
+        if (StateOf(Steps[3]) == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
+        if (StateOf(Steps[3]) == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
+        if (string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase)) return new PipelineStatus(WithMessage("Rejected by the gate"), StatusTone.Bad, "Gate failed");
+        if (RunOutcomes.Is(i.RunOutcome, RunOutcomes.Failed) && !i.StoppedByUsageLimit) return new PipelineStatus(WithMessage("Failed"), StatusTone.Bad);
+        if (StateOf(Steps[2]) == DotState.Paused) return new PipelineStatus("Paused: usage limit", StatusTone.Wait);
+        if (i.HasRun && !i.JobActive && i.RunOutcome is not null && RunOutcomes.Is(i.RunOutcome, RunOutcomes.Rejected))
+            return new PipelineStatus(WithMessage("Rejected by the harness") + (i.InPool ? ". Will retry." : string.Empty), i.InPool ? StatusTone.Wait : StatusTone.Bad);
+        return null;
+    }
+
+    private static string FirstLine(string? text)
+    {
+        var line = (text ?? string.Empty).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty;
+        return line.Length > 140 ? line[..140].TrimEnd() + "…" : line;
     }
 
     /// <summary>A human step is due when a person must answer, decide, retry or verify: any problem dot, or a current Merge or Verify dot.</summary>
@@ -261,81 +301,4 @@ public static class PipelineSteps
         if (StateOf("Verify prod") == DotState.Current) return (true, "Verify prod");
         return (false, null);
     }
-
-    /// <summary>
-    /// The action of a card: <see cref="ActionDue"/>, with the true problem named. A parked task gives the park reason
-    /// and what unparks it; a person is due only when <see cref="PoolWaiting"/> says the park waits for a person (not for
-    /// another task or the pool, #523), the same rule as the Inbox. A parked task that also has a triage question keeps
-    /// its problem on Qualify and stays due: the question waits for a person. A run without a draft says how it ended.
-    /// </summary>
-    public static (bool Due, string? Label, string? Short, string? Hint) ActionOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)
-    {
-        var (due, label) = ActionDue(dots);
-        string StateOf(string step) => dots.First(d => d.Step == step).State;
-        // A merged item is past its park, and a running job is what happens to it now.
-        if (i.Parked is { } parked && StateOf("Merge") != DotState.Done && !i.JobActive)
-        {
-            var wait = PoolWaiting.Classify(parked.WorkItemId, "parked", parked, null, null, false);
-            var (why, unpark) = ParkedText(wait);
-            return StateOf("Qualify") == DotState.Problem
-                ? (true, why, "Answer", "Answer its question, then it can run again.")
-                : (wait.Group == PoolWaitGroup.You, why, "Parked", unpark);
-        }
-
-        var implementProblem = StateOf("Implement") == DotState.Problem;
-        var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase);
-        return implementProblem && !rejectedByPerson
-            ? (due, ProblemText(i), "Review", null)
-            : (due, label, null, null);
-    }
-
-    private static (string Why, string Unpark) ParkedText(PoolWaitReason wait)
-    {
-        if (wait is { Group: PoolWaitGroup.OtherTask, WaitsFor: { } other })
-        {
-            return ($"Parked: waits for #{other}", $"It can run again when #{other} is merged: Autopilot mode then puts it back, otherwise unpark it.");
-        }
-
-        var why = wait.Text.StartsWith("parked: ", StringComparison.Ordinal) ? wait.Text["parked: ".Length..] : wait.Text;
-        var unpark = wait.Group == PoolWaitGroup.Pool
-            ? "Unpark it or run the pool again when the cause is gone."
-            : "Fix the cause, then unpark it (Retry in the Inbox).";
-        return ($"Parked: {why.TrimEnd('.')}", unpark);
-    }
-
-    private const int ProblemLength = 60;
-
-    /// <summary>What is wrong with a last run that left no draft, in a few words.</summary>
-    private static string ProblemText(PipelineInput i)
-    {
-        if (string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase)) return "Rejected by the gate";
-        if (DraftOutcomes.Contains(i.RunOutcome)) return "Draft files are missing";
-
-        var message = i.RunMessage?.Trim().Split('\n')[0].Trim() ?? "";
-        if (SliceStopped.Match(message) is { Success: true } slice)
-        {
-            var what = new[] { "test command", "build command", "implementer run failed", "made no changes" }
-                .FirstOrDefault(w => message.Contains(w, StringComparison.OrdinalIgnoreCase));
-            return $"Failed at slice {slice.Groups[1].Value}" + (what is null ? "" : $": {what}");
-        }
-
-        var outcome = i.RunOutcome?.Trim().ToLowerInvariant() ?? "";
-        var head = outcome switch
-        {
-            "rejected" => "Rejected",
-            "failed" => "Failed",
-            "notready" => "Not ready",
-            "notfound" => "Task not found",
-            "cancelled" => "Run cancelled",
-            "nochange" => "No changes made",
-            "" => "Run ended without a draft",
-            _ => $"Run ended: {outcome}",
-        };
-        if (outcome is not ("rejected" or "failed") || message.Length == 0) return head;
-        if (message.Contains("made no changes", StringComparison.OrdinalIgnoreCase)) return "No changes made";
-        return $"{head}: {(message.Length <= ProblemLength ? message.TrimEnd('.') : message[..(ProblemLength - 1)].TrimEnd() + "…")}";
-    }
-
-    // The start of the reason AutopilotPipeline gives when a slice plan stops.
-    private static readonly Regex SliceStopped = new(@"^The slice plan stopped at slice (\d+) of \d+", RegexOptions.CultureInvariant);
 }

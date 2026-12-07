@@ -27,6 +27,12 @@ public sealed class PipelinePoolTasks(
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _triageGates = new(StringComparer.Ordinal);
 
+    public async Task<bool> IsGoneAsync(string workItemId, CancellationToken ct)
+    {
+        var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
+        return item is null || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
+    }
+
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
@@ -92,6 +98,8 @@ public sealed class PipelinePoolTasks(
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
         {
             AlreadyDone = record.Result.AlreadyDone,
+            Options = record.Result.Options,
+            Recommended = record.Result.Recommended,
         };
     }
 
@@ -132,6 +140,17 @@ public sealed class PipelinePoolTasks(
         var body = string.IsNullOrWhiteSpace(task.Body) ? text : task.Body.TrimEnd() + "\n\n" + text;
         tasks.Update(number, null, body, "pool master");
         return Task.CompletedTask;
+    }
+
+    public async Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || await triage.LoadRecordAsync(workItemId, ct).ConfigureAwait(false) is not { } record)
+        {
+            return;
+        }
+
+        await triage.SaveAsync(item, record.Result with { Label = TriageLabel.AgentReady, Reason = reason }, ct).ConfigureAwait(false);
     }
 
     public async Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct)
@@ -180,7 +199,7 @@ public sealed class PipelinePoolTasks(
             var kept = $"{branch}-attempt-{attempt.ToString(CultureInfo.InvariantCulture)}";
             if (!await git.BranchExistsAsync(kept, ct).ConfigureAwait(false))
             {
-                await git.RenameBranchAsync(branch, kept, ct).ConfigureAwait(false);
+                await git.KeepBranchAsync(branch, kept, ct).ConfigureAwait(false);
                 return;
             }
         }
@@ -197,19 +216,93 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult("#" + bug.Id);
     }
 
+    public Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } parent)
+        {
+            return Task.FromResult<IReadOnlyList<string>?>(null);
+        }
+
+        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, t.Body, ["from-pool"], "pool master").Id)];
+        return Task.FromResult<IReadOnlyList<string>?>(ids);
+    }
+
+    public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct)
+    {
+        var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master");
+        if (rewritten)
+        {
+            // ADR 0059: the new text starts from the base branch; the kept attempts of the old text stay as a reference.
+            FreshStart.Mark(RunFolder(workItemId), "The pool master rewrote the task as a simpler one (budget end).");
+        }
+
+        return Task.FromResult(rewritten);
+    }
+
+    public Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } task)
+        {
+            return Task.FromResult(false);
+        }
+
+        tasks!.Comment(task.Number, "Closed as won't-do by the pool master: " + reason, "pool master");
+        return Task.FromResult(tasks.Close(task.Number, "pool master"));
+    }
+
+    // The workspace task behind an id, or null when the project's tasks live in a tracker or it does not exist.
+    private LocalTask? WorkspaceTask(string workItemId) =>
+        items is LocalTaskWorkItemSource && tasks is not null && LocalTaskService.TryParseNumber(workItemId, out var number) ? tasks.Get(number) : null;
+
     public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
     {
         var runFolder = RunFolder(result.WorkItemId);
         IntegrationResult? merged = null;
         if (integration is { Enabled: true } && result.BranchName is not null)
         {
-            merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
-                Path.Combine(runFolder, "post-merge-check.log"), merging).ConfigureAwait(false);
+            try
+            {
+                merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
+                    Path.Combine(runFolder, "post-merge-check.log"), merging).ConfigureAwait(false);
+            }
+            catch (IntegrationBranchBusyException)
+            {
+                // ADR 0051: the gated head stays, marked so that the next pass only merges it.
+                var waiting = result.BranchName;
+                await RunCheckpoint.UpdateAsync(runFolder, c => c with { MergeWaiting = waiting }, CancellationToken.None).ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        // ADR 0056: a conflict is the note of the next attempt, written next to the gated result; the task text stays.
+        // Merged, or refused by the check after the merge: the gated result is used up. No integration branch: it stays.
+        if (merged is { Merged: false, ConflictFiles: { } files } && result.BranchName is { } conflicting)
+        {
+            await NoteConflictAsync(runFolder, conflicting, files, ct).ConfigureAwait(false);
+        }
+        else if (merged is not null)
+        {
+            GatedRecord.Delete(runFolder);
         }
 
         // The run is over, merged or not. A merge that was interrupted threw instead, and keeps the checkpoint.
         RunCheckpoint.Delete(runFolder);
         return merged;
+    }
+
+    // The gated result gets its reason only when the branch that conflicted is the head the gate passed. Any other
+    // branch never passed the gate as it is, so its next attempt goes the full way.
+    private async Task NoteConflictAsync(string runFolder, string branch, IReadOnlyList<string> files, CancellationToken ct)
+    {
+        if (await GatedRecord.LoadAsync(runFolder, ct).ConfigureAwait(false) is { } gated
+            && await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is { } head
+            && string.Equals(head.Commit, gated.GatedHead, StringComparison.OrdinalIgnoreCase))
+        {
+            await (gated with { Reason = new DeltaReason(DeltaReason.MergeConflict, files, integration?.CurrentBranch()) }).SaveAsync(runFolder, ct).ConfigureAwait(false);
+            return;
+        }
+
+        GatedRecord.Delete(runFolder);
     }
 
     public async Task<ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct)
@@ -231,7 +324,31 @@ public sealed class PipelinePoolTasks(
         var branch = config.BranchPrefix + workItemId;
         await integration.RecordEarlierMergeAsync(workItemId, branch, ct).ConfigureAwait(false);
         RunCheckpoint.Delete(runFolder);
-        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder);
+        GatedRecord.Delete(runFolder);
+        // The gate decision was not kept with the checkpoint; gate.json in the run folder is what shows it passed with an approving review.
+        var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder, decision);
+    }
+
+    public async Task<ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct)
+    {
+        if (integration is not { Enabled: true } || integration.CurrentBranch() is not { } target)
+        {
+            return null;
+        }
+
+        // Only the head the gate passed is merged without a new run: the task text is the same and the task branch still points at it.
+        var runFolder = RunFolder(workItemId);
+        if (await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false) is not { GatedHead: { } gated, MergeWaiting: { } branch } checkpoint
+            || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
+            || checkpoint.TextHash != TriageStore.TextHash(item)
+            || await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } head
+            || !string.Equals(head.Commit, gated, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"The gate passed earlier; only the merge into {target} was left.", branch, runFolder);
     }
 
     // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.

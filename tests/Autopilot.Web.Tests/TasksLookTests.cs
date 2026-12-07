@@ -52,7 +52,9 @@ public sealed class TasksLookTests
         Assert.Equal("#1 Feedback form", dds[3]);
         Assert.StartsWith("ipoli · 28 Nov", dds[4]);
         Assert.Contains("updated 29 Nov", dds[4]);
-        Assert.Equal(["Edit", "Triage again", "Close task"], Strings(r.GetProperty("buttons")).Where(b => b is "Edit" or "Triage again" or "Close task"));
+        // D-087: the run actions are on the next-step bar of the panel, not on the Task tab.
+        Assert.DoesNotContain(Strings(r.GetProperty("buttons")), b => b is "Triage again" or "Close task" or "Start now" or "Add to pool");
+        Assert.Equal(0, r.GetProperty("editInActions").GetInt32());
         Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
         Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));
         Assert.Equal(0, r.GetProperty("formBefore").GetInt32());
@@ -60,14 +62,24 @@ public sealed class TasksLookTests
     }
 
     [Fact]
-    public void An_open_task_splits_the_centred_width_one_part_list_two_parts_panel()
+    public void An_open_task_gives_the_list_340px_and_the_panel_the_rest()
     {
         var css = WwwrootFiles.Read("app.css");
-        Assert.Matches(@"\.tasks-layout\.has-detail \{[^}]*grid-template-columns: minmax\(380px, 1fr\) minmax\(0, 2fr\)", css);
+        Assert.Matches(@"\.tasks-layout\.has-detail \{[^}]*grid-template-columns: 340px minmax\(0, 1fr\)", css);
         Assert.DoesNotMatch(@"\.tasks-layout\.has-detail \{ --left-col: 520px; \}", css);
-        // The narrow list is a one-line tree: the head has no triage, step or label column, and no two-line title is left.
+        // The narrow list is a one-line tree: the head has no triage, step or label column, and a title wraps to 2 lines (D-068).
         Assert.Matches(@"\.tasks-layout\.has-detail \.tt-c1, \.tasks-layout\.has-detail \.tt-c2, \.tasks-layout\.has-detail \.tt-c3[^{]*\{[^}]*display: none", css);
         Assert.DoesNotContain(".tasks-layout.has-detail .tt-ttl", css);
+    }
+
+    [Fact]
+    public void Beside_the_panel_a_title_wraps_to_two_lines_and_the_row_grows_with_it()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        var ttl = string.Join(" ", Regex.Matches(css, @"^\.tree-row\.tt-item \.tt-ttl \{[^}]*\}", RegexOptions.Multiline).Select(m => m.Value));
+        Assert.Contains("-webkit-line-clamp: 2", ttl);
+        Assert.DoesNotContain("nowrap", ttl);
+        Assert.Contains("height: auto", Regex.Match(css, @"^\.tree-row\.tt-item, \.plist \.it\.tree-row \{[^}]*\}", RegexOptions.Multiline).Value);
     }
 
     [Fact]
@@ -76,7 +88,7 @@ public sealed class TasksLookTests
         var page = WwwrootFiles.Read("js/tasks.js") + WwwrootFiles.Read("js/tasks-table.js");
         Assert.Contains("filterChip(", page);
         Assert.Contains("sortHeader(", page);
-        Assert.Contains("ringEl(", page);
+        Assert.Contains("stepDots(", page);
         Assert.Contains("liveIndicator(", page);
         Assert.DoesNotMatch(new Regex(@"^\.tt-dot\b", RegexOptions.Multiline), WwwrootFiles.Read("app.css"));
     }

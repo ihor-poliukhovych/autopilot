@@ -60,10 +60,14 @@ public static class WebUi
         builder.Services.AddSingleton(guard);
         builder.Services.AddSingleton<ProjectScopes>();
         builder.Services.AddSingleton<SetupService>();
+        builder.Services.AddSingleton<CloneJobs>();
         builder.Services.AddSingleton<TaskOperations>();
+        builder.Services.AddSingleton<MergedTaskOperations>();
         builder.Services.AddSingleton<PoolOperations>();
+        builder.Services.AddSingleton<ScheduleOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
+        builder.Services.AddSingleton(_ => new IntakeOperations(options.IssueReader));
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
@@ -79,6 +83,9 @@ public static class WebUi
         guard.Use(app);
         app.Use(ErrorsToJson);
         EmbeddedSite.Use(app);
+        // An old project key (ADR 0060) is rewritten to the new one before routing, so every handler sees the real key.
+        app.Use(ProjectAliasRewrite(options));
+        app.UseRouting();
         Endpoints.Map(app);
         return app;
     }
@@ -99,6 +106,8 @@ public static class WebUi
         var key = guard.RequiresKey ? options.SessionKey ?? UiAccess.GetOrCreateKey(new WorkspaceSettings(options.Workspace)) : null;
         started(new UiStart(port, UiAccess.Address(port), key is null ? null : UiAccess.Address(port, key), guard.RequiresKey));
         _ = Task.Run(() => WarmUp(app), CancellationToken.None);
+        // Events that automations wait for (a label, a finished pool run, a failed task run) are looked for every minute.
+        _ = Task.Run(() => new ScheduleEventWatcher(options).RunAsync(ct), CancellationToken.None);
         try
         {
             await app.WaitForShutdownAsync(ct).ConfigureAwait(false);
@@ -155,6 +164,30 @@ public static class WebUi
         {
             options.RequestLog?.Invoke($"{context.Request.Method} {context.Request.Path} {context.Response.StatusCode} {watch.Elapsed.TotalMilliseconds:0} ms");
         }
+    };
+
+    private const string ProjectApiPrefix = "/api/projects/";
+
+    /// <summary>Rewrites <c>/api/projects/&lt;old key&gt;/...</c> to the project's new key after a rename. Other paths are left alone.</summary>
+    internal static Func<HttpContext, RequestDelegate, Task> ProjectAliasRewrite(WebUiOptions options) => (context, next) =>
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        if (path.StartsWith(ProjectApiPrefix, StringComparison.Ordinal))
+        {
+            var rest = path[ProjectApiPrefix.Length..];
+            var slash = rest.IndexOf('/', StringComparison.Ordinal);
+            var segment = Uri.UnescapeDataString(slash < 0 ? rest : rest[..slash]);
+            if (ProjectRegistry.IsValidKey(segment))
+            {
+                var registry = new ProjectRegistry(options.Workspace);
+                if (registry.Get(segment) is null && registry.AliasTarget(segment) is { } target)
+                {
+                    context.Request.Path = new PathString(ProjectApiPrefix + target + (slash < 0 ? string.Empty : rest[slash..]));
+                }
+            }
+        }
+
+        return next(context);
     };
 
     private static async Task ErrorsToJson(HttpContext context, RequestDelegate next)

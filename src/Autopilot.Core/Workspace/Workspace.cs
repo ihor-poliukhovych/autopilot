@@ -75,6 +75,57 @@ public sealed class Workspace
         return new Workspace(root);
     }
 
+    /// <summary>How long a connection waits for a lock held by another connection before SQLite reports "database is locked".</summary>
+    public static readonly TimeSpan DefaultBusyTimeout = TimeSpan.FromSeconds(30);
+
+    public TimeSpan BusyTimeout { get; init; } = DefaultBusyTimeout;
+
+    /// <summary>
+    /// Sets the busy timeout and WAL journal mode (a writer then waits for a short lock and readers do not block it).
+    /// The WAL mode is stored in the file, so it is switched only when the file is not in it yet.
+    /// </summary>
+    public static void ConfigureConnection(SqliteConnection connection, TimeSpan busyTimeout)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+
+        // Microsoft.Data.Sqlite retries SQLITE_BUSY itself until the command timeout (0 would mean forever), so the
+        // wait that applies is this one, rounded up to whole seconds, not only the PRAGMA.
+        connection.DefaultTimeout = Math.Max(1, (int)Math.Ceiling(busyTimeout.TotalSeconds));
+        using (var timeout = connection.CreateCommand())
+        {
+            timeout.CommandText = "PRAGMA busy_timeout = " + ((long)busyTimeout.TotalMilliseconds).ToString(CultureInfo.InvariantCulture);
+            timeout.ExecuteNonQuery();
+        }
+
+        // The test projects keep the journal in memory (D-099); that mode replaces WAL there.
+        if (SqliteJournal.InMemory)
+        {
+            SqliteJournal.Apply(connection);
+            return;
+        }
+
+        string? mode;
+        using (var read = connection.CreateCommand())
+        {
+            read.CommandText = "PRAGMA journal_mode";
+            mode = read.ExecuteScalar() as string;
+        }
+
+        if (!string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase))
+        {
+            using var wal = connection.CreateCommand();
+            wal.CommandText = "PRAGMA journal_mode = WAL";
+            wal.ExecuteNonQuery();
+        }
+    }
+
+    /// <summary>Starts a write (IMMEDIATE) transaction: it takes the write lock at once, waiting for the busy timeout, instead of failing on a later upgrade.</summary>
+    public static SqliteTransaction BeginWrite(SqliteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        return connection.BeginTransaction(deferred: false);
+    }
+
     /// <summary>Opens the database, creating the folder and applying the missing migrations first.</summary>
     public SqliteConnection Open()
     {
@@ -87,6 +138,7 @@ public sealed class Workspace
         connection.Open();
         try
         {
+            ConfigureConnection(connection, BusyTimeout);
             Migrate(connection);
         }
         catch
@@ -148,7 +200,12 @@ public sealed class Workspace
         }
     }
 
-    private static List<(int Version, string Name, string Sql)> Migrations()
+    // Read once: every database open asks for the list, and the pool and its tests open the database many times a second.
+    private static readonly Lazy<List<(int Version, string Name, string Sql)>> KnownMigrations = new(ReadMigrations);
+
+    private static List<(int Version, string Name, string Sql)> Migrations() => KnownMigrations.Value;
+
+    private static List<(int Version, string Name, string Sql)> ReadMigrations()
     {
         var assembly = typeof(Workspace).Assembly;
         var list = new List<(int Version, string Name, string Sql)>();

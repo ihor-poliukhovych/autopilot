@@ -38,7 +38,7 @@ public static class CliApp
 
     private static async Task<int> RunCommandAsync(string[] args, CliContext context, CancellationToken ct)
     {
-        var projectOption = new ProjectOptions();
+        var projectOption = new ProjectOptions(context.Error);
 
         var root = new RootCommand("Autopilot runs a Claude Code agent over your backlog behind a merge gate written in code. A person approves every merge.");
         projectOption.AddTo(root);
@@ -52,10 +52,13 @@ public static class CliApp
         root.Subcommands.Add(ProjectCommand.Create(projectOption, context));
         root.Subcommands.Add(AzureDevOpsCommand.Create(projectOption, context));
         root.Subcommands.Add(TaskCommand.Create(projectOption, context));
+        root.Subcommands.Add(IntakeCommand.Create(projectOption, context));
         root.Subcommands.Add(UiCommand.Create(projectOption, context));
         root.Subcommands.Add(KbCommand.Create(projectOption, context));
         root.Subcommands.Add(ModelsCommand.Create(projectOption, context));
         root.Subcommands.Add(NotifyCommand.Create(projectOption, context));
+        root.Subcommands.Add(FeedbackCommand.Create(projectOption, context));
+        root.Subcommands.Add(SyncCommand.Create(projectOption, context));
         root.Subcommands.Add(PipelinesCommand.Create(context));
         root.Subcommands.Add(UpdateCommand.Create(projectOption, context));
         foreach (var backend in BackendCommands.Create(projectOption, context))

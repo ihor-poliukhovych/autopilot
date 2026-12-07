@@ -19,6 +19,45 @@ public sealed record GateReportEvidence(
     int ReviewFindings,
     int TestLinesAdded);
 
+/// <summary>The approval tier of the diff and the people it asks for. Advice only: it never changes the gate outcome.</summary>
+public sealed record GateReportApproval(string Tier, int RequiredPeople, IReadOnlyList<string> RequiredGroups, bool BotMayApprove, int PeopleWithFindings, bool OpenFindings, string Line)
+{
+    public static GateReportApproval From(ApprovalTierResult tier, bool openFindings)
+    {
+        var people = tier.PeopleFor(openFindings);
+        var groups = tier.RequiredGroups.Count == 0 ? string.Empty : $", one from {string.Join(" / ", tier.RequiredGroups)}";
+        var bot = tier.BotMayApprove ? "; the automated review may approve" : string.Empty;
+        var extra = openFindings && tier.EscalateOnFindings > 0 ? " (open review findings)" : string.Empty;
+        var line = $"{tier.Tier}: {people} {(people == 1 ? "person" : "people")} needed{extra}{groups}{bot}. A person still merges.";
+        return new GateReportApproval(tier.Tier, tier.RequiredPeople, tier.RequiredGroups, tier.BotMayApprove, people, openFindings, line);
+    }
+
+    /// <summary>The one-line approval advice stored in the <c>gate.json</c> of a run folder, or null when there is none or it cannot be read.</summary>
+    public static string? ReadLine(string runFolder)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(runFolder, GateReport.FileName);
+            if (!File.Exists(file))
+            {
+                return null;
+            }
+
+            using var json = JsonDocument.Parse(File.ReadAllText(file));
+            return json.RootElement.TryGetProperty("approval", out var approval)
+                && approval.ValueKind == JsonValueKind.Object
+                && approval.TryGetProperty("line", out var line)
+                && line.ValueKind == JsonValueKind.String
+                    ? line.GetString()
+                    : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+}
+
 /// <summary>
 /// The gate's decision together with the facts it decided on. Written as <c>gate.json</c> next to
 /// <c>PULL_REQUEST.md</c> or <c>REJECTED.md</c>, so a person can check the decision without re-running it.
@@ -39,9 +78,50 @@ public sealed record GateReport(
     bool TestCountsKnown,
     GateReportEvidence Evidence,
     IReadOnlyList<GateFinding>? Warnings = null,
+    GateReportApproval? Approval = null,
     IReadOnlyList<GateLimitLine>? Limits = null)
 {
     public const string FileName = "gate.json";
+
+    /// <summary>Set when the gate did not build or test because the evidence already rejected the change (ADR 0052): why. The test facts are then empty.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? NotBuiltOrTested { get; init; }
+
+    /// <summary>True when the branch's test run was cut off, so its result and count were not judged (ADR 0052). Left out otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool TestsCutOff { get; init; }
+
+    /// <summary>How each new or changed test class does on the base commit. Information only; left out when null or empty.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
+
+    /// <summary>The size class of the change, computed in code from <see cref="SourceLinesChanged"/>. Written to gate.json as "sizeClass".</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("sizeClass")]
+    public string SizeClassName => SizeClass(SourceLinesChanged);
+
+    /// <summary>The one place for the size thresholds: XS up to 10 lines, S 50, M 200, L 500, XL above.</summary>
+    public static string SizeClass(int sourceLinesChanged) => sourceLinesChanged switch
+    {
+        <= 10 => "XS",
+        <= 50 => "S",
+        <= 200 => "M",
+        <= 500 => "L",
+        _ => "XL",
+    };
+
+    /// <summary>Tests of the branch run that passed when run again alone. Empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
+
+    /// <summary>Tests that ran on the branch and not on the base. Left out of gate.json when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? AddedTests { get; init; }
+
+    /// <summary>Tests that ran on the base and not on the branch. Left out of gate.json when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RemovedTests { get; init; }
+
+    /// <summary>How many test names a row of the facts table lists before it only counts the rest.</summary>
+    public const int MaxListedTests = 20;
 
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
@@ -84,10 +164,73 @@ public sealed record GateReport(
                 evidence?.Review?.Findings.Count ?? 0,
                 files.Where(f => f.Test && f.Kind != FileChangeKind.Deleted).Sum(f => f.Added)),
             decision.Warnings,
-            decision.Limits);
+            GateReportApproval.From(
+                ApprovalTierClassifier.Classify(files.Select(f => f.Path).Concat(files.Where(f => f.OldPath is not null).Select(f => f.OldPath!)), config),
+                (evidence?.Review?.Findings.Count ?? 0) > 0),
+            decision.Limits)
+        {
+            NotBuiltOrTested = tests?.NotRun,
+            TestsCutOff = tests?.TestsCutOff ?? false,
+            NewTestsOnBase = tests?.NewTestsOnBase is { Count: > 0 } onBase ? onBase : null,
+            FlakyTests = tests?.FlakyTests ?? [],
+            AddedTests = tests?.AddedTests,
+            RemovedTests = tests?.RemovedTests,
+        };
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, ConfigLoader.JsonOptions);
+
+    /// <summary>
+    /// True when the <c>gate.json</c> of a run folder shows a Passed gate and an Approve reviewer verdict.
+    /// False when the file is missing or unreadable, or shows anything else.
+    /// </summary>
+    public static bool ReadPassedAndApproved(string runFolder)
+    {
+        try
+        {
+            var file = System.IO.Path.Combine(runFolder, FileName);
+            if (!File.Exists(file))
+            {
+                return false;
+            }
+
+            using var json = JsonDocument.Parse(File.ReadAllText(file));
+            var root = json.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !TryGet(root, "outcome", out var outcome)
+                || !TryGet(root, "evidence", out var evidence)
+                || evidence.ValueKind != JsonValueKind.Object
+                || !TryGet(evidence, "reviewVerdict", out var verdict))
+            {
+                return false;
+            }
+
+            var passed = outcome.ValueKind == JsonValueKind.String
+                ? string.Equals(outcome.GetString(), nameof(GateOutcome.Passed), StringComparison.OrdinalIgnoreCase)
+                : outcome.ValueKind == JsonValueKind.Number && outcome.TryGetInt32(out var n) && n == (int)GateOutcome.Passed;
+            return passed && verdict.ValueKind == JsonValueKind.String
+                && string.Equals(verdict.GetString(), "approve", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+
+        static bool TryGet(JsonElement element, string name, out JsonElement value)
+        {
+            foreach (var property in element.EnumerateObject())
+            {
+                if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = property.Value;
+                    return true;
+                }
+            }
+
+            value = default;
+            return false;
+        }
+    }
 
     public async Task WriteAsync(string folder, CancellationToken ct)
     {
@@ -108,16 +251,30 @@ public sealed record GateReport(
             text.AppendLine($"| Limit | {limit.Text} |");
         }
 
+        text.AppendLine($"| Size class | {SizeClassName} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
-        text.AppendLine($"| Build on a clean checkout | {(BuildSucceeded ? "succeeded" : "failed")} |");
-        text.AppendLine($"| Tests on a clean checkout | {(TestsSucceeded ? "passed" : "failed")} |");
-        text.AppendLine(TestCountsKnown
+        text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");
+        text.AppendLine($"| Tests on a clean checkout | {(NotBuiltOrTested is not null ? "not run" : TestsCutOff ? "cut off (the run did not finish)" : TestsSucceeded ? "passed" : "failed")} |");
+        text.AppendLine(NotBuiltOrTested is not null || TestsCutOff
+            ? "| Test count (base -> branch) | not compared |"
+            : TestCountsKnown
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
             : "| Test count (base -> branch) | test count unknown (could not be counted) |");
+        text.AppendLine($"| Tests added | {TestList(AddedTests)} |");
+        text.AppendLine($"| Tests removed | {TestList(RemovedTests)} |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");
+        var flaky = FlakyTests ?? [];
+        text.AppendLine(flaky.Count > 0
+            ? $"| Flaky tests (passed when run again alone) | {flaky.Count}: {string.Join(", ", flaky.Select(n => $"`{n}`"))} |"
+            : "| Flaky tests (passed when run again alone) | none |");
         text.AppendLine($"| Triage | {Evidence.Triage ?? "none"} |");
         text.AppendLine($"| Self-review | {(Evidence.SelfReviewPresent ? "present" : "missing")} |");
         text.AppendLine($"| Reviewer | {Evidence.ReviewVerdict ?? "no review"} |");
+        if (Approval is not null)
+        {
+            text.AppendLine($"| Approval tier (advice only) | {Approval.Line} |");
+        }
+
         text.AppendLine();
         if (Files.Count > 0)
         {
@@ -135,8 +292,48 @@ public sealed record GateReport(
             text.AppendLine();
         }
 
+        if (NewTestsOnBase is { Count: > 0 })
+        {
+            text.AppendLine("### New tests on the base commit");
+            text.AppendLine();
+            text.AppendLine("| Test class | File | On the base |");
+            text.AppendLine("|---|---|---|");
+            foreach (var result in NewTestsOnBase)
+            {
+                text.AppendLine($"| `{result.ClassName}` | `{result.File}` | {BaseLabel(result.Outcome)} |");
+            }
+
+            text.AppendLine();
+        }
+
         return text.ToString();
     }
+
+    private static string TestList(IReadOnlyList<string>? names)
+    {
+        if (names is null)
+        {
+            return "unknown";
+        }
+
+        if (names.Count == 0)
+        {
+            return "0";
+        }
+
+        // A name from a report may hold a pipe or a line break, which would break the table row.
+        var listed = names.Take(MaxListedTests)
+            .Select(n => $"`{n.ReplaceLineEndings(" ").Replace("|", "\\|", StringComparison.Ordinal)}`");
+        var more = names.Count > MaxListedTests ? $" ({N(names.Count - MaxListedTests)} more not shown)" : string.Empty;
+        return $"{N(names.Count)}: {string.Join(", ", listed)}{more}";
+    }
+
+    private static string BaseLabel(BaseTestOutcome outcome) => outcome switch
+    {
+        BaseTestOutcome.FailsOnBase => "fails on base (proves the fix)",
+        BaseTestOutcome.PassesOnBase => "passes on base (proves nothing)",
+        _ => "does not build on base",
+    };
 
     private string BinaryNote()
     {

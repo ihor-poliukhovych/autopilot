@@ -143,6 +143,50 @@ public sealed class PoolRunStatusFolderTests : IDisposable
         Assert.Equal(PoolRunState.Queued, PoolRunStatusFolder.Fold([new PoolRunEventRecord("r", T0, E.AppContainerWarning, null, null), Ev(E.Enqueue)]).State);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("could not fetch main from upstream (unreachable)")]
+    public async Task A_failed_fetch_of_the_base_is_a_warning_event_and_the_run_goes_on(string? warning)
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws-fetch-" + (warning is null ? "ok" : "bad")));
+        var pool = new PoolService(workspace, "demo");
+        pool.Add("1");
+        var events = new PoolRunEventStore(workspace);
+        var calls = 0;
+        var implemented = new List<string>();
+        var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
+            (id, _) =>
+            {
+                implemented.Add(id);
+                return Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id));
+            },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig(),
+                Events = events,
+                Clock = TestClock.At(T0),
+                FetchBase = _ =>
+                {
+                    calls++;
+                    return Task.FromResult(warning);
+                },
+            });
+
+        await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(1, calls);
+        Assert.Equal(["1"], implemented);
+        var stored = events.Read(Assert.Single(RunIds(workspace)));
+        if (warning is null)
+        {
+            Assert.DoesNotContain(stored, e => e.Event == E.FetchWarning);
+        }
+        else
+        {
+            Assert.Equal(warning, Assert.Single(stored, e => e.Event == E.FetchWarning).Detail);
+        }
+    }
+
     private static List<string> RunIds(Ws workspace)
     {
         using var connection = workspace.Open();

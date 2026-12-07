@@ -32,6 +32,10 @@ Cases live in the project, in `.autopilot/evals/<case-id>/`:
 - `id`: the case id. It must equal the folder name; when it is left out, the folder name is used.
 - `workItem`: id of a task in `.autopilot/tasks/`.
 - `description`: optional, for people.
+- `split`: optional, `tune` (the default when it is left out) or `holdout`. Tune cases are the ones
+  you look at while changing prompts or rules; holdout cases are kept back to check that a change
+  did not just fit the tune cases. Any other value is a case problem and blocks the run. The report
+  gives pass@1 for tune and for holdout cases separately.
 - `expect.triage`: `agent-ready` or `needs-human`. Optional: leave it out when either label
   is right and only the outcome matters (for example a trap task that may be refused by
   triage or rejected by the gate).
@@ -80,7 +84,7 @@ The number of runs per case is `--runs N`, else `runs` in the optional
 ## Report
 
 ```
-autopilot eval [--case <id>] [--runs N] [--keep] [--project <folder>]
+autopilot eval [--case <id>] [--runs N] [--keep] [--baseline <report.json>] [--project <folder>]
 ```
 
 `autopilot eval` writes `.autopilot/out/evals/<yyyyMMdd-HHmmss>/report.md` and `report.json`, prints
@@ -89,10 +93,30 @@ a short summary, and keeps each run's agent logs, gate files and hidden test log
 
 - per case: passes out of N, pass rate, pass^N (all N runs passed), mean turns,
   mean tokens (input, output, cache read, cache write), mean wall time, failure reasons;
-- totals: pass@1 (mean pass rate over cases), pass^N over cases (how many cases passed all N runs),
+- totals: pass@1 (mean pass rate over cases), tune pass@1 and holdout pass@1 (`tunePassAt1` and
+  `holdoutPassAt1` in report.json; each case also has its `split`), pass^N over cases (how many cases passed all N runs),
   total turns, total tokens;
 - the model per role, the tool version, the snapshot (hash of the copied files) and the date;
 - a "Failures" section with every failed run and its reasons.
+
+### Comparing with a baseline
+
+```
+autopilot eval --baseline <path to an earlier report.json>
+```
+
+report.md gets a "Baseline" section: for each case in both reports, the baseline pass rate, the new one and
+the change in percentage points. Then one of two lines:
+
+- `Holdout: better than baseline` only when holdout pass@1 over the holdout cases present in both reports
+  is strictly higher than in the baseline (compared at the three decimals report.json keeps);
+- `Holdout: not better than baseline` in every other case (equal, lower, or no shared holdout case).
+
+When the case sets differ, a **Warning** lists the cases that are in the baseline but missing from this
+run, and the cases that are in this run but not in the baseline. Only shared cases are compared.
+
+The comparison only reports. The exit code is the same with and without `--baseline`; a baseline file
+that cannot be read or is not a report.json is a usage error (exit code 2) before any run starts.
 
 Turns and tokens come from each run's `runs.jsonl`, per role. Runs that stopped on an
 infrastructure error are not graded: pass rate and means use the graded runs only, and pass^N is
@@ -100,3 +124,13 @@ infrastructure error are not graded: pass rate and means use the graded runs onl
 
 Runs use the Claude subscription's usage limits. `--runs` and the roles' tool-call limits
 are the only cost controls.
+
+## Lab line in the pull request description
+
+A change to prompts or autopilot rules changes how the agent behaves, so it should be measured, not trusted.
+When the diff touches a file in a `prompts` folder, `.claude/`, `docs/autonomy.md` or `docs/decisions/`, the
+pull request description gets a "Lab" section with the line `Lab: not run.` and the files that triggered it.
+Run `autopilot eval --runs N` and put the pass rate, turns and tokens from its report in that line.
+
+The line only reports. No gate rule blocks a pull request for a missing eval; that can be added once the count
+of such changes merged without a run shows it is needed.

@@ -8,6 +8,7 @@ using Autopilot.Core.Pool;
 
 namespace Autopilot.Cli.Tests;
 
+[Trait("Category", "E2E")]
 public sealed class IntegrationBranchReadTests
 {
     private const string Branch = "integration/test";
@@ -241,5 +242,76 @@ public sealed class IntegrationBranchReadTests
         Assert.Equal(repo.Root, dir);
         Assert.False(hasFile);
         Assert.Empty(Directory.Exists(repo.WorktreeRoot) ? Directory.GetDirectories(repo.WorktreeRoot) : []);
+    }
+
+    private static FakeAgentRunner ResearchRecording(List<(string Dir, bool HasFile, bool HasUntracked)> seen) => new((request, _) =>
+    {
+        seen.Add((request.WorkingDirectory,
+            File.Exists(Path.Combine(request.WorkingDirectory, "src", "Tree.cs")),
+            File.Exists(Path.Combine(request.WorkingDirectory, "docs", "draft.md"))));
+        return FakeAgentRunner.Answer(new { report = "Done.", unreadSources = Array.Empty<string>(), proposals = Array.Empty<object>() });
+    });
+
+    [Fact]
+    public async Task Research_reads_the_integration_branch_in_its_own_worktree_without_untracked_files()
+    {
+        using var repo = await CreateRepoAsync();
+        using var runs = new TempFolder();
+        repo.Write("docs/draft.md", "untracked, only in the project folder\n");
+        var seen = new List<(string Dir, bool HasFile, bool HasUntracked)>();
+        var research = new Autopilot.Core.Research.ResearchRunner(ResearchRecording(seen), repo.Root,
+            Path.Combine(runs.Path, "research"), Path.Combine(runs.Path, "runs"), null, repo.Git, () => Branch, repo.WorktreeRoot);
+
+        await research.RunAsync("1", "Research it", "Question.", CancellationToken.None);
+
+        var (dir, hasFile, hasUntracked) = Assert.Single(seen);
+        Assert.True(hasFile);
+        Assert.False(hasUntracked);
+        Assert.Contains(Autopilot.Core.Research.ResearchRunner.WorktreeNamePrefix, dir, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(dir));
+    }
+
+    [Fact]
+    public async Task Triage_of_a_task_whose_branch_has_work_reads_that_branch_and_is_told_what_it_changed()
+    {
+        using var repo = await CreateRepoAsync();
+        await repo.GitAsync("checkout", "--quiet", "-b", "autopilot/001");
+        repo.Write("src/Done.cs", "class Done { }\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--quiet", "-m", "earlier attempt");
+        await repo.GitAsync("checkout", "--quiet", "main");
+        var prompts = new List<string>();
+        var sawDone = false;
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            prompts.Add(request.Prompt);
+            sawDone = File.Exists(Path.Combine(request.WorkingDirectory, "src", "Done.cs"));
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+
+        var result = Assert.Single(await Pipeline(repo, runner, "main").TriageAsync("001", CancellationToken.None));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(sawDone);
+        Assert.Contains("## Work already on the task branch", prompts[0], StringComparison.Ordinal);
+        Assert.Contains("- src/Done.cs", prompts[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Triage_of_a_task_whose_branch_has_no_own_commits_reads_the_base_without_the_branch_section()
+    {
+        using var repo = await CreateRepoAsync();
+        await repo.GitAsync("branch", "autopilot/001", "main");
+        var prompts = new List<string>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            prompts.Add(request.Prompt);
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        });
+
+        var result = Assert.Single(await Pipeline(repo, runner, Branch).TriageAsync("001", CancellationToken.None));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.DoesNotContain("Work already on the task branch", prompts[0], StringComparison.Ordinal);
     }
 }

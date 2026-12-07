@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
@@ -33,7 +34,7 @@ public sealed record PoolRunningView(string? Stage, int? Attempt, DateTimeOffset
 public sealed record TaskCounts(int All, int NeedsHuman, int AgentReady, int NotTriaged, int Stale);
 
 /// <summary>The list filters: a state, a search text and a page. No page size means everything.</summary>
-public sealed record TaskQuery(string? State = null, string? Search = null, int Page = 1, int? PageSize = null)
+public sealed record TaskQuery(string? State = null, string? Search = null, int Page = 1, int? PageSize = null, string? Release = null)
 {
     public const int MaxPageSize = 200;
     public static readonly string[] States = ["needs-human", "agent-ready", "not-triaged", "stale"];
@@ -54,9 +55,54 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
     }
 }
 
+/// <summary>The body of PUT /releases: the whole list of releases and the default for new tasks.</summary>
+public sealed record ReleasesBody(IReadOnlyList<ReleaseBody>? Items, string? DefaultForNewTasks);
+
+public sealed record ReleaseBody(string? Name, string? Branch, string? Iteration, string? Start, string? End, string? State);
+
+/// <summary>One release in the selector. <see cref="OpenTasks"/> counts the open tasks of the release.</summary>
+public sealed record ReleaseView(string Name, string Branch, string? Iteration, string? Start, string? End, string State, int OpenTasks);
+
+/// <summary>The project's releases. Empty <see cref="Releases"/>: the project has none and the selector stays hidden.</summary>
+public sealed record ReleasesView(IReadOnlyList<ReleaseView> Releases, string? Current, string? DefaultForNewTasks, int WithoutRelease);
+
 public sealed record GroupingPreview(IReadOnlyList<GroupProposal> Groups, bool CanUndo);
 
-public sealed record TaskTreeCounts(int Done, int InProgress, int NeedsYou, int NotStarted);
+/// <summary>
+/// A group's leaf counts. <see cref="Done"/> is also the merged count (closed leaves). <see cref="Ready"/> counts open leaves that
+/// triage marked agent-ready and no job runs. <see cref="Open"/> is what a group pool run would take: the size of <see cref="GroupSelection.OpenLeaves"/>.
+/// </summary>
+public sealed record TaskTreeCounts(int Done, int InProgress, int NeedsYou, int NotStarted, int Ready = 0, int Open = 0);
+
+/// <summary>The one place that says which tasks of a group a pool run takes: every open leaf below it, at any depth.</summary>
+public static class GroupSelection
+{
+    /// <summary>The leaf tasks (no children) below a group, closed ones included.</summary>
+    public static IReadOnlyList<LocalTask> Leaves(TaskNode group)
+    {
+        var into = new List<LocalTask>();
+        Collect(group, into);
+        return into;
+    }
+
+    /// <summary>The open leaf tasks below a group: what <c>PoolOperations.RunGroup</c> adds and what the tree counts as the group's open count.</summary>
+    public static IReadOnlyList<LocalTask> OpenLeaves(TaskNode group) => [.. Leaves(group).Where(t => !t.Closed)];
+
+    private static void Collect(TaskNode node, List<LocalTask> into)
+    {
+        foreach (var child in node.Children)
+        {
+            if (child.IsGroup)
+            {
+                Collect(child, into);
+            }
+            else
+            {
+                into.Add(child.Task);
+            }
+        }
+    }
+}
 
 /// <summary>One node of the task tree. <see cref="Counts"/> is set on groups (tasks with children) only.</summary>
 public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Closed, string? Kind, TaskTreeCounts? Counts, IReadOnlyList<TaskTreeNode> Children)
@@ -69,6 +115,9 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
 
     /// <summary>True when the pool parked this task and it waits for a person.</summary>
     public bool Parked { get; init; }
+
+    /// <summary>True for an open leaf that triage marked agent-ready and no job runs.</summary>
+    public bool Ready { get; init; }
 
     /// <summary>Task ids this task waits for (from its depends-on labels).</summary>
     public IReadOnlyList<string> DependsOn { get; init; } = [];
@@ -88,7 +137,8 @@ public sealed record TaskDetailView(
     IReadOnlyList<TaskHistoryEntry> History,
     TriageSummary? Triage,
     JobRecord? TriageJob,
-    DateTimeOffset? LastSyncedAt = null)
+    DateTimeOffset? LastSyncedAt = null,
+    Autopilot.Core.Spec.SpecSummary? Spec = null)
 {
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
@@ -99,12 +149,23 @@ public sealed record RunStatus(bool Busy, int? Pid, string? Owner);
 /// <summary>One question on Needs a person. <see cref="Question"/> is the text without the options; <see cref="Reason"/> is the whole triage reason.</summary>
 public sealed record NeedsHumanItem(
     string Id, string Title, string Question, bool Stale, bool CanAnswer, string? Answer = null,
-    IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false);
+    IReadOnlyList<string>? Options = null, int? Recommended = null, string? Reason = null, bool InPool = false,
+    IReadOnlyList<string>? OptionActions = null)
+{
+    /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-069); the card shows the earlier answer.</summary>
+    public AskedAgainView? AskedAgain { get; init; }
+}
+
+/// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
+public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
 
 public static class InboxKinds
 {
     public const string Question = "question";
     public const string Parked = "parked";
+
+    /// <summary>A research task whose report is written: a person reads it, then closes the task or acts on its proposals.</summary>
+    public const string Report = "report";
 
     /// <summary>A task triage calls already done, after the pool master and code looked for the proof: a person closes it.</summary>
     public const string Done = "done";
@@ -112,8 +173,16 @@ public static class InboxKinds
     /// <summary>The pool is paused by itself (usage limit, sign-in, infrastructure): one item for the whole pause, not one per task.</summary>
     public const string Paused = "paused";
 
+    /// <summary>A prompt schedule whose latest run failed or stopped; the id is the schedule's id.</summary>
+    public const string Schedule = "schedule";
+
     /// <summary>The id of the paused item: it belongs to the pool, not to a task.</summary>
     public const string PausedId = "pool";
+
+    /// <summary>The sync command is failing: one item for the project, not one per event (#588).</summary>
+    public const string SyncFailing = "sync";
+
+    public const string SyncId = "sync";
 }
 
 /// <summary>
@@ -121,7 +190,20 @@ public static class InboxKinds
 /// the paused pool carries <see cref="Pause"/>. An already-done item carries the evidence in <see cref="ParkReason"/>,
 /// and <see cref="Proven"/> says whether every criterion was proven.
 /// </summary>
-public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null);
+public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
+{
+    /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
+    public string? Leftover { get; init; }
+
+    /// <summary>Why the task is still here although the pool master answered it; null when the master never answered it.</summary>
+    public MasterAnswerDiagnosis? Master { get; init; }
+
+    /// <summary>
+    /// Who must approve the task's change, from the approval tier its gate recorded (task 201). Advice only: it
+    /// names the missing approvers and changes nothing about merging. Null when the task has no gate report.
+    /// </summary>
+    public string? Approval { get; init; }
+}
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
 public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
@@ -142,7 +224,8 @@ public sealed class TaskOperations(WebUiOptions options)
             throw new ArgumentException($"The state must be one of: {string.Join(", ", TaskQuery.States)}.");
         }
 
-        var all = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        // The release selection narrows the list before anything is counted, so the counters follow it.
+        var all = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).Where(e => ReleaseCatalog.Matches(query.Release, e.Release)).ToList();
         var jobs = scope.Jobs.List();
         var active = jobs.Where(j => j.IsActive && j.Kind == JobKinds.Implement).GroupBy(j => j.WorkItemId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
@@ -161,12 +244,13 @@ public sealed class TaskOperations(WebUiOptions options)
         var page = Math.Clamp(query.Page, 1, pages);
         var items = matching.Skip((page - 1) * pageSize).Take(pageSize).ToList();
         // A task the pool worked on is merged by the final PR, not by a person per task (D-051).
-        var byPool = new PoolRunEventStore(scope.Workspace).TaskIds().ToHashSet(StringComparer.Ordinal);
+        var byPool = new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().ToHashSet(StringComparer.Ordinal);
         var costs = scope.AgentRuns.CostByTask();
+        var facts = PipelineFacts.Read(scope);
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        var parked = ParkedById(scope);
+        var budgets = BudgetTexts(scope);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, parked.GetValueOrDefault(i.Id), DraftFilesMissing(scope, i)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id)), StringComparer.Ordinal),
             PoolRunning(scope));
     }
 
@@ -200,35 +284,21 @@ public sealed class TaskOperations(WebUiOptions options)
         var item = all.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal)) ?? throw new NotFoundException($"There is no task {id}.");
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
-        return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace).TaskIds().Contains(id, StringComparer.Ordinal),
-            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, ParkedById(scope).GetValueOrDefault(id), DraftFilesMissing(scope, item)));
+        return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
+            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id)));
     }
 
-    /// <summary>The tasks the pool has parked, by task id.</summary>
-    private static Dictionary<string, ParkedTask> ParkedById(ProjectScope scope) =>
-        new PoolStateStore(scope.Workspace, scope.Project.Key).Parked()
-            .ToDictionary(p => p.WorkItemId, StringComparer.Ordinal);
-
-    /// <summary>
-    /// True when the last run published a draft but its description is no longer in the run folder, where
-    /// <see cref="LocalPublisher"/> writes it (also ahead of a remote publisher).
-    /// </summary>
-    private static bool DraftFilesMissing(ProjectScope scope, WorkItemListEntry item)
+    /// <summary>Task 748: how much of its budget each task with a counted run used, as the card's meta line says it.</summary>
+    private static IReadOnlyDictionary<string, string> BudgetTexts(ProjectScope scope)
     {
-        if (!DraftOutcomes.Contains(item.LastRun?.Outcome))
+        var config = scope.Settings.Read().Config.Pool.Budget;
+        if (config.TaskRuns is null && config.TaskHours is null)
         {
-            return false;
+            return new Dictionary<string, string>(StringComparer.Ordinal);
         }
 
-        try
-        {
-            return !File.Exists(Path.Combine(
-                ProjectPaths.RunFolder(scope.Project.RepositoryFolder, item.Id, scope.DataFolder), LocalPublisher.PullRequestFileName));
-        }
-        catch (ArgumentException)
-        {
-            return true;
-        }
+        return TaskBudget.All(new PoolStateStore(scope.Workspace, scope.Project.Key), config, DateTimeOffset.UtcNow)
+            .ToDictionary(p => p.Key, p => p.Value.UsedUp ? p.Value.Text + " (used up)" : p.Value.Text, StringComparer.Ordinal);
     }
 
     /// <summary>True when a system diff page is stored for the work item's runs (the same file the endpoint serves).</summary>
@@ -258,11 +328,76 @@ public sealed class TaskOperations(WebUiOptions options)
         var job = scope.Jobs.List().FirstOrDefault(j => j.Kind == JobKinds.Triage && j.WorkItemId == detail.Task.Id);
         // Only a tracker project has a last sync time; a local project has no tracker to read from.
         var lastSynced = tracker ? source.LastSyncedAt() : null;
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced);
+        // The Spec tab: the kind of task and the parts of its Spec section, read with the project's own UI rule.
+        var spec = Autopilot.Core.Spec.SpecSummary.Of(SpecRule(scope), LocalTaskWorkItemSource.ToItem(detail.Task));
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec);
+    }
+
+    // A project without a readable settings file uses the built-in rule.
+    private static Autopilot.Core.Config.SpecConfig SpecRule(ProjectScope scope)
+    {
+        try
+        {
+            return scope.Settings.Read().Config.Spec ?? new Autopilot.Core.Config.SpecConfig();
+        }
+        catch (Exception ex) when (ex is Autopilot.Core.Config.ConfigException or IOException)
+        {
+            return new Autopilot.Core.Config.SpecConfig();
+        }
+    }
+
+    /// <summary>The selection a count uses (see <see cref="ReleaseCatalog.Resolve"/>); null means every task.</summary>
+    public string? ResolveRelease(ProjectScope scope, string? selection) => ReleasesOf(scope).Resolve(selection);
+
+    /// <summary>How many of the tasks the pool runs now belong to the selected release (null: all of them).</summary>
+    public async Task<int> PoolRunningInReleaseAsync(ProjectScope scope, string? release, CancellationToken ct)
+    {
+        var running = PoolRunning(scope);
+        if (release is null || running.Count == 0)
+        {
+            return running.Count;
+        }
+
+        var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        return running.Keys.Count(id => entries.TryGetValue(id, out var e) && ReleaseCatalog.Matches(release, e.Release));
+    }
+
+    /// <summary>Replaces the releases of the project. The same checks as the settings file run; nothing is written when one fails.</summary>
+    public async Task<ReleasesView> SaveReleasesAsync(ProjectScope scope, ReleasesBody body, CancellationToken ct)
+    {
+        var items = new System.Text.Json.Nodes.JsonArray();
+        foreach (var r in body.Items ?? [])
+        {
+            var item = new System.Text.Json.Nodes.JsonObject { ["name"] = r.Name?.Trim() ?? string.Empty, ["branch"] = r.Branch?.Trim() ?? string.Empty, ["state"] = string.IsNullOrWhiteSpace(r.State) ? ReleaseStates.Upcoming : r.State };
+            if (!string.IsNullOrWhiteSpace(r.Iteration)) item["iteration"] = r.Iteration.Trim();
+            if (!string.IsNullOrWhiteSpace(r.Start)) item["start"] = r.Start.Trim();
+            if (!string.IsNullOrWhiteSpace(r.End)) item["end"] = r.End.Trim();
+            items.Add(item);
+        }
+
+        var releases = new System.Text.Json.Nodes.JsonObject { ["items"] = items, ["defaultForNewTasks"] = string.IsNullOrWhiteSpace(body.DefaultForNewTasks) ? null : body.DefaultForNewTasks.Trim() };
+        scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["releases"] = releases });
+        return await ReleasesAsync(scope, ct).ConfigureAwait(false);
     }
 
     public LocalTask Add(ProjectScope scope, string title, string? body, IEnumerable<string>? labels) =>
-        Local(scope).Add(title, body, labels, Author());
+        Local(scope).Add(title, body, ReleasesOf(scope).WithDefault(labels), Author());
+
+    private static ReleaseCatalog ReleasesOf(ProjectScope scope) =>
+        new(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+
+    /// <summary>The releases the selector offers, with how many open tasks each holds, and the tasks that have none.</summary>
+    public async Task<ReleasesView> ReleasesAsync(ProjectScope scope, CancellationToken ct)
+    {
+        var catalog = ReleasesOf(scope);
+        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var counts = entries.GroupBy(e => e.Release ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+        return new ReleasesView(
+            [.. catalog.Items.Select(r => new ReleaseView(r.Name, r.Branch, r.Iteration, r.Start?.ToString("yyyy-MM-dd"), r.End?.ToString("yyyy-MM-dd"), r.State, counts.GetValueOrDefault(r.Name)))],
+            catalog.Current?.Name,
+            catalog.DefaultForNewTasks?.Name,
+            counts.GetValueOrDefault(string.Empty));
+    }
 
     /// <summary>The image store of a project whose tasks are edited here; a tracker project is refused like any change.</summary>
     public TaskAttachments EditableAttachments(ProjectScope scope) => Local(scope).Attachments;
@@ -293,8 +428,18 @@ public sealed class TaskOperations(WebUiOptions options)
 
     public TaskComment Comment(ProjectScope scope, int number, string text) => Local(scope).Comment(number, text, Author());
 
-    public bool SetClosed(ProjectScope scope, int number, bool closed) =>
-        closed ? Local(scope).Close(number, Author()) : Local(scope).Reopen(number, Author());
+    public bool SetClosed(ProjectScope scope, int number, bool closed)
+    {
+        if (!closed)
+        {
+            return Local(scope).Reopen(number, Author());
+        }
+
+        // A closed task leaves the pool too, so its Inbox card does not come back (D-069).
+        var changed = Local(scope).Close(number, Author());
+        scope.Pool.Remove(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return changed;
+    }
 
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
@@ -316,15 +461,20 @@ public sealed class TaskOperations(WebUiOptions options)
     public object GroupUndo(ProjectScope scope) => new { restored = Grouping(scope).Undo() };
 
     /// <summary>The task tree. A group's counts are taken over all its descendant leaf tasks.</summary>
-    public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
+        // A tracker project has no local tree: its work items are a flat list (GET /tasks), so the tree is empty.
+        if (scope.LocalTasks is null && !scope.LegacyTaskFiles) return [];
         var roots = Local(scope).Tree();
         var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        roots = PruneToRelease(roots, entries, release);
         var needsYou = entries.Where(i => i.Triage is { Label: "needs-human" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var active = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Implement).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
 
         var parkedIds = new PoolStateStore(scope.Workspace, scope.Project.Key).Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var labelsById = entries.ToDictionary(e => e.Id, e => e.Labels ?? [], StringComparer.Ordinal);
+        var readyIds = entries.Where(i => i.Triage is { Label: "agent-ready" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        bool IsReady(LocalTask t) => !t.Closed && readyIds.Contains(t.Id) && !active.Contains(t.Id);
 
         TaskTreeNode Build(TaskNode node)
         {
@@ -335,17 +485,53 @@ public sealed class TaskOperations(WebUiOptions options)
             if (children.Count == 0)
             {
                 var bucket = t.Closed ? 0 : active.Contains(t.Id) ? 1 : needsYou.Contains(t.Id) ? 2 : 3;
-                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, DependsOn = dependsOn };
+                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, Ready = IsReady(t), DependsOn = dependsOn };
             }
 
             var counts = new TaskTreeCounts(
-                children.Sum(c => c.Leaf(0)), children.Sum(c => c.Leaf(1)), children.Sum(c => c.Leaf(2)), children.Sum(c => c.Leaf(3)));
+                children.Sum(c => c.Leaf(0)), children.Sum(c => c.Leaf(1)), children.Sum(c => c.Leaf(2)), children.Sum(c => c.Leaf(3)),
+                GroupSelection.Leaves(node).Count(IsReady), GroupSelection.OpenLeaves(node).Count);
             var total = counts.Done + counts.InProgress + counts.NeedsYou + counts.NotStarted;
             var word = counts.Done == total ? 0 : counts.InProgress > 0 ? 1 : counts.NeedsYou > 0 ? 2 : 3;
             return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word], Parked = parked, DependsOn = dependsOn };
         }
 
         return roots.Select(Build).ToList();
+    }
+
+    /// <summary>Keeps the leaf tasks of the selected release and the groups that still hold one. No selection keeps everything.</summary>
+    private static IReadOnlyList<TaskNode> PruneToRelease(IReadOnlyList<TaskNode> nodes, IReadOnlyList<WorkItemListEntry> entries, string? release)
+    {
+        if (string.IsNullOrWhiteSpace(release) || string.Equals(release, ReleaseCatalog.All, StringComparison.OrdinalIgnoreCase))
+        {
+            return nodes;
+        }
+
+        var releaseById = entries.ToDictionary(e => e.Id, e => e.Release, StringComparer.Ordinal);
+        List<TaskNode> Prune(IEnumerable<TaskNode> level)
+        {
+            var kept = new List<TaskNode>();
+            foreach (var node in level)
+            {
+                if (node.IsGroup)
+                {
+                    // A group stays only while it holds a task of the release; its own release does not count.
+                    var children = Prune(node.Children);
+                    if (children.Count > 0)
+                    {
+                        kept.Add(node with { Children = children });
+                    }
+                }
+                else if (ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(node.Task.Id)))
+                {
+                    kept.Add(node);
+                }
+            }
+
+            return kept;
+        }
+
+        return Prune(nodes);
     }
 
     /// <summary>Starts one implement job in the background. Refused while another run holds the project.</summary>
@@ -407,7 +593,7 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>Everything that waits for a person: needs-human questions and parked tasks, oldest first.</summary>
-    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct)
+    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
@@ -423,11 +609,23 @@ public sealed class TaskOperations(WebUiOptions options)
         // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
         // when a new triage asks again (then the verdict is no longer stale).
         bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
+        // Each item says how often the master answered it and why that did not unblock it.
+        var decisions = store.Decisions(1000);
         var questions = items
             .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .Select(item => Checked(store, item))
+            .Select(item => item with { Master = MasterAnswerDiagnoses.For(item.Id, decisions, item.ParkReason, item.Question?.Question) })
             .ToList();
+        // A process-improvement task the scheduled review left outside the pool carries one question for a person (ADR 0057).
+        // It has no triage verdict, so it is listed here until it is answered, closed or put in the pool. A task the pool
+        // already ran (parked, or merged and not closed) is not a question: its parked card or its run says what happened.
+        var parkedIds = parkedEntries.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        questions.AddRange(items
+            .Where(i => i.Triage is not { Label: "needs-human" } && !i.InPool && i.LastRun is null && !parkedIds.Contains(i.Id) && !WaitsForOpenTask(i)
+                && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
+            .Select(i => ProcessImprovementQuestion(scope, i))
+            .OfType<InboxItem>());
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
         var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
@@ -435,13 +633,58 @@ public sealed class TaskOperations(WebUiOptions options)
         var parked = parkedEntries
             .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
-            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null));
+            .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null)
+            {
+                Leftover = ParkedEndings.Leftover(p.Reason),
+                Master = MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null),
+                Approval = ApprovalAdvice(scope, p.WorkItemId),
+            });
+        // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
+        var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
+        var reports = items
+            .Where(i => Autopilot.Core.Research.ResearchLabels.IsResearch(i.Labels) && File.Exists(Path.Combine(researchFolder, i.Id + ".md")))
+            .Select(i => (Entry: i, Path: Path.Combine(researchFolder, i.Id + ".md")))
+            .Select(r => new InboxItem(InboxKinds.Report, r.Entry.Id, r.Entry.Title, File.GetLastWriteTimeUtc(r.Path), "Report ready: " + r.Path, null))
+            .ToList();
         // A pause the pool set itself is one item for the whole pause; a pause a person set needs nobody.
         var pause = await PoolRestarts.MarkAsync(scope, store.CurrentPause(), ct).ConfigureAwait(false) is { } current && !PoolStateStore.IsPersonPause(current)
             ? new[] { new InboxItem(InboxKinds.Paused, InboxKinds.PausedId, PausedTitle(current), current.CreatedAt, current.Reason, null, current) }
             : [];
-        return [.. pause.Concat(questions.Concat(parked).OrderBy(i => i.CreatedAt))];
+        var sync = new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(scope.Project.RepositoryFolder, scope.DataFolder)).Current() is { } warning
+            ? new[] { new InboxItem(InboxKinds.SyncFailing, InboxKinds.SyncId, "The sync command is failing", warning.Since, warning.Message, null) }
+            : [];
+        // The selection hides the items of other releases only here, after the parked list was pruned against every task.
+        // The pause and a schedule belong to no task: they stay.
+        var releaseById = items.ToDictionary(i => i.Id, i => i.Release, StringComparer.Ordinal);
+        bool InRelease(InboxItem i) => ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(i.Id));
+        // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
+        var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
+            .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
+        return [.. pause.Concat(sync).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
     }
+
+    /// <summary>
+    /// The Inbox question of an open process-improvement task outside the pool: the last line of its text that ends with a
+    /// question mark. Null for a task that is not local or already has a person's answer.
+    /// </summary>
+    private static InboxItem? ProcessImprovementQuestion(ProjectScope scope, WorkItemListEntry i)
+    {
+        if (scope.LocalTasks is not { } tasks || !LocalTaskService.TryParseNumber(i.Id, out var number) || tasks.Get(number) is not { } task
+            || task.Body.Contains(AnswerHeading, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var text = task.Body.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.EndsWith('?'))
+            ?? "Should this process improvement go into the pool?";
+        var needs = new NeedsHumanItem(i.Id, i.Title, text, false, true);
+        return new InboxItem(InboxKinds.Question, i.Id, i.Title, task.CreatedAt, null, needs);
+    }
+
+    private static string? ApprovalAdvice(ProjectScope scope, string workItemId) =>
+        ProjectPaths.IsValidId(workItemId)
+            ? GateReportApproval.ReadLine(ProjectPaths.RunFolder(scope.Project.RepositoryFolder, workItemId, scope.DataFolder))
+            : null;
 
     // A question about a task that was checked as already done becomes an item that offers to close it.
     private static InboxItem Checked(PoolStateStore store, InboxItem item) =>
@@ -491,25 +734,69 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         var triage = i.Triage!;
         var q = TriageQuestion.Resolve(triage.Reason, triage.Options, triage.Recommended);
-        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool);
+        return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions)
+        {
+            AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
+        };
+    }
+
+    /// <summary>
+    /// The answer of an earlier question on the task that this (fresh) question repeats, when it was given in the last
+    /// 7 days. The answered question that is open now is the newest history entry, so only older ones count.
+    /// </summary>
+    private static AskedAgainView? AskedAgainOf(ProjectScope scope, string id, string reason, IReadOnlyList<string> options)
+    {
+        var answered = EarlierAnswers.Answered(TaskQuestions.For(scope, id));
+        return EarlierAnswers.Match(reason, options, answered, DateTimeOffset.UtcNow - EarlierAnswers.AskedAgainWindow) is { } earlier
+            ? new AskedAgainView(earlier.Answer!, earlier.AnsweredAt!.Value)
+            : null;
     }
 
     /// <summary>
     /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
     /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
     /// </summary>
-    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct)
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null)
     {
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
         new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
+        if (option is { } picked && await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false) is { } chosen && OptionAction.Ends(chosen.Action))
+        {
+            // The option ends the task (D-069): close it, take it out of the pool and do not triage it again.
+            var tasks = Local(scope);
+            if (chosen.Action == OptionAction.CloseAndFollowUp)
+            {
+                tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+            }
+
+            tasks.Close(number, Author());
+            scope.Pool.Remove(id);
+            return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), false, null, null);
+        }
+
         scope.Pool.Add(id);
         JobRecord? job = null;
         string? note = null;
         try { job = StartTriage(scope, id); }
         catch (ConflictException e) { note = e.Message; }
         return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
+    }
+
+    /// <summary>The text and action of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
+    private static async Task<(string Text, string Action)?> PickedActionAsync(ProjectScope scope, int number, int number1, CancellationToken ct)
+    {
+        var task = Local(scope).Get(number);
+        var summary = task is null ? null : await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(task), ct).ConfigureAwait(false);
+        // The answer was just saved, so the stored triage is stale; the options it offered are still the ones the person saw.
+        if (summary is not { Label: "needs-human" })
+        {
+            return null;
+        }
+
+        var q = TriageQuestion.Resolve(summary.Reason, summary.Options, summary.Recommended);
+        return number1 >= 1 && number1 <= q.Options.Count ? (q.Options[number1 - 1], OptionAction.For(summary.OptionActions, number1 - 1)) : null;
     }
 
     /// <summary>The last answer a person gave on the task (the section <see cref="Answer"/> appends), or null.</summary>
@@ -608,6 +895,9 @@ public sealed record PoolSettingsBody(bool? Unattended, int? Concurrency, bool? 
     /// <summary>pool.selfCheckMinutes: how often Autopilot mode checks the pool, 5 or more. Null leaves it as it is.</summary>
     public int? SelfCheckMinutes { get; init; }
 
+    /// <summary>pool.taskSignalNoCommitHours: after how many hours without a commit a running task gets a task signal, 1 or more. Null leaves it as it is.</summary>
+    public int? TaskSignalNoCommitHours { get; init; }
+
     /// <summary>off, serial-list or strict. Null leaves it as it is.</summary>
     public string? Overlap { get; init; }
 
@@ -625,6 +915,9 @@ public sealed record PoolSettingsView(
 
     /// <summary>pool.selfCheckMinutes: how often Autopilot mode checks the pool.</summary>
     public int SelfCheckMinutes { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultSelfCheckMinutes;
+
+    /// <summary>pool.taskSignalNoCommitHours: hours without a commit before a running task gets a task signal.</summary>
+    public int TaskSignalNoCommitHours { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultTaskSignalNoCommitHours;
 
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
@@ -646,6 +939,16 @@ public sealed record AutopilotModeBody(bool? Enabled);
 /// The self-check of Autopilot mode on the Pool page: the latest check (null before the first), when the next is due,
 /// and Stale when no check came for two intervals (the pool is probably not running).
 /// </summary>
+/// <summary>One task signal of the self-check (ADR 0054): the task, what code saw and where the evidence is.</summary>
+public sealed record PoolTaskSignalView(string TaskId, string Kind, string Verdict, string? Head, DateTimeOffset At, IReadOnlyList<string> Facts, IReadOnlyList<string> Evidence)
+{
+    public static PoolTaskSignalView Of(TaskSignal s)
+    {
+        ArgumentNullException.ThrowIfNull(s);
+        return new(s.TaskId, s.Kind, s.Verdict, s.Head, s.At, s.Facts, s.Evidence);
+    }
+}
+
 public sealed record PoolSelfCheckView(int IntervalMinutes, PoolSelfCheckEntryView? Last, DateTimeOffset? NextAt, bool Stale);
 
 public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, string Summary, string? Reason, string? Action);
@@ -658,6 +961,22 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
+
+/// <summary>A task that ended a moment ago: "merged" or "report" (a research task). Running now keeps it as a done row for a while.</summary>
+public sealed record PoolFinishedView(string Id, string Title, string Outcome, DateTimeOffset At)
+{
+    /// <summary>How long a finished task stays in Running now.</summary>
+    public static readonly TimeSpan ShownFor = TimeSpan.FromMinutes(2);
+
+    /// <summary>The tasks of the run that merged or got their report within <see cref="ShownFor"/>, newest first, without the ones running again.</summary>
+    public static IReadOnlyList<PoolFinishedView> From(IEnumerable<PoolRunEventRecord> runEvents, IReadOnlySet<string> running, IReadOnlyDictionary<string, string> titles, DateTimeOffset now) =>
+        [.. runEvents
+            .Where(e => e.TaskId is not null && e.At >= now - ShownFor && e.Event is PoolRunEvent.TaskMerged or PoolRunEvent.ReportReady && !running.Contains(e.TaskId!))
+            .GroupBy(e => e.TaskId!, StringComparer.Ordinal)
+            .Select(g => g.MaxBy(e => e.At)!)
+            .OrderByDescending(e => e.At)
+            .Select(e => new PoolFinishedView(e.TaskId!, titles.GetValueOrDefault(e.TaskId!, e.TaskId!), e.Event == PoolRunEvent.ReportReady ? "report" : "merged", e.At))];
+}
 
 /// <summary>Tells the UI whether a usage limit pause has a start scheduled, so it promises a restart only then.</summary>
 internal static class PoolRestarts
@@ -724,6 +1043,9 @@ public sealed record PoolStatusView(
     /// <summary>The self-check of Autopilot mode; null while the mode is off.</summary>
     public PoolSelfCheckView? SelfCheck { get; init; }
 
+    /// <summary>The task signals of the last 24 hours, newest first. They are written and shown in both modes.</summary>
+    public IReadOnlyList<PoolTaskSignalView> TaskSignals { get; init; } = [];
+
     /// <summary>True while a pool run is alive (a fresh heartbeat from a live process, or a live run lock holder).</summary>
     public bool PoolAlive { get; init; } = true;
 
@@ -755,6 +1077,9 @@ public sealed record PoolStatusView(
     /// With an integration branch, <see cref="Integration"/> lists the merges since the last final PR instead.
     /// </summary>
     public IReadOnlyList<string> MergedTaskIds { get; init; } = [];
+
+    /// <summary>Tasks that ended in the last two minutes; Running now shows them as done rows.</summary>
+    public IReadOnlyList<PoolFinishedView> Finished { get; init; } = [];
 
     /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
     public string? Warning { get; init; }
@@ -910,7 +1235,7 @@ public static class PoolTaskList
 public sealed class PoolOperations(WebUiOptions options)
 {
     /// <param name="fresh">Drops the cached tracker list first, so the queue shows what the tracker holds now.</param>
-    public async Task<IReadOnlyList<PoolItemView>> ListAsync(ProjectScope scope, CancellationToken ct, bool fresh = false)
+    public async Task<IReadOnlyList<PoolItemView>> ListAsync(ProjectScope scope, CancellationToken ct, bool fresh = false, string? release = null)
     {
         if (fresh)
         {
@@ -924,9 +1249,11 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         var titles = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
-        return [.. entries.Select(e => titles.TryGetValue(e.WorkItemId, out var item)
-            ? new PoolItemView(e.WorkItemId, item.Title, e.Position, item.Triage?.Label, item.Triage?.Risk, item.Triage?.Stale ?? false)
-            : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false))];
+        return [.. entries
+            .Where(e => ReleaseCatalog.Matches(release, titles.TryGetValue(e.WorkItemId, out var known) ? known.Release : null))
+            .Select(e => titles.TryGetValue(e.WorkItemId, out var item)
+                ? new PoolItemView(e.WorkItemId, item.Title, e.Position, item.Triage?.Label, item.Triage?.Risk, item.Triage?.Stale ?? false)
+                : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false))];
     }
 
     public bool Add(ProjectScope scope, string id) =>
@@ -952,9 +1279,8 @@ public sealed class PoolOperations(WebUiOptions options)
     {
         var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
         var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
-        var leaves = new List<LocalTask>();
-        CollectLeaves(group, leaves);
-        var open = leaves.Where(t => !t.Closed).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        var leaves = GroupSelection.Leaves(group);
+        var open = GroupSelection.OpenLeaves(group).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
         if (open.Count == 0)
         {
             throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
@@ -1031,9 +1357,8 @@ public sealed class PoolOperations(WebUiOptions options)
         var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
         var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
 
-        var leaves = new List<LocalTask>();
-        CollectLeaves(group, leaves);
-        var open = leaves.Where(t => !t.Closed).ToList();
+        var leaves = GroupSelection.Leaves(group);
+        var open = GroupSelection.OpenLeaves(group);
         var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         var pool = ReadPool(scope);
@@ -1067,21 +1392,6 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         return null;
-    }
-
-    private static void CollectLeaves(TaskNode node, List<LocalTask> into)
-    {
-        foreach (var child in node.Children)
-        {
-            if (child.IsGroup)
-            {
-                CollectLeaves(child, into);
-            }
-            else
-            {
-                into.Add(child.Task);
-            }
-        }
     }
 
     public async Task<SchedulePlanView> PlanAsync(ProjectScope scope, ScheduleBody body, CancellationToken ct)
@@ -1159,7 +1469,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
         var integration = Integration(scope, view.Config).Info();
 
-        var events = new PoolRunEventStore(scope.Workspace);
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
         var runId = events.LatestRunId();
         var runEvents = runId is null ? [] : events.Read(runId);
         var snapshot = PoolRunStatusFolder.Fold(runEvents);
@@ -1181,15 +1491,14 @@ public sealed class PoolOperations(WebUiOptions options)
             .Concat(integration.Branch is null ? events.MergedTaskIds() : [])
             .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
             .ToHashSet(StringComparer.Ordinal);
-        var parkedById = parked.GroupBy(p => p.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
-        var slotById = slotList.GroupBy(s => s.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
         var left = queue.Where(q => !merged.Contains(q.Id)).ToList();
         var masterAnswers = pool.Unattended && pool.Master.Enabled;
         var agentFailures = state.AgentFailures();
-        var waiting = left
-            .Where(q => slotById.GetValueOrDefault(q.Id)?.State != "running" || parkedById.ContainsKey(q.Id))
-            .Select(q => PoolWaiting.Classify(q.Id, q.Readiness, parkedById.GetValueOrDefault(q.Id), slotById.GetValueOrDefault(q.Id), currentPause, masterAnswers, agentFailures.GetValueOrDefault(q.Id)))
-            .ToList();
+        // Task 747: a question the master answers waits for its decision window while the limit is reached.
+        var decisionWindow = masterAnswers && !PoolDecisionLimit.HasRoom(state, pool.Master, now)
+            ? PoolDecisionLimit.Text(pool.Master, PoolDecisionLimit.FreeAt(state, pool.Master, now), TimeZoneInfo.Local)
+            : null;
+        var waiting = PoolWaiting.ClassifyQueue(left.Select(q => (q.Id, (string?)q.Readiness)), parked, slotList, currentPause, masterAnswers, agentFailures, decisionWindow);
         var waitCounts = PoolWaiting.Count(waiting);
 
         // #525: percent done (merged of planned, the bar's numbers) and the finish estimate from the merge rate of this run.
@@ -1211,7 +1520,7 @@ public sealed class PoolOperations(WebUiOptions options)
         });
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
             currentPause,
             parked,
             state.Decisions(50),
@@ -1226,12 +1535,14 @@ public sealed class PoolOperations(WebUiOptions options)
             Status = personPause?.Status ?? snapshot.State.Status.ToString(),
             SubStatus = personPause?.SubStatus ?? snapshot.State.Sub.ToString(),
             Progress = new PoolRunProgressView(snapshot.Progress.Done, snapshot.Progress.Total, snapshot.Progress.Parked),
-            Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Detail) { TaskId = e.TaskId })],
+            Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Event == PoolRunEvent.TaskSignal ? TaskSignal.Parse(e)?.Line ?? e.Detail : e.Detail) { TaskId = e.TaskId })],
             Queue = queue,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
+            Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Warning = RunWarning(runEvents),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
+            TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
@@ -1240,16 +1551,64 @@ public sealed class PoolOperations(WebUiOptions options)
         };
     }
 
+    // Task 663: a depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
+    private static bool KeepsOwnWait(string? detail) =>
+        detail is not null && (detail.StartsWith("waits for task ", StringComparison.Ordinal) || detail.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal));
+
     /// <summary>The queue in the pool's planned order (pool entries, then parked tasks no longer in it), each with one readiness word.</summary>
     private static List<PoolQueueTaskView> QueueOf(ProjectScope scope, PoolStateStore state, IReadOnlyList<ParkedTask> parked, IReadOnlyDictionary<string, WorkItemListEntry> entries)
     {
         var parkedIds = parked.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToList();
-        var inPoolSet = inPool.ToHashSet(StringComparer.Ordinal);
-        return [.. inPool.Concat(parkedIds.Where(id => !inPoolSet.Contains(id))).Select(id =>
+        var ids = inPool.Concat(parkedIds.Where(id => !inPool.Contains(id, StringComparer.Ordinal))).ToList();
+
+        // The task list leaves closed tasks out, so an id without an entry is looked up: a closed task leaves the queue
+        // (with a pool event), a missing one stays and says so, and no row shows the bare number as its title (task 655).
+        var titles = new Dictionary<string, string>(StringComparer.Ordinal);
+        var dropped = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in ids.Where(id => !entries.ContainsKey(id)))
+        {
+            if (scope.LocalTasks is null || !LocalTaskService.TryParseNumber(id, out var number))
+            {
+                continue;
+            }
+
+            if (scope.LocalTasks.Get(number) is not { } task)
+            {
+                titles[id] = $"Task #{id} not found";
+            }
+            else if (task.Closed)
+            {
+                dropped.Add(id);
+            }
+            else
+            {
+                titles[id] = task.Title;
+            }
+        }
+
+        if (dropped.Count > 0)
+        {
+            var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
+            var runId = events.LatestRunId();
+            foreach (var id in dropped)
+            {
+                scope.Pool.Remove(id);
+                state.Unpark(id);
+                if (runId is not null)
+                {
+                    events.Append(runId, PoolRunEvent.TaskDropped, DateTimeOffset.UtcNow, id, "Removed from the pool: the task is closed.");
+                }
+            }
+
+            parkedIds.ExceptWith(dropped);
+        }
+
+        var inPoolSet = inPool.Where(id => !dropped.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        return [.. ids.Where(id => !dropped.Contains(id)).Select(id =>
         {
             entries.TryGetValue(id, out var entry);
-            return new PoolQueueTaskView(id, entry?.Title ?? id, Readiness(id, entry, parkedIds, inPoolSet));
+            return new PoolQueueTaskView(id, entry?.Title ?? titles.GetValueOrDefault(id) ?? id, Readiness(id, entry, parkedIds, inPoolSet));
         })];
     }
 
@@ -1257,7 +1616,7 @@ public sealed class PoolOperations(WebUiOptions options)
     /// Done, Running and Queue as one list (see <see cref="PoolTaskList.Build"/>). Done covers the latest run, or every
     /// run when <paramref name="scopeName"/> is "all". A queue task that waits for a slot says so and why.
     /// </summary>
-    public async Task<PoolTasksView> TasksAsync(ProjectScope scope, string? scopeName, CancellationToken ct)
+    public async Task<PoolTasksView> TasksAsync(ProjectScope scope, string? scopeName, CancellationToken ct, string? release = null)
     {
         var which = PoolTaskList.ParseScope(scopeName);
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
@@ -1265,7 +1624,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
 
-        var events = new PoolRunEventStore(scope.Workspace);
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
         var runId = events.LatestRunId();
         var runMerges = (runId is null ? [] : events.Read(runId)).Where(e => e.Event == PoolRunEvent.TaskMerged).ToList();
         var merges = which == PoolTaskList.ScopeAll ? events.OfKind(PoolRunEvent.TaskMerged) : runMerges;
@@ -1286,6 +1645,15 @@ public sealed class PoolOperations(WebUiOptions options)
 
         // This run: its merged tasks of everything it plans (merged, running and still queued), each task once.
         var thisRun = which == PoolTaskList.ScopeRun ? tasks : PoolTaskList.Build(runMerges, slots, queue, titles, results);
+        // The release selection narrows what is listed and counted. A task that is not open any more has no readable release,
+        // so it shows under "All releases" only.
+        if (!string.IsNullOrWhiteSpace(release) && !string.Equals(release, ReleaseCatalog.All, StringComparison.OrdinalIgnoreCase))
+        {
+            bool Shown(PoolTaskEntryView t) => entries.TryGetValue(t.Id, out var e) && ReleaseCatalog.Matches(release, e.Release);
+            tasks = [.. tasks.Where(Shown)];
+            thisRun = [.. thisRun.Where(Shown)];
+        }
+
         var counts = new PoolTaskCountsView(
             tasks.Count(t => t.Part == "done"),
             tasks.Count(t => t.Part == "running"),
@@ -1295,6 +1663,10 @@ public sealed class PoolOperations(WebUiOptions options)
             events.MergedTaskIds().Count);
         return new PoolTasksView(which, runId, tasks, counts);
     }
+
+    /// <summary>The task signals the Pool page shows: those of the last 24 hours, newest first.</summary>
+    public static IReadOnlyList<PoolTaskSignalView> TaskSignalViews(PoolRunEventStore events, DateTimeOffset now) =>
+        [.. TaskSignal.Since(events, now.AddHours(-24)).Reverse().Select(PoolTaskSignalView.Of)];
 
     /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
     public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now, bool poolAlive = false, DateTimeOffset? runStartedAt = null)
@@ -1382,6 +1754,16 @@ public sealed class PoolOperations(WebUiOptions options)
             pool["selfCheckMinutes"] = minutes;
         }
 
+        if (body.TaskSignalNoCommitHours is { } quietHours)
+        {
+            if (quietHours < Autopilot.Core.Config.PoolConfig.MinTaskSignalNoCommitHours)
+            {
+                throw new ArgumentException($"A task signal for no new commit needs {Autopilot.Core.Config.PoolConfig.MinTaskSignalNoCommitHours} hour or more.");
+            }
+
+            pool["taskSignalNoCommitHours"] = quietHours;
+        }
+
         if (body.SerialPaths is { } serial)
         {
             var array = new System.Text.Json.Nodes.JsonArray();
@@ -1439,6 +1821,7 @@ public sealed class PoolOperations(WebUiOptions options)
             Overlap = p.Overlap,
             SerialPaths = p.SerialPaths,
             SelfCheckMinutes = p.SelfCheckMinutes,
+            TaskSignalNoCommitHours = p.TaskSignalNoCommitHours,
             Effective = effective,
             Override = overrides,
         };
@@ -1457,6 +1840,38 @@ public sealed class PoolOperations(WebUiOptions options)
         }
 
         return removed;
+    }
+
+    /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-069).</summary>
+    public bool RetryParked(ProjectScope scope, string id, string? note, bool byMaster = false, string? reason = null) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>Closes a parked task: as done, or as not needed. The card leaves the Inbox.</summary>
+    public bool CloseParked(ProjectScope scope, string id, bool done, bool byMaster = false, string? reason = null) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.Close(tasks, state, scope.Pool, number, done, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>A person takes the task: it leaves the pool and gets the label person. Only a person; the master cannot.</summary>
+    public bool TakeParked(ProjectScope scope, string id) =>
+        End(scope, id, (tasks, state, number) => ParkedEndings.TakeIt(tasks, state, scope.Pool, number, LocalTaskService.DefaultAuthor()));
+
+    private static EndingActor Actor(bool byMaster) => byMaster ? EndingActor.Master : EndingActor.Person;
+
+    private static bool End(ProjectScope scope, string id, Action<LocalTaskService, PoolStateStore, int> ending)
+    {
+        var tasks = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; end the task there.");
+        if (!LocalTaskService.TryParseNumber(id, out var number) || tasks.Get(number) is null)
+        {
+            throw new NotFoundException($"There is no task {id}.");
+        }
+
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!state.Parked().Any(p => p.WorkItemId == id))
+        {
+            return false;
+        }
+
+        ending(tasks, state, number);
+        return true;
     }
 
     /// <summary>Puts an interrupted task back: its slot goes away and the task is queued again. False, and nothing changes, when the slot is missing or not interrupted.</summary>
@@ -1485,10 +1900,11 @@ public sealed class PoolOperations(WebUiOptions options)
 
     /// <summary>
     /// The status and sub-status a person pause shows: "Paused" with "finishing current tasks" while a task still
-    /// runs, and no sub-status once none does. Null when the pause is not a person pause.
+    /// runs, and no sub-status once none does. Task 663: any pause record counts (person, infrastructure, usage limit,
+    /// budget). Null when there is no pause record.
     /// </summary>
     public static (string Status, string SubStatus)? PersonPauseStatus(PoolPause? pause, IEnumerable<PoolSlot> slots) =>
-        pause is not null && PoolStateStore.IsPersonPause(pause)
+        pause is not null
             ? ("Paused", slots.Any(s => s.State == "running") ? PoolStateStore.FinishingCurrentTasks : nameof(PoolRunSubStatus.None))
             : null;
 
@@ -1521,11 +1937,11 @@ public sealed record RunOverview(
     IReadOnlyList<JobView> Jobs,
     RunStatus Status);
 
-public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate);
+public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate, int Regressions = 0);
 
 public sealed record JobView(JobRecord Job, string? LogTail);
 
-public sealed record RunDetail(RunRecord Run, JsonElement? Gate, string? Report, string? Diff, bool DiffTruncated, string? GateLog, string? Base = null);
+public sealed record RunDetail(RunRecord Run, JsonElement? Gate, string? Report, string? Diff, bool DiffTruncated, string? GateLog, string? Base = null, string? TargetWarning = null);
 
 /// <summary>Run history, one run's gate report and diff, jobs and the Stop button.</summary>
 public sealed class RunOperations(WebUiOptions options)
@@ -1544,7 +1960,7 @@ public sealed class RunOperations(WebUiOptions options)
 
         return new RunOverview(
             scope.Runs.List(null, 100),
-            new RunStatsView(s.TotalRuns, s.GatePassed, s.GateRejected, s.Decided, s.Agreed, s.GateTooLenient, s.GateTooStrict, s.AgreementRate),
+            new RunStatsView(s.TotalRuns, s.GatePassed, s.GateRejected, s.Decided, s.Agreed, s.GateTooLenient, s.GateTooStrict, s.AgreementRate, s.Regressions),
             jobs,
             TaskOperations.Status(scope));
     }
@@ -1590,7 +2006,40 @@ public sealed class RunOperations(WebUiOptions options)
         var truncated = diff is not null && diff.Length > MaxDiffChars;
         var gateLog = await ReadAsync(Path.Combine(folder, "gate-log.txt"), ct).ConfigureAwait(false);
         var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
-        return new RunDetail(run, gate, report, truncated ? diff![..MaxDiffChars] : diff, truncated, gateLog is { Length: > 20_000 } ? gateLog[^20_000..] : gateLog, baseText is { Length: > 0 } ? baseText : null);
+        // A run whose base is not the branch of the task's own release is flagged; the tool changes nothing (task 198).
+        var catalog = new ReleaseCatalog(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+        string? warning = null;
+        if (catalog.Any && baseText is { Length: > 0 })
+        {
+            var task = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).FirstOrDefault(e => e.Id == run.WorkItemId);
+            warning = catalog.TargetWarning(task?.Release, baseText);
+        }
+
+        return new RunDetail(run, gate, report, truncated ? diff![..MaxDiffChars] : diff, truncated, gateLog is { Length: > 20_000 } ? gateLog[^20_000..] : gateLog, baseText is { Length: > 0 } ? baseText : null, warning);
+    }
+
+    /// <summary>
+    /// The raw diff of a run's task branch for the System diff tab: the whole branch against its base, or what one step
+    /// committed (see <see cref="Autopilot.Core.Diff.DiffScopes"/>). Read from the repository, so it works without an explainer page.
+    /// </summary>
+    public async Task<Autopilot.Core.Diff.ScopedDiff> ScopedDiffAsync(ProjectScope scope, long id, string? diffScope, CancellationToken ct)
+    {
+        var run = scope.Runs.Get(id) ?? throw new NotFoundException($"There is no run {id}.");
+        if (!ProjectPaths.IsValidId(run.WorkItemId) || string.IsNullOrEmpty(run.Branch))
+        {
+            throw new NotFoundException($"Run {id} has no branch to show.");
+        }
+
+        var folder = ProjectPaths.RunFolder(scope.Project.RepositoryFolder, run.WorkItemId, scope.DataFolder);
+        var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
+        var baseCommit = baseText?.Split(' ', StringSplitOptions.RemoveEmptyEntries).LastOrDefault();
+        if (string.IsNullOrEmpty(baseCommit))
+        {
+            throw new NotFoundException($"Run {id} has no base commit to compare with.");
+        }
+
+        var git = new Autopilot.Core.Git.GitClient(scope.Project.RepositoryFolder);
+        return await Autopilot.Core.Diff.DiffScopes.ReadAsync(git, folder, baseCommit, run.Branch, diffScope, MaxDiffChars, ct).ConfigureAwait(false);
     }
 
     public bool Decide(ProjectScope scope, long id, string decision) =>

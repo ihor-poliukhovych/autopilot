@@ -95,7 +95,7 @@ public sealed class PipelineRunningFilterTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -184,6 +184,6 @@ public sealed class PipelineRunningFilterTests
         Assert.Contains(".toggle-pill[aria-pressed=\"true\"]", File.ReadAllText(Wwwroot("app.css")));
         Assert.Contains("runningToggle(key, filters, repaint)", js);
         Assert.Contains("runningToggle(key, filters, paintList)", js);
-        Assert.Contains("pipelineHref(r.key, d.status.busy)", File.ReadAllText(Wwwroot("js/app.js")));
+        Assert.Contains("pipelineHref", File.ReadAllText(Wwwroot("js/pipelinelink.js")));
     }
 }

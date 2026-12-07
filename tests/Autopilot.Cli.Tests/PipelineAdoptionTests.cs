@@ -9,6 +9,7 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Cli.Tests;
 
 /// <summary>Project context, path rules for triage, configured commands and remote-only base branches in the pipeline.</summary>
+[Trait("Category", "E2E")]
 public sealed class PipelineAdoptionTests
 {
     private const string Rules = "Business logic lives in Logic/, never in controllers.";
@@ -126,7 +127,7 @@ public sealed class PipelineAdoptionTests
     }
 
     [Fact]
-    public async Task Implementer_gets_the_configured_commands_and_other_roles_do_not()
+    public async Task Implementer_and_reviewer_get_the_configured_commands_and_other_roles_do_not()
     {
         using var repo = await ProjectAsync();
         var runner = Runner();
@@ -139,8 +140,11 @@ public sealed class PipelineAdoptionTests
         Assert.Contains(config.Commands.Build, implementer.RoleConfig.AllowedCommands);
         Assert.Contains(config.Commands.Test, implementer.RoleConfig.AllowedCommands);
         Assert.Contains("dotnet build", implementer.RoleConfig.AllowedCommands);
-        Assert.All(runner.Requests.Where(r => r.Role != AgentRole.Implementer), r => Assert.Null(r.ConfiguredCommands));
-        Assert.DoesNotContain(config.Commands.Build, runner.Requests.Single(r => r.Role == AgentRole.Reviewer).RoleConfig.AllowedCommands);
+        Assert.All(runner.Requests.Where(r => r.Role is not (AgentRole.Implementer or AgentRole.Reviewer)), r => Assert.Null(r.ConfiguredCommands));
+        // Task 637: the reviewer may run the project's own build and test commands too.
+        var reviewer = runner.Requests.Single(r => r.Role == AgentRole.Reviewer);
+        Assert.Equal([config.Commands.Build, config.Commands.Test], reviewer.ConfiguredCommands!);
+        Assert.Contains("git show", reviewer.RoleConfig.AllowedCommands);
     }
 
     [Fact]

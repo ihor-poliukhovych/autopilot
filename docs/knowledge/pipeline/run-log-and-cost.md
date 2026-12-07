@@ -19,7 +19,21 @@ task's attempt.
 - Tokens are the four counts of `TokenUsage`: input, output, cache read, cache creation.
 - Cost is the CLI's own `total_cost_usd`: an API-price equivalent, not a bill. Null means the CLI reported
   none and the UI shows "n/a". Gate, publish and merge run no agent: zero tokens, cost 0.
-- `AgentRunStore` (in `src/Autopilot.Core/Runs`) creates the table itself; there is no numbered migration,
+- **Unknown usage (task 629).** When the agent output carries no token numbers (all four counts missing or zero and no
+  context size), the step is stored with `usage_reported = 0`: the UI shows "unknown" for its tokens, never "0", and it
+  adds nothing to any token total. A harness step (gate, publish, merge, setup, goal check, gate wait) uses no agent and
+  is never "unknown". `AgentRunRecord.UsageKnown` / `UsageUnknown`, `AgentRunResult.UsageReported`. A row written
+  before the column existed counts as unknown when it is an agent step with no tokens at all.
+- **Context size** is stored in `context_tokens` only when the CLI output names it (`usage.context_tokens` or a
+  top-level `context_tokens`); the model's context window (`contextWindow`) is a limit, not a use, and is not read.
+  Not reported reads "unknown", never 0.
+- **Slice total.** Each implementer step of a slice plan (the slice run, its extra round after a failed check and the
+  fix after a slice review) is stored with its slice number (`slice` column). `AgentRunStore.SliceTotals(runs)` sums the
+  tokens per slice with the largest context reported. A total that includes an unknown step says so
+  ("1,145 tokens, incomplete: 1 step unknown"); when no step reported usage it reads "unknown". No budget, limit or stop
+  uses these numbers.
+- `AgentRunStore` (in `src/Autopilot.Core/Runs`) creates the table itself, and adds the columns `outcome`, `details`,
+  `usage_reported`, `context_tokens` and `slice` with `ALTER TABLE ADD COLUMN` (nullable); there is no numbered migration,
   so the schema version stays and an older running pool keeps working after a UI-only deploy.
 - Read: `ForTask(id)`, `ForPipelineRun(runId)`, `AgentRunStore.Total(runs)`.
 
@@ -31,7 +45,8 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
   second attempt starts new blocks; the newest block is open, and so is a block with a failed line (marked red).
   Long logs scroll inside the block.
 - **Cost**: the total at the top, the token sums (in, out, cache), one row per step (name, start, amount,
-  tokens). "n/a" when the CLI reported no cost.
+  tokens). "n/a" when the CLI reported no cost. Under the rows: "Tokens (task total)", one line per slice ("Slice 2:
+  ... tokens · context ...") and one line per step with tokens and context (`cost.tokens`, `cost.slices`, `rows[].tokens`).
 - A task with no stored steps (run before this change, or by an older pool) keeps the short log of its last run.
 
 ## Live sub-steps in the stepper
@@ -61,10 +76,11 @@ panel: stations on one track, a ring on the current one, step pills, "Cost ... a
 "Running only" shows the tasks a background job runs and the tasks the pool runs now (`poolRunning` in the task
 list: stage, attempt, since). Their rows sort first and show the stage and its time (D-044).
 
-## Opening a task keeps the list where it is
+## Opening a task shows the panel at the top
 
-A click on a row only marks that row; the panel opens level with the view (`panelOffset`, `placePanel` in
-`pipeline.js`, used by the Tasks page too), and the detail column has `overflow-anchor: none` (D-045).
+A click on a row only marks that row; the panel shows at the top of its column, and when that top is above the screen
+the page scrolls up to it (`revealPanel` in `pipeline.js`, used by the Tasks page too). The detail column has
+`overflow-anchor: none`. A group opens in the same tabbed panel; its Task tab is the group view (D-083).
 
 ## Questions in the panel
 

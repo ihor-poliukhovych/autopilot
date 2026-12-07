@@ -22,7 +22,7 @@ public static class ToolPolicyEvaluator
     /// MCP tools (<c>mcp__*</c>) are also known; they are checked like any other tool.
     /// </summary>
     public static IReadOnlyList<string> KnownTools { get; } =
-        ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", StructuredOutputTool];
+        ["Read", "Grep", "Glob", "Edit", "Write", "MultiEdit", "NotebookEdit", "Bash", "WebFetch", "WebSearch", "Skill", StructuredOutputTool];
 
     /// <summary>
     /// Shell text that could chain, redirect or substitute commands, expand variables or the home
@@ -45,6 +45,64 @@ public static class ToolPolicyEvaluator
         "--git-dir", "--work-tree", "-C", "--source", "--property", "-p:", "/p:",
     ];
 
+    /// <summary>
+    /// The read-only git commands every role that has the shell may run, whatever its configured list says. <c>git branch</c> is
+    /// allowed only to list (see <see cref="GitBranchProblem"/>), never to create, rename or delete a branch.
+    /// </summary>
+    public static IReadOnlyList<string> ReadOnlyGitCommands { get; } =
+        ["git log", "git show", "git branch", "git diff", "git status", "git rev-parse", "git ls-files"];
+
+    // The options of "git branch" that only list. Any other option can change a branch (-d, -D, -m, -c, -f, -u, ...).
+    private static readonly string[] BranchListOptions =
+    [
+        "--list", "--show-current", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--contains", "--no-contains",
+        "--merged", "--no-merged", "--points-at", "--no-color", "--color", "--column", "--no-column", "--sort", "--abbrev", "--no-abbrev",
+    ];
+
+    // A name without one of these makes git branch create a branch.
+    private static readonly string[] BranchPatternOptions = ["--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"];
+
+    /// <summary>Why this <c>git branch</c> may change a branch (and so is refused), or null when it only lists.</summary>
+    public static string? GitBranchProblem(string arguments)
+    {
+        var tokens = (arguments ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var listing = tokens.Any(t => BranchPatternOptions.Any(o => t.Equals(o, StringComparison.Ordinal) || t.StartsWith(o + "=", StringComparison.Ordinal)));
+        foreach (var token in tokens)
+        {
+            if (!token.StartsWith('-'))
+            {
+                // A name, a pattern or the commit of --contains: only in a listing.
+                if (!listing)
+                {
+                    return $"'git branch {token}' would create a branch; only listing is allowed (git branch --list {token})";
+                }
+
+                continue;
+            }
+
+            if (!BranchListOptions.Any(o => token.Equals(o, StringComparison.Ordinal) || token.StartsWith(o + "=", StringComparison.Ordinal)))
+            {
+                return $"'git branch {token}' can change a branch; only the listing options are allowed";
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Decides a shell command line a person stored on a task (the goal check, D-071) by the same rules as the shell of an
+    /// agent: a project command exactly as configured, otherwise a command on the allowed list with arguments that pass
+    /// <see cref="ForbiddenArgumentPrefixes"/> and without chaining, redirection, substitution, variables or quotes.
+    /// </summary>
+    public static PolicyDecision EvaluateShellCommand(string command, IReadOnlyList<string> allowedCommands, IReadOnlyList<string> configuredCommands)
+    {
+        ArgumentNullException.ThrowIfNull(allowedCommands);
+        ArgumentNullException.ThrowIfNull(configuredCommands);
+        var input = JsonSerializer.SerializeToElement(new { command = command ?? string.Empty });
+        var policy = new ToolPolicy(Config.AgentRole.Implementer, Path.GetTempPath(), ["Bash"], [], [], allowedCommands, 1, string.Empty, configuredCommands);
+        return Evaluate(new ToolCall("Bash", input), policy, 1);
+    }
+
     /// <summary>Decides one tool call. callNumber is 1 for the first call of the run.</summary>
     public static PolicyDecision Evaluate(ToolCall call, ToolPolicy policy, int callNumber)
     {
@@ -57,6 +115,99 @@ public static class ToolPolicyEvaluator
             // Fail closed: anything unexpected is a deny.
             return PolicyDecision.Deny($"policy check failed: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// The web tools only reach public https pages: no other scheme, no credentials in the address, no port other than 443,
+    /// no local or private host (loopback, link-local, private ranges, single-label and .local/.internal names).
+    /// A name that resolves to a private address cannot be seen here; the roles that get these tools have no shell and no write access.
+    /// </summary>
+    private static PolicyDecision EvaluateWeb(string tool, JsonElement input)
+    {
+        if (input.ValueKind != JsonValueKind.Object)
+        {
+            return PolicyDecision.Deny($"{tool} needs an input object");
+        }
+
+        if (tool == "WebSearch")
+        {
+            return input.TryGetProperty("query", out var query)
+                && query.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(query.GetString())
+                && query.GetString()!.Length <= 400
+                ? PolicyDecision.Allow("web search")
+                : PolicyDecision.Deny("WebSearch needs a 'query' text of at most 400 characters");
+        }
+
+        if (!input.TryGetProperty("url", out var url) || url.ValueKind != JsonValueKind.String
+            || !Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri))
+        {
+            return PolicyDecision.Deny("WebFetch needs a 'url' with an absolute address");
+        }
+
+        if (uri.Scheme != Uri.UriSchemeHttps)
+        {
+            return PolicyDecision.Deny("WebFetch reaches https addresses only");
+        }
+
+        if (!string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return PolicyDecision.Deny("WebFetch address must not carry credentials");
+        }
+
+        if (!uri.IsDefaultPort)
+        {
+            return PolicyDecision.Deny("WebFetch address must use the default port");
+        }
+
+        if (uri.AbsoluteUri.Length > 2000)
+        {
+            return PolicyDecision.Deny("WebFetch address is too long");
+        }
+
+        var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
+        if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip))
+        {
+            return IsPublicAddress(ip) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny("WebFetch must not reach a private or local address");
+        }
+
+        if (!host.Contains('.', StringComparison.Ordinal)
+            || host == "localhost" || host.EndsWith(".localhost", StringComparison.Ordinal)
+            || host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".internal", StringComparison.Ordinal)
+            || host.EndsWith(".lan", StringComparison.Ordinal) || host.EndsWith(".home.arpa", StringComparison.Ordinal))
+        {
+            return PolicyDecision.Deny("WebFetch must not reach a local host name");
+        }
+
+        return PolicyDecision.Allow("web fetch");
+    }
+
+    private static bool IsPublicAddress(System.Net.IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (System.Net.IPAddress.IsLoopback(ip) || ip.IsIPv6LinkLocal || ip.IsIPv6SiteLocal || ip.IsIPv6Multicast
+            || ip.Equals(System.Net.IPAddress.Any) || ip.Equals(System.Net.IPAddress.IPv6Any))
+        {
+            return false;
+        }
+
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            var b6 = ip.GetAddressBytes();
+            return (b6[0] & 0xFE) != 0xFC; // fc00::/7 unique local
+        }
+
+        var b = ip.GetAddressBytes();
+        return !(b[0] == 10
+            || (b[0] == 172 && b[1] is >= 16 and <= 31)
+            || (b[0] == 192 && b[1] == 168)
+            || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 100 && b[1] is >= 64 and <= 127)
+            || b[0] == 0 || b[0] >= 224);
     }
 
     private static PolicyDecision EvaluateCore(ToolCall call, ToolPolicy policy, int callNumber)
@@ -81,10 +232,15 @@ public static class ToolPolicyEvaluator
 
         if (callNumber > policy.MaxToolCalls)
         {
-            return PolicyDecision.Deny($"tool call limit {policy.MaxToolCalls} reached");
+            return PolicyDecision.Deny($"hard ceiling of {policy.MaxToolCalls} tool calls in one run reached (the run made too many calls in total). Give your final answer now.");
         }
 
-        if (!(policy.AllowedTools ?? []).Contains(tool, StringComparer.Ordinal))
+        // An entry "mcp__<server>" allows every tool of that MCP server (a scheduled prompt's picked servers).
+        var allowedTool = (policy.AllowedTools ?? []).Contains(tool, StringComparer.Ordinal)
+            || (policy.AllowedTools ?? []).Any(a => a.Length > "mcp__".Length && a.StartsWith("mcp__", StringComparison.Ordinal)
+                && a.IndexOf("__", "mcp__".Length, StringComparison.Ordinal) < 0
+                && tool.StartsWith(a + "__", StringComparison.Ordinal));
+        if (!allowedTool)
         {
             return PolicyDecision.Deny($"tool '{tool}' is not allowed for the {policy.Role} role");
         }
@@ -92,6 +248,11 @@ public static class ToolPolicyEvaluator
         if (string.IsNullOrWhiteSpace(policy.WorktreeRoot) || !Path.IsPathFullyQualified(policy.WorktreeRoot))
         {
             return PolicyDecision.Deny("the policy has no absolute worktree root");
+        }
+
+        if (tool is "WebFetch" or "WebSearch")
+        {
+            return EvaluateWeb(tool, call.ToolInput);
         }
 
         var input = call.ToolInput;
@@ -104,6 +265,8 @@ public static class ToolPolicyEvaluator
 
         // Every path argument, whatever the tool, must stay inside the worktree.
         var relativePaths = new Dictionary<string, string>(StringComparer.Ordinal);
+        var inExtraFolder = new HashSet<string>(StringComparer.Ordinal);
+        var inReadOnlyFolder = new HashSet<string>(StringComparer.Ordinal);
         if (hasObject)
         {
             foreach (var field in PathFields)
@@ -120,6 +283,42 @@ public static class ToolPolicyEvaluator
 
                 var raw = value.GetString()!;
                 var check = ResolveInsideWorktree(raw, policy.WorktreeRoot);
+                if (check.Error is not null && Path.IsPathRooted(raw))
+                {
+                    // A full path may lie in one of the extra folders of the run (a scheduled prompt's write folders).
+                    foreach (var extra in policy.ExtraFolders ?? [])
+                    {
+                        if (!string.IsNullOrWhiteSpace(extra) && Path.IsPathFullyQualified(extra))
+                        {
+                            var inside = ResolveInsideWorktree(raw, extra);
+                            if (inside.Error is null)
+                            {
+                                check = inside;
+                                inExtraFolder.Add(field);
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (check.Error is not null && Path.IsPathRooted(raw))
+                {
+                    // A full path may lie in a read-only folder (the run folders of the scheduled run's own project).
+                    foreach (var folder in policy.ReadOnlyFolders ?? [])
+                    {
+                        if (!string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder))
+                        {
+                            var inside = ResolveInsideWorktree(raw, folder);
+                            if (inside.Error is null)
+                            {
+                                check = inside;
+                                inReadOnlyFolder.Add(field);
+                                break;
+                            }
+                        }
+                    }
+                }
+
                 if (check.Error is not null)
                 {
                     return PolicyDecision.Deny($"{field} '{raw}': {check.Error}");
@@ -135,6 +334,16 @@ public static class ToolPolicyEvaluator
             if (!relativePaths.TryGetValue(field, out var relative) || relative.Length == 0)
             {
                 return PolicyDecision.Deny($"{tool} needs a '{field}' that names a file");
+            }
+
+            if (inReadOnlyFolder.Contains(field))
+            {
+                return PolicyDecision.Deny($"'{relative}' is in a read-only folder and cannot be written");
+            }
+
+            if (inExtraFolder.Contains(field))
+            {
+                return PolicyDecision.Allow($"{tool} on '{relative}' is inside an extra write folder");
             }
 
             if (GlobMatcher.IsMatch(relative, policy.ProtectedPaths ?? []))
@@ -227,6 +436,15 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny("empty shell command");
         }
 
+        // A background shell keeps Claude Code open after the final answer and wakes the agent again.
+        if (input.TryGetProperty("run_in_background", out var background)
+            && (background.ValueKind == JsonValueKind.True
+                || (background.ValueKind == JsonValueKind.String
+                    && string.Equals(background.GetString(), "true", StringComparison.OrdinalIgnoreCase))))
+        {
+            return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer");
+        }
+
         // The project's own build and test command lines come from its reviewed config, so they are
         // allowed exactly as written. Extra trailing arguments must pass the normal rules.
         foreach (var line in configured)
@@ -252,6 +470,11 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny(textProblem);
         }
 
+        if (command.Equals("git rm", StringComparison.Ordinal) || command.StartsWith("git rm ", StringComparison.Ordinal))
+        {
+            return EvaluateGitRemove(command["git rm".Length..], policy);
+        }
+
         foreach (var entry in allowed)
         {
             var prefix = entry?.Trim();
@@ -263,7 +486,9 @@ public static class ToolPolicyEvaluator
             if (command.Equals(prefix, StringComparison.Ordinal)
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
-                var argumentProblem = CheckArguments(command[prefix.Length..]);
+                var argumentProblem = (prefix.StartsWith("autopilot ", StringComparison.Ordinal) ? AutopilotProjectProblem(prefix, command[prefix.Length..]) : null)
+                    ?? CheckArguments(command[prefix.Length..])
+                    ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
                     : PolicyDecision.Deny($"shell command '{command}': {argumentProblem}");
@@ -271,6 +496,110 @@ public static class ToolPolicyEvaluator
         }
 
         return PolicyDecision.Deny($"shell command '{command}' is not on the allowed list");
+    }
+
+    /// <summary>
+    /// An allowed <c>autopilot ...</c> line already carries its own <c>--project &lt;key&gt;</c>; any further <c>--project</c>
+    /// (also <c>--project=x</c>) after it is refused, so the project stays the one in the allowed line.
+    /// </summary>
+    private static string? AutopilotProjectProblem(string prefix, string rest)
+    {
+        // An allowed line may also fix a label option ("--label process-improvement", "--require-label process-improvement"):
+        // the option is part of the prefix, so it cannot be dropped, and it cannot be given again (a second value would add
+        // a label or, for a single-value option, replace the fixed one).
+        var fixedOptions = prefix.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t is "--label" or "--require-label").ToList();
+        foreach (var token in rest.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            foreach (var option in fixedOptions)
+            {
+                if (token.Equals(option, StringComparison.OrdinalIgnoreCase) || token.StartsWith(option + "=", StringComparison.OrdinalIgnoreCase))
+                {
+                    return $"'{option}' is fixed by the allowed command and cannot be given again";
+                }
+            }
+
+            if (token.Equals("--project", StringComparison.OrdinalIgnoreCase) || token.StartsWith("--project=", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the project of an autopilot command is fixed; '--project' cannot be given again";
+            }
+
+            if (token.Equals("--workspace", StringComparison.OrdinalIgnoreCase) || token.StartsWith("--workspace=", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the workspace of an autopilot command is fixed; '--workspace' cannot be given";
+            }
+        }
+
+        return null;
+    }
+
+    // The only options of "git rm" a role may pass. -r, -f, --cached and the rest are refused.
+    private static readonly string[] GitRemoveOptions = ["-q", "--quiet", "--"];
+
+    /// <summary>
+    /// <c>git rm</c> of single files, for a role that may write them: every path must pass the checks of the Write tool (inside
+    /// the worktree, not protected, inside the writable paths). Removing a file is the same right as overwriting it, and without
+    /// it a run loops when a reviewer asks to delete a leftover file.
+    /// </summary>
+    private static PolicyDecision EvaluateGitRemove(string arguments, ToolPolicy policy)
+    {
+        if (policy.WritablePaths is not { Count: > 0 } || !policy.AllowedTools.Any(WriteTools.Contains))
+        {
+            return PolicyDecision.Deny($"the {policy.Role} role cannot change files, so it cannot git rm");
+        }
+
+        var paths = new List<string>();
+        foreach (var token in arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (token.StartsWith('-'))
+            {
+                if (!GitRemoveOptions.Contains(token, StringComparer.Ordinal))
+                {
+                    return PolicyDecision.Deny($"git rm option '{token}' is not allowed; only git rm [-q] [--] <file>... is");
+                }
+
+                continue;
+            }
+
+            if (token.IndexOfAny(['*', '?', '[']) >= 0)
+            {
+                return PolicyDecision.Deny($"git rm '{token}' is a pattern; name each file");
+            }
+
+            var problem = CheckArguments(" " + token);
+            if (problem is not null)
+            {
+                return PolicyDecision.Deny($"git rm: {problem}");
+            }
+
+            var check = ResolveInsideWorktree(token, policy.WorktreeRoot);
+            if (check.Error is not null)
+            {
+                return PolicyDecision.Deny($"git rm '{token}': {check.Error}");
+            }
+
+            var relative = check.Relative!;
+            if (relative.Length == 0 || Directory.Exists(Path.Combine(policy.WorktreeRoot, relative)))
+            {
+                return PolicyDecision.Deny($"git rm '{token}' needs files, not a folder");
+            }
+
+            if (GlobMatcher.IsMatch(relative, policy.ProtectedPaths ?? []))
+            {
+                return PolicyDecision.Deny($"'{relative}' is protected and cannot be removed");
+            }
+
+            if (!GlobMatcher.IsMatch(relative, policy.WritablePaths))
+            {
+                return PolicyDecision.Deny($"'{relative}' is outside the writable paths");
+            }
+
+            paths.Add(relative);
+        }
+
+        return paths.Count == 0
+            ? PolicyDecision.Deny("git rm needs files: git rm [-q] [--] <file>...")
+            : PolicyDecision.Allow($"git rm of {string.Join(", ", paths)}, inside the writable paths");
     }
 
     /// <summary>Why the shell text is refused (chaining, redirection, variables, quotes, newlines), or null.</summary>

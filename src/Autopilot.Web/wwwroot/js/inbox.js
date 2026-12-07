@@ -1,5 +1,6 @@
 import { get, post } from './api.js';
-import { h, clear, put, toast, ask, emptyState, liveIndicator, clock } from './dom.js';
+import { releaseUrl } from './release.js';
+import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -20,6 +21,32 @@ function setBadge(key, count) {
 }
 
 /** "4h 12m", "12m", "2d 3h": how long an item has waited. */
+/** "Master ×2" (", stopped" once it stopped answering): the task was answered by the pool master and is still here. */
+function masterChip(m) {
+  if (!m) return null;
+  return h('span', { class: 'kind mst', 'data-part': 'master-chip', title: `The pool master answered this task ${times(m.answers)}.` },
+    `Master ×${m.answers}${m.stopped ? ', stopped' : ''}`);
+}
+
+function times(n) { return n === 1 ? 'once' : `${n} times`; }
+
+/** One grey line in a closed row: why the answer did not unblock it and what you do; the whole text is the tooltip. */
+function masterLine(m) {
+  if (!m) return null;
+  const text = `${m.why} · You: ${m.personMust}`;
+  return h('div', { class: 'w-why mdiag', 'data-part': 'master-diag', title: `Last answer of the master: ${m.lastAnswer}\n${text}` }, text);
+}
+
+/** The open question: how often the master answered, its last answer, why it is still here and what you do. */
+function masterBox(m) {
+  if (!m) return null;
+  const at = m.lastAnswerAt ? new Date(m.lastAnswerAt).toLocaleString() : '';
+  return h('div', { class: 'mdiag-box', 'data-part': 'master-diag' },
+    h('p', {}, h('b', {}, `The master answered ${times(m.answers)}${m.stopped ? ' and stopped' : ''}`), ` (last ${at}): ${m.lastAnswer}`),
+    h('p', {}, h('b', {}, 'Why it is still here: '), m.why),
+    h('p', {}, h('b', {}, 'You: '), m.personMust));
+}
+
 export function waited(iso, now = Date.now()) {
   if (!iso) return '';
   const minutes = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
@@ -35,6 +62,69 @@ export function whenText(iso, now = new Date()) {
   if (at.toDateString() === now.toDateString()) return clock(at).slice(0, 5);
   return `${at.getDate()}.${String(at.getMonth() + 1).padStart(2, '0')}`;
 }
+
+/** The one open ⋯ menu of the page (only one at a time); a click anywhere else closes it. */
+let openMenu = null;
+globalThis.document?.addEventListener?.('click', () => openMenu?.close());
+
+/**
+ * The ⋯ menu of a card: a `.bt.i` button and a `.w-menu` with the less used actions. `entries` are
+ * `{ label, action, title, close, run(button) }` or 'sep'. A `close` entry ends in "…" (a dialog follows) and is red.
+ */
+function moreMenu(id, entries, busy = false) {
+  const label = `More actions for #${id}`;
+  const button = h('button', { type: 'button', class: 'bt i', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': label,
+    title: busy ? 'Working on it…' : 'More actions', disabled: busy }, '⋯');
+  const buttons = [];
+  const api = {};
+  const menu = h('div', { class: 'w-menu', role: 'menu', 'aria-label': label, hidden: true });
+  menu.hidden = true;
+  for (const entry of entries) {
+    if (entry === 'sep') { menu.append(h('div', { role: 'separator' })); continue; }
+    const item = h('button', { type: 'button', role: 'menuitem', class: entry.close ? 'close' : null, 'data-action': entry.action, title: entry.title,
+      onclick: () => { api.close(); return entry.run(button); } }, entry.close ? `${entry.label}…` : entry.label);
+    buttons.push(item);
+    menu.append(item);
+  }
+  api.close = refocus => {
+    menu.hidden = true; button.setAttribute('aria-expanded', 'false');
+    if (openMenu === api) openMenu = null;
+    if (refocus) button.focus();
+  };
+  const open = focusFirst => {
+    if (openMenu && openMenu !== api) openMenu.close();
+    menu.hidden = false; button.setAttribute('aria-expanded', 'true'); openMenu = api;
+    if (focusFirst) buttons[0]?.focus();
+  };
+  // Enter and Space reach here as a click with detail 0: they open the menu on its first item.
+  button.addEventListener('click', ev => {
+    ev?.stopPropagation?.();
+    if (!menu.hidden) api.close(); else open(!ev || ev.detail === 0);
+  });
+  button.addEventListener('keydown', ev => {
+    if (ev?.key !== 'ArrowDown') return;
+    ev.preventDefault?.();
+    open(true);
+  });
+  menu.addEventListener('keydown', ev => {
+    const at = buttons.indexOf(globalThis.document?.activeElement);
+    const go = to => { ev.preventDefault?.(); buttons[(to + buttons.length) % buttons.length]?.focus(); };
+    if (ev?.key === 'ArrowDown') go(at + 1);
+    else if (ev?.key === 'ArrowUp') go(at < 0 ? -1 : at - 1);
+    else if (ev?.key === 'Home') go(0);
+    else if (ev?.key === 'End') go(-1);
+    else if (ev?.key === 'Escape') { ev.preventDefault?.(); api.close(true); }
+    else if (ev?.key === 'Tab') api.close();
+  });
+  return { button, el: h('div', { class: 'w-more' }, button, menu) };
+}
+
+/** A close action asks first (danger dialog). Cancel sends nothing and puts the focus back on the ⋯ button. */
+const confirmClose = ({ title, body, confirm }, run) => async button => {
+  const ok = await ask({ title, body: h('p', {}, body), confirm, danger: true });
+  if (!ok) { button?.focus?.(); return undefined; }
+  return run();
+};
 
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
 
@@ -66,7 +156,7 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered] = await Promise.all([get(`${base(key)}/inbox`), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered)]);
+    const [nextItems, nextAnswered] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered)]);
     if (stopped) return;
     items = nextItems || [];
     answered = nextAnswered || [];
@@ -120,7 +210,7 @@ export async function render({ view, key }) {
   function makeRow(item, open) {
     const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
     const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
-    const idLink = item.kind === 'paused' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
 
@@ -128,28 +218,69 @@ export async function render({ view, key }) {
       const pause = item.pause || {};
       put(li, 
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Paused'), title,
-          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))),
+          h('span', { class: 'w-end' }, age, h('a', { href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool'))),
         h('div', { class: 'w-why' }, item.parkReason || ''),
         pause.retryAt ? h('div', { class: 'w-why' }, pause.restartScheduled
           ? `A start is scheduled after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`
           : `It can start again after ${new Date(pause.retryAt).toLocaleString()}. If no pool run is working then, start it with Run pool. The tasks stay in the queue.`) : null,
         h('div', { class: 'w-acts' },
-          pause.accountProblem ? signInButton('primary sm', 'Sign in again') : null,
-          h('button', { type: 'button', class: 'outline sm', onclick: async () => {
+          pause.accountProblem ? signInButton('bt p', 'Sign in again') : null,
+          h('button', { type: 'button', class: pause.accountProblem ? 'bt' : 'bt p', onclick: async () => {
             try { await post(`${base(key)}/pool/resume`); toast('Pause lifted. If no pool run is working, start it with Run pool.'); await load(); } catch (e) { toast(e.message, true); }
           } }, 'Resume now')));
       return { el: li, age };
     }
 
-    if (item.kind === 'parked') {
-      put(li, 
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), idLink, title,
+    if (item.kind === 'schedule') {
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Schedule'), title,
           h('span', { class: 'w-end' }, age,
-            h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'),
-            h('button', { type: 'button', class: 'outline sm', 'data-action': 'back-to-pool', title: 'Back to the pool: put the task back in the pool', onclick: async () => {
-              try { await post(`${base(key)}/pool/parked/${encodeURIComponent(item.id)}/unpark`); toast(`#${item.id} is back in the pool.`); await load(); } catch (e) { toast(e.message, true); }
-            } }, 'Retry'))),
-        h('div', { class: 'w-why', title: item.parkReason || '' }, item.parkReason || ''));
+            h('a', { href: `#/p/${encodeURIComponent(key)}/automations` }, 'Open Automations'))),
+        h('div', { class: 'w-why', title: item.parkReason || '' }, firstLine(item.parkReason) || ''));
+      return { el: li, age };
+    }
+
+    if (item.kind === 'sync') {
+      // One entry for the project while the sync command fails (#588); it goes away by itself after a delivery succeeds.
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sync'), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-why' }, item.parkReason || ''),
+        h('div', { class: 'w-why' }, 'Failed deliveries stay in the outbox and are tried again. The pool keeps running.'));
+      return { el: li, age };
+    }
+
+    if (item.kind === 'parked') {
+      // Every parked card has an ending (D-069): one click each, no other page.
+      const pid = encodeURIComponent(item.id);
+      const note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
+      // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
+      const end = (path, body, message, undo) => async () => {
+        try {
+          await post(`${base(key)}/pool/parked/${pid}/${path}`, body);
+          if (undo) reopenToast(item.id, message); else toast(message);
+          await load();
+        } catch (e) { toast(e.message, true); }
+      };
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), masterChip(item.master), idLink, title,
+          h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+        h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
+        masterLine(item.master),
+        item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
+        h('div', { class: 'w-acts' }, note,
+          h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', onclick: () => {
+            const text = (note.value || '').trim();
+            if (!text) { toast('Write the note first.', true); return undefined; }
+            return end('retry', { text }, `#${item.id} is back in the pool with your note.`)();
+          } }, 'Retry with a note'),
+          moreMenu(item.id, [
+            { label: 'Take it myself', action: 'take-it', title: 'Remove it from the pool and label it person', run: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) },
+            'sep',
+            { label: 'Close as done', action: 'close-done', close: true, run: confirmClose({ title: `Close #${item.id} as done?`, body: 'The task is closed as done and leaves the pool.', confirm: 'Close as done' },
+              end('close-done', undefined, `#${item.id} is closed as done.`, true)) },
+            { label: 'Close (not needed)', action: 'close-not-needed', close: true, run: confirmClose({ title: `Close #${item.id}? (not needed)`, body: 'The task is closed because it is not needed and leaves the pool.', confirm: 'Close (not needed)' },
+              end('close-not-needed', undefined, `#${item.id} is closed.`, true)) },
+          ]).el));
       return { el: li, age };
     }
 
@@ -158,12 +289,15 @@ export async function render({ view, key }) {
       const busy = working.has(item.id);
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, item.proven ? 'Done: proven' : 'Done?'), idLink, title,
-          h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+          h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why wrap done-evidence' }, String(item.parkReason || '').split('\n').map(line => h('div', {}, line))),
         local
           ? h('div', { class: 'w-acts' },
-            h('button', { type: 'button', class: item.proven ? 'primary sm' : 'outline sm', disabled: busy, onclick: () => closeDone(item) }, 'Close task'),
-            h('button', { type: 'button', class: 'outline sm', disabled: busy, onclick: () => buildAnyway(item) }, 'Not done, build it'))
+            h('button', { type: 'button', class: 'bt p', disabled: busy, title: busy ? 'Working on it…' : null, onclick: () => buildAnyway(item) }, 'Not done, build it'),
+            moreMenu(item.id, [
+              { label: 'Close task', action: 'close-task', close: true, run: confirmClose({ title: `Close #${item.id}?`, body: 'The task is closed. Reopen it on the Tasks page if that was wrong.', confirm: 'Close task' },
+                () => closeDone(item)) },
+            ], busy).el)
           : h('p', { class: 'qfoot' }, 'This task lives in the tracker. Close it there, or say in a comment what is missing.'));
       return { el: li, age };
     }
@@ -173,21 +307,23 @@ export async function render({ view, key }) {
     const parkedChip = item.parkReason ? h('span', { class: 'kind act', title: item.parkReason }, 'Parked') : null;
     if (!open) {
       put(li, 
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
           h('span', { class: 'w-end' }, age,
-            h('button', { type: 'button', class: 'outline sm', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
-        h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''));
+            h('button', { type: 'button', class: 'bt p', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
+        h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''),
+        masterLine(item.master));
       return { el: li, age };
     }
 
     put(li, 
-      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, idLink, title,
-        h('span', { class: 'w-end' }, age, h('a', { class: 'lnk', href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
+      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
+        h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
       h('p', { class: 'qt' }, q.question || ''),
+      masterBox(item.master),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
         ? h('p', { class: 'qfoot' }, 'This task lives in the tracker. Answer in a comment there.')
-        : answerForm(item, q));
+        : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q));
     return { el: li, age };
   }
 
@@ -202,8 +338,13 @@ export async function render({ view, key }) {
 
   const closeDone = item => act(item, async () => {
     await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/close`);
-    toast(`#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
+    reopenToast(item.id, `#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
   });
+
+  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list (task 674). */
+  function reopenToast(id, message) {
+    undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
+  }
 
   const buildAnyway = item => act(item, async () => {
     const result = await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/answer-and-continue`,
@@ -214,6 +355,40 @@ export async function render({ view, key }) {
       triageAndWait(key, item.id, () => stopped, () => {}).then(() => load()).catch(e => toast(e.message, true));
     }
   });
+
+
+  /** A question a person answered in the last 7 days, asked again (D-069): the earlier answer and three ways to end it. */
+  function askedAgainCard(item, q) {
+    const id = item.id;
+    const busy = working.has(id);
+    const note = noteFor(id);
+    const again = q.askedAgain;
+    const run = async (fn, message) => {
+      if (working.has(id)) return;
+      working.add(id); paint();
+      try { await fn(); toast(message); } catch (e) { toast(e.message, true); }
+      working.delete(id);
+      await load().catch(() => paint());
+    };
+    return [
+      h('p', { class: 'w-why wrap', 'data-part': 'asked-again' }, `Asked again after your answer at ${new Date(again.answeredAt).toLocaleString()}`),
+      h('p', { class: 'qt', 'data-part': 'earlier-answer' }, again.answer || ''),
+      note,
+      h('div', { class: 'qfoot' },
+        moreMenu(id, [
+          { label: 'Back to the pool with a note', action: 'back-with-note', run: () => {
+            const text = note.value.trim();
+            if (!text) { noteShown.add(id); toast('Write the note first.', true); paint(); return undefined; }
+            return run(async () => { await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, { text }); writeDraft(key, id, ''); note.value = ''; notes.delete(id); },
+              `The note is saved. #${id} is back in the pool.`);
+          } },
+          'sep',
+          { label: 'Close task', action: 'close-task', close: true, run: confirmClose({ title: `Close #${id}?`, body: 'The task is closed and leaves the pool.', confirm: 'Close task' },
+            () => run(() => post(`${base(key)}/tasks/${encodeURIComponent(id)}/close`), `#${id} is closed.`)) },
+        ], busy).el,
+        h('a', { 'data-action': 'edit-task', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(id)}` }, 'Edit the task')),
+    ];
+  }
 
   function noteFor(id) {
     let note = notes.get(id);
@@ -241,9 +416,9 @@ export async function render({ view, key }) {
           index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
       noteShown.has(id) ? note : null,
       h('div', { class: 'qfoot' },
-        noteShown.has(id) ? null : h('button', { type: 'button', class: 'link', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? 'Add a note' : 'Write an answer'),
+        noteShown.has(id) ? null : h('button', { type: 'button', class: 'bt g', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? 'Add a note' : 'Write an answer'),
         h('span', {}, 'The answer goes to the task as a comment, then triage runs again.'),
-        h('button', { type: 'button', class: 'primary sp', disabled: busy, onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save answer')),
+        h('button', { type: 'button', class: 'bt p sp', disabled: busy, title: busy ? 'Saving the answer…' : null, onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save answer')),
     ];
   }
 
@@ -256,7 +431,7 @@ export async function render({ view, key }) {
     if (!text) { toast('Pick an option or write an answer first.', true); return; }
     working.add(id); paint();
     try {
-      const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, { text });
+      const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, index === null ? { text } : { text, option: index + 1 });
       writeDraft(key, id, ''); note.value = ''; chosen.delete(id); noteShown.delete(id); notes.delete(id);
       toast(`Answer saved. #${id} is in the pool and triage runs again.`);
       if (result && result.note) {
@@ -282,11 +457,15 @@ export async function render({ view, key }) {
         h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
         h('span', { class: 'w', title: d.question }, firstLine(d.question)),
         h('span', { class: 'a', title: d.reason || '' }, d.answer),
-        h('button', { type: 'button', class: 'link undo', onclick: async e => {
+        h('button', { type: 'button', class: 'bt g undo', onclick: async e => {
           e?.stopPropagation?.();
           const putBack = d.kind === 'put-back';
           const ok = await ask(putBack
             ? { title: 'Undo this put-back?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} leaves the pool and is parked again. The pool does not put it back until you do.`) }
+            : d.kind === 'task-signal'
+            ? { title: 'Undo this task signal decision?', confirm: 'Undo', body: h('p', {}, `What the master did about the task signal of task #${d.workItemId} is taken back: a parked task goes back in the pool, and the note of one more attempt is removed.`) }
+            : d.kind === 'budget-end'
+            ? { title: 'Undo this final outcome?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} is restored as it was (its text, or reopened; subtasks of a split are closed) and goes back in the pool with a fresh budget.`) }
             : { title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
           if (!ok) return;
           try {
@@ -324,15 +503,16 @@ export async function render({ view, key }) {
     const visible = showAllAnswered ? answered : answered.slice(0, 20);
     clear(answeredBody).append(...visible.map(answeredRow));
     if (visible.length < answered.length) {
-      answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'link', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));
+      answeredBody.append(h('div', { class: 'dec-more' }, h('button', { type: 'button', class: 'bt g', onclick: () => { showAllAnswered = true; paintAnswered(); } }, `Show all ${answered.length}`)));
     }
   }
 
   await load();
   live.beat(true);
+  mountLive(live);
   live.start();
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
-    h('div', { class: 'inbox-bar' }, stats, live),
+    h('div', { class: 'inbox-bar' }, stats),
     h('div', { class: 'inbox-cols' },
       h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
         h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, h('span', { class: 'sub' }, 'oldest first')),

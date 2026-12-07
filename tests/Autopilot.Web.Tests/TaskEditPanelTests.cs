@@ -8,7 +8,7 @@ namespace Autopilot.Web.Tests;
 /// Runs the real Section component and side panel shell (js/taskedit-section.js, js/taskedit-panel.js) in Node
 /// on a tiny fake DOM. The Node tests do nothing on a machine without Node.
 /// </summary>
-public sealed class TaskEditPanelTests
+public sealed class TaskEditPanelTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -27,25 +27,16 @@ public sealed class TaskEditPanelTests
         globalThis.document = { createElement: t => new El(t), createTextNode: t => new Text(t) };
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var section = new Uri(WwwrootFiles.FullPath("js/taskedit-section.js")).AbsoluteUri;
-        var panel = new Uri(WwwrootFiles.FullPath("js/taskedit-panel.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst s = await import('{section}'); const p = await import('{panel}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditPanelTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var section = NodeRunner.Wwwroot("js/taskedit-section.js");
+        var panel = NodeRunner.Wwwroot("js/taskedit-panel.js");
+        var script = FakeDom + $"\nconst s = await import('{section}'); const p = await import('{panel}');\n{body}";
+        return node.RunJson(script);
     }
 
     private const string Pick = "const head = el => el.children[0]; const dot = el => head(el).children[2];\n";
@@ -90,12 +81,12 @@ public sealed class TaskEditPanelTests
     [Fact]
     public void The_panel_is_360px_wide_stacks_below_900px_and_the_header_is_32px()
     {
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-panel\s*\{[^}]*width: 360px", css);
-        Assert.Matches(@"\.te-head\s*\{[^}]*height: 32px", css);
-        Assert.Matches(@"@media \(max-width: 900px\)\s*\{\s*\.te-panel\s*\{\s*width: 100%", css);
-        Assert.Matches(@"\.te-label\s*\{[^}]*text-transform: uppercase", css);
-        Assert.Matches(@"\.te-dot\s*\{[^}]*background: var\(--amber-text\)", css);
-        Assert.DoesNotMatch(new Regex(@"\.te-[\w-]+[^{]*\{[^}]*#[0-9a-fA-F]{3,6}"), css);
+        var css = CssSheet.Load();
+        Assert.Equal("360px", css.Value(".te-panel", "width"));
+        Assert.Equal("32px", css.Value(".te-head", "height"));
+        Assert.Equal("100%", css.Value(".te-panel", "width", "(max-width: 900px)"));
+        Assert.Equal("uppercase", css.Value(".te-label", "text-transform"));
+        Assert.Equal("var(--amber-text)", css.Value(".te-dot", "background"));
+        Assert.Empty(css.RawColours(@"\.te-[\w-]+"));
     }
 }

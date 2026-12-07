@@ -2,6 +2,7 @@ import { h } from './dom.js';
 import { createChangeStore } from './taskedit-store.js';
 import { editHeader } from './taskedit-header.js';
 import { tabsStrip, historyPanel, commentsPanel, commentPoster } from './taskedit-tabs.js';
+import { specPanel } from './taskedit-spec.js';
 import { TextEditor } from './taskedit-editor.js';
 import { sidePanel, SECTION_NAMES } from './taskedit-panel.js';
 import { createSaveFlow } from './taskedit-save.js';
@@ -37,9 +38,11 @@ export function isSaveKey(ev) {
  * Try again / Copy my text / Reload and compare. `clipboard` ({ writeText }) and `onReload()` are injectable.
  */
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
-  isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
+  isNew = false, actions = {}, onCreated, version = null, onReload,
   clipboard = globalThis.navigator?.clipboard, phone = isPhoneLayout(), tracker = readOnly, trackerUrl = null, onBack,
-  markers = {}, imageProject = project, lastSyncedAt = null, openTracker } = {}) {
+  markers = {}, imageProject = project, lastSyncedAt = null, openTracker, spec = null, issue = null } = {}) {
+  // The Spec tab (and, on the phone, the Spec section) shows when the task detail carried a spec summary.
+  const specEl = spec && !isNew ? specPanel({ spec, projectKey: project ?? imageProject, id }) : null;
   const changes = store || createChangeStore({ title: { label: 'Title', value: '' }, text: { label: 'Text', value: '' } });
   const labelList = changes.get('labels');
   const panel = sidePanel({ isNew, readOnly,
@@ -55,17 +58,14 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     ? createSaveFlow({ store: changes, readOnly, version, getState: () => head?.mode.state, send: body => actions.save(head.mode.number, body) })
     : null;
   head = editHeader({
-    store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm, saver, multiline: phone,
-    trackerUrl, ...(openTracker ? { openTracker } : {}),
+    store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, saver, multiline: phone,
+    trackerUrl, issue, ...(openTracker ? { openTracker } : {}),
     onCreate: actions.create && (() => actions.create({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') })),
     onCreated: task => {
       panel.setNew(false);
       if (task && task.number !== undefined && task.number !== null) page.setAttribute('data-task', String(task.number));
       onCreated?.(task);
     },
-    // Only handlers the caller really supplies reach the header; a missing one disables its button.
-    onClose: actions.close && (number => actions.close(number)),
-    onReopen: actions.reopen && (number => actions.reopen(number)),
   });
   // The side-panel chips (or the store lists while the panel has none) are what the 'Read from the text' strip compares with.
   const list = (chips, get, name) => (chips ? chips[get]() : Array.isArray(changes.get(name)) ? changes.get(name) : undefined);
@@ -107,7 +107,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
   if (phone) {
     // Phone: one column. Task bar, title, the two accordions, then the sticky bottom bar and the More sheet.
     phoneView = phoneLayout({ head, store: changes, editor, panel, tracker, trackerUrl, onBack, markers,
-      history: historyPanel(history),
+      history: historyPanel(history), spec: specEl,
       comments: commentsPanel({ comments, postComment: commentPoster({ project, number: id, postComment }) }) });
     page.className = 'te-page is-phone';
     page.append(
@@ -129,7 +129,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
       banner,
       columns,
       h('footer', { class: 'te-strip', 'data-part': 'te-strip' },
-        tabsStrip({ history, comments, project, number: id, postComment })));
+        tabsStrip({ history, comments, project, number: id, postComment, spec: specEl })));
   }
   page.addEventListener('keydown', ev => {
     if (!isSaveKey(ev)) return;

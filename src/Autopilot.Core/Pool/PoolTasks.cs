@@ -53,6 +53,12 @@ public sealed record PoolTriage(PoolTriageState State, string Detail)
     /// <summary>Triage found that what the task asks for exists already.</summary>
     public bool AlreadyDone { get; init; }
 
+    /// <summary>The answers triage listed for its question, in order (numbered from 1 for the master); null or empty when it listed none.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+
+    /// <summary>The 1-based number of the option triage recommends (the safe default); null when none.</summary>
+    public int? Recommended { get; init; }
+
     public string Label => State switch
     {
         PoolTriageState.AgentReady => "agent-ready",
@@ -70,11 +76,20 @@ public interface IPoolTasks
 {
     Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct);
 
+    /// <summary>True when the task is closed or does not exist: it must not stay in the queue or start.</summary>
+    Task<bool> IsGoneAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
+
     /// <summary>Reads the stored triage of the task without running an agent. Missing when there is none for the current text.</summary>
     Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct);
 
     /// <summary>Appends text (an answer, notes for a retry) to the task so the next triage and implement see it.</summary>
     Task AnswerAsync(string workItemId, string text, CancellationToken ct);
+
+    /// <summary>
+    /// Called after the default option was written into the task as an assumption: stores the triage of the task's new text as
+    /// agent-ready, so the implement step does not refuse it. A source that cannot do this does nothing.
+    /// </summary>
+    Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Triages the task (one agent run) and reads the stored result back.</summary>
     Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct);
@@ -94,6 +109,13 @@ public interface IPoolTasks
     /// </summary>
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
+    /// <summary>
+    /// Asked right after <see cref="FinishedEarlierAsync"/>, under the task's lock: the published result of a run whose
+    /// change passed the gate but could not be merged because the integration branch was busy (ADR 0051). The pool
+    /// then only merges: no agent runs and no run of the task's budget is used. Null when there is none.
+    /// </summary>
+    Task<Pipeline.ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
     /// <summary>Why the task failed, as code reads it from the run folder and git. Null when it cannot be told.</summary>
     Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) => Task.FromResult<ParkEvidence?>(null);
 
@@ -105,6 +127,19 @@ public interface IPoolTasks
 
     /// <summary>Creates a bug task and returns its id.</summary>
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
+
+    /// <summary>
+    /// Task 748: creates the subtasks of a task whose budget is used up, under it, and returns their ids. Null when the
+    /// source cannot (a tracker's tasks): the task is then left to a person.
+    /// </summary>
+    Task<IReadOnlyList<string>?> SplitAsync(string workItemId, IReadOnlyList<BudgetSubtask> subtasks, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<string>?>(null);
+
+    /// <summary>Task 748: replaces the title and text of a task. False when the source cannot write the task.</summary>
+    Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Task 748: closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
+    Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>
     /// Merges a published task branch into the integration branch after build and tests pass.

@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "report": { "type": "string" },
+    "unreadSources": { "type": "array", "items": { "type": "string" } },
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "acceptanceTests": { "type": "array", "items": { "type": "string" } }
+        },
+        "required": ["title", "description", "acceptanceTests"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["report", "unreadSources", "proposals"],
+  "additionalProperties": false
+}

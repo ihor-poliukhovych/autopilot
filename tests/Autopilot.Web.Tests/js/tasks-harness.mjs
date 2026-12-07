@@ -52,12 +52,13 @@ class FakeElement extends FakeNode {
 class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
 
 globalThis.Node = FakeNode;
+const liveSlot = new FakeElement('div'); // the header slot of the live indicator (task 654)
 globalThis.document = {
   createElement: t => new FakeElement(t),
   createElementNS: (_ns, t) => new FakeElement(t),
   createDocumentFragment: () => new FakeFragment(),
   createTextNode: t => new FakeText(t),
-  getElementById: () => new FakeElement('div'),
+  getElementById: id => (id === 'header-live' ? liveSlot : new FakeElement('div')),
   activeElement: null,
 };
 globalThis.localStorage = { getItem: () => null, setItem() {} };
@@ -85,7 +86,7 @@ const richItems = [
   { ...item(4), title: 'Gate limits', triage: { label: 'agent-ready', stale: true, triagedAt: at }, labels: ['P2'], inPool: true, poolPosition: 1 },
 ];
 const richTree = [
-  { id: 10, title: 'Feedback loop', status: 'in progress', counts: { done: 0, inProgress: 2, needsYou: 0, notStarted: 0 }, children: [
+  { id: 10, title: 'Feedback loop', status: 'in progress', counts: { done: 0, inProgress: 2, needsYou: 0, notStarted: 0, ready: 0, open: 2 }, children: [
     { id: 1, title: 'Feedback form', status: 'needs you', children: [] },
     { id: 2, title: 'Tracker adapter', status: 'in progress', dependsOn: ['1'], children: [] }] },
   { id: 3, title: 'Pool page', status: 'not started', children: [] },
@@ -100,6 +101,7 @@ globalThis.__api = {
         integrationBranch: 'integration/20261201-group-10', message: null,
         settings: { concurrency: 3, retries: 1, overlap: 'off', unattended: false, model: null, effort: null, maxAgentRuns: null, stopAtUsagePercent: 80, integrationEnabled: true, baseBranch: 'main' } };
     }
+    if (state.jobs && path.includes('/jobs/')) return state.jobs(path);
     if (state.rich && path.endsWith('/tasks/tree')) return richTree;
     if (state.rich && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
       return { page: 1, pageSize: 200, total: 4, items: richItems, counts: { all: 4, needsHuman: 1, agentReady: 2, notTriaged: 1, stale: 1 },
@@ -118,13 +120,12 @@ globalThis.__api = {
         // Task 1 went through the pipeline, task 2 did not.
         cards: { 1: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false }, 2: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: true } } };
     }
-    if (path.endsWith('/setup')) return { writablePaths: ['src/**', 'tests/**'] };
     if (path.endsWith('/tasks/9/card')) return { item: { id: 9, title: 'Task nine', lastRun: null }, card: { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false } };
     const m = /\/tasks\/(\d+)$/.exec(path);
     if (m) return { task: { id: Number(m[1]), number: Number(m[1]), title: `Task ${m[1]}`, body: '', labels: [], state: 'open', closed: false, author: 'me', createdAt: null }, triage: null, triageJob: null, comments: [], history: [] };
     throw new Error('unexpected ' + path);
   },
-  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); if (state.failPost) throw new Error('The server said no.'); return {}; },
+  post: async (path, b) => { calls.push('POST ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return state.post ? state.post(path, b) : {}; },
   put: async (path, b) => { calls.push('PUT ' + path.replace('/projects/k', '')); sent.push({ path, body: b }); return {}; },
 };
 
@@ -138,6 +139,7 @@ const mount = async rest => {
   return { view, stop };
 };
 const buttonText = (view, text) => view.querySelectorAll('.tb-btn').find(b => b.textContent === text);
+const tags = (el, tag) => walk(el).filter(e => e.tagName === tag);
 const walk = (el, out = []) => { for (const c of el.children || []) if (c instanceof FakeElement) { out.push(c); walk(c, out); } return out; };
 const ids = view => view.querySelectorAll('.tt-item').map(r => r.dataset.id);
 const tick = (chip, value) => { const box = walk(chip).find(e => e.tagName === 'input' && e.value === value); box.checked = true; box.fire('change'); };
@@ -150,7 +152,7 @@ switch (scenario) {
     const rows = view.querySelectorAll('.tt-item');
     rows[1].fire('click'); await settle();             // select another task: the detail loads, the list does not
     const afterSelect = { lists: lists(), trees: trees() };
-    view.querySelectorAll('.refresh')[0].fire('click'); await settle();
+    liveSlot.querySelectorAll('.refresh')[0].fire('click'); await settle();
     const afterRefresh = { lists: lists(), trees: trees() };
     stop();
     result = { afterOpen, afterSelect, afterRefresh, timers: intervals.length };
@@ -194,7 +196,9 @@ switch (scenario) {
     const { view, stop } = await mount(['2']);
     const tabsOf = () => view.querySelectorAll('.ptab').map(b => b.getAttribute('data-tab'));
     const selected = view.querySelectorAll('.ptab').find(b => b.getAttribute('aria-selected') === 'true')?.getAttribute('data-tab');
-    const hasForm = view.querySelectorAll('.task-acts').some(c => c.textContent.includes('Edit'));
+    // D-087: the run actions moved to the next-step bar; the Task tab itself is there and has no action row.
+    const hasForm = view.querySelectorAll('.task-tab').length > 0 && view.querySelectorAll('.task-acts').length === 0
+      && walk(view).some(e => e.getAttribute('data-part') === 'description-edit');
     const panels = view.querySelectorAll('.pdetail').length;
     const tabs = tabsOf();
     view.querySelectorAll('.tt-item')[0].fire('click'); await settle();
@@ -251,12 +255,12 @@ switch (scenario) {
     search.value = 'gate'; search.fire('input'); await settle();
     const searched = ids(view);
     search.value = ''; search.fire('input'); await settle();
-    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Agent-ready')).fire('click'); await settle();
+    view.querySelectorAll('.tb-stat').find(b => b.textContent.startsWith('Ready')).fire('click'); await settle();
     const statPick = ids(view);
     view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
     tick(chip('state'), 'closed'); await settle();
     const withClosed = ids(view);
-    const live = view.querySelectorAll('.live').length;
+    const live = liveSlot.querySelectorAll('.live').length;
     const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
     stop();
     result = { chips, all, withClosed, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
@@ -269,34 +273,17 @@ switch (scenario) {
     const facts = view.querySelectorAll('.tfacts')[0];
     const dts = walk(facts).filter(e => e.tagName === 'dt').map(e => e.textContent);
     const dds = walk(facts).filter(e => e.tagName === 'dd').map(e => e.textContent);
-    const actions = view.querySelectorAll('.task-acts')[0];
+    const actions = view.querySelectorAll('.task-tab')[0];
     const buttons = walk(actions).filter(e => e.tagName === 'button').map(b => b.textContent);
     const body = view.querySelectorAll('.task-body')[0]?.textContent;
     const comments = view.querySelectorAll('.task-sec').map(e => e.textContent);
     const formBefore = view.querySelectorAll('.task-edit').length;
-    walk(actions).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    const editInActions = walk(actions).filter(e => e.getAttribute('data-action') === 'edit-task' && !e.hasClass('i')).length; // D-087: Edit is not a run action (the .bt.i pencil is)
+    walk(view).find(e => e.getAttribute('data-part') === 'description-edit').fire('click'); await settle();
     const form = view.querySelectorAll('.task-edit')[0];
     const formText = form ? form.textContent : '';
     stop();
-    result = { dts, dds, buttons, body, comments, formBefore, formText };
-    break;
-  }
-  case 'untriaged-next': {
-    // Task 597: a not-triaged task shows a "Run triage" button that starts triage and a hint line; a triaged one shows neither.
-    const part = (view, p) => walk(view).filter(e => e.getAttribute('data-part') === p);
-    const triageButton = view => walk(view).find(e => e.tagName === 'button' && ['run-triage', 'triage-task'].includes(e.getAttribute('data-action')));
-    const first = await mount(['2']);
-    const btn = triageButton(first.view);
-    const untriaged = { action: btn?.getAttribute('data-action'), text: btn?.textContent, hint: part(first.view, 'next-hint').map(e => e.textContent) };
-    btn.fire('click'); await settle();
-    const posts = sent.map(s => s.path);
-    first.stop();
-    state.rich = true;
-    const second = await mount(['2']);
-    const tbtn = triageButton(second.view);
-    const triaged = { action: tbtn?.getAttribute('data-action'), text: tbtn?.textContent, hint: part(second.view, 'next-hint').length };
-    second.stop();
-    result = { untriaged, triaged, posts };
+    result = { dts, dds, buttons, body, comments, formBefore, formText, editInActions };
     break;
   }
   case 'at-page': {
@@ -326,7 +313,7 @@ switch (scenario) {
     state.rich = true;
     state.body = 'Story text.\n\n## Acceptance tests\n\n- given a, when b, then c\n';
     const { view, stop } = await mount(['2']);
-    walk(view).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
+    walk(view).find(e => e.getAttribute('data-part') === 'description-edit').fire('click'); await settle();
     const form = view.querySelectorAll('.task-edit')[0];
     const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
     const textareas = walk(form).filter(e => e.tagName === 'textarea');
@@ -363,44 +350,6 @@ switch (scenario) {
     result = { fields, withAt, without };
     break;
   }
-  case 'add-form-ok':
-  case 'add-form-fail': {
-    // #597: after a successful Add task the form is gone (a second press cannot add a duplicate); after a failed one it stays with its text.
-    state.failPost = scenario === 'add-form-fail';
-    const { view, stop } = await mount([]);
-    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
-    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
-    const open = () => walk(view).includes(form);
-    const opened = open();
-    walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value = 'My task';
-    walk(form).filter(e => e.tagName === 'textarea')[0].value = 'The story';
-    form.fire('submit'); form.fire('submit'); await settle(); // a second press while the request runs
-    const posts = sent.filter(s => s.path.endsWith('/tasks')).length;
-    result = { opened, stillOpen: open(), posts, title: walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength')).value,
-      body: walk(form).filter(e => e.tagName === 'textarea')[0].value };
-    stop();
-    break;
-  }
-  case 'new-task-warning': {
-    // Task 595: the New task form reads the writable paths from /setup and warns from the title or the description.
-    const { view, stop } = await mount([]);
-    view.querySelectorAll('.tb-new')[0].fire('click'); await settle();
-    const form = walk(view).find(e => e.tagName === 'form' && e.hasClass('card'));
-    const warn = walk(form).find(e => e.getAttribute('data-part') === 'nonwritable-warning');
-    const title = walk(form).find(e => e.tagName === 'input' && e.getAttribute('maxlength'));
-    const body = walk(form).filter(e => e.tagName === 'textarea')[0];
-    const shown = () => (warn.hidden ? '' : warn.textContent);
-    const empty = shown();
-    body.value = 'Update CONTRIBUTING.md with the review steps'; body.fire('input');
-    const fromBody = shown();
-    body.value = 'Change src/App/Program.cs'; body.fire('input');
-    const inside = shown();
-    body.value = ''; title.value = 'docs: fix README.md'; title.fire('input');
-    const fromTitle = shown();
-    stop();
-    result = { setupCalls: calls.filter(c => c === 'GET /setup').length, empty, fromBody, inside, fromTitle };
-    break;
-  }
   case 'group-run-summary': {
     // Task 269: the group panel has "Run pool for this group"; it opens a read-only summary with Cancel only and writes nothing.
     state.rich = true;
@@ -432,6 +381,51 @@ switch (scenario) {
     const afterConfirm = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
     stop();
     result = { writesBefore, writesAfter, afterConfirm };
+    break;
+  }
+  case 'bulk-triage': case 'triage-queue': {
+    // Task 526: Triage again queues the ticked tasks one at a time and shows "n of m"; a 409 from a running triage is waited out.
+    state.rich = true;
+    const queued = []; const seen = []; const active = new Set(); let maxActive = 0; let refused = 0;
+    let view, bar = () => view.querySelectorAll('.bulk-bar')[0];
+    state.post = async path => {
+      const m = /\/tasks\/(\d+)\/triage$/.exec(path);
+      if (!m) return {};
+      if (scenario === 'triage-queue' && queued.length === 1 && refused === 0) { refused++; throw Object.assign(new Error('Task 3 is being triaged.'), { status: 409 }); }
+      queued.push(m[1]);
+      active.add(m[1]); maxActive = Math.max(maxActive, active.size);
+      seen.push(bar().textContent);
+      return { id: 'j' + m[1], isActive: true, status: 'running' };
+    };
+    state.jobs = path => { const id = /j(\d+)$/.exec(path)[1]; active.delete(id); return { job: { id: 'j' + id, isActive: false, status: id === '4' ? 'failed' : 'succeeded', message: 'x' } }; };
+    ({ view } = await mount([]));
+    view.querySelectorAll('.tb-select')[0].fire('click'); await settle(); // Select turns the checkboxes on (task 646)
+    const checks = view.querySelectorAll('.tree-check');
+    const pick = id => { const c = checks.find(x => x.getAttribute('aria-label') === `Select #${id}`); c.checked = true; c.fire('click'); };
+    pick(3); pick(4); pick(1);
+    const buttons = tags(bar(), 'button').map(b => b.textContent);
+    const before = lists();
+    const run = tags(bar(), 'button').find(b => b.textContent === 'Triage again');
+    const clicked = run.fire('click');
+    await settle(); await settle(); await settle();
+    result = { buttons, queued, seen, maxActive, refused, listsAfter: lists() - before, barHidden: bar().hidden === true || bar().attrs.hidden !== undefined,
+      pageText: view.textContent.includes('409'), triageCalls: calls.filter(c => c.endsWith('/triage')) };
+    break;
+  }
+  case 'add-task': {
+    // Task 597: after Add task the form is cleared and closed, a second press adds nothing, and a not triaged row offers Run triage.
+    state.rich = true;
+    state.post = async path => { if (/\/tasks$/.test(path)) { await settle(); } return {}; };
+    const { view } = await mount([]);
+    view.querySelectorAll('.tb-new')[0].fire('click');
+    const formOf = () => tags(view, 'form').find(f => f.dataset.part === 'new-task-form');
+    const form = formOf();
+    const [title] = tags(form, 'input');
+    title.value = 'First task';
+    const submit = () => form.fire('submit');
+    submit(); submit(); await settle(); await settle();
+    const rowsWithRun = view.querySelectorAll('.tt-tri').map(b => b.textContent).filter(t => t === 'Not triaged'); // a not triaged row says so in one chip (task 646)
+    result = { posts: sent.filter(x => /\/tasks$/.test(x.path)).length, formOpen: !!formOf(), titleAfter: title.value, rowsWithRun, listsAfter: lists() };
     break;
   }
   default: throw new Error('unknown scenario ' + scenario);

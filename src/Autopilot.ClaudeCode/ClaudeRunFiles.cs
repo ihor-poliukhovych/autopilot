@@ -75,7 +75,12 @@ public static class ClaudeRunFileWriter
             request.RoleConfig.MaxToolCalls,
             files.CounterFile,
             request.ConfiguredCommands is { Count: > 0 } configured ? configured : null,
-            request.ReadableFiles is { Count: > 0 } readable ? readable : null);
+            request.ReadableFiles is { Count: > 0 } readable ? readable : null,
+            // Only a role that can change files has a stall check: for a role that reads, 40 reads in a row are its work.
+            request.RoleConfig.CanChangeFiles ? request.RoleConfig.StallCalls : 0,
+            request.ExtraFolders is { Count: > 0 } extra ? extra : null,
+            request.ReadOnlyFolders is { Count: > 0 } readOnly ? readOnly : null,
+            request.CommandLimits is { Count: > 0 } limits ? limits : null);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>
@@ -173,11 +178,20 @@ public static class ClaudeRunFileWriter
         File.WriteAllText(files.McpConfigFile, BuildMcpConfigJson(request.McpServers));
         File.WriteAllText(files.SystemPromptFile, request.SystemPrompt ?? string.Empty);
 
-        // A fresh counter for every run.
+        // A fresh counter, and a fresh stall check, for every run.
         if (File.Exists(files.CounterFile))
         {
             File.Delete(files.CounterFile);
         }
+
+        var stallFile = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(files.CounterFile))!, Autopilot.Core.Policy.StallTracker.FileName);
+        if (File.Exists(stallFile))
+        {
+            File.Delete(stallFile);
+        }
+
+        // An answer left by an earlier run in this folder must not end this one.
+        File.Delete(FinalAnswerFile.PathIn(files.RunDirectory));
 
         return files;
     }

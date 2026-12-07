@@ -39,6 +39,8 @@ public enum RiskLevel
 /// after another on one branch), null when the task runs as one piece. <paramref name="ReviewEachSlice"/> asks
 /// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
 /// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
+/// <paramref name="OptionActions"/> says, for each option, what saving it does (see <see cref="Tasks.OptionAction"/>);
+/// null or a missing entry means keep.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -52,14 +54,38 @@ public sealed record TriageResult(
     IReadOnlyList<TriageSlice>? Slices = null,
     bool ReviewEachSlice = false,
     IReadOnlyList<string>? AcceptanceTests = null,
-    bool AlreadyDone = false)
+    bool AlreadyDone = false,
+    IReadOnlyList<string>? OptionActions = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
+
+    /// <summary>
+    /// Set by code, never read from the model as is (ADR 0056): the hash of the task text that had passed the gate, when
+    /// triage was shown that text and answered that this one asks for the same scope. Null in every other case.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? SameScopeAs { get; init; }
 }
 
 /// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
 public sealed record TriageSlice(string Title, string Description);
+
+/// <summary>
+/// An implementer's answer that the current slice is too big: <paramref name="Slices"/> replace the current slice and all
+/// later ones (a split), <paramref name="Reason"/> is why. Slices already done are never changed.
+/// </summary>
+public sealed record SliceReplan(string Reason, IReadOnlyList<TriageSlice> Slices);
+
+/// <summary>One place in the code that shows the goal of a slice is met: a file of the worktree, a 1-based line, and what it shows.</summary>
+public sealed record AlreadyDoneEvidence(string File, int Line, string Text);
+
+/// <summary>
+/// The implementer's optional <c>alreadyDone</c>: it made no change because the goal of the slice is already met by earlier
+/// work. The harness never takes it as it is: <see cref="Evidence"/> is re-checked against the files, and the build and tests
+/// must pass.
+/// </summary>
+public sealed record SliceAlreadyDone(string Reason, IReadOnlyList<AlreadyDoneEvidence> Evidence);
 
 public interface IWorkItemSource
 {
@@ -113,7 +139,21 @@ public sealed record AgentRunRequest(
     /// Files outside the worktree the agent may open with the Read tool, and nothing else: the images of the work
     /// item. The pipeline fills it; null or empty means no file outside the worktree.
     /// </summary>
-    IReadOnlyList<string>? ReadableFiles = null);
+    IReadOnlyList<string>? ReadableFiles = null,
+    /// <summary>Absolute folders outside the worktree the file tools may read and write (a scheduled prompt's extra write folders).</summary>
+    IReadOnlyList<string>? ExtraFolders = null,
+    /// <summary>Extra environment for the child process, added after the allow-list. Null: none.</summary>
+    AgentEnvironment? Environment = null,
+    /// <summary>Absolute folders outside the worktree the file tools may only read (a scheduled run's own project run folders).</summary>
+    IReadOnlyList<string>? ReadOnlyFolders = null,
+    /// <summary>Most uses of a shell command line in this run (see <see cref="Policy.ToolPolicy.CommandLimits"/>). Null: no cap.</summary>
+    IReadOnlyDictionary<string, int>? CommandLimits = null);
+
+/// <summary>
+/// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
+/// the variable <c>AUTOPILOT</c> (a scheduled run calls the CLI of the build that runs it).
+/// </summary>
+public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath, string? WorkspaceRoot = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
 public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
@@ -138,10 +178,38 @@ public sealed record AgentRunResult(
     TimeSpan Duration,
     string? Model,
     string? Error,
-    decimal? CostUsd = null);
+    decimal? CostUsd = null,
+    /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
+    AgentFailureKind? Kind = null,
+    /// <summary>The size of the context the agent CLI reported for the run, in tokens. Null: not reported (never read it as 0).</summary>
+    long? ContextTokens = null)
+{
+    /// <summary>
+    /// True when the agent output carried token numbers. A result with all four counts at zero and no context size
+    /// reported nothing (a real run always reads some input), so its usage is unknown, not zero.
+    /// </summary>
+    public bool UsageReported => ContextTokens is not null || Usage is not { InputTokens: 0, OutputTokens: 0, CacheReadInputTokens: 0, CacheCreationInputTokens: 0 };
+}
+
+/// <summary>The typed reason of a failed agent run. Not the pool's <c>Autopilot.Core.Pool.FailureKind</c>.</summary>
+public enum AgentFailureKind
+{
+    UsageLimit,
+    Auth,
+    Timeout,
+    Protocol,
+    Policy,
+    Other,
+}
 
 public interface IAgentRunner
 {
+    /// <summary>
+    /// What this runner can do. The default declares nothing, so a runner states each capability it has; a caller that
+    /// depends on one checks it before the run and does not assume it.
+    /// </summary>
+    AgentCapabilities Capabilities => AgentCapabilities.None;
+
     Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct);
 }
 
@@ -156,7 +224,13 @@ public sealed record PublishRequest(
     /// <summary>The decision with the facts behind it. Null when only the decision is known.</summary>
     Local.GateReport? Report = null,
     /// <summary>The pull request title (the commit subject). Null keeps the publisher's own wording.</summary>
-    string? Title = null);
+    string? Title = null,
+    /// <summary>Short prose a model wrote for the review guide, from the facts code selected. Null or empty: the code wording is used. It never changes the files the guide lists.</summary>
+    string? ReviewGuideWording = null,
+    /// <summary>The configured risk paths; the review guide lists files that match them first. Null: none.</summary>
+    IReadOnlyList<string>? RiskPaths = null,
+    /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
+    IReadOnlyList<string>? TestPaths = null);
 
 /// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
 public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);
@@ -174,11 +248,37 @@ public enum ReviewVerdict
     RequestChanges,
 }
 
-/// <summary>The reviewer's verdict. <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).</summary>
-public sealed record ReviewResult(ReviewVerdict Verdict, IReadOnlyList<string> Findings, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+/// <summary>A reviewer finding that code dropped, with the reason. It is not sent to the implementer and not counted; it stays in the report so a rejection can be understood and the reviewer measured.</summary>
+public sealed record DroppedFinding(string Finding, string Reason);
+
+/// <summary>
+/// The reviewer's verdict. <paramref name="Findings"/> are the blocking ones that survived the evidence filter (blocker or major);
+/// <paramref name="Notes"/> are non-blocking remarks, with the minor findings in one summary entry, that go into the draft and never block.
+/// <paramref name="AcceptanceTestResults"/> is its confirmed or corrected status per acceptance test (null: none given).
+/// <paramref name="Dropped"/> are the findings code dropped (null: none). The verdict is the model's own: the filter never changes it.
+/// </summary>
+public sealed record ReviewResult(
+    ReviewVerdict Verdict,
+    IReadOnlyList<string> Findings,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
-public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null)
+{
+    /// <summary>
+    /// The findings or failing checks the implementer was given in a fix round and says it did not fix, each with why
+    /// (ADR 0052). Null or empty: it fixed what it was given, or this was no fix round.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? NotFixed { get; init; }
+
+    /// <summary>True when the implementer itself says a finding it was given is still open.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SaysNotFixed => NotFixed is { Count: > 0 };
+}
 
 /// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
 public enum AtStatus
@@ -205,6 +305,15 @@ public sealed record AtResult(string AcceptanceTest, AtStatus Status, string? De
     };
 }
 
+/// <summary>One finding of the second opinion: the line it cites, the failing scenario or the rule id, and the fix.</summary>
+public sealed record SecondOpinionFinding(string File, int Line, string Text, string? Scenario = null, string? RuleId = null, string? Fix = null);
+
+/// <summary>
+/// The advisory second opinion of a different model (see <see cref="Config.SecondOpinionConfig"/>). It is shown with the draft
+/// and never read by the gate or the verdict.
+/// </summary>
+public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings);
+
 public sealed record Evidence(
     string WorkItemId,
     TriageResult? Triage,
@@ -212,7 +321,22 @@ public sealed record Evidence(
     ReviewResult? Review,
     /// <summary>One result per acceptance test. Null or empty for a task without acceptance tests.</summary>
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<AtResult>? AcceptanceTestResults = null);
+    IReadOnlyList<AtResult>? AcceptanceTestResults = null,
+    /// <summary>The advisory second opinion. Null when none ran. Never read by the gate.</summary>
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    SecondOpinion? SecondOpinion = null)
+{
+    /// <summary>
+    /// Set for a delta attempt (ADR 0056): <see cref="Review"/> then read only the part since a head that had passed the
+    /// gate, and this names that head and the rounds approved before. Null for a run whose review read the whole change.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Pipeline.DeltaEvidence? Delta { get; init; }
+
+    /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0061). Null when unknown.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Labels { get; init; }
+}
 
 // ---------- Diagnostics ----------
 

@@ -11,6 +11,8 @@ public sealed class PoolPageLookTests
 {
     private static string Js(string file) => WwwrootFiles.Read("js/" + file);
 
+    internal static JsonElement? EvalPublic(string expression) => Eval(expression);
+
     private static JsonElement? Eval(string expression)
     {
         var module = new Uri(WwwrootFiles.FullPath("js/poolstatus.js")).AbsoluteUri;
@@ -114,6 +116,31 @@ public sealed class PoolPageLookTests
         Assert.Equal(4, steps.Value.GetProperty("dots").GetArrayLength());
     }
 
+    [Theory]
+    [InlineData("research", 0, "Research")]
+    [InlineData("research, adding proposals", 1, "Proposals")]
+    public void A_research_slot_has_its_own_steps(string stage, int at, string label)
+    {
+        // The Pool page showed a research task as the first of the four implementation steps, "Working", until it vanished.
+        var steps = Eval($"m.slotSteps('{stage}')");
+        if (steps is null) return;
+        Assert.Equal(at, steps.Value.GetProperty("at").GetInt32());
+        Assert.Equal(label, steps.Value.GetProperty("label").GetString());
+        Assert.Equal(["Research", "Proposals", "Report"], steps.Value.GetProperty("steps").EnumerateArray().Select(s => s.GetString()));
+        Assert.Equal(3, steps.Value.GetProperty("dots").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData("report", "Report ready", 3)]
+    [InlineData("merged", "Merged", 4)]
+    public void A_task_that_just_finished_shows_every_step_done_and_how_it_ended(string outcome, string label, int dots)
+    {
+        var steps = Eval($"m.finishedSteps('{outcome}')");
+        if (steps is null) return;
+        Assert.Equal(label, steps.Value.GetProperty("label").GetString());
+        Assert.Equal(Enumerable.Repeat("ok", dots), steps.Value.GetProperty("dots").EnumerateArray().Select(d => d.GetString()));
+    }
+
     [Fact]
     public void A_queue_row_says_in_plain_words_what_it_waits_for()
     {
@@ -136,7 +163,6 @@ public sealed class PoolPageLookTests
         Assert.Contains("'Running now'", js);
         Assert.Contains("'Settings in effect'", js);
         Assert.Contains("'Pause pool'", js);
-        Assert.Contains("waitChips(status)", js);
         Assert.Contains("estimateLines(status", js);
         Assert.Contains("slotSteps(", js);
         // Kept from earlier work: Resume and run, the timed pause, put-back, moving tasks, adding tasks.
@@ -153,9 +179,9 @@ public sealed class PoolPageLookTests
     public void The_layout_uses_the_design_sizes_and_works_on_a_phone()
     {
         var css = WwwrootFiles.Read("app.css");
-        Assert.Contains(".pool-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));", css);
+        Assert.Contains(".pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));", css);
         Assert.Contains(".pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);", css);
-        Assert.Contains(".pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 210px 70px;", css);
-        Assert.Contains("@media (max-width: 900px) { .pool-tiles", css);
+        Assert.Contains(".pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px;", css);
+        Assert.Contains("@media (max-width: 640px) { .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr));", css);
     }
 }

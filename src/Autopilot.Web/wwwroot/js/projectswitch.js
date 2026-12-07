@@ -1,6 +1,6 @@
 // The header project switcher: a button (dot or initial, name, chevron) and a popover with the projects and,
 // under a divider, a separate "Add project" button. Data rules are in projectswitchmodel.js.
-import { h, clear } from './dom.js';
+import { h, clear, put } from './dom.js';
 import { switcherItems, buttonLabel, initial, hue, showSearch, filterItems } from './projectswitchmodel.js';
 import { isOpenShortcut, listKeyAction, readRecent } from './projectswitchkeys.js';
 
@@ -53,9 +53,34 @@ function sourceIcon(source) {
 
 // Inbox items waiting for a person, and tasks the pool runs now.
 function counters(it) {
+  // Before the counts are read: a dot-free loading state with a loading label, not "0 waiting".
+  if (it.loading) {
+    return h('span', { class: 'ps-counts' },
+      h('span', { class: 'ps-count ps-inbox loading', title: 'Counting what waits in the Inbox…', 'aria-label': 'Inbox count is loading' }, '…'),
+      h('span', { class: 'ps-count ps-running loading', title: 'Counting what runs now…', 'aria-label': 'Running count is loading' }, '…'));
+  }
   return h('span', { class: 'ps-counts' },
     h('span', { class: `ps-count ps-inbox${it.inbox ? ' has' : ''}`, title: `${it.inbox} waiting in the Inbox`, 'aria-label': `${it.inbox} waiting in the Inbox` }, String(it.inbox)),
     h('span', { class: `ps-count ps-running${it.running ? ' has' : ''}`, title: `${it.running} running now`, 'aria-label': `${it.running} running now` }, String(it.running)));
+}
+
+// A short visible key to the icons and the two counts of every row.
+function legend() {
+  return h('div', { class: 'ps-legend', 'data-part': 'ps-legend' },
+    h('span', {}, sourceIcon('local'), ' local tasks'), h('span', {}, sourceIcon('azure'), ' Azure DevOps'),
+    h('span', {}, h('span', { class: 'ps-count has ps-inbox' }, 'n'), ' waiting in the Inbox'), h('span', {}, h('span', { class: 'ps-count has ps-running' }, 'n'), ' running now'));
+}
+
+// Phone width (task 662): the theme button and Feedback leave the header and sit at the end of this menu (CSS shows them there only).
+function phoneExtras(close) {
+  const theme = document.getElementById?.('theme-toggle');
+  const feedback = document.getElementById?.('feedback-btn');
+  if (!theme && !feedback) return null;
+  const next = theme?.dataset.theme === 'dark' ? 'light' : 'dark';
+  return h('div', { class: 'ps-extras', 'data-part': 'ps-extras' },
+    h('hr', { class: 'ps-divider' }),
+    theme ? h('button', { type: 'button', class: 'ps-extra', onclick: () => { theme.click(); close(false); } }, `Switch to ${next} theme`) : null,
+    feedback ? h('button', { type: 'button', class: 'ps-extra', onclick: () => { close(false); feedback.click(); } }, 'Feedback') : null);
 }
 
 /** host: the element to fill. onPick(key) and onAdd() navigate; loadCounts(key) gives { inbox, running }. Returns { update(projects, currentKey) }. */
@@ -79,7 +104,7 @@ export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
   let current = null;
   let query = '';
   const listId = 'project-switch-list';
-  const button = h('button', { type: 'button', class: 'ps-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-label': 'Project' });
+  const button = h('button', { type: 'button', class: 'hc ps-btn', 'aria-haspopup': 'dialog', 'aria-expanded': 'false', 'aria-controls': listId, 'aria-label': 'Project' });
   const pop = h('div', { class: 'ps-pop', role: 'dialog', 'aria-label': 'Projects', hidden: true });
   host.append(button, pop);
 
@@ -130,7 +155,7 @@ export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
     const add = h('button', { type: 'button', class: 'ps-add', onclick: () => { close(false); onAdd(); } }, '+ Add project');
     clear(pop);
     if (search) pop.append(search);
-    pop.append(list, h('hr', { class: 'ps-divider' }), add);
+    put(pop, list, legend(), h('hr', { class: 'ps-divider' }), add, phoneExtras(close));
   }
 
   // Typing redraws only the list, so the search field keeps focus.
@@ -146,7 +171,7 @@ export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
     const cur = projects.find((p) => p.key === current);
     const dot = cur ? h('span', { class: 'ps-mark', 'aria-hidden': 'true' }, initial(cur)) : null;
     if (dot) dot.style.setProperty('--ps-hue', String(hue(cur.key)));
-    clear(button).append(dot, h('span', { class: 'ps-label' }, buttonLabel(projects, current)), chevron());
+    put(clear(button), dot, h('span', { class: 'ps-label' }, buttonLabel(projects, current)), chevron());
   }
 
   button.addEventListener('click', () => (isOpen() ? close() : open()));

@@ -25,16 +25,36 @@ export function resolvedTable(view) {
       h('td', { 'data-field': 'effort-source' }, sourceText(r.effortSource))))));
 }
 
+const ROLE_NAMES = { triage: 'Triage', spec: 'Spec', implementer: 'Implementer', reviewer: 'Reviewer', master: 'Master' };
+const roleName = role => ROLE_NAMES[role] || (role ? role[0].toUpperCase() + role.slice(1) : '');
+
+/**
+ * The models on the task page, read only (task 649): one line, role and model, and a link to the project settings. The model
+ * and effort are set per project; the labels model: and effort: still count when a task has them, but nothing here writes them.
+ */
+export function taskModels(url, settingsHref) {
+  const holder = h('section', { class: 'task-models', 'data-part': 'models-task', 'aria-label': 'Models' });
+  get(url).then(view => {
+    const roles = (view && view.roles) || [];
+    const items = roles.map(r => h('span', { class: 'tm-role', 'data-role': r.role }, h('span', { class: 'muted' }, roleName(r.role)), ' ', r.model));
+    fill(holder, h('h4', { class: 'sec' }, 'Models'), h('div', { class: 'tm-line' },
+      items.length ? items.flatMap((x, i) => (i ? [h('span', { class: 'faint', 'aria-hidden': 'true' }, '·'), x] : [x])) : h('span', { class: 'muted' }, 'The built-in defaults.'),
+      view && view.effort ? [h('span', { class: 'faint', 'aria-hidden': 'true' }, '·'), h('span', { class: 'tm-role' }, h('span', { class: 'muted' }, 'Effort'), ' ', view.effort)] : null,
+      settingsHref ? h('a', { class: 'tm-change', href: settingsHref, 'data-action': 'change-models' }, 'Change in project settings') : null));
+  }).catch(() => {});
+  return holder;
+}
+
 /**
  * `url` answers GET with the view and PUT with the same view after a save. `level` is project, pool or task.
  * A project also edits the model of each role; the effort is one value for the whole project.
  */
-export function modelPanel({ url, level, onSaved } = {}) {
+export function modelPanel({ url, level, onSaved, settingsHref } = {}) {
+  if (level === 'task') return taskModels(url, settingsHref);
   const holder = h('section', { class: 'card stack model-panel', 'data-part': `models-${level}` });
   const intro = {
     project: 'The model and effort each role uses, and where the value comes from. Empty means the built-in default.',
     pool: 'Model and effort for every role while the pool runs. Empty falls through to the project, then the default.',
-    task: 'Model and effort of this task, kept as the labels model: and effort:. Empty removes the label.',
   }[level];
 
   async function load() {
@@ -52,7 +72,7 @@ export function modelPanel({ url, level, onSaved } = {}) {
     if (level === 'project') {
       for (const r of view.roles) fields.push(select(`${r.role} model`, r.role, r.configuredModel ?? '', view.knownModels, 'Not set'));
     }
-    const save = h('button', { type: 'submit', class: 'primary sm', 'data-action': 'save-models' }, 'Save');
+    const save = h('button', { type: 'submit', class: 'bt p', 'data-action': 'save-models' }, 'Save');
     form.append(...fields, save);
     form.onsubmit = ev => {
       ev.preventDefault();

@@ -15,7 +15,20 @@ public sealed record ClaudeCodeRunnerOptions
     /// </summary>
     public required string HookCommand { get; init; }
 
-    public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(30);
+    /// <summary>
+    /// How long one run may take when the role's own <c>timeoutMinutes</c> is not set. Null: the role's default
+    /// (60 minutes for the implementer, 30 for the others, see <c>RoleConfig.DefaultTimeoutMinutes</c>).
+    /// </summary>
+    public TimeSpan? Timeout { get; init; }
+
+    /// <summary>
+    /// How long Claude Code may stay alive after its final answer with no further tool call before the runner stops it
+    /// and takes that answer.
+    /// </summary>
+    public TimeSpan AnswerGrace { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>Changes how the process is started, just before it starts. For tests that put a fake in its place.</summary>
+    public Action<System.Diagnostics.ProcessStartInfo>? ConfigureProcess { get; init; }
 
     /// <summary>
     /// Seconds Claude Code waits for one hook call. Claude Code lets a call go ahead when its hook times

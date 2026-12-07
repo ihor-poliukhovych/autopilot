@@ -1,6 +1,16 @@
 import { get, post } from './api.js';
-import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, svgIcon } from './dom.js';
+import { releaseUrl } from './release.js';
+import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
+
+/**
+ * The Edit button of the task panel (D-087 rule 4): a `.bt.i` pencil icon with a title, next to the title and on the
+ * Description section, never among the run actions. Written by hand (the .bt classes of buttons.js) so that this module
+ * stays free of other imports.
+ */
+export const editButton = ({ title = 'Edit task', onclick = null, attrs = {} } = {}) =>
+  h('button', { type: 'button', class: 'bt i', 'data-action': 'edit-task', title, 'aria-label': title, ...attrs, onclick },
+    svgIcon('M11 2.5l2.5 2.5L5.5 13H3v-2.5L11 2.5zM9.5 4l2.5 2.5', 14, 16));
 
 // The sign-in helpers load on demand: only a task whose run failed with "Not logged in" needs them.
 // The one test for "not signed in" text lives in claudeaccount.js; the slot fills once it has loaded.
@@ -13,7 +23,9 @@ export function signInBannerFor(groups, note) {
   slot.ready = ready;
   return slot;
 }
-import { stepLegend, tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
+import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+import { nextBar } from './nextbar.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -51,22 +63,13 @@ const cardOf = (tasks, item) => (tasks.cards && tasks.cards[item.id]) || EMPTY_C
 const labelsOf = (item, c) => item.labels || c.labels || [];
 
 /**
- * How far down its column the detail panel starts so a task opened from a long list shows level with the view: 16 px
- * under the top of the screen, never above the column (D-045). columnTop and scrollTop are page coordinates.
+ * A panel just opened shows at the top of its column (D-083). When that top is above the screen (a task picked far down
+ * a long list), the page scrolls up so the panel is seen from its first line; otherwise nothing moves.
  */
-export function panelOffset(columnTop, scrollTop, gap = 16) {
-  return Math.max(0, Math.round(scrollTop + gap - columnTop));
-}
-
-/**
- * Places the panel of a task just opened level with the view, so the list stays where it is and the page never scrolls.
- * It is measured from its column's top, so an earlier offset does not count.
- */
-export function placePanel(panel) {
-  if (!panel || typeof panel.getBoundingClientRect !== 'function' || !panel.style) return;
-  panel.style.marginTop = '0px';
-  const y = globalThis.scrollY || 0;
-  panel.style.marginTop = `${panelOffset(panel.getBoundingClientRect().top + y, y)}px`;
+export function revealPanel(panel, gap = 16) {
+  if (!panel || typeof panel.getBoundingClientRect !== 'function' || typeof globalThis.scrollBy !== 'function') return;
+  const top = panel.getBoundingClientRect().top;
+  if (top < 0) globalThis.scrollBy(0, Math.round(top - gap));
 }
 
 /**
@@ -115,7 +118,7 @@ export function initialRunning(rest, key, storage = store()) {
 
 /** The 'Running now' toggle; its state shows in aria-pressed and the on class. */
 export function runningToggle(key, filters, repaint) {
-  const btn = h('button', { type: 'button', class: 'toggle-pill pf-running', 'data-filter': 'running' }, h('i', { 'aria-hidden': 'true' }), 'Running only');
+  const btn = h('button', { type: 'button', class: 'bt pf-running', 'data-filter': 'running' }, 'Running only');
   const sync = () => { btn.setAttribute('aria-pressed', String(!!filters.running)); btn.classList.toggle('on', !!filters.running); };
   btn.addEventListener('click', () => { filters.running = !filters.running; saveRunning(key, filters.running); sync(); repaint(); });
   sync();
@@ -231,34 +234,73 @@ export function stageModelTitle(models, stage) {
   return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
 }
 
+/** The card statuses that name a last run that did not publish (the shared outcome list, PipelineSteps.StatusOf on the server). */
+const LAST_RUN_PROBLEM = /^(Parked|Failed|Rejected by the (gate|harness))/;
+
 /**
  * What the Pipeline tab says is next (#605). Slice 1 knows one state: the task was never triaged and nothing runs on it.
  * Returns { state, text, reason } or null (later slices add the other states).
  */
 export function nextState(item, jobs = [], ctx = {}) {
-  if (!item || item.closed || (item.state && String(item.state).toLowerCase() === 'closed')) return null;
+  if (!item) return null;
+  if (item.closed || (item.state && String(item.state).toLowerCase() === 'closed')) {
+    const when = item.closedAt || item.updatedAt;
+    const day = when ? new Date(when) : null;
+    return { state: 'closed', text: day && !Number.isNaN(day.getTime()) ? `Closed ${day.getDate()} ${day.toLocaleString('en-GB', { month: 'short' })}` : 'Closed', reason: null };
+  }
   const running = jobsForTask(jobs, item.id).map(e => e.job).find(j => j && j.isActive);
   // An implement job or a pool slot working on the task: which step and since when; no start button.
   const pooled = ctx.running && ctx.running.pool ? ctx.running : null;
   if ((running && running.kind !== 'triage') || pooled) {
     const step = (running && (running.step || running.status)) || (pooled && pooled.stage) || 'running';
     const since = (running && (running.stepStartedAt || running.startedAt || running.createdAt)) || (pooled && pooled.since) || null;
-    return { state: 'running', text: `Running now: ${step}${since ? `, since ${shortWhen(since)}` : ''}.`, reason: null, step, since };
+    return { state: 'running', text: `Running now: ${step}${since ? `, since ${shortWhen(since)}` : ''}.`, reason: null, step, since, sinceText: shortWhen(since),
+      job: running && running.kind !== 'triage' ? running : null };
   }
-  if (!item.triage) return running ? null : { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
+  // The pool merged the task (the card's status pill): the work is done, the person closes the task.
+  if (ctx.status && ctx.status.pill === 'Merged') {
+    const pr = /PR\s*#?(\d+)/i.exec(String(ctx.status.text || ''));
+    return { state: 'merged', text: String(ctx.status.text || 'Merged'), reason: null, pr: pr ? pr[1] : null };
+  }
+  if (!item.triage) return running ? { state: 'triaging', text: 'Triage is running.', reason: null } : { state: 'not-triaged', text: 'This task has not been triaged yet. Triage decides whether an agent can do it.', reason: 'Waiting for triage' };
   if (item.triage.label === 'needs-human') {
     const why = item.triage.reason || item.triage.question;
-    return { state: 'needs-human', text: `This task needs a person before an agent can do it. ${why ? `Missing: ${why}` : 'Triage found something missing: open the task to see what.'}`, reason: null };
+    return { state: 'needs-human', why: why || null, text: `This task needs a person before an agent can do it. ${why ? `Missing: ${why}` : 'Triage found something missing: open the task to see what.'}`, reason: null };
   }
+  // The text changed after the verdict: it is triaged again before an agent takes it.
+  if (item.triage.stale && !(item.inPool && (ctx.pool === 'stopped' || ctx.pool === 'paused'))) return { state: 'stale', text: 'The text changed after triage.', reason: null };
   if (item.triage.label === 'agent-ready' && !item.inPool) {
-    // Another job (triage) only disables the button.
+    // Another job (triage) only disables the button. A last attempt that failed is said first, so the banner agrees with the strip.
+    // The card's status comes from the same outcome list as the strip (RunOutcomes on the server), so the banner never reads "ready" for a task with a bad last run.
+    const bad = ctx.status && LAST_RUN_PROBLEM.test(ctx.status.text) ? ctx.status.text.replace(/\.$/, '') : null;
+    const named = ctx.failure ? `The last attempt failed at ${ctx.failure.at}${ctx.failure.attempts > 1 ? ` (${ctx.failure.attempts} attempts)` : ''}${bad && !/^Parked/.test(bad) ? `: ${bad.replace(/^[^:]+:\s*/, '')}` : ''}` : bad;
+    if (named) return { state: 'agent-ready', failed: true, text: `${named}. It is not in the pool.`, reason: ctx.failure ? `Failed at ${ctx.failure.at}` : bad,
+      disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
     return { state: 'agent-ready', text: 'This task is triaged and ready for an agent. It is not in the pool.', reason: 'Not in the pool',
       disabled: running ? `A ${running.kind || 'background'} job is running on this task.` : null };
   }
   if (item.inPool && (ctx.pool === 'stopped' || ctx.pool === 'paused')) {
     return { state: 'pool-stopped', text: ctx.pool === 'paused' ? 'The pool is paused.' : 'The pool is stopped.', reason: ctx.pool === 'paused' ? 'The pool is paused' : 'The pool is stopped' };
   }
-  return null;
+  return item.inPool ? { state: 'queued', text: 'Queued in the pool.', reason: null } : null;
+}
+
+/**
+ * Where the last attempt failed, from the live stages: the Implement chip whose latest state is a problem, and how many attempts
+ * that chip has had. Null when nothing failed, or the stage is running or the failed step was run again and passed.
+ */
+// The stage whose sub-steps can fail the run: the one place this page names it (renamed with the other steps, task 635).
+const IMPLEMENT_STEP = 'Implement';
+
+export function implementFailure(steps) {
+  const stage = ((steps && steps.stages) || []).find(s => s.step === IMPLEMENT_STEP);
+  if (!stage) return null;
+  // Only the last attempt counts: an earlier one was followed by a new attempt, and a timed-out gate is paused, not a problem.
+  const groups = attemptGroups(stage.subSteps);
+  const chips = groups.length ? groups[groups.length - 1].chips : [];
+  if (chips.some(x => x.state === 'current')) return null;
+  const bad = chips.find(x => x.state === 'problem');
+  return bad ? { at: bad.base, attempts: groups.length } : null;
 }
 
 /** 'running', 'paused' or 'stopped' from the pool status API; null when it is unknown (no banner is guessed from nothing). */
@@ -269,71 +311,92 @@ export function poolStateOf(status) {
 }
 
 /**
- * The banner above the steps, shared by the task panel and the task page (one panel, D-036): plain words for the state and
- * one primary button for the next action. Null when no state applies.
+ * The pipeline of the task page (task 646, frame 7): step names above, big circles on one line, and under each step an
+ * always-open list of its sub-steps as small pills: done is bold with a green dot, not run grey and hollow, running a
+ * green pill, failed a red pill, paused (usage limit, gate timeout) amber. The times are only in the tooltips. A stage
+ * that ran more than one attempt groups its pills under a small header per attempt; only the last one is open.
  */
-export function nextBanner(key, item, jobs, reload, ctx = {}) {
-  const next = nextState(item, jobs, ctx);
-  if (!next) return null;
-  let acts;
-  let lead = next.text;
-  if (next.state === 'running') {
-    acts = [];
-  } else if (next.state === 'needs-human') {
-    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'edit-task', onclick: () => ctx.edit && ctx.edit() }, 'Edit task')];
-  } else if (next.state === 'pool-stopped') {
-    // "Run pool" opens the confirm dialog of the Pool page (pool.js reads the /run address).
-    lead = [`${next.text} `, h('a', { class: 'btn primary', 'data-action': 'run-pool', href: link(key, 'pool/run') }, 'Run pool')];
-    acts = [];
-  } else if (next.state === 'agent-ready') {
-    acts = [
-      h('button', { type: 'button', class: 'primary', 'data-action': 'implement-now', disabled: !!next.disabled, title: next.disabled || '',
-        onclick: ev => import('./tasks.js').then(m => m.startImplement(ev.currentTarget, key, item.id, reload)) }, 'Implement now'),
-      h('button', { type: 'button', class: 'link', 'data-action': 'add-to-pool',
-        onclick: ev => import('./tasks.js').then(m => m.addToPool(ev.currentTarget, key, item.id, reload)) }, 'Add to the pool')];
-    if (next.disabled) acts.push(h('span', { class: 'next-why muted small', 'data-part': 'disabled-reason' }, next.disabled));
-  } else {
-    acts = [h('button', { type: 'button', class: 'primary', 'data-action': 'triage-this',
-      onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, 'Triage this task')];
-  }
-  return h('div', { class: `next-banner ${next.state}`, 'data-part': 'next-banner', 'data-state': next.state, role: 'status' },
-    h('p', { class: 'next-text' }, lead), acts.length ? h('div', { class: 'next-acts' }, acts) : null);
-}
-
 function stepper(stages, models, reason = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
-  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) =>
-    h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
+  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
+    // Only Implement is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
+    const groups = s.step === IMPLEMENT_STEP ? attemptGroups(s.subSteps) : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
+    const chip = (x, folded) => {
+      const state = x.state || 'pending';
+      const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
+      const title = x.hint
+        ? `${x.base}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
+        : `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
+      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title,
+          'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded },
+        h('span', { class: 'sdot', 'aria-hidden': 'true' }),
+        h('span', { class: 'sname' }, x.hint && x.note ? `${x.base} · ${x.note}` : x.base),
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+    };
+    const items = groups.length > 1 ? groups.flatMap((g, i) => {
+      const folded = i < groups.length - 1;
+      const pills = g.chips.map(x => chip(x, folded));
+      // The chevron points down on the open attempt and right on a folded one.
+      const chevron = h('span', { class: 'attempt-chevron', 'aria-hidden': 'true' }, folded ? '▸' : '▾');
+      // The header is a pill like a sub-step (owner, 6 Dec): the arrow in the place of the dot and the colour of how the attempt
+      // ended. It names no reason: the person opens the attempt to see which chip failed (the reason is only the tooltip).
+      const head = h('button', { type: 'button', class: `attempt-head ${g.state}`, 'aria-expanded': String(!folded), title: g.reason || null,
+        onclick: () => {
+          const open = head.getAttribute('aria-expanded') !== 'true';
+          head.setAttribute('aria-expanded', String(open));
+          chevron.textContent = open ? '▾' : '▸';
+          for (const p of pills) { if (open) p.removeAttribute('hidden'); else p.setAttribute('hidden', ''); }
+        } },
+        chevron, h('span', { class: 'attempt-text' }, `Attempt ${g.attempt}`),
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[g.state] || g.state})`));
+      return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
+    }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
+    const list = items.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, items) : null;
+    return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
       h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
       h('div', { class: 'stage-name' }, s.step),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
-      (s.subSteps || []).length ? h('ul', { class: 'substeps' }, latestSubSteps(s.subSteps).map(x => {
-        const state = x.state || 'pending';
-        const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-        return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title: `${x.name}${time ? ' ' + time : ''}` },
-          h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-          h('span', { class: 'sname' }, x.base, x.attempt > 1 ? h('i', { class: 'sretry' }, ` ×${x.attempt}`) : null),
-          time ? h('span', { class: 'stime muted' }, ` ${time}`) : null,
-          h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
-      })) : null)));
+      list);
+  }));
 }
 
+const ATTEMPT_SUFFIX = /^(.*?)\s*\(attempt (\d+)\)$/;
+/** A chip name without its attempt suffix: "Gate" for "Gate (attempt 2)". */
+const baseName = name => { const m = ATTEMPT_SUFFIX.exec(name || ''); return m ? m[1] : name; };
+
 /**
- * Each sub-step once (owner, 30 Nov): "Gate", "Gate (attempt 2)" and a second "Review 1 (attempt 2)" are one chip in
- * the place of the first, with the state and time of the latest, so a retry that passed turns the red chip green.
- * The chip shows the attempt as "×2", as on the Pool page; the full name of the latest is its tooltip.
+ * The sub-steps of Implement by attempt (owner, 6 Dec): one group per attempt, in order. The server numbers each Implement
+ * chip's attempt (`attempt`: a new pool run or a new attempt within one, task 762); without it the name says ("Gate
+ * (attempt 2)"), and a chip with neither belongs to the attempt before it. Within an attempt the chips keep the order
+ * they ran in and each sub-step is one chip in the place of the first, with the state and time of the latest, so a
+ * retry that passed turns the red chip green; pending chips come last. A group that is not the last says in a few words
+ * why it ended: the note of its last failed or paused chip (a gate timeout), or which chip failed or paused.
  */
-export function latestSubSteps(subSteps) {
-  const byBase = new Map();
+export function attemptGroups(subSteps) {
+  const groups = [];
+  let current = 1;
   for (const x of subSteps || []) {
-    const m = /^(.*?)\s*\(attempt (\d+)\)$/.exec(x.name || '');
+    const m = ATTEMPT_SUFFIX.exec(x.name || '');
     const base = m ? m[1] : x.name;
-    const attempt = m ? Number(m[2]) : 1;
-    const seen = byBase.get(base);
-    byBase.set(base, { ...x, base, attempt: Math.max(attempt, seen ? seen.attempt : 1) });
+    const at = Number.isInteger(x.attempt) ? x.attempt : m ? Number(m[2]) : null;
+    if (at !== null) current = Math.max(current, at);
+    let g = groups[groups.length - 1];
+    if (!g || g.attempt !== current) groups.push(g = { attempt: current, byBase: new Map() });
+    g.byBase.set(base, { ...x, base, attempt: current });
   }
-  return [...byBase.values()];
+  return groups.map((g, i) => {
+    const all = [...g.byBase.values()];
+    const chips = [...all.filter(x => x.state !== 'pending'), ...all.filter(x => x.state === 'pending')];
+    const stop = i < groups.length - 1 ? [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused') : null;
+    const what = stop ? stop.base.toLowerCase() : '';
+    const reason = !stop ? null : stop.note || (stop.state === 'paused' ? `${what} paused by a usage limit` : `${what} failed`);
+    const last = i === groups.length - 1;
+    const fail = [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused');
+    const state = last && chips.some(x => x.state === 'current') ? 'current' : stop ? stop.state
+      : last && fail ? fail.state : chips.every(x => x.state === 'pending') ? 'pending' : 'done';
+    return { attempt: g.attempt, chips, reason, state };
+  });
 }
 
 /**
@@ -343,8 +406,8 @@ export function latestSubSteps(subSteps) {
 export function openLogLink(line, ctx, row) {
   if (!line || !line.logDir || !ctx || !ctx.key) return null;
   let viewer = null;
-  // A failed or stopped step gets a visible outline button next to its reason; the others a quiet link.
-  const button = h('button', { type: 'button', class: line.problem ? 'outline sm open-log prominent' : 'link sm open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
+  // A failed or stopped step gets a visible button next to its reason; the others a quiet text button.
+  const button = h('button', { type: 'button', class: line.problem ? 'bt open-log prominent' : 'bt g open-log', 'data-action': 'open-log', 'aria-expanded': 'false',
     onclick: async () => {
       if (viewer) { viewer.remove(); viewer = null; button.setAttribute('aria-expanded', 'false'); return; }
       const { logViewer } = await import('./logviewer.js');
@@ -356,8 +419,8 @@ export function openLogLink(line, ctx, row) {
 }
 
 /**
- * The log by stage: one collapsible block per stage (name and time range in the summary, then monospace lines).
- * The newest stage is last and open; a block with a failed line opens too. Null when there is no data.
+ * The log by step (task 646, frame 9): one block per step, always open: the step name and its time span, a bar on the left
+ * and a dark monospace block with one line per event (time, who, step, event, detail). Null when there is no data.
  */
 export function logBlock(log, ctx) {
   const groups = (log || []).filter(g => g.lines && g.lines.length);
@@ -370,20 +433,66 @@ export function logBlock(log, ctx) {
       const last = n === groups.length - 1;
       // The track of a stage is green when it passed, red when a line failed, amber when a usage limit paused it; the newest stage that still runs stays grey.
       const track = problem ? 'wait' : paused ? 'hold' : !last || g.lines.every(l => l.state !== 'running') ? 'done' : 'now';
-      return h('details', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage, open: true },
-        h('summary', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
-        h('div', { class: 'log' }, g.lines.map(l => {
-          const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : /^(done|passed|merged|answered|created|succeeded|ok)$/i.test(l.state || '') ? 's-ok' : '';
-          const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
-          let row = null;
-          const openLog = openLogLink(l, ctx, () => row);
-          row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
-            l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
-            h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
-            h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
-          return row;
-        })));
+      return h('section', { class: `slog log-group ${track}${problem ? ' has-problem' : ''}`, 'data-stage': g.stage },
+        h('h5', { class: 'log-heading' }, g.stage, range ? h('span', {}, ` ${range}`) : null),
+        h('div', { class: 'log' }, foldPassed(g.lines).map(part => (part.fold ? foldRow(part.fold, drawLine) : drawLine(part.line)))));
     }));
+
+  function drawLine(l) {
+    const state = l.state === 'paused' ? 's-hold' : l.problem ? 's-wait' : PASSED.test(l.state || '') ? 's-ok' : '';
+    const cell = (x, c) => h('span', { class: c, title: x || null }, x || '');
+    let row = null;
+    const openLog = openLogLink(l, ctx, () => row);
+    row = h('div', { class: `log-line${l.problem ? ' problem' : ''}${l.state === 'running' ? ' running' : ''}${l.state === 'paused' ? ' paused' : ''}` },
+      l.problem ? h('span', { class: 'sr-only' }, 'Problem: ') : null,
+      h('span', { class: 'lt', title: l.time || null }, clockOf(l.time)), ' ', cell(l.actor, 'la'), ' ', cell(l.step, 'ls'), ' ', cell(l.state, `lst ${state}`.trim()), ' ',
+      h('span', { class: 'lm' }, l.message || '', l.href ? [' ', h('a', { href: l.href, target: '_blank', rel: 'noopener' }, 'link')] : null, openLog ? [' ', openLog] : null));
+    return row;
+  }
+}
+
+/** A success state of a log line (the same words as the green `s-ok` state cell). Anything else is never folded. */
+const PASSED = /^(done|passed|merged|answered|created|succeeded|ok)$/i;
+
+/**
+ * Splits the lines of one stage into parts, in time order (task 674): each run of consecutive lines with a success state
+ * is one `{ fold: [lines] }`; every other line (failed, denied, paused, question, running, no state, unknown state) is a
+ * `{ line }` of its own, so it is never hidden and it ends the run before it.
+ */
+export function foldPassed(lines) {
+  const parts = [];
+  for (const l of lines) {
+    const passed = !l.problem && PASSED.test(l.state || '');
+    const lastPart = parts[parts.length - 1];
+    if (passed && lastPart && lastPart.fold) lastPart.fold.push(l);
+    else parts.push(passed ? { fold: [l] } : { line: l });
+  }
+  return parts;
+}
+
+/**
+ * The fold row of a run of passed lines: a real button, "▸ N passed · steps" with the time span; pressing it shows the lines
+ * under it ("▾ Hide N passed"), pressing again folds them. The choice is not stored: each render starts folded.
+ */
+function foldRow(lines, drawLine) {
+  const n = lines.length;
+  const names = [...new Set(lines.map(l => l.actor).filter(Boolean))].join(', ');
+  const from = clockOf(lines[0].time);
+  const to = clockOf(lines[n - 1].time);
+  const span = from && to && from !== to ? `${from} – ${to}` : from || to;
+  const body = h('div', { class: 'log-fold-body', hidden: true }, lines.map(drawLine));
+  const chev = h('span', { class: 'chev', 'aria-hidden': 'true' }, '▸');
+  const closed = h('span', {}, h('span', { class: 'ok' }, `${n} passed`), names ? ` · ${names}` : null);
+  const opened = h('span', { hidden: true }, `Hide ${n} passed`);
+  const button = h('button', { type: 'button', class: 'log-fold', 'aria-expanded': 'false', 'data-action': 'log-fold' }, chev, closed, opened, span ? h('span', { class: 'span' }, span) : null);
+  const show = (el, on) => { if (on) el.removeAttribute('hidden'); else el.setAttribute('hidden', ''); };
+  button.addEventListener('click', () => {
+    const open = button.getAttribute('aria-expanded') !== 'true';
+    button.setAttribute('aria-expanded', String(open));
+    chev.textContent = open ? '▾' : '▸';
+    show(body, open); show(opened, open); show(closed, !open);
+  });
+  return h('div', { class: 'log-fold-group' }, button, body);
 }
 
 const fmt = n => (Number(n) || 0).toLocaleString('en-US');
@@ -401,21 +510,39 @@ export const dayOf = t => { const m = STAMP.exec(t || ''); return m ? `${Number(
 /** A section heading of the detail panel (D-055): small uppercase text over a thin line, with an optional count. */
 export const secHead = (title, extra = null) => h('h4', { class: 'sec' }, title, extra ? [' ', extra] : null);
 
-/** The Cost block: the total, the token sums and one row per step. Null when nothing ran yet. */
+/**
+ * The Cost block (task 646, frame 9): the total in the title ("Cost $1.47 at API prices") and one row per run: name, when, price
+ * on the right. The token sums are one muted line under the rows. Null when nothing ran yet.
+ */
 export function costBlock(cost) {
   if (!cost || !(cost.rows || []).length) return null;
   return h('section', { class: 'pdetail-cost', 'data-part': 'cost', 'aria-label': 'Cost' },
     secHead('Cost', h('span', { class: 'c' }, h('b', { class: 'mono', 'data-row': 'cost-total' }, cost.total), ' at API prices')),
-    h('table', { class: 'costs' }, h('tbody', {},
-      cost.rows.map(r => h('tr', { 'data-row': 'cost-run' },
-        h('td', { class: 'nm' }, r.name),
-        h('td', { class: 'tok' },
-          `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache`),
-        h('td', { class: 'd', title: r.startedAt || null }, dayOf(r.startedAt), ' '), h('td', { class: 'n' }, r.amount))),
-      h('tr', { class: 'tot' }, h('td', { class: 'nm' }, 'Total'), h('td', { class: 'tok' }), h('td', { class: 'd' }), h('td', { class: 'n' }, cost.total)))),
+    h('div', { class: 'costs' }, cost.rows.map(r => h('div', { class: 'crow', 'data-row': 'cost-run',
+      title: `${fmt(r.inputTokens)} in · ${fmt(r.outputTokens)} out · ${fmt((r.cacheReadTokens || 0) + (r.cacheCreationTokens || 0))} cache` },
+      h('span', { class: 'nm' }, r.name),
+      h('span', { class: 'd mono', title: r.startedAt || null }, dayOf(r.startedAt)),
+      h('span', { class: 'n mono' }, r.amount)))),
     h('p', { class: 'muted small' }, `${fmt(cost.inputTokens)} in · ${fmt(cost.outputTokens)} out · ${fmt(cost.cacheTokens)} cache tokens`,
       cost.runsWithoutCost ? ` · ${cost.runsWithoutCost} run${cost.runsWithoutCost === 1 ? '' : 's'} without a cost (n/a)` : '',
-      cost.note ? ` · ${cost.note}` : ''));
+      cost.note ? ` · ${cost.note}` : ''),
+    tokensBlock(cost));
+}
+
+/**
+ * The token total of the task and of each slice of its plan (task 629). A step that reported no usage reads "unknown" and adds
+ * nothing; a total that misses such a step says "incomplete". Context is the size the agent CLI reported, else "unknown".
+ */
+function tokensBlock(cost) {
+  if (!cost.tokens) return null;
+  const slices = cost.slices || [];
+  return h('div', { class: 'muted small', 'data-part': 'tokens' },
+    h('p', { 'data-row': 'tokens-total' }, `Tokens (task total): ${cost.tokens}`),
+    slices.map(s => h('p', { 'data-row': 'tokens-slice' }, `${s.label}: ${s.tokens} · context ${s.context}`)),
+    (cost.rows || []).some(r => r.tokens)
+      ? h('ul', { class: 'tokens-steps' }, cost.rows.filter(r => r.tokens).map(r =>
+        h('li', { 'data-row': 'tokens-step' }, `${r.name}${r.slice ? ` (slice ${r.slice})` : ''}: ${r.tokens} · context ${r.context || 'unknown'}`)))
+      : null);
 }
 
 /**
@@ -443,9 +570,9 @@ export function jobSection(key, entry, reload) {
     h('b', { 'data-row': 'job-step' }, (job.isActive && job.step) || job.status), ' ',
     h('span', { class: 'muted small', 'data-row': 'job-started' }, `started ${ago(job.startedAt || job.createdAt)}`), openLog ? [' ', openLog] : null);
   return h('section', { class: 'pdetail-job', 'data-part': 'job', 'aria-label': 'Background job' },
+    // Stop is on the next-step bar (D-087), not here.
     h('div', { class: 'row between' },
-      h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id))),
-      job.isActive ? h('button', { type: 'button', class: 'danger', 'data-action': 'stop-job', onclick: ev => stop(ev.currentTarget, key, job, reload) }, 'Stop') : null),
+      h('h3', {}, 'Background job ', h('span', { class: 'mono small', 'data-row': 'job-id' }, String(job.id)))),
     status,
     entry.logTail ? h('pre', { class: 'logtail', 'data-row': 'job-log' }, entry.logTail) : h('p', { class: 'muted small' }, 'No output yet.'));
 }
@@ -489,8 +616,8 @@ export function runSection(key, item, reload, byPool = false) {
     h('div', { 'data-part': 'decision' },
       decided ? h('p', { 'data-row': 'decision' }, decided === 'merged' ? 'Decision: merged by a person' : 'Decision: rejected by a person') : null,
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: decided ? '' : 'primary', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
-        h('button', { type: 'button', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
+        h('button', { type: 'button', class: decided ? 'bt' : 'bt p', 'data-action': 'decide-merged', onclick: () => decide(key, r, 'merged', reload) }, 'I merged it'),
+        h('button', { type: 'button', class: 'bt', 'data-action': 'decide-rejected', onclick: () => decide(key, r, 'rejected', reload) }, 'I rejected it'))));
 }
 
 /** "main <full commit>" as "main (0123456789ab)". */
@@ -504,7 +631,7 @@ function baseText(text) {
  * change, the findings, then folded: the draft text or why it was rejected, the files, the end of the build and test log.
  * `detail` is the GET /runs/<id> response.
  */
-export function gateReport(detail) {
+export function gateReport(detail, ctx = null) {
   const r = (detail && detail.run) || {};
   const g = detail && detail.gate;
   const fold = (title, body) => h('details', { class: 'gate-fold' }, h('summary', {}, title), body);
@@ -513,44 +640,26 @@ export function gateReport(detail) {
       h('p', { class: 'muted small' }, r.gateVerdict ? `The gate said ${r.gateVerdict}; the detailed report is not stored for this run.` : 'This run did not reach the gate.'),
       detail && detail.report ? fold('Draft description', h('pre', {}, detail.report)) : null);
   }
-  const yes = ok => h('b', { class: ok ? 's-ok' : 's-wait' }, ok ? 'passed' : 'failed');
-  const passed = String(g.outcome).toLowerCase().includes('pass');
   return h('div', { class: 'gate-report', 'data-part': 'gate' },
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Verdict'), h('dd', {}, h('b', { class: passed ? 's-ok' : 's-wait' }, g.outcome), g.highRisk ? ' · high risk: needs a person' : ''),
-      h('dt', {}, 'Build and tests'), h('dd', {}, 'build ', yes(g.buildSucceeded), ', tests ', yes(g.testsSucceeded),
-        g.testCountsKnown ? ` · tests ${g.testCountBefore} before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''),
-      h('dt', {}, 'Change'), h('dd', {}, `${g.filesChanged} files, ${g.sourceLinesChanged} source lines, ${g.testLinesChanged} test lines`),
-      (g.limits || []).length ? [h('dt', {}, 'Limits'), h('dd', { 'data-part': 'gate-limits' }, g.limits.map(l => h('div', {}, `${l.used} of ${l.limit} ${l.name} (limit from ${l.source})`)))] : null,
-      detail.base ? [h('dt', {}, 'Base'), h('dd', { class: 'mono' }, baseText(detail.base))] : null),
-    (g.findings || []).length
-      ? h('ul', { class: 'gate-findings' }, g.findings.map(f => h('li', { class: 'finding' }, h('code', {}, f.ruleId || f.rule || 'rule'), ' ', f.message || '')))
-      : h('p', { class: 'muted small' }, 'No findings.'),
+    gateChecks(detail, baseText),
     detail.report ? fold(r.gateVerdict === 'rejected' ? 'Why it was rejected' : 'Draft description', h('pre', {}, detail.report)) : null,
     (g.files || []).length ? fold(`Files (${g.files.length})`, h('ul', { class: 'gate-files mono' },
       g.files.map(f => h('li', {}, `${f.path} (+${f.added} -${f.removed}${f.test ? ', test' : ''})`)))) : null,
-    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null);
+    detail.gateLog ? fold('Build and test log (end)', h('pre', {}, detail.gateLog)) : null,
+    ctx && ctx.key && r.id !== undefined ? h('div', { class: 'row' }, h('a', { class: 'bt', href: diffUrl(ctx.key, r.id), target: '_blank', rel: 'noopener', 'data-action': 'open-gate-diff' }, 'Open the diff')) : null);
 }
 
-/** The gate report of the last run, folded; it is read from the server the first time the person opens it. */
+/** The gate report of the last run as one row (taskquestions.js); it is read from the server when the row is drawn. */
 export function gateSection(key, run) {
-  const body = h('div', {}, h('p', { class: 'muted small' }, 'Loading the gate report…'));
-  let loaded = false;
-  const box = h('details', { class: 'gate-box', 'data-action': 'gate-report' },
-    h('summary', {}, `Gate report of run #${run.id}`, run.gateVerdict ? ` · ${run.gateVerdict}` : ''), body);
-  box.addEventListener('toggle', () => {
-    if (!box.open || loaded) return;
-    loaded = true;
-    get(`${base(key)}/runs/${encodeURIComponent(run.id)}`)
-      .then(detail => body.replaceChildren(gateReport(detail)))
-      .catch(e => { loaded = false; body.replaceChildren(h('p', { class: 'banner bad' }, e.message)); });
-  });
-  return box;
+  return gateRow({ run, load: () => get(`${base(key)}/runs/${encodeURIComponent(run.id)}`), draw: detail => gateReport(detail, { key }) });
 }
 
 // ---- system diff tab ----
 /** True when a generated diff page exists for the task's last run (the server says so on the card). */
-export const hasDiff = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
+export const hasDiffPage = (item, c) => !!(c && c.hasSystemDiff && item && item.lastRun);
+
+/** The System diff tab shows for every task with a run: the raw diff by scope needs no explainer page. */
+export const hasDiff = item => !!(item && item.lastRun);
 
 /** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
 export const tabFromRest = rest => (Array.isArray(rest) && (rest[1] === 'diff' || rest[1] === 'task') ? rest[1] : null);
@@ -575,7 +684,7 @@ export function hasPipeline(item, c, steps, jobs = []) {
 
 /** The tabs of the shared panel, in order: Task always, Pipeline for a pipeline task, System diff when a page exists. */
 export function panelTabs(item, c, steps, jobs = []) {
-  return ['task', ...(hasPipeline(item, c, steps, jobs) ? ['progress'] : []), ...(hasDiff(item, c) ? ['diff'] : [])];
+  return ['task', ...(hasPipeline(item, c, steps, jobs) ? ['progress'] : []), ...(hasDiff(item) ? ['diff'] : [])];
 }
 
 /**
@@ -586,7 +695,7 @@ export function resolveTab(item, c, requested, from = 'pipeline', steps = null, 
   const tabs = panelTabs(item, c, steps, jobs);
   if (requested && tabs.includes(requested)) return requested;
   if (from === 'tasks' || !tabs.includes('progress')) return 'task';
-  return tabs.includes('diff') && waitsAtMerge(c) ? 'diff' : 'progress';
+  return hasDiffPage(item, c) && waitsAtMerge(c) ? 'diff' : 'progress';
 }
 
 /** The address of a task in the panel, with the tab kept in it: #/p/<key>/pipeline/<id>[/diff]. */
@@ -641,11 +750,35 @@ export function diffFrame(src) {
   return frame;
 }
 
-export function diffTab(key, run) {
+/** The address of a run's raw diff for one scope (whole, redtest, implement, selfreview), served by the diff endpoint. */
+export const rawDiffUrl = (key, runId, scope) => `${base(key)}/runs/${encodeURIComponent(runId)}/diff${scope ? `?scope=${encodeURIComponent(scope)}` : ''}`;
+
+/** The raw diff with its scope selector (whole branch, Red Test, Implement/Fix, Self-review). The server lists the scopes this run has. */
+export function rawDiff(key, run) {
+  const bar = h('div', { class: 'row', role: 'group', 'aria-label': 'Diff scope', 'data-part': 'diff-scopes' });
+  const body = h('pre', { class: 'raw-diff', 'data-part': 'raw-diff' }, 'Loading the diff…');
+  const note = h('p', { class: 'small muted', 'data-part': 'raw-diff-note' });
+  const show = scope => get(rawDiffUrl(key, run.id, scope)).then(r => {
+    bar.replaceChildren(...(r.scopes || []).map(s => h('button', { type: 'button', class: `sm${s.id === r.scope ? ' active on' : ''}`, 'data-scope': s.id,
+      'aria-pressed': String(s.id === r.scope), onclick: () => show(s.id) }, s.label)));
+    body.replaceChildren(r.diff || 'No changes in this scope.');
+    note.replaceChildren(r.truncated ? 'The diff is cut here; open the branch for the rest.' : '');
+  }).catch(e => { body.replaceChildren(`The diff could not be read: ${e.message}`); });
+  show(null);
+  return h('div', { class: 'raw-diff-block' }, bar, body, note);
+}
+
+/** The System diff tab: the raw diff by scope always; the explainer page (frame and link) when one was generated. */
+export function diffTab(key, run, hasPage = false) {
   const src = diffUrl(key, run.id);
+  // The 'Changed lines' section (task 213) loads on demand, like the other parts that only some tasks need.
+  const lines = h('div', { 'data-part': 'changed-lines-slot' });
+  import('./linecomments.js').then(m => lines.append(m.changedLines(key, run))).catch(() => {});
   return h('div', { class: 'pdetail-diff', 'data-part': 'diff' },
-    h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')),
-    diffFrame(src));
+    rawDiff(key, run),
+    hasPage ? h('p', { class: 'small' }, h('a', { href: src, target: '_blank', rel: 'noopener', 'data-action': 'diff-new-tab' }, 'Open in a new tab')) : null,
+    hasPage ? diffFrame(src) : null,
+    lines);
 }
 
 /**
@@ -672,22 +805,8 @@ export function needsAnswer(item, c) {
  * The task's questions, one line each: the question, then the answer it got (D-046). Only the open question is expanded,
  * highlighted, with its answer card (`card`, from questionBlock). Null when there is neither a question nor a card.
  */
-export function questionsBlock(questions, card) {
-  const list = questions || [];
-  const open = list.length && !list[list.length - 1].answer ? list[list.length - 1] : null;
-  // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
-  const showCard = list.length ? !!open : !!card;
-  if (!list.length && !card) return null;
-  const answered = list.filter(q => q.answer);
-  const line = q => h('li', { class: 'pq answered' },
-    h('span', { class: 'chk', 'aria-label': 'Answered', role: 'img' }, svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 10, 12)),
-    h('span', { class: 'pq-q', title: q.question }, q.question), ' ', h('span', { class: 'pq-a', title: q.answer }, `→ ${q.answer}`),
-    h('span', { class: 'w' }, shortWhen(q.answeredAt || q.askedAt)));
-  const count = [answered.length + (showCard ? 1 : 0) ? String(answered.length + (showCard ? 1 : 0)) : null, showCard ? h('b', {}, '1 open') : null].filter(Boolean);
-  return h('section', { class: 'pdetail-questions', 'data-part': 'questions', 'aria-label': 'Questions' },
-    secHead('Questions', count.length ? h('span', { class: 'c' }, count.flatMap((x, i) => i ? [' · ', x] : [x])) : null),
-    answered.length ? h('ol', { class: 'pq-list qa' }, answered.map(line)) : null,
-    showCard ? h('div', { class: 'pq open qopen' }, card || h('p', { class: 'pq-q qt' }, open.question)) : null);
+export function questionsBlock(questions, card, ctx = null) {
+  return questionsSection(questions, card, secHead, ctx);
 }
 
 export async function questionBlock(key, item, onAnswered) {
@@ -722,39 +841,47 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => choose(id) }, TAB_LABELS[id]);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
-  // A task that was never triaged gets a visible next step: Run triage (the same endpoint as Triage again).
-  const untriaged = !item.triage;
-  const triageAgain = h('button', { type: 'button', class: untriaged ? 'sm primary' : 'sm', 'data-action': untriaged ? 'run-triage' : 'triage-again',
-    onclick: ev => import('./tasks.js').then(m => m.startTriage(ev.currentTarget, key, item.id, reload)) }, untriaged ? 'Run triage' : 'Triage again');
+  const next = nextState(item, jobs, { pool: opts.pool, running: opts.running, failure: implementFailure(steps), status: c.status });
+  // The pencil next to the title (D-087 rule 4). On another tab it opens the Task tab; on the Task tab it presses the pencil
+  // of the Description section, which owns the editor.
+  let root = null;
+  const headEdit = editButton({ attrs: { 'data-part': 'head-edit' }, onclick: () => {
+    if (active !== 'task') { choose('task'); return; }
+    const own = root && root.querySelector && root.querySelector('[data-part="description-edit"]');
+    if (own && own.click) own.click();
+  } });
   let body;
-  if (active === 'diff') body = diffTab(key, item.lastRun);
+  if (active === 'diff') body = diffTab(key, item.lastRun, hasDiffPage(item, c));
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
   // The tabs come first, then the head (D-055): the big task number, the title, and the actions on the right.
-  return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
+  root = h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
     h('div', { class: 'tabs ptabs', role: 'tablist', 'aria-label': 'Task panel' }, tabs.map(tab),
       h('div', { class: 'end' },
-        h('a', { href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab' }, 'Open in a new tab ↗'),
-        opts.onClose ? h('button', { type: 'button', class: 'xbtn', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
+        h('a', { class: 'bt i', href: hashOf ? hashOf(item.id, active) : taskHash(key, item.id, active), target: '_blank', rel: 'noopener', 'data-action': 'open-new-tab',
+          title: 'Open in a new tab', 'aria-label': 'Open in a new tab' }, '↗'),
+        opts.onClose ? h('button', { type: 'button', class: 'bt i', title: 'Close the panel', 'aria-label': 'Close the panel', 'data-action': 'close-panel', onclick: opts.onClose },
           svgIcon('M3 3l6 6M9 3l-6 6', 14, 12)) : null)),
     h('div', { class: 'rp-head pdetail-head' },
       h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
-        h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
-      // The Task tab has its own Edit and Triage again (D-053), so the head offers them only on the other tabs.
-      active !== 'task' ? h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'link', 'data-action': 'edit-task', onclick: () => choose('task') }, 'Edit task'), triageAgain) : null),
+        h('span', { class: 'title pdetail-title', title: item.title }, item.title), headEdit)),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
+    // The one next-step bar (D-087): the same under the title on every tab, outside the tab content.
+    nextBar(key, item, next, { reload, stopJob: (button, job) => stop(button, key, job, reload) }),
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(panelLog(steps, d.log), note),
-      nextBanner(key, item, jobs, reload, { pool: opts.pool, running: opts.running, edit: () => choose('task') }),
-      stepper(stages, steps && steps.models, (nextState(item, jobs, { pool: opts.pool, running: opts.running }) || {}).reason),
+      stepper(stages, steps && steps.models, (next || {}).reason),
       pipelineEmpty(item, steps, jobs),
-      questionsBlock(steps && steps.questions, question),
+      questionsBlock(steps && steps.questions, question, { key, taskId: item.id, onChanged: reload }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
-      h('dl', { class: 'facts pdetail-rows' }, h('dt', {}, 'Result'), h('dd', { 'data-row': 'result' }, result), h('dt', {}, 'Note'), h('dd', { 'data-row': 'note' }, note)),
+      resultRows({ result, note }),
+      // Task 681: regression links recorded after the merge of this task; 0 when there are none.
+      h('div', { class: 'meta', 'data-row': 'regressions', title: 'A merge undone, a failed check, a reopen or a bug task that names this task within 14 days of its merge' },
+        `Regressions after merge: ${(steps && steps.regressions) || 0}`),
       costBlock(steps && steps.cost),
       (() => { const log = logBlock(panelLog(steps, d.log), { key, taskId: item.id }); return log ? [secHead('Log'), log] : null; })()));
+  return root;
 }
 
 export async function render({ view, key, rest, go }) {
@@ -784,8 +911,8 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, poolStatus] = await Promise.all([get(`${base(key)}/tasks`), get(`${base(key)}/runs`),
-      get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
+      get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
     const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
@@ -804,7 +931,7 @@ export async function render({ view, key, rest, go }) {
     if (!tasks.items.length) {
       ui = null; shown = null;
       clear(holder);
-      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' }), live), h('div', { class: 'card' }, emptyState(
+      holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' })), h('div', { class: 'card' }, emptyState(
         tasks.localTasks ? 'Add a task and it appears here. Triage it, put it in the pool, and the agent turns it into a draft pull request.' : 'No open work items were found in the tracker.',
         tasks.localTasks ? { label: 'Add your first task', href: link(key, 'tasks') } : { label: 'Check the task source', href: link(key, 'settings') },
         'Nothing in the pipeline yet')));
@@ -829,7 +956,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, runs.stats)
+    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
@@ -858,8 +985,9 @@ export async function render({ view, key, rest, go }) {
         const id = String(sel.id);
         const holder = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading the task…'));
         taskTab = { id, element: holder };
-        // The Task tab is the Tasks page's own detail (one panel for both pages, D-036).
-        import('./tasks.js').then(m => m.renderDetail({ view: clear(holder), key }, id, () => load().catch(() => {}), { inPanel: true }))
+        // The Task tab is the Tasks page's own (one panel for both pages, D-036): a group shows its tasks, a click opens one here.
+        const open = to => { const it = tasks.items.find(i => String(i.id) === String(to)); if (it) select(it); };
+        import('./tasks.js').then(m => m.renderTaskTab({ view: clear(holder), key }, id, () => load().catch(() => {}), { open }))
           .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
@@ -885,12 +1013,12 @@ export async function render({ view, key, rest, go }) {
       requestAnimationFrame(() => {
         const after = rowTop(list, id);
         if (!wasCompact && before !== null && after !== null && typeof globalThis.scrollBy === 'function') globalThis.scrollBy(0, after - before);
-        keepStickyFit(detail); placePanel(detail);
+        keepStickyFit(detail); revealPanel(detail);
       });
       loadSteps(item.id).then(ok => { if (ok && String(selected) === id) paintDetail(true); });
     };
     const paintList = () => {
-      const compact = !!selected;
+      const compact = !!selected || phoneWidth();
       ui.compact = compact;
       const byId = new Map(tasks.items.map(i => [i.id, i]));
       const f = { ...picks, running: filters.running, q: query };
@@ -905,7 +1033,7 @@ export async function render({ view, key, rest, go }) {
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
-      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Work item')) : ui.head, ...built, ...(empty ? [empty] : []));
+      list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Task'), h('span', {}, 'Updated')) : ui.head, ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
       for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
@@ -917,7 +1045,7 @@ export async function render({ view, key, rest, go }) {
     const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },
       ui.chips.state, ui.chips.step, ui.chips.next, ui.chips.label, ui.chips.owner,
       runningToggle(key, filters, paintList),
-      h('button', { type: 'button', class: 'link', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
+      h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
       h('label', { class: 'search' }, svgIcon('M11 11l3 3M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z', 13, 16), ui.search), ui.shown);
     paintList();
     paintDetail();
@@ -928,8 +1056,7 @@ export async function render({ view, key, rest, go }) {
         h('div', { class: 'app-left' }, list), h('div', { class: 'app-right open' }, detail));
       ui.layout.className = `app-layout ${selected ? 'pipe-split' : 'pipe-wide'}`;
       clear(holder);
-      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats, live),
-        stepLegend(),
+      holder.append(h('div', { class: 'bar', 'data-part': 'pipeline-bar' }, ui.stats),
         h('div', { class: 'pipeline-page' }, filterBar, ui.layout));
     }
     keepStickyFit(detail);
@@ -938,14 +1065,17 @@ export async function render({ view, key, rest, go }) {
 
   // One read now, then every 10 s while the tab is visible; the selection, the open tab and the scroll stay.
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
+  mountLive(live);
   live.start();
   return () => { live.stop(); dropQuestion(); };
 }
 
 /** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */
+/** True on a phone width: the compact cards replace the wide rows there (task 646, frame 6). */
+export const phoneWidth = () => !!(globalThis.matchMedia && globalThis.matchMedia('(max-width: 640px)').matches);
+
 export const TABLE_COLUMNS = [
-  { key: 'item', text: 'Work item' }, { key: 'next', text: 'Next' }, { key: 'steps', text: 'Autopilot steps' },
-  { key: 'cost', text: 'Cost', align: 'end' }, { key: 'last', text: 'Last', align: 'end' },
+  { key: 'item', text: 'Task' }, { key: 'steps', text: 'Autopilot steps' }, { key: 'last', text: 'Updated', align: 'end' },
 ];
 
 const colSortKey = key => `autopilot.pipeline.columns.${key}`;
@@ -990,7 +1120,7 @@ async function renderJob({ view, key }, id) {
       h('p', { class: 'crumbs' }, h('a', { href: link(key, 'pipeline') }, 'Pipeline'), ' / task #', job.workItemId),
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, `Task #${job.workItemId}`),
         h('p', {}, `Job ${job.id}, ${job.isActive ? 'running for ' + duration(Date.now() - new Date(job.startedAt || job.createdAt)) : String(job.status).toLowerCase()}`)),
-      job.isActive ? h('button', { type: 'button', class: 'danger', onclick: ev => stop(ev.currentTarget, key, job, load) }, 'Stop') : null),
+      job.isActive ? h('button', { type: 'button', class: 'bt dz', onclick: ev => stop(ev.currentTarget, key, job, load) }, 'Stop') : null),
       h('div', { class: 'split' },
         h('section', { class: 'card' }, h('h2', {}, 'Steps'), timeline(steps)),
         h('section', { class: 'card' }, h('h2', {}, 'Latest output'), data.logTail ? h('pre', { class: 'logtail' }, data.logTail) : h('p', { class: 'muted' }, 'No output yet.'))));

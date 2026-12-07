@@ -48,6 +48,27 @@ public sealed class InboxPageTests
 
         """;
 
+    /// <summary>Helpers for the ⋯ menu: the buttons a card shows, its menu items, and a stubbed confirm dialog (task 770).</summary>
+    internal const string MenuSetup = """
+        const menuItems = row => find(row, e => e.attrs.role === 'menu').flatMap(m => find(m, e => e.tag === 'button'));
+        const visible = row => { const inMenu = new Set(menuItems(row)); return find(row, e => e.tag === 'button' && !inMenu.has(e) && !has(e, 'opt')); };
+        const dialog = document.createElement('div');
+        dialog.showModal = () => {};
+        dialog.close = () => {};
+        const realGet = document.getElementById;
+        document.getElementById = id => (id === 'dialog' ? dialog : realGet(id));
+        /** Clicks a menu item; the dialog it opens is answered with yes or no. Returns the dialog title. */
+        const choose = async (item, yes) => {
+          const pending = item.listeners.click();
+          const title = text(find(dialog, e => e.tag === 'h2')[0] ?? { text: '' });
+          const buttons = find(dialog, e => e.tag === 'button');
+          buttons[yes ? 1 : 0].listeners.click();
+          await pending; await flush();
+          return title;
+        };
+
+        """;
+
     [Fact]
     public void Shows_both_groups_the_pause_parked_and_questions_with_the_oldest_question_open()
     {
@@ -65,7 +86,7 @@ public sealed class InboxPageTests
               answerButtons: find(view, e => e.tag === 'button' && text(e) === 'Answer').length,
               signIn: find(paused, e => e.tag === 'button' && text(e) === 'Sign in again').length,
               parkedText: text(parked),
-              live: find(view, e => e.attrs['data-part'] === 'live').length,
+              live: find(liveSlot, e => e.attrs['data-part'] === 'live').length,
               answered: find(view, e => has(e, 'dec')).map(text),
               stats: find(view, e => has(e, 'inbox-stats')).map(text),
             };
@@ -117,6 +138,346 @@ public sealed class InboxPageTests
         Assert.Equal(["321"], v.GetProperty("after").GetProperty("open").EnumerateArray().Select(x => x.GetString()));
     }
 
+    private const string AskedAgainApi = """
+        export const calls = [];
+        let items = [{ kind: 'question', id: '448', title: 'Screenshots', createdAt: '2026-11-29T10:00:00Z', parkReason: null,
+          question: { id: '448', title: 'Screenshots', question: 'Close 448 as implemented?', stale: false, canAnswer: true, options: ['Close as implemented', 'Keep it open'], recommended: 0, inPool: true,
+            askedAgain: { answer: 'Option A: Close as implemented', answeredAt: '2026-11-29T09:00:00Z' } } }];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          if (url.endsWith('/close') || url.endsWith('/answer-and-continue')) items = [];
+          return { triageJob: null, note: null };
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_question_asked_again_shows_the_earlier_answer_the_menu_and_the_edit_link_and_Close_task_asks_before_it_ends_it()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + MenuSetup + """
+            const card = () => rows().find(e => has(e, 'open'));
+            const before = text(card());
+            const buttons = visible(card()).map(e => e.attrs['aria-label']);
+            const items = menuItems(card()).map(text);
+            const separators = find(card(), e => e.attrs.role === 'separator').length;
+            const editEl = find(card(), e => e.attrs['data-action'] === 'edit-task')[0];
+            const answerForms = find(card(), e => e.attrs['data-option']).length;
+            const close = () => find(card(), e => e.attrs['data-action'] === 'close-task')[0];
+            const title = await choose(close(), false);
+            const afterCancel = api.calls.filter(c => c.method === 'POST').length;
+            await choose(close(), true);
+            const posts = api.calls.filter(c => c.method === 'POST');
+            const left = rows().length;
+            stop();
+            console.log(JSON.stringify({ before, buttons, items, separators, edit: editEl.attrs.href, editTag: editEl.tag, editClass: editEl.attrs.class ?? null, answerForms, title, afterCancel, posts, left }));
+            """, AskedAgainApi);
+        if (r is not { } v) return;
+        var before = v.GetProperty("before").GetString()!;
+        Assert.Contains("Asked again after your answer at", before, StringComparison.Ordinal);
+        Assert.Contains("Option A: Close as implemented", before, StringComparison.Ordinal);
+        Assert.Equal(["More actions for #448"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Back to the pool with a note", "Close task…"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("separators").GetInt32());
+        Assert.Equal(0, v.GetProperty("answerForms").GetInt32());
+        Assert.Equal("#/p/k/tasks/448", v.GetProperty("edit").GetString());
+        Assert.Equal("a", v.GetProperty("editTag").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, v.GetProperty("editClass").ValueKind);
+        Assert.Equal("Close #448?", v.GetProperty("title").GetString());
+        Assert.Equal(0, v.GetProperty("afterCancel").GetInt32());
+        Assert.Equal("/projects/k/tasks/448/close", Assert.Single(v.GetProperty("posts").EnumerateArray()).GetProperty("url").GetString());
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    private const string ParkedApi = """
+        export const calls = [];
+        let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
+          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null }));
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          const m = /\/parked\/(\d+)\//.exec(url);
+          if (m) items = items.filter(i => i.id !== m[1]);
+          return {};
+        };
+        export const put = async () => ({});
+        """;
+
+    private const string MasterApi = """
+        export const calls = [];
+        const master = (answers, stopped) => ({ answers, stopped, lastAnswer: 'Keep it parked.', lastAnswerAt: '2026-12-02T18:47:00Z',
+          why: 'After the answer triage still says needs-human: A person already decided.', personMust: 'Decide: Should it stay parked? Then answer it, close the task, or take it yourself.' });
+        const q = (id, createdAt, m) => ({ kind: 'question', id, title: 'Task ' + id, createdAt, parkReason: 'Parked.', master: m,
+          question: { id, title: 'Task ' + id, question: 'Should it stay parked?', stale: false, canAnswer: true, options: ['Yes', 'No'], recommended: 0, inPool: false } });
+        const items = [
+          q('22', '2026-12-02T08:00:00Z', master(2, true)),
+          q('18', '2026-12-02T09:00:00Z', master(1, false)),
+          { kind: 'parked', id: '473', title: 'Task 473', createdAt: '2026-12-02T10:00:00Z', parkReason: 'Still not ready.', leftover: 'Still not ready.', question: null, master: master(3, true) },
+          { kind: 'parked', id: '590', title: 'Task 590', createdAt: '2026-12-02T11:00:00Z', parkReason: 'Retries are used up.', leftover: 'Retries are used up.', question: null, master: null },
+        ];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void An_item_the_master_answered_shows_a_chip_a_why_line_and_in_the_open_question_the_full_diagnosis()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const part = (id, name) => find(row(id), e => e.attrs['data-part'] === name);
+            const chip = id => part(id, 'master-chip').map(text)[0] ?? null;
+            const diag = id => part(id, 'master-diag');
+            const result = {
+              chips: ['22', '18', '473', '590'].map(chip),
+              open: has(row('22'), 'open'),
+              openBox: diag('22').map(e => find(e, x => x.tag === 'p').map(text)).flat(),
+              closedLine: diag('18').map(text),
+              parkedLine: diag('473').map(text),
+              none: diag('590').length,
+            };
+            stop();
+            console.log(JSON.stringify(result));
+            """, MasterApi);
+        if (r is not { } v) return;
+        Assert.Equal(["Master ×2, stopped", "Master ×1", "Master ×3, stopped", null], v.GetProperty("chips").EnumerateArray().Select(x => x.ValueKind == System.Text.Json.JsonValueKind.Null ? null : x.GetString()));
+        Assert.True(v.GetProperty("open").GetBoolean());
+        var box = v.GetProperty("openBox").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Equal(3, box.Count);
+        Assert.StartsWith("The master answered 2 times and stopped", box[0], StringComparison.Ordinal);
+        Assert.EndsWith(": Keep it parked.", box[0], StringComparison.Ordinal);
+        Assert.Equal("Why it is still here: After the answer triage still says needs-human: A person already decided.", box[1]);
+        Assert.StartsWith("You: Decide: Should it stay parked?", box[2], StringComparison.Ordinal);
+        Assert.Equal("After the answer triage still says needs-human: A person already decided. · You: Decide: Should it stay parked? Then answer it, close the task, or take it yourself.",
+            Assert.Single(v.GetProperty("closedLine").EnumerateArray()).GetString());
+        Assert.Single(v.GetProperty("parkedLine").EnumerateArray());
+        Assert.Equal(0, v.GetProperty("none").GetInt32());
+    }
+
+    [Fact]
+    public void A_parked_card_shows_the_leftover_and_each_ending_removes_it_Retry_sends_the_note()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + MenuSetup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const act = (id, name) => find(row(id), e => e.attrs['data-action'] === name)[0];
+            const buttons = visible(row('10')).map(text);
+            const items = menuItems(row('10')).map(text);
+            const closeClasses = menuItems(row('10')).map(e => e.attrs.class ?? null);
+            const separators = find(row('10'), e => e.attrs.role === 'separator').length;
+            const cancelTitle = await choose(act('11', 'close-done'), false);
+            const afterCancel = api.calls.filter(c => c.method === 'POST').length;
+            const leftover = text(find(row('10'), e => e.attrs['data-part'] === 'leftover')[0]);
+            const approval = find(row('10'), e => e.attrs['data-part'] === 'approval').map(text);
+            const noApproval = find(row('11'), e => e.attrs['data-part'] === 'approval').length;
+            const pipelineLink = find(row('10'), e => e.tag === 'a' && text(e) === 'Open in Pipeline').length;
+            await act('10', 'retry-with-note').listeners.click();
+            await flush();
+            const withoutNote = api.calls.filter(c => c.method === 'POST').length;
+            find(row('10'), e => e.attrs['data-part'] === 'retry-note')[0].value = 'Use the new helper.';
+            await act('10', 'retry-with-note').listeners.click();
+            await flush();
+            const titles = [await choose(act('11', 'close-done'), true), await choose(act('12', 'close-not-needed'), true)];
+            await act('13', 'take-it').listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            const left = rows().length;
+            stop();
+            console.log(JSON.stringify({ buttons, items, closeClasses, separators, cancelTitle, afterCancel, titles, leftover, approval, noApproval, pipelineLink, withoutNote, posts, left }));
+            """, ParkedApi);
+        if (r is not { } v) return;
+        Assert.Equal(["Retry with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Take it myself", "Close as done…", "Close (not needed)…"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal([null, "close", "close"], v.GetProperty("closeClasses").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("separators").GetInt32());
+        Assert.Equal("Close #11 as done?", v.GetProperty("cancelTitle").GetString());
+        Assert.Equal(0, v.GetProperty("afterCancel").GetInt32());
+        Assert.Equal(["Close #11 as done?", "Close #12? (not needed)"], v.GetProperty("titles").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("Add a test for X", v.GetProperty("leftover").GetString());
+        Assert.Equal(["Approval: code: 1 person needed. A person still merges."], v.GetProperty("approval").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("noApproval").GetInt32());
+        Assert.Equal(1, v.GetProperty("pipelineLink").GetInt32());
+        Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
+        var posts = v.GetProperty("posts").EnumerateArray().ToList();
+        Assert.Equal(
+            ["/projects/k/pool/parked/10/retry", "/projects/k/pool/parked/11/close-done", "/projects/k/pool/parked/12/close-not-needed", "/projects/k/pool/parked/13/take"],
+            posts.Select(p => p.GetProperty("url").GetString()));
+        Assert.Equal("Use the new helper.", posts[0].GetProperty("body").GetProperty("text").GetString());
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    private const string EveryCardApi = """
+        export const calls = [];
+        const q = (id, createdAt, extra) => ({ kind: 'question', id, title: 'Task ' + id, createdAt, parkReason: null,
+          question: { id, title: 'Task ' + id, question: 'Split it?', stale: false, canAnswer: true, options: ['Yes', 'No'], recommended: 0, inPool: false, ...extra } });
+        const done = (id, proven, canAnswer) => ({ kind: 'done', id, title: 'Done ' + id, createdAt: '2026-12-01T09:00:00Z', proven, parkReason: 'Already done.', question: { id, canAnswer, question: 'q', options: [] } });
+        const items = [
+          { kind: 'paused', id: 'pool', title: 'Paused', createdAt: '2026-12-01T01:00:00Z', parkReason: 'Limit.', question: null, pause: { accountProblem: true, retryAt: null } },
+          { kind: 'paused', id: 'pool2', title: 'Paused 2', createdAt: '2026-12-01T01:30:00Z', parkReason: 'Limit.', question: null, pause: { accountProblem: false, retryAt: null } },
+          { kind: 'schedule', id: 's1', title: 'Schedule', createdAt: '2026-12-01T02:00:00Z', parkReason: 'Failed', question: null },
+          { kind: 'sync', id: 'sync', title: 'Sync', createdAt: '2026-12-01T02:30:00Z', parkReason: 'Failing', question: null },
+          { kind: 'parked', id: '1', title: 'Parked', createdAt: '2026-12-01T03:00:00Z', parkReason: 'Used up.', leftover: 'x', question: null },
+          done('2', true, true), done('3', false, true), done('4', false, false),
+          q('5', '2026-12-01T05:00:00Z', {}), q('6', '2026-12-01T06:00:00Z', {}), q('7', '2026-12-01T07:00:00Z', { options: [] }),
+          q('8', '2026-12-01T08:00:00Z', { askedAgain: { answer: 'A', answeredAt: '2026-12-01T07:00:00Z' } }),
+        ];
+        export const get = async url => (url.includes('/inbox/answered') ? [] : url.endsWith('/inbox') ? items : {});
+        export const post = async (url, body) => { calls.push({ method: 'POST', url, body }); return {}; };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void No_card_shows_more_than_one_primary_or_two_visible_buttons_and_every_action_is_a_bt()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + MenuSetup + """
+            const result = [];
+            const open = async id => { const b = find(rows().find(e => e.attrs['data-id'] === id), e => e.tag === 'button' && text(e) === 'Answer')[0]; await b.listeners.click(); };
+            for (const [step, target] of [null, '8', '7'].entries()) {
+              if (target) await open(target);
+              for (const row of rows()) {
+              const b = visible(row);
+              result.push({ step, id: row.attrs['data-id'], kind: row.attrs['data-kind'], open: has(row, 'open'), primaries: b.filter(e => has(e, 'p')).length, visible: b.length,
+                nonBt: b.filter(e => !has(e, 'bt')).length, texts: b.map(text), links: find(row, e => e.tag === 'a').map(e => e.attrs.class ?? null), btLinks: find(row, e => e.tag === 'a' && has(e, 'bt')).length });
+              }
+            }
+            stop();
+            console.log(JSON.stringify(result));
+            """, EveryCardApi);
+        if (r is not { } v) return;
+        var cards = v.EnumerateArray().ToList();
+        Assert.True(cards.Count >= 12);
+        foreach (var c in cards)
+        {
+            var id = c.GetProperty("id").GetString();
+            Assert.True(c.GetProperty("primaries").GetInt32() <= 1, $"card {id}: more than one primary");
+            Assert.True(c.GetProperty("visible").GetInt32() <= 2, $"card {id}: more than two visible buttons");
+            Assert.Equal(0, c.GetProperty("nonBt").GetInt32());
+            Assert.Equal(0, c.GetProperty("btLinks").GetInt32());
+        }
+
+        string[] At(int step, string id) => cards.Single(c => c.GetProperty("step").GetInt32() == step && c.GetProperty("id").GetString() == id).GetProperty("texts")
+            .EnumerateArray().Select(x => x.GetString()!).ToArray();
+        string[] Texts(string id) => cards.First(c => c.GetProperty("id").GetString() == id).GetProperty("texts").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(["Sign in again", "Resume now"], Texts("pool"));
+        Assert.Equal(["Resume now"], Texts("pool2"));
+        Assert.Empty(Texts("s1"));
+        Assert.Empty(Texts("sync"));
+        Assert.Equal(["Retry with a note", "⋯"], Texts("1"));
+        Assert.Equal(["Not done, build it", "⋯"], Texts("2"));
+        Assert.Equal(["Not done, build it", "⋯"], Texts("3"));
+        Assert.Empty(Texts("4"));
+        Assert.Equal(["Answer"], Texts("6"));
+        Assert.Equal(["Add a note", "Save answer"], At(0, "5"));
+        Assert.Equal(["Answer"], At(0, "8"));
+        Assert.Equal(["⋯"], At(1, "8"));
+        Assert.Equal(["Write an answer", "Save answer"], At(2, "7"));
+    }
+
+    [Fact]
+    public void The_menu_opens_on_the_first_item_moves_with_the_arrows_wraps_and_Escape_gives_the_focus_back()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + MenuSetup + """
+            Object.getPrototypeOf(view).focus = function () { document.activeElement = this; };
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const btn = id => find(row(id), e => e.tag === 'button' && e.attrs['aria-haspopup'] === 'menu')[0];
+            const menu = id => find(row(id), e => e.attrs.role === 'menu')[0];
+            const items = id => menuItems(row(id));
+            const key = (id, k) => menu(id).listeners.keydown({ key: k, preventDefault: () => {} });
+            const out = {};
+            out.closedFirst = menu('10').hidden === true;
+            btn('10').listeners.click({ detail: 0, stopPropagation: () => {} });
+            out.open = { hidden: menu('10').hidden, expanded: btn('10').attrs['aria-expanded'], first: document.activeElement === items('10')[0] };
+            key('10', 'ArrowDown'); out.second = document.activeElement === items('10')[1];
+            key('10', 'End'); out.last = document.activeElement === items('10')[2];
+            key('10', 'ArrowDown'); out.wrapped = document.activeElement === items('10')[0];
+            key('10', 'ArrowUp'); out.wrappedUp = document.activeElement === items('10')[2];
+            key('10', 'Home'); out.home = document.activeElement === items('10')[0];
+            btn('11').listeners.click({ detail: 1, stopPropagation: () => {} });
+            out.onlyOne = { first: menu('10').hidden, second: menu('11').hidden };
+            key('11', 'Escape');
+            out.escaped = { hidden: menu('11').hidden, expanded: btn('11').attrs['aria-expanded'], focusBack: document.activeElement === btn('11') };
+            btn('11').listeners.keydown({ key: 'ArrowDown', preventDefault: () => {} });
+            out.arrowOpens = { hidden: menu('11').hidden, first: document.activeElement === items('11')[0] };
+            key('11', 'Tab'); out.tab = menu('11').hidden;
+            btn('12').listeners.click({ detail: 1, stopPropagation: () => {} });
+            await items('12')[0].listeners.click(); await flush();
+            out.chosen = menu('12')?.hidden ?? 'gone';
+            stop();
+            console.log(JSON.stringify(out));
+            """, ParkedApi);
+        if (r is not { } v) return;
+        Assert.True(v.GetProperty("closedFirst").GetBoolean());
+        Assert.False(v.GetProperty("open").GetProperty("hidden").GetBoolean());
+        Assert.Equal("true", v.GetProperty("open").GetProperty("expanded").GetString());
+        Assert.True(v.GetProperty("open").GetProperty("first").GetBoolean());
+        foreach (var name in new[] { "second", "last", "wrapped", "wrappedUp", "home" }) Assert.True(v.GetProperty(name).GetBoolean(), name);
+        Assert.True(v.GetProperty("onlyOne").GetProperty("first").GetBoolean());
+        Assert.False(v.GetProperty("onlyOne").GetProperty("second").GetBoolean());
+        Assert.True(v.GetProperty("escaped").GetProperty("hidden").GetBoolean());
+        Assert.Equal("false", v.GetProperty("escaped").GetProperty("expanded").GetString());
+        Assert.True(v.GetProperty("escaped").GetProperty("focusBack").GetBoolean());
+        Assert.False(v.GetProperty("arrowOpens").GetProperty("hidden").GetBoolean());
+        Assert.True(v.GetProperty("arrowOpens").GetProperty("first").GetBoolean());
+        Assert.True(v.GetProperty("tab").GetBoolean());
+    }
+
+    [Fact]
+    public void Inbox_js_has_no_old_button_classes_the_three_navigation_links_are_anchors_and_menu_css_exists()
+    {
+        var js = File.ReadAllText(WwwrootFiles.FullPath("js/inbox.js"));
+        foreach (var word in new[] { "outline", "link", "lnk", "primary", "btn", "sm" })
+        {
+            Assert.DoesNotMatch($@"class: '([^']* )?{word}( [^']*)?'", js);
+        }
+
+        Assert.DoesNotContain("'primary sm'", js, StringComparison.Ordinal);
+        Assert.Contains("h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline')", js, StringComparison.Ordinal);
+        Assert.Contains("h('a', { href: `#/p/${encodeURIComponent(key)}/pool` }, 'Open pool')", js, StringComparison.Ordinal);
+        Assert.Contains("h('a', { href: `#/p/${encodeURIComponent(key)}/automations` }, 'Open Automations')", js, StringComparison.Ordinal);
+        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
+        Assert.Contains(".inbox .w-menu {", css, StringComparison.Ordinal);
+        Assert.Contains(".inbox .w-more { position: relative", css, StringComparison.Ordinal);
+        Assert.Contains(".inbox .w-menu button.close { color: var(--red); }", css, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Back_to_the_pool_with_a_note_needs_the_note_and_then_sends_it_as_the_answer()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const card = () => rows().find(e => has(e, 'open'));
+            const back = () => find(card(), e => e.attrs['data-action'] === 'back-with-note')[0];
+            await back().listeners.click();
+            await flush();
+            const withoutNote = api.calls.filter(c => c.method === 'POST').length;
+            const note = find(card(), e => e.tag === 'textarea')[0];
+            note.value = 'Close it, the screenshots are not needed.';
+            await back().listeners.click();
+            await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            stop();
+            console.log(JSON.stringify({ withoutNote, posts }));
+            """, AskedAgainApi);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
+        var post = Assert.Single(v.GetProperty("posts").EnumerateArray());
+        Assert.Equal("/projects/k/tasks/448/answer-and-continue", post.GetProperty("url").GetString());
+        Assert.Equal("Close it, the screenshots are not needed.", post.GetProperty("body").GetProperty("text").GetString());
+    }
+
     private const string DecSetup = """
         const dialog = document.createElement('div');
         let shown = 0;
@@ -145,7 +506,7 @@ public sealed class InboxPageTests
             console.log(JSON.stringify(result));
             """, Api);
         if (r is not { } v) return;
-        Assert.Equal(["t|", "w-id|#524", "w|The merge gate rejected the change (1 finding).", "a|Task problem, not Autopilot", "link undo|Undo"],
+        Assert.Equal(["t|", "w-id|#524", "w|The merge gate rejected the change (1 finding).", "a|Task problem, not Autopilot", "bt g undo|Undo"],
             v.GetProperty("cells").EnumerateArray().Select(x => x.GetString()!).Select((c, i) => i == 0 ? "t|" : c));
         Assert.Contains("524", v.GetProperty("href").GetString(), StringComparison.Ordinal);
         Assert.Equal("button", v.GetProperty("role").GetString());

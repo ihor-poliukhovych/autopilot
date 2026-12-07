@@ -1,7 +1,7 @@
 // Pure route decisions for the hash router; app.js draws the pages. Kept free of imports so Node tests can load it.
 
 /** Project tabs shown in the tab bar. */
-export const TAB_IDS = ['inbox', 'tasks', 'pipeline', 'pool', 'knowledge', 'settings'];
+export const TAB_IDS = ['inbox', 'tasks', 'pipeline', 'pool', 'automations', 'knowledge', 'decisions', 'settings'];
 
 /** Old project addresses that still open their page (they sit under the Inbox tab). Run addresses redirect (D-056). */
 export const LEGACY_IDS = ['needs'];
@@ -18,6 +18,16 @@ export function parseRoute(hash) {
   if (parts[0] === 'needs' && parts.length === 1) return { name: 'needs' };
   if (parts.length === 0 || parts[0] === 'projects' || (parts[0] === 'p' && parts.length === 1)) return { name: 'projects' };
   return { name: 'not-found', path: '#/' + parts.join('/') };
+}
+
+/**
+ * The same address with another project key: '#/p/old/tasks/12' becomes '#/p/new/tasks/12'. Used when a project was
+ * renamed and the old key is only an alias (ADR 0060). Anything that is not a project address is returned as it is.
+ */
+export function withProjectKey(hash, key) {
+  const text = String(hash ?? '');
+  const m = /^#\/?p\/[^/?#]+/.exec(text);
+  return m ? '#/p/' + encodeURIComponent(key) + text.slice(m[0].length) : text;
 }
 
 /** The page a project tab opens: a known tab, a legacy page, or 'not-found'. */

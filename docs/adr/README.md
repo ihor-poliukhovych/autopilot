@@ -7,7 +7,9 @@ decision: why we made it, what we chose, and what it costs.
 
 - Each ADR is one file named `NNNN-short-title.md`, where `NNNN` is a four-digit number
   (for example `0001-local-task-store.md`).
-- Numbers are unique and never reused. A new ADR takes the next free number.
+- Numbers are unique and never reused. A new ADR takes the next free number. When a pool task's record meets
+  another record with the same number in a merge, the pool gives the task's record the next free number itself
+  (ADR 0053); nobody renumbers it by hand.
 - The first line is `# NNNN. Title`, and its number must equal the file name prefix.
 - Copy [template.md](template.md) to start a new ADR. Every ADR has these sections:
   Status, Date, Context, Decision, Consequences, Alternatives considered.
@@ -26,4 +28,68 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 
 | Number | Title | Status | Date |
 |--------|-------|--------|------|
+| [0001](0001-a-tool-not-a-demo.md) | A tool, not a demo | accepted | Not recorded |
+| [0002](0002-written-from-scratch.md) | Written from scratch | accepted | Not recorded |
+| [0003](0003-agent-runs-through-claude-code-on-a-subscription.md) | Agent runs through Claude Code on a subscription | accepted | Not recorded |
+| [0004](0004-local-tasks-by-default-integrations-as-modules.md) | Local tasks by default, integrations as modules | accepted | Not recorded |
+| [0005](0005-project-settings-live-in-the-project.md) | Project settings live in the project, out of the agent's reach | accepted | Not recorded |
+| [0006](0006-secrets.md) | Secrets | accepted | Not recorded |
+| [0007](0007-model-per-role.md) | Model per role | accepted | Not recorded |
+| [0008](0008-licence.md) | Licence | proposed | Not recorded |
+| [0009](0009-visibility.md) | Visibility | accepted | Not recorded |
+| [0010](0010-publishing-is-allowed.md) | Publishing is allowed | accepted | 2026-11-26 |
+| [0011](0011-name-dev-autopilot.md) | Name: Dev Autopilot | accepted | 2026-11-26 |
 | [0012](0012-issue-loop-trust-rules.md) | Issue loop trust rules | proposed | 2026-11-30 |
+| [0013](0013-event-log-per-task.md) | Event log per task | proposed | 2026-12-02 |
+| [0014](0014-second-opinion-reviewer.md) | Second-opinion reviewer on a different model | accepted | 2026-12-02 |
+| [0015](0015-project-data-lives-in-a-per-user-workspace.md) | Project data lives in a per-user workspace | accepted | 2026-11-26 |
+| [0016](0016-pool-jobs-runs-and-schedule-live-in-the-workspace-database.md) | Pool, jobs, runs and schedule live in the workspace database | accepted | 2026-11-26 |
+| [0017](0017-local-tasks-are-the-hub-trackers-sync-to-them.md) | Local tasks are the hub; trackers sync to them | accepted | 2026-11-26 |
+| [0018](0018-azure-devops-write-back-is-idempotent-draft-only-and-checked.md) | Azure DevOps write-back is idempotent, draft-only and checked in words | accepted | 2026-11-26 |
+| [0019](0019-the-ui-is-a-local-minimal-api-with-static-pages.md) | The UI is a local minimal API with static pages | accepted | 2026-11-26 |
+| [0020](0020-adding-a-project-starts-from-an-analysis-of-the-folder.md) | Adding a project starts from an analysis of the folder | accepted | 2026-11-26 |
+| [0021](0021-start-the-azure-cli-by-its-full-path-import-is-read-only.md) | Start the Azure CLI by its full path; import is read only | accepted | 2026-11-26 |
+| [0022](0022-rename-the-product-to-autopilot.md) | Rename the product to Autopilot | accepted | 2026-11-27 |
+| [0023](0023-the-ui-needs-no-sign-in-on-this-computer.md) | The UI needs no sign-in on this computer | accepted | 2026-11-27 |
+| [0024](0024-unattended-pool-pool-master-and-integration-branch.md) | Unattended pool, pool master and integration branch | accepted | 2026-11-28 |
+| [0025](0025-external-systems-are-tools-of-the-agent-built-when-someone.md) | External systems are tools of the agent, built when someone asks | accepted | 2026-11-28 |
+| [0026](0026-pool-tasks-do-not-wait-for-each-other-s-files-conflicts-are.md) | Pool tasks do not wait for each other's files; conflicts are resolved before the gate | accepted | 2026-11-29 |
+| [0027](0027-a-task-is-not-triaged-while-its-dependency-is-still-open.md) | A task is not triaged while its dependency is still open | accepted | 2026-11-29 |
+| [0028](0028-a-big-task-runs-as-vertical-slices-on-one-branch-not-as-new.md) | A big task runs as vertical slices on one branch, not as new items | accepted | 2026-11-29 |
+| [0029](0029-review-findings-need-evidence-and-code-drops-the-rest.md) | Review findings need evidence, and code drops the rest | accepted | 2026-12-03 |
+| [0031](0031-the-approval-tier-of-a-change-is-advice-computed-from-its-paths.md) | The approval tier of a change is advice, computed from its paths | accepted | 2026-12-03 |
+| [0030](0030-knowledge-base-changes-go-to-a-kb-updates-branch-and-a-draft-pull-request.md) | Knowledge base changes go to a kb/updates branch and a draft pull request | accepted | 2026-11-28 |
+| [0032](0032-a-secret-goes-only-to-its-own-host-checked-in-code.md) | A secret goes only to its own host, checked in code | accepted | 2026-12-03 |
+| [0033](0033-task-events-go-to-another-system-through-a-command-hook-and-an-outbox.md) | Task events go to another system through a command hook and an outbox | accepted | 2026-12-03 |
+| [0034](0034-a-gate-command-that-times-out-is-an-infrastructure-stop-not-a-task-failure.md) | A gate command that times out is an infrastructure stop, not a task failure | accepted | 2026-12-03 |
+| [0035](0035-line-comments-on-a-diff-are-mirrored-to-azure-devops-and-start-a-rework-only-after-a-confirm.md) | Line comments on a diff are mirrored to Azure DevOps and start a rework only after a confirm | accepted | 2026-12-03 |
+| [0036](0036-in-autopilot-mode-a-question-the-answer-did-not-settle-gets-its-default-instead-of-a-park.md) | In Autopilot mode a question the answer did not settle gets its default instead of a park | accepted | 2026-12-05 |
+| [0037](0037-a-failed-helper-run-or-a-held-lock-does-not-use-a-tasks-retry.md) | A failed helper run or a held lock does not use a task's retry | accepted | 2026-12-05 |
+| [0038](0038-several-build-and-test-commands-as-one-chained-line.md) | Several build and test commands as one chained line | proposed | 2026-12-02 |
+| [0039](0039-knowledge-has-a-size-capped-quickstart-and-a-generated-fix-index.md) | Knowledge has a size-capped quickstart and a generated fix index | proposed | 2026-12-04 |
+| [0040](0040-knowledge-keeper-prompt-changes-pass-a-held-out-check-run-by-the-reviewer.md) | Knowledge keeper prompt changes pass a held-out check run by the reviewer | proposed | 2026-12-04 |
+| [0041](0041-review-severity-only-important-findings-block.md) | Review severity: only important findings block | proposed | 2026-12-03 |
+| [0042](0042-the-quickstart-entry-is-first-and-changed-only-through-keeper-proposals.md) | The quickstart entry is placed first and changed only through keeper proposals | proposed | 2026-12-04 |
+| [0043](0043-runner-failure-kind-is-additive.md) | Runner failure kind is additive; the error text stays | proposed | 2026-12-03 |
+| [0044](0044-a-dependent-waits-for-its-root-and-is-parked-only-when-the-root-is-left-for-a-person.md) | A dependent waits for its root and is parked only when the root is left for a person | accepted | 2026-12-05 |
+| [0045](0045-the-master-decision-limit-is-a-sliding-window-that-holds-tasks-in-the-queue.md) | The master decision limit is a sliding window that holds tasks in the queue | accepted | 2026-12-05 |
+| [0046](0046-a-task-has-a-total-budget-and-a-final-outcome-without-a-person.md) | A task has a total budget and a final outcome without a person | accepted | 2026-12-05 |
+| [0047](0047-git-reads-run-in-process-with-libgit2.md) | Git reads run in-process with libgit2 | accepted | 2026-12-06 |
+| [0048](0048-unreached-task-merges-are-carried-into-a-new-integration-branch.md) | Unreached task merges are carried into a new integration branch | accepted | 2026-12-05 |
+| [0049](0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md) | The implementer may git rm files inside its writable paths | accepted | 2026-12-06 |
+| [0050](0050-the-pool-takes-no-new-task-while-too-many-wait-for-you.md) | The pool takes no new task while too many tasks wait for you | accepted | 2026-12-06 |
+| [0051](0051-a-merge-that-finds-the-integration-branch-checked-out-is-not-a-failure-of-the-task.md) | A merge that finds the integration branch checked out is not a failure of the task | accepted | 2026-12-06 |
+| [0052](0052-the-gate-does-not-build-for-a-rejection-it-already-knows.md) | The gate does not build for a rejection it already knows, a cut-off test run is not judged, and waiting is not the task's time | accepted | 2026-12-06 |
+| [0053](0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md) | The pool renumbers a task's ADR when its number is taken | accepted | 2026-12-06 |
+| [0054](0054-the-self-check-writes-task-signals-and-the-master-decides-once-per-problem.md) | The self-check writes task signals, and the master decides once per problem | accepted | 2026-12-06 |
+| [0055](0055-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md) | A scheduled run may call the Autopilot CLI of its own project | accepted | 2026-12-06 |
+| [0056](0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md) | A small change after a passed gate is a delta attempt on the gated head | accepted | 2026-12-06 |
+| [0057](0057-a-scheduled-run-may-add-process-improvement-tasks-and-read-its-run-folders.md) | A scheduled run may add process-improvement tasks, move them in the pool and read its run folders | accepted | 2026-12-06 |
+| [0058](0058-built-in-paths-that-always-need-a-person.md) | Built-in paths that always need a person | accepted | 2026-12-06 |
+| [0059](0059-a-rewritten-task-starts-from-base-and-a-red-base-or-a-usage-limit-is-not-an-attempt.md) | A rewritten task starts from base, and a red base or a usage limit is not an attempt | accepted | 2026-12-06 |
+| [0060](0060-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
+| [0061](0061-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
+
+Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
+are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
+in its Context.

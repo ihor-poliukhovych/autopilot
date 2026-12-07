@@ -8,7 +8,7 @@ namespace Autopilot.Core.Knowledge;
 public sealed class KbProposalException(string message) : Exception(message);
 
 /// <summary>
-/// Applies a pending proposal to the knowledge base files as an uncommitted change. It writes only after every
+/// Applies a pending proposal to the knowledge base files in the given folder. It writes only after every
 /// check passed, marks the proposal accepted in the store last, and never runs git.
 /// </summary>
 public static partial class KbProposalApplier
@@ -22,21 +22,27 @@ public static partial class KbProposalApplier
             throw new KbProposalException($"Proposal {id} is {proposal.Status.ToString().ToLowerInvariant()}, not pending.");
         }
 
+        if (proposal.NeedsRewrite)
+        {
+            throw new KbProposalException($"Proposal {id} needs a rewrite and cannot be applied: {proposal.RewriteReason}");
+        }
+
         var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
         var exists = File.Exists(full);
         string text;
         switch (proposal.Kind)
         {
+            case KbProposalKind.NewEntry when IsAdrPath(proposal.TargetPath):
+                // An ADR follows docs/adr/template.md, which has no front matter: write it as proposed, under a free number.
+                (full, text) = FreeAdrNumber(full, proposal.Content.TrimEnd() + "\n");
+                break;
             case KbProposalKind.NewEntry:
                 if (exists)
                 {
                     throw new KbProposalException($"'{proposal.TargetPath}' already exists; a new entry would overwrite it.");
                 }
 
-                // An ADR follows docs/adr/template.md, which has no front matter: write it as proposed.
-                text = IsAdrPath(proposal.TargetPath)
-                    ? proposal.Content.TrimEnd() + "\n"
-                    : WithFrontMatter(proposal.Content, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
+                text = WithFrontMatter(proposal.Content, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
                 break;
             case KbProposalKind.ChangeEntry:
                 text = WithFrontMatter(ApplyDiff(ReadExisting(full, proposal.TargetPath, exists), proposal.Content), proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
@@ -54,6 +60,36 @@ public static partial class KbProposalApplier
         }
 
         return store.Get(id) ?? proposal;
+    }
+
+    /// <summary>
+    /// Why a proposal cannot be applied to the current files, or null when it can. A change whose diff does not match,
+    /// a new entry over an existing file and a missing target are the cases; nothing is written.
+    /// </summary>
+    public static string? CannotApplyReason(string projectRoot, KbProposal proposal, string? kbPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(proposal);
+        try
+        {
+            var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
+            var exists = File.Exists(full);
+            switch (proposal.Kind)
+            {
+                case KbProposalKind.NewEntry when exists && !IsAdrPath(proposal.TargetPath):
+                    return $"'{proposal.TargetPath}' already exists; a new entry would overwrite it.";
+                case KbProposalKind.ChangeEntry:
+                    _ = ApplyDiff(ReadExisting(full, proposal.TargetPath, exists), proposal.Content);
+                    break;
+                case KbProposalKind.MarkStale when !exists:
+                    return $"The knowledge base file '{proposal.TargetPath}' does not exist.";
+            }
+
+            return null;
+        }
+        catch (KbProposalException e)
+        {
+            return e.Message;
+        }
     }
 
     /// <summary>Marks a pending proposal rejected. No file is touched.</summary>
@@ -113,6 +149,40 @@ public static partial class KbProposalApplier
     public static bool IsAdrPath(string path) =>
         KnowledgeScanner.Normalize(path).StartsWith(KnowledgeScanner.AdrPath + "/", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// The path and text of a new ADR under a number no other record in its folder has. Proposals made at the same time
+    /// all pick the next number they saw, so two of them, or one and a record that reached the base branch meanwhile,
+    /// can name the same number: such a record gets the next free one, in its file name and its "# NNNN." heading.
+    /// </summary>
+    private static (string Full, string Text) FreeAdrNumber(string full, string text)
+    {
+        var folder = Path.GetDirectoryName(full)!;
+        var name = Path.GetFileName(full);
+        var match = AdrFileName().Match(name);
+        if (!match.Success || !Directory.Exists(folder))
+        {
+            return (full, text);
+        }
+
+        var number = match.Groups[1].Value;
+        var taken = Directory.EnumerateFiles(folder, "*.md")
+            .Select(f => AdrFileName().Match(Path.GetFileName(f)))
+            .Where(m => m.Success)
+            .Select(m => m.Groups[1].Value)
+            .ToList();
+        if (!taken.Contains(number, StringComparer.Ordinal))
+        {
+            return (full, text);
+        }
+
+        var free = (taken.Select(n => int.Parse(n, CultureInfo.InvariantCulture)).Max() + 1).ToString("0000", CultureInfo.InvariantCulture);
+        var heading = new Regex(@"^#\s+" + number + @"\.", RegexOptions.Multiline);
+        return (Path.Combine(folder, free + name[number.Length..]), heading.Replace(text, "# " + free + ".", 1));
+    }
+
+    [GeneratedRegex(@"^(\d{4})-.+\.md$")]
+    private static partial Regex AdrFileName();
+
     private static bool Inside(string full, string folder) =>
         full.StartsWith(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
@@ -120,7 +190,7 @@ public static partial class KbProposalApplier
         exists ? File.ReadAllText(full) : throw new KbProposalException($"The knowledge base file '{target}' does not exist.");
 
     /// <summary>Applies a unified diff to text. Throws when a hunk does not match.</summary>
-    internal static string ApplyDiff(string text, string diff)
+    public static string ApplyDiff(string text, string diff)
     {
         var crlf = text.Contains("\r\n", StringComparison.Ordinal);
         var normalized = text.Replace("\r\n", "\n", StringComparison.Ordinal);
@@ -141,6 +211,16 @@ public static partial class KbProposalApplier
             var header = HunkHeader().Match(patch[i]);
             if (!header.Success)
             {
+                if (patch[i].StartsWith("@@", StringComparison.Ordinal))
+                {
+                    hunks++;
+                    i++;
+                    var (next, change) = ApplyByContent(lines, patch, ref i, cursor, hunks);
+                    cursor = next;
+                    delta += change;
+                    continue;
+                }
+
                 i++;
                 continue;
             }
@@ -200,6 +280,75 @@ public static partial class KbProposalApplier
         }
 
         return crlf ? result.Replace("\n", "\r\n", StringComparison.Ordinal) : result;
+    }
+
+    /// <summary>
+    /// Applies a hunk whose header has no line numbers (for example "@@ ## Section"): it runs to the next "@@" line or the end,
+    /// and its old block is found by content, after the previous hunk. Returns the new cursor and the change in line count.
+    /// </summary>
+    private static (int Cursor, int Change) ApplyByContent(List<string> lines, string[] patch, ref int i, int cursor, int hunk)
+    {
+        var end = i;
+        while (end < patch.Length && !patch[end].StartsWith("@@", StringComparison.Ordinal))
+        {
+            end++;
+        }
+
+        while (end > i && patch[end - 1].Length == 0)
+        {
+            end--;
+        }
+
+        List<string> oldBlock = [];
+        List<string> newBlock = [];
+        for (; i < end; i++)
+        {
+            var line = patch[i];
+            if (line.StartsWith('\\'))
+            {
+                continue;
+            }
+
+            var body = line.Length == 0 ? "" : line[1..];
+            switch (line.Length == 0 ? ' ' : line[0])
+            {
+                case ' ': oldBlock.Add(body); newBlock.Add(body); break;
+                case '-': oldBlock.Add(body); break;
+                case '+': newBlock.Add(body); break;
+                default: throw new KbProposalException($"The diff is malformed near '{line}'.");
+            }
+        }
+
+        while (i < patch.Length && patch[i].Length == 0 && (i + 1 >= patch.Length || !patch[i + 1].StartsWith("@@", StringComparison.Ordinal)))
+        {
+            i++;
+        }
+
+        var first = oldBlock.Count > 0 ? oldBlock[0] : "";
+        var at = -1;
+        for (var k = cursor; oldBlock.Count > 0 && k + oldBlock.Count <= lines.Count; k++)
+        {
+            if (!Matches(lines, oldBlock, k))
+            {
+                continue;
+            }
+
+            if (at >= 0)
+            {
+                throw new KbProposalException($"The diff does not apply: hunk {hunk} matches the file in more than one place (first old line: '{first}').");
+            }
+
+            at = k;
+        }
+
+        if (at < 0)
+        {
+            throw new KbProposalException($"The diff does not apply: hunk {hunk} does not match the file (first old line: '{first}').");
+        }
+
+        lines.RemoveRange(at, oldBlock.Count);
+        lines.InsertRange(at, newBlock);
+        return (at + newBlock.Count, newBlock.Count - oldBlock.Count);
     }
 
     private static int Find(List<string> lines, List<string> block, int expected, int cursor)

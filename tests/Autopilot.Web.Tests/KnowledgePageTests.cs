@@ -45,6 +45,22 @@ public sealed class KnowledgePageTests
     internal static string[] Strings(JsonElement e) => [.. e.EnumerateArray().Select(x => x.GetString() ?? "")];
 
     [Fact]
+    public void The_system_group_comes_first_and_a_generated_page_has_a_chip_a_source_link_and_no_edit_or_delete_button()
+    {
+        if (Run("system") is not { } r) return;
+        Assert.Equal(["G:System", "E:Pipeline", "E:Agent roles", "G:Rules"], Strings(r.GetProperty("rows")));
+        Assert.Equal("5 entries", r.GetProperty("count").GetString());
+        Assert.Equal("generated", r.GetProperty("chip").GetString());
+        Assert.Equal("#/p/demo/settings", r.GetProperty("source").GetString());
+        Assert.True(r.GetProperty("sourceInBar").GetBoolean(), "a generated page says so in a bar with the source button");
+        Assert.Contains("Generated, read only", r.GetProperty("barText").GetString());
+        Assert.False(r.GetProperty("edit").GetBoolean());
+        Assert.False(r.GetProperty("remove").GetBoolean());
+        Assert.True(r.GetProperty("addSkill").GetBoolean());
+        Assert.Equal(1, r.GetProperty("starterPosts").GetInt32());
+    }
+
+    [Fact]
     public void The_tree_groups_entries_by_kind_with_counts_and_keeps_the_proposals_on_the_right()
     {
         if (Run("tree") is not { } r) return;
@@ -53,18 +69,150 @@ public sealed class KnowledgePageTests
         Assert.Equal(["G:Rules", "E:Build steps", "E:Coding style", "G:Glossary", "E:Words we use", "G:Decisions (ADR)", "E:Store tasks as files", "G:Notes", "E:Scratch"],
             Strings(r.GetProperty("rows")));
         Assert.Equal(["2", "1", "1", "1"], Strings(r.GetProperty("groupCounts")));
-        Assert.Equal(["code", "style"], Strings(r.GetProperty("tags")));
+        Assert.Empty(Strings(r.GetProperty("tags")));
         Assert.Equal("tree", r.GetProperty("role").GetString());
         Assert.True(r.GetProperty("proposalsShown").GetBoolean());
         Assert.Equal("true", r.GetProperty("proposalsPressed").GetString());
     }
 
     [Fact]
-    public void The_proposals_button_shows_how_many_proposals_wait()
+    public void Changed_this_week_is_the_first_group_with_the_last_seven_days_newest_first_and_the_entries_stay_in_their_kind_group()
+    {
+        if (Run("recent") is not { } r) return;
+        Assert.Equal("G:Changed this week", r.GetProperty("first").GetString());
+        // 6 Dec is today: 5 Dec yesterday, 30 Nov is 6 days back (in), 29 Nov is 7 days back (out), a future date and a bad date are out.
+        Assert.Equal(["Today one", "Yesterday one", "Edge"], Strings(r.GetProperty("recentTitles")));
+        var dates = r.GetProperty("dates").EnumerateArray().ToList();
+        Assert.Equal(["today", "yesterday", "Nov 30"], [.. dates.Select(d => d.GetProperty("text").GetString()!)]);
+        Assert.Equal(["Updated 2026-12-06", "Updated 2026-12-05", "Updated 2026-11-30"], [.. dates.Select(d => d.GetProperty("title").GetString()!)]);
+        Assert.Equal("1", r.GetProperty("groupLevel").GetString());
+        Assert.Equal("true", r.GetProperty("expanded").GetString());
+        Assert.Equal("3", r.GetProperty("groupCount").GetString());
+        Assert.Equal("3 entries", r.GetProperty("groupCountLabel").GetString());
+        Assert.Equal([false, false, true], [.. r.GetProperty("recentEnd").EnumerateArray().Select(x => x.GetBoolean())]);
+        Assert.Equal(2, r.GetProperty("todayRowsTotal").GetInt32());
+        Assert.Equal("8 entries", r.GetProperty("count").GetString());
+        Assert.Equal(["2", "6"], Strings(r.GetProperty("kindGroupCounts")));
+        var closed = Strings(r.GetProperty("closed"));
+        Assert.Equal(["G:Changed this week", "G:Rules"], closed.Take(2));
+        Assert.Contains("recent", r.GetProperty("stored").GetString());
+        Assert.Equal(["G:Rules", "E:Old", "G:Notes", "E:None"], Strings(r.GetProperty("noneRows")));
+        Assert.Equal(0, r.GetProperty("noneDates").GetInt32());
+        Assert.Equal(["a", "b"], Strings(r.GetProperty("weekHelper")));
+        Assert.Equal(["2026-12-01", "(null)"], [.. r.GetProperty("flat").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "(null)" : x.GetString()!)]);
+    }
+
+    [Fact]
+    public void An_entry_with_a_summary_shows_it_on_a_second_line_and_other_rows_are_unchanged()
+    {
+        if (Run("summary") is not { } r) return;
+        Assert.Equal(["Tests fail only under load", "(null)", "<b>bold</b> long text", "(null)"],
+            [.. r.GetProperty("flat").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "(null)" : x.GetString()!)]);
+        var a = r.GetProperty("a");
+        Assert.Contains("has-summary", a.GetProperty("cls").GetString());
+        Assert.Equal("Tests fail only under load", a.GetProperty("summary").GetString());
+        Assert.Equal("Tests fail only under load", a.GetProperty("title").GetString());
+        Assert.True(a.GetProperty("textWrapper").GetBoolean());
+        Assert.True(a.GetProperty("titleInWrapper").GetBoolean());
+        Assert.False(a.GetProperty("titleDirect").GetBoolean());
+        Assert.Equal("<b>bold</b> long text", r.GetProperty("markup").GetProperty("summary").GetString());
+        foreach (var name in new[] { "blank", "plain" })
+        {
+            var row = r.GetProperty(name);
+            Assert.DoesNotContain("has-summary", row.GetProperty("cls").GetString());
+            Assert.Equal(JsonValueKind.Null, row.GetProperty("summary").ValueKind);
+            Assert.False(row.GetProperty("textWrapper").GetBoolean());
+            Assert.True(row.GetProperty("titleDirect").GetBoolean());
+        }
+
+        Assert.StartsWith("docs/knowledge/", r.GetProperty("plain").GetProperty("title").GetString());
+        Assert.Equal(0, r.GetProperty("groupSummaries").GetInt32());
+        Assert.Equal(1, r.GetProperty("systemRows").GetInt32());
+        Assert.Equal(0, r.GetProperty("systemSummaries").GetInt32());
+    }
+
+    [Fact]
+    public void The_summary_line_css_is_one_muted_line_with_an_ellipsis_scoped_to_the_knowledge_tree()
+    {
+        var css = File.ReadAllText(Find("src", "Autopilot.Web", "wwwroot", "app.css"));
+        var rule = css.Split('\n').Single(l => l.StartsWith(".kb-tree .kb-entry-summary"));
+        Assert.Contains("white-space: nowrap", rule);
+        Assert.Contains("overflow: hidden", rule);
+        Assert.Contains("text-overflow: ellipsis", rule);
+        Assert.Contains("color: var(--muted)", rule);
+    }
+
+    [Fact]
+    public void The_proposals_row_and_the_bar_show_how_many_proposals_wait()
     {
         if (Run("waiting") is not { } r) return;
-        Assert.Equal("Proposals", r.GetProperty("none").GetString());
-        Assert.Equal("Proposals (3)", r.GetProperty("three").GetString());
+        var none = r.GetProperty("none");
+        Assert.Equal("Proposals to review", none.GetProperty("label").GetString());
+        Assert.True(none.GetProperty("countHidden").GetBoolean());
+        Assert.True(none.GetProperty("barHidden").GetBoolean());
+        Assert.Contains("Nothing waits for you", none.GetProperty("pane").GetString());
+        var three = r.GetProperty("three");
+        Assert.Equal("3", three.GetProperty("count").GetString());
+        Assert.Equal("3 proposals wait for you", three.GetProperty("bar").GetString());
+        Assert.False(three.GetProperty("barHidden").GetBoolean());
+    }
+
+    [Fact]
+    public void Each_proposal_is_one_bar_named_by_its_entry_the_first_is_open_and_after_a_decision_the_next_opens()
+    {
+        if (Run("proposals") is not { } r) return;
+        var first = r.GetProperty("first").EnumerateArray().ToArray();
+        Assert.Equal("Change “Coding style”", first[0].GetProperty("title").GetString());
+        Assert.Equal("New entry “Release checklist”", first[1].GetProperty("title").GetString());
+        Assert.Equal("Needs a rewrite: new entry “X”", first[2].GetProperty("title").GetString());
+        Assert.Equal(["true", "false", "false"], first.Select(c => c.GetProperty("open").GetString() ?? "").ToArray());
+        Assert.Equal(14, first[0].GetProperty("diffLines").GetInt32());
+        Assert.Equal(0, first[1].GetProperty("diffLines").GetInt32());
+        Assert.Equal("bt p", first[0].GetProperty("acceptClass").GetString());
+        Assert.Equal("bt", first[0].GetProperty("rejectClass").GetString());
+        Assert.False(first[2].GetProperty("accept").GetBoolean(), "a proposal that needs a rewrite cannot be accepted");
+        Assert.Equal("It names files the branch does not have.", first[2].GetProperty("why").GetString());
+        Assert.Contains("from #10 #11", first[1].GetProperty("meta").GetString());
+        Assert.Contains("+17 −1", first[0].GetProperty("meta").GetString());
+
+        Assert.Equal(20, r.GetProperty("allLines").GetInt32());
+        Assert.Equal(["false", "true", "false"], Strings(r.GetProperty("switched")));
+        Assert.Equal(["false", "false", "false"], Strings(r.GetProperty("closedAll")));
+        var saving = r.GetProperty("saving");
+        Assert.Equal("true", saving.GetProperty("busy").GetString());
+        Assert.Equal("Saving to the pull request…", saving.GetProperty("status").GetString());
+        Assert.True(saving.GetProperty("acceptGone").GetBoolean(), "the item says it is saving in place of its buttons");
+        Assert.All(saving.GetProperty("othersDisabled").EnumerateArray(), b => Assert.True(b.GetBoolean(), "no other decision starts while one saves"));
+        var after = r.GetProperty("afterAccept");
+        Assert.Equal(["New entry “Release checklist”", "Needs a rewrite: new entry “X”"], Strings(after.GetProperty("titles")));
+        Assert.Equal(["true", "false"], Strings(after.GetProperty("open")));
+        Assert.Equal("2", after.GetProperty("count").GetString());
+        Assert.Equal("2 proposals wait for you", after.GetProperty("bar").GetString());
+    }
+
+    [Fact]
+    public void A_proposal_that_no_longer_fits_its_file_says_why_and_offers_Reject_only()
+    {
+        if (Run("stale") is not { } r) return;
+        Assert.Equal("Out of date: change “Coding style”", r.GetProperty("title").GetString());
+        Assert.Contains("The file changed after this was written", r.GetProperty("why").GetString());
+        Assert.Contains("hunk 1 does not match the file", r.GetProperty("why").GetString());
+        Assert.False(r.GetProperty("accept").GetBoolean(), "a proposal that cannot apply has no Accept");
+        Assert.True(r.GetProperty("reject").GetBoolean());
+    }
+
+    [Fact]
+    public void Changes_pending_in_the_pull_request_are_one_line_in_the_bar_a_dot_on_the_row_and_a_bar_on_the_entry()
+    {
+        if (Run("pending") is not { } r) return;
+        Assert.Equal("2 changes pending in PR #175 ▾", r.GetProperty("button").GetString());
+        Assert.True(r.GetProperty("listHidden").GetBoolean(), "the file list is closed until asked for");
+        Assert.True(r.GetProperty("listShown").GetBoolean());
+        Assert.Equal("true", r.GetProperty("expanded").GetString());
+        Assert.Equal(["modified docs/knowledge/coding-style.md", "added docs/knowledge/new.md"], Strings(r.GetProperty("files")));
+        Assert.Equal("Pending in PR #175", r.GetProperty("dot").GetString());
+        Assert.Contains("A change waits: Pending in PR #175", r.GetProperty("bar").GetString());
+        Assert.Equal("https://example.com/pr/175", r.GetProperty("barLink").GetString());
     }
 
     [Fact]
@@ -135,7 +283,7 @@ public sealed class KnowledgePageTests
         if (Run("delete") is not { } r) return;
         Assert.False(r.GetProperty("adrHasDelete").GetBoolean(), "a decision record outside docs/knowledge cannot be deleted");
         Assert.True(r.GetProperty("nextToEdit").GetBoolean());
-        Assert.Contains("danger", r.GetProperty("deleteClass").GetString());
+        Assert.Equal("bt dz", r.GetProperty("deleteClass").GetString());
         Assert.Contains("No other entry links to it.", r.GetProperty("lonelyText").GetString());
 
         var asked = r.GetProperty("asked");
@@ -163,7 +311,7 @@ public sealed class KnowledgePageTests
 
         var done = r.GetProperty("afterDelete");
         Assert.Equal(2, done.GetProperty("deletes").GetArrayLength());
-        Assert.Equal("Deleted docs/knowledge/coding-style.md (not committed).", done.GetProperty("toast").GetString());
+        Assert.Equal("Deleted docs/knowledge/coding-style.md. Not committed: this project has no remote, so the files stay as uncommitted changes.", done.GetProperty("toast").GetString());
         Assert.True(done.GetProperty("treeReloaded").GetBoolean());
         Assert.False(done.GetProperty("reader").GetBoolean());
         Assert.True(done.GetProperty("proposals").GetBoolean());
@@ -178,8 +326,11 @@ public sealed class KnowledgePageTests
         Assert.Equal("Coding style", first.GetProperty("title").GetString());
         Assert.Equal("Rules", first.GetProperty("kind").GetString());
         Assert.Equal(["code", "style"], Strings(first.GetProperty("tags")));
-        Assert.Equal(["Status", "Updated", "Context"], Strings(first.GetProperty("facts")));
-        Assert.Equal("From tasks #12", first.GetProperty("sources").GetString());
+        Assert.Equal(["Status", "Updated", "Context", "Sources"], Strings(first.GetProperty("facts")));
+        Assert.Equal("active · updated 2026-11-01 · in the context of every task · from #12", first.GetProperty("factsText").GetString());
+        Assert.Equal("from #12", first.GetProperty("sources").GetString());
+        Assert.True(first.GetProperty("table").GetBoolean(), "a markdown table renders as a table");
+        Assert.True(first.GetProperty("noBar").GetBoolean(), "a plain entry has no next-step bar");
         Assert.Equal(["Build steps"], Strings(first.GetProperty("linksTo")));
         Assert.Contains("None.", first.GetProperty("linkedFromEmpty").GetString());
         Assert.True(first.GetProperty("proposalsGone").GetBoolean());
@@ -339,14 +490,16 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
-    public void The_tab_order_follows_the_visual_order_header_search_tree_entry_editor_actions()
+    public void The_tab_order_follows_the_visual_order_bar_search_proposals_tree_entry_editor_actions()
     {
         if (Run("aria") is not { } r) return;
         var read = Strings(r.GetProperty("readOrder")).ToList();
         int At(List<string> order, string name) { var i = order.IndexOf(name); Assert.True(i >= 0, $"{name} is not focusable: {string.Join(", ", order)}"); return i; }
-        Assert.True(At(read, "kb-proposals-btn") < At(read, "kb-new"));
+        Assert.True(At(read, "kb-analysis-btn") < At(read, "kb-add-skill"));
+        Assert.True(At(read, "kb-add-skill") < At(read, "kb-new"));
         Assert.True(At(read, "kb-new") < At(read, "kb-search"));
-        Assert.True(At(read, "kb-search") < At(read, "tree-row"));
+        Assert.True(At(read, "kb-search") < At(read, "kb-proposals-btn"));
+        Assert.True(At(read, "kb-proposals-btn") < At(read, "tree-row"));
         Assert.True(read.LastIndexOf("tree-row") < At(read, "kb-back"));
         Assert.True(At(read, "kb-back") < At(read, "kb-edit"));
         Assert.True(At(read, "kb-edit") < At(read, "kb-delete"));
@@ -397,6 +550,170 @@ public sealed class KnowledgePageTests
         Assert.DoesNotMatch(@"#[0-9a-fA-F]{3,8}\b", kb);
         Assert.DoesNotMatch(@"\b(rgb|rgba|hsl|hsla|oklch)\(", kb);
         Assert.DoesNotMatch(@"(color|background|border-color|outline)\s*:\s*(white|black|red|blue|green|gray|grey)\b", kb);
+    }
+
+    [Fact]
+    public void The_ask_row_sits_under_the_proposals_row_opens_the_pane_with_its_form_and_hides_while_searching()
+    {
+        if (Run("ask-row") is not { } r) return;
+        var order = r.GetProperty("order").EnumerateArray().Select(x => x.GetInt32()).ToArray();
+        Assert.True(order[0] >= 0, "the proposals row is there");
+        Assert.Equal([1, 1], [order[1] - order[0], order[2] - order[1]]); // proposals row, then the Ask row, then the tree
+        var before = r.GetProperty("before");
+        Assert.Equal("false", before.GetProperty("pressed").GetString());
+        Assert.Equal("Ask a question", before.GetProperty("label").GetString());
+        Assert.Equal("kb-nav", before.GetProperty("cls").GetString());
+        Assert.True(before.GetProperty("icon").GetBoolean());
+        Assert.False(before.GetProperty("pane").GetBoolean());
+        Assert.True(r.GetProperty("proposalsView").GetBoolean(), "the queue is the default right pane");
+        var after = r.GetProperty("after");
+        Assert.Equal("true", after.GetProperty("pressed").GetString());
+        Assert.Equal("false", after.GetProperty("proposalsPressed").GetString());
+        Assert.True(after.GetProperty("proposalsGone").GetBoolean());
+        var pane = r.GetProperty("pane");
+        Assert.Equal("region", pane.GetProperty("role").GetString());
+        Assert.Equal(pane.GetProperty("headingId").GetString(), pane.GetProperty("labelled").GetString());
+        Assert.Equal("Ask the knowledge base", pane.GetProperty("heading").GetString());
+        Assert.False(string.IsNullOrWhiteSpace(pane.GetProperty("sub").GetString()));
+        Assert.Equal("Your question", pane.GetProperty("label").GetString());
+        Assert.Equal(pane.GetProperty("inputId").GetString(), pane.GetProperty("labelFor").GetString());
+        Assert.Equal("500", pane.GetProperty("maxlength").GetString());
+        Assert.Equal("For example: why does the gate build on a clean checkout?", pane.GetProperty("placeholder").GetString());
+        Assert.Equal("0 / 500", pane.GetProperty("count").GetString());
+        Assert.Equal("One Sonnet run, at most 20 steps.", pane.GetProperty("hint").GetString());
+        Assert.Equal(1, pane.GetProperty("primary").GetInt32());
+        Assert.Equal("Ask", pane.GetProperty("primaryLabel").GetString());
+        Assert.True(pane.GetProperty("submitDisabled").GetBoolean(), "Ask is disabled while the box is empty");
+        Assert.True(pane.GetProperty("focus").GetBoolean(), "focus goes to the box when the pane opens");
+        Assert.Equal("#/p/demo/knowledge/ask", r.GetProperty("address").GetString());
+        Assert.True(r.GetProperty("hiddenInSearch").GetProperty("ask").GetBoolean());
+        Assert.True(r.GetProperty("hiddenInSearch").GetProperty("proposals").GetBoolean());
+        Assert.False(r.GetProperty("shownAgain").GetBoolean());
+        var routed = r.GetProperty("routed");
+        Assert.True(routed.GetProperty("pane").GetBoolean());
+        Assert.Equal("true", routed.GetProperty("pressed").GetString());
+        Assert.False(routed.GetProperty("proposals").GetBoolean());
+        Assert.Equal("entry", routed.GetProperty("screen").GetString());
+        Assert.Equal(["ask", null, null, "docs/knowledge/a.md"], r.GetProperty("fromRest").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void A_question_runs_with_a_status_line_and_Cancel_then_shows_the_answer_with_numbered_sources_that_open_in_the_reader()
+    {
+        if (Run("ask-answer") is not { } r) return;
+        Assert.Equal("48 / 500",r.GetProperty("typed").GetProperty("count").GetString());
+        Assert.False(r.GetProperty("typed").GetProperty("disabled").GetBoolean());
+        Assert.Equal(0, r.GetProperty("afterEnter").GetInt32());
+        var running = r.GetProperty("running");
+        Assert.Equal(1, running.GetProperty("calls").GetInt32());
+        Assert.Equal("Why does the gate build on a clean checkout?", running.GetProperty("body").GetProperty("question").GetString());
+        Assert.True(running.GetProperty("readonly").GetBoolean());
+        Assert.True(running.GetProperty("submitDisabled").GetBoolean());
+        Assert.Equal("status", running.GetProperty("status").GetString());
+        Assert.Equal("polite", running.GetProperty("live").GetString());
+        Assert.StartsWith("Reading the knowledge base… ", running.GetProperty("text").GetString());
+        Assert.Contains(" s", running.GetProperty("text").GetString());
+        Assert.Contains("Cancel", running.GetProperty("text").GetString());
+        Assert.True(running.GetProperty("spinner").GetBoolean());
+        Assert.Equal("bt", running.GetProperty("cancel").GetString());
+        Assert.Equal("true", running.GetProperty("busyAttr").GetString());
+        Assert.True(running.GetProperty("treeUsable").GetBoolean(), "the rest of the page stays usable while it runs");
+        Assert.Equal(1, r.GetProperty("stillOne").GetInt32());
+        Assert.True(r.GetProperty("busyGone").GetBoolean());
+        Assert.False(r.GetProperty("readonlyAfter").GetBoolean());
+        Assert.Equal("  Why does the gate build on a clean checkout?  ", r.GetProperty("valueKept").GetString());
+        var answer = r.GetProperty("answer");
+        Assert.Equal("polite", answer.GetProperty("live").GetString());
+        Assert.Equal("Answer to Why does the gate build on a clean checkout?", answer.GetProperty("question").GetString());
+        var html = answer.GetProperty("html").GetString()!;
+        Assert.Contains("clean copy <span class=\"cite\">1</span>", html);
+        Assert.Contains("why <span class=\"cite\">2</span>", html);
+        Assert.Contains("Not a cite [9]", html);
+        Assert.Contains("a[1]", html);
+        Assert.DoesNotContain("<b>x</b>", html);
+        Assert.Equal("Based on 2 sources", answer.GetProperty("heading").GetString());
+        Assert.Equal(["rule", "decision"], Strings(answer.GetProperty("kinds")));
+        Assert.Equal(["1 · Build steps", "2 · Store tasks as files"], Strings(answer.GetProperty("titles")));
+        Assert.Equal(["#/p/demo/knowledge/docs%2Fknowledge%2Farea%2Fbuild.md", "#/p/demo/knowledge/docs%2Fadr%2F0001-storage.md"], Strings(answer.GetProperty("hrefs")));
+        Assert.Equal(["docs/knowledge/area/build.md", "docs/adr/0001-storage.md"], Strings(answer.GetProperty("paths")));
+        Assert.Equal("Answered in 18 s · not saved: it is gone when you leave the page.", answer.GetProperty("foot").GetString());
+        Assert.True(answer.GetProperty("focusKept").GetBoolean(), "focus stays in the box");
+        var opened = r.GetProperty("opened");
+        Assert.Equal("docs/adr/0001-storage.md", opened.GetProperty("reader").GetString());
+        Assert.True(opened.GetProperty("askGone").GetBoolean());
+        Assert.Equal("false", opened.GetProperty("pressed").GetString());
+        var back = r.GetProperty("back");
+        Assert.Equal("  Why does the gate build on a clean checkout?  ", back.GetProperty("value").GetString());
+        Assert.Equal("Answer to Why does the gate build on a clean checkout?", back.GetProperty("question").GetString());
+        Assert.Equal(2, back.GetProperty("sources").GetInt32());
+        Assert.Equal(1, back.GetProperty("calls").GetInt32());
+        Assert.Equal("", r.GetProperty("fresh").GetProperty("value").GetString());
+        Assert.False(r.GetProperty("fresh").GetProperty("answer").GetBoolean(), "a reload clears the answer");
+        Assert.Equal(0, r.GetProperty("stored").GetInt32());
+    }
+
+    [Fact]
+    public void Cancel_and_Esc_keep_the_question_and_the_no_answer_error_and_retry_states_look_as_drawn()
+    {
+        if (Run("ask-states") is not { } r) return;
+        var cancelled = r.GetProperty("cancelled");
+        Assert.False(cancelled.GetProperty("busy").GetBoolean());
+        Assert.Equal("How are release notes written?", cancelled.GetProperty("value").GetString());
+        Assert.False(cancelled.GetProperty("readonly").GetBoolean());
+        Assert.False(cancelled.GetProperty("disabled").GetBoolean());
+        Assert.False(cancelled.GetProperty("answer").GetBoolean());
+        Assert.False(cancelled.GetProperty("error").GetBoolean());
+        Assert.True(cancelled.GetProperty("focus").GetBoolean());
+        Assert.False(r.GetProperty("lateAnswer").GetBoolean(), "the answer of a cancelled run is dropped");
+        Assert.False(r.GetProperty("escaped").GetProperty("busy").GetBoolean());
+        Assert.Equal("How are release notes written?", r.GetProperty("escaped").GetProperty("value").GetString());
+        var none = r.GetProperty("none");
+        Assert.Equal("kb-nb wait", none.GetProperty("bar").GetString());
+        Assert.Contains("The knowledge base has no answer to this", none.GetProperty("text").GetString());
+        Assert.Contains("No entry or decision record covers it. If you know the answer, add it as an entry.", none.GetProperty("text").GetString());
+        Assert.Equal("bt", none.GetProperty("action").GetString());
+        Assert.False(none.GetProperty("answer").GetBoolean());
+        Assert.Equal(0, none.GetProperty("sources").GetInt32());
+        var error = r.GetProperty("error");
+        Assert.Equal("banner bad", error.GetProperty("class").GetString());
+        Assert.Equal("alert", error.GetProperty("role").GetString());
+        Assert.Equal("The question was not answered: Claude Code is not signed in on this computer.", error.GetProperty("text").GetString());
+        Assert.Equal("How are release notes written?", error.GetProperty("value").GetString());
+        Assert.True(error.GetProperty("enabled").GetBoolean(), "Ask can be pressed again");
+        Assert.False(error.GetProperty("answer").GetBoolean(), "a failed request never shows a half answer");
+        Assert.False(error.GetProperty("none").GetBoolean());
+        var retried = r.GetProperty("retried");
+        Assert.False(retried.GetProperty("error").GetBoolean());
+        Assert.True(retried.GetProperty("answer").GetBoolean());
+        Assert.True(r.GetProperty("tooLong").GetBoolean(), "a question over 500 characters is not sent");
+        Assert.True(r.GetProperty("newEntry").GetProperty("askGone").GetBoolean());
+        Assert.True(r.GetProperty("newEntry").GetProperty("editor").GetBoolean());
+    }
+
+    [Fact]
+    public void On_a_phone_the_ask_row_is_in_the_list_screen_and_opens_the_entry_screen_with_Back()
+    {
+        if (Run("ask-phone") is not { } r) return;
+        Assert.Equal("list", r.GetProperty("first").GetString());
+        Assert.True(r.GetProperty("inList").GetBoolean());
+        Assert.Equal("entry", r.GetProperty("opened").GetProperty("screen").GetString());
+        Assert.True(r.GetProperty("opened").GetProperty("backFocus").GetBoolean());
+        Assert.True(r.GetProperty("answered").GetBoolean());
+        Assert.Equal("list", r.GetProperty("afterBack").GetProperty("screen").GetString());
+        Assert.True(r.GetProperty("afterBack").GetProperty("askKept").GetBoolean(), "Back keeps the Ask pane and its answer");
+    }
+
+    [Fact]
+    public void The_ask_styles_use_the_mockup_classes_with_44px_touch_targets_wrapping_paths_and_a_visible_focus_ring()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        foreach (var cls in new[] { ".kb-ask-form", ".kb-ask-input", ".kb-ask-busy", ".kb-ask-answer", ".kb-ask-sources", ".kb-ask-src", ".kb-ask-foot", ".cite" })
+            Assert.Contains(cls + " {", css);
+        Assert.Matches(@"\.kb-ask-input:focus-visible[^{]*\{ outline: 2px solid var\(--blue\);", css);
+        Assert.Matches(@"@media \(max-width: 640px\) \{\s*\.kb-ask-row \.bt\.p \{ flex: 1 1 100%; \}", css);
+        Assert.Matches(@"\.kb-ask-src a \{[^}]*min-height: var\(--h-touch\)", css);
+        Assert.Matches(@"\.kb-ask-busy \.bt, \.kb-ask-row \.bt \{ min-height: var\(--h-touch\); \}", css);
+        Assert.Contains("overflow-wrap: anywhere", css[css.IndexOf(".kb-ask-q {", StringComparison.Ordinal)..][..200]);
     }
 
     [Fact]

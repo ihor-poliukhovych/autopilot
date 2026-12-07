@@ -1,0 +1,168 @@
+using System.Net;
+using System.Text.Json;
+using Autopilot.Core.Scheduling;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>The Automations API (task 585): on and off call the scheduler, a change reinstalls, delete leaves no job, the list order and one time zone.</summary>
+public sealed class ScheduleApiTests
+{
+    private const string Api = "/api/projects/demo/schedules";
+
+    /// <summary>2026-12-01 05:00 UTC in a zone two hours ahead of UTC, so local time is 07:00 and differs from the test machine's own zone.</summary>
+    private sealed class FakeClock : TimeProvider
+    {
+        private static readonly TimeZoneInfo Zone = TimeZoneInfo.CreateCustomTimeZone("Test/Plus2", TimeSpan.FromHours(2), "Plus 2", "Plus 2");
+
+        public override DateTimeOffset GetUtcNow() => new(2026, 12, 1, 5, 0, 0, TimeSpan.Zero);
+
+        public override TimeZoneInfo LocalTimeZone => Zone;
+    }
+
+    private static async Task<UiFixture> WithProjectAsync(TimeProvider? clock = null)
+    {
+        var ui = new UiFixture(clock: clock);
+        await ui.CreateProjectAsync();
+        return ui;
+    }
+
+    private static object Body(string id, string at = "23:59", string repeat = "daily", bool enabled = false) =>
+        new { id, name = id.ToUpperInvariant(), prompt = "Say hello in one line.", repeat, at, enabled };
+
+    [Fact]
+    public async Task On_and_off_install_and_remove_the_job_and_a_change_of_time_reinstalls_it()
+    {
+        await using var ui = await WithProjectAsync();
+        var (created, _) = await ui.PostAsync(Api, Body("hello"));
+        Assert.Equal(HttpStatusCode.Created, created);
+        Assert.Empty(ui.Scheduler.Jobs);
+
+        var (_, on) = await ui.PostAsync(Api + "/hello/on");
+        Assert.True(on.GetProperty("enabled").GetBoolean());
+        var job = Assert.Single(ui.Scheduler.Jobs.Values);
+        Assert.Equal("Autopilot demo schedule hello", job.Name);
+        Assert.Equal("23:59", job.AtTime);
+        Assert.EndsWith("schedule run hello --scheduled", job.Command, StringComparison.Ordinal);
+
+        await ui.SendAsync(HttpMethod.Put, Api + "/hello", new { at = "06:15", repeat = "weekdays" });
+        job = Assert.Single(ui.Scheduler.Jobs.Values);
+        Assert.Equal("06:15", job.AtTime);
+        Assert.Equal("weekdays", job.Repeat);
+
+        var (_, off) = await ui.PostAsync(Api + "/hello/off");
+        Assert.False(off.GetProperty("enabled").GetBoolean());
+        Assert.Empty(ui.Scheduler.Jobs);
+
+        // A change of an off schedule installs nothing.
+        await ui.SendAsync(HttpMethod.Put, Api + "/hello", new { at = "07:00" });
+        Assert.Empty(ui.Scheduler.Jobs);
+
+        await ui.PostAsync(Api + "/hello/on");
+        Assert.Single(ui.Scheduler.Jobs);
+        await ui.SendAsync(HttpMethod.Delete, Api + "/hello");
+        Assert.Empty(ui.Scheduler.Jobs);
+        Assert.Equal(HttpStatusCode.NotFound, (await ui.GetAsync(Api + "/hello")).Status);
+    }
+
+    [Fact]
+    public async Task A_write_without_the_request_header_is_refused_and_installs_nothing()
+    {
+        await using var ui = await WithProjectAsync();
+        await ui.PostAsync(Api, Body("hello"));
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, Api + "/hello/on");
+        using var response = await ui.Client.SendAsync(request);
+
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.Empty(ui.Scheduler.Jobs);
+    }
+
+    [Fact]
+    public async Task The_list_puts_rows_needing_a_look_first_then_on_rows_by_next_run_then_off_rows_by_name()
+    {
+        await using var ui = await WithProjectAsync(new FakeClock());
+        await ui.PostAsync(Api, Body("late", "09:00", enabled: true));
+        await ui.PostAsync(Api, Body("early", "08:00", enabled: true));
+        await ui.PostAsync(Api, Body("zeta", "07:30"));
+        await ui.PostAsync(Api, Body("alpha", "07:30"));
+        await ui.PostAsync(Api, Body("broken", "23:00", enabled: true));
+
+        var store = new PromptScheduleStore(ui.Workspace, "demo");
+        var run = store.TryStartRun("broken", false, TimeSpan.FromHours(1))!;
+        store.FinishRun(run.Id, PromptRunStates.Failed, "boom", 0.1m);
+
+        var (_, list) = await ui.GetAsync(Api);
+        var ids = list.GetProperty("schedules").EnumerateArray().Select(s => s.GetProperty("id").GetString()).ToList();
+
+        Assert.Equal(["broken", "early", "late", "alpha", "zeta"], ids);
+        Assert.Equal(3, list.GetProperty("on").GetInt32());
+        Assert.Equal(2, list.GetProperty("off").GetInt32());
+        Assert.Equal(1, list.GetProperty("needsLook").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_next_run_and_the_zone_shown_use_the_clock_zone()
+    {
+        await using var ui = await WithProjectAsync(new FakeClock());
+        await ui.PostAsync(Api, Body("eight", "08:00", enabled: true));
+
+        var (_, list) = await ui.GetAsync(Api);
+
+        Assert.Equal("Test/Plus2", list.GetProperty("timeZone").GetString());
+        var next = list.GetProperty("schedules")[0].GetProperty("nextRun").GetDateTimeOffset();
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 8, 0, 0, TimeSpan.FromHours(2)), next);
+        Assert.Equal("every day 08:00", list.GetProperty("schedules")[0].GetProperty("when").GetString());
+    }
+
+    [Fact]
+    public async Task Import_offers_the_enabled_tasks_creates_them_off_and_the_switch_warns_while_the_claude_app_task_is_on()
+    {
+        await using var ui = await WithProjectAsync();
+        var runs = Path.Combine(ui.RepoFolder, ".claude", "autopilot-runs");
+        Directory.CreateDirectory(runs);
+        File.WriteAllText(Path.Combine(runs, "automations.json"),
+            """{"tasks":[{"taskId":"nightly-docs","title":"Nightly docs","cronExpression":"0 3 * * *","enabled":true},{"taskId":"automations-export","title":"Export","cronExpression":"0 1 * * *","enabled":true},{"taskId":"often","title":"Often","cronExpression":"*/30 * * * *","enabled":true}]}""");
+        var tasks = Path.Combine(Path.GetDirectoryName(ui.RepoFolder)!, "claude-tasks");
+        foreach (var id in new[] { "nightly-docs", "automations-export", "often" })
+        {
+            Directory.CreateDirectory(Path.Combine(tasks, id));
+            File.WriteAllText(Path.Combine(tasks, id, "SKILL.md"), $"---\nname: {id}\n---\nPrompt of {id}.");
+        }
+
+        var (_, before) = await ui.GetAsync(Api);
+        Assert.Equal(2, before.GetProperty("importable").GetInt32());
+        var (_, offered) = await ui.GetAsync(Api + "/import");
+        var byId = offered.GetProperty("tasks").EnumerateArray().ToDictionary(t => t.GetProperty("taskId").GetString()!);
+        Assert.True(byId["nightly-docs"].GetProperty("ticked").GetBoolean());
+        Assert.False(byId["automations-export"].GetProperty("ticked").GetBoolean());
+        Assert.Contains("fixed time", byId["often"].GetProperty("cannotImport").GetString());
+
+        var (status, created) = await ui.PostAsync(Api + "/import", new { taskIds = new[] { "nightly-docs" } });
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("nightly-docs", Assert.Single(created.GetProperty("created").EnumerateArray()).GetString());
+        Assert.Empty(ui.Scheduler.Jobs);
+        var (_, again) = await ui.PostAsync(Api + "/import", new { taskIds = new[] { "nightly-docs" } });
+        Assert.Empty(again.GetProperty("created").EnumerateArray());
+
+        var (_, one) = await ui.GetAsync(Api + "/nightly-docs");
+        Assert.False(one.GetProperty("enabled").GetBoolean());
+        Assert.Equal("nightly-docs", one.GetProperty("importedFrom").GetString());
+        Assert.Equal("The Claude app task nightly-docs is still on; turn it off there first or it runs twice.", one.GetProperty("claudeAppWarning").GetString());
+        var (_, after) = await ui.GetAsync(Api);
+        Assert.Equal(1, after.GetProperty("importable").GetInt32());
+    }
+
+    [Theory]
+    [InlineData("weekdays", "08:30", "weekdays 08:30")]
+    [InlineData("daily", "03:00", "every day 03:00")]
+    [InlineData("mon", "08:00", "Mon 08:00")]
+    public async Task The_list_tells_when_in_words(string repeat, string at, string expected)
+    {
+        await using var ui = await WithProjectAsync();
+        await ui.PostAsync(Api, Body("x", at, repeat));
+
+        var (_, one) = await ui.GetAsync(Api + "/x");
+
+        Assert.Equal(expected, one.GetProperty("when").GetString());
+    }
+}
