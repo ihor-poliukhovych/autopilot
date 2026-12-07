@@ -17,6 +17,7 @@ import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
 import { githubIssue } from './taskedit-lock.js';
+import { takeNewTask } from './newtaskrequest.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -511,6 +512,9 @@ async function renderList(ctx, sel, select) {
   if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener('change', onPhone);
   sel.reloadList = () => load().catch(() => {});
   await load();
+  // The command palette's "New task" (task 675): open the form, with its title filled when the person typed one.
+  const wanted = takeNewTask(key);
+  if (wanted && data?.localTasks) showAddForm(ctx, holder, load, wanted.title);
   mountLive(live);
   return () => { stopped = true; if (phoneQuery && phoneQuery.removeEventListener) phoneQuery.removeEventListener('change', onPhone); if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
 }
@@ -601,8 +605,8 @@ export async function addToPool(button, key, id, after) {
   });
 }
 
-function showAddForm(ctx, holder, reload) {
-  const title = h('input', { type: 'text', maxlength: 300, required: true });
+function showAddForm(ctx, holder, reload, presetTitle = '') {
+  const title = h('input', { type: 'text', maxlength: 300, required: true, value: presetTitle.slice(0, 300) });
   const body = h('textarea', { rows: 6, placeholder: 'What should change, and how will you know it works?' });
   const labels = h('input', { type: 'text', placeholder: 'optional, comma separated' });
   const images = imageInput(body, { key: ctx.key });
