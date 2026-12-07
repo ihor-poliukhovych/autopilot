@@ -85,6 +85,14 @@
   :root .cp .bt.i { width: var(--h-touch); }
   :root .cp-foot, :root .cp-kbd, :root .cp-enter, :root .cp-hint, :root .cp-meta .branch { display: none; }
   :root .cp-hint.cp-current { display: inline; }
+  /* Project checklist and its setup dialog (task 840): one column, full-width buttons, 44px choice rows. */
+  :root .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
+  :root .onb-actions .bt { flex: 1; }
+  :root .onb-head .bt { width: 100%; }
+  :root .su-row { grid-template-columns: 1fr; gap: 0; }
+  :root .su-rows { margin-left: 0; }
+  :root .su-step-head, :root .su-radio label { min-height: var(--h-touch); }
+  :root .su-foot .bt { flex: 1; }
 }
 
 /* ---- Command palette (task 675, docs/design/task-675-mockup.html): Ctrl+K, a native <dialog> over the dialog::backdrop scrim ---- */
@@ -2505,11 +2513,38 @@ button.more { font-size: 12px; }
 .onb-item.open .onb-mark { color: var(--amber-text); }
 .onb-item.skipped .onb-mark { color: var(--muted); }
 .onb-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
-.onb-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 var(--s4); text-decoration: none; }
+/* Set up from the repository (task 840, docs/design/task-840-mockup.html): the head button, the detected values, the dialog. */
+.onb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+.onb-detected { margin-top: var(--s1); margin-right: var(--s2); padding: var(--s1) var(--s2); border-radius: var(--radius-sm); background: var(--blue-soft); font-size: var(--fs-sm); display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+.onb-detected .ev { color: var(--muted); }
+.onb-detecting { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--faint); }
+.onb-waiting { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--amber-text); }
+.onb-error { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--red); font-weight: 700; }
+.onb-spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; vertical-align: -1px; margin-right: var(--s1); animation: cp-spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .onb-spin { animation: none; } }
+.onb-dialog .su-step { border-top: 1px solid var(--line-soft); padding: var(--s3) 0; }
+.su-step-head { display: flex; align-items: center; gap: var(--s2); min-height: var(--h-control); }
+.su-step-head label { font-weight: 700; flex: 1; }
+.onb-dialog input[type="checkbox"], .onb-dialog input[type="radio"] { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--blue); }
+.su-tag { font-size: 11px; font-weight: 700; padding: 2px var(--s2); border-radius: var(--radius-pill); }
+.su-tag.free { background: var(--green-soft); color: var(--green); }
+.su-tag.paid { background: var(--amber-soft); color: var(--amber-text); }
+.su-tag.person { background: var(--blue-soft); color: var(--link); }
+.su-rows { margin: var(--s2) 0 0 26px; display: grid; gap: var(--s2); }
+.su-row { display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--s2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.su-row .k, .su-row .ev { color: var(--muted); }
+.su-row .ev { display: block; }
+.su-files { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.su-files li { display: flex; justify-content: space-between; gap: var(--s2); padding: 2px 0; }
+.su-radio { border: 0; padding: 0; margin: 0; display: grid; gap: var(--s1); }
+.su-radio legend { padding: 0; }
+.su-radio label { display: flex; align-items: center; gap: var(--s2); min-height: var(--h-control); font-size: var(--fs-sm); }
+.su-warn { padding: var(--s2); border-radius: var(--radius-sm); background: var(--q-bg); color: var(--text); font-size: var(--fs-sm); }
+.su-foot { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
 @media (max-width: 760px) {
   .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
-  .onb-actions .onb-btn { flex: 1; }
 }
+/* The checklist's touch and phone rules are in the touch block at the top of this file. */
 
 /* Line comments (task 213): the 'Changed lines' section of the System diff tab */
 .lc { margin-top: var(--sp-12); }
