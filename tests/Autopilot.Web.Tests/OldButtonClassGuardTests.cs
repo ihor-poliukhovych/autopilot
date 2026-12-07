@@ -17,7 +17,7 @@ public sealed class OldButtonClassGuardTests
         "claudeaccount.js", "connect.js", "decisions.js", "dom.js", "feedback.js", "home.js",
         "importpanel.js", "intakepanel.js", "naming.js",
         "needs.js", "notifypanel.js", "pausebanner.js", "pooleditor.js", "poolintegration.js",
-        "poolrun.js", "poolunattended.js", "projectchecklist.js", "projects.js", "releasessettings.js", "settings.js",
+        "poolrun.js", "poolunattended.js", "projects.js", "releasessettings.js", "settings.js",
         "settingsautopilot.js", "setupform.js", "update.js",
         "wizard.js",
     ];

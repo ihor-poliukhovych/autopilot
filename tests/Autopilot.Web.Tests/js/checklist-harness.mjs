@@ -67,4 +67,79 @@ if (scenario === 'open') {
   result = { attached: block.parentNode === holder, ...describe(block), toast: toasts.textContent };
 }
 
+// ----- task 840: the detected values, "Use it" and the setup dialog -----
+const tick = () => new Promise(r => setTimeout(r, 0));
+const allOpen = () => ({ visible: true, items: open().items.map(i => (i.id === 'repo-assets' ? item('repo-assets', 'Repository assets reviewed', 'open') : i)) });
+const none = reason => ({ template: null, evidence: null, reason });
+const detection = () => ({
+  conventions: { error: null, naming: { branch: none('no branches'), commit: { template: '{type}: {subject}', evidence: '41 of 50 commits look like feat(scope): …', reason: null }, pullRequestTitle: none('not read') } },
+  repoAssets: { error: null, recommended: 'rules', assets: { warning: 'prompt injection', groups: [{ title: 'Rules and instructions', locked: false, files: [{ relativePath: 'AGENTS.md', sizeBytes: 4000 }] }] } },
+});
+const estimate = { agentRuns: 1, maxSteps: 30, maxTokens: 200000 };
+const idle = async () => ({ state: 'not-started', message: '', estimate });
+const card = async (options = {}) => {
+  const block = await projectChecklist('demo', {
+    read: async () => allOpen(), detect: async () => { calls.push(['detect']); return detection(); },
+    setup: async body => { calls.push(['setup', body]); return { visible: true, items: allOpen().items.map(i => (i.id === 'conventions' ? item('conventions', 'Conventions confirmed', 'done') : i)) }; },
+    analysis: idle, ...options,
+  });
+  document.body.append(block);
+  await tick();
+  return block;
+};
+const dialog = () => document.body.querySelector('[data-part="setup-dialog"]');
+const part = (el, name) => el.querySelector(`[data-part="${name}"]`);
+const openSetup = async block => { part(block, 'checklist-setup').click(); await tick(); return dialog(); };
+const detected = block => block.querySelectorAll('[data-part="checklist-detected"]').map(e => e.textContent);
+
+if (scenario === 'detected') {
+  const block = await card();
+  result = { calls, detected: detected(block), ...describe(block) };
+} else if (scenario === 'use-it') {
+  const block = await card();
+  part(block, 'checklist-use').click();
+  await tick();
+  result = { calls, ...describe(block) };
+} else if (scenario === 'detect-failed') {
+  const block = await card({ detect: async () => { throw new Error('git broke'); } });
+  result = { errors: block.querySelectorAll('[role="alert"]').map(e => e.textContent), ...describe(block) };
+} else if (scenario === 'dialog-untick') {
+  const block = await card();
+  const d = await openSetup(block);
+  const boxes = ['setup-conventions', 'setup-style-rule', 'setup-repo-assets'].map(n => part(d, n));
+  const before = boxes.map(b => b.checked);
+  const focused = document.activeElement === boxes[0];
+  const text = d.textContent;
+  boxes[1].checked = false; boxes[1].fire('change', {});
+  part(d, 'setup-confirm').click();
+  await tick();
+  result = { calls, before, focused, dialogText: text, closed: dialog() === null };
+} else if (scenario === 'dialog-nothing-ticked') {
+  const block = await card();
+  const d = await openSetup(block);
+  for (const b of d.querySelectorAll('input').filter(i => i.getAttribute('type') === 'checkbox')) { b.checked = false; b.fire('change', {}); }
+  result = { disabled: part(d, 'setup-confirm').disabled };
+} else if (scenario === 'dialog-cancel') {
+  const block = await card();
+  let d = await openSetup(block);
+  d.fire('cancel', {});
+  const escClosed = dialog() === null;
+  const focusBack = document.activeElement === part(block, 'checklist-setup');
+  d = await openSetup(block);
+  part(d, 'setup-cancel').click();
+  result = { calls, escClosed, focusBack, cancelClosed: dialog() === null };
+} else if (scenario === 'not-available') {
+  const block = await card({ analysis: async () => ({ state: 'not-available', message: '', estimate }) });
+  const d = await openSetup(block);
+  result = { styleStep: part(d, 'setup-style-rule') !== null };
+} else if (scenario === 'running') {
+  const block = await card({ analysis: async () => ({ state: 'running', message: 'The analysis runs in the background.', estimate }), wait: () => new Promise(() => {}) });
+  result = { disabled: part(block, 'checklist-setup').disabled, title: part(block, 'checklist-setup').getAttribute('title'), ...describe(block) };
+} else if (scenario === 'proposal') {
+  const waiting = { visible: true, items: allOpen().items.map(i => (i.id === 'style-rule' ? { ...i, detail: 'A Code style proposal waits for your review.', link: '#/p/demo/knowledge', proposalId: 7 } : i)) };
+  const block = await card({ read: async () => waiting });
+  const row = block.querySelectorAll('.onb-item')[1];
+  result = { link: row.querySelector('a').getAttribute('href'), linkText: row.querySelector('a').textContent, waiting: row.querySelector('.onb-waiting')?.textContent ?? null };
+}
+
 console.log(JSON.stringify(result));
