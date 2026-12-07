@@ -319,7 +319,7 @@ export function poolRoutes({ status = {}, queue = [['11', 'First'], ['12', 'Seco
     if (path === `${base}/pool/tasks`) return { counts: null };
     if (path === `${base}/pool/models`) return { model: '', effort: '', knownModels: [], efforts: [], roles: [], problems: [] };
     if (path === `${base}/pipelines`) return { currentName: '' };
-    if (path === `${base}/insights`) return null;
+    if (path.split('?')[0] === `${base}/insights`) return null;
     if (path === '/autopilot-mode') return { enabled: false, stayHuman: [] };
     if (path === `${base}/schedule`) return { set: false };
     if (path === `${base}/pool`) return order.map((r, i) => ({ id: r.id, title: r.title, position: i + 1 }));
