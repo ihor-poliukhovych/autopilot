@@ -51,8 +51,9 @@ public sealed class TaskQuestionsTests
     }
 
     [Fact]
-    public void The_panel_lists_answered_questions_on_one_line_and_expands_only_the_open_one()
+    public void The_panel_lists_answered_questions_on_one_line_and_the_open_one_hangs_under_the_next_step_bar()
     {
+        // Task 853: the open question's card is the next-step bar's form, on every tab; the Questions section keeps the answered ones.
         var r = PipelineLiveStepsTests.RunNode("""
             const { detailPanel } = await import('./pipeline.js');
             const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [], outsideAutopilot: false };
@@ -61,20 +62,21 @@ public sealed class TaskQuestionsTests
               { question: 'Which path?', askedAt: '2026-11-29T10:09:00Z', answer: null, answeredAt: null },
             ] };
             const openCard = document.createElement('div'); openCard.setAttribute('data-own', 'answer-card');
-            const p = detailPanel('k', { id: 7, title: 't', lastRun: { id: 'r' } }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps, openCard);
+            const p = detailPanel('k', { id: 7, title: 't', lastRun: { id: 'r' }, triage: { label: 'needs-human' } }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps, openCard);
             const items = find(p, e => has(e, 'pq'));
+            const form = find(p, e => e.attrs['data-part'] === 'next-form')[0];
             console.log(JSON.stringify({
               items: items.map(e => [...e.set].join(' ')),
               answered: text(items[0]),
-              openHasCard: find(items[1], e => e.attrs['data-own'] === 'answer-card').length,
+              formHasCard: find(form, e => e.attrs['data-own'] === 'answer-card').length,
               answeredHasCard: find(items[0], e => e.attrs['data-own'] === 'answer-card').length,
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["q pq answered", "q pq open qopen has-text"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["q pq answered"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("Split it or not?", v.GetProperty("answered").GetString());
         Assert.Contains("→ Option A: split it.", v.GetProperty("answered").GetString());
-        Assert.Equal(1, v.GetProperty("openHasCard").GetInt32());
+        Assert.Equal(1, v.GetProperty("formHasCard").GetInt32());
         Assert.Equal(0, v.GetProperty("answeredHasCard").GetInt32());
     }
 

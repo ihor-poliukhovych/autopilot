@@ -40,7 +40,7 @@ public sealed class TasksLookTests
     }
 
     [Fact]
-    public void The_Task_tab_shows_actions_facts_body_and_comments_and_Edit_opens_the_form()
+    public void The_Task_tab_shows_Edit_facts_body_and_comments_and_Edit_opens_the_form()
     {
         if (TasksHarness.Run("look-tasktab") is not { } r) return;
         Assert.Equal(["State", "Labels", "Parent", "Depends on", "Created"], Strings(r.GetProperty("dts")));
@@ -52,7 +52,8 @@ public sealed class TasksLookTests
         Assert.Equal("#1 Feedback form", dds[3]);
         Assert.StartsWith("ipoli · 28 Nov", dds[4]);
         Assert.Contains("updated 29 Nov", dds[4]);
-        Assert.Equal(["Edit", "Triage again", "Close task"], Strings(r.GetProperty("buttons")).Where(b => b is "Edit" or "Triage again" or "Close task"));
+        // Task 853: the run actions are on the panel's next-step bar; the Task tab keeps Edit (the pencil comes in #854).
+        Assert.Equal(["Edit"], Strings(r.GetProperty("buttons")));
         Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
         Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));
         Assert.Equal(0, r.GetProperty("formBefore").GetInt32());
