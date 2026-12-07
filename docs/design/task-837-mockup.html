@@ -98,6 +98,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
 .menu .mi { display: flex; justify-content: space-between; gap: var(--s3); width: 100%; padding: var(--s2) var(--s3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: 13px var(--sans); text-align: left; cursor: pointer; }
 .menu .mi:hover { background: var(--raised); }
 .menu .mi small { color: var(--faint); }
+.menu .mi.dz { color: var(--red); }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
 .phone .menu .mi { min-height: var(--h-touch); align-items: center; }
 
@@ -195,10 +196,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
           <div class="menu-wrap">
             <button type="button" class="bt i" aria-label="More actions for Agent" title="More actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
             <div class="menu" role="menu">
-              <button type="button" class="mi" role="menuitem">Check <small>runs the checks</small></button>
-              <button type="button" class="mi" role="menuitem">Detect from the repository</button>
+              <button type="button" class="bt mi" role="menuitem">Check <small>runs the checks</small></button>
               <hr>
-              <button type="button" class="mi" role="menuitem">Reset all of Agent to defaults…</button>
+              <button type="button" class="bt dz mi" role="menuitem">Reset all of Agent to defaults…</button>
             </div>
           </div>
         </div>
@@ -230,7 +230,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
         </div>
 
         <div class="card stack">
-          <details class="set-more"><summary>Limits (time, tool calls, change size)</summary></details>
+          <button type="button" class="bt g" aria-expanded="false">Show limits (time, tool calls, change size)</button>
         </div>
 
         <div class="set-bar dirty sticky-bottom" role="group" aria-label="Save Agent">
@@ -243,9 +243,9 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
   </main>
 </div>
 
-<!-- 2. Desktop, dark: Pool section, nothing changed; then the error state after Save -->
+<!-- 2. Desktop, dark: Pool section, nothing changed -->
 <div class="mk-frame theme-dark">
-  <div class="mk-cap">2 · Desktop, dark · Pool, no changes (Save disabled) · below: the "Not saved" error of a save</div>
+  <div class="mk-cap">2 · Desktop, dark · Pool, no changes (Save disabled)</div>
   <div class="mk-top"><span class="mk-ring"></span>Autopilot <span class="muted" style="font-weight:500;margin-left:auto;font-size:12px">sample-project</span></div>
   <nav class="mk-tabs"><span>Tasks</span><span>Pipeline</span><span>Pool</span><span>Knowledge</span><span class="on">Settings</span></nav>
   <main class="mk-main settings-page">
@@ -292,22 +292,30 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
               <select><option>Weekdays 09:00–18:00</option></select>
               <span class="hint set-default">Saved with Save Pool</span></label>
           </div>
-          <details class="set-more"><summary>More options</summary></details>
+          <button type="button" class="bt g" aria-expanded="false">Show more options</button>
         </div>
 
         <div class="set-bar sticky-bottom" role="group" aria-label="Save Pool">
           <span class="muted">No changes in Pool.</span>
           <button type="button" class="bt p" disabled title="Nothing to save">Save Pool</button>
         </div>
-
-        <div class="set-bar dirty" role="group" aria-label="Save Pool (error example)">
-          <span><b>2 unsaved changes</b> in Pool.</span>
-          <button type="button" class="bt g">Undo</button>
-          <button type="button" class="bt p">Save Pool</button>
-        </div>
-        <div class="banner bad" role="alert"><b>Not saved.</b> Stop at usage % must be between 1 and 100.</div>
       </section>
     </div>
+  </main>
+</div>
+
+<!-- 2b. The same Pool section after a failed save: another state, drawn apart so a section never shows two primaries -->
+<div class="mk-frame theme-dark">
+  <div class="mk-cap">2b · Desktop, dark · Pool after a failed save: the bar of frame 2 and the "Not saved" error under it</div>
+  <main class="mk-main settings-page">
+    <section class="set-group" aria-label="Pool, save failed">
+      <div class="set-bar dirty" role="group" aria-label="Save Pool">
+        <span><b>2 unsaved changes</b> in Pool: Agents at once, Stop at usage %.</span>
+        <button type="button" class="bt g">Undo</button>
+        <button type="button" class="bt p">Save Pool</button>
+      </div>
+      <div class="banner bad" role="alert"><b>Not saved.</b> Stop at usage % must be between 1 and 100.</div>
+    </section>
   </main>
 </div>
 
@@ -334,6 +342,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
           <a href="#/settings/agent?field=implementer.model">Change a model</a>
           <a href="#/settings/access?field=writablePaths">Let the agent write to a folder</a>
           <a href="#/settings/pool?field=maxAgentRuns">Set the pool budget</a>
+          <a href="#/settings/tasks?field=taskSource">Connect the tracker</a>
+          <a href="#/settings/context?field=repoAssets">Turn on a repository file</a>
         </nav>
       </div>
     </main>
@@ -366,7 +376,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
             <button type="button" class="bt">Add</button>
           </div>
           <p class="hint set-default">Default: src/, tests/ <button type="button" class="bt g">Reset to default</button></p>
-          <details class="set-more"><summary>Risk paths, test paths, trust level</summary></details>
+          <button type="button" class="bt g" aria-expanded="false">Show risk paths, test paths, trust level</button>
         </div>
         <div class="set-bar dirty sticky-bottom" role="group" aria-label="Save Access and safety">
           <span><b>1 unsaved change</b></span>
@@ -391,10 +401,10 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
         <div class="menu-wrap">
           <button type="button" class="bt i" aria-label="More actions for Tasks and tracker" title="More actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
           <div class="menu" role="menu">
-            <button type="button" class="mi" role="menuitem">Check</button>
-            <button type="button" class="mi" role="menuitem">Preview work items</button>
-            <button type="button" class="mi" role="menuitem">Import tasks…</button>
-            <button type="button" class="mi" role="menuitem">Check GitHub intake now</button>
+            <button type="button" class="bt mi" role="menuitem">Check</button>
+            <button type="button" class="bt mi" role="menuitem">Preview work items</button>
+            <button type="button" class="bt mi" role="menuitem">Import tasks…</button>
+            <button type="button" class="bt mi" role="menuitem">Check GitHub intake now</button>
           </div>
         </div>
       </div>
@@ -418,7 +428,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px
       <div class="legend muted">
         <b>Link</b><span>section rows, "I want to…", "‹ All sections", "Open … ↗"</span>
         <b>.bt.p</b><span>Save &lt;Section&gt;, once per section, disabled with "Nothing to save" when clean</span>
-        <b>.bt.g</b><span>Undo, Reset to default</span>
+        <b>.bt.g</b><span>Undo, Reset to default, Show … (opens more fields in place)</span>
+        <b>.bt.dz</b><span>destructive actions; asks to confirm</span>
         <b>.bt</b><span>Add (a path), the segmented source choice</span>
         <b>.bt.i ⋯</b><span>Check, Detect, Preview, Import, Raw JSON…; danger last in red</span>
       </div>
