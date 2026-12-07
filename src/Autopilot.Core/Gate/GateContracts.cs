@@ -59,6 +59,9 @@ public sealed record TestFacts(
     /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
     /// </summary>
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
+
+    /// <summary>Tests of the branch run that failed first and passed when run again alone. Advice only; empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
 }
 
 /// <summary>What happened to a new or changed test class when it ran on the base commit.</summary>

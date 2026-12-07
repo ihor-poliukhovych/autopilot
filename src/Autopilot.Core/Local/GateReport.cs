@@ -94,6 +94,9 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 
+    /// <summary>Tests of the branch run that passed when run again alone. Empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -142,6 +145,7 @@ public sealed record GateReport(
             NotBuiltOrTested = tests?.NotRun,
             TestsCutOff = tests?.TestsCutOff ?? false,
             NewTestsOnBase = tests?.NewTestsOnBase is { Count: > 0 } onBase ? onBase : null,
+            FlakyTests = tests?.FlakyTests ?? [],
         };
     }
 
@@ -222,6 +226,10 @@ public sealed record GateReport(
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
             : "| Test count (base -> branch) | test count unknown (could not be counted) |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");
+        var flaky = FlakyTests ?? [];
+        text.AppendLine(flaky.Count > 0
+            ? $"| Flaky tests (passed when run again alone) | {flaky.Count}: {string.Join(", ", flaky.Select(n => $"`{n}`"))} |"
+            : "| Flaky tests (passed when run again alone) | none |");
         text.AppendLine($"| Triage | {Evidence.Triage ?? "none"} |");
         text.AppendLine($"| Self-review | {(Evidence.SelfReviewPresent ? "present" : "missing")} |");
         text.AppendLine($"| Reviewer | {Evidence.ReviewVerdict ?? "no review"} |");
