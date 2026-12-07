@@ -112,10 +112,13 @@ public sealed class KbCommandTests : IDisposable
         var rejected = new KbProposal(KbProposalKind.NewEntry, "docs/knowledge/r.md", "# R", ["12"]);
         var rejectId = store.Add(rejected)!.Id;
 
+        var dayBefore = DateTime.Now;
         var accept = await RunAsync("kb", "proposals", "accept", newId.ToString(), "--project", "demo");
+        var dayAfter = DateTime.Now;
         Assert.Equal(0, accept.Exit);
         var text = File.ReadAllText(Path.Combine(repo, "docs", "knowledge", "n.md"));
-        Assert.Contains($"updated: {DateTime.Now:yyyy-MM-dd}", text);
+        // Either day, when the accept ran over midnight.
+        Assert.True(text.Contains($"updated: {dayBefore:yyyy-MM-dd}", StringComparison.Ordinal) || text.Contains($"updated: {dayAfter:yyyy-MM-dd}", StringComparison.Ordinal), text);
         Assert.Contains("sources: [12]", text);
         Assert.Equal(0, (await RunAsync("kb", "proposals", "accept", changeId.ToString(), "--project", "demo")).Exit);
         Assert.Contains("two", File.ReadAllText(Path.Combine(repo, "docs", "knowledge", "c.md")));

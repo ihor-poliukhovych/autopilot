@@ -178,11 +178,11 @@ public sealed class GitHubIntakeTests : IDisposable
     {
         var tasks = Tasks();
         Assert.Null(tasks.LastIntake());
-        await new GitHubIntakeService(tasks, new FakeReader(Issue(1), Issue(2))).RunAsync(On(), default);
+        var clock = Autopilot.TestSupport.TestClock.At(new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero));
+        await new GitHubIntakeService(tasks, new FakeReader(Issue(1), Issue(2)), clock).RunAsync(On(), default);
         var last = tasks.LastIntake()!.Value;
         Assert.Equal("2 new issues became tasks #1, #2. 0 already imported.", last.Note);
-        // pause-allowed: checks that the stored time is recent, the service takes no TimeProvider here
-        Assert.True(DateTimeOffset.UtcNow - last.At < TimeSpan.FromMinutes(1));
+        Assert.Equal(clock.GetUtcNow(), last.At);
     }
 
     [Fact]

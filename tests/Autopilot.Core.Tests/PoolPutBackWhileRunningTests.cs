@@ -2,6 +2,7 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
 using Microsoft.Data.Sqlite;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
@@ -43,18 +44,6 @@ public sealed class PoolPutBackWhileRunningTests : IDisposable
 
     private static ImplementResult Published(string id) => new(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
 
-    // pause-allowed: hang guard, ends as soon as the task does
-    private static async Task<bool> Within(Task task) => await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(20))) == task;
-
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        var until = DateTime.UtcNow.AddSeconds(20);
-        while (!condition() && DateTime.UtcNow < until)
-        {
-            await Task.Delay(10); // pause-allowed: between two looks at the condition
-        }
-    }
-
     /// <summary>Runs "1" long and "2" once; then puts "2" back with <paramref name="putBack"/> and checks it starts again before "1" ends.</summary>
     private async Task<(bool StartedAgain, int Starts)> PutBackAsync(Action putBack)
     {
@@ -84,11 +73,12 @@ public sealed class PoolPutBackWhileRunningTests : IDisposable
             return Published(id);
         });
 
-        Assert.True(await Within(secondDone.Task));
+        await Wait.ForAsync(secondDone.Task, "task 2 to run once");
         // The run takes "2" out of the pool when it is done; a person puts it back after that.
-        await WaitUntilAsync(() => _pool.List().All(e => e.WorkItemId != "2"));
+        await Wait.UntilAsync(() => _pool.List().All(e => e.WorkItemId != "2"), "task 2 to leave the pool");
         putBack();
-        var again = await Within(secondAgain.Task);
+        await Wait.ForAsync(secondAgain.Task, "task 2 to start again while task 1 still runs");
+        var again = secondAgain.Task.IsCompletedSuccessfully;
         releaseLong.TrySetResult();
         await run;
         return (again, starts);
@@ -134,9 +124,9 @@ public sealed class PoolPutBackWhileRunningTests : IDisposable
             return Published(id);
         }, concurrency: 1);
 
-        Assert.True(await Within(started.Task));
+        await Wait.ForAsync(started.Task, "task 1 to start");
         _pool.Add("2");
-        await WaitUntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"), "task 2 to wait for a slot");
 
         var row = Assert.Single(_state.Slots(), s => s.WorkItemId == "2");
         Assert.Equal("waiting", row.State);

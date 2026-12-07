@@ -305,11 +305,12 @@ public sealed class ProjectAndWizardTests
         var draft = await LoadDraftAsync(ui);
         draft["maxFilesChanged"] = 200;
         draft["maxSourceLinesChanged"] = 10;
+        var sent = DateTimeOffset.UtcNow;
         var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
         Assert.True(status == HttpStatusCode.OK, body.ToString());
 
         var after = ConfigLoader.Load(ui.RepoFolder, folder);
-        Assert.Equal((200, 10), (after.Gate.MaxFilesChanged, after.Gate.MaxSourceLinesChanged));
+        Assert.Equal((200, 10),(after.Gate.MaxFilesChanged, after.Gate.MaxSourceLinesChanged));
         var expected = before with { Gate = before.Gate with { MaxFilesChanged = 200, MaxSourceLinesChanged = 10 } };
         Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected), System.Text.Json.JsonSerializer.Serialize(after));
 
@@ -317,7 +318,7 @@ public sealed class ProjectAndWizardTests
         Assert.Equal(2, history.Count);
         var files = Assert.Single(history, c => c.Field == "gate.maxFilesChanged");
         Assert.Equal(("6", "200"), (files.OldValue, files.NewValue));
-        Assert.True(files.At > DateTimeOffset.UtcNow.AddMinutes(-5));
+        Assert.InRange(files.At, sent, DateTimeOffset.UtcNow);
     }
 
     [Fact]
