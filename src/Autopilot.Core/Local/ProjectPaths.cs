@@ -21,6 +21,9 @@ public static class ProjectPaths
     /// <summary>The persistent outbox of the sync command (<c>sync.onChange</c>), one JSON file per idempotency key.</summary>
     public static string SyncOutboxFolder(string projectRoot, string? dataFolder = null) => Path.Combine(AutopilotFolder(projectRoot, dataFolder), "sync-outbox");
 
+    /// <summary>The persistent outbox of tracker write-back (<c>sync.writeBack</c>), one JSON file per idempotency key.</summary>
+    public static string WriteBackOutboxFolder(string projectRoot, string? dataFolder = null) => Path.Combine(AutopilotFolder(projectRoot, dataFolder), "write-back-outbox");
+
     public static string TriageFolder(string projectRoot, string? dataFolder = null) => Path.Combine(OutFolder(projectRoot, dataFolder), "triage");
 
     /// <summary>Cached build and test facts of base commits, one JSON file per key.</summary>

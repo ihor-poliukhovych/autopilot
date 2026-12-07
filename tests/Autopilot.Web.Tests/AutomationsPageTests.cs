@@ -84,12 +84,46 @@ public sealed class AutomationsPageTests
         Assert.Equal(["n", "n", "n", "n", "n", "f", ""], bars);
         Assert.Equal(["true", "true", "false"], v.GetProperty("switches").EnumerateArray().Select(x => x[0].GetString()!));
         var head = v.GetProperty("headText").GetString()!;
-        Assert.Contains("2 on", head, StringComparison.Ordinal);
-        Assert.Contains("1 off", head, StringComparison.Ordinal);
-        Assert.Contains("1 needs a look", head, StringComparison.Ordinal);
+        Assert.Contains("All3On2Off1Need a look1", head, StringComparison.Ordinal);
         Assert.Contains("Windows Task Scheduler", head, StringComparison.Ordinal);
         Assert.Contains("Europe/Warsaw", head, StringComparison.Ordinal);
         Assert.Equal(1, v.GetProperty("hasNew").GetInt32());
+    }
+
+    // #859: the counts of the head are a segmented filter of the table; "Need a look" shows only the rows that need a look.
+    [Fact]
+    public void The_counts_are_a_filter_and_Need_a_look_shows_only_the_automations_that_need_a_look()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const names = () => find(view, e => e.tag === 'tr' && e.attrs.tabindex === '0').map(e => text(find(e, c => has(c, 'name'))[0]));
+            const seg = () => find(view, e => e.attrs['data-part'] === 'auto-filter')[0];
+            const item = label => find(seg(), e => e.tag === 'button' && text(e).startsWith(label))[0];
+            const pressed = () => find(seg(), e => e.attrs['aria-pressed'] === 'true').map(e => e.attrs['data-value']);
+            const all = names(); const allPressed = pressed();
+            const hot = [...item('Need a look').set].join(' ');
+            const chips = find(find(view, e => has(e, 'auto-head'))[0], e => has(e, 'chip')).length;
+            item('Need a look').listeners.click(); await flush();
+            const look = names(); const lookPressed = pressed();
+            item('Off').listeners.click(); await flush();
+            const off = names();
+            item('On').listeners.click(); await flush();
+            const on = names();
+            item('All').listeners.click(); await flush();
+            const back = names();
+            console.log(JSON.stringify({ all, allPressed, hot, chips, look, lookPressed, off, on, back }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        string[] S(string name) => v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(["Broken one", "Nightly docs", "Weekly"], S("all"));
+        Assert.Equal(["all"], S("allPressed"));
+        Assert.Contains("hot", v.GetProperty("hot").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, v.GetProperty("chips").GetInt32());
+        Assert.Equal(["Broken one"], S("look"));
+        Assert.Equal(["look"], S("lookPressed"));
+        Assert.Equal(["Weekly"], S("off"));
+        Assert.Equal(["Broken one", "Nightly docs"], S("on"));
+        Assert.Equal(["Broken one", "Nightly docs", "Weekly"], S("back"));
     }
 
     [Fact]

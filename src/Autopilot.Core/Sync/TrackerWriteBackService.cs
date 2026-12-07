@@ -1,0 +1,400 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Autopilot.Core.Config;
+using Autopilot.Core.Redaction;
+using Autopilot.Core.Tasks;
+
+namespace Autopilot.Core.Sync;
+
+/// <summary>
+/// One write to one tracker item: the parts that are null are left alone. <see cref="Key"/> is the idempotency key of
+/// the event; a connector uses it so that a repeated call posts no second comment.
+/// </summary>
+public sealed record TrackerWriteBackAction(string ExternalId, string Key, string Event, string? Comment, string? Tag, string? State);
+
+/// <summary>
+/// The write tier of a tracker connector for <c>sync.writeBack</c> (ADR 0073): it can add one comment, add one tag and
+/// set one state, and nothing else. It has no call that deletes or closes anything. A call must be safe to repeat.
+/// </summary>
+public interface ITrackerWriteBackConnector
+{
+    /// <summary>A short name for messages and history, such as "azure-devops".</summary>
+    string Name { get; }
+
+    /// <summary>Applies the action and says in words what changed and what was already there. Throws when the tracker refused.</summary>
+    Task<IReadOnlyList<string>> ApplyAsync(TrackerWriteBackAction action, CancellationToken ct);
+}
+
+/// <summary>The stored form of one write-back: what is (or would be) written for which task and event.</summary>
+public sealed record WriteBackPayload(
+    int TaskNumber,
+    string ExternalId,
+    string Event,
+    string Title,
+    string? Comment,
+    string? Tag,
+    string? TargetState,
+    bool Preview,
+    string IdempotencyKey,
+    DateTimeOffset Time)
+{
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+
+    public string ToJson() => JsonSerializer.Serialize(this, Options);
+
+    public static WriteBackPayload? Parse(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<WriteBackPayload>(json, Options);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The parts in words, for history and the log: <c>comment, tag "x", state "Active"</c>.</summary>
+    public string Parts()
+    {
+        var parts = new List<string>();
+        if (Comment is not null) { parts.Add("comment"); }
+        if (Tag is not null) { parts.Add($"tag \"{Tag}\""); }
+        if (TargetState is not null) { parts.Add($"state \"{TargetState}\""); }
+        return string.Join(", ", parts);
+    }
+}
+
+/// <summary>Fills the placeholders of a write-back comment. An unknown placeholder is a settings error, found when the settings load.</summary>
+public static partial class WriteBackTemplate
+{
+    [GeneratedRegex(@"\{([A-Za-z]+)\}")]
+    private static partial Regex Placeholder();
+
+    public static IReadOnlyList<string> UnknownPlaceholders(string? template) =>
+        template is null
+            ? []
+            : Placeholder().Matches(template).Select(m => m.Groups[1].Value)
+                .Where(name => !WriteBackPlaceholders.All.Contains(name, StringComparer.Ordinal))
+                .Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>The text with every known placeholder replaced; a value that is missing becomes an empty text. Lines left empty at the end are cut.</summary>
+    public static string Render(string template, int taskNumber, string externalId, string title, TaskSyncEvent syncEvent)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(syncEvent);
+        var text = Placeholder().Replace(template, m => m.Groups[1].Value switch
+        {
+            "taskNumber" => taskNumber.ToString(CultureInfo.InvariantCulture),
+            "externalId" => externalId,
+            "title" => title,
+            "event" => syncEvent.Event,
+            "state" => syncEvent.State,
+            "branch" => syncEvent.Branch ?? string.Empty,
+            "pullRequest" => syncEvent.PullRequest ?? string.Empty,
+            "reason" => syncEvent.Reason ?? string.Empty,
+            _ => m.Value,
+        });
+        return text.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd();
+    }
+
+    /// <summary>True when the project's redactor finds a token, key, password or connection string in the text. Paths, hosts and addresses do not count.</summary>
+    public static bool HoldsSecret(string text)
+    {
+        var redacted = SecretRedactor.Redact(text);
+        string[] markers = [SecretRedactor.Token, SecretRedactor.PrivateKey, SecretRedactor.Secret,
+            SecretRedactor.ConnectionString, SecretRedactor.Credentials, SecretRedactor.Unprocessable];
+        return markers.Any(m => redacted.Contains(m, StringComparison.Ordinal));
+    }
+}
+
+/// <summary>
+/// Writes a task's events back to its tracker item as <c>sync.writeBack</c> says (ADR 0073): for an event that has a rule
+/// and a task that has an external id, the comment, tag and state of the rule are stored in a persistent outbox and then
+/// applied through the project's <see cref="ITrackerWriteBackConnector"/>.
+/// In preview mode the write is stored and put on the task's history, and nothing is sent. A key is written at most
+/// once, also after a restart; a failed write is tried again with the backoff of the sync command. Every write, preview
+/// and final failure is put on the task's history through <paramref name="audit"/>. Never throws except for cancellation.
+/// </summary>
+public sealed class TrackerWriteBackService(
+    string projectKey,
+    Func<SyncWriteBackConfig> config,
+    Func<int, LocalTask?> findTask,
+    Func<ITrackerWriteBackConnector?> connector,
+    SyncOutbox outbox,
+    TimeProvider? clock = null,
+    Func<TimeSpan, CancellationToken, Task>? delay = null,
+    IReadOnlyList<TimeSpan>? backoff = null,
+    Action<int, string, string?>? audit = null) : ITaskSyncPublisher
+{
+    public const string SecretRefusal = "Not sent: the comment holds a secret-looking string (token, key, password or connection string).";
+    public const string NoConnector = "The project has no tracker module that can be written to.";
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly IReadOnlyList<TimeSpan> _backoff = backoff ?? OutboundSyncService.DefaultBackoff;
+    private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? ((span, token) => Task.Delay(span, clock ?? TimeProvider.System, token));
+    private readonly SemaphoreSlim _flush = new(1, 1);
+
+    public async Task PublishAsync(TaskSyncEvent syncEvent, CancellationToken ct)
+    {
+        try
+        {
+            if (!Enqueue(syncEvent))
+            {
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // A bad settings file or an unwritable outbox must not stop the pool; this event is not written back.
+            return;
+        }
+
+        await FlushAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task FlushPendingAsync(CancellationToken ct) => await FlushAsync(ct).ConfigureAwait(false);
+
+    /// <summary>Stores the write of an event when one is due. False when nothing is due, the event was seen before, or it was only a preview.</summary>
+    public bool Enqueue(TaskSyncEvent syncEvent)
+    {
+        ArgumentNullException.ThrowIfNull(syncEvent);
+        var settings = config();
+        if (settings.RuleFor(syncEvent.Event) is not { } rule
+            || !int.TryParse(syncEvent.TaskId, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            || findTask(number) is not { ExternalId: { Length: > 0 } externalId } task)
+        {
+            return false;
+        }
+
+        var comment = string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, task.Title, syncEvent);
+        var detail = string.Join('|', syncEvent.State, syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason);
+        var key = OutboundSyncService.IdempotencyKey(projectKey, number, externalId, "write-back:" + syncEvent.Event.ToLowerInvariant(), detail);
+        var payload = new WriteBackPayload(number, externalId, syncEvent.Event.ToLowerInvariant(), task.Title,
+            string.IsNullOrWhiteSpace(comment) ? null : comment, Blank(rule.Tag), Blank(rule.State), settings.Preview, key, _clock.GetUtcNow());
+        if (payload.Comment is not null && WriteBackTemplate.HoldsSecret(payload.Comment))
+        {
+            // Final: the text will not change, so it is never tried. The comment is kept out of the outbox and the history.
+            var refused = payload with { Comment = null };
+            if (outbox.TryAdd(new OutboxItem(key, refused.ToJson(), payload.Time, Delivered: true, DeliveredAt: payload.Time, LastError: SecretRefusal)))
+            {
+                Audit(number, $"Write-back for \"{payload.Event}\" to {externalId}: {SecretRefusal}", null);
+            }
+
+            return false;
+        }
+
+        if (payload.Preview)
+        {
+            if (!outbox.TryAdd(new OutboxItem(key, payload.ToJson(), payload.Time, Delivered: true, DeliveredAt: payload.Time)))
+            {
+                return false;
+            }
+
+            Audit(number, $"Write-back preview for \"{payload.Event}\": would write to {externalId}: {payload.Parts()}. Nothing was sent.", payload.Comment);
+            return false;
+        }
+
+        return outbox.TryAdd(new OutboxItem(key, payload.ToJson(), payload.Time));
+    }
+
+    /// <summary>Applies every pending write, oldest first. A failed one stays pending and holds the later ones back, in order.</summary>
+    public async Task<int> FlushAsync(CancellationToken ct)
+    {
+        await _flush.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var written = 0;
+            foreach (var item in outbox.Pending())
+            {
+                if (WriteBackPayload.Parse(item.Payload) is not { } payload)
+                {
+                    outbox.MarkDelivered(item.IdempotencyKey, _clock.GetUtcNow(), null);
+                    continue;
+                }
+
+                var succeeded = false;
+                for (var round = 0; ; round++)
+                {
+                    // Read again before every try: write-back that was switched off or to preview sends nothing more.
+                    SyncWriteBackConfig settings;
+                    try
+                    {
+                        settings = config();
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        return written;
+                    }
+
+                    if (!settings.Enabled || settings.Preview)
+                    {
+                        return written; // Kept for when it is on again.
+                    }
+
+                    var error = await ApplyAsync(payload, ct).ConfigureAwait(false);
+                    if (error is null)
+                    {
+                        outbox.MarkDelivered(item.IdempotencyKey, _clock.GetUtcNow(), null);
+                        written++;
+                        succeeded = true;
+                        break;
+                    }
+
+                    outbox.MarkFailed(item.IdempotencyKey, null, error);
+                    if (round >= _backoff.Count)
+                    {
+                        Audit(payload.TaskNumber, $"Write-back for \"{payload.Event}\" to {payload.ExternalId} failed after {round + 1} attempt(s) and stays pending: {error}", null);
+                        break;
+                    }
+
+                    await _delay(_backoff[round], ct).ConfigureAwait(false);
+                }
+
+                if (!succeeded)
+                {
+                    break;
+                }
+            }
+
+            return written;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return 0;
+        }
+        finally
+        {
+            _flush.Release();
+        }
+    }
+
+    /// <summary>Null when the write went through, else the short reason.</summary>
+    private async Task<string?> ApplyAsync(WriteBackPayload payload, CancellationToken ct)
+    {
+        try
+        {
+            if (connector() is not { } tracker)
+            {
+                return NoConnector;
+            }
+
+            var result = await tracker.ApplyAsync(
+                new TrackerWriteBackAction(payload.ExternalId, payload.IdempotencyKey, payload.Event, payload.Comment, payload.Tag, payload.TargetState), ct).ConfigureAwait(false);
+            Audit(payload.TaskNumber,
+                $"Write-back for \"{payload.Event}\" to {payload.ExternalId} ({tracker.Name}): {(result.Count == 0 ? "nothing to change" : string.Join("; ", result))}.",
+                payload.Comment);
+            return null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            var text = SecretRedactor.Redact(ex.Message).Trim();
+            return text.Length <= 500 ? text : text[..500];
+        }
+    }
+
+    private void Audit(int number, string summary, string? detail)
+    {
+        try
+        {
+            audit?.Invoke(number, summary, detail);
+        }
+        catch (Exception)
+        {
+            // The history entry is a record; failing to write it must not undo or repeat the write.
+        }
+    }
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+}
+
+/// <summary>Gives each event to every publisher in turn. One that throws does not stop the others.</summary>
+public sealed class CompositeSyncPublisher(params ITaskSyncPublisher[] publishers) : ITaskSyncPublisher
+{
+    public async Task PublishAsync(TaskSyncEvent syncEvent, CancellationToken ct)
+    {
+        foreach (var publisher in publishers)
+        {
+            try
+            {
+                await publisher.PublishAsync(syncEvent, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+            }
+        }
+    }
+
+    public async Task FlushPendingAsync(CancellationToken ct)
+    {
+        foreach (var publisher in publishers)
+        {
+            try
+            {
+                await publisher.FlushPendingAsync(ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+            }
+        }
+    }
+}
+
+/// <summary>One line of the write-back log.</summary>
+public sealed record WriteBackLogEntry(string Event, int TaskNumber, string ExternalId, string What, DateTimeOffset Time, string Result, int Attempts, string? Error);
+
+/// <summary>Reads the last write-backs from their outbox. The comment text is not shown here; it is on the task's history.</summary>
+public static class WriteBackLog
+{
+    public const string Sent = "sent";
+    public const string Previewed = "preview";
+    public const string Pending = "pending";
+    public const string Failing = "failing";
+    public const string Refused = "refused";
+
+    public static IReadOnlyList<WriteBackLogEntry> Last(SyncOutbox outbox, int limit = 20) =>
+        outbox.All()
+            .Select(Entry)
+            .OfType<WriteBackLogEntry>()
+            .OrderByDescending(e => e.Time)
+            .Take(Math.Max(1, limit))
+            .ToList();
+
+    public static WriteBackLogEntry? Entry(OutboxItem item)
+    {
+        if (WriteBackPayload.Parse(item.Payload) is not { } payload)
+        {
+            return null;
+        }
+
+        var result = item.Delivered
+            ? item.LastError is not null ? Refused : payload.Preview ? Previewed : Sent
+            : item.Attempts > 0 ? Failing : Pending;
+        return new WriteBackLogEntry(payload.Event, payload.TaskNumber, payload.ExternalId, payload.Parts(),
+            item.DeliveredAt ?? item.CreatedAt, result, item.Attempts, item.LastError);
+    }
+
+    public static string Format(IReadOnlyList<WriteBackLogEntry> entries)
+    {
+        if (entries.Count == 0)
+        {
+            return "No write-backs yet.";
+        }
+
+        var lines = new List<string> { "TIME (UTC)           EVENT         TASK   ITEM        RESULT   WHAT" };
+        foreach (var e in entries)
+        {
+            var line = string.Create(CultureInfo.InvariantCulture,
+                $"{e.Time.UtcDateTime:yyyy-MM-dd HH:mm:ss}  {e.Event,-12}  #{e.TaskNumber,-5} {e.ExternalId,-11} {e.Result,-8} {e.What}");
+            if (e.Result is Failing or Refused && !string.IsNullOrWhiteSpace(e.Error))
+            {
+                line += " (" + e.Error.ReplaceLineEndings(" ") + ")";
+            }
+
+            lines.Add(line);
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+}

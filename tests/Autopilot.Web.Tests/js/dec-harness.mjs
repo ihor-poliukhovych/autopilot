@@ -164,13 +164,21 @@ switch (scenario) {
       note: part(view, 'dec-changes').textContent,
       statusOptions: status.querySelectorAll('option').map(o => o.textContent),
       pane: part(view, 'dec-pane').textContent,
+      paneCircles: part(view, 'dec-pane').querySelectorAll('.empty').flatMap(e => e.querySelectorAll('.icon')).length,
+      newButton: part(view, 'dec-new').className + '|' + part(view, 'dec-new').textContent,
+      headEnd: part(view, 'dec-new').parentNode.className,
     };
     break;
   }
   case 'empty': {
     routes = baseRoutes({ 'GET /projects/demo/decisions': () => [200, { path: 'docs/adr', exists: false, hasTemplate: false, items: [], changed: [] }] });
     const view = await page();
-    result = { list: part(view, 'dec-list').textContent, count: part(view, 'dec-count').textContent, none: part(view, 'dec-changes-none') !== null };
+    result = {
+      list: part(view, 'dec-list').textContent, count: part(view, 'dec-count').textContent, none: part(view, 'dec-changes-none') !== null,
+      blue: view.querySelectorAll('button').filter(b => b.className.split(/\s+/).some(c => c === 'p' || c === 'primary')).map(b => b.textContent),
+      circles: view.querySelectorAll('.empty').flatMap(e => e.querySelectorAll('.icon')).length,
+      newButton: part(view, 'dec-new').className + '|' + part(view, 'dec-new').textContent,
+    };
     break;
   }
   case 'pull-request': {

@@ -168,9 +168,9 @@ public sealed class NotFoundRouteTests
     public void Pool_page_shows_the_hint_as_visible_text_next_to_the_button()
     {
         var pool = File.ReadAllText(Wwwroot("js/pool.js"));
+        // #858: an empty pool shows no disabled Run pool with a hint; its state line's one step is "Pick tasks".
         Assert.Contains("const run = runPoolButton(items.length, status?.pause);", pool);
-        Assert.Contains("h('span', { class: 'hint pool-run-hint', id: run.hint.id }, run.hint.text)", pool);
-        Assert.Contains("h('button', { ...run.attrs, class: resumeShown ? 'bt' : 'bt p', onclick: () => runPool(run.resume) }, run.label)", pool);
+        Assert.Contains("m.step = { action: 'pick-tasks', label: 'Pick tasks', kind: 'p' };", File.ReadAllText(Wwwroot("js/poolstatus.js")));
         Assert.DoesNotContain("title: items.length ? null : 'Add tasks to the pool first.'", pool);
     }
 }

@@ -70,14 +70,14 @@ public sealed class TasksQueueCellTests
     }
 
     [Fact]
-    public void The_cell_draws_one_chip_one_reason_and_one_action_with_the_existing_triage_call()
+    public void The_cell_draws_one_chip_and_no_button()
     {
         var js = WwwrootFiles.Read("js/tasks-table.js");
         Assert.Single(Regex.Matches(js, "'data-part': 'tri-chip'"));
-        Assert.Single(Regex.Matches(js, "'data-part': 'tri-refresh'"));
+        Assert.Empty(Regex.Matches(js, "'data-part': 'tri-refresh'")); // #860: no button in a row
         Assert.DoesNotContain("Stale triage", js);
         Assert.DoesNotContain("tt-note", js);
         Assert.DoesNotContain("tt-stale", js);
-        Assert.Contains("onTriage(ev.currentTarget, id)", js);
+        Assert.DoesNotContain("onTriage", js);
     }
 }

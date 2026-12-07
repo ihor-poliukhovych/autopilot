@@ -68,6 +68,20 @@ export function chips(list) {
   return { on: rows.filter(s => s.enabled).length, off: rows.filter(s => !s.enabled).length, needsLook: rows.filter(s => s.needsLook).length };
 }
 
+/** The filter of the head (#859): all, on, off, or the rows that need a look. */
+export const FILTERS = [['all', 'All'], ['on', 'On'], ['off', 'Off'], ['look', 'Need a look']];
+
+/** The rows one filter shows, in the order the server sent them. */
+export function filterRows(rows, filter) {
+  const list = rows || [];
+  switch (filter) {
+    case 'on': return list.filter(s => s.enabled);
+    case 'off': return list.filter(s => !s.enabled);
+    case 'look': return list.filter(s => s.needsLook);
+    default: return list;
+  }
+}
+
 /** The page reads itself every 10 s only while a run is running. */
 export function anyRunning(list) {
   return (list?.schedules || []).some(s => s.running);

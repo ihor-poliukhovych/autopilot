@@ -1084,6 +1084,16 @@ a.pool-chip { text-decoration: underline; }
 .pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
 .pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
 .pool-state .chip { min-height: 24px; font-size: 12px; }
+/* #858: one sentence next to the chip says whether to press anything; the step sits at the right. */
+.pool-state { flex: 1 1 auto; }
+.pool-say { color: var(--muted); font-size: 13px; min-width: 0; flex: 1 1 260px; }
+.pool-actions > a:not(.bt) { font-weight: 600; white-space: nowrap; }
+/* the quiet ⋯ of the header and of each row */
+.pool-top .nb-more, .pool-slot .nb-more, .pool-q .nb-more { background: transparent; border-color: transparent; color: var(--muted); }
+.pool-top .nb-more:hover, .pool-slot .nb-more:hover, .pool-q .nb-more:hover { background: var(--raised); color: var(--text); }
+.pool-slot .nb-more, .pool-q .nb-more { height: 24px; width: 24px; }
+.pool-q .nb-menu { cursor: default; }
+.pool-signin-guide[hidden] { display: none; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
 .pool-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0; row-gap: 2px; list-style: none; margin: 0; padding: 0; min-width: 0; }
 .pool-meta > li { white-space: nowrap; max-width: 100%; }
@@ -1101,11 +1111,8 @@ a.pool-chip { text-decoration: underline; }
 .pipeline-steps { margin: 0; padding-left: 1.4em; color: var(--text); font-size: var(--fs-sm); }
 .pipeline-steps li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
-.pool-actions .pool-run-hint { margin: 0; }
 .pool-notices { display: flex; flex-direction: column; gap: 8px; }
 .pool-notices[hidden] { display: none; }
-.pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
-.pool-pause p { margin: 0; }
 /* The account pause banner under the header (D-063). */
 .pause-host { max-width: var(--page-max); margin: 0 auto; padding: 8px var(--page-pad) 0; }
 .pause-host[hidden] { display: none; }
@@ -1159,7 +1166,7 @@ a.pool-chip { text-decoration: underline; }
 /* two columns: running now and the queue; events and the settings in effect */
 .pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .pool-col { display: grid; gap: 14px; min-width: 0; }
-.pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px; gap: 10px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
+.pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px 24px; gap: 10px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 .pool-slot:first-of-type, .w-head + .pool-slot { border-top: 0; }
 .pool-slot .k { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .pool-slot .t { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
@@ -1175,7 +1182,7 @@ a.pool-chip { text-decoration: underline; }
 
 .pool-q-list { list-style: none; margin: 0; padding: 0; }
 /* A queue row (#648): 34px, the whole row is the grab area. Handle, position, #id and title on one line, one short note, one action. */
-.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto); gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
+.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto) 24px; gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
 .pool-q-list > .pool-q:first-child { border-top: 0; }
 .pool-q[data-drag="off"] { cursor: default; }
 .pool-q:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -1188,7 +1195,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-note { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool-q-note.need { color: var(--amber-text); }
 .pool-q-note.warn { color: var(--amber-text); }
-.pool-q .pool-putback, .pool-q .pool-triage { justify-self: end; white-space: nowrap; }
+.pool-q .pool-putback, .pool-q .pool-triage, .pool-q .pool-answer { justify-self: end; white-space: nowrap; }
 .pool-q.drag { background: var(--raised); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); outline: 1px solid var(--blue); border-radius: 6px; z-index: 2; cursor: grabbing; }
 .pool-q.drop-before::before, .pool-q.drop-after::after { content: ""; position: absolute; left: 12px; right: 12px; height: 2px; background: var(--blue); z-index: 3; pointer-events: none; }
 .pool-q.drop-before::before { top: -1px; }
@@ -1293,7 +1300,16 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .autopilot-off { margin: 0; font-size: 12.5px; color: var(--muted); }
 .pool-selfcheck[data-verdict="warning"] { color: var(--amber-text); }
 .pool-selfcheck[data-verdict="problem"] { color: var(--red); }
-.pool-signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
+/* #858: a task signal is a small amber mark with its count after the row's title; hover shows the signals, a click
+   lists them under the mark. A bare mark, not a .bt and not a pill. */
+.pool-warn-wrap { position: relative; flex: none; display: inline-flex; }
+.pool-warn { flex: none; color: var(--amber-text); font: 600 11.5px/1 var(--sans, inherit); cursor: pointer; background: none; border: 0; padding: 0 2px; }
+.pool-warn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.pool-warn-list { position: absolute; top: 100%; left: 0; z-index: 30; margin: 4px 0 0; padding: 6px 10px; list-style: none; min-width: 260px; max-width: 420px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.35); color: var(--text); font-size: 12px; white-space: normal; }
+.pool-warn-list[hidden] { display: none; }
+.pool-warn-list li + li { margin-top: 3px; }
+.pool-signals-other { margin: 0; padding: 4px 16px 8px; font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 .pool-selfcheck-problem { padding: .45rem .6rem; border: 1px solid var(--red); border-radius: var(--radius-panel); background: var(--red-soft); color: var(--text); }
 .pool-selfcheck-problem p { margin: 0; }
 .pool-selfcheck-problem p + p { margin-top: .2rem; }
@@ -1320,14 +1336,14 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 @media (max-width: 900px) { .pool-top { align-items: flex-start; } .pool-actions { width: 100%; justify-content: flex-start; } }
 @media (max-width: 640px) { .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pool-dash .tile:nth-child(2) { border-right: 0; } .pool-dash .tile:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); } .pool-dash .warn { flex-wrap: wrap; } }
 @media (max-width: 640px) {
-  .pool-slot { grid-template-columns: minmax(0, 1fr) auto 44px; gap: 8px; padding: 0 10px; }
+  .pool-slot { grid-template-columns: minmax(0, 1fr) auto 44px 24px; gap: 8px; padding: 0 10px; }
   .pool-slot .k, .pool-subs .lab { display: none; }
   .pool-subs b { width: 6px; }
   .pool-q { padding: 0 8px 0 10px; }
   .pool-q-handle, .pool-q .p, .pool-q-hint { display: none; }
   .pool-q-note { max-width: 96px; }
   .pool-q .pool-putback, .pool-q .pool-triage { grid-column: auto; }
-  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto; height: auto; min-height: var(--h-touch); }
+  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto 24px; height: auto; min-height: var(--h-touch); }
   .pool-ev { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
   .pool-ev span { grid-column: 1 / -1; }
   .pool-set { padding: 6px 14px; }
@@ -1448,6 +1464,16 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tb-menu { position: relative; }
 .tb-menu > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }
 .tb-menu-list { position: absolute; right: 0; z-index: 5; min-width: 12rem; }
+/* Task 860: the quiet toolbar buttons (Select, View ▾, Clear) are grey text; the View menu holds ticked toggles and grouping. */
+.bt.g.tb-quiet { color: var(--muted); }
+.bt.g.tb-quiet:hover:not(:disabled), .bt.g.tb-quiet[aria-pressed="true"] { color: var(--text); text-decoration: none; }
+.tb-menu > summary.bt.g.tb-quiet::-webkit-details-marker { display: none; }
+.tb-menu-list { padding: 4px; gap: 0; z-index: 30; }
+.tb-menu-list .bt.tb-mi { justify-content: flex-start; width: 100%; color: var(--text); height: 30px; padding: 0 8px; }
+.tb-menu-list .bt.tb-mi:hover:not(:disabled) { background: var(--raised); text-decoration: none; }
+.tb-tick { display: inline-block; width: 14px; color: var(--link); }
+.group-actions { align-items: center; }
+.group-line { margin-left: var(--s2, 4px); }
 .tb-filters { font-size: 12px; }
 
 .tb-searchbox { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-6); width: 250px; max-width: 100%; height: 28px; padding: 0 var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); }
@@ -2059,9 +2085,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-group .tt-ttl { font-weight: 700; flex: 0 1 auto; }
 .tt-title .tt-twist, .tt-title .tt-twist-gap { flex: none; width: 20px; height: 20px; }
 .tt-tri-wrap { display: inline-flex; align-items: center; gap: var(--sp-4); }
-.tt-refresh { all: unset; box-sizing: border-box; color: var(--muted); font-size: 13px; line-height: 1; padding: 4px; cursor: pointer; border-radius: 4px; }
-.tt-refresh:hover { color: var(--text); background: var(--raised); }
-.tt-refresh:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .tt-gsum { display: flex; align-items: center; gap: var(--sp-8); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .tt-gsum .tt-prog s { width: 120px; height: 6px; }
 .tt .tt-stage { margin-top: 0; }
@@ -2290,6 +2313,9 @@ button.more { font-size: 12px; }
 
 /* Decisions page: the Knowledge layout with a 420px list column; the rows carry number, title, status chip and date. */
 .dec-layout { --left-col: 420px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
+/* Task 859: the title, the record count, and "+ New decision" at the right end of the panel title. */
+.dec-layout .kb-head { display: flex; align-items: center; gap: var(--sp-8); }
+.dec-layout .kb-head-actions { margin-left: auto; }
 @media (max-width: 900px) { .dec-layout { grid-template-columns: minmax(0, 1fr); } }
 .dec-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-6); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
 .dec-rows { list-style: none; margin: 0; padding: 0; }
@@ -2473,7 +2499,9 @@ button.more { font-size: 12px; }
 .settings-page .set-row.dirty .set-row-name::after { content: " *"; color: var(--amber-text); }
 .settings-page .set-sentence { margin: 0; color: var(--muted); }
 .settings-page .set-bar-box { position: sticky; bottom: var(--sp-12); display: grid; gap: var(--sp-8); }
-.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-12); background: var(--surface); border: 1px solid var(--amber); border-radius: var(--radius-panel); }
+.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+/* Task 859: a changed field has a blue border until it is saved or discarded. */
+.settings-page .set-changed input, .settings-page .set-changed select, .settings-page .set-changed textarea, .settings-page input.set-changed { border-color: var(--blue); }
 .settings-page .set-bar > span { flex: 1 1 12em; min-width: 0; }
 .settings-page .set-default { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
 .settings-page .set-more { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: var(--sp-8); }

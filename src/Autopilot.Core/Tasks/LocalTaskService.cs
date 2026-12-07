@@ -102,6 +102,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Split = "split";
         public const string Webhook = "webhook";
         public const string Pool = "pool";
+        public const string WriteBack = "write-back";
     }
 
     /// <summary>The images of this project's task descriptions.</summary>

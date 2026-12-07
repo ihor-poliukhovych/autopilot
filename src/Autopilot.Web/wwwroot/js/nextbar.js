@@ -314,8 +314,8 @@ export function stepReason(model) {
 
 // ---- drawing ----
 
-/** "Close task" with Undo for 10 s in a toast, instead of "Are you sure?". */
-function undoToast(message, undo) {
+/** "Close task" (and "Close group", #860) with Undo for 10 s in a toast, instead of "Are you sure?". */
+export function undoToast(message, undo) {
   const box = globalThis.document && document.getElementById('toasts');
   if (!box) return;
   const it = h('div', { class: 'toast', 'data-part': 'undo-toast' }, message, ' ',
@@ -483,25 +483,32 @@ const menuOpen = (button, menu, open) => {
   if (open) menu.removeAttribute('hidden'); else menu.setAttribute('hidden', '');
 };
 
+/**
+ * The ⋯ button and its menu (D-087), shared by the next-step bar, the group panel and the Select bar (#860). list: [{ action,
+ * label, hint, danger }] in the order to show; a danger item is red, after a separator. act(action, button) runs an item.
+ */
+export function moreMenu(list, act, { part = 'next-menu', title = 'More actions' } = {}) {
+  const menu = h('div', { class: 'nb-menu', role: 'menu', 'data-part': part, hidden: true },
+    list.map((x, i) => [
+      x.danger && i > 0 ? h('div', { class: 'nb-sep', role: 'separator' }) : null,
+      h('button', { type: 'button', role: 'menuitem', class: `bt g nb-mi${x.danger ? ' nb-red' : ''}`, 'data-action': x.action,
+        onclick: ev => { menuOpen(toggle, menu, false); return act(x.action, ev && ev.currentTarget); } },
+        h('span', { class: 'nb-mi-label' }, x.label), x.hint ? h('span', { class: 'nb-hint muted' }, x.hint) : null)]));
+  const toggle = h('button', { type: 'button', class: 'bt i nb-more', 'data-action': 'more', title, 'aria-label': title, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
+    onclick: () => menuOpen(toggle, menu, toggle.getAttribute('aria-expanded') !== 'true') }, '⋯');
+  menu.addEventListener('keydown', ev => { if (ev.key === 'Escape') { menuOpen(toggle, menu, false); toggle.focus(); } });
+  return h('span', { class: 'nb-more-wrap' }, toggle, menu);
+}
+
 /** The bar element of a model. act(action, button) runs an action. */
 export function barElement(model, act) {
   const b = (x, cls) => h('button', { type: 'button', class: cls, 'data-action': x.action, onclick: ev => act(x.action, ev && ev.currentTarget) }, x.label);
   const links = model.links.map(l => l.href
     ? h('a', { class: 'bt g nb-link', href: l.href, target: '_blank', rel: 'noopener', 'data-action': l.action }, l.label)
     : h('button', { type: 'button', class: 'bt g nb-link', 'data-action': l.action, onclick: ev => act(l.action, ev && ev.currentTarget) }, l.label));
-  let more = null;
-  if (model.menu.length) {
-    const list = h('div', { class: 'nb-menu', role: 'menu', 'data-part': 'next-menu', hidden: true },
-      model.menu.map((x, i) => [
-        x.action === 'close-task' && i > 0 ? h('div', { class: 'nb-sep', role: 'separator' }) : null,
-        h('button', { type: 'button', role: 'menuitem', class: `bt g nb-mi${x.action === 'close-task' ? ' nb-red' : ''}`, 'data-action': x.action,
-          onclick: ev => { menuOpen(toggle, list, false); return act(x.action, ev && ev.currentTarget); } },
-          h('span', { class: 'nb-mi-label' }, x.label), x.hint ? h('span', { class: 'nb-hint muted' }, x.hint) : x.action === 'close-task' ? h('span', { class: 'nb-hint muted' }, 'Undo for 10 s') : null)]));
-    const toggle = h('button', { type: 'button', class: 'bt i nb-more', 'data-action': 'more', title: 'More actions', 'aria-label': 'More actions', 'aria-haspopup': 'menu', 'aria-expanded': 'false',
-      onclick: () => menuOpen(toggle, list, toggle.getAttribute('aria-expanded') !== 'true') }, '⋯');
-    list.addEventListener('keydown', ev => { if (ev.key === 'Escape') { menuOpen(toggle, list, false); toggle.focus(); } });
-    more = h('span', { class: 'nb-more-wrap' }, toggle, list);
-  }
+  const more = model.menu.length
+    ? moreMenu(model.menu.map(x => (x.action === 'close-task' ? { ...x, danger: true, hint: x.hint || 'Undo for 10 s' } : x)), act)
+    : null;
   return h('div', { class: `nbar nb-${model.state}`, 'data-part': 'next-bar', 'data-state': model.state, role: 'status' },
     h('span', { class: `nb-dot ${model.dot}`, 'aria-hidden': 'true' }),
     h('div', { class: 'nb-text' }, h('b', { class: 'nb-say', 'data-part': 'next-say' }, model.say), model.line ? h('span', { class: 'nb-line muted', 'data-part': 'next-line' }, model.line) : null),

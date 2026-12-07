@@ -90,4 +90,24 @@ public sealed class PoolRunPauseTests
         Assert.Equal("Run pool", v.GetProperty("free").GetProperty("label").GetString());
         Assert.False(v.GetProperty("free").GetProperty("resume").GetBoolean());
     }
+
+    [Fact]
+    public void Pause_now_is_a_person_pause_too_so_the_run_button_resumes_and_runs()
+    {
+        // #858: after "Pause now" the button read "Run pool" and the server refused it: only the exact reason matched.
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { runPoolButton } = await import('./poolrun.js');
+            const now = new Date('2026-11-29T20:00:00');
+            const byReason = runPoolButton(3, { reason: 'Paused by a person, running tasks stopped', retryAt: null }, now);
+            const byFlag = runPoolButton(3, { reason: 'something else', stopsRunning: true, retryAt: null }, now);
+            console.log(JSON.stringify({ byReason, byFlag }));
+            """);
+        if (r is not { } v) return;
+        foreach (var name in new[] { "byReason", "byFlag" })
+        {
+            Assert.Equal("Resume and run", v.GetProperty(name).GetProperty("label").GetString());
+            Assert.True(v.GetProperty(name).GetProperty("resume").GetBoolean());
+            Assert.Equal("bt p", v.GetProperty(name).GetProperty("attrs").GetProperty("class").GetString());
+        }
+    }
 }

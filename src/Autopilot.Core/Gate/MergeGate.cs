@@ -66,7 +66,10 @@ public static class MergeGate
 
         if (input.Evidence?.Triage?.TaskPaths is { Count: > 0 } taskPaths)
         {
-            var outsideTask = touched.Where(p => !GlobMatcher.IsMatch(p, taskPaths)).ToList();
+            // The mockup the Spec step committed for this task is the harness's own file, never the implementer's (task 856).
+            var outsideTask = touched
+                .Where(p => !GlobMatcher.IsMatch(p, taskPaths) && !TaskScope.IsOwnMockup(p, input.Evidence.WorkItemId))
+                .ToList();
             if (outsideTask.Count > 0)
             {
                 findings.Add(new("scope.task-paths",
