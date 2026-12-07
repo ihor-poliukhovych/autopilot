@@ -223,6 +223,7 @@ public static class ConfigLoader
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
         ValidateSync(config.Sync?.OnChange, problems);
+        ValidateWriteBack(config.Sync?.WriteBack, problems);
         ValidatePool(config, problems);
         ValidateModelSettings("", config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
@@ -414,6 +415,44 @@ public static class ConfigLoader
         else if (!hasCommand && events.Count > 0)
         {
             problems.Add("sync.onChange.events is set but sync.onChange.command is empty. Set the command, or remove the events.");
+        }
+    }
+
+    private static void ValidateWriteBack(SyncWriteBackConfig? writeBack, List<string> problems)
+    {
+        if (writeBack is null)
+        {
+            return;
+        }
+
+        if (!WriteBackModes.All.Contains(writeBack.Mode ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"sync.writeBack.mode is \"{writeBack.Mode}\". Use one of: {string.Join(", ", WriteBackModes.All)}.");
+        }
+
+        foreach (var (name, rule) in writeBack.Events ?? new Dictionary<string, WriteBackRule>())
+        {
+            if (!SyncEvents.All.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.writeBack.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.All)}.");
+                continue;
+            }
+
+            if (rule is null || rule.IsEmpty)
+            {
+                problems.Add($"sync.writeBack.events.{name} writes nothing. Set comment, tag or state, or remove the event.");
+                continue;
+            }
+
+            foreach (var unknown in Autopilot.Core.Sync.WriteBackTemplate.UnknownPlaceholders(rule.Comment))
+            {
+                problems.Add($"sync.writeBack.events.{name}.comment uses {{{unknown}}}. The placeholders are: {string.Join(", ", WriteBackPlaceholders.All.Select(p => "{" + p + "}"))}.");
+            }
+
+            if (rule.Tag is { } tag && (tag.Contains(';', StringComparison.Ordinal) || tag.Contains(',', StringComparison.Ordinal)))
+            {
+                problems.Add($"sync.writeBack.events.{name}.tag must be one tag without ';' or ','; got \"{tag}\".");
+            }
         }
     }
 
