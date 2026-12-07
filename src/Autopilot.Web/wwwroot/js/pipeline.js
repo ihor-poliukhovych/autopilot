@@ -546,6 +546,9 @@ export const hasDiffPage = (item, c) => !!(c && c.hasSystemDiff && item && item.
 export const hasDiff = item => !!(item && item.lastRun);
 
 /** The tab a Pipeline address asks for (#/p/<key>/pipeline/<id>/diff): 'diff', or null when it asks for nothing. */
+/** True for the address of a task's live log: #/p/<key>/pipeline/<id>/log (#858). */
+export const logFromRest = rest => Array.isArray(rest) && !!rest[0] && rest[0] !== 'running' && rest[0] !== 'job' && rest[1] === 'log';
+
 export const tabFromRest = rest => (Array.isArray(rest) && (rest[1] === 'diff' || rest[1] === 'task') ? rest[1] : null);
 
 /** The task waits for a person at the Merge step. */
@@ -796,6 +799,8 @@ export async function render({ view, key, rest, go }) {
   const filters = { state: '', assignee: '', release: '', label: '', running: initialRunning(rest, key), active: new Set() };
   let selected = taskFromRest(rest);
   const tabState = { tab: tabFromRest(rest) }; // null means "the default for the task"
+  // #/p/<key>/pipeline/<id>/log (the Pool row's "Live log", #858): the panel opens on its jobs and log, once.
+  let revealLog = logFromRest(rest);
   let ui = null; // the page elements that survive a refresh, so an open diff frame is never recreated
   let shown = null; // what the detail panel shows now: task id and tab
   let jobs = [];
@@ -898,6 +903,14 @@ export async function render({ view, key, rest, go }) {
         question && question.id === String(sel.id) ? question.element : null,
         { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, place: queuePlace(tasks.items, sel.id), taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
+      if (sel && revealLog) {
+        revealLog = false;
+        requestAnimationFrame(() => {
+          const el = detail.querySelector('[data-part="jobs"]') || detail.querySelector('[data-part="log"]');
+          if (el && el.tagName === 'DETAILS') el.open = true;
+          if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      }
     };
     const markSelected = () => {
       for (const row of list.kids ? rowsOf(list) : [...list.querySelectorAll('[data-id]')]) {

@@ -135,10 +135,10 @@ public sealed class PoolSelfCheckWebTests
           hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
           stored: (() => { const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
             s.hideCheck(store, 'demo', '2026-11-29T11:55:00Z'); return [s.hiddenCheckAt(store, 'demo'), s.hiddenCheckAt(store, 'other')]; })(),
-          signals: s.taskSignalLines({ taskSignals: [
+          signals: s.taskSignalMarks({ taskSignals: [
             { taskId: '762', kind: 'same-finding', verdict: 'problem', at: '2026-11-29T11:40:00Z', facts: ['The reviewer named docs/adr/0047.md in 2 rounds'], evidence: ['runs/762/review-rounds.json'] },
             { taskId: '700', kind: 'no-commit', verdict: 'warning', at: '2026-11-29T08:00:00Z', facts: [], evidence: [] }] }, now),
-          signalsNone: s.taskSignalLines(st(null), now),
+          signalsNone: s.taskSignalMarks(st(null), now),
           storageOff: s.hiddenCheckAt({ getItem: () => { throw new Error('off'); } }, 'demo'),
         }));
         """;
@@ -209,14 +209,18 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
-    public void A_task_signal_is_one_line_with_the_task_what_was_seen_and_the_evidence_in_the_title()
+    public void A_task_signal_is_a_mark_per_task_with_what_was_seen_and_when_in_the_title()
     {
+        // #858: the signals are ⚠ marks on the Pool rows, keyed by task; the title says what was seen and how long ago.
         if (RunHarness() is not { } r) return;
-        Assert.Equal(0, r.GetProperty("signalsNone").GetArrayLength());
+        Assert.Empty(r.GetProperty("signalsNone").EnumerateObject());
         var signals = r.GetProperty("signals");
-        Assert.Equal("Task #762: the same finding is open again on an unchanged head (problem, 20 min ago).", signals[0].GetProperty("text").GetString());
-        Assert.Equal("The reviewer named docs/adr/0047.md in 2 rounds\nEvidence: runs/762/review-rounds.json", signals[0].GetProperty("title").GetString());
-        Assert.Equal("Task #700: no new commit for hours (warning, 4 h ago).", signals[1].GetProperty("text").GetString());
+        Assert.Equal(1, signals.GetProperty("762").GetProperty("count").GetInt32());
+        // The harness reads Node's output in the console code page, so only the words around the "·" are compared.
+        Assert.StartsWith("the same finding is open again on an unchanged head ", signals.GetProperty("762").GetProperty("title").GetString());
+        Assert.EndsWith(" 20 min ago", signals.GetProperty("762").GetProperty("title").GetString());
+        Assert.StartsWith("no new commit for hours ", signals.GetProperty("700").GetProperty("title").GetString());
+        Assert.EndsWith(" 4 h ago", signals.GetProperty("700").GetProperty("title").GetString());
     }
 
     [Fact]
@@ -243,7 +247,7 @@ public sealed class PoolSelfCheckWebTests
         var state = new PoolStateStore(ui.Workspace, "demo");
         Assert.Empty(state.Decisions());
         Assert.Empty(state.Parked());
-        Assert.Contains("taskSignalLines(status", WwwrootFiles.Read("js/pool.js"));
+        Assert.Contains("taskSignalMarks(status", WwwrootFiles.Read("js/pool.js"));
     }
 
     [Fact]

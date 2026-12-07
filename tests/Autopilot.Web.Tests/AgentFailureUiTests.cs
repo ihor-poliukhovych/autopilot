@@ -27,7 +27,7 @@ public sealed class AgentFailureUiTests
     public void The_page_links_a_sign_in_problem_to_Settings_and_shows_the_banner_in_red()
     {
         var page = WwwrootFiles.Read("js/pool.js");
-        Assert.Contains("Settings → Claude Code account", page, StringComparison.Ordinal);
+        Assert.Contains("label: 'Settings → account'", WwwrootFiles.Read("js/poolstatus.js"), StringComparison.Ordinal); // the state line's link (#858)
         Assert.Contains("pool-agent-failed", page, StringComparison.Ordinal);
         Assert.Contains("var(--red)", WwwrootFiles.Read("app.css").Split('\n').Single(l => l.StartsWith(".pool-agent-failed {", StringComparison.Ordinal)), StringComparison.Ordinal);
     }
