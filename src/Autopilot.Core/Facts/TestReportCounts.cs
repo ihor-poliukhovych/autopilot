@@ -64,6 +64,8 @@ public static class TestReportCounts
         var explicitPath = !string.IsNullOrWhiteSpace(report.Path);
 
         int files = 0, total = 0, skipped = 0, failed = 0;
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var complete = true;
         foreach (var file in Files(root, patterns))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -86,13 +88,14 @@ public static class TestReportCounts
                 continue;
             }
 
+            TrxCounts.Collect(names, ref complete, counts);
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
             failed += counts.Failed;
         }
 
-        return new TrxCounts(files, total, skipped, failed);
+        return new TrxCounts(files, total, skipped, failed) { Names = complete && files > 0 ? [.. names] : null };
     }
 
     /// <summary>
@@ -167,7 +170,18 @@ public static class TestReportCounts
             throw new InvalidDataException($"{name} declares {declared} tests but has no testcase elements.");
         }
 
-        return new TrxCounts(1, cases.Count, skipped, failed);
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var testCase in cases)
+        {
+            var caseName = testCase.Attribute("name")?.Value;
+            var className = testCase.Attribute("classname")?.Value;
+            if (!string.IsNullOrWhiteSpace(caseName))
+            {
+                names.Add(string.IsNullOrWhiteSpace(className) ? caseName.Trim() : $"{className.Trim()}.{caseName.Trim()}");
+            }
+        }
+
+        return new TrxCounts(1, cases.Count, skipped, failed) { Names = names.Count > 0 || cases.Count == 0 ? [.. names] : null };
     }
 
     private static TrxCounts? ReadJestJson(string path, string name, bool tolerant)

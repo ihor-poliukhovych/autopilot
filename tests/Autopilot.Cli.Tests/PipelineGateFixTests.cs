@@ -45,6 +45,9 @@ public sealed class PipelineGateFixTests
 
         /// <summary>The real merge gate decides instead of the short one of these tests.</summary>
         public bool RealGate { get; set; }
+
+        /// <summary>The short gate passes with a tests.count warning of this text.</summary>
+        public string? GateWarning { get; set; }
         public int Gates { get; set; }
         public List<(string Id, DateTimeOffset Started, TimeSpan Waited)> Waits { get; } = [];
         public StringWriter Log { get; } = new();
@@ -97,7 +100,10 @@ public sealed class PipelineGateFixTests
             findings.Add(new("evidence.review", $"The reviewer said {input.Evidence.Review?.Verdict}, not Approve."));
         }
 
-        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings);
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings)
+        {
+            Warnings = world.GateWarning is { } warning ? [new GateFinding("tests.count", warning)] : [],
+        };
     }
 
     private static async Task<(TestRepo Repo, AutopilotPipeline Pipeline, World World, Autopilot.Core.Runs.AgentRunStore Store)> SetupAsync(World world)
@@ -343,6 +349,20 @@ public sealed class PipelineGateFixTests
         Assert.Contains(notBuilt, world.Log.ToString(), StringComparison.Ordinal);
         Assert.Contains(notBuilt, File.ReadAllText(Path.Combine(runFolder, "REJECTED.md")), StringComparison.Ordinal);
         Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+    }
+
+    [Fact]
+    public async Task A_gate_warning_is_written_to_the_gate_log()
+    {
+        const string text = "Test count dropped 120 -> 105: removed Ns.A.One, Ns.A.Two";
+        var (repo, pipeline, _, _) = await SetupAsync(new World { GateWarning = text });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(GateOutcome.Passed, result.Decision!.Outcome);
+        var log = File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "gate-log.txt"));
+        Assert.Contains("[tests.count] " + text, log, StringComparison.Ordinal);
     }
 
     [Fact]

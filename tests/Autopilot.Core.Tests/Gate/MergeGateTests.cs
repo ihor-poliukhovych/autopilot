@@ -607,6 +607,78 @@ public class MergeGateTests
         Assert.Empty(decision.Warnings);
     }
 
+    private static TestFacts DroppedWithNames(int removed, IReadOnlyList<string>? before = null, IReadOnlyList<string>? after = null)
+    {
+        var kept = Enumerable.Range(0, 3).Select(i => $"Ns.Kept.Test{i}").ToList();
+        var gone = Enumerable.Range(0, removed).Select(i => $"Ns.Duplicate.Test{i:00}").ToList();
+        return GoodTests() with
+        {
+            TestCountBefore = kept.Count + removed,
+            TestCountAfter = kept.Count,
+            TestNamesBefore = before ?? [.. kept, .. gone],
+            TestNamesAfter = after ?? kept,
+        };
+    }
+
+    private static Evidence Labelled(params string[] labels) => GoodEvidence() with { Labels = labels };
+
+    [Fact]
+    public void Test_count_drop_without_the_consolidation_label_is_rejected()
+    {
+        var decision = Run(Clean(tests: DroppedWithNames(2), evidence: Labelled("proposal")));
+
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
+    }
+
+    [Theory]
+    [InlineData("consolidation")]
+    [InlineData("Consolidation")]
+    public void Test_count_drop_with_the_consolidation_label_is_a_warning_naming_every_removed_test(string label)
+    {
+        var decision = Run(Clean(tests: DroppedWithNames(14), evidence: Labelled("proposal", label)));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Empty(decision.Findings);
+        var warning = Assert.Single(decision.Warnings, w => w.RuleId == "tests.count");
+        for (var i = 0; i < 14; i++)
+        {
+            Assert.Contains($"Ns.Duplicate.Test{i:00}", warning.Message);
+        }
+
+        Assert.DoesNotContain("Ns.Kept", warning.Message);
+        Assert.DoesNotContain("more", warning.Message);
+    }
+
+    [Fact]
+    public void Test_count_drop_with_the_label_stays_rejected_when_the_names_cannot_be_read()
+    {
+        var facts = DroppedWithNames(2) with { TestNamesBefore = null };
+
+        var decision = Run(Clean(tests: facts, evidence: Labelled("consolidation")));
+
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
+        Assert.Contains("tests.count", Rules(Run(Clean(tests: DroppedWithNames(2) with { TestNamesAfter = null }, evidence: Labelled("consolidation")))));
+    }
+
+    [Fact]
+    public void The_consolidation_label_changes_no_other_rule()
+    {
+        var facts = DroppedWithNames(2) with { BuildSucceeded = false, TestsSucceeded = false, SkipsAdded = 1 };
+        var changes = new List<FileChange> { Source(), new("tests/Old/DuplicateTests.cs", FileChangeKind.Deleted, 0, 40) };
+
+        var plain = Run(Clean(changes, facts, Labelled()));
+        var labelled = Run(Clean(changes, facts, Labelled("consolidation")));
+
+        Assert.Contains("tests.count", Rules(plain));
+        Assert.Equal(Rules(plain).Where(r => r != "tests.count"), Rules(labelled));
+        Assert.Contains("tests.deleted", Rules(labelled));
+        Assert.Contains("tests.build", Rules(labelled));
+        Assert.Contains("tests.pass", Rules(labelled));
+        Assert.Contains("tests.skips", Rules(labelled));
+    }
+
     [Fact]
     public void Test_change_with_only_removed_lines_does_not_count()
     {
