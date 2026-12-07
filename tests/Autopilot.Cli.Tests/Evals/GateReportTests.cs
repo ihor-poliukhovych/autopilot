@@ -180,7 +180,35 @@ public sealed class GateReportTests
         Assert.Equal(13, gate.RootElement.GetProperty("testCountAfter").GetInt32());
         var pr = File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md"));
         Assert.Contains("## Gate facts", pr);
-        Assert.Contains("| Lines changed outside tests | 9 |", pr);
+        Assert.Contains("| Lines changed outside tests | 9 |\n| Size class | XS |".Replace("\n", Environment.NewLine), pr);
+        Assert.Equal("XS", gate.RootElement.GetProperty("sizeClass").GetString());
+    }
+
+    [Theory]
+    [InlineData(0, "XS")]
+    [InlineData(10, "XS")]
+    [InlineData(11, "S")]
+    [InlineData(50, "S")]
+    [InlineData(51, "M")]
+    [InlineData(200, "M")]
+    [InlineData(201, "L")]
+    [InlineData(500, "L")]
+    [InlineData(501, "XL")]
+    public void Size_class_boundaries(int lines, string expected)
+    {
+        Assert.Equal(expected, GateReport.SizeClass(lines));
+    }
+
+    [Fact]
+    public void Facts_table_has_the_size_class_row_right_after_lines_outside_tests()
+    {
+        var report = GateReport.Create(Input(), new GateDecision(GateOutcome.Passed, []), new AutopilotConfig());
+        var lines = report.FactsTable().Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+
+        var at = lines.IndexOf("| Lines changed outside tests | 9 |");
+        Assert.True(at >= 0);
+        Assert.Equal("| Size class | XS |", lines[at + 1]);
+        Assert.Equal(GateReport.SizeClass(report.SourceLinesChanged), report.SizeClassName);
     }
 
     [Fact]
@@ -212,5 +240,6 @@ public sealed class GateReportTests
         var rejected = File.ReadAllText(Path.Combine(folder, "REJECTED.md"));
         Assert.Contains("## Gate facts", rejected);
         Assert.Contains("| `tests/CalcTests.cs` | added, test | 1 | 0 |", rejected);
+        Assert.Contains("| Size class | XS |", rejected);
     }
 }

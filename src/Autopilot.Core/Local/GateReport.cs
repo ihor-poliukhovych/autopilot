@@ -94,6 +94,20 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 
+    /// <summary>The size class of the change, computed in code from <see cref="SourceLinesChanged"/>. Written to gate.json as "sizeClass".</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("sizeClass")]
+    public string SizeClassName => SizeClass(SourceLinesChanged);
+
+    /// <summary>The one place for the size thresholds: XS up to 10 lines, S 50, M 200, L 500, XL above.</summary>
+    public static string SizeClass(int sourceLinesChanged) => sourceLinesChanged switch
+    {
+        <= 10 => "XS",
+        <= 50 => "S",
+        <= 200 => "M",
+        <= 500 => "L",
+        _ => "XL",
+    };
+
     public static GateReport Create(GateInput input, GateDecision decision, AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -213,6 +227,7 @@ public sealed record GateReport(
         text.AppendLine("|---|---|");
         text.AppendLine($"| Files changed | {FilesChanged}{BinaryNote()} |");
         text.AppendLine($"| Lines changed outside tests | {N(SourceLinesChanged)} |");
+        text.AppendLine($"| Size class | {SizeClassName} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
         text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");
         text.AppendLine($"| Tests on a clean checkout | {(NotBuiltOrTested is not null ? "not run" : TestsCutOff ? "cut off (the run did not finish)" : TestsSucceeded ? "passed" : "failed")} |");
