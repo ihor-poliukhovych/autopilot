@@ -153,6 +153,12 @@ still run; once none runs, the sub-status goes away. A person pause has no retry
 limit pause (so nothing starts at the reset) and leaves a budget or other infrastructure pause with its retry
 time; Pause now replaces any pause.
 
+To stop one task and leave the rest of the pool running, the task panel's Stop calls `POST /pool/slots/{taskId}/stop`.
+The run stops that slot's agent at its next turn (within seconds), its work stays on its branch, and the task is
+parked as interrupted with the reason "Stopped by a person", so it waits in the Inbox for Retry or Put back; the
+re-check never puts it back by itself. The answer is `{"stopped": false}` when the task does not run in a slot of a
+live pool run.
+
 A used-up budget is not a failure. When `maxAgentRuns` or the usage limit is reached, the pool stops,
 the task that was about to run stays queued (no failure decision, no retry used, nothing parked), and
 the Pool page shows "Budget used up, resets at ..." (the time the oldest counted run leaves the 24-hour
