@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 675 mockup: Ctrl+K command palette</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and the dark block). Each frame sets its own theme. */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4;
+  --sel: rgba(0, 120, 212, .08); --pop: 0 10px 28px rgba(0, 0, 0, .18); color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c;
+  --sel: rgba(79, 163, 227, .10); --pop: 0 10px 28px rgba(0, 0, 0, .45); color-scheme: dark;
+}
+.light, .dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px;
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px;
+  background: var(--page); color: var(--text);
+}
+/* The phone frames use the touch sizes of the (pointer: coarse), (max-width: 640px) block. */
+.phone { --fs-body: 14px; --h-control: 44px; }
+
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.5 var(--sans, "Segoe UI", system-ui, sans-serif); background: #8a8886; color: #201f1e; }
+.sheet { padding: 24px; display: grid; gap: 28px; }
+.sheet > h1 { margin: 0; font-size: 20px; color: #fff; }
+.note { color: #fff; margin: 0; font-size: 13px; max-width: 900px; }
+.caption { font: 600 12px/1.4 "Segoe UI", system-ui, sans-serif; color: #fff; margin: 0 0 6px; }
+.row { display: flex; gap: 28px; flex-wrap: wrap; align-items: flex-start; }
+
+/* app shell pieces, from app.css */
+.frame { position: relative; overflow: hidden; border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.25); }
+.desk { width: 1000px; height: 600px; }
+.phone { width: 375px; height: 700px; }
+.topbar { padding: 16px 24px 0; min-height: 40px; display: flex; align-items: center; gap: 14px; }
+.phone .topbar { padding: 10px 12px 0; }
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 22px; font-weight: 800; color: var(--text); white-space: nowrap; }
+.brand-ring { width: 20px; height: 20px; border-radius: 50%; border: 5px solid var(--blue); background: var(--surface); }
+.topbar-end { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+.hc { height: 30px; padding: 0 10px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 600 12.5px/1 var(--sans); }
+.ps-mark { width: 18px; height: 18px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: var(--surface); background: hsl(var(--ps-hue) 55% 42%); flex: none; }
+.tabs { margin: 16px 24px 0; display: flex; gap: 4px; border-bottom: 2px solid var(--line); }
+.tabs a { padding: 8px 14px 10px; margin-bottom: -2px; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; text-decoration: none; }
+.tabs a.cur { color: var(--text); border-bottom-color: var(--blue); }
+.page-ghost { margin: 16px 24px; display: grid; gap: 10px; }
+.page-ghost div { height: 44px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); }
+
+/* the dialog backdrop (dialog::backdrop in app.css) */
+.backdrop { position: absolute; inset: 0; background: rgba(10, 14, 20, .55); }
+
+/* ---- NEW: the command palette (class prefix cp-) ---- */
+.cp { position: absolute; left: 50%; top: 72px; transform: translateX(-50%); width: min(640px, calc(100% - 32px)); padding: 0;
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--pop);
+  display: flex; flex-direction: column; max-height: calc(100% - 120px); overflow: hidden; font-size: var(--fs-body); }
+.cp-head { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-12); border-bottom: 1px solid var(--line); }
+.cp-head svg { flex: none; color: var(--muted); }
+.cp-input { flex: 1; min-width: 0; height: var(--h-control); border: 0; outline: 0; background: transparent; color: var(--text); font: 400 15px/1 var(--sans); }
+.cp-input::placeholder { color: var(--faint); }
+.cp-kbd, kbd { font: 600 11px/1 var(--mono); padding: 3px 5px; border-radius: 4px; border: 1px solid var(--line); background: var(--raised); color: var(--muted); }
+.cp-list { list-style: none; margin: 0; padding: var(--sp-6); overflow: auto; }
+.cp-group { padding: var(--sp-8) var(--sp-10) var(--sp-4); font-size: var(--fs-label); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.cp-row { display: flex; align-items: center; gap: var(--sp-10); min-height: 36px; padding: var(--sp-6) var(--sp-10); border-radius: var(--radius-control); cursor: pointer; }
+.cp-row.on { background: var(--sel); box-shadow: inset 2px 0 0 var(--blue); }
+.cp-ico { flex: none; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+.cp-id { flex: none; font: 600 12px/18px var(--mono); color: var(--link); min-width: 40px; }
+.cp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cp-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+.cp-meta { display: flex; gap: var(--sp-8); flex-wrap: wrap; align-items: center; font-size: var(--fs-sm); color: var(--muted); line-height: 16px; }
+.cp-meta .mono { font-family: var(--mono); font-size: 11.5px; }
+.cp-hint { flex: none; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; }
+.cp-row mark, .cp-meta mark { background: transparent; color: inherit; font-weight: 800; text-decoration: underline; text-decoration-color: var(--blue); text-underline-offset: 2px; }
+.cp-enter { flex: none; visibility: hidden; }
+.cp-row.on .cp-enter { visibility: visible; }
+.cp-foot { display: flex; gap: var(--sp-16); align-items: center; padding: var(--sp-8) var(--sp-12); border-top: 1px solid var(--line); font-size: var(--fs-sm); color: var(--muted); }
+.cp-foot span { display: inline-flex; gap: var(--sp-4); align-items: center; }
+.cp-msg { padding: var(--sp-16) var(--sp-12); color: var(--muted); }
+.cp-msg strong { color: var(--text); display: block; margin-bottom: 2px; }
+.cp-error { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-10); margin: var(--sp-4) 0; border-radius: var(--radius-control); background: var(--red-soft); color: var(--text); }
+.cp-error .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); flex: none; }
+.cp-loading { display: flex; align-items: center; gap: var(--sp-8); padding: var(--sp-8) var(--sp-10); color: var(--muted); }
+.spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--blue); }
+
+/* badges and counts, from app.css */
+.badge { display: inline-flex; align-items: center; padding: 0 8px; border-radius: var(--radius-pill); font-size: var(--fs-label); font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; line-height: 16px; }
+.badge.ok { background: var(--green-soft); color: var(--green); }
+.badge.warn { background: var(--amber-soft); color: var(--amber-text); }
+.badge.run { background: var(--blue-soft); color: var(--link); }
+.ps-count { min-width: 20px; padding: 0 6px; border-radius: 999px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); }
+.ps-count.has.ps-inbox { color: var(--red); background: var(--red-soft); }
+.ps-count.has.ps-running { color: var(--green); background: var(--green-soft); }
+
+/* .bt system, from app.css */
+.bt { font: 600 12px/1 var(--sans); height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt.i { width: 28px; padding: 0; }
+.cp-close { display: none; }
+
+/* phone: the palette fills the screen under the status line; rows and controls are 44px; no key hints */
+.phone .cp { top: 0; left: 0; transform: none; width: 100%; max-height: 100%; height: 100%; border-radius: 0; border: 0; }
+.phone .cp-head { padding: var(--sp-4) var(--sp-4) var(--sp-4) var(--sp-12); }
+.phone .cp-row { min-height: var(--h-touch); }
+.phone .cp-close { display: inline-flex; }
+.phone .bt { height: var(--h-touch); }
+.phone .bt.i { width: var(--h-touch); }
+.phone .cp-foot, .phone .cp-kbd, .phone .cp-enter { display: none; }
+.phone .cp-hint { display: none; }
+.phone .cp-meta .mono.branch { display: none; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <h1>Task 675 – Ctrl+K command palette</h1>
+  <p class="note">Ctrl+K (⌘K on a Mac) opens the palette from any page. Alt+P stays the plain project switcher. One search field, one list
+    in groups: Tasks (only once something is typed), Actions, Pages, Projects. ↑ ↓ move, Enter runs the marked row, Esc closes and gives focus back.
+    Nothing below is interactive: these are still frames of each state.</p>
+
+  <!-- 1. light desktop, typing "#67" -->
+  <div>
+    <p class="caption">1 · Light, desktop · typed “#67” · the first row is marked (Enter opens it)</p>
+    <div class="frame desk light">
+      <header class="topbar"><span class="brand"><span class="brand-ring"></span>Autopilot</span>
+        <div class="topbar-end"><span class="hc"><span class="ps-mark" style="--ps-hue:210">S</span>sample-app ▾</span><span class="hc">◐</span></div></header>
+      <nav class="tabs"><a class="cur">Inbox</a><a>Tasks</a><a>Pipeline</a><a>Pool</a><a>Automations</a><a>Knowledge</a><a>Decisions</a><a>Settings</a></nav>
+      <div class="page-ghost"><div></div><div></div><div></div><div></div></div>
+      <div class="backdrop"></div>
+      <div class="cp" role="dialog" aria-label="Command palette">
+        <div class="cp-head">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+          <input class="cp-input" value="#67" aria-label="Search tasks, pages and actions" role="combobox" aria-expanded="true" aria-controls="cp-list-1" aria-activedescendant="cp-1-a">
+          <span class="cp-kbd">Esc</span>
+        </div>
+        <ul class="cp-list" id="cp-list-1" role="listbox" aria-label="Results">
+          <li class="cp-group" role="presentation">Tasks</li>
+          <li class="cp-row on" id="cp-1-a" role="option" aria-selected="true">
+            <span class="cp-id"><mark>#67</mark>5</span>
+            <span class="cp-main"><span class="cp-title">Ctrl+K command palette</span>
+              <span class="cp-meta"><span class="badge warn">Waits on you</span><span class="mono branch">autopilot/675</span><span>ui · proposal</span></span></span>
+            <span class="cp-enter cp-kbd">Enter</span>
+          </li>
+          <li class="cp-row" role="option" aria-selected="false">
+            <span class="cp-id"><mark>#67</mark>0</span>
+            <span class="cp-main"><span class="cp-title">Group the settings rows by section</span>
+              <span class="cp-meta"><span class="badge ok">Merged</span><span class="mono branch">autopilot/670</span><span>PR #241</span></span></span>
+            <span class="cp-enter cp-kbd">Enter</span>
+          </li>
+          <li class="cp-row" role="option" aria-selected="false">
+            <span class="cp-id"><mark>#67</mark>2</span>
+            <span class="cp-main"><span class="cp-title">Show the run time on each pool slot</span>
+              <span class="cp-meta"><span class="badge run">Running · Implement</span><span class="mono branch">autopilot/672</span></span></span>
+            <span class="cp-enter cp-kbd">Enter</span>
+          </li>
+          <li class="cp-group" role="presentation">Actions</li>
+          <li class="cp-row" role="option" aria-selected="false">
+            <span class="cp-ico"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.5-3.5M3 3v2.5h2.5" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></span>
+            <span class="cp-main"><span class="cp-title">Re-triage #675</span></span>
+            <span class="cp-hint">Ctrl+K command palette</span>
+            <span class="cp-enter cp-kbd">Enter</span>
+          </li>
+        </ul>
+        <div class="cp-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> open</span><span><kbd>Esc</kbd> close</span><span style="margin-left:auto">Alt+P switches project only</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. dark desktop, empty query -->
+  <div>
+    <p class="caption">2 · Dark, desktop · just opened, nothing typed · actions, pages, projects (current project ticked)</p>
+    <div class="frame desk dark">
+      <header class="topbar"><span class="brand"><span class="brand-ring"></span>Autopilot</span>
+        <div class="topbar-end"><span class="hc"><span class="ps-mark" style="--ps-hue:210">S</span>sample-app ▾</span><span class="hc">◑</span></div></header>
+      <nav class="tabs"><a>Inbox</a><a class="cur">Tasks</a><a>Pipeline</a><a>Pool</a><a>Automations</a><a>Knowledge</a><a>Decisions</a><a>Settings</a></nav>
+      <div class="page-ghost"><div></div><div></div><div></div><div></div></div>
+      <div class="backdrop"></div>
+      <div class="cp" role="dialog" aria-label="Command palette">
+        <div class="cp-head">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+          <input class="cp-input" placeholder="Search tasks by #number, title, branch, PR or label" aria-label="Search tasks, pages and actions">
+          <span class="cp-kbd">Esc</span>
+        </div>
+        <ul class="cp-list" role="listbox" aria-label="Results">
+          <li class="cp-group" role="presentation">Actions</li>
+          <li class="cp-row on" role="option" aria-selected="true">
+            <span class="cp-ico">+</span><span class="cp-main"><span class="cp-title">New task</span></span><span class="cp-hint">Opens the form on Tasks</span><span class="cp-enter cp-kbd">Enter</span></li>
+          <li class="cp-row" role="option" aria-selected="false">
+            <span class="cp-ico">❙❙</span><span class="cp-main"><span class="cp-title">Pause the pool</span></span><span class="cp-hint">Running · 2 agents finish first</span><span class="cp-enter cp-kbd">Enter</span></li>
+          <li class="cp-group" role="presentation">Pages</li>
+          <li class="cp-row" role="option" aria-selected="false"><span class="cp-ico">→</span><span class="cp-main"><span class="cp-title">Inbox</span></span><span class="cp-hint"><span class="ps-count has ps-inbox">3</span></span><span class="cp-enter cp-kbd">Enter</span></li>
+          <li class="cp-row" role="option" aria-selected="false"><span class="cp-ico">→</span><span class="cp-main"><span class="cp-title">Tasks</span></span><span class="cp-hint">this page</span><span class="cp-enter cp-kbd">Enter</span></li>
+          <li class="cp-row" role="option" aria-selected="false"><span class="cp-ico">→</span><span class="cp-main"><span class="cp-title">Pipeline</span></span><span class="cp-enter cp-kbd">Enter</span></li>
+          <li class="cp-row" role="option" aria-selected="false"><span class="cp-ico">→</span><span class="cp-main"><span class="cp-title">Pool</span></span><span class="cp-enter cp-kbd">Enter</span></li>
+          <li class="cp-row" role="option" aria-selected="false" style="color:var(--muted)"><span class="cp-ico">⋯</span><span class="cp-main"><span class="cp-title">Automations, Knowledge, Decisions, Settings (the list scrolls)</span></span></li>
+          <li class="cp-group" role="presentation">Projects</li>
+          <li class="cp-row" role="option" aria-selected="false"><span class="ps-mark" style="--ps-hue:210">S</span><span class="cp-main"><span class="cp-title">sample-app</span></span><span class="cp-hint" style="color:var(--link);font-weight:700">✓</span></li>
+          <li class="cp-row" role="option" aria-selected="false"><span class="ps-mark" style="--ps-hue:30">D</span><span class="cp-main"><span class="cp-title">docs-site</span></span><span class="cp-hint"><span class="ps-count has ps-inbox">1</span></span></li>
+        </ul>
+        <div class="cp-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>Enter</kbd> run</span><span><kbd>Esc</kbd> close</span><span style="margin-left:auto">Alt+P switches project only</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <!-- 3. light phone, typed "login" -->
+    <div>
+      <p class="caption">3 · Light, 375px · typed “login” · full screen, 44px rows, ✕ to close</p>
+      <div class="frame phone light">
+        <div class="cp" role="dialog" aria-label="Command palette">
+          <div class="cp-head">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+            <input class="cp-input" value="login" aria-label="Search tasks, pages and actions">
+            <button class="bt i cp-close" type="button" aria-label="Close" title="Close">✕</button>
+          </div>
+          <ul class="cp-list" role="listbox" aria-label="Results">
+            <li class="cp-group" role="presentation">Tasks</li>
+            <li class="cp-row on" role="option" aria-selected="true"><span class="cp-id">#512</span>
+              <span class="cp-main"><span class="cp-title">Keep the <mark>login</mark> form on a slow network</span><span class="cp-meta"><span class="badge ok">Ready</span><span>auth</span></span></span></li>
+            <li class="cp-row" role="option" aria-selected="false"><span class="cp-id">#498</span>
+              <span class="cp-main"><span class="cp-title">Explain a failed sign-in</span><span class="cp-meta"><span class="badge ok">Merged</span><span>PR #180</span><span><mark>login</mark></span></span></span></li>
+            <li class="cp-row" role="option" aria-selected="false"><span class="cp-id">#455</span>
+              <span class="cp-main"><span class="cp-title">Rate limit for repeated sign-in</span><span class="cp-meta"><span class="badge">Not triaged</span><span class="mono">fix/<mark>login</mark>-limit</span></span></span></li>
+            <li class="cp-group" role="presentation">Actions</li>
+            <li class="cp-row" role="option" aria-selected="false"><span class="cp-ico">+</span><span class="cp-main"><span class="cp-title">New task “login”</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. dark phone, nothing found -->
+    <div>
+      <p class="caption">4 · Dark, 375px · nothing matches</p>
+      <div class="frame phone dark">
+        <div class="cp" role="dialog" aria-label="Command palette">
+          <div class="cp-head">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+            <input class="cp-input" value="#9999" aria-label="Search tasks, pages and actions">
+            <button class="bt i cp-close" type="button" aria-label="Close" title="Close">✕</button>
+          </div>
+          <div class="cp-msg" role="status"><strong>Nothing matches “#9999”.</strong>Search by a task number like #42, a word of the title, a branch, a PR number or a label.</div>
+          <ul class="cp-list" role="listbox" aria-label="Results">
+            <li class="cp-group" role="presentation">Actions</li>
+            <li class="cp-row on" role="option" aria-selected="true"><span class="cp-ico">+</span><span class="cp-main"><span class="cp-title">New task “#9999”</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="row">
+    <!-- 5. loading and error (light) -->
+    <div>
+      <p class="caption">5 · Light · tasks still loading (pages and actions already work)</p>
+      <div class="frame light" style="width:480px;height:260px">
+        <div class="cp" role="dialog" aria-label="Command palette" style="top:16px">
+          <div class="cp-head"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+            <input class="cp-input" value="pool" aria-label="Search tasks, pages and actions"><span class="cp-kbd">Esc</span></div>
+          <ul class="cp-list" role="listbox" aria-label="Results" aria-busy="true">
+            <li class="cp-group" role="presentation">Tasks</li>
+            <li class="cp-loading" role="presentation"><span class="spin"></span>Loading tasks…</li>
+            <li class="cp-group" role="presentation">Actions</li>
+            <li class="cp-row on" role="option" aria-selected="true"><span class="cp-ico">▶</span><span class="cp-main"><span class="cp-title">Resume the <mark>pool</mark></span></span><span class="cp-hint">Paused</span></li>
+            <li class="cp-group" role="presentation">Pages</li>
+            <li class="cp-row" role="option" aria-selected="false"><span class="cp-ico">→</span><span class="cp-main"><span class="cp-title"><mark>Pool</mark></span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="caption">6 · Dark · the task list could not be read</p>
+      <div class="frame dark" style="width:480px;height:260px">
+        <div class="cp" role="dialog" aria-label="Command palette" style="top:16px">
+          <div class="cp-head"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+            <input class="cp-input" value="set" aria-label="Search tasks, pages and actions"><span class="cp-kbd">Esc</span></div>
+          <ul class="cp-list" role="listbox" aria-label="Results">
+            <li class="cp-group" role="presentation">Tasks</li>
+            <li class="cp-error" role="alert"><span class="dot"></span><span style="flex:1">Tasks could not be loaded. Pages and actions still work.</span><button class="bt g" type="button">Try again</button></li>
+            <li class="cp-group" role="presentation">Pages</li>
+            <li class="cp-row on" role="option" aria-selected="true"><span class="cp-ico">→</span><span class="cp-main"><span class="cp-title"><mark>Set</mark>tings</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="caption">7 · Light · outside a project (Projects page): projects only</p>
+      <div class="frame light" style="width:480px;height:260px">
+        <div class="cp" role="dialog" aria-label="Command palette" style="top:16px">
+          <div class="cp-head"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.6"/></svg>
+            <input class="cp-input" placeholder="Search projects" aria-label="Search projects"><span class="cp-kbd">Esc</span></div>
+          <ul class="cp-list" role="listbox" aria-label="Results">
+            <li class="cp-group" role="presentation">Projects</li>
+            <li class="cp-row on" role="option" aria-selected="true"><span class="ps-mark" style="--ps-hue:210">S</span><span class="cp-main"><span class="cp-title">sample-app</span></span><span class="cp-hint"><span class="ps-count has ps-running">2</span></span></li>
+            <li class="cp-row" role="option" aria-selected="false"><span class="ps-mark" style="--ps-hue:30">D</span><span class="cp-main"><span class="cp-title">docs-site</span></span><span class="cp-hint"><span class="ps-count has ps-inbox">1</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
