@@ -58,6 +58,19 @@ public sealed class RestartContinuationTests : IDisposable
             Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "log"), evidence));
     }
 
+    private sealed class CountingFacts(string? firstTestFailure = null) : IGateFactsCollector
+    {
+        public int Runs { get; private set; }
+
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            Runs++;
+            return Runs == 1 && firstTestFailure is not null
+                ? Task.FromResult(new GateInput([], new TestFacts(true, false, 1, 2, 0, firstTestFailure), evidence))
+                : new PassingFacts().CollectAsync(workItemId, baseCommit, headCommit, evidence, ct);
+        }
+    }
+
     private sealed class Agent(Func<AgentRunRequest, AgentRunResult> respond, AgentCapabilities capabilities) : IAgentRunner
     {
         public AgentCapabilities Capabilities => capabilities;
@@ -113,7 +126,7 @@ public sealed class RestartContinuationTests : IDisposable
         Func<AgentRunRequest, AgentRunResult> implement, Func<AgentRunRequest, AgentRunResult>? review = null,
         AutopilotConfig? config = null, object[]? slices = null, Func<GateInput, AutopilotConfig, GateDecision>? gate = null,
         bool reviewEachSlice = false, Func<string, SliceCommandResult>? check = null, TextWriter? log = null,
-        AgentCapabilities capabilities = AgentCapabilities.Resume)
+        AgentCapabilities capabilities = AgentCapabilities.Resume, IGateFactsCollector? facts = null)
     {
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -134,7 +147,7 @@ public sealed class RestartContinuationTests : IDisposable
             }, capabilities),
             Publisher = new LocalPublisher(Root),
             Git = _git,
-            Facts = new PassingFacts(),
+            Facts = facts ?? new PassingFacts(),
             WorktreeRoot = Worktrees,
             EvaluateGate = gate ?? ((_, _) => new GateDecision(GateOutcome.Passed, [])),
             RunSliceCommand = (command, _, _) => Task.FromResult(check?.Invoke(command) ?? new SliceCommandResult(true, "ok")),
@@ -677,6 +690,60 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Equal(2, after.Count);
         Assert.Contains("the build command failed", after[1].Prompt, StringComparison.Ordinal);
         Assert.Equal("work", await GitAsync("show", $"{Branch}:src/2.txt"));
+    }
+
+    private static AutopilotConfig BuildAndTestConfig() => Config() with { Commands = new CommandsConfig { Build = "build", Test = "test" } };
+
+    [Fact]
+    public async Task After_a_resolved_conflict_the_tests_run_only_in_the_gate()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var commands = new List<string>();
+        var facts = new CountingFacts();
+        var next = await PipelineAsync(Resolve, slices: TwoSlices, config: BuildAndTestConfig(), facts: facts, check: command =>
+        {
+            commands.Add(command);
+            return new SliceCommandResult(true, "ok");
+        });
+
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["build"], commands);
+        Assert.Equal(1, facts.Runs);
+    }
+
+    [Fact]
+    public async Task A_test_failure_the_gate_finds_after_a_resolved_conflict_goes_to_the_implementer()
+    {
+        await InitAsync();
+        await FinishedSlicesThenAConflictingBaseAsync();
+        var before = _requests.Count;
+        var gates = 0;
+        var next = await PipelineAsync(
+            r =>
+            {
+                if (IsConflictRun(r))
+                {
+                    return Resolve(r);
+                }
+
+                Edit(r.WorkingDirectory, "fix.txt");
+                return Implemented();
+            },
+            slices: TwoSlices, config: BuildAndTestConfig(), facts: new CountingFacts("Failed MergedTreeTest"),
+            gate: (_, _) => ++gates == 1
+                ? new GateDecision(GateOutcome.Rejected, [new GateFinding("tests.pass", "The tests failed.")])
+                : new GateDecision(GateOutcome.Passed, []));
+
+        var result = await next.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var after = _requests.Skip(before).Where(r => r.Role == AgentRole.Implementer).ToList();
+        Assert.Equal(2, after.Count);
+        Assert.Contains("Failed MergedTreeTest", after[1].Prompt, StringComparison.Ordinal);
+        Assert.Equal("work", await GitAsync("show", $"{Branch}:src/fix.txt"));
     }
 
     // Runs until the stop in the review of slice 1 or in its fix, releases the leftovers and returns the number of requests.
