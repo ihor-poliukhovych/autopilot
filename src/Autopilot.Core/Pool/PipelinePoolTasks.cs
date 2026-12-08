@@ -33,6 +33,12 @@ public sealed class PipelinePoolTasks(
         return item is null || item.Finished || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
     }
 
+    public async Task<bool> IsPersonAsync(string workItemId, CancellationToken ct)
+    {
+        var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
+        return item is not null && PersonTasks.HasLabel(item.Labels);
+    }
+
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);

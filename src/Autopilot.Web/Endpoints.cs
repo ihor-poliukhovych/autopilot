@@ -307,7 +307,8 @@ internal static class Endpoints
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
         // Task signals are apart from the list above, so they are in no "waits for you" count (task 830).
-        project.MapGet("/inbox/signals", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
+        project.MapGet("/inbox/for-you", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxForYouAsync(p.Get(key), ct, release));
+        project.MapGet("/inbox/signals",(string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
         project.MapPost("/inbox/signals/{id}/dismiss", (string key, string id, SignalDismissBody b, ProjectScopes p, TaskOperations t) =>
         {
             t.DismissSignal(p.Get(key), id, b.Kind, b.Head);

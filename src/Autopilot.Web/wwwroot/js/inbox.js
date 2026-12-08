@@ -158,6 +158,15 @@ export async function render({ view, key }) {
     h('div', { class: 'w-head' }, h('h3', {}, 'Task signals'), signalsCount, h('span', { class: 'sub' }, 'newest first')),
     signalsList);
   let signalsShown = false;
+  // Tasks labelled person (only a person can do them): listed once, apart, with no triage and no question; in no count.
+  let forYou = [];
+  let forYouSig = '';
+  let forYouShown = false;
+  const forYouCount = h('span', { class: 'n' });
+  const forYouList = h('ul', { class: 'w-list' });
+  const forYouPanel = h('section', { class: 'panel', 'data-part': 'for-you', 'aria-label': 'For you' },
+    h('div', { class: 'w-head' }, h('h3', {}, 'For you'), forYouCount, h('span', { class: 'sub' }, 'tasks only a person can do')),
+    forYouList);
   let leftColumn = null;
   let filter = 'waits';       // the counter pressed: every waiting item, parked ones, questions, or only the master's answers
   // #843: the pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
@@ -188,10 +197,12 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered, nextReview, nextSignals] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
       get(`${base(key)}/inbox/master-review`).catch(() => review),
-      get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals)]);
+      get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals),
+      get(releaseUrl(key, `${base(key)}/inbox/for-you`)).catch(() => forYou)]);
     if (stopped) return;
+    forYou = Array.isArray(nextForYou) ? nextForYou : [];
     items = nextItems || [];
     answered = nextAnswered || [];
     signals = Array.isArray(nextSignals) ? nextSignals : [];
@@ -294,7 +305,9 @@ export async function render({ view, key }) {
     if (answeredSection) answeredSection.hidden = filter === 'parked' || filter === 'questions' || filter === 'signals';
     paintWaits(list);
     paintSignals();
+    paintForYou();
     signalsPanel.hidden = filter !== 'waits' && filter !== 'signals'; // signals sit with the waiting items; "Signals" shows only them
+    forYouPanel.hidden = filter !== 'waits';
     paintAnswered();
   }
 
@@ -318,6 +331,23 @@ export async function render({ view, key }) {
     // As in the list above: moving an unchanged row would take the focus out of it.
     if (shownSignals.length !== next.length || next.some((el, i) => shownSignals[i] !== el)) { signalsList.replaceChildren(...next); shownSignals = next; }
     placeSignals();
+  }
+
+  // ----- "For you": tasks labelled person, one row each, drawn only when there is one -----
+  function paintForYou() {
+    forYouCount.textContent = String(forYou.length);
+    const sig = JSON.stringify(forYou);
+    if (sig !== forYouSig) {
+      forYouSig = sig;
+      forYouList.replaceChildren(...forYou.map(item => h('li', { class: 'w-row', 'data-kind': 'for-you', 'data-id': item.id },
+        h('div', { class: 'w-line' }, h('span', { class: 'ring q', 'aria-hidden': 'true' }), h('span', { class: 'kind act' }, 'Person'),
+          h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`),
+          h('span', { class: 'w-title', title: item.title }, item.title),
+          h('span', { class: 'w-end' }, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open task'))))));
+    }
+    if (!leftColumn || forYouShown === forYou.length > 0) return;
+    forYouShown = forYou.length > 0;
+    if (forYouShown) leftColumn.append(forYouPanel); else forYouPanel.remove();
   }
 
   function placeSignals() {

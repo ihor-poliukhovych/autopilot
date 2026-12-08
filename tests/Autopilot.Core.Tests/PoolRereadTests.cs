@@ -154,4 +154,31 @@ public sealed class PoolRereadTests : IDisposable
         Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
         Assert.Contains(events.OfKind(PoolRunEvent.TaskDropped), e => e.TaskId == "2");
     }
+
+    [Fact]
+    public async Task A_task_labelled_person_in_the_queue_is_dropped_and_never_triaged_or_implemented()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        var tasks = new FakeTasks();
+        tasks.Person.Add("2");
+        var events = new PoolRunEventStore(_workspace, "demo");
+        var started = new List<string>();
+        var result = await new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false, () => 1, TimeProvider.System), "demo",
+            (id, _) => { lock (started) { started.Add(id); } return Task.FromResult(Published(id)); },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                HeartbeatInterval = TimeSpan.FromMilliseconds(20),
+                Tasks = tasks,
+                Events = events,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(["1"], started);
+        Assert.DoesNotContain("2", tasks.Triaged);
+        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == "2");
+        Assert.Contains(events.OfKind(PoolRunEvent.TaskDropped), e => e.TaskId == "2" && e.Detail == PersonTasks.DroppedDetail);
+    }
 }

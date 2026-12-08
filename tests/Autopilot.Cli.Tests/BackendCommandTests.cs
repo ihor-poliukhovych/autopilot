@@ -108,6 +108,26 @@ public sealed class BackendCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_add_skips_a_task_labelled_person_and_says_why()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Record the demo video", "--label", "person", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("task", "add", "A plain task", "--project", "demo")).Exit);
+
+        var only = await RunAsync("pool", "add", "1", "--project", "demo");
+        Assert.Equal(1, only.Exit);
+        Assert.Contains("labelled \"person\"", only.Out);
+        Assert.Contains("empty", (await RunAsync("pool", "list", "--project", "demo")).Out);
+
+        var both = await RunAsync("pool", "add", "1", "2", "--project", "demo");
+        Assert.Equal(0, both.Exit);
+        Assert.Contains("Task 1 is labelled \"person\"", both.Out);
+        Assert.Contains("Added 2.", both.Out);
+        using var json = JsonDocument.Parse((await RunAsync("pool", "list", "--json", "--project", "demo")).Out);
+        Assert.Equal(["2"], json.RootElement.EnumerateArray().Select(e => e.GetProperty("workItemId").GetString()));
+    }
+
+    [Fact]
     public async Task Task_add_and_comment_take_an_unquoted_title_and_text_and_a_label_does_not_swallow_them()
     {
         using var repo = await AddProjectAsync();

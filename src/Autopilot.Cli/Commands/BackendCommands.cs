@@ -124,12 +124,23 @@ public static class BackendCommands
             }
 
             var pool = new PoolService(workspace, project.Key);
-            foreach (var id in parse.GetRequiredValue(ids))
+            var localTasks = new LocalTaskService(workspace, project.Key);
+            var skipped = 0;
+            var given = parse.GetRequiredValue(ids);
+            foreach (var id in given)
             {
+                // A task labelled person is for a person: the pool never takes it.
+                if (LocalTaskService.TryParseNumber(id, out var number) && localTasks.Get(number) is { } task && PersonTasks.HasLabel(task.Labels))
+                {
+                    skipped++;
+                    await context.Out.WriteLineAsync(PersonTasks.Refusal(id)).ConfigureAwait(false);
+                    continue;
+                }
+
                 await context.Out.WriteLineAsync(pool.Add(id) ? $"Added {id}." : $"{id} is already in the pool.").ConfigureAwait(false);
             }
 
-            return ExitCodes.Ok;
+            return skipped == given.Length ? ExitCodes.Failure : ExitCodes.Ok;
         });
         command.Subcommands.Add(add);
 
