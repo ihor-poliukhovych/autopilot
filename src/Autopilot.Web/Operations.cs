@@ -172,6 +172,9 @@ public sealed record NeedsHumanItem(
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
 public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
+/// <summary>The note of a review on an Inbox question: <c>left-to-you</c>, <c>held</c> or <c>not-run</c>, and why (#843).</summary>
+public sealed record MasterReviewNoteView(string Outcome, string Reason, DateTimeOffset At);
+
 
 public static class InboxKinds
 {
@@ -209,6 +212,12 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
 {
+    /// <summary>True when the pool master may review this question outside the pool (#843); false for the other kinds.</summary>
+    public bool MasterReviewEligible { get; init; }
+
+    /// <summary>Why a review left this question to a person or held it; null when there is no current note.</summary>
+    public MasterReviewNoteView? MasterReview { get; init; }
+
     /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
     public string? Leftover { get; init; }
 
@@ -229,7 +238,7 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
 }
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
-public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
+public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt, bool OutsidePool = false);
 
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>
 public sealed record AnswerContinueView(TaskDetailView Task, bool InPool, JobRecord? TriageJob, string? Note);
@@ -743,6 +752,24 @@ public sealed class TaskOperations(WebUiOptions options)
                 && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
             .Select(i => ProcessImprovementQuestion(scope, i))
             .OfType<InboxItem>());
+        // #843: which questions the pool master may review outside the pool, and what a review said about the others.
+        var reviewNotes = store.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
+        var askedAgain = questions.Where(q => q.Question?.AskedAgain is not null).Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
+        var reviewScope = ReviewScope(scope, items, store) with { AskedAgain = e => askedAgain.Contains(e.Id) };
+        var listed = items.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        for (var q = 0; q < questions.Count; q++)
+        {
+            if (listed.TryGetValue(questions[q].Id, out var entry) && questions[q].Kind == InboxKinds.Question)
+            {
+                var note = MasterReviewStore.Live(reviewNotes, entry.Id, questions[q].CreatedAt);
+                questions[q] = questions[q] with
+                {
+                    MasterReviewEligible = MasterReviewEligibility.Refusal(entry, reviewScope) is null,
+                    MasterReview = note is null ? null : new MasterReviewNoteView(note.Outcome, note.Reason, note.At),
+                };
+            }
+        }
+
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
         var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
@@ -789,6 +816,84 @@ public sealed class TaskOperations(WebUiOptions options)
         return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
+    }
+
+    // ---------- the pool master reviews questions outside the pool (#843) ----------
+
+    private MasterReviewScope ReviewScope(ProjectScope scope, IReadOnlyList<WorkItemListEntry> entries, PoolStateStore store)
+    {
+        var triaging = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Triage).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        return MasterReviewScope.Create(entries, store, scope.LocalTasks, new QuestionDismissals(scope.Workspace, scope.Project.Key),
+            new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains);
+    }
+
+    /// <summary>The progress of the review of this project, for the Inbox: running or last result, and whether the master is on.</summary>
+    public object MasterReviewState(ProjectScope scope)
+    {
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var current = store.Review(options.IsProcessAlive).Current();
+        var masterOn = PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store);
+        return new { running = current?.Running ?? false, done = current?.Done ?? 0, total = current?.Total ?? 0, currentId = current?.CurrentId, summary = current?.Summary, masterOn };
+    }
+
+    /// <summary>
+    /// Starts the review of the Inbox questions outside the pool (all, or the one of <paramref name="id"/>) as a background
+    /// process and returns how many questions it will look at. 400 when the master is off or nothing is eligible; 409 while
+    /// a review of this project runs, started here or from the command line.
+    /// </summary>
+    public async Task<object> StartMasterReviewAsync(ProjectScope scope, string? id, CancellationToken ct)
+    {
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store))
+        {
+            throw new ArgumentException("The pool master is off in the pool settings.");
+        }
+
+        if (store.Review(options.IsProcessAlive).Current() is { Running: true })
+        {
+            throw new ConflictException("A review of this project already runs.");
+        }
+
+        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var known = ReviewScope(scope, entries, store);
+        IReadOnlyList<WorkItemListEntry> eligible;
+        if (id is not null)
+        {
+            var one = entries.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal)) ?? throw new ArgumentException($"Task {id} is not in the Inbox.");
+            eligible = MasterReviewEligibility.Refusal(one, known) is { } why ? throw new ArgumentException(why) : [one];
+        }
+        else
+        {
+            eligible = MasterReviewEligibility.Eligible(entries, known);
+            if (eligible.Count == 0)
+            {
+                throw new ArgumentException("No question of the Inbox can be reviewed by the master outside the pool.");
+            }
+        }
+
+        var token = Guid.NewGuid().ToString("N");
+        if (!store.Review(options.IsProcessAlive).TryBegin(token, 0, eligible.Count, DateTimeOffset.UtcNow))
+        {
+            throw new ConflictException("A review of this project already runs.");
+        }
+
+        try
+        {
+            List<string> args = [.. options.Program.Arguments, "pool", "master-review", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root, "--claim", token];
+            if (id is not null)
+            {
+                args.AddRange(["--id", id]);
+            }
+
+            store.Review().SetPid(token, options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            store.Review().End(token, $"The review could not be started: {ex.Message}", DateTimeOffset.UtcNow);
+            throw;
+        }
+
+        return new { total = eligible.Count };
     }
 
     /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
@@ -897,7 +1002,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
         return [.. decisions
             .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
-            .Select(d => new InboxAnsweredItem(d.Id, d.WorkItemId, titles.GetValueOrDefault(d.WorkItemId, d.WorkItemId), d.Kind, d.Question, d.Answer, d.Reason, d.CreatedAt))];
+            .Select(d => new InboxAnsweredItem(d.Id, d.WorkItemId, titles.GetValueOrDefault(d.WorkItemId, d.WorkItemId), d.Kind, d.Question, d.Answer, d.Reason, d.CreatedAt, d.OutsidePool))];
     }
 
     private static NeedsHumanItem Needs(ProjectScope scope, WorkItemListEntry i)
@@ -2013,7 +2118,7 @@ public sealed class PoolOperations(WebUiOptions options)
 
     /// <summary>Undoes a decision of the pool master: its answer leaves the task, the task goes back in the pool.</summary>
     public bool RevertDecision(ProjectScope scope, long id) =>
-        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow, scope.Triage);
 
     public bool Unpark(ProjectScope scope, string id)
     {

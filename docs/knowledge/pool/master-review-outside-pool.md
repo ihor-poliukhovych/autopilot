@@ -1,0 +1,65 @@
+---
+title: The pool master reviews Inbox questions outside the pool
+kind: feature
+tags: [pool, pool-master, inbox, undo]
+status: current
+updated: 2026-12-08
+sources: [843, 826, 825]
+roles: [triage]
+---
+# The pool master reviews Inbox questions outside the pool
+
+The pool master answers the needs-human questions of tasks that are in the pool. A question of a backlog task waited
+for a person for ever, even when the master would pick its recommended option. "Let the master review" runs the master on
+those questions, on a person's click only. There is no background sweep.
+
+## Rules
+
+- The same code as the pool: `MasterAnswering` (moved out of `PoolRunner.AnswerAsync`) decides both. The always-ask
+  categories (Autopilot mode narrows them to `stayHuman`), `MasterGuard.SafetyNet` (security, secrets, risk paths, paid),
+  `MasterGuard.ParkReason`, the carry-over of an earlier decision, the master retries and the decision limit
+  (`PoolDecisionLimit`) are not copied.
+- The mode does not need to be on: the click is the consent. With the mode off every always-ask category stays with a person.
+- Which questions: a local task, in the Inbox with a fresh needs-human verdict, not in the pool, not parked, not dismissed,
+  not asked again after a person answered, not waiting for an open task, not being triaged or run now
+  (`MasterReviewEligibility`). A tracker item stays with a person.
+- One review per project at a time, started from the web or the command line (`MasterReviewStore`, table
+  `pool_master_reviews`). The tables and the `pool_decisions.outside_pool` column are made in code, not by a migration.
+- Oldest question first. Before each master run the review checks the decision limit and the agent-run budget
+  (`maxAgentRuns` over 24 hours, `stopAtUsagePercent`); the re-triage after an answer counts as an agent run too. At the
+  decision limit the question and all after it stay with a `held` note. A master that cannot run ends the review with that reason.
+- A review never adds a task to the pool, removes one, parks one or pauses the pool.
+
+## What it leaves
+
+- An answered question: the master's line is written into the task, one decision (`answer`) with `OutsidePool = true` is
+  stored and the task is triaged again. The triage verdict as it was is saved with the decision.
+- A question the master must not answer stays in the Inbox with a note (`left-to-you`, `held` or `not-run`, the reason, the
+  time). `GET /inbox` gives it as `masterReview` on the item. The note is dropped when the triage verdict is newer, or
+  when the question is answered.
+
+## Undo
+
+`POST /api/projects/{key}/pool/decisions/{id}/revert` and `autopilot pool decisions revert` on an outside-pool decision
+remove the master's answer from the task and restore the saved verdict, so the question shows in the Inbox again. No
+agent runs, the task is not added to the pool and not parked. The decision leaves `GET /inbox/answered`. Undo of
+in-pool decisions is unchanged.
+
+## Where
+
+- Web: `POST /api/projects/{key}/inbox/master-review` with an optional `{ "id": "<n>" }` starts `autopilot pool
+  master-review` in the background and returns `{ total }`; 409 while a review runs, 400 when the master is off or the id is
+  not eligible. `GET /api/projects/{key}/inbox/master-review` gives `{ running, done, total, currentId, summary, masterOn }`.
+  `GET /inbox` gives each question `masterReviewEligible` and `masterReview`.
+- CLI: `autopilot pool master-review [--id <n>] [--json]` runs the review and waits. One line per question
+  (`#n answered: ...`, `#n left to you: ...`, `#n not reviewed: ...`), then the summary. Exit 0 when the review ran,
+  also when some questions stay.
+- Inbox page (`inbox.js`): "Let the master review (N)" on the bar (asks once, states the cost of up to 2N agent runs) and
+  "Let the master review" in the open question. The answers show in "Answered by the master" with Undo.
+
+## Tests
+
+`PoolMasterReviewTests` (Core: answered and left, decision limit, used-up budget, Undo, one review at a time),
+`InboxMasterReviewTests` and `InboxMasterReviewPageTests` (Web), `PoolUnattendedCliTests` (CLI, with a fake agent).
+
+See also [Autopilot mode](autopilot-mode.md).
