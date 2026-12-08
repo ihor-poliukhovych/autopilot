@@ -55,7 +55,9 @@ public enum RiskLevel
 /// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
 /// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
 /// <paramref name="OptionActions"/> says, for each option, what saving it does (see <see cref="Tasks.OptionAction"/>);
-/// null or a missing entry means keep. <paramref name="TaskPaths"/> are the globs this one task may change, set only when the
+/// null or a missing entry means keep. <paramref name="OptionProjects"/> says, for each option, the related project (a key of the
+/// project's <c>related</c> list) whose task a <c>close-and-follow-up</c> option creates; an empty entry means a task for a person here.
+/// <paramref name="TaskPaths"/> are the globs this one task may change, set only when the
 /// task text clearly limits the change (ADR 0061); the merge gate rejects a change outside them. Null or empty means no limit.
 /// </summary>
 public sealed record TriageResult(
@@ -72,7 +74,8 @@ public sealed record TriageResult(
     IReadOnlyList<string>? AcceptanceTests = null,
     bool AlreadyDone = false,
     IReadOnlyList<string>? OptionActions = null,
-    IReadOnlyList<string>? TaskPaths = null)
+    IReadOnlyList<string>? TaskPaths = null,
+    IReadOnlyList<string>? OptionProjects = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;

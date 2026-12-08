@@ -144,6 +144,12 @@ public sealed record AutopilotConfig
     /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
     public SyncConfig Sync { get; init; } = new();
 
+    /// <summary>
+    /// Other projects of the same workspace whose repositories triage and the implementer may read (read-only, at the
+    /// base branch). Each entry names the project and says in one line why it matters. Empty: none.
+    /// </summary>
+    public IReadOnlyList<RelatedProjectConfig> Related { get; init; } = [];
+
     public GateConfig Gate { get; init; } = new();
 
     /// <summary>Approval policy by risk tier. Missing: the default tiers.</summary>
@@ -574,4 +580,12 @@ public sealed record ModuleConfig
     /// <summary>Each value is a string; a list in the file is kept as its JSON text (<see cref="ModuleSettingsConverter"/>).</summary>
     [System.Text.Json.Serialization.JsonConverter(typeof(ModuleSettingsConverter))]
     public IReadOnlyDictionary<string, string> Settings { get; init; } = new Dictionary<string, string>();
+}
+
+/// <summary>A related project: its key in the workspace and one line on why the work of this project needs it.</summary>
+public sealed record RelatedProjectConfig
+{
+    public string Project { get; init; } = string.Empty;
+
+    public string Why { get; init; } = string.Empty;
 }

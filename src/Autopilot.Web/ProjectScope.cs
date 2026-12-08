@@ -23,7 +23,7 @@ public sealed class ProjectScope
         AgentRuns = new AgentRunStore(Workspace, project.Key);
         Jobs = new JobService(Workspace, project.Key, options.IsProcessAlive);
         Lock = new ProjectRunLock(Workspace, options.IsProcessAlive);
-        Settings = new ProjectSettingsService(project.RepositoryFolder, DataFolder);
+        Settings = new ProjectSettingsService(project.RepositoryFolder, DataFolder, project.Key, () => new ProjectRegistry(options.Workspace).List().Select(p => p.Key).ToList());
         Triage = new TriageStore(project.RepositoryFolder, DataFolder);
         if (project.TaskSource == ProjectRegistry.LocalSource)
         {

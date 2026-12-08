@@ -1065,7 +1065,11 @@ public sealed class TaskOperations(WebUiOptions options)
             var tasks = Local(scope);
             if (chosen.Action == OptionAction.CloseAndFollowUp)
             {
-                tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+                // An option that names a related project proposes the task for that project; otherwise it is a task for a person here.
+                if (!TryAddRelatedFollowUp(scope, number, chosen.Text, chosen.Project))
+                {
+                    tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+                }
             }
 
             tasks.Close(number, Author());
@@ -1081,8 +1085,26 @@ public sealed class TaskOperations(WebUiOptions options)
         return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
     }
 
-    /// <summary>The text and action of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
-    private static async Task<(string Text, string Action)?> PickedActionAsync(ProjectScope scope, int number, int number1, CancellationToken ct)
+    /// <summary>
+    /// Creates the follow-up as a task of the related project <paramref name="project"/> (a line names the original task).
+    /// False when the option names no project, the project is not in this project's <c>related</c> list, or it keeps its tasks in a tracker.
+    /// </summary>
+    private static bool TryAddRelatedFollowUp(ProjectScope scope, int number, string text, string? project)
+    {
+        if (string.IsNullOrWhiteSpace(project)
+            || !scope.Settings.Read().Config.Related.Any(r => string.Equals(r.Project, project, StringComparison.Ordinal))
+            || new ProjectRegistry(scope.Workspace).Get(project) is not { TaskSource: ProjectRegistry.LocalSource } target)
+        {
+            return false;
+        }
+
+        new LocalTaskService(scope.Workspace, target.Key).Add(
+            text, $"Proposed by task #{number} of project {scope.Project.Key}: {text}", null, Author());
+        return true;
+    }
+
+    /// <summary>The text, action and related project (null for none) of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
+    private static async Task<(string Text, string Action, string? Project)?> PickedActionAsync(ProjectScope scope, int number, int number1, CancellationToken ct)
     {
         var task = Local(scope).Get(number);
         var summary = task is null ? null : await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(task), ct).ConfigureAwait(false);
@@ -1093,8 +1115,11 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         var q = TriageQuestion.Resolve(summary.Reason, summary.Options, summary.Recommended);
-        return number1 >= 1 && number1 <= q.Options.Count ? (q.Options[number1 - 1], OptionAction.For(summary.OptionActions, number1 - 1)) : null;
+        return number1 >= 1 && number1 <= q.Options.Count ? (q.Options[number1 - 1], OptionAction.For(summary.OptionActions, number1 - 1), ProjectOf(summary.OptionProjects, number1 - 1)) : null;
     }
+
+    private static string? ProjectOf(IReadOnlyList<string>? projects, int index) =>
+        projects is not null && index >= 0 && index < projects.Count && projects[index].Length > 0 ? projects[index] : null;
 
     /// <summary>The last answer a person gave on the task (the section <see cref="Answer"/> appends), or null.</summary>
     private static string? AnswerOf(ProjectScope scope, string id)
