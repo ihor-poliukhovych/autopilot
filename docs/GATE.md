@@ -50,6 +50,25 @@ that the branch grew.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
   item text it was made for), the implementer's self-review, the reviewer's verdict.
 
+## Full test suite only in the gate (`commands.fullTestsInGateOnly`)
+
+For a project whose test suite takes longer than one shell command of an agent may run (10 minutes). One manual step,
+by a person, because agents never change `.autopilot/`: in `.autopilot/autopilot.json` add
+`"fullTestsInGateOnly": true` under `commands`, then restart the pool (on a build that has the setting).
+
+```json
+"commands": { "build": "dotnet build", "test": "dotnet test", "fullTestsInGateOnly": true }
+```
+
+The implementer and the reviewer are then denied the configured test command and a `dotnet test` without `--filter`;
+`dotnet test --filter FullyQualifiedName~<TestClass>` is allowed. The gate still runs the tests, in the scope of
+`gate.scope`. Off by default (ADR 0093).
+
+Also without the setting: after three unfiltered test runs of about 10 minutes in one implementer run, further ones are
+denied. A run stopped by `roles.<role>.timeoutMinutes` keeps its last tool calls and the worktree's diff stat in its
+error; when it ended repeating the test suite it has the kind `TestLoop`, and the task's next implementer prompt asks
+for filtered tests only.
+
 ## Setup command for clean checkouts (`commands.setup`)
 
 A clean checkout has no installed dependencies and no virtual environment, so a build or a

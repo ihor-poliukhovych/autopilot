@@ -75,7 +75,7 @@ public static class InfrastructureErrors
             AgentFailureKind.UsageLimit => UsageLimit.Reason,
             AgentFailureKind.Auth => NotSignedIn,
             AgentFailureKind.Policy => Classify("the policy hook did not run"),
-            AgentFailureKind.Timeout or AgentFailureKind.Protocol => null,
+            AgentFailureKind.Timeout or AgentFailureKind.TestLoop or AgentFailureKind.Protocol => null,
             _ => Classify(error),
         };
     }

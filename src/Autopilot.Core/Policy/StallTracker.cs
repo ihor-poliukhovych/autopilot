@@ -59,6 +59,14 @@ public static class StallTracker
         }
 
         var command = value.GetString()!.Trim();
+
+        // Where the whole suite is left to the gate, a filtered run is the agent's test run.
+        if (policy.GateOnlyTestCommand is { Length: > 0 } suite && command.StartsWith("dotnet test ", StringComparison.Ordinal)
+            && !ToolPolicyEvaluator.IsWholeTestSuite(command, suite))
+        {
+            return true;
+        }
+
         return (policy.ConfiguredCommands ?? []).Select(c => c?.Trim()).Any(c =>
             !string.IsNullOrEmpty(c) && (command.Equals(c, StringComparison.Ordinal) || command.StartsWith(c + " ", StringComparison.Ordinal)));
     }

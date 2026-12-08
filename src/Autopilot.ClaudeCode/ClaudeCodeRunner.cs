@@ -60,8 +60,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             startInfo.ArgumentList.Add(argument);
         }
 
-        ClaudeEnvironment.Apply(startInfo.Environment, Options.PassEnvironment);
-        ClaudeEnvironment.AddRunEnvironment(startInfo.Environment, request.Environment);
+        ClaudeEnvironment.ApplyForRun(startInfo.Environment, Options.PassEnvironment, request.Environment);
 
         Options.ConfigureProcess?.Invoke(startInfo);
 
