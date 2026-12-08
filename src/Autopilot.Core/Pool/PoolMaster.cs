@@ -73,6 +73,13 @@ public interface IPoolMaster
     /// </summary>
     Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct) =>
         Task.FromResult(new SignalAnswer(SignalOutcomes.Leave, "The pool master cannot decide about task signals."));
+
+    /// <summary>
+    /// Reads the open tasks of a group and proposes <c>depends-on</c> links between them (#823). Read only: no worktree, no writes.
+    /// <see cref="DependencyLinks.Check"/> checks the answer. A master that cannot do this proposes nothing.
+    /// </summary>
+    Task<LinkProposal> ProposeLinksAsync(IReadOnlyList<LinkPlanTask> tasks, CancellationToken ct) =>
+        Task.FromResult(new LinkProposal([], "The pool master cannot propose links."));
 }
 
 /// <summary>Code that checks the master's answer. The model suggests, the code decides what is allowed.</summary>
@@ -545,6 +552,20 @@ public sealed class ClaudePoolMaster(
             : new SignalAnswer(SignalOutcomes.Leave, NoAnswerReason, Failure: error ?? NoAnswerReason);
     }
 
+    public async Task<LinkProposal> ProposeLinksAsync(IReadOnlyList<LinkPlanTask> tasks, CancellationToken ct)
+    {
+        var prompt = Prompts.PromptLibrary.LinkPlannerPrompt(tasks, DependencyLinks.OverlappingPairs(tasks), rules);
+        var (result, error) = await RunAsync(Prompts.PromptLibrary.LinkPlannerSystemPrompt(), prompt, Prompts.PromptLibrary.LinkPlannerSchema(),
+            "links", tasks.Count > 0 ? tasks[0].Id : "links", ct, maxToolCalls: 20, noWorktree: true).ConfigureAwait(false);
+        if (result is not { } json || !json.TryGetProperty("links", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return new LinkProposal([], error ?? NoAnswerReason);
+        }
+
+        return new LinkProposal([.. list.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.Object)
+            .Select(l => new ProposedLink(Text(l, "task"), Text(l, "dependsOn"), Text(l, "reason")))]);
+    }
+
     private static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;
 
     private static int Number(JsonElement json, string name) =>
@@ -653,7 +674,7 @@ public sealed class ClaudePoolMaster(
         return new FailureVerdict(kind, Text(json, "notes"), Text(json, "reason"), json.TryGetProperty("bugTitle", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
     }
 
-    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12)
+    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12, bool noWorktree = false)
     {
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
@@ -662,7 +683,7 @@ public sealed class ClaudePoolMaster(
         // With an integration branch the master reads that branch (the code earlier pool tasks added), in its own
         // worktree outside the project. Without one it reads the project folder as before.
         string? worktree = null;
-        if (git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
+        if (!noWorktree && git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
             && await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is { } resolved)
         {
             worktree = Path.Combine(worktreeRoot, WorktreeNamePrefix + Guid.NewGuid().ToString("N")[..8]);

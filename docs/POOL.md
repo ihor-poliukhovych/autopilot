@@ -497,6 +497,17 @@ are working finish first. Rules:
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
 
+A dependency in meaning, where one task uses an API, a type or a setting that another adds while their paths do not overlap, can be
+proposed instead of written by hand (ADR 0096). The "Run pool for this group" summary has a **Propose links** button. It starts one
+read-only planner run (the `link-planner` role of the prompt library: no worktree, no writes) over the open tasks of the group:
+id, title, text, `Paths:` lines, the write paths of triage and the `depends-on` labels they have. The planner answers
+`{task, dependsOn, reason}`; code leaves out links that are there already, links outside the group, a task that waits for itself,
+and refuses, with the reason shown, a link that would close a dependency circle (also through links proposed earlier in the same
+answer). The dialog lists each proposal as a checkbox with its reason: Confirm adds the checked ones as `depends-on:N` labels, then
+starts the run; Cancel adds nothing. In Autopilot mode no dialog is shown: the group run asks the planner first
+(`pool run --link-tasks`, started by the page), the master adds the links itself, and each is a master decision of kind
+`depends-on` in the Inbox with Undo, which removes that label. Local projects only: a tracker item's labels are not written here.
+
 Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
 
 ## The integration branch (on by default)
@@ -528,6 +539,29 @@ The pool refuses to use the base branch, `main` or `master` as the integration b
 marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
+
+## Related projects (ADR 0099)
+
+A project can name other projects of the same workspace whose repositories its triage and implementer runs may read, for
+example a front end that calls a backend:
+
+```json
+{ "related": [ { "project": "backend", "why": "the API contracts the client calls" } ] }
+```
+
+- `project` is the key of another project of the workspace. The config check refuses an unknown key, the project itself, a
+  duplicate and an empty key.
+- Before a triage or implementer run Autopilot fetches the base branch of each related project and moves a read-only copy to its
+  head: a detached worktree in `<workspace>/projects/<this project>/related/<key>`. Your own working copy is never used. A
+  project that cannot be prepared is skipped and the run log says why.
+- The prompt gets a "Related repositories" section: key, why, folder, and "read-only, read its AGENTS.md or CLAUDE.md first".
+  A project without `related` gets no section.
+- The folders are read-only folders of the tool policy: Read, Grep and Glob work there; Write, Edit and Bash on those paths are
+  denied. Reviewer and research runs do not get them.
+- Triage may ask `needs-human` with "needs a change in <project>" and offer an option with the action `close-and-follow-up`
+  and that project in `optionProjects`. Saving that option closes the task and creates the option's text as a task of the
+  related project, with a line naming the original task. A project that is not in `related` is ignored: the follow-up stays a
+  person task. The two tasks are not linked with `depends-on`.
 
 ## Scheduled runs
 

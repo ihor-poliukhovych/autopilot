@@ -7,6 +7,7 @@
     "risk": { "type": "string", "enum": ["low", "medium", "high"] },
     "options": { "type": "array", "items": { "type": "string" } },
     "optionActions": { "type": "array", "items": { "type": "string", "enum": ["close", "close-and-follow-up", "retry", "keep"] } },
+    "optionProjects": { "type": "array", "items": { "type": "string" } },
     "recommended": { "type": "integer" },
     "topic": { "type": "string", "enum": ["secrets", "stored-data", "contracts", "paid", "settings", "rules", "other"] },
     "writePaths": { "type": "array", "items": { "type": "string" } },

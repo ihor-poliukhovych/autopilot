@@ -1,8 +1,8 @@
 import { get, del, post, put } from './api.js';
-import { h, clear, toast, emptyState, ask, svgIcon } from './dom.js';
+import { h, clear, toast, emptyState, ask, svgIcon, badge } from './dom.js';
 import { btn } from './buttons.js';
 import { expandedStore } from './tree.js';
-import { changedThisWeek, flattenEntries, groupByKind, renderKbTree, staleSince, isoDay } from './knowledge-tree.js';
+import { changedThisWeek, flattenEntries, groupByKind, renderKbTree, staleSince, isoDay, KIND_ORDER, kindLabel } from './knowledge-tree.js';
 import { savedText, pendingNote, pendingPaths, pendingLabel } from './kb-updates.js';
 import { renderProposals } from './knowledge-proposals.js';
 import { renderEntry } from './knowledge-reader.js';
@@ -10,6 +10,8 @@ import { renderEditor, isEditable, toBody } from './knowledge-editor.js';
 import { createSearch } from './knowledge-search.js';
 import { analysisAction } from './knowledge-analysis.js';
 import { renderAsk, askIcon, createAskMemory } from './knowledge-ask.js';
+import { createDecisionPanel } from './decisions-panel.js';
+import { fileOfPath, recordPath, statusText, statusTone, STATUS_FILTERS } from './decisions-model.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -22,10 +24,13 @@ export const entryHref = (key, path) => `#/p/${encodeURIComponent(key)}/knowledg
 /** The marker pathFromRest returns for the Ask pane (#/p/key/knowledge/ask). It is no entry path: entries live under a folder. */
 export const ASK_ROUTE = 'ask';
 
-/** The entry path in the route (#/p/key/knowledge/<path>), null for the proposals view, or ASK_ROUTE for the Ask pane. */
+/** The marker pathFromRest returns for the open Decisions group (#/p/key/knowledge/decisions; the old Decisions tab redirects here). */
+export const DECISIONS_ROUTE = 'decisions';
+
+/** The entry path in the route (#/p/key/knowledge/<path>), null for the proposals view, ASK_ROUTE for the Ask pane, or DECISIONS_ROUTE for the Decisions group. */
 export function pathFromRest(rest) {
   const path = (rest || []).join('/');
-  if (path === ASK_ROUTE) return ASK_ROUTE;
+  if (path === ASK_ROUTE || path === DECISIONS_ROUTE) return path;
   return !path || path === 'proposals' ? null : path;
 }
 
@@ -52,7 +57,8 @@ export async function render(ctx) {
 
   // mode: 'read' (reader or proposals), 'edit' (the selected entry), 'new' (a new entry) or 'ask' (the Ask pane).
   const fromRoute = pathFromRest(ctx.rest);
-  const page = { key, selected: fromRoute === ASK_ROUTE ? null : fromRoute, entries: [], groups: [], mode: fromRoute === ASK_ROUTE ? 'ask' : 'read', dirty: false, preset: null };
+  const marker = fromRoute === ASK_ROUTE || fromRoute === DECISIONS_ROUTE;
+  const page = { key, selected: marker ? null : fromRoute, entries: [], groups: [], mode: fromRoute === ASK_ROUTE ? 'ask' : 'read', dirty: false, preset: null, status: '' };
   if (page.selected || page.mode === 'ask') setScreen('entry');
   // The last question and answer live here, in the page's memory, and nowhere else: a reload or leaving the page clears them.
   const askMemory = createAskMemory();
@@ -70,6 +76,8 @@ export async function render(ctx) {
     if (phone()) back.focus?.();
   }
   const expanded = expandedStore(`autopilot.kb.closed.${key}`);
+  // The old Decisions address opens the Decisions group, whatever the person folded before.
+  if (fromRoute === DECISIONS_ROUTE || fileOfPath(page.selected)) expanded.set('adr', true);
   const treeBox = h('div', { 'data-part': 'kb-tree' });
 
   // The bar: counts on the left (entries, proposals that wait, changes pending in the pull request), actions on the right.
@@ -167,14 +175,68 @@ export async function render(ctx) {
       pendingBtn.setAttribute('aria-expanded', 'false');
     }
     const system = page.groups.some(g => g.kind === 'system');
-    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new' && page.mode !== 'ask'));
+    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new' && page.mode !== 'ask' && page.mode !== 'new-decision'));
     askBtn.setAttribute('aria-pressed', String(page.mode === 'ask'));
     if (!page.entries.length && !system) {
       clear(treeBox);
       treeBox.append(emptyState('Add Markdown files under docs/knowledge in the project and they show up here, grouped by kind.', null, 'No entries yet'));
       return;
     }
-    renderKbTree(treeBox, { groups: page.groups, selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries() });
+    const decisionGroup = page.groups.some(g => g.kind === 'adr');
+    renderKbTree(treeBox, {
+      groups: displayGroups(), selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries(),
+      groupActions: decisionGroup ? { adr: newDecisionBtn } : {},
+      groupExtras: decisionGroup ? { adr: statusRow() } : {},
+      rowBadge: path => {
+        const r = decisionOf(path);
+        return r ? badge(statusText(r), statusTone(r.statusKind)) : null;
+      },
+    });
+  }
+
+  // ----- the Decisions group (task 832): the same records the old Decisions tab listed, with its actions -----
+  const decisionOf = path => { const f = fileOfPath(path); return f ? decisions.state.items.find(r => r.file === f) ?? null : null; };
+  // The tree groups, with the status chip of the Decisions group applied to its rows.
+  function displayGroups() {
+    if (!page.status) return page.groups;
+    return page.groups.map(g => g.kind !== 'adr' ? g : { ...g, entries: g.entries.filter(e => decisionOf(e.path)?.statusKind === page.status) });
+  }
+  const newDecisionBtn = btn({ label: 'New decision', icon: 'plus', attrs: { 'data-part': 'dec-new' }, onclick: () => startNewDecision() });
+  // The chip row under the Decisions row: shown only while the group is open (the tree draws it then).
+  function statusRow() {
+    return h('div', { class: 'dec-chips', role: 'group', 'aria-label': 'Filter decisions by status', 'data-part': 'dec-status' },
+      STATUS_FILTERS.map(([value, label]) => h('button', {
+        type: 'button', class: 'dec-chip' + (page.status === value ? ' on' : ''), 'data-part': 'dec-chip', 'data-status': value, 'aria-pressed': String(page.status === value),
+        onclick: () => { page.status = value; paintTree(); },
+      }, value ? label : 'All')));
+  }
+  const decisions = createDecisionPanel({
+    key, pane, announce,
+    onOpen: file => select(recordPath(file)),
+    onEdit: () => { page.mode = 'edit'; paintRight(); },
+    onRead: () => { page.mode = 'read'; page.dirty = false; paintRight(); },
+    onDirty: dirty => { page.dirty = dirty; },
+    onChanged: async (file, { edit }) => { await loadTree(); await select(recordPath(file), { force: true, mode: edit ? 'edit' : 'read' }); },
+    onDeleted: async () => { await loadTree(); await select(null, { force: true }); },
+    onCancelNew: () => select(page.selected, { force: true }),
+    mayLeave: () => mayLeave(),
+  });
+
+  async function startNewDecision() {
+    if (!await mayLeave()) return;
+    page.mode = 'new-decision';
+    expanded.set('adr', true);
+    paintTree();
+    await paintRight();
+    showEntry();
+  }
+
+  // The Decisions group is always there once the project has entries, so "New decision" has a place before the first record.
+  function withDecisions(groups) {
+    if (!page.entries.length || groups.some(g => g.kind === 'adr')) return groups;
+    const at = groups.findIndex(g => KIND_ORDER.indexOf(g.kind) > KIND_ORDER.indexOf('adr') || KIND_ORDER.indexOf(g.kind) < 0);
+    const empty = { kind: 'adr', label: kindLabel('adr'), entries: [] };
+    return at < 0 ? [...groups, empty] : [...groups.slice(0, at), empty, ...groups.slice(at)];
   }
 
   // One tree answer: the entries, what is pending and how many proposals wait (the proposals view also reports the
@@ -190,7 +252,7 @@ export async function render(ctx) {
     page.groups = [
       ...(recent.length ? [{ kind: 'recent', label: 'Changed this week', entries: recent }] : []),
       ...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []),
-      ...groupByKind(page.entries),
+      ...withDecisions(groupByKind(page.entries)),
     ];
     if (typeof tree.proposals === 'number') showWaiting(tree.proposals);
   }
@@ -202,6 +264,7 @@ export async function render(ctx) {
       page.entries = []; page.groups = []; page.pending = null;
       toast(e.message, true);
     }
+    await decisions.load();
     page.loading = false;
     paintTree();
   }
@@ -250,6 +313,12 @@ export async function render(ctx) {
       announce.textContent = 'New entry';
       return;
     }
+    if (page.mode === 'new-decision') { decisions.showNew(); return; }
+    const record = fileOfPath(page.selected);
+    if (record) {
+      await decisions.show(record, { edit: page.mode === 'edit', current: () => mine === drawn });
+      return;
+    }
     if (!page.selected) {
       clear(pane);
       announce.textContent = 'Knowledge proposals';
@@ -279,10 +348,10 @@ export async function render(ctx) {
     const editable = isEditable(entry.path);
     const edit = entry.generated ? null : h('button', {
       type: 'button', class: 'bt i', 'data-part': 'kb-edit', disabled: !editable,
-      title: editable ? 'Edit this entry' : 'Decision records outside docs/knowledge are read only here', 'aria-label': 'Edit this entry',
+      title: editable ? 'Edit this entry' : 'Files outside docs/knowledge are read only here', 'aria-label': 'Edit this entry',
       onclick: () => { page.mode = 'edit'; paintRight(); },
     }, svgIcon(PENCIL, 14, 16));
-    // Only entries under docs/knowledge can be deleted here; decision records elsewhere get no Delete button.
+    // Only entries under docs/knowledge can be deleted here; decision records have their own reader (decisions-panel.js).
     const remove = !entry.generated && editable
       ? btn({ label: 'Delete', kind: 'danger', attrs: { 'data-part': 'kb-delete' }, onclick: ev => removeEntry(entry, ev.currentTarget) })
       : null;
@@ -390,9 +459,9 @@ export async function render(ctx) {
 
   // Picking a row keeps the page (no new route), so the address only changes in place.
   // An entry (or `open`, for the proposals) shows the entry screen on a phone; otherwise the list stays.
-  async function select(path, { force = false, open = false } = {}) {
+  async function select(path, { force = false, open = false, mode = 'read' } = {}) {
     if (!force && !await mayLeave()) return;
-    page.mode = 'read';
+    page.mode = mode;
     page.selected = path;
     paintTree();
     try { history.replaceState(null, '', path ? entryHref(key, path) : `#/p/${encodeURIComponent(key)}/knowledge`); } catch { /* no history in tests */ }

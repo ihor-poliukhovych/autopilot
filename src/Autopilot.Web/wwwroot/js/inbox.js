@@ -649,6 +649,8 @@ export async function render({ view, key }) {
             ? { title: 'Undo this put-back?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} leaves the pool and is parked again. The pool does not put it back until you do.`) }
             : d.kind === 'task-signal'
             ? { title: 'Undo this task signal decision?', confirm: 'Undo', body: h('p', {}, `What the master did about the task signal of task #${d.workItemId} is taken back: a parked task goes back in the pool, and the note of one more attempt is removed.`) }
+            : d.kind === 'depends-on'
+            ? { title: 'Undo this link?', confirm: 'Undo', body: h('p', {}, `The label ${d.answer} leaves task #${d.workItemId}. The task no longer waits for the other task.`) }
             : d.kind === 'budget-end'
             ? { title: 'Undo this final outcome?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} is restored as it was (its text, or reopened; subtasks of a split are closed) and goes back in the pool with a fresh budget.`) }
             : d.outsidePool
