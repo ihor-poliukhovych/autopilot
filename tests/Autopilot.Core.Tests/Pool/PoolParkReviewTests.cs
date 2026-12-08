@@ -27,6 +27,7 @@ public sealed class PoolParkReviewTests : IDisposable
     private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
+    private IReadOnlyList<string> _risk = [];
     private PoolConfig _config = new() { Unattended = true, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
 
     public PoolParkReviewTests()
@@ -46,7 +47,7 @@ public sealed class PoolParkReviewTests : IDisposable
     }
 
     private Task<IReadOnlyList<PoolDecision>> RecheckAsync(Func<string?, string, string?>? reserve = null) =>
-        new PoolParkedRecheck(_state, _pool, _tasks, () => _config, _clock, _master)
+        new PoolParkedRecheck(_state, _pool, _tasks, () => _config, _clock, _master, () => _risk)
             .RunAsync((_, _) => false, (w, k) => reserve?.Invoke(w, k), new PoolDecisionLimit(() => _config.Master, _state, _clock), CancellationToken.None);
 
     private void Park(string id, string reason)
@@ -328,32 +329,88 @@ public sealed class PoolParkReviewTests : IDisposable
         _tasks.Prove = (_, _) => new DoneProof(allProven, [allProven ? "Met: the command prints the version." : "Not proven: the command prints the version. (no test)"]);
     }
 
-    [Theory]
-    [InlineData(true, "every criterion was proven")]
-    [InlineData(false, "not all of it could be proven")]
-    public async Task Already_done_is_verified_once_and_never_closed_or_built(bool allProven, string says)
+    [Fact]
+    public async Task Already_done_with_every_criterion_proven_is_closed_with_the_evidence_and_listed_as_a_decision()
     {
         Park("335", DoneReason);
-        DoneTask("335", allProven);
+        DoneTask("335", true);
 
-        Assert.Empty(await RecheckAsync());
-        Assert.Empty(await RecheckAsync());
+        var made = await RecheckAsync();
+
+        Assert.Empty(made);
+        Assert.Single(_master.Verified);
+        var closed = Assert.Single(_tasks.ClosedDone);
+        Assert.Equal("335", closed.Id);
+        Assert.Contains("Met: ", closed.Evidence);
+        Assert.False(InPool("335"));
+        Assert.Empty(_state.Parked());
+        var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.AlreadyDone);
+        Assert.Equal(AlreadyDoneClose.ClosedAnswer, decision.Answer);
+        Assert.Equal(closed.Evidence, decision.Reason);
+    }
+
+    [Fact]
+    public async Task Already_done_without_proof_is_not_closed_and_the_question_stays()
+    {
+        Park("335", DoneReason);
+        DoneTask("335", false);
+
+        await RecheckAsync();
+        await RecheckAsync();
 
         Assert.Single(_master.Verified);
-        Assert.False(InPool("335"));
+        Assert.Empty(_tasks.ClosedDone);
+        Assert.Empty(_state.Decisions());
         var reason = Reason("335");
         Assert.StartsWith(ParkTexts.AlreadyDonePrefix, reason);
-        Assert.Contains(says, reason);
-        Assert.Contains(allProven ? "Met: " : "Not proven: ", reason);
-        Assert.Equal(allProven, _state.ParkReview("335").DoneProven);
-        Assert.Equal(PoolWaitCodes.AlreadyDone, PoolWaiting.Classify("335", "parked", _state.Parked()[0], null, null, false).Code);
+        Assert.Contains("not all of it could be proven", reason);
+        Assert.False(_state.ParkReview("335").DoneProven);
+    }
+
+    [Theory]
+    [InlineData("person", "src/335/**", "labelled person")]
+    [InlineData("security", "src/335/**", "labelled person or security")]
+    [InlineData(null, "src/335/**", "risk path")]
+    public async Task Already_done_stays_with_a_person_for_a_person_or_security_label_or_a_risk_path(string? label, string path, string says)
+    {
+        Park("335", DoneReason);
+        DoneTask("335", true);
+        _risk = ["src/335/**"];
+        _tasks.Infos["335"] = new PoolTaskInfo("Task 335", "Body", [path], []) { Labels = label is null ? [] : [label] };
+
+        await RecheckAsync();
+
+        Assert.Empty(_tasks.ClosedDone);
+        Assert.Empty(_state.Decisions());
+        Assert.Contains(says.Split(' ')[^1], Reason("335"));
+        Assert.True(_state.ParkReview("335").DoneProven);
+    }
+
+    [Fact]
+    public async Task Undo_reopens_the_closed_task_and_it_waits_for_a_person_with_the_proof()
+    {
+        Park("335", DoneReason);
+        DoneTask("335", true);
+        await RecheckAsync();
+        var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.AlreadyDone);
+
+        Assert.True(SelfAnsweredAudit.Undo(_state, _pool, null, decision.Id, "ihor", _clock.GetUtcNow()));
+
+        Assert.NotNull(_state.Decision(decision.Id)!.RevertedAt);
+        Assert.False(InPool("335"));
+        Assert.Contains("close was undone", Reason("335"));
+        Assert.Contains("Met:", Reason("335"));
+        Assert.False(SelfAnsweredAudit.Undo(_state, _pool, null, decision.Id, "ihor", _clock.GetUtcNow()));
+        // Not checked again, so it is not closed a second time.
+        await RecheckAsync();
+        Assert.Single(_tasks.ClosedDone);
     }
 
     [Fact]
     public async Task A_park_an_older_build_wrote_for_already_done_is_verified_too()
     {
         Park("335", "The task is still not ready after the master's answer. Triage says needs-human: Already done: the command exists. Verify then close.");
-        DoneTask("335", true);
+        DoneTask("335", false);
 
         await RecheckAsync();
 
@@ -430,6 +487,7 @@ public sealed class PoolParkReviewTests : IDisposable
         Assert.Empty(_master.Asked);
         Assert.Empty(_tasks.Answers);
         Assert.Single(_master.Verified);
-        Assert.Contains("every criterion was proven", Reason("335"));
+        Assert.Single(_tasks.ClosedDone);
+        Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.AlreadyDone);
     }
 }

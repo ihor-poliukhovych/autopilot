@@ -17,8 +17,9 @@ namespace Autopilot.Core.Pool;
 /// <item>Used-up retries: files the agents cannot write are named in the park reason, and the task waits; once they
 /// can be written it gets one attempt. Otherwise the master reviews the failure, and the task gets one attempt when
 /// <see cref="ParkReviewGuard"/> agrees. One such attempt per task, until a person puts it back.</item>
-/// <item>Already done: the master proves each acceptance criterion and code checks the proof. The task stays parked;
-/// a person closes it or says what is missing.</item>
+/// <item>Already done: the master proves each acceptance criterion and code checks the proof. When every criterion is
+/// proven, the master closes the task with the evidence in a comment (<see cref="AlreadyDoneClose"/>; ADR 0113), unless
+/// it is labelled person or security or touches a risk path. Otherwise the task stays parked; a person closes it or says what is missing.</item>
 /// <item>Everything else (stayHuman and always-ask categories, secrets, paid work, a master that was unsure, a
 /// defect in Autopilot, a change on a risk path) stays for a person.</item>
 /// </list>
@@ -31,7 +32,8 @@ public sealed partial class PoolParkedRecheck(
     IPoolTasks tasks,
     Func<PoolConfig> config,
     TimeProvider clock,
-    IPoolMaster? master = null)
+    IPoolMaster? master = null,
+    Func<IReadOnlyList<string>>? riskPaths = null)
 {
     /// <summary>The answer of the one extra attempt after used-up retries.</summary>
     public const string ExtraAttemptAnswer = "Put back for one more attempt. If it fails again, it waits for you.";
@@ -573,10 +575,24 @@ public sealed partial class PoolParkedRecheck(
             return true;
         }
 
+        string? held = null;
+        if (proof.AllProven)
+        {
+            var closed = await AlreadyDoneClose.TryCloseAsync(state, tasks, riskPaths?.Invoke() ?? [], clock, parked, question, proof, ct).ConfigureAwait(false);
+            if (closed.Decision is not null)
+            {
+                // Closed, with the evidence in a comment and a decision a person can undo; the stale park record goes.
+                state.Unpark(id);
+                return true;
+            }
+
+            held = closed.Held;
+        }
+
         var head = proof.AllProven
             ? $"{ParkTexts.AlreadyDonePrefix}, and every criterion was proven. Close the task, or say what is missing."
             : $"{ParkTexts.AlreadyDonePrefix}, but not all of it could be proven. Close the task if you know it is done, or say what is missing.";
-        state.Park(id, parked.Category, head + "\n" + string.Join('\n', proof.Lines), parked.ParkedAt, ParkCode.AlreadyDone);
+        state.Park(id, parked.Category, head + "\n" + string.Join('\n', held is null ? proof.Lines : [.. proof.Lines, held]), parked.ParkedAt, ParkCode.AlreadyDone);
         state.SetParkReview(id, review with { ReviewedParkedAt = parked.ParkedAt, DoneProven = proof.AllProven });
         return true;
     }

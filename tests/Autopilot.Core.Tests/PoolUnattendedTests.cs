@@ -281,6 +281,15 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(true);
     }
 
+    public List<(string Id, string Evidence)> ClosedDone { get; } = [];
+
+    public Task<bool> CloseDoneAsync(string id, string evidence, CancellationToken ct)
+    {
+        ClosedDone.Add((id, evidence));
+        Gone.Add(id);
+        return Task.FromResult(true);
+    }
+
     /// <summary>Published results whose merge still waits (the gated head is kept), by task id.</summary>
     public Dictionary<string, ImplementResult> Gated { get; } = [];
 
