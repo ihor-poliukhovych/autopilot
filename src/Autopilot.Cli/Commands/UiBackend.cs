@@ -79,7 +79,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         try
         {
             using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false);
-            return await new TrackerImportService(tasks).ImportAsync(ado.WorkItems, limit, dryRun, ct).ConfigureAwait(false);
+            return await new TrackerImportService(tasks).ImportAsync(ado.WorkItems, limit, dryRun, ct, ado.Settings.DoneStates).ConfigureAwait(false);
         }
         catch (AzureDevOpsSettingsException ex)
         {

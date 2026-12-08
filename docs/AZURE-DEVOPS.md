@@ -159,6 +159,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `tokenVariable` | no | `AUTOPILOT_ADO_PAT` | Name of the environment variable; must start with `AUTOPILOT_` |
 | `maxItems` | no | `50` | Most items the query may return for a run (1 to 500) |
 | `stateMap` | no | none | Work item state to move to at a step, for example `agent-ready=Active; needs-human=New; in-progress=Active; draft-pr=Resolved`. A step that is not listed changes no state; items already Closed, Done, Removed or Completed are never moved |
+| `doneStates` | no | none | Work item states that mean the work is finished, as a list: `["Closed", "Removed", "Resolved"]`. An item in one of them is not listed as open, whatever the query returns. See "Done states" below |
 
 Default query: open items of the project (state not Closed, Done or Removed) that have
 the tag `autopilot`, newest first, at most 50:
@@ -174,6 +175,32 @@ ORDER BY [System.CreatedDate] DESC
 So a person decides which items the agent may look at by adding the tag `autopilot`.
 The name is chosen so that it does not start with the triage tag prefix `autopilot:`.
 
+### Done states
+
+A team's process often has states that mean "the work is finished" which the query does not exclude: a
+custom query may list only one or two states, and the names differ from process to process. An item in
+such a state would be listed as open, triaged, offered to the pool and could raise a question for a person.
+
+`doneStates` names those states for the project:
+
+```json
+"settings": {
+  "organizationUrl": "https://dev.azure.com/contoso",
+  "project": "Shop",
+  "doneStates": ["Closed", "Removed", "Resolved", "Rejected", "Duplicate"]
+}
+```
+
+- The value is a list of state names, none of them empty. Letter case and spaces around a name do not
+  count. Any other value is reported with the other settings problems, and `autopilot doctor` prints the
+  states in use on the line `azure devops: done states`.
+- An item whose state is in the list is left out of the list of open items, so it is not triaged, the
+  pool does not pick it, and it raises no question. Asked for by its number it is still returned, marked
+  finished: triage of it by number is refused, and the pool drops it from its queue.
+- `autopilot ado import` closes the local copy of an item it reads in one of these states. With
+  `doneStates` set, the list replaces the built-in one (Closed, Done, Removed, Resolved, Completed).
+- Without the setting nothing changes: the open items are exactly what the query returns.
+- The setting only filters what Autopilot reads. Nothing is written to Azure DevOps because of it.
 Open task files in `.autopilot/tasks/` are not read while the work items come from Azure
 DevOps; `autopilot doctor` warns when there are some. `autopilot triage --source local`
 (also `implement` and `run`) uses them for one run; drafts of that run stay local.
@@ -323,6 +350,7 @@ this; the adapter itself is the next step and has not been written:
 | Check | OK when |
 |---|---|
 | Triage results | Always OK; says whether `recordTriage` is `remote` (tags and a comment) or `local` (nothing written) |
+| Done states | Always OK; names the states of `doneStates`, or says the setting is not set |
 | Azure DevOps token | The environment variable is set, or `az` returns a token |
 | Azure DevOps project | The project can be read with the token |
 | Work item query | The query runs; shows how many items match and the tag used (`autopilot` for the default query, or "custom query") |

@@ -12,17 +12,15 @@ public sealed record TrackerFollowReport(int Created, int Updated, int Closed);
 /// </summary>
 public sealed class TrackerImportService(LocalTaskService tasks)
 {
-    /// <summary>Tracker states that count as finished; any other state keeps the task open.</summary>
-    private static readonly string[] ClosedStates = ["Closed", "Done", "Removed", "Resolved", "Completed"];
-
-    public async Task<TrackerImportReport> ImportAsync(IWorkItemSource source, int? limit, bool dryRun, CancellationToken ct)
+    /// <param name="doneStates">The tracker states that count as finished (the tracker's <c>doneStates</c> setting); null or empty: <see cref="TrackerDoneStates.BuiltIn"/>.</param>
+    public async Task<TrackerImportReport> ImportAsync(IWorkItemSource source, int? limit, bool dryRun, CancellationToken ct, IReadOnlyCollection<string>? doneStates = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         var items = await source.ListOpenAsync(ct).ConfigureAwait(false);
         int created = 0, updated = 0, unchanged = 0;
         foreach (var item in items.Take(limit is > 0 ? limit.Value : int.MaxValue))
         {
-            var import = ToImport(item);
+            var import = ToImport(item, doneStates);
             var outcome = dryRun ? Predict(import) : tasks.Import(import).Outcome;
             switch (outcome)
             {
@@ -44,7 +42,7 @@ public sealed class TrackerImportService(LocalTaskService tasks)
     /// Makes the copies follow one read of the tracker's list (ADR 0080): every listed item is created or updated,
     /// and an open copy whose item the list no longer holds is closed. Nothing is written to the tracker.
     /// </summary>
-    public TrackerFollowReport Follow(IReadOnlyList<WorkItem> listed, DateTimeOffset now)
+    public TrackerFollowReport Follow(IReadOnlyList<WorkItem> listed, DateTimeOffset now, IReadOnlyCollection<string>? doneStates = null)
     {
         ArgumentNullException.ThrowIfNull(listed);
         int created = 0, updated = 0;
@@ -52,7 +50,7 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         {
             try
             {
-                switch (tasks.Import(ToImport(item)).Outcome)
+                switch (tasks.Import(ToImport(item, doneStates)).Outcome)
                 {
                     case ImportOutcome.Created: created++; break;
                     case ImportOutcome.Updated: updated++; break;
@@ -69,11 +67,12 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         return new TrackerFollowReport(created, updated, closed);
     }
 
-    public static TaskImport ToImport(WorkItem item) =>
-        new(item.Id, item.Title, item.Body, item.Labels, IsClosed(item.State), item.Url);
+    public static TaskImport ToImport(WorkItem item, IReadOnlyCollection<string>? doneStates = null) =>
+        new(item.Id, item.Title, item.Body, item.Labels, item.Finished || IsClosed(item.State, doneStates), item.Url);
 
-    public static bool IsClosed(string? state) =>
-        state is not null && ClosedStates.Contains(state.Trim(), StringComparer.OrdinalIgnoreCase);
+    /// <summary>True when the state counts as finished: one of <paramref name="doneStates"/>, or of the built-in list when none is configured.</summary>
+    public static bool IsClosed(string? state, IReadOnlyCollection<string>? doneStates = null) =>
+        TrackerDoneStates.IsDone(state, doneStates);
 
     private ImportOutcome Predict(TaskImport item)
     {

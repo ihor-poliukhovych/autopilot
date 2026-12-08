@@ -106,6 +106,64 @@ public sealed class PipelineStepsTests
         Assert.Equal("pending", States(new PipelineInput(TrackerState: "Active"))[6]);
     }
 
+    [Theory]
+    [InlineData("Resolved")]
+    [InlineData(" closed ")]
+    [InlineData("Removed")]
+    public void A_finished_tracker_state_on_an_item_autopilot_never_ran_claims_no_step_and_asks_for_nothing(string state)
+    {
+        var input = new PipelineInput(TrackerState: state);
+        var dots = PipelineSteps.Dots(input);
+
+        Assert.Equal(["done", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State).ToArray());
+        Assert.False(PipelineSteps.ActionDue(dots).Due);
+        Assert.Null(PipelineSteps.ActionDue(dots).Label);
+        Assert.True(PipelineSteps.IsOutsideAutopilot(input));
+        var status = PipelineSteps.StatusOf(input, dots)!;
+        Assert.Equal($"Finished outside Autopilot (state {state.Trim()})", status.Text);
+        Assert.Equal(StatusTone.Ok, status.Tone);
+        Assert.Null(status.Pill);
+    }
+
+    [Fact]
+    public void A_finished_tracker_state_hides_an_old_triage_question_of_an_item_that_never_ran()
+    {
+        var dots = PipelineSteps.Dots(new PipelineInput(TrackerState: "Resolved", TriageLabel: "needs-human"));
+
+        Assert.Equal("pending", dots[1].State);
+        Assert.False(PipelineSteps.ActionDue(dots).Due);
+    }
+
+    [Fact]
+    public void Card_of_a_never_run_item_in_a_finished_state_has_no_verify_action()
+    {
+        var entry = new WorkItemListEntry("7", "T", null, "Resolved", null, null, null, false, null, []);
+
+        var card = PipelineSteps.CardOf(entry, false);
+
+        Assert.False(card.ActionDue);
+        Assert.Null(card.ActionLabel);
+        Assert.DoesNotContain(card.Dots, d => d.State == "current");
+        Assert.StartsWith("Finished outside Autopilot", card.Status!.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_finished_tracker_state_on_an_item_autopilot_ran_still_counts_as_merged()
+    {
+        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed");
+        var dots = PipelineSteps.Dots(input);
+
+        Assert.Equal(["done", "done", "done", "done", "current", "pending", "done"], dots.Select(d => d.State).ToArray());
+        Assert.Equal("Done", PipelineSteps.StatusOf(input, dots)!.Text);
+    }
+
+    [Fact]
+    public void A_state_outside_the_finished_list_changes_no_step()
+    {
+        Assert.Equal(States(new PipelineInput(TrackerState: "Active")), States(new PipelineInput(TrackerState: "Accepted")));
+        Assert.Equal("current", States(new PipelineInput(TrackerState: "Accepted"))[0]);
+    }
+
     [Fact]
     public void Release_comes_from_the_release_label()
     {
