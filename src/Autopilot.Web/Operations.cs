@@ -1013,6 +1013,9 @@ public sealed record PoolSettingsView(
     /// <summary>pool.taskSignalNoCommitHours: hours without a commit before a running task gets a task signal.</summary>
     public int TaskSignalNoCommitHours { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultTaskSignalNoCommitHours;
 
+    /// <summary>pool.maxWaitingForYou: no new task starts while this many tasks wait for a person; 0 is off.</summary>
+    public int MaxWaitingForYou { get; init; }
+
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
 
@@ -1938,6 +1941,7 @@ public sealed class PoolOperations(WebUiOptions options)
             SerialPaths = p.SerialPaths,
             SelfCheckMinutes = p.SelfCheckMinutes,
             TaskSignalNoCommitHours = p.TaskSignalNoCommitHours,
+            MaxWaitingForYou = p.MaxWaitingForYou,
             Effective = effective,
             Override = overrides,
         };
