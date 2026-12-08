@@ -95,6 +95,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0062](0062-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |
 | [0070](0070-windows-host-exit-codes-are-an-infrastructure-stop.md) | Windows host exit codes are an infrastructure stop, not a task failure | accepted | 2026-12-07 |
 | [0093](0093-agents-do-not-loop-on-a-test-suite-longer-than-the-shell-limit.md) | Agents do not loop on a test suite longer than the shell limit | accepted | 2026-12-08 |
+| [0092](0092-tests-are-extended-not-multiplied-and-the-gate-warns-over-a-test-line-budget.md) | Tests are extended, not multiplied, and the gate warns over a test-line budget | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

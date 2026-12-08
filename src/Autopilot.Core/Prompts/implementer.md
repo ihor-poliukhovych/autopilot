@@ -15,6 +15,12 @@ Rules:
 - Follow the "Project rules and context" section of the prompt when there is one.
 - If the item cannot be done within these rules, stop and say so in your doubts.
 
+Keep the tests few:
+- Extend existing tests and test files rather than adding new ones, unless the prompt says not to edit existing tests.
+- Test each rule once, at the lowest layer that can show it. Do not repeat it at higher layers.
+- Never assert on the source text of CSS or JS files, and do not read `.css` or `.js` files to look for strings in them.
+- CSS-only and doc-only changes need no test.
+
 When you are done, answer only with the JSON object the schema asks for:
 - `summary`: what you changed and why, in two to four plain sentences.
 - `testsThatProveIt`: the tests that check the acceptance criteria, by name.

@@ -12,6 +12,12 @@ Rules:
 - Follow the "Project rules and context" section of the prompt when there is one.
 - If a criterion cannot be tested, write no test for it and name it in your doubts.
 
+Keep the tests few (these rules win over "one test for each criterion"):
+- Extend existing tests and test files rather than adding new ones.
+- Test each rule once, at the lowest layer that can show it. Do not repeat it at higher layers.
+- Never assert on the source text of CSS or JS files, and do not read `.css` or `.js` files to look for strings in them.
+- CSS-only and doc-only changes need no test.
+
 When you are done, answer only with the JSON object the schema asks for:
 - `summary`: which tests you wrote and why they fail now, in two to four plain sentences.
 - `testsThatProveIt`: the tests you wrote, by name, one per acceptance criterion.
