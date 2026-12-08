@@ -158,6 +158,78 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_page_draws_the_list_and_the_counts_from_one_request_and_asks_for_no_proposals_before_the_tree_is_drawn()
+    {
+        if (Run("one-request") is not { } r) return;
+        var loading = r.GetProperty("loading");
+        Assert.Equal("Loading the knowledge base…", loading.GetProperty("text").GetString());
+        Assert.Equal("muted", loading.GetProperty("cls").GetString());
+        Assert.Equal("true", loading.GetProperty("busy").GetString());
+        Assert.True(loading.GetProperty("skeletons").GetInt32() > 0);
+        Assert.Equal(0, loading.GetProperty("proposalCalls").GetInt32());
+        Assert.True(loading.GetProperty("barHidden").GetBoolean());
+        Assert.True(loading.GetProperty("countHidden").GetBoolean());
+        Assert.Equal(["/projects/demo/kb/tree", "/projects/demo/kb/proposals"], Strings(r.GetProperty("order")));
+        Assert.Equal("5 entries", r.GetProperty("drawn").GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("drawn").GetProperty("busy").ValueKind);
+
+        var withEntry = r.GetProperty("withEntry");
+        Assert.Equal(["/projects/demo/kb/tree", "/projects/demo/kb/entry?path=docs%2Fknowledge%2Fcoding-style.md"], Strings(withEntry.GetProperty("requests")));
+        Assert.Equal("3", withEntry.GetProperty("count").GetString());
+        Assert.Equal("3 proposals wait for you", withEntry.GetProperty("bar").GetString());
+        Assert.True(r.GetProperty("failed").GetProperty("barHidden").GetBoolean());
+        Assert.True(r.GetProperty("failed").GetProperty("countHidden").GetBoolean());
+        Assert.Equal("0 entries", r.GetProperty("failed").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void The_pending_list_checks_the_pull_request_again_on_request()
+    {
+        if (Run("pending-check") is not { } r) return;
+        var before = r.GetProperty("before");
+        Assert.Equal("BUTTON", before.GetProperty("tag").GetString());
+        Assert.Equal("button", before.GetProperty("type").GetString());
+        Assert.Equal("bt", before.GetProperty("cls").GetString());
+        Assert.Equal("Check the pull request again", before.GetProperty("label").GetString());
+        Assert.Equal("Read from git at 09:05. Merged or closed pull requests show after a save or a check.", before.GetProperty("line").GetString());
+        Assert.True(before.GetProperty("dots").GetInt32() > 0);
+
+        var busy = r.GetProperty("busy");
+        Assert.Equal("Checking the pull request…", busy.GetProperty("label").GetString());
+        Assert.Equal("true", busy.GetProperty("disabled").GetString());
+        Assert.Equal("true", busy.GetProperty("busy").GetString());
+        Assert.True(busy.GetProperty("spinner").GetBoolean());
+        Assert.True(busy.GetProperty("focus").GetBoolean());
+        Assert.Equal(1, busy.GetProperty("calls").GetInt32());
+        Assert.False(busy.GetProperty("others").GetBoolean(), "other buttons stay usable");
+
+        var open = r.GetProperty("open");
+        Assert.Equal("Checked just now", open.GetProperty("line").GetString());
+        Assert.Equal("Check the pull request again", open.GetProperty("label").GetString());
+        Assert.Equal(JsonValueKind.Null, open.GetProperty("disabled").ValueKind);
+        Assert.True(open.GetProperty("focus").GetBoolean());
+        Assert.True(open.GetProperty("shown").GetBoolean());
+
+        var failed = r.GetProperty("failed");
+        Assert.Equal("git could not be read.", failed.GetProperty("toast").GetString());
+        Assert.True(failed.GetProperty("shown").GetBoolean());
+        Assert.False(failed.GetProperty("button").GetBoolean());
+        Assert.Equal("Check the pull request again", failed.GetProperty("label").GetString());
+
+        var merged = r.GetProperty("merged");
+        Assert.True(merged.GetProperty("button").GetBoolean());
+        Assert.True(merged.GetProperty("list").GetBoolean());
+        Assert.Equal(0, merged.GetProperty("dots").GetInt32());
+        Assert.Equal("PR #175 is merged or closed; nothing is pending", merged.GetProperty("announce").GetString());
+        Assert.True(merged.GetProperty("focus").GetBoolean(), "focus moves to the proposals row");
+
+        var phone = r.GetProperty("phone");
+        Assert.Equal("Read from git at 09:05.", phone.GetProperty("line").GetString());
+        Assert.Contains("flex: 1 1 100%", phone.GetProperty("button").GetString());
+        Assert.Contains("min-height: var(--h-touch)", phone.GetProperty("toggle").GetString());
+    }
+
+    [Fact]
     public void Each_proposal_is_one_bar_named_by_its_entry_the_first_is_open_and_after_a_decision_the_next_opens()
     {
         if (Run("proposals") is not { } r) return;

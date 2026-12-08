@@ -705,7 +705,7 @@ public sealed partial class AutopilotPipeline
             }
 
             // The reviewer reads the whole change once, after the last slice.
-            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
+            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
             await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
@@ -748,7 +748,7 @@ public sealed partial class AutopilotPipeline
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 var asked = review.Findings;
-                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
+                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
                 if (review is { Verdict: ReviewVerdict.RequestChanges } && secondSelfReview is { SaysNotFixed: true })
                 {
@@ -1074,7 +1074,7 @@ public sealed partial class AutopilotPipeline
             // acceptance test wins, so without a new review the old "not covered" would stay.
             if (fix.Review || fix.HasAcceptanceGaps)
             {
-                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta).ConfigureAwait(false);
+                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
                 await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);

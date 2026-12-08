@@ -38,6 +38,9 @@ public sealed class WebUiOptions
     /// <summary>Reads the open GitHub issues for the intake (task 625). Null means gh, then the public REST API; a test gives a fake.</summary>
     public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
 
+    /// <summary>Reads the remote branches a repository already knows, for releases found by <c>releases.branchPattern</c>. Null means the real reader; tests give a fixed list.</summary>
+    public Autopilot.Core.Git.IRemoteBranchReader? RemoteBranches { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();

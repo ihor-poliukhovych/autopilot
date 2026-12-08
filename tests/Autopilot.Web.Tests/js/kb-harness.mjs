@@ -1086,6 +1086,85 @@ switch (scenario) {
     }
     break;
   }
+  case 'one-request': {
+    // The tree answer is held back, so the page can be read before it is drawn.
+    let release = null;
+    const waiting = { ...sampleTree, proposals: 3, viewAt: '2026-12-08T10:15:00Z' };
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => new Promise(r => { release = () => r([200, waiting]); }) };
+    const proposalCalls = () => calls.filter(c => c.path.startsWith('/projects/demo/kb/proposals')).length;
+    const view = new FakeElement('main');
+    const rendered = kb.render({ view, key: 'demo', rest: [], project: { key: 'demo' } });
+    await tick();
+    const loading = { text: part(view, 'kb-count').textContent, cls: part(view, 'kb-count').className, busy: part(view, 'kb-tree').getAttribute('aria-busy'),
+      skeletons: part(view, 'kb-tree').querySelectorAll('.skeleton').length, proposalCalls: proposalCalls(), barHidden: part(view, 'kb-waiting').hidden,
+      countHidden: part(view, 'kb-proposals-count').hidden };
+    release();
+    await rendered;
+    await tick();
+    // The knowledge base reads only: the analysis button also reads its own state.
+    const reads = () => calls.filter(c => c.method === 'GET' && c.path.startsWith('/projects/demo/kb/')).map(c => c.path);
+    const order = reads();
+    const drawn = { text: part(view, 'kb-count').textContent, busy: part(view, 'kb-tree').getAttribute('aria-busy') };
+    // With an entry open the list of proposals is never asked for: the count comes with the tree.
+    calls.length = 0;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': () => [200, waiting],
+      'GET /projects/demo/kb/entry': () => [200, { path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }],
+    };
+    const open = await page(['docs/knowledge/coding-style.md']);
+    const withEntry = { requests: reads(), count: part(open, 'kb-proposals-count').textContent, bar: part(open, 'kb-waiting').textContent };
+    // A failed tree read leaves the count hidden.
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [500, { error: 'No tree.' }] };
+    const broken = await page(['docs/knowledge/coding-style.md']);
+    result = { loading, order, drawn, withEntry, failed: { barHidden: part(broken, 'kb-waiting').hidden, countHidden: part(broken, 'kb-proposals-count').hidden, text: part(broken, 'kb-count').textContent } };
+    break;
+  }
+  case 'pending-check': {
+    const pending = { number: 175, url: 'https://example.com/pr/175', branch: 'kb/updates', files: [{ state: 'modified', path: 'docs/knowledge/coding-style.md' }] };
+    const at = new Date(2026, 11, 8, 9, 5).toISOString();
+    let answer = null;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': p => (p.includes('refresh=true') ? new Promise(r => { answer = r; }) : [200, { ...sampleTree, pending, proposals: 0, viewAt: at }]),
+    };
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push(t.textContent); appendToast(...items); };
+    const view = await page();
+    part(view, 'kb-pending-btn').click();
+    const check = part(view, 'kb-pending-refresh');
+    const line = () => part(view, 'kb-pending-checked').textContent;
+    const refreshes = () => calls.filter(c => c.path === '/projects/demo/kb/tree?refresh=true').length;
+    const dots = () => view.querySelectorAll('[data-part="kb-pending-tag"]').length;
+    const before = { tag: check.tagName, type: check.getAttribute('type'), cls: check.className, label: check.textContent, line: line(), dots: dots() };
+    check.focus();
+    check.click();
+    check.click();
+    await tick();
+    const busy = { label: check.textContent, disabled: check.getAttribute('aria-disabled'), busy: check.getAttribute('aria-busy'), spinner: check.querySelector('.spinner') !== null,
+      focus: document.activeElement === check, calls: refreshes(), others: part(view, 'kb-new').disabled };
+    answer([200, { ...sampleTree, pending, proposals: 0, viewAt: at }]);
+    await tick();
+    const open = { line: line(), label: check.textContent, disabled: check.getAttribute('aria-disabled'), focus: document.activeElement === check, shown: !part(view, 'kb-pending-box').hidden };
+    check.click();
+    await tick();
+    answer([409, { error: 'git could not be read.' }]);
+    await tick();
+    const failed = { toast: shownToasts.at(-1), shown: !part(view, 'kb-pending-box').hidden, button: part(view, 'kb-pending-btn').hidden, label: check.textContent };
+    check.click();
+    await tick();
+    answer([200, { ...sampleTree, pending: null, proposals: 0, viewAt: at }]);
+    await tick();
+    const merged = { button: part(view, 'kb-pending-btn').hidden, list: part(view, 'kb-pending-box').hidden, dots: dots(), announce: part(view, 'kb-announce').textContent,
+      focus: document.activeElement === part(view, 'kb-proposals-btn') };
+    // On a phone the button fills the list and the line is the short one.
+    globalThis.matchMedia = q => ({ matches: /max-width: (640|900)px/.test(q) });
+    const small = await page();
+    const phone = { line: part(small, 'kb-pending-checked').textContent, button: part(small, 'kb-pending-refresh').style.cssText, toggle: part(small, 'kb-pending-btn').style.cssText };
+    result = { before, busy, open, failed, merged, phone };
+    break;
+  }
   default:
     throw new Error('unknown scenario ' + scenario);
 }

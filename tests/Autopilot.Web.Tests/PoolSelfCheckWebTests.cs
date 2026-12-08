@@ -83,6 +83,34 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
+    public async Task The_pool_settings_view_shows_max_waiting_for_you_with_default_zero()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (ok, saved) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { selfCheckMinutes = 30 });
+
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal(0, saved.GetProperty("maxWaitingForYou").GetInt32());
+        Assert.Equal(0, (await ui.GetAsync(Status)).Body.GetProperty("settings").GetProperty("maxWaitingForYou").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_pool_settings_view_shows_the_configured_max_waiting_for_you()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var path = Path.Combine(ui.Workspace.ProjectFolder("demo"), "autopilot.json");
+        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var pool = config["pool"] as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+        pool["maxWaitingForYou"] = 3;
+        config["pool"] = pool;
+        File.WriteAllText(path, config.ToJsonString());
+
+        Assert.Equal(3, (await ui.GetAsync(Status)).Body.GetProperty("settings").GetProperty("maxWaitingForYou").GetInt32());
+    }
+
+    [Fact]
     public void A_problem_shows_once_the_line_is_left_out_while_the_banner_shows()
     {
         var pool = WwwrootFiles.Read("js/pool.js");

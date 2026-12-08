@@ -31,8 +31,18 @@ public sealed class KbOperations
     {
         var store = Store(scope);
         Require(store, id);
-        return Shape(KbProposalApplier.Reject(store, id));
+        try
+        {
+            return Shape(KbProposalApplier.Reject(store, id));
+        }
+        finally
+        {
+            KbUpdateFlow.Invalidate(scope);
+        }
     }
+
+    /// <summary>How many proposals wait: the length of <see cref="PendingAsync"/>, without checking them against the files.</summary>
+    public int PendingCount(ProjectScope scope) => Store(scope).List(KbProposalStatus.Pending).Count;
 
     private static KbProposalStore Store(ProjectScope scope) => new(scope.Workspace, scope.Project.Key);
 
