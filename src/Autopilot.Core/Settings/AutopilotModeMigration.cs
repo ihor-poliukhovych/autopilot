@@ -46,7 +46,7 @@ public static class AutopilotModeMigration
 
         var value = entry.Value is JsonValue v && v.TryGetValue<bool>(out var b) && b;
         master.Remove(key);
-        File.WriteAllText(settingsFile, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
+        Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(settingsFile, root.ToJsonString(new System.Text.Json.JsonSerializerOptions
         {
             WriteIndented = true,
             Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,

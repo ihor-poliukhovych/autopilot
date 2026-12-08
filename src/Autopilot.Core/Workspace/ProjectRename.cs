@@ -128,6 +128,11 @@ public sealed class ProjectRename(Workspace workspace, Func<int, bool>? isProces
             throw;
         }
 
+        if (plan.FolderExists)
+        {
+            new WorkspaceHistory(workspace.Root).RecordRename(oldKey, newKey);
+        }
+
         return plan;
     }
 

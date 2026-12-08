@@ -205,6 +205,8 @@ whole repository. A folder that is not a git repository is analyzed too, and the
 run `git init` and make a first commit. The command line has the same analysis: `autopilot project
 analyze <folder>` and `autopilot project add <key> --repo <folder> --detect`.
 
+**History.** The Advanced section of the Settings page starts with a History block (`GET /projects/{key}/settings/history`, ADR 0098): the line "Last changed <time>: <message>" and the last 20 commits of the project's `autopilot.json`, each with a *Show diff* button. It is read only; going back is `autopilot workspace restore <commit> --project <key>`. When the workspace settings could not be versioned, the block says so with the reason.
+
 **Advanced.** *Go through the settings step by step* opens the older six step view of the same
 settings. Each step explains what it is for, shows the detected evidence, checks the value live and,
 when a check fails, says how to fix it. The checks run the same code as `autopilot doctor`, against a

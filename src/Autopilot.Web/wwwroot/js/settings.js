@@ -7,6 +7,7 @@ import { connectAzureDevOps } from './connect.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
 import { syncLogBlock } from './synclog.js';
+import { settingsHistoryBlock } from './settingshistory.js';
 import { intakePanel } from './intakepanel.js';
 import { settingsNamingBlock } from './naming.js';
 import { repoAssetsBlock } from './repoassets.js';
@@ -369,6 +370,7 @@ export async function render({ view, key, refreshState }) {
       area.value = model.rawJson();
       result.append(h('p', { class: 'hint' }, 'Applied. Press Save to keep it.'));
     });
+    body.append(settingsHistoryBlock(key));
     body.append(rare, h('details', { class: 'set-more set-raw', 'data-advanced': 'raw' }, h('summary', {}, 'Raw JSON'),
       h('section', { class: 'card stack' },
         h('div', { class: 'purpose' }, 'The Advanced settings as JSON, for experts. Settings of other sections are edited in their own section.'),

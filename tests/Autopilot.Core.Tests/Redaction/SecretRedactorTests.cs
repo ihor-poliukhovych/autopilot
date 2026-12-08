@@ -422,4 +422,16 @@ public sealed class SecretRedactorTests
         Assert.Contains("[inner exceptions truncated]", output);
         Assert.DoesNotContain("deep1", output);
     }
+
+    [Theory]
+    [InlineData("ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", true)]
+    [InlineData("password=hunter2", true)]
+    [InlineData("https://user:pass@example.com/x", true)]
+    [InlineData("Server=db;Database=x;Password=y;", true)]
+    [InlineData(@"C:\Users\me\work", false)]
+    [InlineData("https://example.com/a", false)]
+    [InlineData("me@example.com 10.0.0.1", false)]
+    [InlineData("4000", false)]
+    public void ContainsSecret_counts_secrets_but_not_paths_hosts_or_addresses(string text, bool expected) =>
+        Assert.Equal(expected, SecretRedactor.ContainsSecret(text));
 }
