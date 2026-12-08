@@ -108,7 +108,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0066](0066-documentation-does-not-count-as-code-in-the-test-change-rule.md) | Documentation does not count as code in the test-change rule | accepted | 2026-12-06 |
 | [0068](0068-a-slow-test-suite-can-be-left-to-the-merge-gate.md) | A slow test suite can be left to the merge gate | accepted | 2026-12-07 |
 | [0069](0069-after-a-resolved-conflict-only-the-build-runs-and-the-gate-runs-the-tests.md) | After a resolved conflict only the build runs; the gate runs the tests | accepted | 2026-12-07 |
-| [0074](0074-the-pool-uses-several-claude-code-sign-ins-in-turn.md) | The pool uses several Claude Code sign-ins in turn | proposed | 2026-12-07 |
+| [0074](0074-the-pool-uses-several-claude-code-sign-ins-in-turn.md) | The pool uses several Claude Code sign-ins in turn | accepted | 2026-12-07 |
 | [0075](0075-the-pool-finishes-started-tasks-before-it-starts-new-ones.md) | The pool finishes started tasks before it starts new ones | accepted | 2026-12-07 |
 | [0080](0080-the-copies-of-tracker-items-follow-the-live-list.md) | The copies of tracker items follow the live list | accepted | 2026-12-07 |
 | [0078](0078-a-tracker-names-its-done-states-and-a-tracker-state-alone-proves-no-pipeline-step.md) | A tracker names its done states, and a tracker state alone proves no pipeline step | accepted | 2026-12-07 |

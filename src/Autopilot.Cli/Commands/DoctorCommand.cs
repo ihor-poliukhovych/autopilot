@@ -68,6 +68,12 @@ public sealed record DoctorOptions
 
     /// <summary>The commits recorded when tasks were merged into <see cref="IntegrationBranch"/>; with them doctor can tell a left-over branch.</summary>
     public IReadOnlyList<string> IntegrationMerges { get; init; } = [];
+
+    /// <summary>The workspace sign-ins to check, one line each (ADR 0074). Null skips the check (the web UI shows its own account card).</summary>
+    public IReadOnlyList<ClaudeSignIn>? SignIns { get; init; }
+
+    /// <summary>Checks one sign-in with a real Claude Code call. Null uses <see cref="Autopilot.ClaudeCode.ClaudeAuth.StatusAsync"/>.</summary>
+    public Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? SignInChecker { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -102,6 +108,7 @@ public static partial class DoctorCommand
                 WorktreeRoot = context.WorktreeRoot,
                 DataFolder = target.DataFolder,
                 AppContainerDetector = context.AppContainerDetector,
+                SignIns = context.DoctorChecksTools ? new ClaudeSignIns(new WorkspaceSettings(target.Workspace ?? projectOption.OpenWorkspace(parse))).List() : null,
                 IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
@@ -194,6 +201,11 @@ public static partial class DoctorCommand
         }
 
         await Report(AppContainerCheck((options.AppContainerDetector ?? AppContainer.Detect)())).ConfigureAwait(false);
+
+        foreach (var signIn in options.SignIns ?? [])
+        {
+            await Report(await SignInCheckAsync(signIn, options.SignInChecker, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        }
 
         // Git repository.
         var repoRoot = await GitClient.FindRepositoryRootAsync(projectRoot, ct).ConfigureAwait(false);
@@ -887,6 +899,26 @@ public static partial class DoctorCommand
         return new CheckResult(CheckStatus.Warn, "agent commands",
             $"the implementer may run none of the commands this {kinds} project needs (allowed: {(allowed.Count == 0 ? "none" : string.Join(", ", allowed))}); only the exact build and test command lines would run",
             $"Add them to roles.implementer.allowedCommands in .autopilot/autopilot.json, for example: {string.Join(", ", missing.Take(6))}.");
+    }
+
+    /// <summary>One line for one Claude Code sign-in: signed in or not, by a real call in that sign-in's config folder.</summary>
+    public static async Task<CheckResult> SignInCheckAsync(
+        ClaudeSignIn signIn, Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? checker, CancellationToken ct)
+    {
+        var name = $"claude sign-in {signIn.Name}";
+        var status = checker is not null
+            ? await checker(signIn, ct).ConfigureAwait(false)
+            : await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync("claude", ct, configFolder: signIn.ConfigFolder).ConfigureAwait(false);
+        var where = signIn.ConfigFolder ?? "default config folder";
+        if (status.LoggedIn)
+        {
+            return new CheckResult(CheckStatus.Ok, name, $"signed in{(status.Email is { } email ? " as " + email : string.Empty)} ({where})");
+        }
+
+        var fix = signIn.ConfigFolder is null
+            ? "Run 'claude auth login'."
+            : $"Sign in with CLAUDE_CONFIG_DIR set to {signIn.ConfigFolder}: claude auth login.";
+        return new CheckResult(CheckStatus.Fail, name, $"not signed in ({where}): {status.Problem}", fix);
     }
 
     private static async Task<CheckResult> ToolCheckAsync(string name, string command, string fix, string workingDirectory, CancellationToken ct)
