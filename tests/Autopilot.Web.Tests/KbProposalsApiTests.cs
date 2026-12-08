@@ -57,6 +57,25 @@ public sealed class KbProposalsApiTests
     }
 
     [Fact]
+    public async Task List_gives_the_result_of_an_applicable_change_and_none_for_one_that_does_not_apply()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var folder = Path.Combine(ui.RepoFolder, "docs", "knowledge");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "a.md"), "# A\n\nold\n");
+        File.WriteAllText(Path.Combine(folder, "b.md"), "# B\n\ncurrent\n");
+        Add(ui, kind: KbProposalKind.ChangeEntry, content: "@@ -1,3 +1,3 @@\n # A\n \n-old\n+- new item\n");
+        Add(ui, "docs/knowledge/b.md", KbProposalKind.ChangeEntry, "@@ -3,1 +3,1 @@\n-other\n+new\n");
+
+        var (_, body) = await ui.GetAsync(Base);
+
+        var items = body.EnumerateArray().ToDictionary(e => e.GetProperty("targetPath").GetString()!);
+        Assert.Contains("- new item", items["docs/knowledge/a.md"].GetProperty("result").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, items["docs/knowledge/b.md"].GetProperty("result").ValueKind);
+    }
+
+    [Fact]
     public async Task List_marks_a_change_written_against_an_older_file_as_cannot_apply()
     {
         await using var ui = new UiFixture();

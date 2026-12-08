@@ -92,6 +92,26 @@ public static partial class KbProposalApplier
         }
     }
 
+    /// <summary>The target of a pending change as it reads once the diff is applied (nothing is written), or null when it does not apply.</summary>
+    public static string? AfterText(string projectRoot, KbProposal proposal, string? kbPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(proposal);
+        if (proposal.Kind != KbProposalKind.ChangeEntry)
+        {
+            return null;
+        }
+
+        try
+        {
+            var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
+            return ApplyDiff(ReadExisting(full, proposal.TargetPath, File.Exists(full)), proposal.Content);
+        }
+        catch (KbProposalException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>True when a reason says the diff cannot be read at all (malformed or without hunks), not that it misses the file.</summary>
     public static bool IsMalformedReason(string? reason) =>
         reason is not null && (reason.Contains("malformed", StringComparison.OrdinalIgnoreCase) || reason.Contains("no hunks", StringComparison.OrdinalIgnoreCase));

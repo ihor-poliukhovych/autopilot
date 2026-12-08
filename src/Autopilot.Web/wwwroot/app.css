@@ -1879,6 +1879,11 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .kb-prop-busy { display: flex; align-items: center; gap: var(--sp-8); font-size: var(--fs-body); color: var(--muted); white-space: nowrap; }
 .kb-prop[aria-busy="true"] .kb-nb, .kb-nb[aria-busy="true"] { background: var(--sel); }
 .kb-prop-diff { border-top: 1px solid var(--line-soft); }
+.kb-prop-tabs { display: flex; gap: var(--sp-4); padding: var(--sp-4) var(--sp-8); }
+.kb-prop-tab { font: inherit; padding: var(--sp-2) var(--sp-8); border: 1px solid var(--line-soft); border-radius: var(--r-sm, 6px); background: transparent; color: var(--muted); cursor: pointer; }
+.kb-prop-tab.on { color: var(--text); background: var(--green-soft); }
+.kb-prop-note { margin: 0; padding: var(--sp-4) var(--sp-8); }
+.kb-prop-result { padding: var(--sp-6) var(--sp-8); overflow-wrap: anywhere; }
 .kb-prop-more { padding: var(--sp-4) var(--sp-8); border-top: 1px solid var(--line-soft); }
 @media (max-width: 640px) {
   .kb-nb { flex-wrap: wrap; }

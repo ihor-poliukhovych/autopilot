@@ -21,7 +21,7 @@ public sealed class KbOperations
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
         var folder = view.Scope.Project.RepositoryFolder;
         var store = Store(scope);
-        return [.. store.List(KbProposalStatus.Pending).Select(p => Shape(p, p.NeedsRewrite ? null : KbProposalApplier.CannotApplyReason(folder, p), store))];
+        return [.. store.List(KbProposalStatus.Pending).Select(p => ShapeChecked(p, folder, store))];
     }
 
     /// <summary>Applies the proposal on the kb/updates branch and its draft pull request (ADR 0030), or as uncommitted files without a remote.</summary>
@@ -208,7 +208,18 @@ public sealed class KbOperations
     private static string[] AddedLines(string diff) =>
         [.. diff.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(l => l.StartsWith('+') && !l.StartsWith("+++", StringComparison.Ordinal)).Select(l => l[1..])];
 
-    private static object Shape(KbProposal p, string? cannotApply, KbProposalStore store)
+    private static object ShapeChecked(KbProposal p, string folder, KbProposalStore store)
+    {
+        if (p.NeedsRewrite)
+        {
+            return Shape(p, null, store);
+        }
+
+        var reason = KbProposalApplier.CannotApplyReason(folder, p);
+        return Shape(p, reason, store, reason is null ? KbProposalApplier.AfterText(folder, p) : null);
+    }
+
+    private static object Shape(KbProposal p, string? cannotApply, KbProposalStore store, string? after = null)
     {
         var reason = p.NeedsRewrite ? p.RewriteReason : cannotApply;
         return new
@@ -232,6 +243,8 @@ public sealed class KbOperations
             malformed = p.Kind == KbProposalKind.ChangeEntry && KbProposalApplier.IsMalformedReason(reason),
             conflict = p.Kind == KbProposalKind.ChangeEntry && store.HasConflict(p),
             addedLines = p.Kind == KbProposalKind.ChangeEntry ? AddedLines(p.Content) : [],
+            // The entry as it reads after the change, for the Result view; null when the change does not apply.
+            result = p.Kind == KbProposalKind.ChangeEntry && p.Status == KbProposalStatus.Pending && !p.NeedsRewrite && cannotApply is null ? after : null,
         };
     }
 }
