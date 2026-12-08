@@ -52,7 +52,7 @@ public sealed class ProjectAutoSetupTests
     [Fact]
     public void A_mixed_history_keeps_the_defaults_and_says_why_without_asking_a_person()
     {
-        var branches = new[] { "bug/1_a", "feature/2_b", "bug/3_c", "feature/4-d", "hotfix/x" };
+        var branches = new[] { "bug/1_a", "feature/2_b", "hotfix/x", "fix/y", "chore/z" };
         var result = Decide(History(["fixed it", "#12 Add", "feat: x", "update", "more"], branches));
 
         Assert.Null(result.Config.BranchTemplate);
@@ -60,6 +60,51 @@ public sealed class ProjectAutoSetupTests
         var d = Of(result, ProjectAutoSetup.ConventionsItem);
         Assert.Equal(AutoSetupOutcomes.Kept, d.Outcome);
         Assert.Contains("defaults are used", d.Reason);
+    }
+
+    [Fact]
+    public void A_pattern_between_the_ask_and_sure_bands_is_a_question_and_the_item_stays_open()
+    {
+        var commits = Enumerable.Range(1, 5).Select(i => $"#{i} Fix thing {i}").Concat(Enumerable.Range(1, 5).Select(i => $"plain change {i}"));
+        var branches = new[] { "task/1", "task/2", "task/3", "bug/x", "feature/y", "hotfix/z", "fix/q" };
+
+        var result = Decide(History(commits, branches));
+
+        var d = Of(result, ProjectAutoSetup.ConventionsItem);
+        Assert.Equal(AutoSetupOutcomes.NeedsPerson, d.Outcome);
+        Assert.Contains("commits look like", d.Reason);
+        Assert.Contains("#{id} {subject}", d.Reason);
+        Assert.Contains("in 5 of 10", d.Reason);
+        Assert.Contains("branches look like", d.Reason);
+        Assert.Null(result.Config.CommitTemplate);
+        Assert.Null(result.Config.BranchTemplate);
+    }
+
+    [Fact]
+    public void A_sure_pattern_is_applied_while_an_unsure_one_is_asked_about()
+    {
+        var commits = Enumerable.Range(1, 8).Select(i => $"#{i} Fix thing {i}");
+        var branches = new[] { "task/1", "task/2", "task/3", "bug/x", "feature/y", "hotfix/z", "fix/q" };
+
+        var result = Decide(History(commits, branches));
+
+        var d = Of(result, ProjectAutoSetup.ConventionsItem);
+        Assert.Equal(AutoSetupOutcomes.NeedsPerson, d.Outcome);
+        Assert.Equal("#{id} {subject}", result.Config.CommitTemplate);
+        Assert.Contains("Taken from the repository", d.Reason);
+        Assert.Contains("branches look like", d.Reason);
+        Assert.True(ProjectAutoSetup.Ask < ProjectAutoSetup.Sure);
+    }
+
+    [Fact]
+    public void A_pattern_below_the_ask_band_keeps_the_default_without_a_question()
+    {
+        var result = Decide(History(["#1 only one commit"]));
+
+        var d = Of(result, ProjectAutoSetup.ConventionsItem);
+        Assert.Equal(AutoSetupOutcomes.Kept, d.Outcome);
+        Assert.Contains("defaults are used", d.Reason);
+        Assert.Null(result.Config.CommitTemplate);
     }
 
     [Fact]
