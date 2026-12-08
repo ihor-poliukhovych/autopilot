@@ -18,6 +18,11 @@ internal static class ReleasedCheckHost
         try
         {
             var result = await CheckAsync(target, force, ct).ConfigureAwait(false);
+            if (result?.PullRequestNote is { } note)
+            {
+                await context.Out.WriteLineAsync(note).ConfigureAwait(false);
+            }
+
             if (result?.Line is { } line)
             {
                 await context.Out.WriteLineAsync(line).ConfigureAwait(false);
@@ -49,7 +54,8 @@ internal static class ReleasedCheckHost
         var closer = new MergedTaskCloser(tasks, new Core.Runs.RunStore(workspace, project.Key), new PoolStateStore(workspace, project.Key),
             new PoolService(workspace, project.Key), git, config.BaseBranch, null,
             new Core.Intake.GitHubIssueCloseOnMerge(tasks, new Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
-            () => new IntegrationService(workspace, project.Key, git, config, GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl);
+            () => new IntegrationService(workspace, project.Key, git, config, GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
+            await GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false));
         var stamp = Path.Combine(workspace.ProjectFolder(project.Key), "released-check.stamp");
         return await new ReleasedCheck(closer, token => git.FetchBranchAsync(config.Remote, config.BaseBranch, token), stamp)
             .RunAsync(force, ct).ConfigureAwait(false);

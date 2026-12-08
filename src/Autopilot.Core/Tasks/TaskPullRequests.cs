@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text.Json;
+using Autopilot.Core.Git;
+using Autopilot.Core.Process;
+
+namespace Autopilot.Core.Tasks;
+
+/// <summary>One pull request into the base branch, as the released check needs it.</summary>
+/// <param name="Title">The title; a task's pull request starts with <c>#&lt;task number&gt; </c>.</param>
+/// <param name="Url">The address of the pull request: the evidence.</param>
+/// <param name="State"><c>OPEN</c>, <c>MERGED</c> or <c>CLOSED</c>.</param>
+/// <param name="MergeCommit">The commit the merge made on the base branch, when the host reports it.</param>
+public sealed record TaskPullRequest(string Title, string Url, string State, string? MergeCommit = null)
+{
+    public bool IsOpen => string.Equals(State, "OPEN", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsMerged => string.Equals(State, "MERGED", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the title starts with <c>#&lt;number&gt;</c> and a space: <c>#12 </c> is task 12, never task 1 or 123.</summary>
+    public bool IsFor(int taskNumber) =>
+        Title.StartsWith($"#{taskNumber.ToString(CultureInfo.InvariantCulture)} ", StringComparison.Ordinal);
+}
+
+/// <summary>The pull requests into the base branch, or why they could not be listed.</summary>
+public sealed record TaskPullRequestListing(IReadOnlyList<TaskPullRequest> PullRequests, string? Failure)
+{
+    public static TaskPullRequestListing Failed(string reason) => new([], reason);
+}
+
+/// <summary>Where the released check reads the pull requests of a project from (ADR 0121). One call lists them all.</summary>
+public interface ITaskPullRequestSource
+{
+    /// <summary>The recent pull requests into <paramref name="baseBranch"/> in every state. Never throws for a missing tool or a network failure.</summary>
+    Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct);
+}
+
+/// <summary>
+/// Lists pull requests with the GitHub command line: one <c>gh pr list --state all --base &lt;base&gt;</c> call for the whole
+/// project, newest first. A missing <c>gh</c>, no network or an unreadable answer is a failed listing, not an exception.
+/// </summary>
+public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null) : ITaskPullRequestSource
+{
+    /// <summary>How many recent pull requests one call reads.</summary>
+    public const int Limit = 300;
+
+    private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> _run =
+        run ?? ((args, ct) => ProcessRunner.RunAsync("gh", args, repositoryFolder, TimeSpan.FromSeconds(60), null, ct));
+
+    public async Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct)
+    {
+        ProcessResult result;
+        try
+        {
+            result = await _run(["pr", "list", "--state", "all", "--base", baseBranch, "--limit", Limit.ToString(CultureInfo.InvariantCulture),
+                "--json", "title,url,state,mergeCommit"], ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return TaskPullRequestListing.Failed($"gh is not available ({ex.Message.Trim()})");
+        }
+
+        if (!result.Succeeded)
+        {
+            var reason = string.IsNullOrWhiteSpace(result.StandardError) ? $"exit {result.ExitCode}" : result.StandardError.Trim().Split('\n')[0].Trim();
+            return TaskPullRequestListing.Failed($"gh pr list failed ({reason})");
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(result.StandardOutput) ? "[]" : result.StandardOutput);
+            var list = new List<TaskPullRequest>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                var merge = item.TryGetProperty("mergeCommit", out var mc) && mc.ValueKind == JsonValueKind.Object && mc.TryGetProperty("oid", out var oid)
+                    ? oid.GetString() : null;
+                list.Add(new TaskPullRequest(Text(item, "title"), Text(item, "url"), Text(item, "state"), string.IsNullOrEmpty(merge) ? null : merge));
+            }
+
+            return new TaskPullRequestListing(list, null);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
+        {
+            return TaskPullRequestListing.Failed($"gh pr list gave an unreadable answer ({ex.Message.Trim()})");
+        }
+    }
+
+    /// <summary>The source for a repository whose <paramref name="remote"/> points at GitHub, or null (no GitHub remote: the check stays on git).</summary>
+    public static async Task<ITaskPullRequestSource?> ForRepositoryAsync(string repositoryFolder, string remote, CancellationToken ct)
+    {
+        var url = await GitClient.RunAsync(repositoryFolder, ["remote", "get-url", remote], ct).ConfigureAwait(false);
+        return url.Succeeded && url.StandardOutput.Contains("github.com", StringComparison.OrdinalIgnoreCase)
+            ? new GhTaskPullRequests(repositoryFolder)
+            : null;
+    }
+
+    private static string Text(JsonElement item, string name) =>
+        item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() ?? string.Empty : string.Empty;
+}

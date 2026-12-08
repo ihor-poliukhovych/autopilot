@@ -132,6 +132,9 @@ public sealed record TaskEvent
     /// <summary><c>pull-request</c>, <c>merged</c>: the task pull request. <c>released</c>: the final pull request into the base branch, when known.</summary>
     public string? PullRequest { get; init; }
 
+    /// <summary><c>released</c>: the merged pull request that was the evidence, when the task was found through it (ADR 0121) and not through its branch.</summary>
+    public string? MergedPullRequest { get; init; }
+
     /// <summary><c>merged</c>, <c>done</c>, <c>released</c>: the commit.</summary>
     public string? Commit { get; init; }
 

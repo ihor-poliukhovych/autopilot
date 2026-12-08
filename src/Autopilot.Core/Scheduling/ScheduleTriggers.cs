@@ -66,6 +66,9 @@ public sealed record ScheduleEvent(string Id, string Kind, DateTimeOffset At)
     /// <summary>The task pull request, or for <c>task-released</c> the final pull request into the base branch.</summary>
     public string? PullRequest { get; init; }
 
+    /// <summary>For <c>task-released</c>: the merged pull request that was the evidence, when there is one (ADR 0121).</summary>
+    public string? MergedPullRequest { get; init; }
+
     public static ScheduleEvent From(Sync.TaskEvent e) => new(e.Id, Sync.TaskEventNames.KindOf(e.Event), e.At)
     {
         TaskNumber = e.TaskNumber,
@@ -82,6 +85,7 @@ public sealed record ScheduleEvent(string Id, string Kind, DateTimeOffset At)
         Commit = e.Commit,
         BaseBranch = e.BaseBranch,
         PullRequest = e.PullRequest,
+        MergedPullRequest = e.MergedPullRequest,
     };
 
     /// <summary>The facts as the lines put at the top of the prompt.</summary>
@@ -120,6 +124,7 @@ public sealed record ScheduleEvent(string Id, string Kind, DateTimeOffset At)
         Add("Commit", Commit);
         Add("Base branch", BaseBranch);
         Add("Pull request", PullRequest);
+        Add("Merged pull request", MergedPullRequest);
         Add("Result", Result);
         lines.Add($"At: {At:yyyy-MM-dd HH:mm} UTC");
         return string.Join('\n', lines);
