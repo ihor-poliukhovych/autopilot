@@ -133,7 +133,7 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
 public sealed class PoolStateStore(Workspace.Workspace workspace, string projectKey)
 {
     /// <summary>The review of Inbox questions outside the pool (#843): its lock, progress, notes and saved verdicts.</summary>
-    public MasterReviewStore Review() => new(workspace, projectKey);
+    public MasterReviewStore Review(Func<int, bool>? isProcessAlive = null) => new(workspace, projectKey, isProcessAlive);
 
     // ---------- decisions ----------
 

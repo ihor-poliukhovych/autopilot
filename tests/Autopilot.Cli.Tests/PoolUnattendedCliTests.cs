@@ -900,6 +900,93 @@ public sealed class PoolUnattendedCliTests : IDisposable
         Assert.Equal(1, (await Cli("pool", "decisions", "revert", id, "--project", "demo")).Exit);
     }
 
+    // ---------- the master reviews Inbox questions of tasks outside the pool (#843) ----------
+
+    [Fact]
+    public async Task The_master_review_answers_a_safe_question_leaves_a_paid_one_and_undo_restores_the_question_without_the_pool()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Sort the list", "--body", "Sort the list.", "--project", "demo");
+        await Cli("task", "add", "Buy a licence", "--body", "Buy a licence.", "--project", "demo");
+        var calls = new List<string>();
+        var triageRuns = new Dictionary<string, int>();
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            if (IsMasterRun(request))
+            {
+                var paid = request.Prompt.Contains("licence", StringComparison.OrdinalIgnoreCase);
+                return FakeAgentRunner.Answer(new { decide = true, option = 1, answer = "Take option 1.", reason = "Easy to undo.", category = paid ? "paid" : "other", reversible = true });
+            }
+
+            var title = request.Prompt.Contains("licence", StringComparison.OrdinalIgnoreCase) ? "2" : "1";
+            calls.Add(title);
+            triageRuns[title] = triageRuns.GetValueOrDefault(title) + 1;
+            return triageRuns[title] == 1
+                ? FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which one? Option 1: by name (recommended). Option 2: by date.", acceptanceCriteria = Array.Empty<string>(), risk = "low" })
+                : FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear now.", acceptanceCriteria = new[] { "Done" }, risk = "low" });
+        });
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "1", "--project", "demo")).Exit);
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "2", "--project", "demo")).Exit);
+
+        var review = await PoolRunAsync(runner, "pool", "master-review", "--project", "demo");
+
+        Assert.Equal(0, review.Exit);
+        var lines = review.Out.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        Assert.Contains(lines, l => l.StartsWith("#1 answered: ", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("#2 left to you: ", StringComparison.Ordinal));
+        Assert.Contains("The master answered 1, left 1 to you.", review.Out, StringComparison.Ordinal);
+        Assert.Contains("Answer: option 1 (pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("(pool master)", (await Cli("task", "show", "2", "--project", "demo")).Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("1", (await Cli("pool", "list", "--project", "demo")).Out.Split('\n').Where(l => l.Trim().StartsWith("1", StringComparison.Ordinal)), StringComparer.Ordinal);
+        var decisions = JsonDocument.Parse((await Cli("pool", "decisions", "--json", "--project", "demo")).Out).RootElement;
+        var decision = Assert.Single(decisions.EnumerateArray());
+        Assert.True(decision.GetProperty("outsidePool").GetBoolean());
+
+        // Undo: the answer leaves the task, the question is back, and the pool and the parked list are untouched.
+        var id = decision.GetProperty("id").GetInt64().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(0, (await Cli("pool", "decisions", "revert", id, "--project", "demo")).Exit);
+        Assert.DoesNotContain("(pool master)", (await Cli("task", "show", "1", "--project", "demo")).Out, StringComparison.Ordinal);
+        Assert.Contains("No task", (await Cli("pool", "list", "--project", "demo")).Out + "No task", StringComparison.Ordinal);
+        Assert.Empty(new PoolStateStore(new Ws(WorkspacePath), "demo").Parked());
+        Assert.Empty(new PoolService(new Ws(WorkspacePath), "demo").List());
+    }
+
+    [Fact]
+    public async Task The_master_review_of_one_task_refuses_a_task_that_is_not_eligible_and_a_master_that_is_off_with_a_reason()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Sort the list", "--body", "Sort the list.", "--project", "demo");
+        var runner = new FakeAgentRunner((request, _) => IsMasterRun(request)
+            ? FakeAgentRunner.Answer(new { decide = true, option = 1, answer = "x", reason = "r", category = "other", reversible = true })
+            : FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which one? Option 1: A (recommended). Option 2: B.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }));
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "1", "--project", "demo")).Exit);
+        Assert.Equal(0, (await Cli("pool", "add", "1", "--project", "demo")).Exit);
+
+        var inPool = await PoolRunAsync(runner, "pool", "master-review", "--id", "1", "--project", "demo");
+        Assert.NotEqual(0, inPool.Exit);
+        Assert.Contains("in the pool", inPool.Err, StringComparison.Ordinal);
+
+        Assert.Equal(0, (await Cli("pool", "settings", "--master", "false", "--project", "demo")).Exit);
+        var off = await PoolRunAsync(runner, "pool", "master-review", "--project", "demo");
+        Assert.NotEqual(0, off.Exit);
+        Assert.Contains("pool master is off", off.Err, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_second_review_while_one_runs_is_refused()
+    {
+        using var repo = await AddProjectAsync();
+        await Cli("task", "add", "Sort the list", "--body", "Sort the list.", "--project", "demo");
+        var runner = new FakeAgentRunner((request, _) => FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which one? Option 1: A (recommended). Option 2: B.", acceptanceCriteria = Array.Empty<string>(), risk = "low" }));
+        Assert.Equal(0, (await PoolRunAsync(runner, "triage", "1", "--project", "demo")).Exit);
+        Assert.True(new PoolStateStore(new Ws(WorkspacePath), "demo").Review(_ => true).TryBegin("other", 4242, 1, DateTimeOffset.UtcNow));
+
+        var second = await PoolRunAsync(runner, "pool", "master-review", "--project", "demo");
+
+        Assert.NotEqual(0, second.Exit);
+        Assert.Contains("already runs", second.Err, StringComparison.Ordinal);
+    }
+
     // ---------- an untriaged queue: the pool triages first and hands the verdict on ----------
 
     private static bool IsMasterRun(AgentRunRequest request) => request.OutputJsonSchema?.Contains("reversible", StringComparison.Ordinal) == true;

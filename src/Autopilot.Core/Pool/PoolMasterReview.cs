@@ -159,7 +159,7 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
             candidates = MasterReviewEligibility.Eligible(entries, known);
         }
 
-        var store = state.Review();
+        var store = state.Review(options.IsProcessAlive);
         token ??= Guid.NewGuid().ToString("N");
         if (!store.TryBegin(token, Environment.ProcessId, candidates.Count, clock.GetUtcNow()))
         {

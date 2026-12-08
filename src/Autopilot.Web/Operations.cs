@@ -792,10 +792,10 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>The progress of the review of this project, for the Inbox: running or last result, and whether the master is on.</summary>
-    public static object MasterReviewState(ProjectScope scope)
+    public object MasterReviewState(ProjectScope scope)
     {
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        var current = store.Review().Current();
+        var current = store.Review(options.IsProcessAlive).Current();
         var masterOn = PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store);
         return new { running = current?.Running ?? false, done = current?.Done ?? 0, total = current?.Total ?? 0, currentId = current?.CurrentId, summary = current?.Summary, masterOn };
     }
@@ -813,7 +813,7 @@ public sealed class TaskOperations(WebUiOptions options)
             throw new ArgumentException("The pool master is off in the pool settings.");
         }
 
-        if (store.Review().Current() is { Running: true })
+        if (store.Review(options.IsProcessAlive).Current() is { Running: true })
         {
             throw new ConflictException("A review of this project already runs.");
         }
@@ -836,7 +836,7 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         var token = Guid.NewGuid().ToString("N");
-        if (!store.Review().TryBegin(token, 0, eligible.Count, DateTimeOffset.UtcNow))
+        if (!store.Review(options.IsProcessAlive).TryBegin(token, 0, eligible.Count, DateTimeOffset.UtcNow))
         {
             throw new ConflictException("A review of this project already runs.");
         }
