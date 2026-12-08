@@ -68,6 +68,23 @@ public static class ClaudeAuth
             SignInCommand(executable ?? configuredExecutable, platform ?? CurrentPlatform, variable));
     }
 
+    /// <summary>
+    /// <paramref name="variable"/> with the config folder variables of one sign-in folder (ADR 0074): <c>CLAUDE_CONFIG_DIR</c> is
+    /// the folder and <c>CLAUDE_SECURESTORAGE_CONFIG_DIR</c> is unset. A null folder leaves <paramref name="variable"/> as it is.
+    /// </summary>
+    public static Func<string, string?> ForConfigFolder(string? configFolder, Func<string, string?>? variable = null)
+    {
+        variable ??= Environment.GetEnvironmentVariable;
+        return configFolder is null
+            ? variable
+            : name => name switch
+            {
+                "CLAUDE_CONFIG_DIR" => configFolder,
+                "CLAUDE_SECURESTORAGE_CONFIG_DIR" => null,
+                _ => variable(name),
+            };
+    }
+
     private static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
 
     /// <summary>The prompt of the minimal real call that proves the agent can run.</summary>
@@ -88,14 +105,14 @@ public static class ClaudeAuth
     /// <summary>The platform-specific starts. Tests give a fake one.</summary>
     public interface ILoginLauncher
     {
-        /// <summary>A console window of its own (Windows). Returns the problem, or null.</summary>
-        string? OpenConsoleWindow(string executable);
+        /// <summary>A console window of its own (Windows). Returns the problem, or null. A <paramref name="configFolder"/> is the sign-in folder to log in to; null is the folder of this process.</summary>
+        string? OpenConsoleWindow(string executable, string? configFolder = null);
 
         /// <summary>Terminal.app running the command (macOS). Returns the problem, or null.</summary>
-        string? OpenMacTerminal(string executable);
+        string? OpenMacTerminal(string executable, string? configFolder = null);
 
         /// <summary>A background job; waits a little for the sign-in address it prints.</summary>
-        LoginResult StartBackgroundJob(string executable);
+        LoginResult StartBackgroundJob(string executable, string? configFolder = null);
     }
 
     public static LoginPlatform CurrentPlatform =>
@@ -247,7 +264,7 @@ public static class ClaudeAuth
     /// background job that prints the sign-in address on Linux. When none can start, the problem says so and the caller
     /// shows <see cref="LoginCommand"/> to run by hand and to press Check again.
     /// </summary>
-    public static LoginResult StartLogin(string configuredExecutable, LoginPlatform? platform = null, ILoginLauncher? launcher = null)
+    public static LoginResult StartLogin(string configuredExecutable, LoginPlatform? platform = null, ILoginLauncher? launcher = null, string? configFolder = null)
     {
         launcher ??= new SystemLoginLauncher();
         if (ClaudeExecutableResolver.Resolve(configuredExecutable) is not { } executable)
@@ -259,7 +276,7 @@ public static class ClaudeAuth
         {
             case LoginPlatform.Windows:
             {
-                var problem = launcher.OpenConsoleWindow(executable);
+                var problem = launcher.OpenConsoleWindow(executable, configFolder);
                 return problem is null
                     ? new LoginResult(true, null, null, "A console window opened. Sign in there and in the browser it opens, then press Check again.")
                     : new LoginResult(false, problem, null, null);
@@ -267,19 +284,19 @@ public static class ClaudeAuth
 
             case LoginPlatform.MacOs:
             {
-                var problem = launcher.OpenMacTerminal(executable);
+                var problem = launcher.OpenMacTerminal(executable, configFolder);
                 if (problem is null)
                 {
                     return new LoginResult(true, null, null, "Terminal opened. Sign in there and in the browser it opens, then press Check again.");
                 }
 
                 // Terminal could not be driven (no permission to automate it): the background job still shows the address.
-                var job = launcher.StartBackgroundJob(executable);
+                var job = launcher.StartBackgroundJob(executable, configFolder);
                 return job.Started ? job : new LoginResult(false, problem, null, null);
             }
 
             default:
-                return launcher.StartBackgroundJob(executable);
+                return launcher.StartBackgroundJob(executable, configFolder);
         }
     }
 
@@ -312,12 +329,23 @@ public static class ClaudeAuth
 
     private sealed class SystemLoginLauncher : ILoginLauncher
     {
-        public string? OpenConsoleWindow(string executable)
+        public string? OpenConsoleWindow(string executable, string? configFolder = null)
         {
             try
             {
                 // Shell execute gives the console program a window of its own, so its prompts are visible.
-                using var process = Process.Start(new ProcessStartInfo(executable, "auth login") { UseShellExecute = true });
+                var start = new ProcessStartInfo(executable, "auth login") { UseShellExecute = true };
+                if (configFolder is not null)
+                {
+                    // Shell execute cannot set variables: a PowerShell window sets them and runs the login (encoded, so no quoting can break).
+                    var command = SignInCommand(executable, LoginPlatform.Windows, ForConfigFolder(configFolder));
+                    start = new ProcessStartInfo("powershell.exe", "-NoLogo -NoExit -NoProfile -EncodedCommand " + Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes(command)))
+                    {
+                        UseShellExecute = true,
+                    };
+                }
+
+                using var process = Process.Start(start);
                 return process is null ? "The sign-in window could not be opened." : null;
             }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -326,12 +354,12 @@ public static class ClaudeAuth
             }
         }
 
-        public string? OpenMacTerminal(string executable)
+        public string? OpenMacTerminal(string executable, string? configFolder = null)
         {
             try
             {
                 // The new Terminal loads the shell profile, which may set another config folder than the agents get.
-                var shell = SignInCommand(executable, LoginPlatform.MacOs);
+                var shell = SignInCommand(executable, LoginPlatform.MacOs, ForConfigFolder(configFolder));
                 var script = "tell application \"Terminal\" to do script \"" + shell.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"";
                 var start = new ProcessStartInfo("osascript") { UseShellExecute = false, RedirectStandardError = true };
                 start.ArgumentList.Add("-e");
@@ -357,7 +385,7 @@ public static class ClaudeAuth
             }
         }
 
-        public LoginResult StartBackgroundJob(string executable)
+        public LoginResult StartBackgroundJob(string executable, string? configFolder = null)
         {
             try
             {
@@ -372,6 +400,12 @@ public static class ClaudeAuth
                 };
                 start.ArgumentList.Add("auth");
                 start.ArgumentList.Add("login");
+                if (configFolder is not null)
+                {
+                    start.Environment["CLAUDE_CONFIG_DIR"] = configFolder;
+                    start.Environment.Remove("CLAUDE_SECURESTORAGE_CONFIG_DIR");
+                }
+
                 var process = new Process { StartInfo = start };
                 var found = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
                 void OnLine(object? sender, DataReceivedEventArgs e)

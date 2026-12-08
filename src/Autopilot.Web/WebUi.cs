@@ -69,6 +69,7 @@ public static class WebUi
         builder.Services.AddSingleton<NotificationOperations>();
         builder.Services.AddSingleton<IntakeOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
+        builder.Services.AddSingleton<SignInOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
         // Until a real analyst is wired in, the onboarding analysis reports 'not available'; a host may register its own first.

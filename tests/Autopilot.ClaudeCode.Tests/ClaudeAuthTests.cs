@@ -149,15 +149,58 @@ public class ClaudeAuthTests
     {
         public List<string> Started { get; } = [];
 
-        public string? OpenConsoleWindow(string executable) { Started.Add("window"); return windowProblem; }
+        public List<string?> Folders { get; } = [];
 
-        public string? OpenMacTerminal(string executable) { Started.Add("terminal"); return terminalProblem; }
+        public string? OpenConsoleWindow(string executable, string? configFolder = null) { Started.Add("window"); Folders.Add(configFolder); return windowProblem; }
 
-        public ClaudeAuth.LoginResult StartBackgroundJob(string executable)
+        public string? OpenMacTerminal(string executable, string? configFolder = null) { Started.Add("terminal"); Folders.Add(configFolder); return terminalProblem; }
+
+        public ClaudeAuth.LoginResult StartBackgroundJob(string executable, string? configFolder = null)
         {
             Started.Add("job");
+            Folders.Add(configFolder);
             return job ?? new ClaudeAuth.LoginResult(true, null, "https://claude.ai/oauth/authorize?x=1", "Open the sign-in page, sign in, then press Check again.");
         }
+    }
+
+    [Theory]
+    [InlineData(ClaudeAuth.LoginPlatform.Windows, "window")]
+    [InlineData(ClaudeAuth.LoginPlatform.MacOs, "terminal")]
+    [InlineData(ClaudeAuth.LoginPlatform.Linux, "job")]
+    public void The_login_of_a_sign_in_is_started_in_its_own_config_folder(ClaudeAuth.LoginPlatform platform, string expected)
+    {
+        var launcher = new FakeLauncher();
+
+        var result = ClaudeAuth.StartLogin(FakeClaudeFile(), platform, launcher, configFolder: "/work/signins/account-1");
+
+        Assert.True(result.Started);
+        Assert.Equal([expected], launcher.Started);
+        Assert.Equal(["/work/signins/account-1"], launcher.Folders);
+    }
+
+    [Fact]
+    public void Without_a_folder_the_login_is_the_one_of_this_process()
+    {
+        var launcher = new FakeLauncher();
+
+        ClaudeAuth.StartLogin(FakeClaudeFile(), ClaudeAuth.LoginPlatform.Windows, launcher);
+
+        Assert.Equal([(string?)null], launcher.Folders);
+    }
+
+    [Fact]
+    public void The_command_for_a_sign_in_folder_sets_the_folder_and_clears_the_secure_storage_variable()
+    {
+        var variable = ClaudeAuth.ForConfigFolder("/work/a b", name => name == "CLAUDE_SECURESTORAGE_CONFIG_DIR" ? "/elsewhere" : null);
+
+        var windows = ClaudeAuth.SignInCommand("claude", ClaudeAuth.LoginPlatform.Windows, variable);
+        var posix = ClaudeAuth.SignInCommand("claude", ClaudeAuth.LoginPlatform.Linux, variable);
+
+        Assert.Contains("$env:CLAUDE_CONFIG_DIR='/work/a b'", windows);
+        Assert.Contains("$env:CLAUDE_SECURESTORAGE_CONFIG_DIR=$null", windows);
+        Assert.Contains("-u CLAUDE_SECURESTORAGE_CONFIG_DIR", posix);
+        Assert.Contains("CLAUDE_CONFIG_DIR='/work/a b'", posix);
+        Assert.DoesNotContain("/elsewhere", windows + posix);
     }
 
     [Fact]

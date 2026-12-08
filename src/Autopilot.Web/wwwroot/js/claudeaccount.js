@@ -89,14 +89,29 @@ export async function startSignIn() {
   return start;
 }
 
-/** A button that starts the sign-in with another account (the pause banner and the Inbox use it). */
-export function signInButton(className = '', label = 'Sign in with another account', onStart = null) {
+/**
+ * "Add a sign-in" (ADR 0074, task 850): the server makes a new config folder, adds the sign-in and opens the login in that
+ * folder. The other sign-ins stay as they are. Returns the login start of the new sign-in, with its name in `signIn`.
+ */
+export async function startAddSignIn() {
+  const added = await post('/claude/sign-ins', {});
+  const start = { ...added.login, signIn: added.signIn };
+  if (start.started) toast(start.hint || `The sign-in "${added.signIn.name}" was added. Sign in, then press Check.`);
+  else toast(`${start.problem || 'The sign-in could not be started.'} Run "${start.command}" in a terminal, then press Check.`, true);
+  return start;
+}
+
+/** A button that starts the given sign-in start and shows the guide (the pause banner and the Inbox use it). */
+export function signInButton(className = '', label = 'Sign in again', onStart = null, starter = startSignIn) {
   const button = h('button', { type: 'button', class: className }, label);
   button.addEventListener('click', () => busy(button, async () => {
-    try { const start = await startSignIn(); if (onStart) onStart(start); } catch (e) { toast(e.message, true); }
+    try { const start = await starter(); if (onStart) onStart(start); } catch (e) { toast(e.message, true); }
   }));
   return button;
 }
+
+/** "Add a sign-in": adds one more sign-in with its own folder and opens its login. It never replaces the current login. */
+export const addSignInButton = (className = '', label = 'Add a sign-in', onStart = null) => signInButton(className, label, onStart, startAddSignIn);
 
 /** A banner for an agent failure that says Claude Code is not signed in, with the way to sign in again. */
 export function notSignedInBanner(message) {
@@ -168,6 +183,6 @@ export function claudeAccountBlock(projectKey) {
 
   load();
   return h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. "Signed in" means a real Claude Code call worked here, the way the agents run it. Sign in with another account here; the password is entered only in the browser.'),
+    h('div', { class: 'purpose' }, 'The Claude Code account of this computer. Every agent run of every project uses it, so when it hits a usage limit the pool stops. "Signed in" means a real Claude Code call worked here, the way the agents run it. Add more sign-ins below; each has its own login. The password is entered only in the browser.'),
     failure, status, h('div', { class: 'row' }, login, check), guide);
 }

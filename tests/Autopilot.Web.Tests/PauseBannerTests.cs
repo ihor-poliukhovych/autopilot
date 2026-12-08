@@ -90,6 +90,7 @@ public sealed class PauseBannerTests
           calls.push('POST ' + url);
           if (url.endsWith('/pool/resume')) { state.pauses = []; return { resumed: true, started: true, message: 'Pause lifted and pool run started. Follow it on the Pipeline page.' }; }
           if (url === '/claude/login') return { started: true, url: 'https://claude.example/login', command: 'claude auth login' };
+          if (url === '/claude/sign-ins') return { signIn: { name: 'account-1' }, login: { started: true, url: 'https://claude.example/login', command: 'claude auth login' } };
           return {};
         };
         export const put = async () => ({});
@@ -155,12 +156,12 @@ public sealed class PauseBannerTests
     }
 
     [Fact]
-    public void Resume_now_lifts_the_pause_and_claims_no_run_and_sign_in_opens_the_login()
+    public void Resume_now_lifts_the_pause_and_claims_no_run_and_add_a_sign_in_opens_the_login_of_a_new_folder()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             api.state.pauses = [limit()];
             await banner.setPage('demo'); await flush();
-            await click('Sign in with another account');
+            await click('Add a sign-in');
             await banner.refresh(); await flush();
             const links = find(host, e => e.tag === 'a' && e.attrs.href === 'https://claude.example/login').length;
             api.state.email = 'second@example.com';
@@ -172,7 +173,8 @@ public sealed class PauseBannerTests
             """, Api);
         if (r is not { } v) return;
         var calls = v.GetProperty("calls").EnumerateArray().Select(c => c.GetString()!).ToList();
-        Assert.Contains("POST /claude/login", calls);
+        Assert.Contains("POST /claude/sign-ins", calls);
+        Assert.DoesNotContain("POST /claude/login", calls); // adding never replaces the login of the current folder
         Assert.Contains("POST /projects/demo/pool/resume", calls);
         Assert.DoesNotContain(calls, c => c.Contains("/pool/run", StringComparison.Ordinal));
         Assert.Equal(1, v.GetProperty("links").GetInt32());
@@ -194,7 +196,7 @@ public sealed class PauseBannerTests
         Assert.Equal("", v.GetProperty("countdown").GetString());
         Assert.Equal("Claude Code is not signed in. It does not go on by itself.", v.GetProperty("when").GetString());
         Assert.DoesNotContain("usage limit", v.GetProperty("text").GetString(), StringComparison.Ordinal);
-        Assert.Equal(["Resume now", "Sign in with another account"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(["Resume now", "Add a sign-in"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()!));
     }
 
     [Fact]

@@ -106,11 +106,19 @@ public sealed class FakeClaudeAccount : IClaudeAccount
 
     public int LoginCalls { get; private set; }
 
-    public Task<ClaudeAccountView> StatusAsync(CancellationToken ct) => Task.FromResult(Status);
+    /// <summary>The config folder of each login that was started, in order (null: the folder of this process).</summary>
+    public List<string?> LoginFolders { get; } = [];
 
-    public ClaudeLoginStart StartLogin()
+    /// <summary>What a status check of one sign-in folder answers; a folder not in the map gets <see cref="Status"/>.</summary>
+    public Dictionary<string, ClaudeAccountView> FolderStatus { get; } = [];
+
+    public Task<ClaudeAccountView> StatusAsync(CancellationToken ct, string? configFolder = null) =>
+        Task.FromResult(configFolder is not null && FolderStatus.TryGetValue(configFolder, out var own) ? own : Status);
+
+    public ClaudeLoginStart StartLogin(string? configFolder = null)
     {
         LoginCalls++;
+        LoginFolders.Add(configFolder);
         return Login;
     }
 }

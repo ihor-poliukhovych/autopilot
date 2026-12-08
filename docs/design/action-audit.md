@@ -26,7 +26,7 @@ How a row is judged:
 | Pool | Sign-in failure: go to the account | link | no | Settings → Claude Code account | 1 | pool.js |
 | Pool | Sign-in failure: sign in | button | no | Sign in with another account | none | pool.js, claudeaccount.js |
 | Pool | Account banner: lift the pause | button | no | Resume now | 2 | pausebanner.js |
-| Pool | Account banner: sign in, a second primary next to the page's own | button | yes | Sign in with another account | 2, 3 | pausebanner.js |
+| Pool | Account banner: add a sign-in, a second primary next to the page's own | button | yes | Add a sign-in | 2, 3 | pausebanner.js |
 | Pool | Account banner: check after the sign-in | button | no | Check again | 2 | pausebanner.js |
 | Pool | Account banner: copy the sign-in command | button | no | Copy command | 2 | claudeaccount.js |
 | Pool | Account banner: sign-in page, a link styled as a primary button | link | yes | Open the sign-in page | 2 | claudeaccount.js |
