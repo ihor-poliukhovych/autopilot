@@ -304,6 +304,12 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot ui require-key`: Ask for a key before the UI answers (for shared machines)
 - `autopilot intake`: Take in work from outside. Reads only; nothing is written to the source.
   - `autopilot intake github`: Turn the open GitHub issues of intake.github.repository (with the configured labels) into tasks in the Inbox. Safe to repeat: an imported issue is never imported twice.
+- `autopilot adr`: Architecture decision record numbers
+  - `autopilot adr next`: Print the next free ADR number (four digits) or decision number and mark it as taken. Use it instead of guessing a number.
+- `autopilot inbox`: Act on Inbox questions: dismiss, restore, retriage
+  - `autopilot inbox dismiss`: Hide the current question of a work item from the Inbox, for a tracker or a local-task project. Nothing is written to the tracker. A later triage with a new question shows it again.
+  - `autopilot inbox restore`: Show the dismissed questions of a work item in the Inbox again.
+  - `autopilot inbox retriage`: Triage a work item again: the new result replaces its question, or the item leaves the Inbox when it becomes agent-ready. The same as autopilot triage <id>.
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
@@ -323,12 +329,13 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pipelines show`: Print the stages and steps of one pipeline, with parameters
 - `autopilot sync`: Outbound sync of task events to another system (see docs/SYNC.md)
   - `autopilot sync log`: List the last deliveries of the sync.onChange command: event, task, exit code, time and result
+  - `autopilot sync write-back`: List the last write-backs to tracker items (sync.writeBack): event, task, time and result
 - `autopilot update`: Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone)
 - `autopilot list`: List the open work items with stored triage (stale when the text changed), last run and pool membership
 - `autopilot pool`: The queue of work items for the agent
   - `autopilot pool add`: Add work items to the end of the pool
   - `autopilot pool remove`: Take a work item out of the pool
-  - `autopilot pool list`: Show the pool in run order
+  - `autopilot pool list`: Show the pool in run order: started tasks first, then the rest in list order
   - `autopilot pool move`: Move a work item to a position in the pool
   - `autopilot pool clear`: Empty the pool
   - `autopilot pool run`: Implement the pool, up to pool.concurrency agents at a time
@@ -336,6 +343,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool status`: Who is working on what, what waits and why, the pause, parked tasks and the master's decisions
   - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
+  - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours

@@ -108,7 +108,7 @@ public sealed class PoolProjectSwitchTests
         var items = r.GetProperty("items").EnumerateArray().Select(x => x.GetString()!).ToArray();
         Assert.Equal(3, items.Length); // #648: the items are the dashboard meta line now; no started time here, no slot count
         Assert.Equal("integration/alpha", items[0]);
-        Assert.Contains("final PR", items[1], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Final PR (draft) ↗", items[1]); // #858: a plain link to the open PR
         Assert.StartsWith("1 task merged", items[2]);
         Assert.False(r.GetProperty("raw").GetBoolean());
     }

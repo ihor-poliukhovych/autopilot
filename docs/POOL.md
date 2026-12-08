@@ -35,9 +35,9 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
 | `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
-| `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. |
+| `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. The Pool page shows them as an amber ⚠ after the task's title in Running now and Queue (a number when a task has several; hovering shows them and a click lists them under the mark), and one line for tasks not in the pool. |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. `steps` is a table of rows by failure kind (`network`, `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`), each with `retries` (0 to 3) or `waitMinutes`; a kind without a row uses `retries` and `pauseMinutes`, except `goalCheck`, which defaults to 0 retries because the goal check already loops within its caps (D-072). `helperFailure` (a master or triage run without an answer, default 2 retries) and `transientLock` (a file in use by another process or a git lock, default 2 retries) are tried again after 30 s, 2 min (and 10 min), plus jitter, without using the task's retries; `helperFailure`'s `waitMinutes` is the pause when every try failed, and `maxHelperPauses` (default 3) caps those pauses in a row per task before the task is parked for the re-check (ADR 0037). |
-| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build and test commands run; a command that fails is a finding for the next implementer round. Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
+| `retry.continue` | `true` (default): a retry starts from the previous attempt's kept branch (`<prefix><id>-attempt-N`, the latest), merged with the current base, and its prompt lists the earlier reviewer and gate findings. If the merge conflicts, an implementer run resolves it and then the build command runs; a failed build is a finding for the next implementer round, and the tests are left to the merge gate (ADR 0069). Only a conflict that stays unresolved makes the retry start clean: the log says so and the kept branch stays (D-065). A usage limit or a lost sign-in during that run ends the attempt without a clean start. `false`: every attempt starts clean. |
 | `retry.resumeSession` | `true` (default, needs `retry.continue`): Claude Code keeps the conversation of an implementer run on this machine (`~/.claude/projects`), and an interrupted run is resumed. `false`: nothing is kept, the next run starts a new conversation on the saved code. |
 | `triage.concurrency` | Default 3, at least 1. While a pool run works, queued tasks without a valid stored triage are triaged in the background, in queue order, this many at a time. Each triage counts against the budget. Two triages of one task never run at once. A task still untriaged keeps the whole-project path and waits as before. |
 | `alwaysAsk` | Topics the master never decides. A question about one of them parks the task. |
@@ -140,7 +140,8 @@ is working, start it with **Run pool**.
 amber, not "failed", and uses no retry. The pause event and the report give the length ("until 19:00, 158
 minutes"). Every page has a banner under the header with the account, the reset time, a countdown, **Resume now**
 and **Sign in with another account**. It says a start is scheduled only when the job exists. A lost sign-in shows
-the same banner without a countdown.
+the same banner without a countdown. The Pool page shows no banner: its state line says the same, with one
+**Resume now** or one **Sign in**.
 
 A person can pause the pool too, in two ways. **Pause now** (`autopilot pool pause --now`, or `POST /pool/pause`
 with `{"now": true}`) stops the running agents within seconds: their edits are committed on the task branches, the
@@ -152,6 +153,12 @@ still run; once none runs, the sub-status goes away. A person pause has no retry
 `autopilot pool resume` (or the web resume) lifts it. Pausing twice changes nothing. Pause pool replaces a usage
 limit pause (so nothing starts at the reset) and leaves a budget or other infrastructure pause with its retry
 time; Pause now replaces any pause.
+
+To stop one task and leave the rest of the pool running, the task panel's Stop calls `POST /pool/slots/{taskId}/stop`.
+The run stops that slot's agent at its next turn (within seconds), its work stays on its branch, and the task is
+parked as interrupted with the reason "Stopped by a person", so it waits in the Inbox for Retry or Put back; the
+re-check never puts it back by itself. The answer is `{"stopped": false}` when the task does not run in a slot of a
+live pool run.
 
 A used-up budget is not a failure. When `maxAgentRuns` or the usage limit is reached, the pool stops,
 the task that was about to run stays queued (no failure decision, no retry used, nothing parked), and
@@ -165,7 +172,7 @@ Retries and the re-check give a failing task new attempts, and without a total a
 put-back for days. So each task has a budget, counted in the workspace from `pool_agent_runs` for that task: at most
 `budget.taskRuns` work runs (implement, retry and research; triage and master runs do not count) and at most
 `budget.taskHours` hours of active time since its first work run. Time it is parked, queued for a slot, held by the
-master's decision window, paused for the usage limit or waiting for another task's gate does not count (ADR 0063). The
+master's decision window, paused for the usage limit or waiting for another task's gate does not count (ADR 0090). The
 task card shows the use in its meta line, for example "budget 3 of 8 runs, active 5 of 24 h (wall 96 h)".
 
 In an unattended run a task whose budget is used up does not run again, and the re-check does not put it back (except a
@@ -173,7 +180,10 @@ task parked for its time alone whose active time is under the cap). Instead
 the pool master chooses its final outcome once, from a closed list:
 
 - **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
-  task is parked until a person closes it. A subtask of a split is never split again.
+  task is parked until a person closes it. A subtask of a split is never split again. The master names the files
+  each subtask is expected to change; a subtask that shares a file with an earlier one (or that the master says
+  needs it) gets `depends-on:<that subtask>` and runs after it, and the others run at the same time. The list only
+  orders the subtasks, it does not limit what they may change.
 - **rewrite**: a simpler title and text replace the task's; it goes back in the pool with a fresh budget.
 - **close**: the task is closed as won't-do, with the reason as a comment.
 - **person**: the task is parked for a person.
@@ -335,6 +345,16 @@ the dead run left for it: edits the agent had not committed are committed on the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
 
+## Started tasks go first (ADR 0075)
+
+When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list
+order, then at the rest, in their pool-list order. A task has started when the workspace database holds an
+`implement`, `retry` or `research` agent run for it, or its slot is "interrupted" (see above). Dependencies,
+`overlap` and `serialPaths`, parked tasks and pauses work as before: a started task that waits for another task
+still waits, and the next task takes the slot. `autopilot pool list` and the Pool page show the queue in this
+order and mark the started tasks; the number `pool list` prints is the place in the pool list that
+`autopilot pool move` changes.
+
 ## Restarting the pool or the site
 
 **The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
@@ -368,6 +388,28 @@ with `retry.continue: false`. A repeated agent run counts against `budget.maxAge
 retry. If only the pool process was killed, check that none of its `claude` processes still runs before
 you start the pool again.
 
+**Self-update (off by default).** Fixes merged to `main` take effect without a person when `pool.selfUpdate` is on
+(`autopilot pool self-update --on`; `--off` turns it off). Run `autopilot pool self-update` from an OS schedule or a
+terminal, from the app folder of the running build (not from the UI, which the update stops); `--check` only says whether
+an update would run. One update does this (ADR 0067, D-120):
+
+1. Fetch `origin/main`. Nothing happens when it is the running build or a commit that failed before.
+2. The commit's CI must be green (`gh`); when CI is unknown, a local build and `dotnet test --filter "Category!=E2E"`
+   must pass.
+3. Publish it into `app-<sha>` next to the running build. The running folder is never touched, and an existing folder
+   is never published over.
+4. Pause the pools and wait for the running tasks; after 90 minutes "pause now" saves their work (D-059). Stop the UI.
+   Old and new build never run at the same time.
+5. Start pool and UI from the new folder (a cmd script through WMI, outside the app container, logging to
+   `<workspace>/self-update`). Within five minutes the new pool must beat and the UI answer.
+6. Healthy: re-install the OS job of every enabled prompt schedule for the new exe, lift the pause the update made, write
+   a `SelfUpdate` pool event. Not healthy: stop the new processes and start the old build again; one Inbox item says it
+   was rolled back and the commit is not tried again. If the new commit has a database migration the old build cannot open
+   the database, so there is no rollback: the pool stays stopped and paused and one Inbox item tells a person.
+
+Only one update runs at a time. State, log and the alert are files in `<workspace>/self-update` (`state.json`,
+`self-update.log`, `alert.txt`). After you looked at the Inbox item, run `autopilot pool self-update --clear`.
+
 **The site.** `autopilot ui restart` stops the UI only: a pool or a job started from the UI keeps
 working. **Update** is different: its helper script kills the UI with every process it started,
 including a pool started with **Run pool**. Pause the pool and wait before an update; if you do not, the
@@ -378,6 +420,10 @@ lists them; `pool decisions revert <id>` (or the button in the UI) takes the ans
 puts the task back in the pool (an answer given for you parks it for your answer) and counts the undo. That count
 will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
+Closing a task by any path (`task close`, `task close-merged`, the Web close, a task that closes its parent, an
+imported closed state) takes it off the parked list and out of the queue in the same step, and the task history says
+so; a running task is left alone. `task reopen` does not put it back in either. A pool run also drops parked and queue
+records of closed or missing tasks when it reads its state, which cleans up what was written before this rule.
 
 **An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
 still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
@@ -445,7 +491,8 @@ are working finish first. Rules:
   dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the
   re-check will not put back), the dependent and its own dependents are parked with the code `DependencyParked`
   and that root task; they come back when the root merges, without the master and outside the daily cap of
-  put-backs (ADR 0044);
+  put-backs (ADR 0044). A closed dependency counts as done, like a merged one, even if an old parked or queue
+  record of it is still there; the pool and the re-check of parked tasks both read it so;
 - all agents share one budget, and an infrastructure failure stops the whole pool;
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").

@@ -1,4 +1,4 @@
-# 0060. A project key can be renamed and the old key stays as an alias
+# 0087. A project key can be renamed and the old key stays as an alias
 
 ## Status
 

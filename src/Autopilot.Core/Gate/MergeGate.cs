@@ -81,6 +81,19 @@ public static class MergeGate
                 $"Changed outside the writable paths: {Names(outside)}."));
         }
 
+        if (input.Evidence?.Triage?.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            // The mockup the Spec step committed for this task is the harness's own file, never the implementer's (task 856).
+            var outsideTask = touched
+                .Where(p => !GlobMatcher.IsMatch(p, taskPaths) && !TaskScope.IsOwnMockup(p, input.Evidence.WorkItemId))
+                .ToList();
+            if (outsideTask.Count > 0)
+            {
+                findings.Add(new("scope.task-paths",
+                    $"Changed outside the paths this task allows ({string.Join(", ", taskPaths)}): {Names(outsideTask)}. Revert those changes."));
+            }
+        }
+
         var protectedPatterns = ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(config.Context)).ToList();
         var protectedHits = touched.Where(p => GlobMatcher.IsMatch(p, protectedPatterns)).ToList();
         if (protectedHits.Count > 0)
@@ -155,7 +168,7 @@ public static class MergeGate
             {
                 if (HasConsolidationLabel(input.Evidence) && tests.TestNamesBefore is { } namesBefore && tests.TestNamesAfter is { } namesAfter)
                 {
-                    // A person labelled the task as a consolidation (ADR 0061): the drop is allowed, and every test that
+                    // A person labelled the task as a consolidation (ADR 0088): the drop is allowed, and every test that
                     // ran on the base and not on the branch is named, none cut off.
                     var after = new HashSet<string>(namesAfter, StringComparer.Ordinal);
                     var removed = namesBefore.Where(n => !after.Contains(n)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -219,7 +232,9 @@ public static class MergeGate
 
         if (gate.RequireTestChange)
         {
-            var sourceChanged = changes.Any(c => !IsTest(c.Path));
+            // Documentation is not code: a docs-only change needs no test line.
+            var docPaths = gate.DocPaths ?? [];
+            var sourceChanged = changes.Any(c => !IsTest(c.Path) && !GlobMatcher.IsMatch(c.Path, docPaths));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
             if (sourceChanged && !testChanged)
@@ -246,7 +261,7 @@ public static class MergeGate
     /// <summary>The rule id of the warning about an ignored gate limit label.</summary>
     public const string OverrideRule = "gate.override";
 
-    /// <summary>The label a person sets on a task that merges duplicate tests; it lets the test count drop (ADR 0061).</summary>
+    /// <summary>The label a person sets on a task that merges duplicate tests; it lets the test count drop (ADR 0088).</summary>
     public const string ConsolidationLabel = "consolidation";
 
     /// <summary>True when the task carries the <c>consolidation</c> label (case ignored).</summary>

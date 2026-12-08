@@ -410,6 +410,18 @@ public static class ToolPolicyEvaluator
             && new FileInfo(full).LinkTarget is null;
     }
 
+    private static bool IsWholeTestSuite(string command, string suite)
+    {
+        if (command.Equals(suite, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var tokens = command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return tokens is ["dotnet", "test", ..]
+            && !tokens.Any(t => t == "--filter" || t.StartsWith("--filter=", StringComparison.Ordinal) || t.StartsWith("--filter:", StringComparison.Ordinal));
+    }
+
     private static PolicyDecision EvaluateBash(JsonElement input, ToolPolicy policy)
     {
         var allowed = policy.AllowedCommands ?? [];
@@ -443,6 +455,11 @@ public static class ToolPolicyEvaluator
                     && string.Equals(background.GetString(), "true", StringComparison.OrdinalIgnoreCase))))
         {
             return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer");
+        }
+
+        if (policy.GateOnlyTestCommand?.Trim() is { Length: > 0 } suite && IsWholeTestSuite(command, suite))
+        {
+            return PolicyDecision.Deny("the merge gate runs the whole test suite; run only the tests of your change, for example 'dotnet test <project> --filter FullyQualifiedName=<full test name>'");
         }
 
         // The project's own build and test command lines come from its reviewed config, so they are

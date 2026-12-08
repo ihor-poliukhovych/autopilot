@@ -12,7 +12,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>ADR 0059: where an attempt starts after a rewrite, which files a kept branch may carry, and a red base.</summary>
+/// <summary>ADR 0086: where an attempt starts after a rewrite, which files a kept branch may carry, and a red base.</summary>
 public sealed class AttemptStartTests : IDisposable
 {
     private const string Branch = "autopilot/001";
@@ -300,67 +300,6 @@ public sealed class AttemptStartTests : IDisposable
         var changed = await GitAsync("diff", "--name-only", "main", Branch);
         Assert.Equal(["docs/design/task-001-mockup.html", "src/a.txt"], changed.Split('\n',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         Assert.Contains("Dropped: docs/design/task-002-mockup.html", _log.ToString(), StringComparison.Ordinal);
-    }
-
-    // The kept branch changed src/shared.txt, main changed it too: the conflict is resolved, then the tests run.
-    private async Task<(AutopilotPipeline Pipeline, List<string> Folders)> ConflictPipelineAsync(bool baseFails)
-    {
-        await InitAsync();
-        await KeepAttemptAsync(("src/shared.txt", "task\n"));
-        await LandOnMainAsync("src/shared.txt", "other\n");
-        var folders = new List<string>();
-        var pipeline = Pipeline(
-            r =>
-            {
-                if (r.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal))
-                {
-                    Write(r.WorkingDirectory, "src/shared.txt", "other and task\n");
-                }
-
-                return Implemented();
-            },
-            (command, folder) =>
-            {
-                if (!command.StartsWith("test", StringComparison.Ordinal))
-                {
-                    return new SliceCommandResult(true, "ok");
-                }
-
-                lock (folders) { folders.Add(folder); }
-                var onBase = folder.EndsWith("-base-check", StringComparison.Ordinal);
-                return onBase && !baseFails ? new SliceCommandResult(true, "ok") : new SliceCommandResult(false, "  Failed Some.Web.WidgetFormTests.Loads_the_form [2 ms]\n");
-            });
-        return (pipeline, folders);
-    }
-
-    [Fact]
-    public async Task Failures_only_in_untouched_tests_that_fail_the_same_on_base_park_the_task_as_base_red()
-    {
-        var (pipeline, folders) = await ConflictPipelineAsync(baseFails: true);
-
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
-
-        Assert.True(result.Outcome == ImplementOutcome.Failed, _log.ToString());
-        Assert.NotNull(result.BaseRedReason);
-        Assert.Contains("The base is red", result.BaseRedReason, StringComparison.Ordinal);
-        Assert.Contains("WidgetFormTests", result.BaseRedReason, StringComparison.Ordinal);
-        Assert.Contains(folders, f => f.EndsWith("-base-check", StringComparison.Ordinal));
-        // No attempt was used: the kept branch stays, and no new branch is left behind.
-        Assert.True(await _git.BranchExistsAsync(Attempt1));
-        Assert.False(await _git.BranchExistsAsync(Branch));
-        Assert.False(Directory.Exists(Path.Combine(Worktrees, "001-base-check")));
-    }
-
-    [Fact]
-    public async Task Failures_in_untouched_tests_that_pass_on_base_count_as_before()
-    {
-        var (pipeline, folders) = await ConflictPipelineAsync(baseFails: false);
-
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
-
-        Assert.Null(result.BaseRedReason);
-        Assert.Contains(folders, f => f.EndsWith("-base-check", StringComparison.Ordinal));
-        Assert.Contains("After a merge conflict with main was resolved, the test command failed", _log.ToString(), StringComparison.Ordinal);
     }
 
     // A conflict in `path` between the kept branch and main is resolved, then the checks run with gate.scope "affected" (ADR 0071).

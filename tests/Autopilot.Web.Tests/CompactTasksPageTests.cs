@@ -88,7 +88,7 @@ public sealed class CompactTasksPageTests
               progress: find(rows[0], e => e.attrs.role === 'progressbar').map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']),
               openTip: find(rows[1], e => has(e, 'tt-ttl'))[0].attrs.title,
               openTriage: chip(rows[1]),
-              openRefresh: find(rows[1], e => has(e, 'tt-refresh')).length,
+              openRefresh: find(rows[1], e => e.attrs['data-action'] === 'triage-again' || e.attrs['data-action'] === 'more' || has(e, 'tt-refresh')).length,
               openStage: find(rows[1], e => e.attrs['data-step']).map(e => e.attrs['data-step'] + ':' + e.attrs['data-state']).slice(0, 2).join(),
               labelsShown: find(rows[1], e => has(e, 'tt-label')).length,
               closedStage: text(find(rows[2], e => e.attrs['data-part'] === 'stage')[0]),
@@ -106,9 +106,9 @@ public sealed class CompactTasksPageTests
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("queue #3 \u00b7 depends on #12", v.GetProperty("openTip").GetString());
         Assert.Equal("Ready", v.GetProperty("openTriage").GetString());
-        Assert.Equal(1, v.GetProperty("openRefresh").GetInt32()); // a stale verdict keeps its chip and gets the refresh mark
+        Assert.Equal(0, v.GetProperty("openRefresh").GetInt32()); // a stale verdict keeps its chip; the row has no button (#860)
         Assert.Equal("Start:done,Qualify:wait", v.GetProperty("openStage").GetString());
-        Assert.Equal(0, v.GetProperty("labelsShown").GetInt32()); // Labels are off until the Columns menu turns them on
+        Assert.Equal(0, v.GetProperty("labelsShown").GetInt32()); // Labels are off until the View menu turns them on
         Assert.Equal("Done \u00b7 closed", v.GetProperty("closedStage").GetString());
         Assert.True(v.GetProperty("closedRow").GetBoolean());
         Assert.Equal("Not triaged", v.GetProperty("looseTriage").GetString());
@@ -127,6 +127,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal("1", r.GetProperty("selected").GetString());
         Assert.False(r.GetProperty("closedDetail").GetBoolean());
         Assert.Equal(0, r.GetProperty("closedPanels").GetInt32());
+        Assert.Equal(0, r.GetProperty("closeLinks").GetInt32());
         Assert.Equal(1, r.GetProperty("lists").GetInt32());
     }
 

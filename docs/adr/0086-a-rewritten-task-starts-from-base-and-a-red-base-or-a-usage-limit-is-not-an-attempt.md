@@ -1,4 +1,4 @@
-# 0059. A rewritten task starts from base, and a red base or a usage limit is not an attempt
+# 0086. A rewritten task starts from base, and a red base or a usage limit is not an attempt
 
 ## Status
 
@@ -53,3 +53,7 @@ drops can hold work the task needed, which is why the old branch is kept. One mo
   the rule inside the run folder like `green-commit.txt`.
 - Delete the old attempt branches on a rewrite: work is never lost (ADR 0046), and a person may want the reference.
 - Count a red base as a retry: it repeats the failure at the price of an agent run each time.
+
+## Note (merge of the integration branch into main)
+
+The clean-base re-run of failed tests ran inside the check after a resolved conflict. That check now runs the build only (ADR 0069), so the re-run was removed with it; `BaseRedReason` and the `BaseRed` park code stay in place but nothing sets them yet. Bringing the red-base check back for a test failure the gate finds is open.

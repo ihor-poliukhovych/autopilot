@@ -6,6 +6,7 @@ namespace Autopilot.Web.Tests;
 
 /// <summary>
 /// Part 4 of merging Runs into Pipeline: the run log link and the decision action in the detail panel, and the moved links.
+/// Since task 853 the decision ("I merged it", "I rejected it" in ⋯) is on the next-step bar, only while a draft waits.
 /// The panel code runs in Node with a tiny fake DOM (skipped when Node is missing).
 /// </summary>
 public sealed class PipelineRunPanelTests
@@ -25,7 +26,7 @@ public sealed class PipelineRunPanelTests
           set className(v) { this.set = new Set(String(v).split(' ').filter(Boolean)); }
           get classList() { const s = this.set; return { toggle: (c, on) => (on ? s.add(c) : s.delete(c)), contains: c => s.has(c) }; }
           append(...k) { this.kids.push(...k); }
-          replaceChildren() { this.kids = []; }
+          replaceChildren(...k) { this.kids = k; }
           remove() {}
         }
         const text = e => (e.text !== undefined ? e.text : (e.kids || []).map(text).join(''));
@@ -80,7 +81,7 @@ public sealed class PipelineRunPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -119,27 +120,28 @@ public sealed class PipelineRunPanelTests
     }
 
     [Fact]
-    public void Panel_shows_the_decision_buttons_for_a_run_without_a_decision_with_or_without_a_gate_verdict()
+    public void The_decision_is_offered_only_while_a_draft_waits_I_merged_it_blue_and_I_rejected_it_in_the_menu()
     {
         if (RunNode() is not { } r) return;
         var v = r.GetProperty("pendingView");
         Assert.Equal(["I merged it"], Strings(v.GetProperty("merged")));
         Assert.Equal(["I rejected it"], Strings(v.GetProperty("rejected")));
         Assert.Empty(v.GetProperty("decision").EnumerateArray());
+        // A run that did not reach the gate is no draft: no decision (it was offered there before task 853).
         var nv = r.GetProperty("noVerdict");
-        Assert.Equal(["I merged it"], Strings(nv.GetProperty("merged")));
-        Assert.Equal(["I rejected it"], Strings(nv.GetProperty("rejected")));
+        Assert.Empty(nv.GetProperty("merged").EnumerateArray());
+        Assert.Empty(nv.GetProperty("rejected").EnumerateArray());
         Assert.Empty(nv.GetProperty("decision").EnumerateArray());
     }
 
     [Fact]
-    public void Panel_shows_a_recorded_decision_as_text_and_still_lets_the_person_change_it()
+    public void A_recorded_decision_shows_as_text_and_offers_no_decision_again()
     {
         if (RunNode() is not { } r) return;
         var d = r.GetProperty("decided");
         Assert.Equal(["Decision: merged by a person"], Strings(d.GetProperty("decision")));
-        Assert.Single(d.GetProperty("merged").EnumerateArray());
-        Assert.Single(d.GetProperty("rejected").EnumerateArray());
+        Assert.Empty(d.GetProperty("merged").EnumerateArray());
+        Assert.Empty(d.GetProperty("rejected").EnumerateArray());
     }
 
     [Fact]

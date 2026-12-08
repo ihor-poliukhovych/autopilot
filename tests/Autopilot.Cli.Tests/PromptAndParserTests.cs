@@ -22,6 +22,14 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_treats_a_step_only_a_person_can_do_after_the_merge_as_a_post_merge_item()
+    {
+        var prompt = PromptLibrary.SystemPrompt(AgentRole.Triage);
+        Assert.Contains("After the merge, a person", prompt, StringComparison.Ordinal);
+        Assert.Contains("do not ask again a question that the text already answers", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Triage_gets_the_size_limits_of_one_round_and_plans_slices_only_past_them()
     {
         // Task 768 ran as 3 slices and then 4, though one round was allowed 40 files: slices cost time, not the size of the PR.
@@ -110,6 +118,15 @@ public sealed class PromptAndParserTests
 
         Assert.DoesNotContain("## Acceptance tests", PromptLibrary.ReviewerPrompt(item, triage, "diff"));
         Assert.DoesNotContain("## Acceptance tests", PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig()));
+    }
+
+    [Fact]
+    public void Triage_reads_task_paths_and_drops_unsafe_ones()
+    {
+        var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a" }, risk = "low", taskPaths = new[] { "`docs\\AUDIT.md`", "../x", " " } });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var triage, out _));
+        Assert.Equal(["docs/AUDIT.md"], triage.TaskPaths);
     }
 
     [Fact]

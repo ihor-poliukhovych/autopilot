@@ -63,6 +63,22 @@ public sealed class BackendCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_list_shows_started_tasks_first_and_marks_them()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("pool", "add", "1", "2", "3", "--project", "demo")).Exit);
+        new Autopilot.Core.Pool.PoolStateStore(new Autopilot.Core.Workspace.Workspace(WorkspacePath), "demo").CountAgentRun("3", "implement", DateTimeOffset.UtcNow);
+
+        using var json = JsonDocument.Parse((await RunAsync("pool", "list", "--json", "--project", "demo")).Out);
+        Assert.Equal(["3", "1", "2"], json.RootElement.EnumerateArray().Select(e => e.GetProperty("workItemId").GetString()));
+        Assert.True(json.RootElement[0].GetProperty("started").GetBoolean());
+        Assert.False(json.RootElement[1].GetProperty("started").GetBoolean());
+        var text = (await RunAsync("pool", "list", "--project", "demo")).Out;
+        Assert.Contains("  3. 3  (started: runs first)", text, StringComparison.Ordinal);
+        Assert.True(text.IndexOf(". 3", StringComparison.Ordinal) < text.IndexOf(". 1", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Pool_add_and_move_with_require_label_change_nothing_for_a_task_without_the_label()
     {
         using var repo = await AddProjectAsync();

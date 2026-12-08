@@ -525,7 +525,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         int Failed,
         DateTimeOffset CreatedAt)
     {
-        /// <summary>The names of the tests that ran (ADR 0061); null when they were not readable.</summary>
+        /// <summary>The names of the tests that ran (ADR 0088); null when they were not readable.</summary>
         public IReadOnlyList<string>? TestNames { get; init; }
     }
 

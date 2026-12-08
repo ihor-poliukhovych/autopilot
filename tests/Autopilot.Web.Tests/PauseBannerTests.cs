@@ -88,7 +88,7 @@ public sealed class PauseBannerTests
         };
         export const post = async url => {
           calls.push('POST ' + url);
-          if (url.endsWith('/pool/resume')) state.pauses = [];
+          if (url.endsWith('/pool/resume')) { state.pauses = []; return { resumed: true, started: true, message: 'Pause lifted and pool run started. Follow it on the Pipeline page.' }; }
           if (url === '/claude/login') return { started: true, url: 'https://claude.example/login', command: 'claude auth login' };
           return {};
         };
@@ -178,7 +178,7 @@ public sealed class PauseBannerTests
         Assert.Equal(1, v.GetProperty("links").GetInt32());
         Assert.Equal("Account second@example.com. ", v.GetProperty("account").GetString());
         Assert.True(v.GetProperty("hidden").GetBoolean());
-        Assert.Contains("If no pool run is working, start it with Run pool.", v.GetProperty("toast").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Pause lifted and pool run started.", v.GetProperty("toast").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -203,6 +203,27 @@ public sealed class PauseBannerTests
         Assert.Contains("<div id=\"pause-host\" class=\"pause-host\" hidden></div>", WwwrootFiles.Read("index.html"));
         var app = WwwrootFiles.Read("js/app.js");
         Assert.Contains("headerPause.start();", app);
-        Assert.Contains("headerPause.setPage(r.name === 'project' ? r.key : null);", app);
+        Assert.Contains("headerPause.setPage(r.name === 'project' ? r.key : null, { hidden: r.name === 'project' && projectPage(r.tab) === 'pool' });", app);
+    }
+
+    [Fact]
+    public void The_Pool_page_hides_the_banner_and_the_other_pages_still_show_it()
+    {
+        // #858: the Pool page says the pause in its own state line with the one Resume and the one Sign in.
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            api.state.pauses = [limit()];
+            await banner.setPage('demo', { hidden: true }); await flush();
+            const onPool = { hidden: host.hidden, text: text(host) };
+            await banner.refresh(); await flush();
+            const afterRefresh = host.hidden;
+            await banner.setPage('demo'); await flush();
+            const onInbox = host.hidden;
+            console.log(JSON.stringify({ onPool, afterRefresh, onInbox }));
+            """, Api);
+        if (r is not { } v) return;
+        Assert.True(v.GetProperty("onPool").GetProperty("hidden").GetBoolean());
+        Assert.Equal("", v.GetProperty("onPool").GetProperty("text").GetString());
+        Assert.True(v.GetProperty("afterRefresh").GetBoolean());
+        Assert.False(v.GetProperty("onInbox").GetBoolean());
     }
 }

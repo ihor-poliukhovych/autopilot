@@ -233,6 +233,9 @@ switch (scenario) {
       why: c.querySelector('[data-part="kb-cannot-apply"]')?.textContent ?? null,
       accept: c.querySelector('[data-part="kb-accept"]') !== null,
       reject: c.querySelector('[data-part="kb-reject"]') !== null,
+      rejectClass: c.querySelector('[data-part="kb-reject"]').className,
+      newClass: part(view, 'kb-new').className,
+      skillClass: part(view, 'kb-add-skill').className,
     };
     break;
   }

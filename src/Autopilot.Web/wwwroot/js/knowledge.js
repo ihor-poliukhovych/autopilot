@@ -82,8 +82,9 @@ export async function render(ctx) {
     onclick: () => { pendingList.hidden = !pendingList.hidden; pendingBtn.setAttribute('aria-expanded', String(!pendingList.hidden)); } });
   pendingBtn.hidden = true;
   const analysis = analysisAction({ key, onProposals: () => select(null, { open: true }) });
-  const skillBtn = btn({ label: 'Add skill', attrs: { 'data-part': 'kb-add-skill' }, onclick: () => startNew({ kind: 'skill', folder: 'skills' }) });
-  const newBtn = btn({ label: 'New entry', kind: 'primary', icon: 'plus', attrs: { 'data-part': 'kb-new' }, onclick: () => startNew() });
+  // #859: creating is a real second choice, not the next step: "+ New entry" outlined, "Add skill" quiet.
+  const skillBtn = btn({ label: 'Add skill', kind: 'text', attrs: { 'data-part': 'kb-add-skill' }, onclick: () => startNew({ kind: 'skill', folder: 'skills' }) });
+  const newBtn = btn({ label: 'New entry', icon: 'plus', attrs: { 'data-part': 'kb-new' }, onclick: () => startNew() });
   top.append(
     h('div', { class: 'bar kb-bar' },
       h('div', { class: 'stats' }, count, waiting, pendingBtn),

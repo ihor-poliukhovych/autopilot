@@ -72,8 +72,12 @@ export function modelPanel({ url, level, onSaved, settingsHref } = {}) {
     if (level === 'project') {
       for (const r of view.roles) fields.push(select(`${r.role} model`, r.role, r.configuredModel ?? '', view.knownModels, 'Not set'));
     }
-    const save = h('button', { type: 'submit', class: 'bt p', 'data-action': 'save-models' }, 'Save');
+    // Save shows only after a change (#854): the form starts as the saved values.
+    const save = h('button', { type: 'submit', class: 'bt p', 'data-action': 'save-models', hidden: true }, 'Save');
     form.append(...fields, save);
+    const start = () => JSON.stringify([...form.querySelectorAll('select')].map(s => s.value));
+    const saved = start();
+    form.addEventListener('change', () => { save.hidden = start() === saved; });
     form.onsubmit = ev => {
       ev.preventDefault();
       const v = name => form.elements[name].value;

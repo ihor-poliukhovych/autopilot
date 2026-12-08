@@ -68,14 +68,15 @@ export function questionsSection(questions, card, head, ctx = null) {
   // With a known history the card shows only for an open question; without one (a tracker task) the card decides.
   // An unanswered question with no card is not waiting for anyone (the task moved on): a closed grey row, not "open".
   const showCard = list.length ? !!(open && card) : !!card;
-  const stale = open && !card ? open : null;
+  // `ctx.openInBar`: the open question is the next-step bar's card (#853), so it is not listed here as well.
+  const stale = open && !card && !(ctx && ctx.openInBar) ? open : null;
   if (!list.length && !card) return null;
   const answered = list.filter(q => q.answer);
   const lastAnswered = !showCard && answered.length ? answered[answered.length - 1] : null;
   const rows = answered.map(q => row({
     cls: 'pq answered', part: 'question', markEl: mark('ok', svgIcon('M2.5 6.5l2.5 2.5 4.5-5', 12, 12)),
     title: q.question, sub: `→ ${q.answer}`, when: whenOf(q.answeredAt || q.askedAt),
-    body: [h('div', { class: 'full prewrap' }, q.question), answerQuote(q), q === lastAnswered && ctx && ctx.key ? changeAnswer(q, ctx) : null] }));
+    body: [h('div', { class: 'full prewrap' }, q.question), answerQuote(q), q === lastAnswered && ctx && ctx.key && !ctx.openInBar ? changeAnswer(q, ctx) : null] }));
   if (stale) {
     rows.push(row({
       cls: 'pq stale', part: 'stale-question', markEl: mark('none'),
@@ -162,18 +163,13 @@ export function gateRow({ run, load, draw }) {
 const CHIP = [[/reject|fail|error|parked|blocked/i, 'bad'], [/merged|done|passed|ready|closed|accepted/i, 'ok'], [/wait|needs|paused|stopped|person/i, 'warn']];
 export const chipClass = text => (CHIP.find(([re]) => re.test(text || '')) || [null, ''])[1];
 
-/** Result and notes as rows: the result chip, the note as text, the next action as a button (`next`: { label, onclick, disabled }). */
-export function resultRows({ result, note, next }) {
+/** Result and notes as rows: the result chip and the note as text. The next action is on the next-step bar (#853). */
+export function resultRows({ result, note }) {
   const none = v => !v || v === '–' || v === '-';
   const rows = [
     h('dt', {}, 'Result'),
     h('dd', { 'data-row': 'result' }, none(result) ? h('span', { class: 'faint' }, '–') : h('span', { class: `chip ${chipClass(result)}` }, result)),
     h('dt', {}, 'Note'),
     h('dd', { 'data-row': 'note' }, none(note) ? h('span', { class: 'faint' }, '–') : note)];
-  if (next) {
-    rows.push(h('dt', {}, 'Next'),
-      h('dd', { 'data-row': 'next' }, next.text ? [next.text, ' '] : null,
-        h('button', { type: 'button', class: 'bt p', 'data-action': 'result-next', disabled: !!next.disabled, title: next.disabled || '', onclick: next.onclick }, next.label)));
-  }
   return h('dl', { class: 'facts pdetail-rows result-rows' }, rows);
 }

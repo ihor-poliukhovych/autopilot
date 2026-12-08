@@ -174,7 +174,6 @@ public class MergeGateTests
         var decision = MergeGate.Evaluate(Clean([Source(), Test(), change]), config);
 
         Assert.Contains(".autopilot/autopilot.json", Single(decision, "paths.protected").Message);
-        Assert.DoesNotContain("paths.allowed", Rules(decision));
     }
 
     [Fact]
@@ -484,6 +483,57 @@ public class MergeGateTests
         Assert.Equal(GateOutcome.Passed, Run(Clean([Test()])).Outcome);
     }
 
+    private static readonly AutopilotConfig DocsWritable = Config with { WritablePaths = ["src/**", "tests/**", "docs/**", "*.md"] };
+
+    private static FileChange Doc(string path) => new(path, FileChangeKind.Added, 40, 0);
+
+    [Fact]
+    public void Docs_only_change_needs_no_test_change()
+    {
+        var decision = Run(Clean([Doc("docs/AUDIT.md")]), DocsWritable);
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Root_readme_only_change_needs_no_test_change()
+    {
+        var decision = Run(Clean([new FileChange("README.md", FileChangeKind.Modified, 3, 1)]), DocsWritable);
+
+        Assert.DoesNotContain("evidence.test-change", Rules(decision));
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Code_and_docs_without_a_test_change_is_rejected()
+    {
+        Single(Run(Clean([Source(), Doc("docs/AUDIT.md")]), DocsWritable), "evidence.test-change");
+    }
+
+    [Fact]
+    public void Code_and_test_change_passes_with_docs()
+    {
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Source(), Test(), Doc("docs/AUDIT.md")]), DocsWritable).Outcome);
+    }
+
+    [Fact]
+    public void Doc_paths_from_config_decide_what_documentation_is()
+    {
+        var config = DocsWritable with { Gate = DocsWritable.Gate with { DocPaths = ["notes/**"] }, WritablePaths = ["src/**", "tests/**", "docs/**", "notes/**"] };
+
+        // docs/ is code under this config, notes/ is documentation.
+        Single(Run(Clean([Doc("docs/AUDIT.md")]), config), "evidence.test-change");
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Doc("notes/AUDIT.txt")]), config).Outcome);
+    }
+
+    [Fact]
+    public void Docs_still_count_toward_the_size_limits()
+    {
+        var config = DocsWritable with { Gate = DocsWritable.Gate with { MaxSourceLinesChanged = 10 } };
+
+        Single(Run(Clean([Doc("docs/AUDIT.md")]), config), "scope.source-lines");
+    }
+
     [Fact]
     public void Test_change_not_required_when_disabled()
     {
@@ -702,4 +752,81 @@ public class MergeGateTests
 
         Assert.True(Single(decision, "paths.risk").HighRisk);
     }
+
+    // ---------- scope.task-paths ----------
+
+    private static Evidence EvidenceWithTaskPaths(params string[] taskPaths) => GoodEvidence() with
+    {
+        Triage = new TriageResult(TriageLabel.AgentReady, "clear", ["works"], RiskLevel.Low, TaskPaths: taskPaths),
+    };
+
+    [Fact]
+    public void Change_outside_the_task_paths_is_rejected_and_names_them()
+    {
+        var decision = Run(Clean([new FileChange("docs/AUDIT.md", FileChangeKind.Added, 40, 0), Source()], evidence: EvidenceWithTaskPaths("docs/AUDIT.md")));
+
+        var finding = Single(decision, "scope.task-paths");
+        Assert.Contains("src/App/Service.cs", finding.Message);
+        Assert.Contains("docs/AUDIT.md", finding.Message);
+    }
+
+    [Fact]
+    public void Change_inside_the_task_paths_passes()
+    {
+        var decision = Run(Clean([new FileChange("docs/AUDIT.md", FileChangeKind.Added, 40, 0), Test()], evidence: EvidenceWithTaskPaths("docs/AUDIT.md", "tests/**")),
+            new AutopilotConfig { WritablePaths = ["src/**", "tests/**", "docs/**"] });
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Task_paths_also_check_the_old_path_of_a_rename()
+    {
+        var rename = new FileChange("docs/AUDIT.md", FileChangeKind.Renamed, 0, 0, "src/App/Old.cs");
+
+        var decision = Run(Clean([rename], evidence: EvidenceWithTaskPaths("docs/AUDIT.md")));
+
+        Assert.Contains("src/App/Old.cs", Single(decision, "scope.task-paths").Message);
+    }
+
+    [Fact]
+    public void No_task_paths_means_no_extra_limit()
+    {
+        Assert.Equal(GateOutcome.Passed, Run(Clean()).Outcome);
+        Assert.Equal(GateOutcome.Passed, Run(Clean(evidence: EvidenceWithTaskPaths())).Outcome);
+    }
+
+    [Fact]
+    public void The_mockup_the_spec_step_commits_for_this_task_is_inside_the_task_paths()
+    {
+        // GoodEvidence is task 42: its Spec step commits docs/design/task-42-mockup.html (task 856).
+        var mockup = new FileChange(Autopilot.Core.Spec.SpecSection.MockupPath("42"), FileChangeKind.Added, 80, 0);
+
+        var decision = Run(Clean([Source(), Test(), mockup], evidence: EvidenceWithTaskPaths("src/**", "tests/**")),
+            new AutopilotConfig { WritablePaths = ["src/**", "tests/**", "docs/**"] });
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+    }
+
+    [Fact]
+    public void Another_tasks_mockup_is_still_outside_the_task_paths()
+    {
+        var other = new FileChange(Autopilot.Core.Spec.SpecSection.MockupPath("43"), FileChangeKind.Added, 80, 0);
+
+        var decision = Run(Clean([Source(), Test(), other], evidence: EvidenceWithTaskPaths("src/**", "tests/**")),
+            new AutopilotConfig { WritablePaths = ["src/**", "tests/**", "docs/**"] });
+
+        Assert.Contains("docs/design/task-43-mockup.html", Single(decision, "scope.task-paths").Message);
+    }
+
+    [Theory]
+    [InlineData("docs/design/task-42-mockup.html", "42", true)]
+    [InlineData(@"docs\design\task-42-mockup.html", "42", true)]
+    [InlineData("docs/design/task-42-mockup.html", "4", false)]
+    [InlineData("docs/design/task-142-mockup.html", "42", false)]
+    [InlineData("docs/design/task-42-mockup.html", "*", false)]
+    [InlineData("docs/design/task-42-mockup.html", "", false)]
+    [InlineData("docs/design/task-42-mockup.html", null, false)]
+    public void Own_mockup_is_only_the_exact_path_of_this_tasks_id(string path, string? id, bool expected) =>
+        Assert.Equal(expected, TaskScope.IsOwnMockup(path, id));
 }

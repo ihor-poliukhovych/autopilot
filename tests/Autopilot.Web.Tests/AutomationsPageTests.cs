@@ -12,6 +12,11 @@ public sealed class AutomationsPageTests
         const row = (id, name, over) => ({ id, name, prompt: 'p', repeat: 'daily', at: '03:00', when: 'every day 03:00', model: null, timeLimitMinutes: 45,
           mcpServers: [], extraWriteFolders: [], enabled: true, importedFrom: null, nextRun: '2026-12-02T03:00:00Z', needsLook: false, running: false,
           lastRun: run('done'), last7: ['none', 'none', 'none', 'none', 'none', 'failed', 'done'], runs: [run('done')], ...over });
+        const claudeApp = { exportedAt: '2026-11-01T10:00:00Z', exportedAtFromFile: false, stale: true, tasks: [
+          { taskId: 'x-one', name: 'Made-up one', schedule: 'At 07:00 AM', cron: null, enabled: true, nextRunAt: null, lastRunAt: null, totalRuns: null, lastSummary: 'All fine.',
+            runs: [{ status: 'failed', startedAt: null, summary: null, error: 'e', needsLook: true }, { status: 'succeeded', startedAt: null, summary: 'All fine.', error: null, needsLook: false }] },
+          { taskId: 'x-two', name: 'Made-up two', schedule: null, cron: null, enabled: false, nextRunAt: null, lastRunAt: null, totalRuns: null, lastSummary: null, runs: [] },
+        ] };
         export let schedules = [
           row('broken', 'Broken one', { needsLook: true, lastRun: run('failed', true), last7: ['done', 'done', 'done', 'done', 'done', 'stopped', 'failed'] }),
           row('docs', 'Nightly docs', {}),
@@ -22,7 +27,7 @@ public sealed class AutomationsPageTests
           calls.push({ method: 'GET', url });
           const one = schedules.find(s => url.endsWith('/schedules/' + s.id));
           if (one) return one;
-          return { scheduler: 'Windows Task Scheduler', timeZone: 'Europe/Warsaw', on: 2, off: 1, needsLook: 1, mcpServers: [], schedules };
+          return { scheduler: 'Windows Task Scheduler', timeZone: 'Europe/Warsaw', on: 2, off: 1, needsLook: 1, mcpServers: [], claudeApp, schedules };
         };
         export const post = async (url, body) => { calls.push({ method: 'POST', url, body }); return {}; };
         export const put = async () => ({});
@@ -84,12 +89,67 @@ public sealed class AutomationsPageTests
         Assert.Equal(["n", "n", "n", "n", "n", "f", ""], bars);
         Assert.Equal(["true", "true", "false"], v.GetProperty("switches").EnumerateArray().Select(x => x[0].GetString()!));
         var head = v.GetProperty("headText").GetString()!;
-        Assert.Contains("2 on", head, StringComparison.Ordinal);
-        Assert.Contains("1 off", head, StringComparison.Ordinal);
-        Assert.Contains("1 needs a look", head, StringComparison.Ordinal);
+        Assert.Contains("All3On2Off1Need a look1", head, StringComparison.Ordinal);
         Assert.Contains("Windows Task Scheduler", head, StringComparison.Ordinal);
         Assert.Contains("Europe/Warsaw", head, StringComparison.Ordinal);
         Assert.Equal(1, v.GetProperty("hasNew").GetInt32());
+    }
+
+    // #859: the counts of the head are a segmented filter of the table; "Need a look" shows only the rows that need a look.
+    [Fact]
+    public void The_counts_are_a_filter_and_Need_a_look_shows_only_the_automations_that_need_a_look()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const names = () => find(view, e => e.tag === 'tr' && e.attrs.tabindex === '0').map(e => text(find(e, c => has(c, 'name'))[0]));
+            const seg = () => find(view, e => e.attrs['data-part'] === 'auto-filter')[0];
+            const item = label => find(seg(), e => e.tag === 'button' && text(e).startsWith(label))[0];
+            const pressed = () => find(seg(), e => e.attrs['aria-pressed'] === 'true').map(e => e.attrs['data-value']);
+            const all = names(); const allPressed = pressed();
+            const hot = [...item('Need a look').set].join(' ');
+            const chips = find(find(view, e => has(e, 'auto-head'))[0], e => has(e, 'chip')).length;
+            item('Need a look').listeners.click(); await flush();
+            const look = names(); const lookPressed = pressed();
+            item('Off').listeners.click(); await flush();
+            const off = names();
+            item('On').listeners.click(); await flush();
+            const on = names();
+            item('All').listeners.click(); await flush();
+            const back = names();
+            console.log(JSON.stringify({ all, allPressed, hot, chips, look, lookPressed, off, on, back }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        string[] S(string name) => v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(["Broken one", "Nightly docs", "Weekly"], S("all"));
+        Assert.Equal(["all"], S("allPressed"));
+        Assert.Contains("hot", v.GetProperty("hot").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, v.GetProperty("chips").GetInt32());
+        Assert.Equal(["Broken one"], S("look"));
+        Assert.Equal(["look"], S("lookPressed"));
+        Assert.Equal(["Weekly"], S("off"));
+        Assert.Equal(["Broken one", "Nightly docs"], S("on"));
+        Assert.Equal(["Broken one", "Nightly docs", "Weekly"], S("back"));
+    }
+
+    [Fact]
+    public void The_Claude_app_tasks_are_listed_read_only_with_the_stale_note_and_no_runs_text()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const section = find(view, e => e.attrs['aria-label'] === 'Claude app tasks')[0];
+            const items = find(section, e => e.tag === 'li');
+            const controls = find(section, e => e.tag === 'button' || e.tag === 'input' || e.tag === 'select').length;
+            const bars = find(items[0], e => e.tag === 'i').map(e => [...e.set].join(' '));
+            console.log(JSON.stringify({ names: items.length, note: text(find(section, e => has(e, 'auto-app-note'))[0]), first: text(items[0]), second: text(items[1]), controls, bars }));
+            stop();
+            """, Api);
+        if (r is not { } v) return;
+        Assert.Equal(2, v.GetProperty("names").GetInt32());
+        Assert.Contains("more than 2 days old", v.GetProperty("note").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Last summary: All fine.", v.GetProperty("first").GetString(), StringComparison.Ordinal);
+        Assert.Contains("not in the export", v.GetProperty("first").GetString(), StringComparison.Ordinal);
+        Assert.Contains("no runs in the export", v.GetProperty("second").GetString(), StringComparison.Ordinal);
+        Assert.Equal(0, v.GetProperty("controls").GetInt32());
+        Assert.Equal(2, v.GetProperty("bars").GetArrayLength());
     }
 
     [Fact]
@@ -261,7 +321,7 @@ public sealed class AutomationsPageTests
     [Fact]
     public void The_empty_page_has_one_primary_button_and_the_templates_as_buttons_inside_a_panel()
     {
-        var api = Api.Replace("mcpServers: [], schedules };", "mcpServers: [], schedules: globalThis.EMPTY ? [] : schedules };", StringComparison.Ordinal);
+        var api = Api.Replace("mcpServers: [], claudeApp, schedules };", "mcpServers: [], claudeApp: null, schedules: globalThis.EMPTY ? [] : schedules };", StringComparison.Ordinal);
         Assert.NotEqual(Api, api);
         var r = PipelineLiveStepsTests.RunNode("globalThis.EMPTY = true;\n" + Setup + LookCheck + """
             const panel = find(view, e => has(e, 'auto-empty'))[0];

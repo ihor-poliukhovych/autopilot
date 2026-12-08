@@ -15,13 +15,13 @@ unfinished (D-065).
 
 - **Conflict.** The same resolver as before the gate runs on the kept branch. Agent that cannot run (limit,
   sign-in): the attempt fails, the branch it made is deleted, `<branch>-attempt-N` and the checkpoint stay.
-  Failed build or test after a resolved conflict: a retry finding, never a clean start, because the kept work may
-  have been unfinished.
+  Failed build after a resolved conflict: a retry finding, never a clean start, because the kept work may
+  have been unfinished. Tests are not run there: the gate runs them on the same tree (ADR 0069).
 - **Slice review.** The slice marker is committed before the review, so the open review is in the checkpoint
   (`RunCheckpoint.SliceReview`). It is cleared when the reviewer approves, the fix is kept or undone, or the next
   slice is committed.
 
-## Where an attempt starts (ADR 0059, task 793)
+## Where an attempt starts (ADR 0086, task 793)
 
 Task 685 (3 to 6 Dec 2026) kept continuing an old 13-file branch after the pool master had rewritten it as a docs-only
 task. Four rules came out of it.

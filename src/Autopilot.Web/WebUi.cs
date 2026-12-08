@@ -83,7 +83,7 @@ public static class WebUi
         guard.Use(app);
         app.Use(ErrorsToJson);
         EmbeddedSite.Use(app);
-        // An old project key (ADR 0060) is rewritten to the new one before routing, so every handler sees the real key.
+        // An old project key (ADR 0087) is rewritten to the new one before routing, so every handler sees the real key.
         app.Use(ProjectAliasRewrite(options));
         app.UseRouting();
         Endpoints.Map(app);
@@ -215,7 +215,14 @@ public static class WebUi
             }
 
             context.Response.StatusCode = status;
-            await context.Response.WriteAsJsonAsync(new { error = problems[0], problems }).ConfigureAwait(false);
+            if (ex is NotFoundException { Url: { } url })
+            {
+                await context.Response.WriteAsJsonAsync(new { error = problems[0], problems, url }).ConfigureAwait(false);
+            }
+            else
+            {
+                await context.Response.WriteAsJsonAsync(new { error = problems[0], problems }).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {

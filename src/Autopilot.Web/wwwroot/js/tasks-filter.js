@@ -3,18 +3,19 @@ import { stepsOf, lastOf } from './tasks-table.js';
 /**
  * The filters of the Tasks page (#572), applied in the page to the list it already loaded (every open task and the
  * tree), so a chip or a search sends no request. Groups are kept when a task inside them matches.
- * A filter is { state: [], triage: [], step: [], label: [], parent: [], q: '' }; an empty list means "all".
+ * A filter is { state: [], triage: [], step: [], label: [], parent: [], q: '', pool: false }; an empty list means "all",
+ * and `pool` keeps only the tasks in the pool queue (the "In the pool" tab of the triage filter, #860).
  */
 export const TRIAGE = [['needs-human', 'Needs you'], ['agent-ready', 'Ready'], ['not-triaged', 'Not triaged'], ['stale', 'Triaged under older rules']];
 export const NO_GROUP = 'none';
 const DEPENDS = /^depends-on[:-](\S+)$/i;
 
-export const emptyFilter = () => ({ state: [], triage: [], step: [], label: [], parent: [], q: '' });
+export const emptyFilter = () => ({ state: [], triage: [], step: [], label: [], parent: [], q: '', pool: false });
 /** The page opens on the open tasks (the design's STATE Open chip); Clear goes back to this. */
 export const defaultFilter = () => ({ ...emptyFilter(), state: ['open'] });
-export const isFiltered = f => !!(f.q || f.state.length || f.triage.length || f.step.length || f.label.length || f.parent.length);
+export const isFiltered = f => !!(f.q || f.pool || f.state.length || f.triage.length || f.step.length || f.label.length || f.parent.length);
 /** True when the filter differs from the default, so Clear has something to clear. */
-export const isChanged = f => JSON.stringify({ ...f, q: f.q || '' }) !== JSON.stringify(defaultFilter());
+export const isChanged = f => JSON.stringify({ ...f, q: f.q || '', pool: !!f.pool }) !== JSON.stringify(defaultFilter());
 
 /** The labels shown as chips (a depends-on label is shown as "Depends on" instead) and the tasks it depends on. */
 export const plainLabels = labels => (labels || []).filter(l => !DEPENDS.test(l));
@@ -88,6 +89,7 @@ export function matches(entry, f, cards, jobs) {
   if (!any(f.step, [stepName(entry, cards, jobs)])) return false;
   if (!any(f.label, plainLabels(entry.item && entry.item.labels))) return false;
   if (!any(f.parent, [entry.parent])) return false;
+  if (f.pool && !(entry.item && entry.item.inPool)) return false;
   return found(entry, f);
 }
 

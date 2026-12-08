@@ -31,7 +31,7 @@ public static class AzureDevOpsImportCommand
                 try
                 {
                     var iteration = new ReleaseCatalog(ConfigLoader.Load(target.RepoRoot, target.DataFolder).Releases).IterationOfChosen(parse.GetValue(release));
-                    var report = await new TrackerImportService(tasks).ImportAsync(module.WorkItemsIn(iteration),parse.GetValue(limit), parse.GetValue(dryRun), ct).ConfigureAwait(false);
+                    var report = await new TrackerImportService(tasks).ImportAsync(module.WorkItemsIn(iteration), parse.GetValue(limit), parse.GetValue(dryRun), ct, module.Settings.DoneStates).ConfigureAwait(false);
                     await output.WriteLineAsync(parse.GetValue(json)
                         ? JsonSerializer.Serialize(report, Json)
                         : $"{(report.DryRun ? "Dry run, nothing written. Would import" : "Imported")}: {report.Created} new, {report.Updated} updated, {report.Unchanged} unchanged.").ConfigureAwait(false);

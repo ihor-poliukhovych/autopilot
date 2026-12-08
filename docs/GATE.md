@@ -50,6 +50,13 @@ that the branch grew.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
   item text it was made for), the implementer's self-review, the reviewer's verdict.
 
+## Full test suite only in the gate (`commands.fullTestsInGateOnly`)
+
+For a project whose test suite takes longer than one shell command of an agent may run (10 minutes), set
+`"fullTestsInGateOnly": true` under `commands`. Agents are then told to run only the tests of their change, and the
+configured test command and a `dotnet test` without `--filter` are denied to them. The gate still runs the tests, in the scope of `gate.scope`.
+Off by default (ADR 0068).
+
 ## Setup command for clean checkouts (`commands.setup`)
 
 A clean checkout has no installed dependencies and no virtual environment, so a build or a
@@ -104,6 +111,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit. `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
+| `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
@@ -116,7 +124,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
-| `evidence.test-change` | non-test code changed but no test file gained a line (`gate.requireTestChange`) | |
+| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066) | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
@@ -129,7 +137,7 @@ The gate facts table also has the rows "Tests added" and "Tests removed": the fu
 with the count and the first 20 names (`gate.json` lists all, as `addedTests` and `removedTests`). When the names of
 either side cannot be read, or the branch run was cut off, the rows say "unknown". A theory's cases count as one name.
 
-## A labelled drop in the test count (ADR 0061)
+## A labelled drop in the test count (ADR 0088)
 
 A person may set the label `consolidation` on a task that merges duplicate tests (letter case is ignored). With it, a
 lower test count is not a finding: `gate.json`, the gate log and `PULL_REQUEST.md` show a `tests.count` warning that

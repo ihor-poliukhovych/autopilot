@@ -30,7 +30,7 @@ same commit. Four rules came out of it.
   second waits. The wait is in the gate log ("-> waited 27 min for the other task"), stored as the step `gate-wait`
   and in `pool_task_waits`, and `TaskBudget` takes it off the hours.
 
-**Other idle time does not count either (task 817, ADR 0063).** `taskHours` counts active time only. Parked, queued,
+**Other idle time does not count either (task 817, ADR 0090).** `taskHours` counts active time only. Parked, queued,
 held (the master's decision window) and usage-limit intervals are stored per task with a kind in `pool_task_waits`; the
 interval still going on is in `pool_task_idle`. A wait without a kind is a gate wait. When a task has stored run steps,
 its active time is never more than the time they took. In Autopilot mode the parked re-check puts back a task whose

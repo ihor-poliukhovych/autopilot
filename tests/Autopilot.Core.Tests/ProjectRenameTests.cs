@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>Task 640 (ADR 0060): renaming a project key in a temp workspace. The real workspace is never touched.</summary>
+/// <summary>Task 640 (ADR 0087): renaming a project key in a temp workspace. The real workspace is never touched.</summary>
 public sealed class ProjectRenameTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

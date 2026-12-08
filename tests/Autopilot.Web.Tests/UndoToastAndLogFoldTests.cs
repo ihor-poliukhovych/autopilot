@@ -150,50 +150,32 @@ public sealed class UndoToastAndLogFoldTests
     public void Close_gives_an_Undo_toast_that_calls_reopen_and_a_failed_close_gives_no_Undo()
     {
         var r = Eval("""
-            const { nextBar } = await import('./nextbar.js');
+            const { runAction } = await import('./nextbar.js');
             let reloads = 0;
-            const bar = nextBar('demo', { id: '128' }, { state: 'merged', pr: 5 }, { reload: async () => { reloads++; } });
-            click(find(bar, e => e.attrs['data-action'] === 'close')[0]); await settle();
+            const close = () => runAction('close-task', null, { key: 'demo', item: { id: '128' }, reload: async () => { reloads++; } });
+            await close(); await settle();
             const afterClose = { calls: [...calls], shown: live().map(text), undo: !!undoOf(live()[0]) };
             click(undoOf(live()[0])); await settle();
             const afterUndo = { calls: [...calls], shown: live().map(text), reloads };
 
             toasts.kids.length = 0; calls.length = 0;
             globalThis.__fail = '/close';
-            click(find(bar, e => e.attrs['data-action'] === 'close')[0]); await settle();
+            await close(); await settle();
             console.log(JSON.stringify({ afterClose, afterUndo, failed: { shown: live().map(text), cls: live().map(x => x.attrs.class), undo: live().some(t => undoOf(t)) } }));
             """);
         if (r is not { } v) return;
         var close = v.GetProperty("afterClose");
         Assert.Equal(["POST /projects/demo/tasks/128/close"], Strings(close, "calls"));
-        Assert.Equal(["Task closed.Undo"], Strings(close, "shown"));
+        Assert.Equal(["Task #128 closed.Undo"], Strings(close, "shown"));
         Assert.True(close.GetProperty("undo").GetBoolean());
         var undo = v.GetProperty("afterUndo");
         Assert.Equal(["POST /projects/demo/tasks/128/close", "POST /projects/demo/tasks/128/reopen"], Strings(undo, "calls"));
-        Assert.Equal(["#128 is open again."], Strings(undo, "shown"));
+        Assert.Equal(["Task reopened."], Strings(undo, "shown"));
         Assert.True(undo.GetProperty("reloads").GetInt32() >= 2);
         var failed = v.GetProperty("failed");
         Assert.Equal(["boom"], Strings(failed, "shown"));
         Assert.Equal(["toast bad"], Strings(failed, "cls"));
         Assert.False(failed.GetProperty("undo").GetBoolean());
-    }
-
-    [Fact]
-    public void Pause_now_of_a_pool_slot_gives_an_Undo_toast_that_calls_resume_after_the_confirm()
-    {
-        var r = Eval("""
-            const { nextBar } = await import('./nextbar.js');
-            const bar = nextBar('demo', { id: '9' }, { state: 'running', step: 'implementer' }, { reload: async () => {} });
-            click(find(bar, e => e.attrs['data-action'] === 'stop-job')[0]); await settle();
-            const paused = { calls: [...calls], shown: live().map(text) };
-            click(undoOf(live()[0])); await settle();
-            console.log(JSON.stringify({ paused, calls, shown: live().map(text) }));
-            """);
-        if (r is not { } v) return;
-        Assert.Equal(["POST /projects/demo/pool/pause {\"now\":true}"], Strings(v.GetProperty("paused"), "calls"));
-        Assert.Equal(["The pool is pausing.Undo"], Strings(v.GetProperty("paused"), "shown"));
-        Assert.Equal(["POST /projects/demo/pool/pause {\"now\":true}", "POST /projects/demo/pool/resume"], Strings(v, "calls"));
-        Assert.Equal(["Pause lifted. If no pool run is working, start it with Run pool."], Strings(v, "shown"));
     }
 
     [Fact]

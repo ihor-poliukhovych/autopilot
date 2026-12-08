@@ -27,16 +27,21 @@ const SIGNAL_WORDS = {
 const agoText = ms => { const m = minutes(ms); return m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 
 /**
- * The task signals of the last 24 hours as lines for the Pool page, newest first:
- * { taskId, verdict, text, title }. `title` holds the facts and the evidence paths. Shown in both modes.
+ * The task signals as small marks on the Pool rows (#858): { [taskId]: { count, title } }. A signal that repeats for the
+ * same task counts once, with its newest time; the title lists them newest first ("no new commit for hours · 2 h ago").
  */
-export function taskSignalLines(status, now = new Date()) {
-  return (status?.taskSignals ?? []).map(s => ({
-    taskId: s.taskId,
-    verdict: s.verdict,
-    text: `Task #${s.taskId}: ${SIGNAL_WORDS[s.kind] ?? s.kind} (${s.verdict}, ${agoText(now - new Date(s.at))}).`,
-    title: [...(s.facts ?? []), ...(s.evidence ?? []).map(p => 'Evidence: ' + p)].join('\n'),
-  }));
+export function taskSignalMarks(status, now = new Date()) {
+  const newest = new Map();
+  for (const s of status?.taskSignals ?? []) {
+    const key = `${s.taskId}|${s.kind}`;
+    const was = newest.get(key);
+    if (!was || new Date(s.at) > new Date(was.at)) newest.set(key, s);
+  }
+  const lines = {};
+  for (const s of [...newest.values()].sort((a, b) => new Date(b.at) - new Date(a.at))) {
+    (lines[String(s.taskId)] ??= []).push(`${SIGNAL_WORDS[s.kind] ?? s.kind} · ${agoText(now - new Date(s.at))}`);
+  }
+  return Object.fromEntries(Object.entries(lines).map(([id, list]) => [id, { count: list.length, title: list.join('\n') }]));
 }
 
 /** The banner of a problem: { reason, action }. Null for ok, a warning, no check yet or the mode off. */

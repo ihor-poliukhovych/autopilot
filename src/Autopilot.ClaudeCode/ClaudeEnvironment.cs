@@ -9,6 +9,9 @@ public static class ClaudeEnvironment
     /// <summary>Variables that would switch Claude Code from the subscription login to API billing.</summary>
     public static IReadOnlyList<string> RemovedVariables { get; } = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
 
+    /// <summary>Turns off background shells in Claude Code, also the automatic move at a command's time limit.</summary>
+    public const string DisableBackgroundTasksVariable = "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS";
+
     /// <summary>The variables that move the config folder of Claude Code, and with it the stored sign-in.</summary>
     public static IReadOnlyList<string> ConfigFolderVariables { get; } = ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR"];
 
@@ -26,6 +29,16 @@ public static class ClaudeEnvironment
     /// </summary>
     public static void Apply(IDictionary<string, string?> environment, IEnumerable<string>? passEnvironment = null) =>
         ChildEnvironment.Apply(environment, [.. AccountVariables, .. passEnvironment ?? []]);
+
+    /// <summary>The environment of an agent run: <see cref="Apply"/>, the run's own variables, and background tasks off.</summary>
+    public static void ApplyForRun(IDictionary<string, string?> environment, IEnumerable<string>? passEnvironment = null, AgentEnvironment? extra = null)
+    {
+        Apply(environment, passEnvironment);
+        AddRunEnvironment(environment, extra);
+
+        // Without this, a command that reaches its time limit moves to the background and keeps the run open.
+        environment[DisableBackgroundTasksVariable] = "1";
+    }
 
     /// <summary>
     /// Adds a run's own environment after <see cref="Apply"/>: the folder first on PATH and the <c>AUTOPILOT</c> variable.

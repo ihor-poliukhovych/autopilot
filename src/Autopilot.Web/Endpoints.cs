@@ -24,6 +24,9 @@ public sealed record AnswerBody(string? Text, int? Option = null);
 
 public sealed record IdBody(string? Id);
 
+/// <summary>The body of "verified on dev / prod" (task 852): <c>stage</c> is "dev" or "prod".</summary>
+public sealed record VerifyBody(string? Stage);
+
 public sealed record ParentBody(int? ParentId);
 
 public sealed record GroupingBody(Autopilot.Core.Tasks.GroupChoice[]? Groups);
@@ -248,6 +251,8 @@ internal static class Endpoints
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
         });
+        tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            new { labels = await t.VerifyAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false) });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
@@ -272,6 +277,10 @@ internal static class Endpoints
             var inbox = await t.InboxAsync(scope, ct, selected).ConfigureAwait(false);
             return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct).ConfigureAwait(false) };
         });
+        // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
+        project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
+        project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
+        project.MapGet("/inbox/report/{id}", (string key, string id, ProjectScopes p) => TaskOperations.InboxReport(p.Get(key), id));
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
         // The last deliveries of the sync.onChange command, newest first (the project Settings page).
@@ -352,9 +361,10 @@ internal static class Endpoints
         pool.MapPost("/parked/{id}/close-done", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, true) });
         pool.MapPost("/parked/{id}/close-not-needed", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, false) });
         pool.MapPost("/parked/{id}/take", (string key, string id, ProjectScopes p, PoolOperations o) => new { taken = o.TakeParked(p.Get(key), id) });
+        pool.MapPost("/slots/{taskId}/stop", (string key, string taskId, ProjectScopes p, PoolOperations o) => new { stopped = o.StopSlot(p.Get(key), taskId) });
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });
         pool.MapPost("/pause", (string key, PoolPauseBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), b?.Now is true, ct));
-        pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o) => new { resumed = o.Resume(p.Get(key)) });
+        pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
         pool.MapPost("/integration/pr", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct).ConfigureAwait(false) });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>

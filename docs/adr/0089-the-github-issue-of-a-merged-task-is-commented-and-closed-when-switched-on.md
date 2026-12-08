@@ -1,4 +1,4 @@
-# 0062. The GitHub issue of a merged task is commented and closed when switched on
+# 0089. The GitHub issue of a merged task is commented and closed when switched on
 
 ## Status
 

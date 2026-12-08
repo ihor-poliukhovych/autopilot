@@ -1,6 +1,6 @@
 // Every request carries the custom header the server requires for changes; the browser adds Origin itself.
 export class ApiError extends Error {
-  constructor(message, status, problems) { super(message); this.status = status; this.problems = problems || [message]; }
+  constructor(message, status, problems, url) { super(message); this.status = status; this.problems = problems || [message]; this.url = url ?? null; }
 }
 
 export async function api(method, path, body, signal) {
@@ -23,7 +23,7 @@ async function request(method, path, options) {
   }
   const text = await response.text();
   const data = text ? safeJson(text) : null;
-  if (!response.ok) throw new ApiError((data && data.error) || `Request failed (${response.status}).`, response.status, data && data.problems);
+  if (!response.ok) throw new ApiError((data && data.error) || `Request failed (${response.status}).`, response.status, data && data.problems, data && data.url);
   return data;
 }
 

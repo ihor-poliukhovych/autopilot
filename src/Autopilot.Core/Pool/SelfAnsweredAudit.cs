@@ -41,6 +41,16 @@ public static class SelfAnsweredAudit
             return TaskBudgetEnd.Undo(state, pool, tasks, decision, author, at);
         }
 
+        if (decision.Kind == DecisionKinds.WeeklyCheck)
+        {
+            return WeeklyCheckReview.Undo(state, tasks, decision, author, at);
+        }
+
+        if (decision.Kind == DecisionKinds.ProcessImprovement)
+        {
+            return ProcessImprovementReview.Undo(state, pool, decision, at);
+        }
+
         if (decision.Kind == DecisionKinds.Signal)
         {
             return TaskSignalActor.Undo(state, pool, decision, at);

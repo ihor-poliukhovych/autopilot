@@ -16,11 +16,15 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
 
 ## What is on it, top to bottom
 
-- **State bar**: "Pool", the state chip ("Running · 4 working", its tooltip is the one-sentence summary), started,
-  slots and the integration branch; on the right the shared live indicator (every 10 s), one action and a "..." menu
-  (Add tasks, Open the Pipeline). The action is "Pause pool" while a run works, otherwise "Run pool" or "Resume and run"
-  with the timed-pause hint (`poolrun.js`, D-049). A pause shows its block with "Resume now" (and sign-in for an
-  account problem); a self-check problem shows its alert.
+- **State bar** (#858, `poolStateLine` in `poolstatus.js`, drawn in `docs/design/button-design/page-pool.html`):
+  "Pool", the state chip ("Running · 4 working", its tooltip is the one-sentence summary) and one sentence that says
+  whether to press anything, with at most one step on the right: running (nothing to press; "Pause" outlined, ⋯ with
+  the red "Pause now", which asks first), pausing and paused by you ("Resume"), usage limit ("Resume now", outlined
+  while a start is scheduled), signed out ("Sign in" with the guide, and "Settings → account"), another pause
+  ("Resume"), not running ("Run pool"), queue empty ("Pick tasks"), ready for you ("Open the final PR (draft)", or the
+  "Final PR ↗" link once it is open), needs you ("Open the Inbox (N)"), done (the final PR link, "Run pool" outlined).
+  Every Resume calls `POST /pool/resume`, which lifts any pause ("Pause pool" and "Pause now" alike) and starts a run.
+  The site's pause banner is not shown on this page; it stays on the others. A self-check problem shows its alert.
 - **Autopilot mode**: `poolBanner()` from `settingsautopilot.js`, then the self-check line.
 - **Six tiles**: Running (working of concurrency), This run (merged of planned, from `GET /pool/tasks`, #507), Done
   (percent and time left), Queue (waiting for a slot), Waiting for you (red when above 0, first ids, link to the
@@ -31,12 +35,14 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
   leaves out and the budget line.
 - **Two columns**: Running now (slot, id, title, a small stepper Implement, Review, Gate, Merge with the stage name,
   time on the task; a research task has its own steps Research, Proposals, Report (D-096); a task that merged or got
-  its report in the last two minutes stays as a muted "done" row with every dot done, `status.finished`) and the Queue (position, id, title, what it waits for, Put back for an interrupted task, the row
-  menu: move to top, up, down, open, remove) on the left; Events (time, event, text, newest first) and Settings in
+  its report in the last two minutes stays as a muted "done" row with every dot done, `status.finished`; a quiet ⋯ per
+  row: Open in Pipeline, Live log (the task in Pipeline scrolled to its jobs, `#/p/<key>/pipeline/<id>/log`), Stop this task, which asks first and calls `POST /pool/slots/{taskId}/stop`) and the Queue
+  (position, id, title, what it waits for, one action by status: Put back, Triage or "Answer ↗" to the Inbox; a quiet
+  ⋯: Move to the top, Open in Pipeline, Remove from the pool with Undo for 10 s) on the left; Events (time, event, text, newest first) and Settings in
   effect on the right. "Change" opens the settings panel in place (`aria-controls="pool-editor"`).
 - **Under the columns**: parked tasks, answers in Autopilot mode, the master's decisions. The Integration branch card is
-  gone (#613): the state bar has the branch, the final PR link (while open, else "Open the final PR (draft)…" once tasks
-  are merged) and a "N tasks merged" disclosure (`finalPrControl`, `mergedTasks` in `poolintegration.js`). A task's branch
+  gone (#613): the meta line has the branch, the final PR link while it is open (#858: opening the draft is the "ready
+  for you" step, or an item of the header's ⋯ in the other states) and a "N tasks merged" disclosure (`finalPrControl`, `mergedTasks` in `poolintegration.js`). A task's branch
   is in the meta line of the task panel (Task and Pipeline tabs).
 
 ## Whom a task waits for (#523)

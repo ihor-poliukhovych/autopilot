@@ -395,26 +395,36 @@ td.actions { white-space: nowrap; text-align: right; }
 /* update banner: quiet strip under the tabs; the Update button and its log */
 /* The update pill in the header (right group) and its popover. No banner row: the tabs do not move. */
 .update-host { position: relative; }
-/* ===== The next-step bar of the task panel (D-087): the state, the one next step, the rest under the menu */
-.nb { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; margin: 0 0 var(--s4); padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--raised); color: var(--text); }
-.nb .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
-.nb .txt { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; }
-.nb .txt span { color: var(--muted); font-size: var(--fs-sm); }
-.nb .acts { display: flex; align-items: center; gap: var(--s2); }
-.nb.ready .dot { background: var(--green); }
-.nb.human .dot, .nb.stopped .dot { background: var(--amber); }
-.nb.running .dot { background: var(--blue); }
-.nb.done .dot { background: var(--violet); }
-.menu-wrap { position: relative; display: inline-block; }
-.menu-wrap .menu { position: absolute; top: 32px; right: 0; min-width: 190px; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--s1); }
-.menu-wrap .menu[hidden] { display: none; }
-.menu .mi { display: flex; justify-content: space-between; gap: var(--s3); width: 100%; padding: var(--s2) var(--s3); border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
-.menu .mi:hover:not(:disabled) { background: var(--raised); }
-.menu .mi small { color: var(--faint); }
-.menu .mi.dz { color: var(--red); }
-.menu hr { border: 0; border-top: 1px solid var(--line); margin: var(--s1) 0; }
+/* ===== The next-step bar of the task panel (task 853, D-087): one bar under the title on every tab. A dot (amber waits
+   for you, blue an agent works, violet waits for the pool or a person, green done, grey not started), the sentence and
+   the muted line, then links, at most one outlined and one blue button, and ⋯. A form (the question card, the new answer)
+   hangs under it. */
+.nstep { margin: var(--s3) 0 var(--s4); }
+.nbar { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.nstep:has(.nb-form) .nbar { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.nb-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--unlit); align-self: flex-start; margin-top: 4px; }
+.nb-dot.amber { background: var(--amber); } .nb-dot.blue { background: var(--blue); } .nb-dot.violet { background: var(--violet); }
+.nb-dot.green { background: var(--green); } .nb-dot.grey { background: var(--unlit); }
+.nbar.nb-running .nb-dot, .nbar.nb-triaging .nb-dot { animation: nb-pulse 1.6s ease-in-out infinite; }
+@keyframes nb-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .nbar .nb-dot { animation: none; } }
+.nb-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nb-say { font-weight: 700; }
+.nb-line { font-size: var(--fs-sm); }
+.nb-acts { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
+.nb-more-wrap { position: relative; }
+.nb-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 240px; display: flex; flex-direction: column; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--pop); }
+.nb-menu[hidden] { display: none; }
+.nb-menu .bt.nb-mi { justify-content: space-between; gap: var(--s3); width: 100%; color: var(--text); padding: 0 8px; height: 30px; }
+.nb-menu .bt.nb-mi:hover:not(:disabled) { background: var(--raised); text-decoration: none; }
+.nb-menu .bt.nb-mi.nb-red { color: var(--red); }
+.nb-hint { font-weight: 400; font-size: var(--fs-xs); }
+.nb-sep { height: 1px; background: var(--line-soft); margin: 4px 2px; }
+.nb-form { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding: 10px 12px 12px; background: var(--q-bg); }
+.nb-form .nb-need { gap: var(--s2); }
+.nb-form .question { margin: 0; font-weight: 600; }
 .stage-reason { color: var(--muted); }
-@media (max-width: 640px) { .nb .acts { width: 100%; } }
+@media (max-width: 640px) { .nb-acts { width: 100%; justify-content: flex-start; } }
 .update-pill { display: inline-flex; align-items: center; gap: var(--sp-6); min-height: 28px; padding: 0 10px; border-radius: var(--radius-pill); border: 1px solid var(--blue); background: var(--blue-soft); color: var(--link); font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
 .update-pill:hover { background: var(--blue-soft); border-color: var(--blue-hover); }
 .update-pill[aria-expanded="true"] { background: var(--blue); color: var(--surface); }
@@ -918,6 +928,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .badge-dashed { border: 1px dashed var(--muted); color: var(--muted); border-radius: 999px; padding: 0 .5rem; font-size: var(--fs-sm, .8rem); }
 @media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }
 .raw-diff-block { margin-bottom: 1rem; }
+.raw-diff-block .bt-seg { margin-bottom: 8px; }
 .raw-diff { max-height: 60vh; font-size: var(--fs-sm); }
 .diff-frame { display: block; width: 100%; height: 70vh; min-height: 12rem; border: 0; background: transparent; color-scheme: normal; }
 /* ===== Pipeline page, GoOps look (#571, D-055) ===== */
@@ -977,6 +988,9 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .rp-head .train { font-weight: 800; font-size: 30px; line-height: 1; letter-spacing: -.01em; color: var(--blue); text-decoration: none; }
 .rp-head .title { font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .rp-head .acts { margin-left: auto; display: flex; gap: 10px; align-items: center; flex: none; }
+/* The quiet icon buttons of the task panel (#854): ✎ by the title and in Acceptance tests, ↗ and ✕ in the tab strip. */
+.bt.i.pico { border-color: transparent; background: transparent; color: var(--muted); font-size: 14px; font-weight: 400; }
+.bt.i.pico:hover:not(:disabled), a.bt.i.pico:hover { background: var(--raised); color: var(--text); }
 .rp .meta { display: flex; gap: 6px 12px; flex-wrap: wrap; margin: 10px 0 16px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
 .rp h4.sec { display: flex; gap: 10px; align-items: baseline; margin: 22px 0 10px; padding-top: 14px; border-top: 1px solid var(--line-soft); font: 800 11px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; color: var(--muted); }
 .rp h4.sec .c { font-weight: 600; letter-spacing: .02em; text-transform: none; font-size: 12px; }
@@ -1153,6 +1167,16 @@ a.pool-chip { text-decoration: underline; }
 .pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
 .pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
 .pool-state .chip { min-height: 24px; font-size: 12px; }
+/* #858: one sentence next to the chip says whether to press anything; the step sits at the right. */
+.pool-state { flex: 1 1 auto; }
+.pool-say { color: var(--muted); font-size: 13px; min-width: 0; flex: 1 1 260px; }
+.pool-actions > a:not(.bt) { font-weight: 600; white-space: nowrap; }
+/* the quiet ⋯ of the header and of each row */
+.pool-top .nb-more, .pool-slot .nb-more, .pool-q .nb-more { background: transparent; border-color: transparent; color: var(--muted); }
+.pool-top .nb-more:hover, .pool-slot .nb-more:hover, .pool-q .nb-more:hover { background: var(--raised); color: var(--text); }
+.pool-slot .nb-more, .pool-q .nb-more { height: 24px; width: 24px; }
+.pool-q .nb-menu { cursor: default; }
+.pool-signin-guide[hidden] { display: none; }
 .chip.bad { background: var(--red-soft); color: var(--red); }
 .pool-meta { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0; row-gap: 2px; list-style: none; margin: 0; padding: 0; min-width: 0; }
 .pool-meta > li { white-space: nowrap; max-width: 100%; }
@@ -1170,11 +1194,8 @@ a.pool-chip { text-decoration: underline; }
 .pipeline-steps { margin: 0; padding-left: 1.4em; color: var(--text); font-size: var(--fs-sm); }
 .pipeline-steps li::marker { color: var(--faint); font-variant-numeric: tabular-nums; }
 .pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
-.pool-actions .pool-run-hint { margin: 0; }
 .pool-notices { display: flex; flex-direction: column; gap: 8px; }
 .pool-notices[hidden] { display: none; }
-.pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
-.pool-pause p { margin: 0; }
 /* The account pause banner under the header (D-063). */
 .pause-host { max-width: var(--page-max); margin: 0 auto; padding: 8px var(--page-pad) 0; }
 .pause-host[hidden] { display: none; }
@@ -1228,7 +1249,7 @@ a.pool-chip { text-decoration: underline; }
 /* two columns: running now and the queue; events and the settings in effect */
 .pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 .pool-col { display: grid; gap: 14px; min-width: 0; }
-.pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px; gap: 10px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
+.pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px 24px; gap: 10px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
 .pool-slot:first-of-type, .w-head + .pool-slot { border-top: 0; }
 .pool-slot .k { font-family: var(--mono); font-size: 11px; color: var(--muted); }
 .pool-slot .t { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
@@ -1244,7 +1265,7 @@ a.pool-chip { text-decoration: underline; }
 
 .pool-q-list { list-style: none; margin: 0; padding: 0; }
 /* A queue row (#648): 34px, the whole row is the grab area. Handle, position, #id and title on one line, one short note, one action. */
-.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto); gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
+.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px minmax(72px, auto) 24px; gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; cursor: grab; user-select: none; -webkit-user-select: none; }
 .pool-q-list > .pool-q:first-child { border-top: 0; }
 .pool-q[data-drag="off"] { cursor: default; }
 .pool-q:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
@@ -1253,10 +1274,11 @@ a.pool-chip { text-decoration: underline; }
 .pool-q-title { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
 .pool-q-title .id { font-size: 11.5px; }
 .pool-q-title .ttl { overflow: hidden; text-overflow: ellipsis; }
+.pool-q-started { flex: none; font-size: 10.5px; color: var(--blue); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; line-height: 15px; }
 .pool-q-note { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pool-q-note.need { color: var(--amber-text); }
 .pool-q-note.warn { color: var(--amber-text); }
-.pool-q .pool-putback, .pool-q .pool-triage { justify-self: end; white-space: nowrap; }
+.pool-q .pool-putback, .pool-q .pool-triage, .pool-q .pool-answer { justify-self: end; white-space: nowrap; }
 .pool-q.drag { background: var(--raised); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); outline: 1px solid var(--blue); border-radius: 6px; z-index: 2; cursor: grabbing; }
 .pool-q.drop-before::before, .pool-q.drop-after::after { content: ""; position: absolute; left: 12px; right: 12px; height: 2px; background: var(--blue); z-index: 3; pointer-events: none; }
 .pool-q.drop-before::before { top: -1px; }
@@ -1361,7 +1383,16 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .autopilot-off { margin: 0; font-size: 12.5px; color: var(--muted); }
 .pool-selfcheck[data-verdict="warning"] { color: var(--amber-text); }
 .pool-selfcheck[data-verdict="problem"] { color: var(--red); }
-.pool-signals { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
+/* #858: a task signal is a small amber mark with its count after the row's title; hover shows the signals, a click
+   lists them under the mark. A bare mark, not a .bt and not a pill. */
+.pool-warn-wrap { position: relative; flex: none; display: inline-flex; }
+.pool-warn { flex: none; color: var(--amber-text); font: 600 11.5px/1 var(--sans, inherit); cursor: pointer; background: none; border: 0; padding: 0 2px; }
+.pool-warn:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.pool-warn-list { position: absolute; top: 100%; left: 0; z-index: 30; margin: 4px 0 0; padding: 6px 10px; list-style: none; min-width: 260px; max-width: 420px;
+  background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.35); color: var(--text); font-size: 12px; white-space: normal; }
+.pool-warn-list[hidden] { display: none; }
+.pool-warn-list li + li { margin-top: 3px; }
+.pool-signals-other { margin: 0; padding: 4px 16px 8px; font-size: 12px; color: var(--faint); display: flex; align-items: center; gap: 6px; }
 .pool-selfcheck-problem { padding: .45rem .6rem; border: 1px solid var(--red); border-radius: var(--radius-panel); background: var(--red-soft); color: var(--text); }
 .pool-selfcheck-problem p { margin: 0; }
 .pool-selfcheck-problem p + p { margin-top: .2rem; }
@@ -1397,14 +1428,14 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 @media (max-width: 900px) { .pool-top { align-items: flex-start; } .pool-actions { width: 100%; justify-content: flex-start; } }
 @media (max-width: 640px) { .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pool-dash .tile:nth-child(2) { border-right: 0; } .pool-dash .tile:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); } .pool-dash .warn { flex-wrap: wrap; } }
 @media (max-width: 640px) {
-  .pool-slot { grid-template-columns: minmax(0, 1fr) auto 44px; gap: 8px; padding: 0 10px; }
+  .pool-slot { grid-template-columns: minmax(0, 1fr) auto 44px 24px; gap: 8px; padding: 0 10px; }
   .pool-slot .k, .pool-subs .lab { display: none; }
   .pool-subs b { width: 6px; }
   .pool-q { padding: 0 8px 0 10px; }
   .pool-q-handle, .pool-q .p, .pool-q-hint { display: none; }
   .pool-q-note { max-width: 96px; }
   .pool-q .pool-putback, .pool-q .pool-triage { grid-column: auto; }
-  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto; height: auto; min-height: var(--h-touch); }
+  .pool-q { grid-template-columns: minmax(0, 1fr) auto auto 24px; height: auto; min-height: var(--h-touch); }
   .pool-ev { grid-template-columns: 64px minmax(0, 1fr); padding: 6px 14px; }
   .pool-ev span { grid-column: 1 / -1; }
   .pool-set { padding: 6px 14px; }
@@ -1525,6 +1556,16 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tb-menu { position: relative; }
 .tb-menu > summary { display: inline-flex; align-items: center; cursor: pointer; list-style: none; }
 .tb-menu-list { position: absolute; right: 0; z-index: 5; min-width: 12rem; }
+/* Task 860: the quiet toolbar buttons (Select, View ▾, Clear) are grey text; the View menu holds ticked toggles and grouping. */
+.bt.g.tb-quiet { color: var(--muted); }
+.bt.g.tb-quiet:hover:not(:disabled), .bt.g.tb-quiet[aria-pressed="true"] { color: var(--text); text-decoration: none; }
+.tb-menu > summary.bt.g.tb-quiet::-webkit-details-marker { display: none; }
+.tb-menu-list { padding: 4px; gap: 0; z-index: 30; }
+.tb-menu-list .bt.tb-mi { justify-content: flex-start; width: 100%; color: var(--text); height: 30px; padding: 0 8px; }
+.tb-menu-list .bt.tb-mi:hover:not(:disabled) { background: var(--raised); text-decoration: none; }
+.tb-tick { display: inline-block; width: 14px; color: var(--link); }
+.group-actions { align-items: center; }
+.group-line { margin-left: var(--s2, 4px); }
 .tb-filters { font-size: 12px; }
 
 .tb-searchbox { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-6); width: 250px; max-width: 100%; height: 28px; padding: 0 var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); }
@@ -1589,7 +1630,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-label.p1 { color: var(--red); border-color: var(--red); font-weight: 600; }
 .tt-label.p2 { color: var(--amber-text); border-color: var(--amber); font-weight: 400; }
 .tt-last { color: var(--muted); font-family: var(--mono); font-size: 11.5px; white-space: nowrap; }
-.tt-close-row { display: flex; justify-content: flex-end; margin-bottom: var(--sp-4); }
 
 /* With a task open the table is the narrow tree (task 586): one line per row on the .tree-row indent lines, #id, title, status ring. */
 .tasks-layout.has-detail .tt-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "lead task last"; column-gap: 10px; padding: 9px 12px; }
@@ -1640,8 +1680,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 
 /* The Task tab of the shared panel (task 572, js/tasks.js renderDetail). Tokens only. */
 .task-tab { display: block; min-width: 0; }
-.task-acts { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; padding: var(--sp-4) 0 var(--sp-10); border-bottom: 1px solid var(--line-soft); }
-.task-acts-end { margin-left: auto; display: flex; gap: var(--sp-8); flex-wrap: wrap; }
 /* Edit is a pencil (.bt.i) where the text is: next to the panel title and on the Description section (D-087 rule 4). */
 .task-sec-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-8); }
 .pdetail-head h2 .bt.i { margin-left: var(--sp-8); vertical-align: middle; }
@@ -1650,7 +1688,6 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tfacts dt { color: var(--muted); }
 .tfacts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .tfacts .tt-labels { flex-wrap: wrap; overflow: visible; }
-.tt-stale-inline { color: var(--amber-text); font-size: 12px; }
 .task-ref a { font-family: var(--mono); }
 .task-notes { margin: 0 0 12px; }
 .task-triage { padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); }
@@ -1944,10 +1981,15 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 }
 /* ----- Inbox (task 573, D-052): "Waits for you" and "Answered by the master", the open question on --q-bg ----- */
 .inbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
-.inbox-stats { display: flex; gap: 6px 18px; flex-wrap: wrap; }
-.inbox-stats b { color: var(--text); font-weight: 800; margin-left: 4px; }
-.inbox-stats .hot b { color: var(--red); }
 .inbox-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+/* task 857: the counters are a filter; a filter that shows one group gives it the whole width. */
+.inbox-cols > [hidden] { display: none; }
+.inbox-cols:has(> [hidden]) { grid-template-columns: minmax(0, 1fr); }
+/* task 857: a quiet button (Undo, Dismiss, Only save the answer, + Add a note): grey text, no frame, there when needed. */
+.inbox .bt.quiet { background: transparent; border-color: transparent; color: var(--muted); }
+.inbox .bt.quiet:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.inbox .w-acts > a:not(.bt) { align-self: center; font-weight: 600; font-size: 12.5px; }
+.inbox-report { font-size: 13.5px; }
 .inbox .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; min-width: 0; }
 .inbox .w-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
 .inbox .w-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
@@ -2171,8 +2213,8 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .tt-refresh { all: unset; box-sizing: border-box; color: var(--muted); font-size: 13px; line-height: 1; padding: 4px; cursor: pointer; border-radius: 4px; }
 .tt-refresh:hover { color: var(--text); background: var(--raised); }
 .tt-refresh:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
-.tt-gsum { display: flex; align-items: center; }
-.tt-gsum .tt-prog, .tt-gsum .tt-prog s { display: block; width: 100%; height: 6px; }
+.tt-gsum { display: flex; align-items: center; gap: var(--sp-8); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tt-gsum .tt-prog s { width: 120px; height: 6px; }
 .tt .tt-stage { margin-top: 0; }
 /* Task 838: the group bar and the step dots of a task take the same width, the whole Autopilot steps cell. */
 .tt .sd, .tt .tt-gsum { width: 100%; max-width: 190px; }
@@ -2306,15 +2348,15 @@ button.more { font-size: 12px; }
 .q.qopen .need > .row.between { display: none; }
 .q.qopen.has-text .need .question { display: none; }
 /* answer options as radio cards, the recommended one marked */
-.q.qopen .options { gap: 6px; grid-template-columns: minmax(0, 1fr); }
-.q.qopen button.option { white-space: normal; height: auto; }
-.q.qopen button.option .text { min-width: 0; }
-.q.qopen button.option { min-height: 0; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-weight: 500; }
-.q.qopen button.option .key { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--track); background: none; font-size: 0; }
-.q.qopen button.option.recommended { border: 1px solid var(--blue); background: var(--surface); font-weight: 500; }
-.q.qopen button.option.recommended .key { background: none; }
-.q.qopen button.option.picked { outline: 0; border-color: var(--blue); background: var(--sel); }
-.q.qopen button.option.picked .key { border-color: var(--blue); background: radial-gradient(circle, var(--blue) 0 38%, transparent 42%); }
+.q.qopen .options, .nb-question .options { gap: 6px; grid-template-columns: minmax(0, 1fr); }
+.q.qopen button.option, .nb-question button.option { white-space: normal; height: auto; }
+.q.qopen button.option .text, .nb-question button.option .text { min-width: 0; }
+.q.qopen button.option, .nb-question button.option { min-height: 0; align-items: flex-start; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-weight: 500; }
+.q.qopen button.option .key, .nb-question button.option .key { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--track); background: none; font-size: 0; }
+.q.qopen button.option.recommended, .nb-question button.option.recommended { border: 1px solid var(--blue); background: var(--surface); font-weight: 500; }
+.q.qopen button.option.recommended .key, .nb-question button.option.recommended .key { background: none; }
+.q.qopen button.option.picked, .nb-question button.option.picked { outline: 0; border-color: var(--blue); background: var(--sel); }
+.q.qopen button.option.picked .key, .nb-question button.option.picked .key { border-color: var(--blue); background: radial-gradient(circle, var(--blue) 0 38%, transparent 42%); }
 .rp h4.sec .c .open-count { color: var(--amber-text); }
 /* the gate report row */
 .q.gate .gate-facts { color: var(--muted); font-weight: 400; }
@@ -2402,6 +2444,9 @@ button.more { font-size: 12px; }
 
 /* Decisions page: the Knowledge layout with a 420px list column; the rows carry number, title, status chip and date. */
 .dec-layout { --left-col: 420px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
+/* Task 859: the title, the record count, and "+ New decision" at the right end of the panel title. */
+.dec-layout .kb-head { display: flex; align-items: center; gap: var(--sp-8); }
+.dec-layout .kb-head-actions { margin-left: auto; }
 @media (max-width: 900px) { .dec-layout { grid-template-columns: minmax(0, 1fr); } }
 .dec-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-6); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
 .dec-rows { list-style: none; margin: 0; padding: 0; }
@@ -2430,6 +2475,12 @@ button.more { font-size: 12px; }
 .auto-head .acts .hint { margin: 0; }
 .auto-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 35%, var(--line)); border-radius: 8px; }
 .auto-import { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.auto-left { display: grid; gap: 12px; min-width: 0; }
+.auto-app-list { list-style: none; margin: 0; padding: 0; }
+.auto-app-list li { padding: 10px 16px; border-bottom: 1px solid var(--line-soft); }
+.auto-app-list li.off { opacity: .7; }
+.auto-app-note { padding: 0 16px; margin: 8px 0; }
+.auto-app-note.stale { color: var(--red); }
 .auto-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .auto-main.with-panel { grid-template-columns: minmax(0, 1fr) 440px; }
 .auto-ph { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 14px 16px 12px; }
@@ -2585,7 +2636,9 @@ button.more { font-size: 12px; }
 .settings-page .set-row.dirty .set-row-name::after { content: " *"; color: var(--amber-text); }
 .settings-page .set-sentence { margin: 0; color: var(--muted); }
 .settings-page .set-bar-box { position: sticky; bottom: var(--sp-12); display: grid; gap: var(--sp-8); }
-.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-12); background: var(--surface); border: 1px solid var(--amber); border-radius: var(--radius-panel); }
+.settings-page .set-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-8) var(--sp-12); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+/* Task 859: a changed field has a blue border until it is saved or discarded. */
+.settings-page .set-changed input, .settings-page .set-changed select, .settings-page .set-changed textarea, .settings-page input.set-changed { border-color: var(--blue); }
 .settings-page .set-bar > span { flex: 1 1 12em; min-width: 0; }
 .settings-page .set-default { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4) var(--sp-8); }
 .settings-page .set-more { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: var(--sp-8); }

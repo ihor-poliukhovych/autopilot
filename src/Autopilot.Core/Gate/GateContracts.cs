@@ -40,7 +40,7 @@ public sealed record TestFacts(
     public bool TestsCutOff { get; init; }
 
     /// <summary>
-    /// The full names of the tests that ran on the base, read from the same report files that were counted (ADR 0061).
+    /// The full names of the tests that ran on the base, read from the same report files that were counted (ADR 0088).
     /// Null when the names could not be read, for example for a report kind that carries none.
     /// </summary>
     public IReadOnlyList<string>? TestNamesBefore { get; init; }

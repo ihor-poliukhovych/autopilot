@@ -146,11 +146,12 @@ public static class BackendCommands
         command.Subcommands.Add(remove);
 
         var json = JsonOption();
-        var list = new Command("list", "Show the pool in run order.") { json };
+        var list = new Command("list", "Show the pool in run order: started tasks first, then the rest in list order.") { json };
         list.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
-            var entries = new PoolService(workspace, project.Key).List();
+            // ADR 0075: the order the pool really takes the tasks in, started tasks first.
+            var entries = new PoolService(workspace, project.Key).RunOrder(new PoolStateStore(workspace, project.Key).StartedTasks());
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(entries, Json)).ConfigureAwait(false);
@@ -162,9 +163,10 @@ public static class BackendCommands
                 await context.Out.WriteLineAsync("The pool is empty. Add items with 'autopilot pool add <id>'.").ConfigureAwait(false);
             }
 
+            // The number is the place in the pool list (what 'pool move' takes); a started task goes first whatever its place.
             foreach (var entry in entries)
             {
-                await context.Out.WriteLineAsync($"{entry.Position,3}. {entry.WorkItemId}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{entry.Position,3}. {entry.WorkItemId}{(entry.Started ? "  (started: runs first)" : string.Empty)}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;

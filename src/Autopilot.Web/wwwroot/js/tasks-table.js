@@ -118,12 +118,12 @@ function groupSum(c) {
 /**
  * Draws the table into `box` (task 646). Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
  * and item the list item. The wide list has the columns Task, Triage, Autopilot steps and Updated (Labels when `showLabels`);
- * a checkbox column exists only while `selectMode` is on. `opts`: onTriage, cards, jobs, expanded, onSelect(id), onMove(id, parentId),
+ * a checkbox column exists only while `selectMode` is on. `opts`: cards, jobs, expanded, onSelect(id), onMove(id, parentId),
  * check(node), nodes, narrow (the compact tree of cards beside the panel), selectMode, showLabels.
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, onTriage, check, nodes = [], sort, onSort, selectMode = false, showLabels = false } = opts;
+  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort, selectMode = false, showLabels = false } = opts;
   box.classList.toggle('tt-compact', !!narrow);
   box.classList.toggle('tt-select', !!selectMode && !narrow);
   box.classList.toggle('tt-labels-on', !!showLabels && !narrow);
@@ -220,10 +220,8 @@ export function renderTable(box, rows, opts) {
         h('div', { class: 'tt-title' }, chevronEl(id, group), h('span', { class: 'tt-id' }, `#${id}`),
           h('span', { class: 'tt-ttl', title: meta ? `${title}\n${meta}` : title }, title),
           isGroup ? h('span', { class: 'tt-count' }, `· ${total} ${total === 1 ? 'task' : 'tasks'}`) : null, needChipEl(group))),
-      h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
-        // The refresh mark is the existing "Triage again" call (task 597, 639), as a small icon button with the tooltip.
-        view.mark ? h('button', { type: 'button', class: 'tt-refresh', 'data-part': 'tri-refresh', 'data-action': 'triage-again', 'aria-label': view.mark, title: view.mark,
-          onclick: ev => { ev.stopPropagation(); if (onTriage) onTriage(ev.currentTarget, id); } }, '↻') : null) : null),
+      // Only the pill: a row has no button (#860). An old verdict says so in the tooltip; Triage again is in the task's ⋯ and the Select bar.
+      h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip)) : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
       showLabels ? h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : null,
       h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, isGroup ? '' : jobs[id] ? 'running' : shortWhen(when))]);

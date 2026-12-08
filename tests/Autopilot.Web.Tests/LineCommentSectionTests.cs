@@ -42,19 +42,20 @@ public sealed class LineCommentSectionTests
     }
 
     [Fact]
-    public void With_no_comments_the_section_says_so_keeps_the_button_off_and_notes_once_that_nothing_is_mirrored()
+    public void With_no_comments_the_section_says_so_has_no_rework_button_and_notes_once_that_nothing_is_mirrored()
     {
         var r = Run("empty");
         Assert.Contains("1 files", r.GetProperty("title").GetString());
         Assert.Equal("No comments yet. Hover a line and press +, or Tab to it.", r.GetProperty("empty").GetString());
         Assert.Equal("0 comments ready for rework", r.GetProperty("count").GetString());
-        Assert.True(r.GetProperty("reworkDisabled").GetBoolean());
+        // "Start rework" is on the next-step bar (task 853), not in the section.
+        Assert.False(r.GetProperty("reworkButton").GetBoolean());
         Assert.Equal("Comments stay here and are not mirrored to the pull request.", r.GetProperty("localNote").GetString());
         Assert.Contains("Comment on line 2 of src/A.cs", r.GetProperty("plusLabels").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
-    public void Saving_a_comment_then_confirming_starts_one_rework_and_cancelling_starts_nothing()
+    public void Saving_a_comment_tells_the_bar_and_confirming_starts_one_rework_and_cancelling_starts_nothing()
     {
         var r = Run("flow");
         Assert.True(r.GetProperty("saveDisabledEmpty").GetBoolean());
@@ -64,7 +65,7 @@ public sealed class LineCommentSectionTests
         Assert.Equal("old", posted.GetProperty("side").GetString());
         Assert.Equal(2, posted.GetProperty("line").GetInt32());
         Assert.True(r.GetProperty("focusOnPlus").GetBoolean());
-        Assert.True(r.GetProperty("enabledAfterSave").GetBoolean());
+        Assert.Equal(["Keep the old name."], r.GetProperty("pendingSeen").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("1 comment ready for rework", r.GetProperty("countAfterSave").GetString());
         Assert.Equal(0, r.GetProperty("reworkCallsBeforeConfirm").GetInt32());
 
@@ -81,13 +82,15 @@ public sealed class LineCommentSectionTests
         Assert.Equal(0, escaped.GetProperty("reworkCalls").GetInt32());
         Assert.Equal(1, escaped.GetProperty("commentKept").GetInt32());
         Assert.True(escaped.GetProperty("focusBack").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, escaped.GetProperty("result").ValueKind);
+        Assert.Equal("j1", r.GetProperty("job").GetProperty("id").GetString());
 
         Assert.True(r.GetProperty("rework").GetProperty("confirm").GetBoolean());
         Assert.Equal(1, r.GetProperty("rework").GetProperty("commentIds").GetArrayLength());
         Assert.Equal(1, r.GetProperty("reworkCalls").GetInt32());
         Assert.False(r.GetProperty("dialogOpenAfterStart").GetBoolean());
         Assert.Contains("Rework run #j1", r.GetProperty("barAfter").GetString());
-        Assert.True(r.GetProperty("reworkDisabledAfter").GetBoolean());
+        Assert.Equal(0, r.GetProperty("pendingAfter").GetInt32());
         Assert.Contains("In rework #j1", r.GetProperty("lockedBadge").GetString());
         Assert.Equal(0, r.GetProperty("lockedActions").GetInt32());
     }
@@ -101,17 +104,18 @@ public sealed class LineCommentSectionTests
         var bad = r.GetProperty("badText").GetString();
         Assert.Contains("Not sent to PR", bad);
         Assert.Contains("401 from Azure DevOps", bad);
-        Assert.Equal(["Send again", "Edit", "Delete"], r.GetProperty("badActions").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Send again", "✎", "Delete"], r.GetProperty("badActions").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("On PR !22", r.GetProperty("okText").GetString());
         Assert.EndsWith("/line-comments/c1/mirror", r.GetProperty("mirrorCall").GetProperty("path").GetString());
         Assert.Equal(["ok", "ok"], r.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
-    public void While_a_run_of_the_task_is_active_the_button_stays_off_and_the_bar_names_the_run()
+    public void While_a_run_of_the_task_is_active_nothing_is_pending_for_the_bar_and_the_section_names_the_run()
     {
         var r = Run("busy");
-        Assert.True(r.GetProperty("disabled").GetBoolean());
+        Assert.False(r.GetProperty("button").GetBoolean());
+        Assert.Equal(0, r.GetProperty("pending").GetInt32());
         Assert.Contains("Rework run #j9 · Gate", r.GetProperty("bar").GetString());
     }
 
@@ -121,7 +125,7 @@ public sealed class LineCommentSectionTests
         var locked = Run("locked");
         Assert.Contains("In rework #j3", locked.GetProperty("lockedText").GetString());
         Assert.Equal(0, locked.GetProperty("lockedButtons").GetInt32());
-        Assert.Equal(["Edit", "Delete"], locked.GetProperty("openButtons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["✎", "Delete"], locked.GetProperty("openButtons").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("1 comment ready for rework", locked.GetProperty("count").GetString());
 
         var edit = Run("edit-delete");

@@ -613,14 +613,14 @@ public sealed partial class PoolParkedRecheck(
             dependsOn = [];
         }
 
-        // A dependent parked behind its root (task 746) names the root; a root a person closed counts like a merged one.
+        // A dependent parked behind its root (task 746) names the root; a root or a depends-on task that is closed counts like a merged one.
         var root = ParkCodes.CodeOf(parked) == ParkCode.DependencyParked ? ParkCodes.DependencyOf(parked.Reason) : null;
         var merged = new List<string>();
         foreach (var id in dependsOn.Concat(NamedTasks(parked.Reason)).Concat(root is null ? [] : [root])
             .Where(id => !string.Equals(id, parked.WorkItemId, StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal))
         {
-            if (mergedSince(id, parked.ParkedAt) || (id == root && await GoneAsync(id, ct).ConfigureAwait(false)))
+            if (mergedSince(id, parked.ParkedAt) || ((id == root || dependsOn.Contains(id)) && await GoneAsync(id, ct).ConfigureAwait(false)))
             {
                 merged.Add(id);
             }

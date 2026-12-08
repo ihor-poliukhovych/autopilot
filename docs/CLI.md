@@ -118,6 +118,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot init` | Create .autopilot/ in the project: settings, an example task and a README. |
 | `autopilot doctor` | Check the tools, the project and the settings. Prints OK, FAIL, WARN or SKIP for each check. |
 | `autopilot triage` | Sort work items into agent-ready and needs-human. |
+| `autopilot inbox dismiss question <id>` | Hide the current question of a work item from the Inbox (tracker or local tasks). Nothing is written to the tracker; a later triage with a new question shows it again. `inbox restore question <id>` undoes it, `inbox retriage <id>` triages the item again. |
 | `autopilot implement` | Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published. |
 | `autopilot run` | Triage every open item, then implement the agent-ready ones. Exit code 1 when something broke. |
 | `autopilot eval` | Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/. Exit code 0 when the eval ran, even with failing cases; 1 when it could not run or stopped on an infrastructure error. |
@@ -193,7 +194,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool` | The queue of work items for the agent. 'pool run' works through it one item at a time. |
 | `autopilot pool add` | Add work items to the end of the pool. |
 | `autopilot pool remove` | Take a work item out of the pool. |
-| `autopilot pool list` | Show the pool in run order. |
+| `autopilot pool list` | Show the pool in run order: started tasks first, then the rest in list order (ADR 0075). |
 | `autopilot pool move` | Move a work item to a position in the pool. |
 | `autopilot pool clear` | Empty the pool. |
 | `autopilot pool run` | Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes POOL-REPORT.md to the project's workspace folder. Exit code 0 when nothing was rejected or stopped. |

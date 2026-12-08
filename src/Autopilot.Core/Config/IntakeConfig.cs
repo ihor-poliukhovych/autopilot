@@ -11,7 +11,7 @@ public sealed record IntakeConfig
 /// <summary>
 /// <c>intake.github</c>: open issues of one public repository become tasks in the Inbox. Read with the gh CLI the
 /// person is signed in with, or the public REST API; no secret is stored. The intake only reads GitHub; the one write
-/// is the comment and close of <see cref="CloseOnMerge"/>, off by default (ADR 0062).
+/// is the comment and close of <see cref="CloseOnMerge"/>, off by default (ADR 0089).
 /// </summary>
 public sealed partial record GithubIntakeConfig
 {

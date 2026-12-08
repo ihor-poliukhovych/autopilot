@@ -486,6 +486,20 @@ public static class PromptLibrary
         }
 
         text.AppendLine();
+        if (triage.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            text.AppendLine("## Paths this task allows");
+            text.AppendLine();
+            text.AppendLine("The task text limits the change. Change files only where one of these glob patterns matches; the merge gate rejects any change outside them, even inside the writable paths above.");
+            text.AppendLine();
+            foreach (var path in taskPaths)
+            {
+                text.AppendLine($"- `{path}`");
+            }
+
+            text.AppendLine();
+        }
+
         var blocked = (blockedPaths ?? Autopilot.Core.Gate.MergeGate.ProtectedPaths).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         text.AppendLine("The tool policy blocks only these paths for this run (glob patterns):");
         text.AppendLine();
@@ -504,7 +518,9 @@ public static class PromptLibrary
         text.AppendLine($"- Build: `{commands.Build}`");
         text.AppendLine($"- Test: `{commands.Test}`");
         text.AppendLine();
-        text.AppendLine("Both must pass before you finish.");
+        text.AppendLine(commands.FullTestsInGateOnly
+            ? "The build and the tests of your change must pass before you finish. Do not run the whole test suite, even when the item asks for it: it takes longer than one command may run, and the merge gate runs it. Run only your tests, with `--filter FullyQualifiedName=<full test name>` (`~` is denied)."
+            : "Both must pass before you finish.");
         text.AppendLine();
         if (redTests is { Count: > 0 })
         {
@@ -543,6 +559,11 @@ public static class PromptLibrary
         text.AppendLine($"- Test: `{commands.Test}`");
         text.AppendLine();
         text.AppendLine("The build must pass. The new tests must fail because the behaviour is missing, not because of a typing or compile error.");
+        if (commands.FullTestsInGateOnly)
+        {
+            text.AppendLine("Do not run the whole test suite: run only the new tests, with `--filter`.");
+        }
+
         text.AppendLine();
         text.Append(context?.Render(AgentRole.RedTest));
         return text.ToString();
@@ -614,6 +635,12 @@ public static class PromptLibrary
             text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
             text.AppendLine();
             text.AppendLine("Also confirm or correct the status of each acceptance test from the diff and the test run. In `acceptanceTestResults` give one entry per acceptance test, with `acceptanceTest` (its text), `status` (`passed`, `failed`, `manual` or `not-covered`) and `detail` (the test name for passed and failed, the reason for manual). The implementer's statuses may be wrong: a `passed` needs a test that exists in the diff or the repo and that passed; if the named test does not exist, correct it to `not-covered`. A `manual` needs a real reason why it cannot be automated.");
+            text.AppendLine();
+        }
+
+        if (triage.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            text.AppendLine($"This task allows changes only in: {string.Join(", ", taskPaths.Select(p => $"`{p}`"))}. A change to any other file breaks the task's own limit: add a finding for it and do not approve.");
             text.AppendLine();
         }
 

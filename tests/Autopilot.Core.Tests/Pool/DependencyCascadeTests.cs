@@ -112,6 +112,53 @@ public sealed class DependencyCascadeTests : IDisposable
         AssertParkedBehind("3", "1");
     }
 
+    [Fact]
+    public async Task A_closed_dependency_with_a_stale_parked_record_is_done_and_the_dependent_runs()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _state.Park("1", null, "It failed 2 time(s) and the retries are used up: the tests are red.", _clock.GetUtcNow().AddHours(-2), ParkCode.RetriesUsedUp);
+        _tasks.Gone.Add("1");
+        _pool.Add("2");
+
+        var result = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2"], Started);
+        Assert.Equal(["2"], result.Done.Select(d => d.WorkItemId));
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task A_closed_task_parked_behind_a_closed_root_does_not_park_its_dependent()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _state.Park("1", null, "It failed 2 time(s) and the retries are used up: the tests are red.", _clock.GetUtcNow().AddHours(-2), ParkCode.RetriesUsedUp);
+        _state.Park("2", null, ParkTexts.DependencyFailed("1", null), _clock.GetUtcNow().AddHours(-1), ParkCode.DependencyParked);
+        _tasks.Gone.UnionWith(["1", "2"]);
+        _pool.Add("3");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["3"], Started);
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task Stale_parked_and_queue_records_of_closed_tasks_are_dropped_when_the_pool_reads_its_state()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _state.Park("7", null, "It failed.", _clock.GetUtcNow().AddHours(-2), ParkCode.RetriesUsedUp);
+        _state.Park("8", null, "It failed.", _clock.GetUtcNow().AddHours(-2), ParkCode.RetriesUsedUp);
+        _tasks.Gone.Add("7");
+        _pool.Add("7");
+        _pool.Add("4");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["4"], Started);
+        Assert.Equal(["8"], _state.Parked().Select(p => p.WorkItemId));
+        Assert.Empty(_pool.List());
+    }
+
     // ---------- the root may still be fixed ----------
 
     [Fact]

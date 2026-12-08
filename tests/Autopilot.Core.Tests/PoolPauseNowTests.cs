@@ -150,7 +150,7 @@ public sealed class PoolPauseNowTests : IDisposable
     [Fact]
     public async Task A_usage_limit_leaves_the_attempt_and_run_counters_unchanged()
     {
-        // ADR 0059: the agent never worked, so the run reserved for it is given back and no failure is counted.
+        // ADR 0086: the agent never worked, so the run reserved for it is given back and no failure is counted.
         _pool.Remove("2");
         _pool.Remove("3");
         _config = _config with { Concurrency = 1 };

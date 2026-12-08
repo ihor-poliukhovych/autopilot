@@ -125,6 +125,15 @@ public interface IPoolTasks
     /// <summary>Checks the master's proof that the work is done, running the tests it names. Null when nothing can check it.</summary>
     Task<DoneProof?> ProveDoneAsync(string workItemId, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult<DoneProof?>(null);
 
+    /// <summary>The open process-improvement tasks a person has not answered, for <see cref="ProcessImprovementReview"/>. Empty when the source has none.</summary>
+    Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([]);
+
+    /// <summary>The open tasks whose latest comment is a <c>Weekly check:</c>, with the evidence code found, for <see cref="WeeklyCheckReview"/>.</summary>
+    Task<IReadOnlyList<WeeklyCheckItem>> WeeklyChecksAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WeeklyCheckItem>>([]);
+
+    /// <summary>Adds a comment to a task. Does nothing when the source cannot.</summary>
+    Task CommentAsync(string workItemId, string comment, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>Creates a bug task and returns its id.</summary>
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
 

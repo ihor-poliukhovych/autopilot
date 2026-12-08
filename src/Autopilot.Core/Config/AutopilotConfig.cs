@@ -238,6 +238,12 @@ public sealed record CommandsConfig
 
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
+
+    /// <summary>
+    /// True: agents may not run the whole test suite, only the tests of their change; the merge gate runs everything
+    /// (ADR 0068). For a project whose suite takes longer than the time limit of one shell command. Off by default.
+    /// </summary>
+    public bool FullTestsInGateOnly { get; init; }
 }
 
 public sealed record GateConfig
@@ -285,6 +291,12 @@ public sealed record GateConfig
 
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];
+
+    /// <summary>
+    /// Glob patterns that mark a file as documentation. A change that touches only tests and documentation does not
+    /// need a new test line (<see cref="RequireTestChange"/>); size limits and path rules still count these files.
+    /// </summary>
+    public IReadOnlyList<string> DocPaths { get; init; } = ["docs/**", "**/*.md", "*.md"];
 
     /// <summary>When non-test code changed, at least one test file must change too.</summary>
     public bool RequireTestChange { get; init; } = true;
@@ -552,5 +564,8 @@ public sealed record ModulesConfig
 public sealed record ModuleConfig
 {
     public string Type { get; init; } = "none";
+
+    /// <summary>Each value is a string; a list in the file is kept as its JSON text (<see cref="ModuleSettingsConverter"/>).</summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(ModuleSettingsConverter))]
     public IReadOnlyDictionary<string, string> Settings { get; init; } = new Dictionary<string, string>();
 }

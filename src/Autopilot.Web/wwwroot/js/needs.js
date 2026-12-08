@@ -54,7 +54,12 @@ export async function triageAndWait(key, id, stopped, onState) {
  * `only` shows just that one question without the page header (the Inbox and the Pipeline panel use this); `onChange`
  * runs after a card was redrawn. `quiet` draws nothing when there is no question, instead of the empty-state card.
  */
-export async function render({ view, key, only = null, onChange = null, quiet = false, openOnly = false }) {
+/**
+ * `inBar` (the next-step bar of the task panel, #853): no checkbox and no "Open task"; two buttons say what happens after
+ * the answer: "Save and continue" (blue) triages the task again and goes on, "Only save the answer" just stores it, and
+ * "Change the task text instead ✎" asks the panel to open the edit form (data-action="edit-task-text").
+ */
+export async function render({ view, key, only = null, onChange = null, quiet = false, openOnly = false, inBar = false }) {
   const holder = h('div');
   const list = h('div', { class: 'stack' });
   const top = h('div');
@@ -74,8 +79,8 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
   function header(items) {
     const answered = items.filter(i => i.canAnswer && i.answer && i.stale);
     if (only !== null) {
-      // A quiet card with nothing to answer draws nothing at all, not even this choice.
-      if (quiet && !items.length) { clear(top); return; }
+      // A quiet card with nothing to answer draws nothing at all, not even this choice. In the bar the buttons choose.
+      if (inBar || (quiet && !items.length)) { clear(top); return; }
       clear(top).append(h('label', { class: 'check-row' }, continueBox, h('span', {}, 'After an answer is saved, triage the task again and put it in the pool.')));
       return;
     }
@@ -84,8 +89,8 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
         h('div', {}, h('h1', {}, 'Needs a person'),
           h('p', {}, 'Triage could not decide these alone. Pick an answer or write one: it is stored on the task, so the next triage and the agent read it.')),
         h('div', { class: 'row' },
-          h('button', { type: 'button', onclick: () => refresh().catch(e => toast(e.message, true)) }, 'Refresh'),
-          h('button', { type: 'button', class: 'primary', disabled: !answered.length || batchRunning, title: 'Triage every task that has an answer and put it in the pool', onclick: ev => triageAll(ev.currentTarget, answered) },
+          h('button', { type: 'button', class: 'bt', onclick: () => refresh().catch(e => toast(e.message, true)) }, 'Refresh'),
+          h('button', { type: 'button', class: 'bt p', disabled: !answered.length || batchRunning, title: 'Triage every task that has an answer and put it in the pool', onclick: ev => triageAll(ev.currentTarget, answered) },
             answered.length ? `Triage all answered (${answered.length})` : 'Triage all answered'))),
       h('label', { class: 'check-row' }, continueBox, h('span', {}, 'After an answer is saved, triage the task again and put it in the pool.')));
   }
@@ -151,7 +156,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
 
   function makeCard(first) {
     let item = first;
-    const element = h('section', { class: 'card stack need' });
+    const element = h('section', { class: inBar ? 'stack need nb-need' : 'card stack need' });
     const note = h('textarea', { rows: 3, placeholder: 'Or write your own answer, or add a note to the option you pick', 'aria-label': 'Your answer or note', oninput: () => writeDraft(key, item.id, note.value) });
     note.value = readDraft(key, item.id);
     const statusLine = h('p', { class: 'muted small', role: 'status' });
@@ -161,14 +166,14 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
 
     const status = text => { statusLine.textContent = text || ''; };
 
-    async function save(index) {
+    async function save(index, cont = continueBox.checked) {
       if (working) return;
       const text = answerText(index, index === null ? '' : item.options[index], note.value);
       if (!text) { toast('Pick an option or write an answer first.', true); return; }
       working = true; paintButtons();
       try {
         const path = `${base(key)}/tasks/${encodeURIComponent(item.id)}/`;
-        if (continueBox.checked) {
+        if (cont) {
           const result = await post(path + 'answer-and-continue', index === null ? { text } : { text, option: index + 1 });
           writeDraft(key, item.id, ''); note.value = ''; chosen = null;
           toast('Answer saved. The task is in the pool.');
@@ -226,14 +231,29 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
             rec ? h('span', { class: 'badge info' }, 'Recommended') : null);
         })));
       }
+      if (inBar) {
+        put(buttonsHost, note,
+          h('div', { class: 'row nb-answer' },
+            h('button', { type: 'button', class: 'bt p', 'data-action': 'save-and-continue', disabled: working, onclick: () => save(chosen, true) }, 'Save and continue'),
+            h('button', { type: 'button', class: 'bt', 'data-action': 'save-answer-only', disabled: working, onclick: () => save(chosen, false) }, 'Only save the answer'),
+            h('button', { type: 'button', class: 'bt g', 'data-action': 'edit-task-text' }, 'Change the task text instead ✎')));
+        return;
+      }
       put(buttonsHost, note,
         h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'primary', disabled: working, onclick: () => save(chosen) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
-          item.stale && !continueBox.checked ? h('button', { type: 'button', disabled: working, onclick: async () => { working = true; paintButtons(); await triageLater(); working = false; paintButtons(); } }, 'Triage again') : null,
-          h('a', { class: 'btn', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
+          h('button', { type: 'button', class: 'bt p', disabled: working, onclick: () => save(chosen) }, continueBox.checked ? 'Save and continue' : 'Save answer'),
+          item.stale && !continueBox.checked ? h('button', { type: 'button', class: 'bt', disabled: working, onclick: async () => { working = true; paintButtons(); await triageLater(); working = false; paintButtons(); } }, 'Triage again') : null,
+          h('a', { class: 'bt', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
     }
 
     function paint() {
+      if (inBar) {
+        // The bar says the title and the state; the card is the question, the options and the answer buttons.
+        put(clear(element), h('p', { class: 'prewrap question', 'data-part': 'bar-question' }, item.question), statusLine,
+          item.canAnswer ? buttonsHost : h('p', { class: 'muted' }, 'This task lives in the tracker. Answer in a comment there.'));
+        paintButtons();
+        return;
+      }
       const answerNode = item.answer ? h('div', { class: 'comment' }, h('div', { class: 'who' }, 'Your answer'), h('div', { class: 'body prewrap' }, item.answer)) : null;
       put(clear(element),
         h('div', { class: 'row between' }, h('h2', {}, `#${item.id} ${item.title}`),
