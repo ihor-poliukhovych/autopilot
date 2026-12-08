@@ -333,8 +333,9 @@ public sealed class PipelineStepsTests
               present: full !== null && full.attrs['data-part'] === 'log',
               groups: full.kids.length,
               heading: full.kids[0].kids[0].text(),
-              line: full.kids[0].kids[1].kids[0].text(),
-              lineClass: full.kids[0].kids[1].kids[0].className,
+              // A succeeded line sits in the folded body of its fold row (task 674): group > log box > fold group > [button, body] > line.
+              line: full.kids[0].kids[1].kids[0].kids[1].kids[0].text(),
+              lineClass: full.kids[0].kids[1].kids[0].kids[1].kids[0].className,
             };
             console.log(JSON.stringify(out));
             """;

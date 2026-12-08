@@ -1,7 +1,8 @@
 import { get, post, put as putJson, del } from './api.js';
 import { releaseUrl } from './release.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
-import { h, clear, put, toast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
+import { RESUMED } from './nextbar.js';
+import { h, clear, put, toast, undoToast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
@@ -85,16 +86,6 @@ function moreMenu(items, act, { label = 'More actions', open = false, onToggle =
   return wrap;
 }
 
-/** A toast with Undo for 10 s, instead of "Are you sure?" (as Close task in the task panel). */
-function undoToast(message, undo) {
-  const box = globalThis.document && document.getElementById('toasts');
-  if (!box) return;
-  const it = h('div', { class: 'toast', 'data-part': 'undo-toast' }, message, ' ',
-    h('button', { type: 'button', class: 'bt', 'data-action': 'undo', onclick: async () => { it.remove(); await undo(); } }, 'Undo'));
-  box.append(it);
-  setTimeout(() => it.remove(), 10000);
-}
-
 const panelHead = (title, count, ...right) => h('div', { class: 'w-head' }, h('h2', {}, title),
   count != null ? h('span', { class: 'n' }, String(count)) : null, h('span', { class: 'sub' }, right));
 
@@ -162,15 +153,18 @@ export async function render({ view, key, rest = [] }) {
   const guide = h('div', { class: 'pool-signin-guide', 'data-part': 'pool-signin-guide', hidden: true });
   let headMenuOpen = false;
 
+  // A pause has a way back (task 674): Undo calls POST pool/resume. The toast shows only after the pause request succeeded.
+  const pauseUndo = text => undoToast(text, () => post(`${base(key)}/pool/resume`), { done: RESUMED, after: () => refresh(true) });
+
   async function pauseNow() {
     const ok = await ask({ title: 'Pause now?', confirm: 'Pause now', danger: true, body: [
       h('p', {}, 'Stops the running agents at once. Their work is saved and Resume goes on from it.')] });
     if (!ok) return;
-    try { await post(`${base(key)}/pool/pause`, { now: true }); await refresh(true); } catch (e) { toast(e.message, true); }
+    try { await post(`${base(key)}/pool/pause`, { now: true }); pauseUndo('The pool is pausing.'); await refresh(true); } catch (e) { toast(e.message, true); }
   }
 
   async function headAction(action) {
-    if (action === 'pause') { try { await post(`${base(key)}/pool/pause`); await refresh(true); } catch (e) { toast(e.message, true); } }
+    if (action === 'pause') { try { await post(`${base(key)}/pool/pause`); pauseUndo('The pool is paused. Running tasks finish.'); await refresh(true); } catch (e) { toast(e.message, true); } }
     else if (action === 'pause-now') await pauseNow();
     else if (action === 'resume') await resumeNow();
     else if (action === 'run') await runPool(runPoolButton(items.length, status?.pause).resume);
@@ -653,7 +647,7 @@ export async function render({ view, key, rest = [] }) {
   }
 
   async function load() {
-    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(`${base(key)}/insights`).catch(() => null)]);
+    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(releaseUrl(key, `${base(key)}/insights`)).catch(() => null)]);
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;

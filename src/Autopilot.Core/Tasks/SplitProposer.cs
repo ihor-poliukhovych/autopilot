@@ -17,7 +17,8 @@ public sealed class SplitProposer(IAgentRunner runner, string workingDirectory, 
     public const string SystemPrompt =
         "You split a large task into small child tasks that can each be done and reviewed on their own. " +
         "Keep the order in which the children should be done. Give each child a short title, a body that says what " +
-        "to do and how to know it is done, optional labels, and the path globs it is expected to change.";
+        "to do and how to know it is done, optional labels, and the path globs it is expected to change. " +
+        "Each path is one glob only, such as src/Billing/** or tests/Billing.Tests/BillTests.cs: no notes, parentheses or free text.";
 
     public const string Schema = """
         {
@@ -31,7 +32,7 @@ public sealed class SplitProposer(IAgentRunner runner, string workingDirectory, 
                   "title": { "type": "string" },
                   "body": { "type": "string" },
                   "labels": { "type": "array", "items": { "type": "string" } },
-                  "paths": { "type": "array", "items": { "type": "string" } }
+                  "paths": { "type": "array", "items": { "type": "string", "description": "one glob, such as src/Billing/**, with no notes or spaces" } }
                 },
                 "required": ["title"]
               }

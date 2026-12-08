@@ -391,6 +391,14 @@ public static class PipelineCommands
             }
         }
 
+        if (result.Decision is { Limits.Count: > 0 } limited)
+        {
+            foreach (var limit in limited.Limits)
+            {
+                await output.WriteLineAsync($"  Limit: {limit.Text}").ConfigureAwait(false);
+            }
+        }
+
         if (result.Decision is { Warnings.Count: > 0 } warned)
         {
             foreach (var warning in warned.Warnings)

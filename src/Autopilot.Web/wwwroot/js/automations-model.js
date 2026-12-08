@@ -109,17 +109,31 @@ export const TEMPLATES = [
   { key: 'nightly-docs', label: 'Nightly docs cleanup', name: 'Nightly docs cleanup', repeat: 'daily', at: '03:00',
     prompt: 'Read the documentation of this repository (README, docs/) and fix what is out of date or wrong against the code: renamed files, commands that no longer exist, broken links. Change only documentation. Finish with a short list of what you changed, or say that nothing needed a change.' },
   { key: 'daily-exceptions', label: 'Daily exception check', name: 'Daily exception check', repeat: 'daily', at: '08:30',
-    prompt: 'Check the exceptions and errors of this project from the last 24 hours (logs, the error tracker, or the sources named in the project docs). Group them by cause and say which are new. If something needs a person, say so on the first line with the word "blocked".' },
+    prompt: 'Check the exceptions and errors of this project from the last 24 hours (logs, the error tracker, or the sources named in the project docs). Group them by cause and say which are new. If something needs a person, start your answer with the word "blocked" and say what.' },
   { key: 'weekly-report', label: 'Weekly report of pool results and usage', name: 'Weekly pool report', repeat: 'mon', at: '08:00',
     prompt: 'Write a short report of the last 7 days of the Autopilot pool in this project: tasks merged, parked or failed, the cost of the runs, and the usage. Read the pool report files and the workspace logs. Put the report in the final answer.' },
-  { key: 'stale-tasks', label: 'Stale task reminder', name: 'Stale task reminder', repeat: 'weekdays', at: '09:00',
-    prompt: 'List the open tasks of this project that were not updated in 14 days: number, title, last change. Say for each whether it looks still wanted. Do not change any task.' },
+  // The same text as docs/schedules/stale-task-triage.md.
+  { key: 'stale-tasks', label: 'Stale task triage', name: 'Stale task triage', repeat: 'mon', at: '09:00', model: 'claude-sonnet-5-5', timeLimitMinutes: 20,
+    prompt: 'List the open tasks of the project dev-autopilot that were not updated for 14 days and are not in the pool. Read them with these commands only, exactly as written: autopilot task list --project dev-autopilot, then autopilot task show <number> --project dev-autopilot for each task you need to look at (replace <number> with the task number), and autopilot pool status --project dev-autopilot to see which tasks are in the pool. Use no pipes, no chaining and no other command. You may not change any task: this run only reads. Skip every task that was updated in the last 14 days, every task in the pool, and every task that is not open. For each task that is left, write one line with its number, its title, the date of its last change, and one suggestion: keep, close or split, followed by one line saying why. If no task is left, say so in one line.' },
+  { key: 'close-merged', label: 'Close merged tasks', name: 'Close merged tasks', repeat: 'daily', at: '07:30',
+    prompt: 'Run the command autopilot task close-merged --project <key> --yes (replace <key> with the key of this project; no quotes, pipes or dollar signs). Then report the tasks it closed, one line each with the number and the title, or say in one line that nothing was closed. If the command fails, start your answer with the word "blocked" and say what failed.' },
+  // The same text as docs/schedules/pool-run-report.md. An event template names no repeat or time.
+  { key: 'pool-run-report', label: 'Pool run report', name: 'Pool run report', eventKind: 'pool-run-finished', model: 'claude-sonnet-5-5', timeLimitMinutes: 15,
+    prompt: 'Write a short report of the Autopilot pool run that just finished in the project dev-autopilot. Read it with these three commands only, exactly as written: autopilot pool status --project dev-autopilot, then autopilot runs --project dev-autopilot, then autopilot task list --project dev-autopilot. Use no pipes, no chaining and no other command. The report lists the tasks merged, the tasks parked and the tasks failed in that run, each with its number and title, then the cost of the run, then what waits for a person. If something waits for a person, the first line of your answer must start with the word blocked and say what waits. Otherwise start with a plain summary line. Keep the report short.' },
+  // The same text as docs/schedules/github-intake.md.
+  { key: 'github-intake', label: 'GitHub intake', name: 'GitHub intake', repeat: 'weekdays', at: '08:00', model: 'claude-sonnet-5-5', timeLimitMinutes: 10,
+    prompt: 'Run the command autopilot intake github --project dev-autopilot (no quotes, pipes or chaining). Then report each issue that became a task, one line each with the number and the title, or say in one line that nothing was new. If the command fails, start your answer with the word "blocked" and say what failed.' },
 ];
 
 /** The body of the form when a template is picked: only fields the template names. */
 export function templateFill(key) {
   const t = TEMPLATES.find(x => x.key === key);
-  return t ? { name: t.name, prompt: t.prompt, repeat: t.repeat, at: t.at } : null;
+  if (!t) return null;
+  const fill = { name: t.name, prompt: t.prompt };
+  for (const k of ['repeat', 'at', 'eventKind', 'model', 'timeLimitMinutes']) {
+    if (t[k] !== undefined) fill[k] = t[k];
+  }
+  return fill;
 }
 
 /** The repeat the form chose: daily, weekdays, days such as "mon,wed", or none. */

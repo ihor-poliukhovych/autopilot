@@ -34,6 +34,7 @@ public sealed class TaskRowTests
               inInner: find(kids[1], e => has(e, 'cc')).map(e => e.attrs['data-id']),
               bar: find(find(box, e => has(e, 'cg'))[0], e => has(e, 'tt-prog')).map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']).join(),
               sum: text(find(box, e => has(e, 'cg-sum'))[0]),
+              tip: find(find(box, e => has(e, 'cg'))[0], e => has(e, 'tt-prog')).map(e => e.attrs.title + '|' + e.attrs['aria-valuetext']).join(),
             }));
             """);
         if (r is not { } v) return;
@@ -45,7 +46,9 @@ public sealed class TaskRowTests
         Assert.Contains("2", v.GetProperty("inFirst").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["4"], v.GetProperty("inInner").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("1/3", v.GetProperty("bar").GetString());
-        Assert.Equal("1/3", v.GetProperty("sum").GetString());
+        // Task 838: no "1/3" beside the bar on the phone either; the words are its tooltip and aria-valuetext.
+        Assert.Equal("", v.GetProperty("sum").GetString());
+        Assert.Equal("1 of 3 done|1 of 3 done", v.GetProperty("tip").GetString());
     }
 
     [Fact]

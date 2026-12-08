@@ -129,16 +129,42 @@ export function gateLimitProblems(draft, original) {
   return problems;
 }
 
+/** The preset dropdown (the names of gate.presets) and the two limits. Choosing a preset fills the limits. */
+function gateLimitFields(draft) {
+  const presets = draft.gatePresets ?? {};
+  const inputs = {};
+  const rows = GATE_LIMITS.map(l => {
+    const f = limitField(draft, l);
+    inputs[l.path] = f.input;
+    return f.el;
+  });
+  const preset = h('select', { 'aria-label': 'Gate preset', 'data-role': 'gatePreset' },
+    h('option', { value: '' }, 'none (built-in defaults)'),
+    ...Object.keys(presets).map(n => h('option', { value: n }, `${n} (${presets[n].maxFilesChanged} files, ${presets[n].maxSourceLinesChanged} source lines)`)));
+  preset.value = Object.keys(presets).find(n => n.toLowerCase() === (draft.gatePreset ?? '').toLowerCase()) ?? '';
+  preset.addEventListener('change', () => {
+    draft.gatePreset = preset.value;
+    const chosen = presets[preset.value] ?? Object.fromEntries(GATE_LIMITS.map(l => [l.path, l.def]));
+    for (const l of GATE_LIMITS) { draft[l.path] = chosen[l.path]; inputs[l.path].value = chosen[l.path]; }
+  });
+  return [
+    wizardField('Gate preset', preset,
+      'A named set of the two limits (gate.presets in autopilot.json). Choosing one fills the limits below; a number you change is saved as the project setting. ' +
+      'A task can override a limit with the label gate:files=N or gate:source=N.'),
+    ...rows,
+  ];
+}
+
 function limitField(draft, l) {
   const input = h('input', { type: 'number', step: 1, 'aria-label': l.label });
   input.value = draft[l.path];
   const loaded = draft[l.path];
   input.addEventListener('input', () => { draft[l.path] = input.value === '' ? NaN : Number(input.value); });
-  return wizardField(l.label, input, [`Default ${l.def}. A change over the limit goes to a person (needs-human).`,
+  return { input, el: wizardField(l.label, input, [`Default ${l.def}. A change over the limit goes to a person (needs-human).`,
     `Current value ${loaded}. Allowed when saving: whole numbers from ${l.min} to ${l.max}. ` +
     `The gate stops a larger change and sends it to a person instead of making a draft for review. ${l.example} ` +
     'A larger limit loosens this review check: bigger changes pass the gate without a closer look, and the change is recorded in the history. ' +
-    'Press Check to compare the limit with the recent merged changes of this repository.']);
+    'Press Check to compare the limit with the recent merged changes of this repository.']) };
 }
 
 /** Help of "Changed source code must come with a test change", with an example of what it blocks. */
@@ -461,7 +487,7 @@ export const STEPS = [
           wizardField('Email', text(draft, 'identity.email'), 'An address without spaces, for example autopilot@localhost.'))),
         role('Triage', 'triage'), role('Implementer', 'implementer'), role('Reviewer', 'reviewer'),
         h('fieldset', {}, h('legend', {}, 'Limits the gate enforces'), h('div', { class: 'form-grid' },
-          ...GATE_LIMITS.map(l => limitField(draft, l)),
+          ...gateLimitFields(draft),
           check(draft, 'requireTestChange', 'Changed source code must come with a test change', TEST_CHANGE_HELP))));
     },
   },

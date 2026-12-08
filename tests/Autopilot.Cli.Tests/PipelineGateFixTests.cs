@@ -45,7 +45,16 @@ public sealed class PipelineGateFixTests
 
         /// <summary>The real merge gate decides instead of the short one of these tests.</summary>
         public bool RealGate { get; set; }
+
+        /// <summary>The short gate passes with a tests.count warning of this text.</summary>
+        public string? GateWarning { get; set; }
         public int Gates { get; set; }
+
+        /// <summary>The branch of the one defined release "A"; null defines no release. The run's base is the project's.</summary>
+        public string? ReleaseBranch { get; set; }
+
+        /// <summary>The task carries the label of release "A".</summary>
+        public bool TaskInRelease { get; set; }
         public List<(string Id, DateTimeOffset Started, TimeSpan Waited)> Waits { get; } = [];
         public StringWriter Log { get; } = new();
 
@@ -97,7 +106,10 @@ public sealed class PipelineGateFixTests
             findings.Add(new("evidence.review", $"The reviewer said {input.Evidence.Review?.Verdict}, not Approve."));
         }
 
-        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings);
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings)
+        {
+            Warnings = world.GateWarning is { } warning ? [new GateFinding("tests.count", warning)] : [],
+        };
     }
 
     private static async Task<(TestRepo Repo, AutopilotPipeline Pipeline, World World, Autopilot.Core.Runs.AgentRunStore Store)> SetupAsync(World world)
@@ -106,6 +118,11 @@ public sealed class PipelineGateFixTests
         if (world.AcceptanceCoveredFromReviewerRun > 0)
         {
             repo.Write(".autopilot/tasks/001-add.md", $"# Add numbers\nCalc.Add(a, b) should return a + b.\n\n## Acceptance tests\n\n- {AcceptanceTest}\n");
+        }
+
+        if (world.TaskInRelease)
+        {
+            repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nLabels: release:A\nCalc.Add(a, b) should return a + b.\n");
         }
 
         var runner = new FakeAgentRunner((request, _) =>
@@ -153,7 +170,9 @@ public sealed class PipelineGateFixTests
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
             ProjectRoot = repo.Root,
-            Config = PipelineTests.Config,
+            Config = world.ReleaseBranch is { } releaseBranch
+                ? PipelineTests.Config with { Releases = new ReleasesConfig { Items = [new ReleaseConfig { Name = "A", Branch = releaseBranch, State = ReleaseStates.Current }] } }
+                : PipelineTests.Config,
             WorkItems = new LocalWorkItemSource(repo.Root),
             Runner = runner,
             Publisher = new LocalPublisher(repo.Root),
@@ -343,6 +362,70 @@ public sealed class PipelineGateFixTests
         Assert.Contains(notBuilt, world.Log.ToString(), StringComparison.Ordinal);
         Assert.Contains(notBuilt, File.ReadAllText(Path.Combine(runFolder, "REJECTED.md")), StringComparison.Ordinal);
         Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+    }
+
+    [Fact]
+    public async Task A_gate_warning_is_written_to_the_gate_log()
+    {
+        const string text = "Test count dropped 120 -> 105: removed Ns.A.One, Ns.A.Two";
+        var (repo, pipeline, _, _) = await SetupAsync(new World { GateWarning = text });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(GateOutcome.Passed, result.Decision!.Outcome);
+        var log = File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "gate-log.txt"));
+        Assert.Contains("[tests.count] " + text, log, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_target_that_is_not_the_task_s_release_branch_is_in_the_evidence_and_changes_nothing_else()
+    {
+        var (repo, pipeline, _, _) = await SetupAsync(new World { ReleaseBranch = "release/A", TaskInRelease = true });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Empty(result.Decision!.Findings);
+        var warning = $"The pull request targets {PipelineTests.Config.BaseBranch}, but the task belongs to release A (release/A).";
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+        using var evidence = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(runFolder, "evidence.json")));
+        Assert.Equal(warning, evidence.RootElement.GetProperty("targetWarning").GetString());
+        Assert.Contains(warning, File.ReadAllText(Path.Combine(runFolder, "gate-log.txt")), StringComparison.Ordinal);
+        Assert.Contains("- Warning: " + warning, File.ReadAllText(Path.Combine(runFolder, "PULL_REQUEST.md")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rejected_change_with_another_target_says_so_in_REJECTED_md_and_not_as_a_finding()
+    {
+        var (repo, pipeline, _, _) = await SetupAsync(new World { ReleaseBranch = "release/A", TaskInRelease = true, SizeFails = true });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal("scope.files", Assert.Single(result.Decision!.Findings).RuleId);
+        var rejected = File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "REJECTED.md"));
+        Assert.Contains("## Gate warning", rejected, StringComparison.Ordinal);
+        Assert.Contains("belongs to release A (release/A)", rejected, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, true)] // the target is the release's branch
+    [InlineData(false, false)] // the task has no release
+    public async Task No_target_warning_for_a_matching_target_or_a_task_without_a_release(bool inRelease, bool matching)
+    {
+        var branch = matching ? PipelineTests.Config.BaseBranch : "release/A";
+        var (repo, pipeline, _, _) = await SetupAsync(new World { ReleaseBranch = branch, TaskInRelease = inRelease });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+        Assert.DoesNotContain("targetWarning", File.ReadAllText(Path.Combine(runFolder, "evidence.json")), StringComparison.Ordinal);
+        Assert.DoesNotContain("belongs to release", File.ReadAllText(Path.Combine(runFolder, "gate-log.txt")), StringComparison.Ordinal);
+        Assert.DoesNotContain("belongs to release", File.ReadAllText(Path.Combine(runFolder, "PULL_REQUEST.md")), StringComparison.Ordinal);
     }
 
     [Fact]

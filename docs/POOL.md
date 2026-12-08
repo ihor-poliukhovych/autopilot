@@ -171,10 +171,12 @@ applies at once.
 Retries and the re-check give a failing task new attempts, and without a total a task can loop put-back, failure,
 put-back for days. So each task has a budget, counted in the workspace from `pool_agent_runs` for that task: at most
 `budget.taskRuns` work runs (implement, retry and research; triage and master runs do not count) and at most
-`budget.taskHours` hours since its first work run. The task card shows the use in its meta line, for example
-"budget 3 of 8 runs, 5 of 24 hours".
+`budget.taskHours` hours of active time since its first work run. Time it is parked, queued for a slot, held by the
+master's decision window, paused for the usage limit or waiting for another task's gate does not count (ADR 0090). The
+task card shows the use in its meta line, for example "budget 3 of 8 runs, active 5 of 24 h (wall 96 h)".
 
-In an unattended run a task whose budget is used up does not run again, and the re-check never puts it back. Instead
+In an unattended run a task whose budget is used up does not run again, and the re-check does not put it back (except a
+task parked for its time alone whose active time is under the cap). Instead
 the pool master chooses its final outcome once, from a closed list:
 
 - **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
@@ -232,6 +234,37 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   shows the same on the implementer chip of the task ("Implementer 2 (slice 2 of 4: <title>)").
 - **Nothing in the tracker.** No item is created or closed in GitHub, Azure DevOps or any other tracker.
 
+### Gate size limits: presets, task labels, precedence
+
+The gate has two size limits, both for code outside tests: files (`gate.maxFilesChanged`, default 6) and added plus
+removed lines (`gate.maxSourceLinesChanged`, default 150). Test lines have no limit. Each of the two comes from the
+first of these that sets it:
+
+1. **A label on the task** ("task label").
+2. **The project's own value** in `autopilot.json` ("project setting"). It counts only when it differs from the
+   preset's value (or, with no preset, from the default).
+3. **The project's preset**, `gate.preset` ("preset normal").
+4. **The built-in default** ("default").
+
+**Presets.** The built-in presets are `small` (3 files, 80 source lines), `normal` (6, 150: the defaults) and `large`
+(15, 600). A file may change them or add its own, and changing only `gate.preset` changes the limits:
+
+```json
+"gate": { "preset": "huge", "presets": { "huge": { "maxFilesChanged": 40, "maxSourceLinesChanged": 1500 } } }
+```
+
+An unknown preset name or a value of 0 or less is refused.
+
+**Task labels.** `gate:files=40` and `gate:source=1500` set that limit for one task. Only labels count: text in the
+task is never read, and the agent working a task cannot change its labels, so it cannot raise its own limit. A value
+that is not a whole number greater than 0 is ignored with a warning in the run log and the gate result, and the next
+source applies. A label limit is the whole limit: the slice multiplier below applies only to the other sources.
+
+**Where to see and edit them.** The gate result and the task page show "40 of 40 files (preset normal)". The Settings
+page (section Agent) and the setup wizard have a preset dropdown; the wizard writes only `gate.preset`. A number that
+differs from the preset is saved as the project setting. The merge gate, the gate-limit hints, the triage size prompt
+and the quality page all use these resolved limits.
+
 ### The size limit with slices
 
 The gate's size limits (`gate.maxFilesChanged`, default 6, and `gate.maxSourceLinesChanged`, default
@@ -246,7 +279,7 @@ N times as much, so a planned task is not rejected for its size. The multiplier 
 | Setting | Meaning |
 | --- | --- |
 | `gate.commandTimeoutMinutes` | How long one gate setup, build or test command may run on a clean checkout. Default 30, between 1 and 1440 (`ConfigLoader` refuses anything else). A command that runs out of it is an infrastructure stop: the task stays queued, no retry is used, no test finding is made, and the pool pauses like for any network error. See `docs/GATE.md`. |
-| `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
+| `gate.maxSliceMultiplier` | The most a slice plan multiplies the two size limits by. Default 4. A task with N slices gets min(N, this) times the limits: with the defaults a 3-slice plan allows 18 files and 450 lines, and a 6-slice plan allows 24 files and 600 lines. A task without a plan keeps the plain limits, and a limit set by a task override (`files=`, `source=`) is never multiplied. `ConfigLoader` refuses a value below 1. Set it to 1 to keep the plain limits for planned tasks too. |
 
 When the gate refuses a planned task for its size, its finding names the slice count, for example
 "(3 slices)".
@@ -444,7 +477,8 @@ are working finish first. Rules:
   The first conflict uses no retry; a second one uses one of the `onFailure` retries, and after the
   last one the task is parked;
 - in `strict` mode, two tasks that may write the same files do not run together. A task's write paths are the globs in
-  a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`), else the expected
+  a `Paths:` line of its text (`Paths: src/Billing/**, tests/Billing.Tests/**`; a note in parentheses is read as
+  globs, so `src/X (a.cs, b.cs)` means `src/X/a.cs, src/X/b.cs` and `src/X (settings page)` means `src/X/**`), else the expected
   write paths triage stored for it (`writePaths`, a structured field), else the project's
   `writablePaths`, which overlaps almost everything and so serializes the task. A task that is not
   triaged yet falls back to the project's paths until its triage finishes, then the pool looks again.

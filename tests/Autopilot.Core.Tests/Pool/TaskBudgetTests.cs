@@ -245,7 +245,7 @@ public sealed class TaskBudgetTests : IDisposable
         var use = TaskBudget.Of(_state, budget, "762", now);
         Assert.Equal(TimeSpan.FromMinutes(27), use.Waited);
         Assert.False(use.HoursUsedUp);
-        Assert.Equal("23 of 24 hours", use.Text);
+        Assert.Equal("active 23.7 of 24 h (wall 24.1 h)", use.Text);
         Assert.False(TaskBudget.All(_state, budget, now)["762"].UsedUp);
         // The clock goes on: 18 minutes later the task's own time is 24 hours and one minute.
         Assert.True(TaskBudget.Of(_state, budget, "762", now.AddMinutes(18)).HoursUsedUp);
@@ -280,7 +280,124 @@ public sealed class TaskBudgetTests : IDisposable
 
         Assert.Empty(implemented);
         Assert.Single(_master.BudgetAsked);
-        Assert.Contains("24 of 24 hours", _master.BudgetAsked[0].Budget, StringComparison.Ordinal);
+        Assert.Contains("active 24 of 24 h (wall 25 h)", _master.BudgetAsked[0].Budget, StringComparison.Ordinal);
+    }
+
+    // ---------- only active time counts (task 817) ----------
+
+    private static readonly PoolBudgetConfig Day = new() { TaskRuns = null, TaskHours = 24 };
+
+    private void Step(string id, DateTimeOffset from, TimeSpan took)
+    {
+        var steps = new AgentRunStore(_workspace, "demo");
+        var step = steps.Start(id, AgentRunRoles.Implementer, null, null, null, from);
+        steps.Finish(step, from + took, true, TokenUsage.Zero, null, null, null);
+    }
+
+    [Fact]
+    public void A_task_with_one_short_run_parked_for_30_hours_and_queued_again_is_not_used_up()
+    {
+        var start = _clock.GetUtcNow();
+        _state.CountAgentRun("665", "implement", start);
+        _state.Park("665", null, "A question for a person.", start.AddMinutes(15));
+        _state.RemoveParked("665");
+        _state.StartTaskIdle("665", TaskWaitKinds.Queued, start.AddHours(30));
+        var now = start.AddHours(31);
+
+        var use = TaskBudget.Of(_state, Day, "665", now);
+
+        Assert.False(use.HoursUsedUp);
+        Assert.False(use.UsedUp);
+        Assert.Equal("active 0.2 of 24 h (wall 31 h)", use.Text);
+        _state.EndTaskIdle("665", now);
+        Assert.Equal([TaskWaitKinds.Parked, TaskWaitKinds.Queued], _state.TaskWaits("665").Select(w => w.Kind));
+        Assert.Equal(use.Text, TaskBudget.All(_state, Day, now)["665"].Text);
+    }
+
+    [Fact]
+    public void Runs_that_together_take_more_than_24_active_hours_use_up_the_hours()
+    {
+        var start = _clock.GetUtcNow();
+        _state.CountAgentRun("9", "implement", start);
+        Step("9", start, TimeSpan.FromHours(13));
+        Step("9", start.AddHours(40), TimeSpan.FromHours(12));
+        _state.AddTaskWait("9", start.AddHours(13), TimeSpan.FromHours(27), TaskWaitKinds.Parked);
+
+        Assert.True(TaskBudget.Of(_state, Day, "9", start.AddHours(52)).HoursUsedUp);
+    }
+
+    [Theory]
+    [InlineData(TaskWaitKinds.Queued)]
+    [InlineData(TaskWaitKinds.UsageLimit)]
+    public void Time_queued_or_paused_for_the_usage_limit_does_not_count(string kind)
+    {
+        var start = _clock.GetUtcNow();
+        _state.CountAgentRun("10", "implement", start);
+        _state.StartTaskIdle("10", kind, start.AddHours(1));
+        _state.EndTaskIdle("10", start.AddHours(30));
+
+        var use = TaskBudget.Of(_state, Day, "10", start.AddHours(31));
+
+        Assert.Equal(TimeSpan.FromHours(2), use.Used);
+        Assert.False(use.UsedUp);
+        Assert.Equal(kind, Assert.Single(_state.TaskWaits("10")).Kind);
+    }
+
+    [Fact]
+    public void A_wait_stored_without_a_kind_is_read_as_a_gate_wait()
+    {
+        using (var connection = _workspace.Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "CREATE TABLE pool_task_waits (project_key TEXT NOT NULL, work_item_id TEXT NOT NULL, started_at TEXT NOT NULL, seconds INTEGER NOT NULL);"
+                + "INSERT INTO pool_task_waits VALUES ('demo', '11', '2026-12-05T08:00:00.0000000+00:00', 60);";
+            command.ExecuteNonQuery();
+        }
+
+        Assert.Equal(TaskWaitKinds.Gate, Assert.Single(_state.TaskWaits("11")).Kind);
+    }
+
+    [Fact]
+    public async Task The_pool_records_the_time_a_task_was_parked_when_it_runs_again()
+    {
+        _config = _config with { Budget = Day };
+        var now = _clock.GetUtcNow();
+        _state.CountAgentRun("12", "implement", now.AddHours(-31));
+        _state.Park("12", null, "A question for a person.", now.AddHours(-30));
+        _state.RemoveParked("12");
+        _pool.Add("12");
+        var implemented = new List<string>();
+
+        await RunAsync(Done, implemented);
+
+        Assert.Equal(["12"], implemented);
+        Assert.Empty(_master.BudgetAsked);
+        Assert.Contains(_state.TaskWaits("12"), w => w.Kind == TaskWaitKinds.Parked && w.Waited == TimeSpan.FromHours(30));
+    }
+
+    [Theory]
+    [InlineData(ParkCode.Budget)]
+    [InlineData(ParkCode.BudgetPending)]
+    public async Task The_recheck_puts_back_an_hours_only_budget_end_whose_active_time_is_under_the_cap(ParkCode code)
+    {
+        _config = _config with { Budget = Day, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        var now = _clock.GetUtcNow();
+        // Parked by the old rule: no waits were recorded, only the run's own step.
+        _state.CountAgentRun("13", "implement", now.AddHours(-96));
+        Step("13", now.AddHours(-96), TimeSpan.FromMinutes(15));
+        _state.Park("13", null, "The task's budget is used up (1 of 8 runs, 24 of 24 hours): its time. Left to a person.", now.AddHours(-2), code);
+        // Really over its hours: it stays.
+        _state.CountAgentRun("14", "implement", now.AddHours(-26));
+        Step("14", now.AddHours(-26), TimeSpan.FromHours(25));
+        _state.Park("14", null, "The task's budget is used up (1 of 8 runs, 24 of 24 hours): its time.", now.AddHours(-1), ParkCode.Budget);
+
+        var made = await Recheck().RunAsync((_, _) => false, (_, _) => null, Limit(), CancellationToken.None);
+
+        Assert.Equal(PoolParkedRecheck.UnderBudgetAnswer, Assert.Single(made, d => d.WorkItemId == "13").Answer);
+        Assert.True(InPool("13"));
+        Assert.False(InPool("14"));
+        Assert.Equal("14", Assert.Single(_state.Parked()).WorkItemId);
+        Assert.Empty(_master.BudgetAsked);
     }
 
     // ---------- the guard ----------
@@ -331,8 +448,8 @@ public sealed class TaskBudgetTests : IDisposable
         var use = TaskBudget.Of(_state, new PoolBudgetConfig(), "8", now);
         Assert.Equal(2, use.Runs);
         Assert.Equal(2, use.Hours);
-        Assert.Equal("2 of 8 runs, 2 of 24 hours", use.Text);
-        Assert.Equal("2 of 8 runs, 2 of 24 hours", TaskBudget.All(_state, new PoolBudgetConfig(), now)["8"].Text);
+        Assert.Equal("2 of 8 runs, active 2 of 24 h (wall 2 h)", use.Text);
+        Assert.Equal("2 of 8 runs, active 2 of 24 h (wall 2 h)", TaskBudget.All(_state, new PoolBudgetConfig(), now)["8"].Text);
 
         _state.ResetTaskBudget("8", now);
         Assert.Equal(0, TaskBudget.Of(_state, new PoolBudgetConfig(), "8", now).Runs);

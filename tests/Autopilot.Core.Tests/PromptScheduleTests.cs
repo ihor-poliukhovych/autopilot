@@ -536,6 +536,7 @@ public sealed class PromptScheduleTests : IDisposable
         store.Add(Hello());
         var agent = new FakeAgent(async (_, ct) =>
         {
+            // pause-allowed: fake agent that works until it is cancelled
             await Task.Delay(Timeout.Infinite, ct);
             return Ok("never");
         });
@@ -559,6 +560,7 @@ public sealed class PromptScheduleTests : IDisposable
         {
             try
             {
+                // pause-allowed: fake agent that works until it is cancelled
                 await Task.Delay(Timeout.Infinite, ct);
             }
             catch (OperationCanceledException)
@@ -651,12 +653,22 @@ public sealed class PromptScheduleTests : IDisposable
     // ---------- needs a look ----------
 
     [Theory]
-    [InlineData("The job stopped at step 3.", true)]
+    [InlineData("Stopped at step 3.", true)]
     [InlineData("HALTED: no access", true)]
-    [InlineData("Access was blocked by the proxy", true)]
-    [InlineData("Работа остановлена", true)]
-    [InlineData("Агент остановил выполнение", true)]
-    [InlineData("Задача остановлен", true)]
+    [InlineData("blocked: cannot read the run folder", true)]
+    [InlineData("**Blocked** - the CLI refused the command", true)]
+    [InlineData("- stopped: no network", true)]
+    [InlineData("## Halted", true)]
+    [InlineData("  `blocked` by the proxy", true)]
+    [InlineData("\r\n\r\nBlocked: no access", true)]
+    [InlineData("Остановлена работа", true)]
+    [InlineData("Остановил выполнение", true)]
+    [InlineData("I found three problems ... the implementer was stopped at 60 minutes", false)]
+    [InlineData("The job stopped at step 3.", false)]
+    [InlineData("Access was blocked by the proxy", false)]
+    [InlineData("Работа остановлена", false)]
+    [InlineData("Report of the day.\nblocked: task 12\nIt was stopped and halted.", false)]
+    [InlineData("Blockedness is fine", false)]
     [InlineData("All good, nothing found.", false)]
     [InlineData("The bus stoppedness is fine", false)]
     [InlineData("", false)]
@@ -672,7 +684,9 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.True(PromptRunRules.NeedsLook(PromptRunStates.Failed, "Checked 12 items."));
         Assert.True(PromptRunRules.NeedsLook(PromptRunStates.Stopped, null));
         Assert.False(PromptRunRules.NeedsLook(PromptRunStates.Running, "stopped"));
-        Assert.Equal("It stopped here.", PromptRunRules.StoppedSummary("Fine so far.\nIt stopped here.\nLast."));
+        Assert.True(PromptRunRules.NeedsLook(PromptRunStates.Failed, "I found three problems."));
+        Assert.True(PromptRunRules.NeedsLook(PromptRunStates.Stopped, "All good."));
+        Assert.Equal("Blocked: no access.", PromptRunRules.StoppedSummary("\n  Blocked: no access.\nIt stopped here.\nLast."));
     }
 
     [Fact]

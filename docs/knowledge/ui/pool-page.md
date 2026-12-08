@@ -77,6 +77,6 @@ would redraw (and drop the focus) on every read.
 
 ## Checking it
 
-Run a second UI on a copy of the workspace (`autopilot ui --port <p> --workspace <copy> --project dev-autopilot`),
+Run a second UI on a copy of the workspace (`autopilot ui --port <p> --workspace <copy> --project autopilot`),
 never Run or Pause on the live page. On a copy the slots turn "interrupted" after a few minutes (no heartbeat), which
 is a handy way to see Put back.

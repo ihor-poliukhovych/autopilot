@@ -125,6 +125,10 @@ export function gateChecks(detail, baseText) {
     g.testCountsKnown ? ` · ${g.testCountBefore} tests before, ${g.testCountAfter} after` : '', g.skipsAdded ? ` · ${g.skipsAdded} skips added` : ''));
   const sizeBad = findings.some(f => /size|file|line/i.test(f.ruleId || f.rule || ''));
   checks.push(lineOf('Size', sizeBad, `${g.filesChanged} files · ${g.sourceLinesChanged} source lines · ${g.testLinesChanged} test lines`));
+  if ((g.limits || []).length) {
+    checks.push(lineOf('Limits', false, h('span', { 'data-part': 'gate-limits' },
+      g.limits.map(l => h('div', {}, `${l.used} of ${l.limit} ${l.name} (${l.source})`)))));
+  }
   const pathBad = findings.some(f => /path|writable|forbidden/i.test(f.ruleId || f.rule || ''));
   checks.push(lineOf('Paths', pathBad, pathBad ? 'Some files are outside the writable paths' : 'All inside the writable paths'));
   if (detail.base) checks.push(lineOf('Base', false, h('code', {}, baseText(detail.base))));

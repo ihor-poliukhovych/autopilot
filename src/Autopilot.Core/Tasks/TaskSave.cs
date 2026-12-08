@@ -32,13 +32,30 @@ public static partial class TaskPaths
     public static string Apply(string? body, IEnumerable<string> paths)
     {
         var text = PathsLine().Replace(body ?? string.Empty, string.Empty).TrimEnd();
-        var list = paths.Select(p => p.Trim().Replace('\\', '/')).Where(p => p.Length > 0).ToList();
+        var list = Globs(paths);
         if (list.Count == 0)
         {
             return text;
         }
 
         return (text.Length == 0 ? string.Empty : text + "\n\n") + "Paths: " + string.Join(", ", list);
+    }
+
+    /// <summary>
+    /// Task 821: the written paths as real globs only, each read by <see cref="Pool.PoolTaskHints.GlobsFrom"/>, so a note
+    /// such as <c>src/X (a.cs, b.cs)</c> never reaches a Paths line.
+    /// </summary>
+    public static IReadOnlyList<string> Globs(IEnumerable<string>? paths) =>
+        [.. (paths ?? []).SelectMany(Pool.PoolTaskHints.GlobsFrom).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Task 821: the text with its Paths lines rewritten as one line of real globs. A text without a Paths line is
+    /// returned as it is.
+    /// </summary>
+    public static string Normalize(string? body)
+    {
+        var text = body ?? string.Empty;
+        return PathsLine().IsMatch(text) ? Apply(text, Pool.PoolTaskHints.PathsFrom(text)) : text;
     }
 
     [GeneratedRegex(@"^[ \t]*Paths[ \t]*:.*(\r?\n|$)", RegexOptions.Multiline | RegexOptions.IgnoreCase)]

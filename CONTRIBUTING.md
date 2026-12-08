@@ -16,6 +16,10 @@ Pull requests are squash-merged, so the **pull request title** becomes the commi
 and must follow the commit format below. A title may start with the Autopilot task id, as the pool's own
 commits and pull requests do in the `id-conventional` style: `#784 fix(gate): keep the last green run`.
 
+## UI changes
+
+UI changes follow the action rules in [docs/knowledge/ui/actions.md](docs/knowledge/ui/actions.md).
+
 ## Integration and pool branches
 
 Never check out an integration or pool branch (`integration/...`) in a folder of your own. Git then refuses to let

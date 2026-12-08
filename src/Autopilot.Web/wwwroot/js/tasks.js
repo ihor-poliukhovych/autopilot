@@ -18,6 +18,7 @@ import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
 import { githubIssue } from './taskedit-lock.js';
+import { takeNewTask } from './newtaskrequest.js';
 import { queuePlace, takeEditRequest, moreMenu, undoToast } from './nextbar.js';
 import { groupModel, selectModel } from './tasks-actions.js';
 
@@ -95,6 +96,13 @@ export async function renderTaskTab(ctx, id, changed, { tree = null, open = null
   if (group && group.counts) return renderGroupPanel(ctx, group, t, open || (() => {}), again, items);
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
+
+/** The word and class of a group's child row: its state on the right of the row (task 787). */
+const groupChildState = ch => (ch.closed || ch.status === 'done') ? ['merged', 'is-merged']
+  : ch.ready ? ['ready', 'is-ready']
+  : ch.status === 'needs you' ? ['waits on you', 'is-waits']
+  : ch.status === 'in progress' ? ['running', 'is-running']
+  : ['not triaged', 'is-idle'];
 
 /**
  * A group's Task tab: description, progress, direct children and the group's row (the panel shows number and title). The row
@@ -249,12 +257,15 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
-      group.children.length
-        ? group.children.map(ch => h('button', { type: 'button', class: 'group-child', 'data-id': String(ch.id), onclick: () => select(ch.id) },
+      group.children.length ? null : h('p', { class: 'muted' }, 'Nothing in this group yet.'),
+      group.children.map(ch => {
+        const [word, cls] = groupChildState(ch);
+        return h('button', { type: 'button', class: 'group-child', 'data-id': String(ch.id), onclick: () => select(ch.id) },
           h('span', { class: 'inbox-id' }, `#${ch.id}`),
           h('span', { class: 'tree-title' }, ch.title),
-          h('span', { class: `tree-status status-${ch.status.replace(/ /g, '-')}` }, ch.status)))
-        : h('p', { class: 'muted' }, 'Nothing in this group yet.')));
+          h('span', { class: `group-state ${cls}`, 'data-part': 'group-child-state' }, word));
+      }),
+      h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
 }
 
 // The segmented triage filter (task 646): plain words; a verdict from older rules is the small refresh mark of the row, not a segment.
@@ -556,6 +567,9 @@ async function renderList(ctx, sel, select) {
   if (phoneQuery && phoneQuery.addEventListener) phoneQuery.addEventListener('change', onPhone);
   sel.reloadList = () => load().catch(() => {});
   await load();
+  // The command palette's "New task" (task 675): open the form, with its title filled when the person typed one.
+  const wanted = takeNewTask(key);
+  if (wanted && data?.localTasks) showAddForm(ctx, holder, load, wanted.title);
   mountLive(live);
   return () => { stopped = true; if (phoneQuery && phoneQuery.removeEventListener) phoneQuery.removeEventListener('change', onPhone); if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
 }
@@ -630,8 +644,8 @@ export async function addToPool(button, key, id, after) {
   });
 }
 
-function showAddForm(ctx, holder, reload) {
-  const title = h('input', { type: 'text', maxlength: 300, required: true });
+function showAddForm(ctx, holder, reload, presetTitle = '') {
+  const title = h('input', { type: 'text', maxlength: 300, required: true, value: presetTitle.slice(0, 300) });
   const body = h('textarea', { rows: 6, placeholder: 'What should change, and how will you know it works?' });
   const labels = h('input', { type: 'text', placeholder: 'optional, comma separated' });
   const images = imageInput(body, { key: ctx.key });

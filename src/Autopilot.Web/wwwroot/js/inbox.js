@@ -1,6 +1,6 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
-import { h, clear, put, toast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
+import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -124,16 +124,6 @@ function moreMenu(id, entries, busy = false) {
   return { button, el: h('div', { class: 'w-more' }, button, menu) };
 }
 
-
-/** A toast with Undo for 10 s, instead of "Are you sure?" (the same as the task panel's Close task). */
-function undoToast(message, undo) {
-  const box = globalThis.document?.getElementById?.('toasts');
-  if (!box) return;
-  const it = h('div', { class: 'toast', 'data-part': 'undo-toast' }, message, ' ',
-    h('button', { type: 'button', class: 'bt', 'data-action': 'undo', onclick: async () => { it.remove(); await undo(); } }, 'Undo'));
-  box.append(it);
-  setTimeout(() => it.remove(), 10000);
-}
 
 /** The filter values of the counters: which rows the page shows. */
 export const FILTERS = ['waits', 'parked', 'questions', 'answered'];
@@ -266,17 +256,15 @@ export async function render({ view, key }) {
       const pid = encodeURIComponent(item.id);
       const note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the agent, e.g. "run only the Web tests"', 'aria-label': `Note for the retry of #${item.id}` });
       // A parked ending that changed nothing (the task was no longer parked) says so instead of a success.
+      // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
       const end = (path, body, message, undo) => async () => {
         try {
           const r = await post(`${base(key)}/pool/parked/${pid}/${path}`, body);
           const changed = !r || Object.values(r).every(v => v !== false);
           if (!changed) toast(`Already handled: #${item.id} is no longer parked.`);
-          else if (undo) undoToast(message, undo); else toast(message);
+          else if (undo) reopenToast(item.id, message); else toast(message);
           await load();
         } catch (e) { toast(e.message, true); }
-      };
-      const reopen = async () => {
-        try { await post(`${base(key)}/tasks/${pid}/reopen`); toast(`#${item.id} is open again.`); await load(); } catch (e) { toast(e.message, true); }
       };
       const tracker = item.trackerUrl !== undefined && item.trackerUrl !== null;
       put(li,
@@ -297,8 +285,8 @@ export async function render({ view, key }) {
               return end('retry', { text }, `#${item.id} is back in the pool with your note.`)();
             } }, 'Retry with a note'),
             moreMenu(item.id, [
-              { label: 'Close as done', action: 'close-done', danger: true, run: end('close-done', undefined, `#${item.id} is closed as done.`, reopen) },
-              { label: 'Close (not needed)', action: 'close-not-needed', danger: true, run: end('close-not-needed', undefined, `#${item.id} is closed.`, reopen) },
+              { label: 'Close as done', action: 'close-done', danger: true, run: end('close-done', undefined, `#${item.id} is closed as done.`, true) },
+              { label: 'Close (not needed)', action: 'close-not-needed', danger: true, run: end('close-not-needed', undefined, `#${item.id} is closed.`, true) },
             ]).el));
       return { el: li, age };
     }
@@ -359,10 +347,13 @@ export async function render({ view, key }) {
   /** Close task with Undo in the toast (no dialog): Undo reopens the task. */
   const closeTask = item => act(item, async () => {
     await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/close`);
-    undoToast(`#${item.id} is closed.`, async () => {
-      try { await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/reopen`); toast(`#${item.id} is open again.`); await load(); } catch (e) { toast(e.message, true); }
-    });
+    reopenToast(item.id, `#${item.id} is closed.`);
   });
+
+  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list (task 674). */
+  function reopenToast(id, message) {
+    undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
+  }
 
   /** The one step of a pause: Sign in when signed out; Resume now (quiet) when it resumes by itself; Resume otherwise. */
   function pauseStep(pause) {
@@ -378,9 +369,7 @@ export async function render({ view, key }) {
     const path = `${base(key)}/inbox/${encodeURIComponent(item.kind)}/${encodeURIComponent(item.id)}`;
     try {
       await post(`${path}/dismiss`);
-      undoToast('Dismissed.', async () => {
-        try { await post(`${path}/restore`); toast('It is back in the Inbox.'); await load(); } catch (e) { toast(e.message, true); }
-      });
+      undoToast('Dismissed.', () => post(`${path}/restore`), { done: 'It is back in the Inbox.', after: () => load() });
       await load();
     } catch (e) { toast(e.message, true); }
   };

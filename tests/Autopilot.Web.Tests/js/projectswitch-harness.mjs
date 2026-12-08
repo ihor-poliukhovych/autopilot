@@ -25,6 +25,7 @@ if (scenario === 'keys') {
     esc: k.listKeyAction('Escape', 1, 3),
     other: k.listKeyAction('a', 1, 3),
     ctrlK: k.isOpenShortcut({ key: 'k', ctrlKey: true }),
+    metaK: k.isOpenShortcut({ key: 'k', metaKey: true }),
     altP: k.isOpenShortcut({ key: 'P', altKey: true }),
     plainK: k.isOpenShortcut({ key: 'k' }),
     remembered: k.rememberedProject(store, projects),

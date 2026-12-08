@@ -40,8 +40,15 @@ public sealed record ProjectTarget(string RepoRoot, string? DataFolder, ProjectR
 /// <summary>The global <c>--project</c> and <c>--workspace</c> options.</summary>
 public sealed class ProjectOptions
 {
-    public ProjectOptions()
+    private readonly TextWriter _notices;
+
+    /// <summary>The note that an old project key was used (<see cref="AliasNote"/>) goes to this writer; default: the error stream.</summary>
+    public static string AliasNote(string alias, string key) =>
+        $"Note: project \"{alias}\" was renamed to \"{key}\". Use --project {key}; the old key still works.";
+
+    public ProjectOptions(TextWriter? notices = null)
     {
+        _notices = notices ?? Console.Error;
         Project = new Option<string>("--project")
         {
             Description = "A registered project key (data lives in the workspace), or a repository folder that has its own .autopilot/. Default: the current folder.",
@@ -77,12 +84,18 @@ public sealed class ProjectOptions
         if (!string.IsNullOrWhiteSpace(value) && ProjectRegistry.IsValidKey(value))
         {
             var workspace = OpenWorkspace(parse);
-            var record = new ProjectRegistry(workspace).Get(value);
-            if (record is not null)
+            var resolved = new ProjectRegistry(workspace).Resolve(value);
+            if (resolved is { } found)
             {
+                var record = found.Project;
+                if (found.ViaAlias is not null)
+                {
+                    _notices.WriteLine(AliasNote(found.ViaAlias, record.Key));
+                }
+
                 if (!Directory.Exists(record.RepositoryFolder))
                 {
-                    throw new UsageException($"The repository folder of project \"{value}\" no longer exists: {record.RepositoryFolder}");
+                    throw new UsageException($"The repository folder of project \"{record.Key}\" no longer exists: {record.RepositoryFolder}");
                 }
 
                 return new ProjectTarget(record.RepositoryFolder, workspace.ProjectFolder(record.Key), record, workspace);

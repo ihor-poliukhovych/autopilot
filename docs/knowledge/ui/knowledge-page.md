@@ -64,7 +64,16 @@ a separator row (`|---|:-:|`), body rows while lines hold a pipe; `\|` is a pipe
 
 ## Not on the page yet
 
-The tree has no dates. Task 760 adds a "Changed this week" group, task 761 a marker for entries not reviewed for long.
+Task 761 adds a marker for entries not reviewed for long.
+
+## Changed this week
+
+`GET /kb/tree` gives each entry its front matter `updated` (`yyyy-MM-dd`, null when missing, unparsable or a folder). The
+list draws a "Changed this week" group (kind key `recent`) before System and the kind groups: entries updated today or in
+the 6 days before (browser's local date), newest first, then title, path. A future or bad date is left out. No recent
+entry, no group. The entries stay in their kind group too and the `N entries` count is unchanged. Each row ends with
+`span.kb-date` (`today`, `yesterday`, else `Dec 4`; the tooltip is `Updated yyyy-MM-dd`). The group opens and closes like the
+others and is remembered under `recent`. Code: `changedThisWeek` in `knowledge-tree.js`; test: scenario `recent` of `kb-harness.mjs`.
 
 ## Reads use a cached view
 
