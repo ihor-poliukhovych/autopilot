@@ -67,7 +67,7 @@ public static class WebUi
         builder.Services.AddSingleton<ScheduleOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
-        builder.Services.AddSingleton(_ => new IntakeOperations(options.IssueReader));
+        builder.Services.AddSingleton<IntakeOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();

@@ -102,18 +102,14 @@ limit).
   switch it on and check it with Run now.
 - Expected cost: $0.2-0.4 a run.
 
-## GitHub intake (task 766)
+## GitHub intake (built-in, #891)
 
-The automation "GitHub intake" runs `autopilot intake github --project dev-autopilot` on weekdays at 08:00, so issues
-become tasks even while no pool run is going (`intake.github` is otherwise checked only inside an unattended pool run). It
-reports each new task by number and title, or that nothing was new; if the command fails the answer starts with `blocked`.
-Its prompt is `docs/schedules/github-intake.md`, and the same text is the template "GitHub intake" (`TEMPLATES`).
-
-- The command is on the allowed list of scheduled runs (`intake github`). Running it twice imports no issue twice
-  (`IntakeCommandTests.Imports_once_and_a_second_run_creates_none`).
-- How to turn it on: on the Automations tab of dev-autopilot, pick the template "GitHub intake", repeat weekdays, at 08:00,
-  model Sonnet 5.5, time limit 10 minutes. Save, switch it on and check it with Run now.
-- Expected cost: about $0.05 a run.
+The GitHub issue intake is a built-in automation (`github-intake`), not a prompt: it runs Autopilot's own code every
+`intake.github.intervalMinutes`, whether or not the pool runs. It exists while `intake.github.enabled` is on. It imports
+issues, triages the new and the untriaged `from-github` tasks within the daily agent-run budget, lets the pool master decide
+pool entry in Autopilot mode (with Undo), and leaves one Inbox report per run that found something. See
+`docs/GITHUB-INTAKE.md` and ADR 0101. The older prompt template "GitHub intake" (`docs/schedules/github-intake.md`) only runs
+the import and is not needed when the built-in one is on.
 
 ## Why imports start off
 

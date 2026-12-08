@@ -24,7 +24,7 @@ autopilot pool add 12 14            # queue tasks; also: remove, list, move, cle
 autopilot pool run --limit 3        # stops on infrastructure errors; writes POOL-REPORT.md; see POOL.md
 autopilot task add "title"          # tasks inside Autopilot, no tracker needed (TRACKERS.md)
 autopilot ado import --project shop # bring Azure DevOps work items in as local tasks (read only; --dry-run first)
-autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (this command only reads GitHub; GITHUB-INTAKE.md)
+autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (only the import; the built-in automation github-intake also triages, GITHUB-INTAKE.md)
 autopilot implement 12 --detach     # run in the background; then: job list | job show <id> --log | job cancel <id>
 autopilot schedule set --at 02:30 --yes   # night run (Task Scheduler on Windows, crontab elsewhere)
 autopilot stats                     # how often a person agreed with the gate (record it: autopilot decide <run> merged)

@@ -17,6 +17,9 @@ public sealed record PromptRunOutcome(bool AlreadyRunning, PromptRun? Run, strin
     public bool AlreadyRan { get; init; }
 }
 
+/// <summary>What a built-in automation did: whether it worked, the report (its first line is the summary) and what its agent runs cost.</summary>
+public sealed record BuiltInResult(bool Succeeded, string Summary, decimal? CostUsd = null);
+
 /// <summary>
 /// Runs a prompt schedule once: one headless agent run in the project's repository folder (no worktree, no gate, no
 /// merge, no PR). The prompt goes in unchanged. The run is stored with its state, summary, cost and log path.
@@ -33,7 +36,8 @@ public sealed class ScheduledPromptRunner(
     string? buildFolder = null,
     string? projectKey = null,
     string? workspaceRoot = null,
-    IReadOnlyList<string>? readOnlyFolders = null)
+    IReadOnlyList<string>? readOnlyFolders = null,
+    Func<PromptSchedule, CancellationToken, Task<BuiltInResult>>? builtIn = null)
 {
     /// <summary>
     /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
@@ -153,13 +157,13 @@ public sealed class ScheduledPromptRunner(
         {
             Directory.CreateDirectory(folder);
             store.SetLogPath(run.Id, logPath);
-            var request = Request(schedule, folder, Preface(schedule, evt));
+            var request = schedule.IsBuiltIn ? null! : Request(schedule, folder, Preface(schedule, evt));
 
             using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timer.CancelAfter(limit);
             try
             {
-                var result = await agent.RunAsync(request, timer.Token).ConfigureAwait(false);
+                var result = schedule.IsBuiltIn ? await RunBuiltInAsync(schedule, timer.Token).ConfigureAwait(false) : await agent.RunAsync(request, timer.Token).ConfigureAwait(false);
                 if (!result.Succeeded && timer.IsCancellationRequested && !ct.IsCancellationRequested)
                 {
                     // The runner may turn the cancellation into a failed result instead of throwing: the timer still fired.
@@ -198,6 +202,18 @@ public sealed class ScheduledPromptRunner(
         var finished = Finish(run, schedule, state, summary, cost, logPath, detail);
         await TurnOffOnceAsync(schedule, scheduled, evt).ConfigureAwait(false);
         return new PromptRunOutcome(false, finished, Describe(schedule, finished));
+    }
+
+    /// <summary>Runs the code of a built-in automation and shapes its answer like an agent run, so the run row is stored the same way.</summary>
+    private async Task<AgentRunResult> RunBuiltInAsync(PromptSchedule schedule, CancellationToken ct)
+    {
+        if (builtIn is null)
+        {
+            return new AgentRunResult(false, string.Empty, null, 0, TokenUsage.Zero, TimeSpan.Zero, null, $"The built-in automation {schedule.Kind} cannot run here.");
+        }
+
+        var result = await builtIn(schedule, ct).ConfigureAwait(false);
+        return new AgentRunResult(result.Succeeded, result.Summary, null, 0, TokenUsage.Zero, TimeSpan.Zero, null, result.Succeeded ? null : result.Summary, result.CostUsd);
     }
 
     /// <summary>A once-only automation that the scheduler started turns itself off, whatever the run's result, and its job goes.</summary>

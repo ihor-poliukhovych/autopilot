@@ -213,20 +213,6 @@ internal static class PoolUnattendedCommands
                         new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(releaseTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
                         () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl).CloseReleasedAsync(token)
                     : null,
-                Intake = target.LocalTasks is { } intakeTasks
-                    ? async token =>
-                    {
-                        // Read the settings again: a person may switch the intake on or change the interval while the pool runs.
-                        var github = settings.Read().Config.Intake.Github;
-                        var last = intakeTasks.LastIntake();
-                        if (!github.Enabled || (last is { } l && clock.GetUtcNow() - l.At < TimeSpan.FromMinutes(Math.Max(github.IntervalMinutes, GithubIntakeConfig.MinIntervalMinutes))))
-                        {
-                            return;
-                        }
-
-                        await new Autopilot.Core.Intake.GitHubIntakeService(intakeTasks, context.IssueReader ?? new Autopilot.Core.Intake.DefaultIssueReader(), clock).RunAsync(github, token).ConfigureAwait(false);
-                    }
-                    : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
                     var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"
