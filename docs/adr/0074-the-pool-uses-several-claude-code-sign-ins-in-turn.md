@@ -2,7 +2,7 @@
 
 ## Status
 
-proposed
+accepted
 
 ## Date
 
@@ -83,3 +83,11 @@ Bad:
   agent runs is a separate question and is not needed to use two subscriptions.
 - **API keys instead of subscriptions.** ADR 0003 keeps agent runs on subscriptions and removes API key variables
   from their environment.
+
+## Delivery
+
+Part 1 (this decision accepted with it): the workspace list (`claude.signIns` in the workspace settings), the
+`autopilot sign-in list|add|remove` commands and one doctor line per sign-in, each checked by a real call in that
+sign-in's folder. Agent runs still use the one default sign-in. Taking sign-ins in turn, the limit handling per
+sign-in and the "Add a sign-in" page follow in later parts. The change touches `ClaudeAuth.cs` (a risk path), so a
+person reviews the whole pull request.
