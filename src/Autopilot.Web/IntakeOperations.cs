@@ -9,13 +9,13 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Web;
 
 /// <summary>Change of <c>intake.github</c>. A null part is left as it is.</summary>
-public sealed record IntakeChangeBody(bool? Enabled, string? Repository, IReadOnlyList<string>? Labels, int? IntervalMinutes, bool? CloseOnMerge = null);
+public sealed record IntakeChangeBody(bool? Enabled, string? Repository, IReadOnlyList<string>? Labels, int? IntervalMinutes, bool? CloseOnMerge = null, string? AutoQueue = null);
 
 /// <summary>The last check: when, and what it did in one sentence.</summary>
 public sealed record IntakeLastCheck(DateTimeOffset At, string Note);
 
 /// <summary>What the Settings page shows of the GitHub issue intake.</summary>
-public sealed record IntakeView(bool Enabled, string? Repository, IReadOnlyList<string> Labels, int IntervalMinutes, IReadOnlyList<int> IntervalChoices, IntakeLastCheck? Last, int Imported, string ReadsWith, bool CloseOnMerge);
+public sealed record IntakeView(bool Enabled, string? Repository, IReadOnlyList<string> Labels, int IntervalMinutes, IReadOnlyList<int> IntervalChoices, IntakeLastCheck? Last, int Imported, string ReadsWith, bool CloseOnMerge, string AutoQueue, IReadOnlyList<string> AutoQueueChoices);
 
 /// <summary>Reads and writes <c>intake.github</c> and runs one check on request. GitHub is only read.</summary>
 public sealed class IntakeOperations(ScheduleOperations schedules)
@@ -30,7 +30,7 @@ public sealed class IntakeOperations(ScheduleOperations schedules)
         var imported = tasks is not null && GithubIntakeConfig.IsRepository(github.Repository)
             ? tasks.CountByExternalPrefix(GitHubIntakeService.ExternalIdPrefix(github.Repository!)) : 0;
         return new IntakeView(github.Enabled, github.Repository, [.. github.Labels], github.IntervalMinutes, Choices,
-            last is { } l ? new IntakeLastCheck(l.At, l.Note) : null, imported, "the gh CLI you are signed in with (no token stored)", github.CloseOnMerge);
+            last is { } l ? new IntakeLastCheck(l.At, l.Note) : null, imported, "the gh CLI you are signed in with (no token stored)", github.CloseOnMerge, github.EffectiveAutoQueue, IntakeAutoQueue.All);
     }
 
     public async Task<IntakeView> SaveAsync(ProjectScope scope, IntakeChangeBody body, CancellationToken ct)
@@ -41,6 +41,7 @@ public sealed class IntakeOperations(ScheduleOperations schedules)
         if (body.Labels is not null) { change["labels"] = new JsonArray([.. body.Labels.Select(l => (JsonNode?)JsonValue.Create((l ?? "").Trim())).Where(n => n is not null && n.GetValue<string>().Length > 0)]); }
         if (body.IntervalMinutes is { } interval) { change["intervalMinutes"] = interval; }
         if (body.CloseOnMerge is { } closeOnMerge) { change["closeOnMerge"] = closeOnMerge; }
+        if (body.AutoQueue is { } autoQueue) { change["autoQueue"] = autoQueue; }
         if (change.Count > 0)
         {
             scope.Settings.Save(new JsonObject { ["intake"] = new JsonObject { ["github"] = change } });

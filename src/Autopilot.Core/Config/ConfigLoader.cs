@@ -544,6 +544,11 @@ public static class ConfigLoader
             problems.Add("intake.github.labels is empty. List at least one label (for example bug).");
         }
 
+        if (github.AutoQueue is not null && !IntakeAutoQueue.IsValid(github.AutoQueue))
+        {
+            problems.Add($"intake.github.autoQueue must be one of {string.Join(", ", IntakeAutoQueue.All)}; got \"{github.AutoQueue}\".");
+        }
+
         if (github.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
         {
             problems.Add($"intake.github.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
