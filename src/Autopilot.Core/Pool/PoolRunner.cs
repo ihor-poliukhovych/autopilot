@@ -706,7 +706,7 @@ public sealed class PoolRunner(
         // Autopilot mode: after each merge and at each self-check the master looks at the parked tasks again, one
         // at a time in the background; what it puts back is taken into this run's queue again.
         var recheck = state is not null && _options.Tasks is { } recheckTasks
-            ? new PoolParkedRecheck(state, pool, recheckTasks, _options.Config, clock, _options.Master)
+            ? new PoolParkedRecheck(state, pool, recheckTasks, _options.Config, clock, _options.Master, _options.RiskPaths)
             : null;
         var mergedAt = new System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset>(StringComparer.Ordinal);
         // Each put-back and each start gets the next number, so a put-back is never cleaned up after its task started.

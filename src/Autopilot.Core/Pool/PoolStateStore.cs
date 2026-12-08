@@ -28,6 +28,9 @@ public static class DecisionKinds
 
     /// <summary>The master decided whether an agent-ready task of the GitHub intake goes into the pool (see <see cref="IntakePoolReview"/>).</summary>
     public const string IntakeEntry = "intake-entry";
+
+    /// <summary>The master closed a task whose work is already in the base branch, with the proof (see <see cref="AlreadyDoneClose"/>).</summary>
+    public const string AlreadyDone = "already-done";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -162,6 +165,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     private const string IntakeEntryMarker = "@intake-entry";
 
+    private const string AlreadyDoneMarker = "@already-done";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false,
         string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null, bool outsidePool = false)
     {
@@ -174,6 +179,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             DecisionKinds.WeeklyCheck => WeeklyCheckMarker,
             DecisionKinds.DependsOn => DependsOnMarker,
             DecisionKinds.IntakeEntry => IntakeEntryMarker,
+            DecisionKinds.AlreadyDone => AlreadyDoneMarker,
             _ => null,
         };
         using var connection = workspace.Open();
@@ -239,6 +245,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             WeeklyCheckMarker => DecisionKinds.WeeklyCheck,
             DependsOnMarker => DecisionKinds.DependsOn,
             IntakeEntryMarker => DecisionKinds.IntakeEntry,
+            AlreadyDoneMarker => DecisionKinds.AlreadyDone,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
