@@ -35,8 +35,20 @@ runs, "Qualify · Answer the question", "Merge · Review the draft", "Done", "No
 
 ## The detail panel
 
-Tabs at the very top (Task, Pipeline, System diff for a task with a run: the raw diff with a scope selector, and the explainer page below it when one exists), "Open in a new tab" and × (the Pipeline
-page closes the panel and goes back to the table). Then the big number, the title, Edit task and Triage again (left
+Tabs at the very top (Task, Pipeline, System diff), "Open in a new tab" and × (the Pipeline
+page closes the panel and goes back to the table). The three tabs always show, on this page and on Tasks (D-123). For a
+task with a run, System diff has the raw diff with a scope selector, and the explainer page below it when one exists.
+An empty tab has a faint label with a small hollow ring, a tooltip ("No run yet", or "Not triaged or run here yet") and
+a hidden " (empty)" for screen readers; it stays clickable and shows only one sentence:
+
+- Pipeline, when the task has no run, job, triage, pool entry or stored step: "No run yet. Triage this task or add it to
+  the pool to start one." A pool or triaged task with no run is not empty: it keeps the steps, with the same sentence.
+- System diff, when the task has no run: "No run yet, so there is no change to show." Nothing is requested.
+- Both, for a tracker work item (the task list is not local) with no pipeline here: "This work item has not been
+  triaged or run here yet."
+
+The first tab is Task from Tasks; from Pipeline it is Pipeline for a task with a pipeline (System diff while a draft
+waits at Merge), else Task. Then the big number, the title, Edit task and Triage again (left
 out on the Task tab, which has its own), and the meta line. The Task tab is the same content as on the Tasks page
 (`renderTaskTab`): for a group, the group view with its tasks. The panel shows at the top of its column (D-083). The Pipeline tab, in order: the steps with their sub-steps,
 Questions (answered ones on one line, the open one expanded on `--q-bg`), the background jobs and the run, Result and

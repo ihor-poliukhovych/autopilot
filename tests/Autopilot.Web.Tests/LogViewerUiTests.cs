@@ -141,12 +141,12 @@ public sealed class LogViewerUiTests
               inPanel: find(panel, e => e.attrs['data-part'] === 'pipeline-empty').map(text) }));
             """);
         if (r is not { } v) return;
-        Assert.Equal("Run triage, or add the task to the pool", v.GetProperty("line").GetString());
+        Assert.Equal("No run yet. Triage this task or add it to the pool to start one.", v.GetProperty("line").GetString());
         Assert.True(v.GetProperty("withLog").GetBoolean());
         Assert.True(v.GetProperty("withRun").GetBoolean());
         Assert.True(v.GetProperty("withJob").GetBoolean());
         Assert.True(v.GetProperty("withCost").GetBoolean());
-        Assert.Equal(["Run triage, or add the task to the pool"], v.GetProperty("inPanel").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["No run yet. Triage this task or add it to the pool to start one."], v.GetProperty("inPanel").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]

@@ -62,6 +62,10 @@ one table (D-042) in the new look (D-050, D-053). It builds on the shared base (
   page scrolls up to it when that top is above the screen (D-083). The grid is
   `340px minmax(0, 1fr)`: the list is 340 px, the same as the Pipeline list, and the panel takes the rest (D-068,
   it was 1 part to 2 in D-053). Below 900 px the panel replaces the list.
+- The panel always has the tabs Task, Pipeline and System diff (D-123). An empty tab has a faint label with a small
+  hollow ring, stays clickable and shows one sentence: Pipeline "No run yet. Triage this task or add it to the pool to
+  start one."; System diff "No run yet, so there is no change to show."; for a tracker work item never triaged or run,
+  both say "This work item has not been triaged or run here yet." See `pipeline-page.md`.
 - The list is a one-line tree (task 586), drawn by `treeTaskRow` in `js/task-row.js` on `.tree-row` (height
   `var(--h-control)` at least, indent lines from `::before`): chevron or indent, `#id` (mono, muted), the title on up to
   2 lines with an ellipsis after that (D-068; full title in the tooltip, the row grows), the status ring at the right end. A task under a group is indented one level;

@@ -8,7 +8,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions
 import { expandedStore, findNode } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, editButton, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
+import { detailPanel, editButton, hasPipeline, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
@@ -656,8 +656,8 @@ function showAddForm(ctx, holder, reload, presetTitle = '') {
 }
 
 /**
- * The selected task in the shared detail panel (D-036), opened on its Task tab. The Pipeline and System diff tabs show
- * when the task has a run; the card comes from the list already loaded, the steps from one small read.
+ * The selected task in the shared detail panel (D-036), opened on its Task tab. The Pipeline and System diff tabs are
+ * always there (D-123); the card comes from the list already loaded, the steps from one small read.
  */
 async function renderTaskPanel(ctx, sel, changed) {
   const { view, key } = ctx;
@@ -681,22 +681,26 @@ async function renderTaskPanel(ctx, sel, changed) {
     if (runs && Array.isArray(runs.jobs)) jobs = runs.jobs;
     if (status) pool = poolStateOf(status);
   };
-  const reload = async () => { await refresh(); paint(); await changed?.(); };
+  // The second paint takes the list that `changed` just read, so a new run clears the empty tab marks.
+  const reload = async () => { await refresh(); paint(); await changed?.(); paint(); };
   const paint = () => {
     if (String(sel.id) !== id) return;
+    const listed = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id);
+    if (listed) { item = listed; card = (sel.data.cards && sel.data.cards[id]) || card; }
     const running = runningOf(sel.data, jobs).get(id) || null;
     if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, taskTab: taskBody, hash: null }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element,
+      { from: 'tasks', pool, running, taskTab: taskBody, hash: null, tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   refresh().then(paint).catch(() => {});
   await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
-  // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
-  if (steps && ((state.tab && state.tab !== 'task') || (steps.live && !card))) paint();
+  // Repaint only when the steps show: on another tab, or when they fill the empty Pipeline tab. The Task tab keeps its form.
+  if (steps && ((state.tab && state.tab !== 'task') || hasPipeline(item, card, steps, jobs) !== hasPipeline(item, card, null, jobs))) paint();
 }
 
 /** The triage notes under the facts: running, failed, or the reason (the question for a person), with the risk. */
