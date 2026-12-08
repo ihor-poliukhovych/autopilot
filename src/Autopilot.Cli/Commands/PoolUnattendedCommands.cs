@@ -16,7 +16,7 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> LinkTasks)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
@@ -24,10 +24,11 @@ internal static class PoolUnattendedCommands
             new Option<string?>("--only-on") { Description = "Run only on this date, yyyy-MM-dd (used by one-time schedules).", Hidden = true },
             new Option<bool>("--scheduled") { Description = "Marks a run started by the schedule, so a missed run is not started twice.", Hidden = true },
             new Option<bool>("--resume-limit") { Description = "Marks the start scheduled for the end of a usage limit: it runs only once that pause has passed.", Hidden = true },
-            new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true });
+            new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true },
+            new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? linkTasks, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -298,6 +299,7 @@ internal static class PoolUnattendedCommands
             if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
             if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm",System.Globalization.CultureInfo.InvariantCulture)]); }
             if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
+            if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
             PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot));
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
@@ -305,6 +307,7 @@ internal static class PoolUnattendedCommands
             await context.Error.WriteLineAsync($"Could not record how this run was started, so Update cannot start it again: {ex.Message}").ConfigureAwait(false);
         }
 
+        await PoolLinkPlanCommand.LinkGroupAsync(target, config, state, master, linkTasks, context, ct).ConfigureAwait(false);
         await InboxCommand.QueueAutoRetriageAsync(target, config, items, context, ct).ConfigureAwait(false);
         var result = await runner.RunAsync(limit, workspace.ProjectFolder(project.Key), ct).ConfigureAwait(false);
         await context.Out.WriteLineAsync(
@@ -363,6 +366,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(Decisions(options, context));
         pool.Subcommands.Add(PoolSignalsCommand.Create(options, context));
         pool.Subcommands.Add(PoolMasterReviewCommand.Create(options, context));
+        pool.Subcommands.Add(PoolLinkPlanCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));

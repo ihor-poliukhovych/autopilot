@@ -727,6 +727,46 @@ public static class PromptLibrary
         return text.ToString();
     }
 
+    /// <summary>The system prompt of the link planner (#823).</summary>
+    public static string LinkPlannerSystemPrompt() => ReadResource("link-planner.md");
+
+    public static string LinkPlannerSchema() => ReadResource("link-planner.schema.json");
+
+    /// <summary>
+    /// The prompt of the link planner: every open task of the group (id, title, text, declared and triage write paths, the
+    /// <c>depends-on</c> ids it has) and the pairs whose paths overlap, which the pool already runs one after the other.
+    /// </summary>
+    public static string LinkPlannerPrompt(IReadOnlyList<Pool.LinkPlanTask> tasks, IReadOnlyList<(string First, string Second)> overlapping, string? rules = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Propose depends-on links between these open tasks of one group.");
+        text.AppendLine();
+        foreach (var task in tasks)
+        {
+            text.AppendLine($"## Task {task.Id}: {task.Title}");
+            text.AppendLine();
+            text.AppendLine(string.IsNullOrWhiteSpace(task.Body) ? "(no text)" : task.Body.Trim());
+            text.AppendLine();
+            text.AppendLine("Paths declared in the text: " + (task.DeclaredPaths.Count == 0 ? "(none)" : string.Join(", ", task.DeclaredPaths)));
+            text.AppendLine("Write paths from triage: " + (task.TriagePaths.Count == 0 ? "(none)" : string.Join(", ", task.TriagePaths)));
+            text.AppendLine("Already depends on: " + (task.DependsOn.Count == 0 ? "(none)" : string.Join(", ", task.DependsOn)));
+            text.AppendLine();
+        }
+
+        text.AppendLine("## Pairs the pool already runs one after the other (their write paths overlap)");
+        text.AppendLine();
+        text.AppendLine(overlapping.Count == 0 ? "(none)" : string.Join(Environment.NewLine, overlapping.Select(p => $"- {p.First} and {p.Second}")));
+        if (!string.IsNullOrWhiteSpace(rules))
+        {
+            text.AppendLine();
+            text.AppendLine("## Project rules");
+            text.AppendLine();
+            text.AppendLine(rules);
+        }
+
+        return text.ToString();
+    }
+
     /// <summary>The system prompt of the second-opinion reviewer.</summary>
     public static string SecondOpinionSystemPrompt() => ReadResource("second-opinion.md");
 

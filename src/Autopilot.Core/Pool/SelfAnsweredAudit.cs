@@ -46,6 +46,11 @@ public static class SelfAnsweredAudit
             return WeeklyCheckReview.Undo(state, tasks, decision, author, at);
         }
 
+        if (decision.Kind == DecisionKinds.DependsOn)
+        {
+            return DependencyLinks.Undo(state, tasks, decision, at);
+        }
+
         if (decision.Kind == DecisionKinds.ProcessImprovement)
         {
             return ProcessImprovementReview.Undo(state, pool, decision, at);

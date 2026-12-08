@@ -497,6 +497,17 @@ are working finish first. Rules:
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
 
+A dependency in meaning, where one task uses an API, a type or a setting that another adds while their paths do not overlap, can be
+proposed instead of written by hand (ADR 0096). The "Run pool for this group" summary has a **Propose links** button. It starts one
+read-only planner run (the `link-planner` role of the prompt library: no worktree, no writes) over the open tasks of the group:
+id, title, text, `Paths:` lines, the write paths of triage and the `depends-on` labels they have. The planner answers
+`{task, dependsOn, reason}`; code leaves out links that are there already, links outside the group, a task that waits for itself,
+and refuses, with the reason shown, a link that would close a dependency circle (also through links proposed earlier in the same
+answer). The dialog lists each proposal as a checkbox with its reason: Confirm adds the checked ones as `depends-on:N` labels, then
+starts the run; Cancel adds nothing. In Autopilot mode no dialog is shown: the group run asks the planner first
+(`pool run --link-tasks`, started by the page), the master adds the links itself, and each is a master decision of kind
+`depends-on` in the Inbox with Undo, which removes that label. Local projects only: a tracker item's labels are not written here.
+
 Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
 
 ## The integration branch (on by default)

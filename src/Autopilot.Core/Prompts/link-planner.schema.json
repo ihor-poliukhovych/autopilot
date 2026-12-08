@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "properties": {
+    "links": {
+      "description": "The proposed links, the most certain first. Empty when no task needs another one's code.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "task": { "type": "string", "description": "The id of the task that must wait." },
+          "dependsOn": { "type": "string", "description": "The id of the task it waits for." },
+          "reason": { "type": "string", "description": "One sentence: what the second task adds and how the first one uses it." }
+        },
+        "required": ["task", "dependsOn", "reason"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["links"],
+  "additionalProperties": false
+}
