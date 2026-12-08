@@ -22,6 +22,25 @@ public sealed class OnboardingWizardTests
     }
 
     [Fact]
+    public void The_summary_asks_who_the_agent_commits_as_and_offers_the_repository_author()
+    {
+        if (Page("summary-identity-confirm") is not { } r) return;
+        Assert.True(r.GetProperty("askedFirst").GetBoolean());
+        Assert.True(r.GetProperty("offersGitAuthor").GetBoolean());
+        Assert.True(r.GetProperty("createEnabledBefore").GetBoolean());
+        Assert.False(r.GetProperty("askedAfterKeep").GetBoolean());
+    }
+
+    [Fact]
+    public void Using_the_repository_author_fills_the_identity_and_ends_the_question()
+    {
+        if (Page("summary-identity-use-git") is not { } r) return;
+        Assert.False(r.GetProperty("askedAfter").GetBoolean());
+        Assert.True(r.GetProperty("summaryShowsAuthor").GetBoolean());
+        Assert.Equal(1, r.GetProperty("created").GetInt32());
+    }
+
+    [Fact]
     public void Signed_in_shows_no_notice_and_checks_the_account_once()
     {
         if (Page("account-signed-in") is not { } r) return;

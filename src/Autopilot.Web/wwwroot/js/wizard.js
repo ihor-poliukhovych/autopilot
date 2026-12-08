@@ -1,6 +1,7 @@
 import { get, post } from './api.js';
 import { signInButton, signInGuide, commandBox, cachedAccount } from './claudeaccount.js';
 import { h, clear, put, toast, busy, badge, field, ask } from './dom.js';
+import { btn } from './buttons.js';
 import { connectAzureDevOps } from './connect.js';
 import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, runChecks, analyzeFolder, renderChecks, needsBox, identityFields, verdictLine, markOutdated } from './setupform.js';
@@ -523,6 +524,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
           h('button', { type: 'button', class: 'link', 'data-step': String(s.id), onclick: () => { step = s.id; draw(); } }, `${s.id}. ${s.title}`),
           ' ', last.has(s.id) ? badge('Last check failed', 'bad') : badge('Not checked yet', 'warn')))),
         summaryList(),
+        identityConfirm(),
         openRow,
         openChoice.block,
         openResults));
@@ -532,6 +534,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
       h('h2', {}, 'Summary'),
       h('div', { class: 'purpose' }, 'Every required check runs once more on the whole setup. The project can be created only when none of them fails.'),
       summaryList(),
+      identityConfirm(),
       h('div', { class: 'row' }, h('button', { type: 'button', onclick: () => { step -= 1; draw(); } }, 'Back'), recheck, create),
       results));
     // Create stays disabled while the checks run (and while the project is being created) and is enabled only when they passed.
@@ -560,6 +563,29 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     });
     recheck.addEventListener('click', () => { if (!creating) busy(recheck, () => check(true)); });
     await check();
+  }
+
+  // Agent commits use the placeholder author unless someone chooses one. While the draft still has it, the summary asks:
+  // use the repository's git author when it has one, or keep the placeholder on purpose.
+  let identityKept = false;
+  const isPlaceholderIdentity = () => draft.identity.name === 'Autopilot' && draft.identity.email === 'autopilot@localhost';
+  function identityConfirm() {
+    const box = h('div', { 'data-part': 'identity-confirm' });
+    const redraw = () => {
+      clear(box);
+      if (!isPlaceholderIdentity() || identityKept) return;
+      const git = analysis && analysis.gitAuthor && analysis.gitAuthor.name && analysis.gitAuthor.email ? analysis.gitAuthor : null;
+      const keep = btn({ label: 'Keep the placeholder', kind: 'text', attrs: { 'data-part': 'identity-keep' }, onclick: () => { identityKept = true; redraw(); } });
+      box.append(h('div', { class: 'banner warn' },
+        h('b', {}, 'Confirm who the agent commits as.'),
+        h('p', {}, 'The agent commits as the placeholder Autopilot <autopilot@localhost>. A repository that requires a team account or a real address would reject or mislabel these commits, and the first pushed branch would already carry the wrong author.'),
+        h('div', { class: 'row' },
+          git ? btn({ label: `Use the repository's git author: ${git.name} <${git.email}>`, kind: 'primary', attrs: { 'data-part': 'identity-use-git' }, onclick: () => { draft.identity.name = git.name; draft.identity.email = git.email; persist(); draw(); } }) : null,
+          keep),
+        git ? null : h('p', { class: 'muted' }, 'The repository has no git user.name and user.email. Set the author in the Agent step, or keep the placeholder.')));
+    };
+    redraw();
+    return box;
   }
 
   function summaryList() {

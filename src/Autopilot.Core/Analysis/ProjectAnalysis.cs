@@ -25,6 +25,9 @@ public sealed record ProjectAnalysis
 
     public IReadOnlyList<RemoteInfo> Remotes { get; init; } = [];
 
+    /// <summary>The repository's git <c>user.name</c> and <c>user.email</c>, offered as the agent's commit author. Null when either is unset.</summary>
+    public Autopilot.Core.Git.GitIdentity? GitAuthor { get; init; }
+
     public required Detected BaseBranch { get; init; }
 
     /// <summary>Every branch that could be the base branch, best first.</summary>

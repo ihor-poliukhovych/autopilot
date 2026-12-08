@@ -32,6 +32,7 @@ public static partial class ProjectAnalyzer
         var (root, gitRoot) = await FindRootAsync(requested, warnings, ct).ConfigureAwait(false);
         var isGit = gitRoot is not null;
         var remotes = isGit ? await ReadRemotesAsync(root, ct).ConfigureAwait(false) : [];
+        var gitAuthor = isGit ? await ReadGitAuthorAsync(root, ct).ConfigureAwait(false) : null;
         var (baseBranch, candidates) = isGit ? await ChooseBaseBranchAsync(root, ct).ConfigureAwait(false) : (new Detected("main", "This folder is not a git repository, so there is no branch yet; main is the usual name", Confidence.Low), []);
 
         var (index, readFrom) = isGit ? await IndexAsync(root, baseBranch.Value, remote, warnings, ct).ConfigureAwait(false) : (FolderIndex.Build(root), null);
@@ -110,6 +111,7 @@ public static partial class ProjectAnalyzer
             IsGitRepository = isGit,
             GitRoot = gitRoot,
             Remotes = remotes,
+            GitAuthor = gitAuthor,
             BaseBranch = baseBranch,
             BaseBranchCandidates = candidates,
             ReadFrom = readFrom,
@@ -200,6 +202,15 @@ public static partial class ProjectAnalyzer
 
         warnings.Add($"The base branch {branch} has no commit with files yet, so the files in the folder were read. The checks and runs use only committed files.");
         return (FolderIndex.Build(root), new Detected("working tree", $"{branch} has no commit with files yet", Confidence.Low));
+    }
+
+    private static async Task<GitIdentity?> ReadGitAuthorAsync(string root, CancellationToken ct)
+    {
+        var name = await RunGitAsync(root, ["config", "--get", "user.name"], ct).ConfigureAwait(false);
+        var email = await RunGitAsync(root, ["config", "--get", "user.email"], ct).ConfigureAwait(false);
+        var n = name.Succeeded ? name.StandardOutput.Trim() : string.Empty;
+        var e = email.Succeeded ? email.StandardOutput.Trim() : string.Empty;
+        return n.Length == 0 || e.Length == 0 ? null : new GitIdentity(n, e);
     }
 
     private static async Task<IReadOnlyList<RemoteInfo>> ReadRemotesAsync(string root, CancellationToken ct)

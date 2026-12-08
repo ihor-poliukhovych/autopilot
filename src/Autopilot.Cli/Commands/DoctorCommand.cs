@@ -305,6 +305,7 @@ public static partial class DoctorCommand
             }
 
             await Report(NamingCheck(config)).ConfigureAwait(false);
+            await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
         }
 
@@ -479,6 +480,41 @@ public static partial class DoctorCommand
             || value.Equals("yes", StringComparison.OrdinalIgnoreCase)
             || value.Equals("on", StringComparison.OrdinalIgnoreCase)
             || value == "1");
+
+    /// <summary>Name of the doctor line about the author of the agent's commits.</summary>
+    public const string AgentIdentityCheckName = "agent identity";
+
+    /// <summary>
+    /// Warns when the agent's commits would still use the placeholder author and the project pushes somewhere: the
+    /// repository has the configured remote, or the publisher is not the local one. The fix names the repository's
+    /// own git author when it has one.
+    /// </summary>
+    public static async Task<CheckResult> AgentIdentityCheckAsync(string projectRoot, AutopilotConfig config,
+        bool isRepoRoot, Func<string, string, CancellationToken, Task<string?>> readGitConfig, CancellationToken ct)
+    {
+        var identity = config.Identity is null ? GitIdentity.Default : new GitIdentity(config.Identity.Name, config.Identity.Email);
+        if (!identity.IsPlaceholder)
+        {
+            return new CheckResult(CheckStatus.Ok, AgentIdentityCheckName, $"{identity.Name} <{identity.Email}>");
+        }
+
+        var remoteUrl = isRepoRoot ? await readGitConfig(projectRoot, $"remote.{config.Remote}.url", ct).ConfigureAwait(false) : null;
+        var publishes = !string.IsNullOrWhiteSpace(remoteUrl)
+            || !string.Equals(config.Modules.Publisher.Type, "local", StringComparison.OrdinalIgnoreCase);
+        if (!publishes)
+        {
+            return new CheckResult(CheckStatus.Ok, AgentIdentityCheckName, $"{identity.Name} <{identity.Email}> (the placeholder; the project has no remote and no publisher)");
+        }
+
+        var name = isRepoRoot ? await readGitConfig(projectRoot, "user.name", ct).ConfigureAwait(false) : null;
+        var email = isRepoRoot ? await readGitConfig(projectRoot, "user.email", ct).ConfigureAwait(false) : null;
+        var offer = string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email)
+            ? "Set identity.name and identity.email in .autopilot/autopilot.json (Settings, Agent, Agent identity) to the author your repository requires."
+            : $"Set identity.name and identity.email in .autopilot/autopilot.json (Settings, Agent, Agent identity), for example to the repository's git author {name!.Trim()} <{email!.Trim()}>.";
+        return new CheckResult(CheckStatus.Warn, AgentIdentityCheckName,
+            $"agent commits are authored by the placeholder {identity.Name} <{identity.Email}>; the project has a remote or a publisher, so branches would be pushed under it",
+            offer);
+    }
 
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
     public static CheckResult NamingCheck(AutopilotConfig config)
