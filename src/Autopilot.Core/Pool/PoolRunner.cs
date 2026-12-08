@@ -1564,7 +1564,9 @@ public sealed class PoolRunner(
 
                             attempted.Add(id);
 
-                            if ((await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
+                            // Task 861: a task the integration branch already holds gets no agent, also not an early triage.
+                            if (await tasks.IntegratedAsync(id, token).ConfigureAwait(false) is not null
+                                || (await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
                                 || _options.TaskLock?.TriageHolder(projectKey, id) is not null)
                             {
                                 continue;
@@ -2065,6 +2067,16 @@ public sealed class PoolRunner(
             {
                 _options.State?.ClearFailures(id);
                 return new Processed(BucketDone, finishedEarlier, null, false);
+            }
+
+            // Task 861: the integration branch already holds the task's work (a master decision, a budget end or a person
+            // queued it again). An agent would have nothing to do, so none runs: no triage, implementer or gate.
+            if (_options.Tasks is { } merging && await merging.IntegratedAsync(id, ct).ConfigureAwait(false) is { } integrated)
+            {
+                _options.State?.ClearFailures(id);
+                _options.State?.ClearNotes(id);
+                await merging.AddHistoryAsync(id, integrated.Message, ct).ConfigureAwait(false);
+                return new Processed(BucketDone, integrated, null, false, integrated.Message);
             }
 
             // ADR 0051: a run whose change passed the gate and was published, but whose merge found the integration branch

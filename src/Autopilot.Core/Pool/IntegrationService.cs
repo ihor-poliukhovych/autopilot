@@ -480,6 +480,39 @@ public sealed class IntegrationService(
         }
     }
 
+    /// <summary>
+    /// The active integration branch when it already holds the work of the task, else null (also when integration is off
+    /// or there is no branch). Two proofs count: a recorded merge of the task into this branch whose commit is still on
+    /// it, or the pool's merge commit among the commits the branch has beyond its base branch (a merge a stopped pool did
+    /// not record; it is recorded now). A merge into an earlier integration branch alone does not count (ADR 0048).
+    /// </summary>
+    public async Task<string?> BranchHoldingTaskAsync(string workItemId, string taskBranch, CancellationToken ct)
+    {
+        if (!Enabled || CurrentBranch() is not { } branch || !await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var head = "refs/heads/" + branch;
+        foreach (var merge in Info().Merges.Where(m => m.WorkItemId == workItemId))
+        {
+            if (await git.IsAncestorAsync(merge.Commit, head, ct).ConfigureAwait(false))
+            {
+                return branch;
+            }
+        }
+
+        // Only beyond the base: what an earlier branch brought into the base branch is history, not this branch's work.
+        if ((await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit is not { } baseCommit
+            || !await git.HasCommitMessageAsync($"{baseCommit}..{head}", $"^chore: merge task {System.Text.RegularExpressions.Regex.Escape(workItemId)}$", ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        await RecordEarlierMergeAsync(workItemId, taskBranch, ct).ConfigureAwait(false);
+        return branch;
+    }
+
     private void RecordMerge(string branch, string workItemId, string taskBranch, string head)
     {
         using var connection = workspace.Open();
