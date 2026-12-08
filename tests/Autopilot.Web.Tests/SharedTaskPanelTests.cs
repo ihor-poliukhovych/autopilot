@@ -169,6 +169,24 @@ public sealed class SharedTaskPanelTests
     }
 
     [Fact]
+    public void The_panel_never_renders_fewer_than_three_tabs()
+    {
+        if (RunPanel(Setup + Cases) is not { } r) return;
+        foreach (var name in new[] { "fresh", "pooled", "ran", "tracked" })
+        {
+            var c = r.GetProperty(name);
+            Assert.Equal(["task", "progress", "diff"], Strings(c.GetProperty("tabs")));
+            foreach (var from in new[] { "tasks", "pipeline" })
+            {
+                foreach (var tab in new[] { "first", "task", "progress", "diff" })
+                {
+                    Assert.Equal(3, c.GetProperty($"{from}-{tab}").GetProperty("tabs").GetArrayLength());
+                }
+            }
+        }
+    }
+
+    [Fact]
     public void A_task_with_no_run_job_or_triage_shows_three_tabs_and_the_empty_ones_say_why()
     {
         if (RunPanel(Setup + Cases) is not { } r) return;
