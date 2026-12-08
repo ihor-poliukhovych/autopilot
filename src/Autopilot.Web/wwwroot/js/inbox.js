@@ -487,7 +487,12 @@ export async function render({ view, key }) {
       put(li, 
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
           h('span', { class: 'w-end' }, age,
-            h('button', { type: 'button', class: 'bt p', disabled: reviewing(item.id), title: reviewing(item.id) ? 'The master is reviewing this question. Wait until it ends.' : null, onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
+            q.canAnswer === false
+              // A tracker question is answered in the tracker: say so here too, and link to the item.
+              ? (q.trackerUrl
+                ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗')
+                : h('button', { type: 'button', class: 'bt', 'data-action': 'open-question', onclick: () => { openId = item.id; paint(); } }, 'Open'))
+              : h('button', { type: 'button', class: 'bt p', disabled: reviewing(item.id), title: reviewing(item.id) ? 'The master is reviewing this question. Wait until it ends.' : null, onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
         h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''),
         masterLine(item.master),
         reviewNote(item));
@@ -502,7 +507,8 @@ export async function render({ view, key }) {
       reviewNote(item),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
-        ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here.')
+        ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here.',
+          q.trackerUrl ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null)
         : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q),
       h('div', { class: 'w-acts' }, retriageButton(item), dismissButton(item)));
     return { el: li, age };
