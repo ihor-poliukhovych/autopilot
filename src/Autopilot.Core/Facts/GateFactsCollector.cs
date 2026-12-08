@@ -187,7 +187,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             log.AppendLine($"== gate-basetests ({Short(baseCommit)}): {files.Count} new or changed test file(s) from {Short(headCommit)} copied onto the base: {string.Join(", ", files.Select(f => f.Path))}");
             if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
             {
-                var setup = await SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                var setup = await Tracked("gate-basetests", "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
                 if (!setup.Skipped)
                 {
                     log.AppendLine($"== gate-basetests setup: {config.Commands.Setup}");
@@ -200,7 +200,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             }
 
             log.AppendLine($"== gate-basetests: {config.Commands.Build}");
-            var build = await ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
             AppendLog(log, build);
             if (!build.Succeeded)
             {
@@ -215,7 +215,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{filter}\"", results)!;
             log.AppendLine($"== gate-basetests: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
-            var test = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            var test = await Tracked("gate-basetests", "test", command, () => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
             if (test.TimedOut)
             {
@@ -357,6 +357,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         if (running != mine.Task)
         {
             log.AppendLine($"== gate-base ({Short(baseCommit)}): another task is building and testing the same base; waiting for its result");
+            GateProgress.Current?.Note($"gate-base ({Short(baseCommit)}) waiting for another task's build and test of the same base");
             // The time spent here is another task's work, not this gate's: it is measured so that it is shown as waiting
             // and left out of the task's hour budget (ADR 0052).
             var waitStarted = Clock.GetUtcNow();
@@ -372,6 +373,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 {
                     waited = Clock.GetUtcNow() - waitStarted;
                     log.AppendLine($"-> waited {WaitText(waited)} for the other task (not this gate's own time)");
+                    GateProgress.Current?.Note($"gate-base ({Short(baseCommit)}) waited {WaitText(waited)} for the other task");
                 }
 
                 shared = shared with { Waited = waited, WaitStarted = waitStarted };
@@ -556,7 +558,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         {
             if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
             {
-                var setup = await SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                var setup = await Tracked(label, "setup", config.Commands.Setup, () => SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct), SetupEnd).ConfigureAwait(false);
                 if (setup.Skipped)
                 {
                     log.AppendLine($"== {label} setup skipped: unchanged since the last successful run (cache key {setup.Key[..12]}): {config.Commands.Setup}");
@@ -574,7 +576,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             }
 
             log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
-            var build = await ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            var build = await Tracked(label, "build", config.Commands.Build, () => ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
             AppendLog(log, build);
             if (!build.Succeeded)
             {
@@ -589,7 +591,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 {
                     var extraCommand = BuildCoverage.BuildCommandFor(config.Commands.Build, project);
                     log.AppendLine($"== {label}: {project} is not covered by the configured build, building it: {extraCommand}");
-                    var extraBuild = await ShellRunner.RunAsync(extraCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+                    var extraBuild = await Tracked(label, "build", extraCommand, () => ShellRunner.RunAsync(extraCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
                     AppendLog(log, extraBuild);
                     if (!extraBuild.Succeeded)
                     {
@@ -638,7 +640,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var started = DateTime.UtcNow.AddSeconds(-2);
                 // Report files already in the checkout (committed to the repo) are not this run's result.
                 var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
-                var test = await ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+                var test = await Tracked(label, "test", testCommand, () => ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
                 AppendLog(log, test);
                 if (test.TimedOut)
                 {
@@ -849,7 +851,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project), folder)!;
             log.AppendLine($"== {label}: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
-            var test = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            var test = await Tracked(label, "test", command, () => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
             last = test;
             if (test.TimedOut)
@@ -950,6 +952,36 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             // A leftover results folder is harmless: the next run uses a new name.
         }
     }
+
+    /// <summary>
+    /// Runs one gate command and tells the gate's <see cref="GateProgress"/> (when there is one) that it started and how it
+    /// ended, so the run log and the pool status show what the gate is doing while it runs (task 919).
+    /// </summary>
+    private async Task<T> Tracked<T>(string label, string step, string command, Func<Task<T>> run, Func<T, string> outcome)
+    {
+        var progress = GateProgress.Current;
+        if (progress is null)
+        {
+            return await run().ConfigureAwait(false);
+        }
+
+        var started = progress.Started(label, step, command, CommandTimeout);
+        var ended = "stopped";
+        try
+        {
+            var result = await run().ConfigureAwait(false);
+            ended = outcome(result);
+            return result;
+        }
+        finally
+        {
+            progress.Ended(label, step, started, ended);
+        }
+    }
+
+    private static string Outcome(ProcessResult result) => result.TimedOut ? "timed out" : $"ended with exit code {result.ExitCode}";
+
+    private static string SetupEnd(SetupOutcome setup) => setup.Skipped ? "skipped, unchanged since the last successful run" : Outcome(setup.Result!);
 
     private static void AppendLog(StringBuilder log, ProcessResult result)
     {

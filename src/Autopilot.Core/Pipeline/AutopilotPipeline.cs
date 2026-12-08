@@ -157,6 +157,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>When set, every step of a run is stored (role, round, times, tokens, cost). Null stores nothing.</summary>
     public Runs.AgentRunRecorder? AgentRunRecorder { get; set; }
 
+    /// <summary>Told (work item id, step or null) when the gate starts or ends one of its commands. The pool runner sets it to write the slot's step.</summary>
+    public Action<string, GateStepNote?>? StepReporter { get; set; }
+
+    private void ReportGateStep(string id, GateStepNote? note)
+    {
+        try { StepReporter?.Invoke(id, note); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { }
+    }
+
     private void ReportStage(string id, string stage)
     {
         try { StageReporter?.Invoke(id, stage); }

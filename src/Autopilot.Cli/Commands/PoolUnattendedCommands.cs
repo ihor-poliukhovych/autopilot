@@ -303,6 +303,7 @@ internal static class PoolUnattendedCommands
             });
 
         pipeline.StageReporter = runner.ReportStage;
+        pipeline.StepReporter = runner.ReportStep;
         pipeline.AgentRunRecorder = agentRuns;
         // ADR 0052: the time a gate waits for another task's build and test does not count against the task's hours.
         pipeline.GateWaited = (id, started, waited) => state.AddTaskWait(id, started, waited);
@@ -489,7 +490,8 @@ internal static class PoolUnattendedCommands
 
             foreach (var slot in slots)
             {
-                await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}").ConfigureAwait(false);
+                var doing = PoolSlotText.Describe(slot, DateTimeOffset.UtcNow);
+                await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}" + (doing is null ? string.Empty : $"  [{doing}]")).ConfigureAwait(false);
             }
 
             await context.Out.WriteLineAsync($"Parked: {parked.Count}. Master decisions: {state.Decisions().Count} (undone by a person: {state.RevertedCount()}).").ConfigureAwait(false);

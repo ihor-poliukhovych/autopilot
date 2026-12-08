@@ -336,7 +336,7 @@ export async function render({ view, key, rest = [] }) {
     put(slotsPanel, panelHead('Running now', `${running.length} / ${status?.settings?.concurrency ?? running.length}`));
     if (!running.length && !finished.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
     const now = new Date();
-    const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title));
+    const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title), s.stepText ? h('span', { class: 'step-note', 'data-part': 'step-text' }, s.stepText) : null);
     put(slotsPanel, running.map((s, i) => h('div', { class: 'pool-slot', 'data-id': s.id },
       h('span', { class: 'k' }, `slot ${i + 1}`),
       title(s),

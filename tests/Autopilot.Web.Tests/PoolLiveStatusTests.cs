@@ -42,6 +42,37 @@ public sealed class PoolLiveStatusTests
     }
 
     [Fact]
+    public async Task The_status_api_says_what_a_gate_slot_runs_and_for_how_long()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.Beat(Environment.ProcessId, now);
+        state.SetSlot("1", "running", "slot 1", now.AddMinutes(-50));
+        state.SetStage("1", PoolStages.Gate, 1, now.AddMinutes(-45));
+        state.SetStep("1", new Autopilot.Core.Facts.GateStepNote("test", now.AddMinutes(-42).AddSeconds(-5), 120));
+        state.SetSlot("2", "running", "slot 2", now.AddMinutes(-3));
+
+        var (_, body) = await ui.GetAsync("/api/projects/demo/pool/status");
+        var slots = body.GetProperty("slots").EnumerateArray().ToList();
+
+        Assert.Equal("gate: test, 42 min (timeout 120 min)", slots.Single(s => s.GetProperty("id").GetString() == "1").GetProperty("stepText").GetString());
+        Assert.Equal(JsonValueKind.Null, slots.Single(s => s.GetProperty("id").GetString() == "2").GetProperty("stepText").ValueKind);
+    }
+
+    [Fact]
+    public void The_stage_line_names_the_gate_step()
+    {
+        if (Eval("1") is null)
+        {
+            return; // no node on this machine
+        }
+
+        Assert.Equal("#5 Title: gate: test, attempt 1", Line("{id:'5',title:'Title',stage:'gate',attempt:1,step:{name:'test'}}"));
+    }
+
+    [Fact]
     public async Task The_status_api_returns_stage_attempt_stage_start_and_total_start_for_each_slot()
     {
         await using var ui = new UiFixture();

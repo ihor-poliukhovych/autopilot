@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
 
@@ -107,7 +108,7 @@ public static class PoolStages
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>
-public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
+public sealed record PoolSlot(string WorkItemId, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, Facts.GateStepNote? Step = null);
 
 public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeOffset CreatedAt)
 {
@@ -702,8 +703,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void SetStage(string workItemId, string stage, int? attempt, DateTimeOffset at)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, "UPDATE pool_status SET stage = $g, attempt = $a, stage_since = $u WHERE project_key = $k AND work_item_id = $i AND state = 'running'",
+        Db.Execute(connection, "UPDATE pool_status SET stage = $g, attempt = $a, stage_since = $u, step = NULL WHERE project_key = $k AND work_item_id = $i AND state = 'running'",
             ("$k", projectKey), ("$i", workItemId), ("$g", stage), ("$a", attempt), ("$u", Db.Stamp(at)));
+    }
+
+    /// <summary>Records the command the running gate of a slot executes now (task 919); null when it ended. Does not change the stage.</summary>
+    public void SetStep(string workItemId, Facts.GateStepNote? step)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE pool_status SET step = $s WHERE project_key = $k AND work_item_id = $i AND state = 'running'",
+            ("$k", projectKey), ("$i", workItemId), ("$s", step is null ? null : JsonSerializer.Serialize(step)));
     }
 
     public void ClearSlot(string workItemId)
@@ -722,8 +731,20 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         using var connection = workspace.Open();
         return Db.Query(connection, r => new PoolSlot(r.GetString(0), r.GetString(1), Db.StringOrNull(r, 2), Db.ParseStamp(r.GetString(3)),
-                Db.StringOrNull(r, 4), r.IsDBNull(5) ? null : r.GetInt32(5), Db.StringOrNull(r, 6) is { } s ? Db.ParseStamp(s) : null),
-            "SELECT work_item_id, state, detail, since, stage, attempt, stage_since FROM pool_status WHERE project_key = $k ORDER BY since", ("$k", projectKey));
+                Db.StringOrNull(r, 4), r.IsDBNull(5) ? null : r.GetInt32(5), Db.StringOrNull(r, 6) is { } s ? Db.ParseStamp(s) : null, ReadStep(Db.StringOrNull(r, 7))),
+            "SELECT work_item_id, state, detail, since, stage, attempt, stage_since, step FROM pool_status WHERE project_key = $k ORDER BY since", ("$k", projectKey));
+    }
+
+    private static Facts.GateStepNote? ReadStep(string? json)
+    {
+        try
+        {
+            return json is null ? null : JsonSerializer.Deserialize<Facts.GateStepNote>(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

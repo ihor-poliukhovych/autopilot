@@ -797,6 +797,9 @@ public sealed partial class AutopilotPipeline
     /// </summary>
     private sealed class GateStep(AutopilotPipeline p) : IPipelineStep
     {
+        /// <summary>The run folder file the gate appends its start, commands and ends to as it goes (task 919).</summary>
+        public const string GateProgressFile = "gate-progress.txt";
+
         public bool NeedsWorktree => true;
 
         public async Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
@@ -864,7 +867,23 @@ public sealed partial class AutopilotPipeline
                     }
                     else
                     {
-                        input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+                        // The run folder shows what the gate does while it runs, and the slot shows the command and its minutes (task 919).
+                        var progressFile = Path.Combine(run.RunFolder, GateProgressFile);
+                        var progress = new Facts.GateProgress(line => File.AppendAllText(progressFile, line + Environment.NewLine), note => p.ReportGateStep(id, note));
+                        progress.Note($"gate started on {headCommit[..Math.Min(12, headCommit.Length)]}");
+                        try
+                        {
+                            using (Facts.GateProgress.Begin(progress))
+                            {
+                                input = await p.Options.Facts.CollectAsync(id, baseCommit, headCommit, evidence, ct).ConfigureAwait(false);
+                            }
+                        }
+                        finally
+                        {
+                            p.ReportGateStep(id, null);
+                        }
+
+                        progress.Note("gate commands ended");
                         await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
                         p.RecordGateWait(id, input.Tests);
                         if (input.Tests.TestsCutOff && (await RunCheckpoint.LoadAsync(run.RunFolder, ct).ConfigureAwait(false))?.GateCutOffs is 0)
