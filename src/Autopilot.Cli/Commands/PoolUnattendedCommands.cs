@@ -330,7 +330,7 @@ internal static class PoolUnattendedCommands
         return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
     }
 
-    private static string ReadRules(ProjectSettingsService settings)
+    internal static string ReadRules(ProjectSettingsService settings)
     {
         try
         {
@@ -360,6 +360,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(PoolSelfUpdateCommand.Create(options, context));
         pool.Subcommands.Add(Decisions(options, context));
         pool.Subcommands.Add(PoolSignalsCommand.Create(options, context));
+        pool.Subcommands.Add(PoolMasterReviewCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));
@@ -535,13 +536,15 @@ internal static class PoolUnattendedCommands
             }
 
             // The same undo as the web UI: a put-back parks the task again, an answer leaves the task.
-            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", DateTimeOffset.UtcNow))
+            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", DateTimeOffset.UtcNow, new TriageStore(target.RepoRoot, target.DataFolder)))
             {
                 await context.Error.WriteLineAsync($"Task {decision.WorkItemId} runs now, so its put-back cannot be undone. Pause the pool first.").ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 
-            await context.Out.WriteLineAsync(decision.Kind == DecisionKinds.PutBack
+            await context.Out.WriteLineAsync(decision.OutsidePool
+                ? $"Undone. The question of task {decision.WorkItemId} is back in the Inbox. The task is not added to the pool."
+                : decision.Kind == DecisionKinds.PutBack
                 ? $"Undone. Task {decision.WorkItemId} is parked again."
                 : decision.Kind == DecisionKinds.BudgetEnd
                     ? $"Undone. Task {decision.WorkItemId} is back in the pool with a fresh budget."

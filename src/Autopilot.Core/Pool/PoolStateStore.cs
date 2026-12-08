@@ -38,7 +38,8 @@ public sealed record PoolDecision(
     bool SelfAnsweredForHuman = false,
     string? ChosenOption = null,
     IReadOnlyList<string>? Options = null,
-    long? CarriedFrom = null);
+    long? CarriedFrom = null,
+    bool OutsidePool = false);
 
 /// <summary>Why a task was not active (task 817). None of this time counts against its hours.</summary>
 public static class TaskWaitKinds
@@ -131,6 +132,9 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
 /// </summary>
 public sealed class PoolStateStore(Workspace.Workspace workspace, string projectKey)
 {
+    /// <summary>The review of Inbox questions outside the pool (#843): its lock, progress, notes and saved verdicts.</summary>
+    public MasterReviewStore Review() => new(workspace, projectKey);
+
     // ---------- decisions ----------
 
     // The table only allows the kinds 'answer' and 'failure' (migration 006), and a new migration would stop older
@@ -149,7 +153,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     private const string WeeklyCheckMarker = "@weekly-check";
 
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false,
-        string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null)
+        string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null, bool outsidePool = false)
     {
         var marker = kind switch
         {
@@ -161,34 +165,37 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             _ => null,
         };
         using var connection = workspace.Open();
+        MasterReviewStore.EnsureDecisionColumn(connection);
         Db.Execute(connection,
-            "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human, chosen_option, options_json, carried_from) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s, $co, $oj, $cf)",
+            "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s, $co, $oj, $cf, $op)",
             ("$k", projectKey), ("$i", workItemId), ("$kind", marker is not null ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
             ("$c", marker ?? category), ("$t", Db.Stamp(at)),
             ("$s", selfAnsweredForHuman ? 1 : null), ("$co", chosenOption), ("$oj", options is { Count: > 0 } ? System.Text.Json.JsonSerializer.Serialize(options) : null),
-            ("$cf", carriedFrom));
+            ("$cf", carriedFrom), ("$op", outsidePool ? 1 : null));
         if (marker is not null)
         {
             category = null;
         }
 
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
-        return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman, chosenOption, options, carriedFrom);
+        return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman, chosenOption, options, carriedFrom, outsidePool);
     }
 
     public IReadOnlyList<PoolDecision> Decisions(int? limit = null)
     {
         using var connection = workspace.Open();
+        MasterReviewStore.EnsureDecisionColumn(connection);
         return Db.Query(connection, ReadDecision,
-            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
+            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
             ("$k", projectKey));
     }
 
     public PoolDecision? Decision(long id)
     {
         using var connection = workspace.Open();
+        MasterReviewStore.EnsureDecisionColumn(connection);
         return Db.Query(connection, ReadDecision,
-            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from FROM pool_decisions WHERE project_key = $k AND id = $id",
+            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool FROM pool_decisions WHERE project_key = $k AND id = $id",
             ("$k", projectKey), ("$id", id)).FirstOrDefault();
     }
 
@@ -223,7 +230,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
             Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0,
             r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : System.Text.Json.JsonSerializer.Deserialize<List<string>>(r.GetString(11)),
-            r.IsDBNull(12) ? null : r.GetInt64(12));
+            r.IsDBNull(12) ? null : r.GetInt64(12), !r.IsDBNull(13) && r.GetInt64(13) != 0);
     }
 
     // ---------- pool-level overrides of the project's settings ----------

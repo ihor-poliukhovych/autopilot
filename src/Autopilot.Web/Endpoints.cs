@@ -19,6 +19,9 @@ public sealed record TaskBody(string? Title, string? Body, string[]? Labels)
 
 public sealed record TextBody(string? Text);
 
+/// <summary>The optional body of a master review: the one question to review; without it, all eligible ones.</summary>
+public sealed record MasterReviewBody(string? Id);
+
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
 public sealed record AnswerBody(string? Text, int? Option = null);
 
@@ -281,6 +284,8 @@ internal static class Endpoints
         // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
         project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
         project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
+        project.MapGet("/inbox/master-review", (string key, ProjectScopes p) => TaskOperations.MasterReviewState(p.Get(key)));
+        project.MapPost("/inbox/master-review", (string key, MasterReviewBody? b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.StartMasterReviewAsync(p.Get(key), b?.Id, ct));
         project.MapGet("/inbox/report/{id}", (string key, string id, ProjectScopes p) => TaskOperations.InboxReport(p.Get(key), id));
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
