@@ -133,6 +133,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0112](0112-a-successful-intake-run-report-stays-on-the-automations-page-and-out-of-the-inbox.md) | A successful intake run report stays on the Automations page and out of the Inbox | accepted | 2026-12-08 |
 | [0113](0113-the-pool-master-closes-a-task-that-is-already-done-with-the-proof.md) | The pool master closes a task that is already done, with the proof | proposed | 2026-12-08 |
 | [0114](0114-uncertain-naming-findings-are-asked-not-defaulted.md) | Uncertain naming findings are asked, not defaulted | proposed | 2026-12-08 |
+| [0116](0116-intake-github-autoqueue-is-a-per-source-key-that-does-not-use-the-project-autoqueue.md) | `intake.github.autoQueue` is a per-source key that does not use the project-level `autoQueue` | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

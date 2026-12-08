@@ -34,6 +34,18 @@ public sealed partial record GithubIntakeConfig
     /// <summary>Comment on the issue and close it when its task is merged to main. Writes with the gh sign-in.</summary>
     public bool CloseOnMerge { get; init; }
 
+    /// <summary>
+    /// What happens to an imported task triaged agent-ready (ADR 0110, section 5): <see cref="IntakeAutoQueue.Off"/>,
+    /// <see cref="IntakeAutoQueue.AgentReady"/> or <see cref="IntakeAutoQueue.Master"/>. Null (the key is absent) behaves as
+    /// <c>master</c>, as before the key existed. This is a per-source key, apart from the project-level <c>autoQueue</c>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoQueue { get; init; }
+
+    /// <summary>The value in effect: the key, or <c>master</c> when it is absent.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveAutoQueue => AutoQueue ?? IntakeAutoQueue.Master;
+
     public static bool IsRepository(string? text) => !string.IsNullOrWhiteSpace(text) && RepositoryPattern().IsMatch(text.Trim());
 
     public static bool IsLabel(string? text) => !string.IsNullOrWhiteSpace(text) && LabelPattern().IsMatch(text.Trim());
@@ -43,4 +55,16 @@ public sealed partial record GithubIntakeConfig
 
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9 _.:/-]{0,49}$")]
     private static partial Regex LabelPattern();
+}
+
+/// <summary>The values of <c>intake.github.autoQueue</c>.</summary>
+public static class IntakeAutoQueue
+{
+    public const string Off = "off";
+    public const string AgentReady = "agent-ready";
+    public const string Master = "master";
+
+    public static IReadOnlyList<string> All { get; } = [Off, AgentReady, Master];
+
+    public static bool IsValid(string? value) => value is not null && All.Contains(value, StringComparer.Ordinal);
 }

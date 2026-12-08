@@ -54,7 +54,8 @@ internal static class GithubIntakeAutomationHost
                 budget,
                 (candidates, reserve, token) => DecideAsync(context, target, config, state, pool, items, clock, candidates, reserve, token),
                 (id, _) => Task.FromResult(LocalTaskService.TryParseNumber(id, out var n) && local.Get(n) is { } task ? task.Body : string.Empty),
-                clock);
+                clock,
+                id => QueueAsAgentReady(state, pool, clock, id));
             report = await automation.RunAsync(github, ct).ConfigureAwait(false);
             return report.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         }, onIntegrationBranch: true).ConfigureAwait(false);
@@ -66,6 +67,27 @@ internal static class GithubIntakeAutomationHost
 
         var cost = agentRuns.All().Where(r => r.StartedAt >= startedAt).Sum(r => r.CostUsd ?? 0m);
         return new BuiltInResult(report.Succeeded, report.Text, cost > 0 ? cost : null);
+    }
+
+    /// <summary>
+    /// <c>autoQueue agent-ready</c>: the task joins the end of the pool and an <c>intake-entry</c> decision is recorded, so Undo
+    /// works and a task a person took out is not put back. Null on success, else why it was not queued.
+    /// </summary>
+    private static string? QueueAsAgentReady(PoolStateStore state, PoolService pool, TimeProvider clock, string id)
+    {
+        if (state.Parked().Any(p => p.WorkItemId == id))
+        {
+            return "is parked.";
+        }
+
+        if (IntakePoolReview.Decided(state.Decisions(), id))
+        {
+            return "was queued before and taken out; it is not put back.";
+        }
+
+        state.AddDecision(id, DecisionKinds.IntakeEntry, IntakePoolReview.Question, IntakePoolReview.Options[0], "autoQueue agent-ready: triage found the task agent-ready.", PoolCategories.Other, clock.GetUtcNow());
+        pool.Add(id);
+        return null;
     }
 
     private static async Task<IReadOnlyList<PoolDecision>> DecideAsync(CliContext context, ProjectTarget target, AutopilotConfig config, PoolStateStore state, PoolService pool,

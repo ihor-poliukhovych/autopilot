@@ -149,6 +149,70 @@ public sealed class GithubIntakeAutomationTests : IDisposable
         Assert.Equal(["1"], seen!.Select(i => i.Id));
     }
 
+    // ---------- autoQueue (task 902, ADR 0110 section 5) ----------
+
+    private GithubIntakeAutomation WithQueue(List<string>? queued = null) =>
+        new(_tasks, new Reader(_issues), List, (id, _) =>
+        {
+            _triage[id] = id == "1" ? "agent-ready" : "needs-human";
+            return Task.FromResult(true);
+        }, new CountingAgentRunBudget(100), null, clock: _clock, queue: id =>
+        {
+            new PoolService(_workspace, "shop").Add(id);
+            queued?.Add(id);
+            return null;
+        });
+
+    [Fact]
+    public async Task AutoQueue_agent_ready_puts_the_agent_ready_task_in_the_pool_and_not_the_needs_human_one_and_the_summary_names_it()
+    {
+        _issues.AddRange([Issue(41), Issue(42)]);
+
+        var report = await WithQueue().RunAsync(On() with { AutoQueue = IntakeAutoQueue.AgentReady }, default);
+
+        Assert.Equal(["1"], new PoolService(_workspace, "shop").List().Select(p => p.WorkItemId));
+        Assert.Equal(["1"], report.AddedToPool);
+        Assert.Contains("1 put into the pool (#1)", report.Text, StringComparison.Ordinal);
+        Assert.Contains("Not queued: #2 is needs-human.", report.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AutoQueue_off_queues_nothing_whatever_the_triage_says()
+    {
+        _issues.AddRange([Issue(41), Issue(42)]);
+        var queued = new List<string>();
+
+        var report = await WithQueue(queued).RunAsync(On() with { AutoQueue = IntakeAutoQueue.Off }, default);
+
+        Assert.Empty(queued);
+        Assert.Empty(new PoolService(_workspace, "shop").List());
+        Assert.Contains("autoQueue is off", report.Text, StringComparison.Ordinal);
+        Assert.Contains("#1 is agent-ready but autoQueue is off", report.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_the_key_the_master_decides_as_before_and_the_queue_step_is_not_used()
+    {
+        _issues.Add(Issue(41));
+        var queued = new List<string>();
+        IReadOnlyList<IntakePoolItem>? seen = null;
+
+        await new GithubIntakeAutomation(_tasks, new Reader(_issues), List, (id, _) => { _triage[id] = "agent-ready"; return Task.FromResult(true); },
+            new CountingAgentRunBudget(100), (items, _, _) => { seen = items; return Task.FromResult<IReadOnlyList<PoolDecision>>([]); }, clock: _clock, queue: id => { queued.Add(id); return null; })
+            .RunAsync(On(), default);
+
+        Assert.Single(seen!);
+        Assert.Empty(queued);
+    }
+
+    [Fact]
+    public void AutoQueue_values_are_validated_and_an_absent_key_means_master()
+    {
+        Assert.Equal(IntakeAutoQueue.Master, new GithubIntakeConfig().EffectiveAutoQueue);
+        Assert.True(IntakeAutoQueue.IsValid("agent-ready"));
+        Assert.False(IntakeAutoQueue.IsValid("always"));
+    }
+
     [Fact]
     public async Task A_read_error_is_a_failed_report_and_changes_nothing()
     {
