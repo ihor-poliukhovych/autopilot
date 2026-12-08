@@ -40,7 +40,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0010](0010-publishing-is-allowed.md) | Publishing is allowed | accepted | 2026-11-26 |
 | [0011](0011-name-dev-autopilot.md) | Name: Dev Autopilot | accepted | 2026-11-26 |
 | [0012](0012-issue-loop-trust-rules.md) | Issue loop trust rules | proposed | 2026-11-30 |
-| [0013](0013-event-log-per-task.md) | Event log per task | proposed | 2026-12-02 |
+| [0013](0013-event-log-per-task.md) | Event log per task | accepted | 2026-12-02 |
 | [0014](0014-second-opinion-reviewer.md) | Second-opinion reviewer on a different model | accepted | 2026-12-02 |
 | [0015](0015-project-data-lives-in-a-per-user-workspace.md) | Project data lives in a per-user workspace | accepted | 2026-11-26 |
 | [0016](0016-pool-jobs-runs-and-schedule-live-in-the-workspace-database.md) | Pool, jobs, runs and schedule live in the workspace database | accepted | 2026-11-26 |
