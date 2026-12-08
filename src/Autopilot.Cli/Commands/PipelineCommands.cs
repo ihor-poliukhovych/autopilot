@@ -290,6 +290,35 @@ public static class PipelineCommands
         return repoRoot is not null && await new GitClient(repoRoot).BranchExistsAsync(branch, ct).ConfigureAwait(false) ? branch : null;
     }
 
+    /// <summary>Task 872: a triage reads the stored integration branch, so it says when that branch is behind its base. Never fails the triage.</summary>
+    private static async Task WarnIfIntegrationBehindAsync(ProjectTarget target, CliContext context, CancellationToken ct)
+    {
+        try
+        {
+            if (target.Project is not { } project || target.Workspace is not { } workspace)
+            {
+                return;
+            }
+
+            var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+            var repoRoot = await GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false);
+            if (repoRoot is null || !config.Pool.Integration.Enabled)
+            {
+                return;
+            }
+
+            var service = new IntegrationService(workspace, project.Key, new GitClient(repoRoot), config, GitClient.DefaultWorktreeRoot(repoRoot));
+            if (await service.StalenessAsync(ct).ConfigureAwait(false) is { } stale)
+            {
+                await context.Out.WriteLineAsync("Warning: " + stale.Message).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is ConfigException or GitException or IOException)
+        {
+            // Only a warning: the triage itself reports a settings or git problem.
+        }
+    }
+
     /// <summary>
     /// The branch of the release a task belongs to, or null when the project defines no release or the task has none.
     /// A task that cannot be read gives null here: the run itself then says the task is missing.
@@ -321,6 +350,11 @@ public static class PipelineCommands
         try
         {
             var integrationBranch = onIntegrationBranch ? await IntegrationBaseAsync(target, ct).ConfigureAwait(false) : null;
+            if (integrationBranch is not null)
+            {
+                await WarnIfIntegrationBehindAsync(target, context, ct).ConfigureAwait(false);
+            }
+
             // A run of one task builds on the branch of the task's release (task 198); a task without a release keeps the base branch.
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,

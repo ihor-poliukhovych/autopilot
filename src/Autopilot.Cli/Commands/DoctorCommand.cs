@@ -65,6 +65,9 @@ public sealed record DoctorOptions
 
     /// <summary>The stored integration branch of the project (the one the pool merges into). Null when there is none yet.</summary>
     public string? IntegrationBranch { get; init; }
+
+    /// <summary>The commits recorded when tasks were merged into <see cref="IntegrationBranch"/>; with them doctor can tell a left-over branch.</summary>
+    public IReadOnlyList<string> IntegrationMerges { get; init; } = [];
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -102,6 +105,9 @@ public static partial class DoctorCommand
                 IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
+                IntegrationMerges = target.Project is { } merged && target.Workspace is { } mergedWorkspace
+                    ? Autopilot.Core.Pool.IntegrationService.StoredMergeCommits(mergedWorkspace, merged.Key)
+                    : [],
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
@@ -284,6 +290,10 @@ public static partial class DoctorCommand
 
         await Report(await IntegrationBranchCheckAsync(config, git, options.IntegrationBranch,
             options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot), ct).ConfigureAwait(false)).ConfigureAwait(false);
+        if (await IntegrationBehindCheckAsync(config, git, options.IntegrationBranch, options.IntegrationMerges, ct).ConfigureAwait(false) is { } behindCheck)
+        {
+            await Report(behindCheck).ConfigureAwait(false);
+        }
 
         // Writable paths point at something that exists.
         if (config is not null)
@@ -432,6 +442,29 @@ public static partial class DoctorCommand
             ? new CheckResult(CheckStatus.Fail, Name, Autopilot.Core.Pool.IntegrationBranchBusyException.Text(branch, folder),
                 $"git -C \"{folder}\" switch --detach (or 'git worktree remove \"{folder}\"'). For a manual merge use a detached worktree; CONTRIBUTING.md, \"Integration and pool branches\", has the commands.")
             : new CheckResult(CheckStatus.Ok, Name, $"{branch} is not checked out in a folder of your own");
+    }
+
+    /// <summary>Name of the doctor line about the integration branch being behind its base branch.</summary>
+    public const string IntegrationBehindCheckName = "integration branch freshness";
+
+    /// <summary>
+    /// WARN when the stored integration branch is behind its base branch (task 872), with the distance, whether it is left over
+    /// from an earlier cycle, and the commands to catch up or start anew. Null (no line) when there is nothing to say. Reads git only.
+    /// </summary>
+    public static async Task<CheckResult?> IntegrationBehindCheckAsync(AutopilotConfig? config, GitClient? git, string? branch, IReadOnlyList<string> mergedCommits, CancellationToken ct)
+    {
+        if (config is null || git is null || branch is null || !config.Pool.Integration.Enabled)
+        {
+            return null;
+        }
+
+        var baseBranch = string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch) ? config.BaseBranch : config.Pool.Integration.BaseBranch!;
+        var stale = await Autopilot.Core.Pool.IntegrationService.StalenessAsync(git, config.Remote, branch, baseBranch, mergedCommits, string.Empty, ct).ConfigureAwait(false);
+        return stale is null
+            ? null
+            : new CheckResult(CheckStatus.Warn, IntegrationBehindCheckName,
+                $"{branch} is {stale.Behind} commit(s) behind {baseBranch}" + (stale.LeftOver ? "; every task merged into it has already reached the base, so it is left over from an earlier cycle" : string.Empty),
+                "Run 'autopilot pool integration catch-up' to merge the base into it, or 'autopilot pool integration new' to start a new branch.");
     }
 
     /// <summary>Name of the doctor line about core.longpaths.</summary>
