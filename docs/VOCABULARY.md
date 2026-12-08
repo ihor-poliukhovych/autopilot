@@ -32,6 +32,7 @@ alias of anything, even when something today sounds close.
 | ui | Run the local web UI. | `autopilot ui` | Available |
 | kb | Work with the project knowledge base. | `autopilot kb` | Available |
 | models | Show the model and effort of each role. | `autopilot models` | Available |
+| sign-in | The Claude Code sign-ins of the workspace, each with its own config folder. | `autopilot sign-in` | Available |
 | agent-user | Plan the access rules of a separate local Windows user for agents; prints them and changes nothing. | `autopilot agent-user` | Available |
 | notify | Test notifications to outside tools. | `autopilot notify` | Available |
 | feedback | Prepare and send a feedback or error report. | `autopilot feedback` | Available |
