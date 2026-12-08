@@ -19,16 +19,19 @@ public static class AnalystPrompt
 
         {"proposals": [{"kind": "<kind id>", "title": "<short title>", "body": "<markdown text of the entry>",
           "files": ["<repository path you read>"], "facts": ["<fact name or short fact you rely on>"],
-          "reason": "<one sentence why this helps>"}]}
+          "reason": "<one sentence why this helps>", "conflicts": ["<rule file>: <the statement of this entry that conflicts with it>"]}]}
 
         Rules:
         - "kind" must be one of the kind ids listed above.
         - Every proposal must cite at least one file in "files" and at least one fact in "facts".
           A proposal without citations is rejected.
         - "body" is plain markdown without front matter; it states what the code shows, with concrete paths and commands.
+        - "conflicts" is optional. Compare every statement of the Code style entry with the repository rule files given below
+          (CLAUDE.md, AGENTS.md, CONTRIBUTING.md, .claude/rules). For each statement that contradicts one of them, add one string
+          naming the file and the statement. Leave it out or empty when there is no contradiction. Never copy a rule file into "body".
         """;
 
-    public static string Build(OnboardingFacts facts, RepositorySample sample)
+    public static string Build(OnboardingFacts facts, RepositorySample sample, IReadOnlyList<RuleFile>? ruleFiles = null)
     {
         ArgumentNullException.ThrowIfNull(facts);
         ArgumentNullException.ThrowIfNull(sample);
@@ -81,6 +84,16 @@ public static class AnalystPrompt
         {
             sb.Append("### ").Append(file.RelativePath).Append(file.Truncated ? " (cut)" : "").Append("\n\n```\n")
                 .Append(file.Content.Replace("```", "``​`")).Append("\n```\n\n");
+        }
+
+        if (ruleFiles is { Count: > 0 })
+        {
+            sb.Append("## Repository rule files\n\n");
+            foreach (var rule in ruleFiles)
+            {
+                sb.Append("### ").Append(rule.RelativePath).Append(rule.Truncated ? " (cut)" : "").Append("\n\n```\n")
+                    .Append(rule.Content.Replace("```", "``​`")).Append("\n```\n\n");
+            }
         }
 
         sb.Append("## Output\n\n").Append(OutputRules).Append('\n');

@@ -75,7 +75,7 @@ public sealed class KbWorkspaceStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task Without_the_workspace_setting_the_store_is_not_read()
+    public async Task Without_the_workspace_setting_the_store_is_still_read_when_it_holds_entries_ADR_0119()
     {
         var registry = new ToolRegistry();
         registry.AddConnector(KbToolConnector.ForProject(Repo, new AutopilotConfig(), Path.Combine(_temp, "idx", "kb.db"),
@@ -83,6 +83,6 @@ public sealed class KbWorkspaceStoreTests : IDisposable
 
         var list = (await registry.InvokeAsync("kb_list", JsonNode.Parse("{}"))).Output!["entries"]!.AsArray();
 
-        Assert.Equal(2, list.Count);
+        Assert.Equal(3, list.Count);
     }
 }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
+using Autopilot.Core.Knowledge;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Onboarding;
@@ -60,7 +61,16 @@ public static class ProjectAutoSetupRunner
         var assets = Directory.Exists(root) ? RepoAssetDetector.Detect(root) : [];
         var result = ProjectAutoSetup.Decide(config, new AutoSetupInput(history, assets, rel => ReadText(root, rel), repoAssetsChosen));
         ConfigLoader.Save(result.Config, root, dataFolder);
-        var record = new AutoSetupRecord(now ?? DateTimeOffset.UtcNow, result.Decisions, before, AutoSetupPrevious.Of(result.Config));
+        var decisions = result.Decisions;
+        // An auto-accepted Code style rule that is still in the workspace store stays in the summary, with its undo.
+        if (Read(project)?.DecisionFor(ProjectAutoSetup.StyleRuleItem) is { Undo: { } kept } styleDecision
+            && decisions.All(d => d.Item != ProjectAutoSetup.StyleRuleItem)
+            && File.Exists(Path.Combine(KbStorage.WorkspaceRoot(dataFolder), kept.File.Replace('/', Path.DirectorySeparatorChar))))
+        {
+            decisions = [.. decisions, styleDecision];
+        }
+
+        var record = new AutoSetupRecord(now ?? DateTimeOffset.UtcNow, decisions, before, AutoSetupPrevious.Of(result.Config));
         Store(registry, project, record);
         return record;
     }
@@ -89,7 +99,34 @@ public static class ProjectAutoSetupRunner
         var dataFolder = registry.Workspace.ProjectFolder(project.Key);
         var config = ConfigLoader.Load(project.RepositoryFolder, dataFolder);
         ConfigLoader.Save(Restore(config, record), project.RepositoryFolder, dataFolder);
+        // A knowledge entry the auto setup accepted into the workspace store goes while nobody has edited it (ADR 0119).
+        foreach (var undo in record.Decisions.Select(d => d.Undo).OfType<AutoSetupUndo>())
+        {
+            StyleRuleAutoAccept.Undo(new KbProposalStore(registry.Workspace, project.Key), KbStorage.WorkspaceRoot(dataFolder), undo);
+        }
+
         Store(registry, project, null);
+        return record;
+    }
+
+    /// <summary>
+    /// Stores one decision in the project's auto setup record, replacing the decision for the same item. Without a record
+    /// one is made from the current config, so an undo changes nothing but this decision.
+    /// </summary>
+    public static AutoSetupRecord RecordDecision(ProjectRegistry registry, string key, AutoSetupDecision decision, DateTimeOffset? now = null)
+    {
+        ArgumentNullException.ThrowIfNull(registry);
+        ArgumentNullException.ThrowIfNull(decision);
+        var project = registry.Get(key) ?? throw new WorkspaceException($"There is no project \"{key}\".");
+        var record = Read(project);
+        if (record is null)
+        {
+            var values = AutoSetupPrevious.Of(ConfigLoader.Load(project.RepositoryFolder, registry.Workspace.ProjectFolder(project.Key)));
+            record = new AutoSetupRecord(now ?? DateTimeOffset.UtcNow, [], values, values);
+        }
+
+        record = record with { Decisions = [.. record.Decisions.Where(d => d.Item != decision.Item), decision], Acknowledged = false };
+        Store(registry, project, record);
         return record;
     }
 

@@ -20,7 +20,13 @@ public static class AutoSetupOutcomes
 }
 
 /// <summary>One decision of the auto setup: the checklist item, the outcome, what is now set and why.</summary>
-public sealed record AutoSetupDecision(string Item, string Outcome, string Summary, string Reason);
+public sealed record AutoSetupDecision(string Item, string Outcome, string Summary, string Reason, AutoSetupUndo? Undo = null);
+
+/// <summary>
+/// What an undo of an auto-accepted knowledge entry needs: the entry's path in the workspace store, the SHA-256 of the text
+/// that was written (the file is deleted only while it still has it) and the accepted proposal, which the undo rejects.
+/// </summary>
+public sealed record AutoSetupUndo(string File, string Sha256, long ProposalId);
 
 /// <summary>The values the auto setup may change, as they were before it ran, so an undo can put them back.</summary>
 public sealed record AutoSetupPrevious(string? BranchTemplate, string? CommitTemplate, string? PrTitleTemplate, string RepoAssets)

@@ -251,6 +251,8 @@ public static class ProjectChecklist
         bool IsStyle(KbProposal p) => string.Equals(p.TargetPath.Replace('\\', '/'), target, StringComparison.OrdinalIgnoreCase);
         var accepted = store.List(KbProposalStatus.Accepted).Any(IsStyle);
         var exists = File.Exists(Path.Combine(scope.Project.RepositoryFolder, target.Replace('/', Path.DirectorySeparatorChar)));
+        // ADR 0119: the auto setup keeps an accepted rule in the workspace knowledge store, not in the repository.
+        exists |= File.Exists(Path.Combine(KbStorage.WorkspaceRoot(scope.DataFolder), target.Replace('/', Path.DirectorySeparatorChar)));
         if (accepted || exists)
         {
             return (true, "A code style rule is in the knowledge base.", null);
@@ -270,7 +272,8 @@ public static class ProjectChecklist
 
         if (store.List(KbProposalStatus.Pending).LastOrDefault(IsStyle) is { } waiting)
         {
-            return (false, "A Code style proposal waits for your review.", waiting.Id);
+            var conflicts = StyleRuleAutoAccept.ConflictsOf(waiting);
+            return (false, conflicts.Count == 0 ? "A Code style proposal waits for your review." : $"A Code style proposal waits for your review: it conflicts with the repository rules ({string.Join("; ", conflicts)}).", waiting.Id);
         }
 
         return analysisAvailable

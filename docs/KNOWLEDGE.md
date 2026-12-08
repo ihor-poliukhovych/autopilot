@@ -52,3 +52,5 @@ The write endpoints answer with the usual result plus `update`: `{ mode: "pull-r
 ## Keeping the knowledge in the workspace instead
 
 With `"kb": { "storage": "workspace" }` (Settings, Context and skills, "Where knowledge is kept") a project keeps its entries in `<project data folder>/kb/docs/knowledge/...` (decision record 0118). Saving an entry or accepting a proposal writes the file at once; nothing is committed or pushed and no pull request is opened, and the save button says "Save" instead of "Save and open a pull request". Agents are given these entries next to the repository's (prompt, `kb_search`, `kb_list`, `kb_read`); at the same path the workspace entry wins. Proposals still apply only after a person accepts them. Decision records stay in the repository. The write endpoints answer with `update: { mode: "workspace", files }`, and `kb/tree` carries `storage: { storage, saveLabel }`. Changing the setting does not move entries.
+
+An auto-accepted code style rule (decision record 0119) is also kept in this store, and the store is then read for a repository project too.

@@ -55,6 +55,32 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
     /// <summary>Marks a pending proposal rejected and records its fingerprint so an equal one is not proposed again.</summary>
     public bool Reject(long id) => Decide(id, accepted: false);
 
+    /// <summary>Turns an accepted proposal into a rejected one (an undo of an automatic accept) and records its fingerprint.</summary>
+    public bool Revoke(long id)
+    {
+        using var connection = workspace.Open();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
+        var stamp = Db.Stamp(_now());
+        using (var update = Db.Command(connection, "UPDATE kb_proposals SET status = 'rejected', decided_at = $at WHERE project_key = $p AND id = $i AND status = 'accepted'",
+            ("$at", stamp), ("$p", projectKey), ("$i", id)))
+        {
+            update.Transaction = transaction;
+            if (update.ExecuteNonQuery() == 0)
+            {
+                return false;
+            }
+        }
+
+        using var record = Db.Command(
+            connection,
+            "INSERT OR IGNORE INTO kb_rejected_proposals (project_key, fingerprint, kind, target_path, content_hash, rejected_at) SELECT project_key, fingerprint, kind, target_path, content_hash, $at FROM kb_proposals WHERE id = $i",
+            ("$at", stamp), ("$i", id));
+        record.Transaction = transaction;
+        record.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
+    }
+
     public bool IsRejected(KbProposal proposal)
     {
         ArgumentNullException.ThrowIfNull(proposal);

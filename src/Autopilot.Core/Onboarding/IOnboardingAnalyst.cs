@@ -20,7 +20,8 @@ public sealed record AnalystProposal(
     IReadOnlyList<string> Files,
     IReadOnlyList<string> Facts,
     int Step = 1,
-    int TokensAtProduction = 0);
+    int TokensAtProduction = 0,
+    IReadOnlyList<string>? Conflicts = null);
 
 public sealed record AnalystResult(IReadOnlyList<AnalystProposal> Proposals, int StepsUsed, int TokensUsed);
 

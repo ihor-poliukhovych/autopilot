@@ -25,7 +25,32 @@ public static class KbStorage
     /// </summary>
     public static string WorkspaceRoot(string dataFolder) => Path.Combine(Path.GetFullPath(dataFolder), FolderName);
 
-    /// <summary>The workspace store root when the config chooses it and a data folder is known, else null.</summary>
-    public static string? RootFor(AutopilotConfig? config, string? dataFolder) =>
-        IsWorkspace(config) && !string.IsNullOrWhiteSpace(dataFolder) ? WorkspaceRoot(dataFolder) : null;
+    /// <summary>
+    /// The workspace store root when the config chooses it and a data folder is known, or when the store already holds knowledge
+    /// entries (ADR 0119: the auto-accepted code style rule is kept there whatever <c>kb.storage</c> says), else null.
+    /// </summary>
+    public static string? RootFor(AutopilotConfig? config, string? dataFolder)
+    {
+        if (string.IsNullOrWhiteSpace(dataFolder))
+        {
+            return null;
+        }
+
+        var root = WorkspaceRoot(dataFolder);
+        return IsWorkspace(config) || HasEntries(root) ? root : null;
+    }
+
+    /// <summary>True when the store folder has a knowledge entry (a markdown file under docs/knowledge).</summary>
+    public static bool HasEntries(string root)
+    {
+        var folder = Path.Combine(root, "docs", "knowledge");
+        try
+        {
+            return Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.md", SearchOption.AllDirectories).Any();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
