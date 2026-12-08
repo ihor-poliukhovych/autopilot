@@ -10,6 +10,9 @@ Thanks for helping. This page is short on purpose.
 4. Run `dotnet build` and `dotnet test` before you push. While you work, `dotnet test --filter "Category!=E2E"`
    leaves out the slow end-to-end classes; run everything before you push, because CI only builds (D-028). Tests
    follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
+   Every test project gets a temporary `AUTOPILOT_WORKSPACE` (`tests/Shared/TestWorkspaceIsolation.cs`), so tests never open
+   the workspace in your user profile (ADR 0100). When you run the CLI from a branch by hand, set `AUTOPILOT_WORKSPACE` to a
+   temporary folder too.
 5. Open a pull request; the template asks for what changed, why, and how you checked it.
 
 Pull requests are squash-merged, so the **pull request title** becomes the commit on `main`

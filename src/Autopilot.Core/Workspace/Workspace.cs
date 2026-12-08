@@ -163,18 +163,20 @@ public sealed class Workspace
             create.ExecuteNonQuery();
         }
 
-        int current;
+        var known = Migrations();
+        var applied = new List<(int Version, string Name)>();
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_version";
-            current = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+            command.CommandText = "SELECT version, name FROM schema_version ORDER BY version";
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+            {
+                applied.Add((reader.GetInt32(0), reader.GetString(1)));
+            }
         }
 
-        var known = Migrations();
-        if (current > known.Max(m => m.Version))
-        {
-            throw new WorkspaceException($"The workspace database is version {current}, newer than this Autopilot understands. Update Autopilot.");
-        }
+        CheckAppliedMigrations(applied, known.Select(m => (m.Version, m.Name)).ToList(), connection.DataSource);
+        var current = applied.Count == 0 ? 0 : applied.Max(a => a.Version);
 
         foreach (var migration in known.Where(m => m.Version > current))
         {
@@ -197,6 +199,33 @@ public sealed class Workspace
             }
 
             transaction.Commit();
+        }
+    }
+
+    /// <summary>
+    /// Refuses, before anything is changed, a database whose applied migrations are not this build's: a number this
+    /// build does not have, or a number with another name (two branches used the same number for different scripts).
+    /// </summary>
+    public static void CheckAppliedMigrations(IReadOnlyList<(int Version, string Name)> applied, IReadOnlyList<(int Version, string Name)> known, string? databasePath)
+    {
+        var byVersion = known.ToDictionary(k => k.Version, k => k.Name);
+        foreach (var (version, name) in applied)
+        {
+            if (!byVersion.TryGetValue(version, out var expected))
+            {
+                throw new WorkspaceException(
+                    $"The workspace database {databasePath} has migration {version} ('{name}'), which this build of Autopilot does not have. "
+                    + "It was probably changed by another version or a development branch. Nothing was changed. "
+                    + "Update Autopilot if this is an older build; otherwise stop Autopilot, back up the database file (copy autopilot.db and its -wal and -shm files) and restore a backup taken before that migration.");
+            }
+
+            if (!string.Equals(expected, name, StringComparison.Ordinal))
+            {
+                throw new WorkspaceException(
+                    $"The workspace database {databasePath} has migration {version} named '{name}', but this build has migration {version} named '{expected}'. "
+                    + "Two versions used the same number for different changes. Nothing was changed. "
+                    + "Stop Autopilot, back up the database file (copy autopilot.db and its -wal and -shm files), and run the build that applied '" + name + "' or restore an earlier backup.");
+            }
         }
     }
 
