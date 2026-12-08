@@ -273,9 +273,12 @@ internal static class PromptScheduleCommands
         return new ScheduledPromptRunner(store, agent, target.RepoRoot, Path.Combine(workspace.ProjectFolder(projectKey), "schedule-runs"), config.Roles.Implementer.AllowedCommands,
             buildFolder: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), projectKey: projectKey, workspaceRoot: workspace.Root,
             readOnlyFolders: [Path.GetFullPath(Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder))],
-            builtIn: (schedule, token) => schedule.Kind == ScheduleKinds.GithubIntake
-                ? GithubIntakeAutomationHost.RunAsync(context, target, token)
-                : Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")));
+            builtIn: (schedule, token) => schedule.Kind switch
+            {
+                ScheduleKinds.GithubIntake => GithubIntakeAutomationHost.RunAsync(context, target, token),
+                ScheduleKinds.SourceWriteBack => SourceWriteBackAutomationHost.RunAsync(context, target, token),
+                _ => Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")),
+            });
     }
 
     /// <summary>

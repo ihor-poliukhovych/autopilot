@@ -13,6 +13,12 @@ public interface IGitHubIssueCloser
     Task CommentAsync(string repository, int number, string body, CancellationToken ct);
 
     Task CloseAsync(string repository, int number, CancellationToken ct);
+
+    /// <summary>True when a comment of the issue holds <paramref name="marker"/> (the <c>ref:event:</c> line of a write-back), so a comment is not posted twice.</summary>
+    Task<bool> HasCommentAsync(string repository, int number, string marker, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Closes with a reason, <c>completed</c> or <c>not-planned</c> (ADR 0110).</summary>
+    Task CloseAsync(string repository, int number, string reason, CancellationToken ct) => CloseAsync(repository, number, ct);
 }
 
 /// <summary>A gh step failed. The message is ours: it never carries output of gh.</summary>
@@ -60,6 +66,25 @@ public sealed class GhCliIssueCloser(string? ghPath = null, TimeSpan? timeout = 
 
     public Task CloseAsync(string repository, int number, CancellationToken ct) =>
         RunAsync("close", repository, number, ["--reason", "completed"], ct);
+
+    public Task CloseAsync(string repository, int number, string reason, CancellationToken ct) =>
+        RunAsync("close", repository, number, ["--reason", reason == "not-planned" ? "not planned" : "completed"], ct);
+
+    public async Task<bool> HasCommentAsync(string repository, int number, string marker, CancellationToken ct)
+    {
+        var output = await RunAsync("view", repository, number, ["--json", "comments"], ct).ConfigureAwait(false);
+        try
+        {
+            using var document = JsonDocument.Parse(output);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                && document.RootElement.TryGetProperty("comments", out var comments) && comments.ValueKind == JsonValueKind.Array
+                && comments.EnumerateArray().Any(c => c.ValueKind == JsonValueKind.Object && GhCliIssueReader.Str(c, "body").Contains(marker, StringComparison.Ordinal));
+        }
+        catch (JsonException)
+        {
+            throw new GitHubWriteException("gh issue view gave no readable comments");
+        }
+    }
 
     private async Task<string> RunAsync(string verb, string repository, int number, string[] rest, CancellationToken ct)
     {

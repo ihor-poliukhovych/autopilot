@@ -137,11 +137,17 @@ public static class ScheduleKinds
     /// <summary>The id of the one schedule of that kind in a project.</summary>
     public const string GithubIntakeId = "github-intake";
 
+    /// <summary>The write-back to the source of a task (ADR 0110): comment and close the GitHub issue, comment and move the Azure DevOps item, from the rules of <c>sync.writeBack</c>.</summary>
+    public const string SourceWriteBack = "source-writeback";
+
+    /// <summary>The id of the one schedule of that kind in a project.</summary>
+    public const string SourceWriteBackId = "source-writeback";
+
     public const int MinEveryMinutes = 5;
 
     public const int MaxEveryMinutes = 1440;
 
-    public static IReadOnlyList<string> All { get; } = [GithubIntake];
+    public static IReadOnlyList<string> All { get; } = [GithubIntake, SourceWriteBack];
 }
 
 /// <summary>The states of a run of a prompt schedule.</summary>

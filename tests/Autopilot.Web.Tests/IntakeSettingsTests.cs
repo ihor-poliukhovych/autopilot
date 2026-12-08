@@ -151,14 +151,14 @@ public sealed class IntakeSettingsTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task The_github_issues_block_shows_the_close_on_merge_checkbox_and_saves_it(bool stored)
+    [InlineData("on")]
+    [InlineData("off")]
+    public async Task The_github_issues_block_shows_the_write_back_mode_and_the_last_result_and_saves_the_mode(string stored)
     {
         var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true };
         info.ArgumentList.Add(KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "intake-harness.mjs"));
         info.ArgumentList.Add(KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js"));
-        info.ArgumentList.Add(stored ? "true" : "false");
+        info.ArgumentList.Add(stored);
         Process process;
         try { process = Process.Start(info)!; }
         catch (Win32Exception) { return; }
@@ -171,9 +171,10 @@ public sealed class IntakeSettingsTests
             var result = JsonDocument.Parse(output).RootElement;
 
             Assert.StartsWith("GitHub issues", result.GetProperty("heading").GetString());
-            Assert.Equal("Comment on and close the GitHub issue when its task reaches main", result.GetProperty("label").GetString());
-            Assert.Equal(stored, result.GetProperty("checked").GetBoolean());
-            Assert.Equal(!stored, result.GetProperty("sent").GetProperty("closeOnMerge").GetBoolean());
+            Assert.StartsWith("Write back to the source", result.GetProperty("label").GetString());
+            Assert.Equal(3, result.GetProperty("options").GetInt32());
+            Assert.Contains("gh issue close failed", result.GetProperty("last").GetString());
+            Assert.Equal(stored == "on" ? "off" : "on", result.GetProperty("sent").GetProperty("writeBack").GetString());
             Assert.Equal(30, result.GetProperty("sent").GetProperty("intervalMinutes").GetInt32());
         }
     }

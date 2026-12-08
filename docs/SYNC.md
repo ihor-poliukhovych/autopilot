@@ -141,3 +141,25 @@ right after `autopilot pool integration merge`. It fetches the base branch (at m
 calls `MergedTaskCloser` and closes each task it finds. The rule is the one of `task close-merged`: the task's branch tip is in
 `origin/<base>`, the gate passed, and the task is not parked, queued or running. The schedule `close-merged` that ran the CLI through an
 agent is no longer created; `autopilot doctor` warns about an existing one and prints the command that removes it.
+
+## Write-back of lifecycle events to the source (ADR 0110, section 3)
+
+The built-in automation `source-writeback` (no agent run, row on the Automations page with its last run, every 15 minutes) reads
+the event log of the last 7 days and applies the rules of `sync.writeBack.events` for the events the log alone holds: `imported`,
+`triaged`, `parked`, `released`, `closed`. The seven pool events are written back by the pool as before. Rules live only in the
+project settings, never in an automation, so an agent cannot create a write to a tracker (ADR 0005).
+
+```json
+{ "sync": { "writeBack": { "mode": "preview", "events": { "released": {
+  "comment": "Done in {pullRequest}, merged to main.", "close": "completed", "source": "github" } } } } }
+```
+
+- A rule gets `close` (`completed` or `not-planned`; GitHub only, Azure DevOps uses `state`), and the filters `source` (`github`,
+  `azure-devops`) and `reason`. More placeholders: `{commit}`, `{baseBranch}`, `{integrationBranch}`.
+- `github:owner/repo#N` goes to `gh` (comment with a `ref:event:<key>` line, then close), only for the repository of
+  `intake.github.repository`; a closed issue gets no write. An Azure DevOps work item goes through the existing client.
+- A task with no external id, or from another source, is skipped once and the run's report says why. A failed write shows in the
+  run's report (the run counts as failed), is tried again on the next run and given up after three tries; the task history says so.
+- `intake.github.closeOnMerge: true` is read as `mode: on` with the rule above (when the project has no `released` rule of its
+  own); the Settings page writes the new keys when its mode is saved. Off by default for every project; `preview` stores the exact
+  text and sends nothing.
