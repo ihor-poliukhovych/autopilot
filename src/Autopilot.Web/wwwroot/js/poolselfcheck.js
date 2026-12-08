@@ -17,6 +17,12 @@ export function selfCheckLine(status, now = new Date()) {
   return `Self-check ${ago} min ago: ${verdict}. ${next}`;
 }
 
+/** The text of the Pool card's link to the task signals in the Inbox (#830); null when there is none. */
+export function signalLinkText(status) {
+  const n = status?.inboxSignals ?? 0;
+  return n > 0 ? `${n} ${n === 1 ? 'signal' : 'signals'} in the Inbox` : null;
+}
+
 const SIGNAL_WORDS = {
   'same-finding': 'the same finding is open again on an unchanged head',
   'gate-without-approve': 'the gate started without an approve of the reviewer',

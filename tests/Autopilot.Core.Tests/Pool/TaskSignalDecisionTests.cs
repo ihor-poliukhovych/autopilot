@@ -121,6 +121,23 @@ public sealed class TaskSignalDecisionTests : IDisposable
         Assert.Equal(2, _master.SignalAsked.Count);
     }
 
+    [Fact]
+    public async Task A_problem_signal_dismissed_in_the_inbox_still_gets_the_same_master_decision()
+    {
+        _master.Signal = _ => Park();
+        var signal = Problem();
+        var dismissals = new Autopilot.Core.Workspace.InboxSignalDismissals(_workspace, "demo");
+        dismissals.Add(signal.TaskId, signal.Kind, signal.Head, signal.At, _clock.GetUtcNow());
+        Assert.True(TaskSignalInbox.Hidden(signal, dismissals.List()));
+
+        var result = await Decide(signal);
+
+        Assert.Equal(SignalOutcomes.Park, result.Outcome);
+        Assert.Single(_master.SignalAsked);
+        Assert.Equal(TaskSignalActor.ParkedAnswer, Assert.Single(_state.Decisions()).Answer);
+        Assert.Equal(ParkCodes.Name(ParkCode.SignalParked), Assert.Single(_state.Parked()).Code);
+    }
+
     // ---------- mode off, and signals that are no problem ----------
 
     [Fact]

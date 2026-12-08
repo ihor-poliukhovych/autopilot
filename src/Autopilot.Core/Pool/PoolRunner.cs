@@ -63,6 +63,16 @@ public sealed class PoolRunOptions
     public IPoolTasks? Tasks { get; init; }
 
     /// <summary>
+    /// The release this run covers, fixed when the options are built (task 804): a release name, or "none" for the tasks
+    /// without a release. Only queued tasks of that release start; the others stay in the pool. Null or empty: no scope,
+    /// every queued task is taken (a project without releases).
+    /// </summary>
+    public string? Release { get; init; }
+
+    /// <summary>The name of the release a task belongs to (<see cref="Config.ReleaseCatalog.ReleaseOf"/>), or null when it has none. Used with <see cref="Release"/>.</summary>
+    public Func<string, CancellationToken, Task<string?>>? ReleaseOf { get; init; }
+
+    /// <summary>
     /// The id of the project's "Set up build and test" task while its setup warning is on (task 644), read again before each
     /// task starts. While it is set, every other task is refused. Null when there is no warning.
     /// </summary>
@@ -292,12 +302,40 @@ public sealed class PoolRunner(
         var eventLock = new object();
         // The tasks whose agent ended in an error in this run: they are not counted as worked.
         var agentFailed = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+        // Task 804: the release scope was fixed when the run was built; only tasks of that release (or, for "none", of no
+        // release) are looked at. Others stay in the pool untouched.
+        var otherRelease = new HashSet<string>(StringComparer.Ordinal);
+        async Task<IReadOnlyList<string>> InReleaseScopeAsync(IReadOnlyList<string> ids, CancellationToken cancel)
+        {
+            if (string.IsNullOrWhiteSpace(_options.Release))
+            {
+                return ids;
+            }
+
+            var inScope = new List<string>();
+            foreach (var id in ids)
+            {
+                var release = _options.ReleaseOf is { } of ? await of(id, cancel).ConfigureAwait(false) : null;
+                if (Autopilot.Core.Config.ReleaseCatalog.Matches(_options.Release, release))
+                {
+                    inScope.Add(id);
+                    otherRelease.Remove(id);
+                }
+                else
+                {
+                    otherRelease.Add(id);
+                }
+            }
+
+            return inScope;
+        }
+
         // A closed or missing task is dropped from the queue with a pool event, so it never starts.
         async Task<IReadOnlyList<string>> DropGoneAsync(IReadOnlyList<string> ids, CancellationToken cancel, Func<string, bool>? busy = null)
         {
             if (_options.Tasks is not { } gate)
             {
-                return ids;
+                return await InReleaseScopeAsync(ids, cancel).ConfigureAwait(false);
             }
 
             var kept = new List<string>();
@@ -305,7 +343,12 @@ public sealed class PoolRunner(
             {
                 if ((busy?.Invoke(id) ?? false) || !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
                 {
-                    kept.Add(id);
+                    // Task 804: a task of another release stays queued for its own run; this run never sees it.
+                    if (await InReleaseScopeAsync([id], cancel).ConfigureAwait(false) is { Count: > 0 })
+                    {
+                        kept.Add(id);
+                    }
+
                     continue;
                 }
 
@@ -459,7 +502,7 @@ public sealed class PoolRunner(
         }
 
         Record(PoolRunEvent.Enqueue);
-        Record(PoolRunEvent.Start);
+        Record(PoolRunEvent.Start, null, _options.Release); // task 804: the release this run covers
         await DropGoneParkedAsync(ct).ConfigureAwait(false);
         var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
         foreach (var queuedId in queue)
@@ -995,7 +1038,9 @@ public sealed class PoolRunner(
                 // Tasks the decision limit holds (task 747), and their dependents, stay queued.
                 // Tasks pool.maxWaitingForYou holds, and their dependents, stay queued the same way.
                 var waitingForReview = Waiters(reviewHeld);
-                bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p);
+                // Task 804: so do the tasks that wait for a task of another release; only that release's run can merge it.
+                var waitingForRelease = Waiters(pending.Where(p => infos.TryGetValue(p, out var known) && known.DependsOn.Any(QueuedForOtherRelease)).ToHashSet(StringComparer.Ordinal));
+                bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
                 var limitReached = limit is { } m && tried >= m;
 
                 // Unattended, a run with nothing else to do waits for the master's decision window, as for a slot: the
@@ -1601,7 +1646,9 @@ public sealed class PoolRunner(
 
                             attempted.Add(id);
 
-                            if ((await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
+                            // Task 861: a task the integration branch already holds gets no agent, also not an early triage.
+                            if (await tasks.IntegratedAsync(id, token).ConfigureAwait(false) is not null
+                                || (await tasks.TriageStateAsync(id, token).ConfigureAwait(false)).State != PoolTriageState.Missing
                                 || _options.TaskLock?.TriageHolder(projectKey, id) is not null)
                             {
                                 continue;
@@ -1748,6 +1795,8 @@ public sealed class PoolRunner(
 
             return info;
         }
+
+        bool QueuedForOtherRelease(string task) => otherRelease.Contains(task) && pool.List().Any(e => e.WorkItemId == task);
 
         // The pending tasks that wait for a root the re-check may still put back, directly or through another such task.
         HashSet<string> RootWaiters() => Waiters(rootWaits);
@@ -1938,6 +1987,12 @@ public sealed class PoolRunner(
                 return new($"waits for task {dependency} (depends-on)", null, false);
             }
 
+            // Task 804: queued but not this run's to start. It is not done, so its dependent waits for it.
+            if (QueuedForOtherRelease(dependency))
+            {
+                return new($"waits for task {dependency} (depends-on): it is queued for another release", null, false);
+            }
+
             var rows = state?.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal) ?? [];
             var root = dependency;
             var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -2123,6 +2178,16 @@ public sealed class PoolRunner(
             {
                 _options.State?.ClearFailures(id);
                 return new Processed(BucketDone, finishedEarlier, null, false);
+            }
+
+            // Task 861: the integration branch already holds the task's work (a master decision, a budget end or a person
+            // queued it again). An agent would have nothing to do, so none runs: no triage, implementer or gate.
+            if (_options.Tasks is { } merging && await merging.IntegratedAsync(id, ct).ConfigureAwait(false) is { } integrated)
+            {
+                _options.State?.ClearFailures(id);
+                _options.State?.ClearNotes(id);
+                await merging.AddHistoryAsync(id, integrated.Message, ct).ConfigureAwait(false);
+                return new Processed(BucketDone, integrated, null, false, integrated.Message);
             }
 
             // ADR 0051: a run whose change passed the gate and was published, but whose merge found the integration branch

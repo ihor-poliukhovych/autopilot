@@ -37,6 +37,9 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
 
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
+/// <summary>The stored integration branch of one release (ADR 0102).</summary>
+public sealed record StoredReleaseBranch(string Release, string Branch, string BaseBranch);
+
 /// <summary>
 /// The integration branch: task branches start from it and are merged into it after build and tests pass, so
 /// the next task builds on the last one while a person has merged nothing. It never touches the base branch.
@@ -49,7 +52,9 @@ public sealed class IntegrationService(
     GitClient git,
     AutopilotConfig config,
     string worktreeRoot,
-    Func<string, CancellationToken, Task<(bool Ok, string Message)>>? verify = null)
+    Func<string, CancellationToken, Task<(bool Ok, string Message)>>? verify = null,
+    string? release = null,
+    string? releaseBranch = null)
 {
     public const string WorktreeName = "@integration";
 
@@ -64,7 +69,66 @@ public sealed class IntegrationService(
 
     public bool Enabled => config.Pool.Integration.Enabled;
 
-    public string BaseBranch => string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch) ? config.BaseBranch : config.Pool.Integration.BaseBranch!;
+    /// <summary>
+    /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
+    /// branch. Its row lives in <c>pool_integration_release</c>; the project-level row of <c>pool_integration</c> is never touched.
+    /// </summary>
+    public bool IsReleaseScoped => !string.IsNullOrWhiteSpace(release) && !string.IsNullOrWhiteSpace(releaseBranch);
+
+    /// <summary>The release this service is scoped to, or null for the project-level ("no release") branch.</summary>
+    public string? Release => IsReleaseScoped ? release!.Trim() : null;
+
+    public string BaseBranch => IsReleaseScoped
+        ? releaseBranch!.Trim()
+        : string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch) ? config.BaseBranch : config.Pool.Integration.BaseBranch!;
+
+    private const string ReleaseTable = "pool_integration_release";
+
+    /// <summary>Every release of the project that has an integration branch, by name.</summary>
+    public static IReadOnlyList<StoredReleaseBranch> StoredReleases(Workspace.Workspace workspace, string projectKey)
+    {
+        using var connection = workspace.Open();
+        EnsureReleaseTable(connection);
+        return Db.Query(connection, r => new StoredReleaseBranch(r.GetString(0), r.GetString(1), r.GetString(2)),
+            $"SELECT release, branch, base_branch FROM {ReleaseTable} WHERE project_key = $k ORDER BY release", ("$k", projectKey));
+    }
+
+    /// <summary>
+    /// The service a person works with (<c>pool integration --release</c> and the Pool page): the project-level branch for
+    /// no name or "none", else the release's own. A release that left the settings is still found by its stored branch.
+    /// Null for a name that is neither.
+    /// </summary>
+    public static IntegrationService? ForRelease(Workspace.Workspace workspace, string projectKey, GitClient git, AutopilotConfig config, string worktreeRoot, string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name.Trim(), ReleaseCatalog.None, StringComparison.OrdinalIgnoreCase))
+        {
+            return new IntegrationService(workspace, projectKey, git, config, worktreeRoot);
+        }
+
+        var stored = StoredReleases(workspace, projectKey).FirstOrDefault(r => string.Equals(r.Release, name.Trim(), StringComparison.OrdinalIgnoreCase));
+        var defined = new ReleaseCatalog(config.Releases).Find(name);
+        var releaseName = stored?.Release ?? defined?.Name;
+        var from = defined?.Branch ?? stored?.BaseBranch;
+        return releaseName is null || from is null ? null : new IntegrationService(workspace, projectKey, git, config, worktreeRoot, null, releaseName, from);
+    }
+
+    /// <summary>True for a name <see cref="ReleaseBranchName"/> made: such a branch holds release work.</summary>
+    private static bool IsReleaseBranchName(string branch) =>
+        System.Text.RegularExpressions.Regex.IsMatch(branch, "^" + IntegrationConfig.BranchPrefix + @"\d{8}-release-");
+
+    /// <summary>What a person adds to a <c>pool integration</c> command to reach this branch.</summary>
+    private string CommandSuffix => IsReleaseScoped ? $" --release \"{Release}\"" : string.Empty;
+
+    /// <summary>The name of a release's integration branch: <c>integration/&lt;date&gt;-release-&lt;name&gt;</c>.</summary>
+    public static string ReleaseBranchName(string releaseName, DateTimeOffset now)
+    {
+        var safe = new string([.. releaseName.Trim().Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '-')]).Trim('.', '-');
+        return IntegrationConfig.BranchPrefix + now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "-release-" + safe;
+    }
+
+    // Created here, like the carry table, so no numbered migration is needed and the old rows stay as they are.
+    private static void EnsureReleaseTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
+        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_release (project_key TEXT NOT NULL, release TEXT NOT NULL, branch TEXT NOT NULL, base_branch TEXT NOT NULL, created_at TEXT NOT NULL, final_pr_url TEXT, reviewed_head_sha TEXT, PRIMARY KEY (project_key, release))");
 
     /// <summary>The branch name for a new integration branch: the configured one, with <c>{date}</c> filled in, or <c>integration/{date}</c>.</summary>
     public string NewBranchName(DateTimeOffset now) => BranchNameFor(config.Pool.Integration, now);
@@ -108,7 +172,17 @@ public sealed class IntegrationService(
     }
 
     /// <summary>The stored branch of this project, or null before the first pool run.</summary>
-    public string? CurrentBranch() => StoredBranch(workspace, projectKey);
+    public string? CurrentBranch()
+    {
+        if (!IsReleaseScoped)
+        {
+            return StoredBranch(workspace, projectKey);
+        }
+
+        using var connection = workspace.Open();
+        EnsureReleaseTable(connection);
+        return Db.Query(connection, r => r.GetString(0), $"SELECT branch FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault();
+    }
 
     /// <summary>The stored integration branch of a project, or null before the first pool run. Needs no git or config.</summary>
     public static string? StoredBranch(Workspace.Workspace workspace, string projectKey)
@@ -128,7 +202,7 @@ public sealed class IntegrationService(
             return null;
         }
 
-        var branch = CurrentBranch() ?? (string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
+        var branch = CurrentBranch() ?? (IsReleaseScoped ? ReleaseBranchName(Release!, now) : string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
         Guard(branch);
         LastCarry = IntegrationCarryReport.Empty;
         var created = false;
@@ -152,16 +226,27 @@ public sealed class IntegrationService(
         using (var connection = workspace.Open())
         {
             EnsureCarryTable(connection);
-            Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
-                ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
-            if (created)
+            if (IsReleaseScoped)
+            {
+                EnsureReleaseTable(connection);
+                Db.Execute(connection, $"INSERT OR IGNORE INTO {ReleaseTable} (project_key, release, branch, base_branch, created_at) VALUES ($k, $r, $b, $base, $t)",
+                    ("$k", projectKey), ("$r", Release), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+            }
+            else
+            {
+                Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ($k, $b, $base, $t)",
+                    ("$k", projectKey), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
+            }
+
+            // A release branch starts from its release branch: what an earlier project-level branch holds is not carried into it.
+            if (created && !IsReleaseScoped)
             {
                 // Set in the same step as the branch row: a carry that stops partway is finished by the next run.
                 Db.Execute(connection, "INSERT OR IGNORE INTO pool_integration_carry_pending (project_key, branch) VALUES ($k, $b)", ("$k", projectKey), ("$b", branch));
             }
         }
 
-        if (created || CarryPending(branch))
+        if (!IsReleaseScoped && (created || CarryPending(branch)))
         {
             var baseCommit = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit
                 ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so the tasks of an earlier integration branch cannot be carried.");
@@ -197,9 +282,12 @@ public sealed class IntegrationService(
         List<(string Id, string TaskBranch, string Commit)> rows;
         using (var connection = workspace.Open())
         {
-            rows = Db.Query(connection, r => (r.GetString(0), r.GetString(1), r.GetString(2)),
-                "SELECT work_item_id, task_branch, commit_sha FROM pool_integration_merges WHERE project_key = $k AND branch <> $b ORDER BY id",
-                ("$k", projectKey), ("$b", newBranch));
+            // ADR 0102: what was merged into a release's branch targets that release and never moves to the project's branch.
+            rows = [.. Db.Query(connection, r => (Id: r.GetString(0), TaskBranch: r.GetString(1), Commit: r.GetString(2), Into: r.GetString(3)),
+                    "SELECT work_item_id, task_branch, commit_sha, branch FROM pool_integration_merges WHERE project_key = $k AND branch <> $b ORDER BY id",
+                    ("$k", projectKey), ("$b", newBranch))
+                .Where(r => !IsReleaseBranchName(r.Into))
+                .Select(r => (r.Id, r.TaskBranch, r.Commit))];
         }
 
         var carried = new List<string>();
@@ -392,6 +480,39 @@ public sealed class IntegrationService(
         }
     }
 
+    /// <summary>
+    /// The active integration branch when it already holds the work of the task, else null (also when integration is off
+    /// or there is no branch). Two proofs count: a recorded merge of the task into this branch whose commit is still on
+    /// it, or the pool's merge commit among the commits the branch has beyond its base branch (a merge a stopped pool did
+    /// not record; it is recorded now). A merge into an earlier integration branch alone does not count (ADR 0048).
+    /// </summary>
+    public async Task<string?> BranchHoldingTaskAsync(string workItemId, string taskBranch, CancellationToken ct)
+    {
+        if (!Enabled || CurrentBranch() is not { } branch || !await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var head = "refs/heads/" + branch;
+        foreach (var merge in Info().Merges.Where(m => m.WorkItemId == workItemId))
+        {
+            if (await git.IsAncestorAsync(merge.Commit, head, ct).ConfigureAwait(false))
+            {
+                return branch;
+            }
+        }
+
+        // Only beyond the base: what an earlier branch brought into the base branch is history, not this branch's work.
+        if ((await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit is not { } baseCommit
+            || !await git.HasCommitMessageAsync($"{baseCommit}..{head}", $"^chore: merge task {System.Text.RegularExpressions.Regex.Escape(workItemId)}$", ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        await RecordEarlierMergeAsync(workItemId, taskBranch, ct).ConfigureAwait(false);
+        return branch;
+    }
+
     private void RecordMerge(string branch, string workItemId, string taskBranch, string head)
     {
         using var connection = workspace.Open();
@@ -469,8 +590,16 @@ public sealed class IntegrationService(
     public IntegrationInfo Info()
     {
         using var connection = workspace.Open();
-        var row = Db.Query(connection, r => (Branch: r.GetString(0), Url: Db.StringOrNull(r, 1)),
-            "SELECT branch, final_pr_url FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
+        if (IsReleaseScoped)
+        {
+            EnsureReleaseTable(connection);
+        }
+
+        var row = IsReleaseScoped
+            ? Db.Query(connection, r => (Branch: r.GetString(0), Url: Db.StringOrNull(r, 1)),
+                $"SELECT branch, final_pr_url FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault()
+            : Db.Query(connection, r => (Branch: r.GetString(0), Url: Db.StringOrNull(r, 1)),
+                "SELECT branch, final_pr_url FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
         if (row.Branch is null)
         {
             return new IntegrationInfo(Enabled, null, BaseBranch, [], null);
@@ -486,6 +615,12 @@ public sealed class IntegrationService(
     public bool StartNew()
     {
         using var connection = workspace.Open();
+        if (IsReleaseScoped)
+        {
+            EnsureReleaseTable(connection);
+            return Db.Execute(connection, $"DELETE FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)) > 0;
+        }
+
         EnsureCarryTable(connection);
         Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k", ("$k", projectKey));
         return Db.Execute(connection, "DELETE FROM pool_integration WHERE project_key = $k", ("$k", projectKey)) > 0;
@@ -494,6 +629,13 @@ public sealed class IntegrationService(
     public void RecordFinalPr(string url)
     {
         using var connection = workspace.Open();
+        if (IsReleaseScoped)
+        {
+            EnsureReleaseTable(connection);
+            Db.Execute(connection, $"UPDATE {ReleaseTable} SET final_pr_url = $u WHERE project_key = $k AND release = $r", ("$u", url), ("$k", projectKey), ("$r", Release));
+            return;
+        }
+
         Db.Execute(connection, "UPDATE pool_integration SET final_pr_url = $u WHERE project_key = $k", ("$u", url), ("$k", projectKey));
     }
 
@@ -599,6 +741,12 @@ public sealed class IntegrationService(
     public string? ReviewedHead()
     {
         using var connection = workspace.Open();
+        if (IsReleaseScoped)
+        {
+            EnsureReleaseTable(connection);
+            return Db.Query(connection, r => Db.StringOrNull(r, 0), $"SELECT reviewed_head_sha FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault();
+        }
+
         return Db.Query(connection, r => Db.StringOrNull(r, 0), "SELECT reviewed_head_sha FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
     }
 
@@ -622,6 +770,13 @@ public sealed class IntegrationService(
         }
 
         using var connection = workspace.Open();
+        if (IsReleaseScoped)
+        {
+            EnsureReleaseTable(connection);
+            Db.Execute(connection, $"UPDATE {ReleaseTable} SET reviewed_head_sha = $s WHERE project_key = $k AND release = $r", ("$s", local), ("$k", projectKey), ("$r", Release));
+            return local;
+        }
+
         Db.Execute(connection, "UPDATE pool_integration SET reviewed_head_sha = $s WHERE project_key = $k", ("$s", local), ("$k", projectKey));
         return local;
     }
@@ -643,12 +798,12 @@ public sealed class IntegrationService(
         var reviewed = ReviewedHead();
         if (string.IsNullOrWhiteSpace(reviewed))
         {
-            return new FinalMergeResult(false, "No reviewed commit is recorded. Run \"pool integration review\", look at the final PR at that commit, then merge.");
+            return new FinalMergeResult(false, $"No reviewed commit is recorded. Run \"pool integration review{CommandSuffix}\", look at the final PR at that commit, then merge.");
         }
 
         if (info.FinalPrUrl is null)
         {
-            return new FinalMergeResult(false, "There is no final PR yet. Open it with \"pool integration pr\", review it, then merge.");
+            return new FinalMergeResult(false, $"There is no final PR yet. Open it with \"pool integration pr{CommandSuffix}\", review it, then merge.");
         }
 
         var runner = Runner(run);
@@ -658,7 +813,7 @@ public sealed class IntegrationService(
         {
             return new FinalMergeResult(false,
                 $"The integration branch changed since you reviewed it: you looked at {Short(reviewed)}, it is now at {Short(moved)}. "
-                + "Nothing was merged. Review the new commits again (\"pool integration review\"), then merge.");
+                + $"Nothing was merged. Review the new commits again (\"pool integration review{CommandSuffix}\"), then merge.");
         }
 
         var merge = await runner("gh", ["pr", "merge", info.FinalPrUrl, "--merge", "--match-head-commit", reviewed], ct).ConfigureAwait(false);

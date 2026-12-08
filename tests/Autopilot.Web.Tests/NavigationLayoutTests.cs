@@ -418,7 +418,8 @@ public sealed class NavigationLayoutTests : IClassFixture<NodeRunner>
         // or 375px screen the page cannot scroll it; its own body scrolls between the fixed header and the Save row.
         // Task 213: a file block of the Changed lines section (.lc-file) scrolls long diff lines sideways inside itself.
         // Task 675: the result list of the Ctrl+K command palette (.cp-list) is a modal like that: the dialog is fixed over the page.
-        var allowed = new[] { "pre", ".pool-dlg-body", ".lc-file", ".cp-list" };
+        // Task 845: on a phone the three tabs of the detail panel (.rp .ptabs) scroll sideways instead of wrapping or dropping one.
+        var allowed = new[] { "pre", ".pool-dlg-body", ".lc-file", ".cp-list", ".rp .ptabs" };
         foreach (var rule in css.Rules.Where(r => r.Declarations.Any(d => d.Property is "overflow" or "overflow-x" or "overflow-y" && d.Value is "auto" or "scroll")))
         {
             Assert.All(rule.Selectors, s => Assert.True(allowed.Contains(s), "inner scroll on: " + s));

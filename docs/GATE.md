@@ -52,10 +52,22 @@ that the branch grew.
 
 ## Full test suite only in the gate (`commands.fullTestsInGateOnly`)
 
-For a project whose test suite takes longer than one shell command of an agent may run (10 minutes), set
-`"fullTestsInGateOnly": true` under `commands`. Agents are then told to run only the tests of their change, and the
-configured test command and a `dotnet test` without `--filter` are denied to them. The gate still runs the tests, in the scope of `gate.scope`.
-Off by default (ADR 0068).
+For a project whose test suite takes longer than one shell command of an agent may run (10 minutes). One manual step,
+by a person, because agents never change `.autopilot/`: in `.autopilot/autopilot.json` add
+`"fullTestsInGateOnly": true` under `commands`, then restart the pool (on a build that has the setting).
+
+```json
+"commands": { "build": "dotnet build", "test": "dotnet test", "fullTestsInGateOnly": true }
+```
+
+The implementer and the reviewer are then denied the configured test command and a `dotnet test` without `--filter`;
+`dotnet test --filter FullyQualifiedName~<TestClass>` is allowed. The gate still runs the tests, in the scope of
+`gate.scope`. Off by default (ADR 0068, ADR 0093).
+
+Also without the setting: after three unfiltered test runs of about 10 minutes in one implementer run, further ones are
+denied. A run stopped by `roles.<role>.timeoutMinutes` keeps its last tool calls and the worktree's diff stat in its
+error; when it ended repeating the test suite it has the kind `TestLoop`, and the task's next implementer prompt asks
+for filtered tests only.
 
 ## Setup command for clean checkouts (`commands.setup`)
 
@@ -124,9 +136,18 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
-| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066) | |
+| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
+
+## Warnings
+
+A warning never rejects a change. It is written to the `warnings` list in `gate.json`.
+
+| Warning | Given when |
+|---|---|
+| `tests.count` | the test count is unknown, or it dropped on a task with the `consolidation` label (see below) |
+| `tests.budget` | more lines were added to test files than `gate.maxTestLinesAdded` (default 400; 0 or less turns it off). Extend existing tests instead of adding new ones |
 
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).

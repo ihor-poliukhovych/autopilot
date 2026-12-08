@@ -1,5 +1,5 @@
 import { get, post, put as putJson, del } from './api.js';
-import { releaseUrl } from './release.js';
+import { releaseUrl, releaseName, runReleaseControl, releaseBranch } from './release.js';
 import { ensureStepRegistry } from './stepnames.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { RESUMED } from './nextbar.js';
@@ -8,10 +8,10 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { taskSignalMarks, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { signalLinkText, taskSignalMarks, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton, signInGuide } from './claudeaccount.js';
-import { finalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
+import { finalPrControl, releaseFinalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
 import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
@@ -244,7 +244,8 @@ export async function render({ view, key, rest = [] }) {
     // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
     const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
     const check = warning || hidden ? null : checkLine;
-    // Task signals (ADR 0054) are ⚠ marks on the rows (#858); the ones of tasks outside the pool are one quiet line.
+    // Task signals (ADR 0054) are read in the Inbox (#830): the card says how many are there. They are also marks on the rows (#858); the ones of tasks outside the pool are one quiet line.
+    const signalLink = signalLinkText(status);
     const outside = signalsOutside();
     const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
       onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
@@ -302,8 +303,13 @@ export async function render({ view, key, rest = [] }) {
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         finalPr ? h('li', {}, finalPr) : null,
         merged ? h('li', {}, merged) : null,
+        // Task 804: each release with an integration branch has its own final PR.
+        ...(status?.releaseIntegrations ?? []).map(r => h('li', { 'data-part': 'release-integration' },
+          `Release ${r.release}: `, h('code', { class: 'pool-branch' }, r.integration.branch), ' ',
+          releaseFinalPrControl(key, r.integration, () => refresh(true), r.release), mergedTasks(r.integration))),
         est?.rate ? h('li', {}, est.rate) : null,
-        check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null].filter(Boolean)),
+        check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null,
+        signalLink ? h('li', { class: 'pool-signal-link', 'data-part': 'pool-signal-link' }, h('a', { href: inboxHref(), title: 'Open the task signals in the Inbox' }, signalLink)) : null].filter(Boolean)),
       outside ? h('p', { class: 'pool-signals-other', 'data-part': 'pool-signals-other' },
         `${outside} ${outside === 1 ? 'warning' : 'warnings'} for tasks not in the pool `,
         h('button', { type: 'button', class: 'bt g', 'data-action': 'signal-events', onclick: showSignalEvents }, 'Events ↓')) : null);
@@ -571,6 +577,7 @@ export async function render({ view, key, rest = [] }) {
     const overlap = { off: 'never wait', 'serial-list': 'hot files only', strict: 'any shared path' }[s.overlap ?? 'off'] ?? s.overlap;
     put(facts, panelHead('Settings in effect', null, change),
       h('dl', { class: 'facts' },
+        status.release ? row('Release of the run', releaseName(status.release)) : null,
         row('Slots', `${s.concurrency} of ${s.maxConcurrency}`),
         row('Retries', String(s.retries ?? 0)),
         row('File overlap', [overlap, s.overlap === 'serial-list' && s.serialPaths?.length ? ` · ${s.serialPaths.join(', ')}` : ''].join('')),
@@ -622,6 +629,20 @@ export async function render({ view, key, rest = [] }) {
     const words = waitLine(status) || [c.ready && `${c.ready} ready`, c.waits && `${c.waits} wait${c.waits === 1 ? 's' : ''} for another`, c.notTriaged && `${c.notTriaged} not triaged`, c.needsAnswer && `${c.needsAnswer} ${c.needsAnswer === 1 ? 'needs' : 'need'} an answer`, c.parked && `${c.parked} waiting for you`].filter(Boolean).join(', ');
     const row = (label, ...content) => [h('dt', {}, label), h('dd', {}, ...content)];
     const chip = text => h('span', { class: 'pool-chip' }, text);
+    // The branch the run would use follows the release picked in the dialog.
+    const branchCell = h('div', { 'data-part': 'run-branch' });
+    let runRelease = null;
+    const drawBranch = () => {
+      const picked = runRelease?.value();
+      const from = picked ? releaseBranch(key, picked) : null;
+      const target = from ?? i.baseBranch;
+      const branch = from ? status.releaseIntegrations?.find(r => r.release === picked)?.integration.branch : i.branch;
+      put(clear(branchCell), i.enabled
+        ? [h('code', {}, branch ?? `new branch from ${target}`), h('br'), h('span', { class: 'muted' }, `One final draft PR into ${target}. A person merges it.`)]
+        : [`None. Each task PR goes straight to ${target}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]);
+    };
+    runRelease = runReleaseControl(key, drawBranch);
+    drawBranch();
     const ok = await ask({
       title: 'Run this pool?', confirm: 'Confirm and run',
       body: [
@@ -630,9 +651,8 @@ export async function render({ view, key, rest = [] }) {
           row('Tasks', h('b', {}, `${total} in order.`), ` ${words}.`, c.needsAnswer || c.parked ? ' Those that need an answer will wait for you.' : null),
           row('Agent runs', `About `, h('b', {}, String(estimate)), s.maxAgentRuns ? ` of the ${s.maxAgentRuns} allowed per day` : '. No daily limit is set',
             used ? `; ${used} already used in the last 24 hours.` : '.', s.maxAgentRuns && estimate + used > s.maxAgentRuns ? ' The pool stops starting tasks at the limit.' : null),
-          row('Integration branch', i.enabled
-            ? [h('code', {}, i.branch ?? `new branch from ${i.baseBranch}`), h('br'), h('span', { class: 'muted' }, `One final draft PR into ${i.baseBranch}. A person merges it.`)]
-            : [`None. Each task PR goes straight to ${i.baseBranch}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]),
+          runRelease ? row('Release', runRelease.element) : null,
+          row('Integration branch', branchCell),
           row('Settings used', h('span', { class: 'pool-chips-plain' },
             chip(`${s.concurrency} ${s.concurrency === 1 ? 'agent' : 'agents'} at once`), chip(`Without a person: ${s.unattended ? 'on' : 'off'}`),
             chip(`Stop at ${s.stopAtUsagePercent}% of the limit`), chip(s.maxAgentRuns ? `Up to ${s.maxAgentRuns} agent runs per day` : 'No daily limit'))),
@@ -642,7 +662,7 @@ export async function render({ view, key, rest = [] }) {
     });
     if (!ok) return;
     try {
-      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null, resume });
+      await post(`${base(key)}/pool/run`, { limit: limit.value ? Number(limit.value) : null, resume, ...(runRelease ? { release: runRelease.value() } : {}) });
       toast(resume ? 'Pause lifted and pool run started. Follow it on the Pipeline page.' : 'Pool run started. Follow it on the Pipeline page.');
       await load();
     } catch (e) { toast(e.message, true); }

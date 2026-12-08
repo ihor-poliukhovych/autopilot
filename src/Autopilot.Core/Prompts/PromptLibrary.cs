@@ -298,6 +298,13 @@ public static class PromptLibrary
         $"Your previous answer was refused: {error}\n" +
         "Answer again. Give a plan of 2 to 6 vertical slices, each a thin end-to-end change that builds, passes its tests and adds behaviour a test proves, or no plan when the item fits in one round.";
 
+    /// <summary>Added to implementer prompts of a task after a run that was stopped while it repeated the test suite.</summary>
+    public const string FilteredTestsNote =
+        "## Run filtered tests only\n\n" +
+        "An earlier run of this task was stopped by its time limit: the full suite goes past the shell limit (10 minutes per command). " +
+        "Run filtered tests only, for example `dotnet test <project> --filter <TestClass>` (the tests whose name contains it). " +
+        "This replaces any instruction above to run the whole test suite; the merge gate runs it.";
+
     public static string ImplementerPrompt(
         WorkItem item,
         TriageResult triage,
@@ -519,7 +526,7 @@ public static class PromptLibrary
         text.AppendLine($"- Test: `{commands.Test}`");
         text.AppendLine();
         text.AppendLine(commands.FullTestsInGateOnly
-            ? "The build and the tests of your change must pass before you finish. Do not run the whole test suite, even when the item asks for it: it takes longer than one command may run, and the merge gate runs it. Run only your tests, with `--filter FullyQualifiedName=<full test name>` (`~` is denied)."
+            ? "The build and the tests of your change must pass before you finish. Do not run the whole test suite, even when the item asks for it: it takes longer than one command may run, and the merge gate runs it. Run only your tests, for example `dotnet test <project> --filter FullyQualifiedName~<TestClass>`."
             : "Both must pass before you finish.");
         text.AppendLine();
         if (redTests is { Count: > 0 })

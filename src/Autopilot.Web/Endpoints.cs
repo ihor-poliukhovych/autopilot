@@ -20,6 +20,9 @@ public sealed record TaskBody(string? Title, string? Body, string[]? Labels)
 
 public sealed record TextBody(string? Text);
 
+/// <summary>Which task signal to dismiss: its kind and its head (null when it had none).</summary>
+public sealed record SignalDismissBody(string? Kind, string? Head = null);
+
 /// <summary>The optional body of a master review: the one question to review; without it, all eligible ones.</summary>
 public sealed record MasterReviewBody(string? Id);
 
@@ -37,7 +40,7 @@ public sealed record GroupingBody(Autopilot.Core.Tasks.GroupChoice[]? Groups);
 
 public sealed record MoveBody(int Position);
 
-public sealed record LimitBody(int? Limit, bool? Resume = null);
+public sealed record LimitBody(int? Limit, bool? Resume = null, string? Release = null);
 
 public sealed record LinkBody(string? Task, string? DependsOn, string? Reason);
 
@@ -154,6 +157,10 @@ internal static class Endpoints
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
         project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
+        // Task 840: the free detection (reads only) and the one-step setup, which needs an explicit confirm.
+        project.MapGet("/checklist/detect", (string key, ProjectScopes p, CancellationToken ct) => OnboardingOperations.DetectAsync(p.Get(key), ct));
+        project.MapPost("/checklist/setup", (string key, RepoSetupBody? b, ProjectScopes p, OnboardingOperations o, CancellationToken ct) =>
+            o.SetUpAsync(p.Get(key), b, ct));
         // The auto setup (ADR 0105): analyze again, undo what it changed, or close its summary. Each answers with the checklist.
         project.MapPost("/auto-setup", async (string key, ProjectScopes p, WebUiOptions o, CancellationToken ct) =>
         {
@@ -296,6 +303,13 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
+        // Task signals are apart from the list above, so they are in no "waits for you" count (task 830).
+        project.MapGet("/inbox/signals", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
+        project.MapPost("/inbox/signals/{id}/dismiss", (string key, string id, SignalDismissBody b, ProjectScopes p, TaskOperations t) =>
+        {
+            t.DismissSignal(p.Get(key), id, b.Kind, b.Head);
+            return Results.Ok(new { dismissed = true });
+        });
         project.MapGet("/releases", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.ReleasesAsync(p.Get(key), ct));
         project.MapPut("/releases", (string key, ReleasesBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.SaveReleasesAsync(p.Get(key), b, ct));
         // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
@@ -385,8 +399,8 @@ internal static class Endpoints
         pool.MapPost("/", (string key, IdBody b, ProjectScopes p, PoolOperations o) => new { added = o.Add(p.Get(key), b.Id ?? string.Empty) });
         pool.MapDelete("/{id}", (string key, string id, ProjectScopes p, PoolOperations o) => new { removed = o.Remove(p.Get(key), id) });
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
-        pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false) });
-        pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false) });
+        pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false, b.Release) });
+        pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false, b?.Release) });
         pool.MapPost("/group/{id:int}/link-plan", (string key, int id, ProjectScopes p, PoolOperations o) => o.StartLinkPlan(p.Get(key), id));
         pool.MapGet("/group/{id:int}/link-plan/{token}", (string key, int id, string token, ProjectScopes p, PoolOperations o) => o.LinkPlan(p.Get(key), id, token));
         pool.MapPost("/group/{id:int}/links", (string key, int id, LinksBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ApplyLinksAsync(p.Get(key), id, b.Links, ct));
@@ -414,8 +428,8 @@ internal static class Endpoints
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });
         pool.MapPost("/pause", (string key, PoolPauseBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), b?.Now is true, ct));
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
-        pool.MapPost("/integration/pr", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
-            new { url = await o.OpenFinalPrAsync(p.Get(key), ct).ConfigureAwait(false) });
+        pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
+            new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false) });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { removed = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false) });
 

@@ -1,6 +1,6 @@
 import * as api from './api.js';
 import { get, post, put } from './api.js';
-import { releaseUrl } from './release.js';
+import { releaseUrl, runReleaseControl, releaseBranch } from './release.js';
 import { ensureStepRegistry } from './stepnames.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
@@ -10,7 +10,7 @@ import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions
 import { expandedStore, findNode, isUngrouped } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
+import { detailPanel, hasPipeline, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
@@ -170,6 +170,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
   };
 
   // Read only (task 269): the summary of a pool run for this group. It adds nothing and starts nothing; there is only Cancel.
+  let runRelease = null;
   const openRunSummary = async () => {
     clear(form);
     let s;
@@ -207,11 +208,21 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       });
     };
     const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
+    // Task 804: a run of a named release has its own integration branch, so the group branch is not the one it uses.
+    const branchCell = h('span', { 'data-field': 'Integration branch' });
+    const drawBranch = () => {
+      const from = runRelease ? releaseBranch(key, runRelease.value()) : null;
+      branchCell.textContent = !s.integrationBranch ? 'none (integration is off)'
+        : from ? `the integration branch of release ${runRelease.value()} (from ${from})` : s.integrationBranch;
+    };
+    runRelease = runReleaseControl(key, () => drawBranch());
+    drawBranch();
     form.append(h('section', { class: 'card stack', 'data-part': 'group-run-summary' },
       h('h3', {}, `Run pool for group #${s.groupId}`),
       row('Tasks', s.taskCount), row('Open', s.openCount), row('Done', s.doneCount),
       row('Estimated agent runs', s.estimatedAgentRuns),
-      row('Integration branch', s.integrationBranch ?? 'none (integration is off)'),
+      runRelease ? h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Release'), runRelease.element) : null,
+      h('div', { class: 'row' }, h('span', { class: 'muted' }, 'Integration branch'), branchCell),
       row('Agents at once', st.concurrency), row('Retries', st.retries), row('Overlap', st.overlap),
       row('Without a person', st.unattended ? 'yes' : 'no'),
       row('Stops at usage', `${st.stopAtUsagePercent}%`),
@@ -234,7 +245,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
         const r = await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/links`, { links: checked });
         for (const x of r.refused || []) toast(`Link #${x.task} to #${x.dependsOn} was refused: ${x.why}`, true);
       }
-      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, {});
+      await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, runRelease ? { release: runRelease.value() } : {});
       toast('Pool started for this group.');
       clear(form);
     } catch (e) { toast(e.message, true); }
@@ -725,8 +736,8 @@ function showAddForm(ctx, holder, reload, presetTitle = '') {
 }
 
 /**
- * The selected task in the shared detail panel (D-036), opened on its Task tab. The Pipeline and System diff tabs show
- * when the task has a run; the card comes from the list already loaded, the steps from one small read.
+ * The selected task in the shared detail panel (D-036), opened on its Task tab. The Pipeline and System diff tabs are
+ * always there (D-123); the card comes from the list already loaded, the steps from one small read.
  */
 async function renderTaskPanel(ctx, sel, changed) {
   const { view, key } = ctx;
@@ -750,23 +761,26 @@ async function renderTaskPanel(ctx, sel, changed) {
     if (runs && Array.isArray(runs.jobs)) jobs = runs.jobs;
     if (status) pool = poolStateOf(status);
   };
-  const reload = async () => { await refresh(); paint(); await changed?.(); };
+  // The second paint takes the list that `changed` just read, so a new run clears the empty tab marks.
+  const reload = async () => { await refresh(); paint(); await changed?.(); paint(); };
   const paint = () => {
     if (String(sel.id) !== id) return;
+    const listed = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id);
+    if (listed) { item = listed; card = (sel.data.cards && sel.data.cards[id]) || card; }
     const running = runningOf(sel.data, jobs).get(id) || null;
     // The question card sits under the next-step bar on every tab (#853), so it is read for any tab.
     if (!question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null) }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   refresh().then(paint).catch(() => {});
   await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
-  // Repaint only when the steps show: on the Pipeline tab, or a running step that adds it. The Task tab keeps its form.
-  if (steps && ((state.tab && state.tab !== 'task') || (steps.live && !card))) paint();
+  // Repaint only when the steps show: on another tab, or when they fill the empty Pipeline tab. The Task tab keeps its form.
+  if (steps && ((state.tab && state.tab !== 'task') || hasPipeline(item, card, steps, jobs) !== hasPipeline(item, card, null, jobs))) paint();
 }
 
 /** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence (#853). */

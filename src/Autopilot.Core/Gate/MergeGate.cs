@@ -59,6 +59,13 @@ public static class MergeGate
                 $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{Slices(limits.SourceLinesSource)}."));
         }
 
+        var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines);
+        if (gate.MaxTestLinesAdded > 0 && testLines > gate.MaxTestLinesAdded)
+        {
+            warnings.Add(new("tests.budget",
+                $"{testLines} lines added to test files; the budget is {gate.MaxTestLinesAdded}. Extend existing tests instead of adding new ones."));
+        }
+
         var binary = changes.Where(c => c.Binary).Select(c => GlobMatcher.Normalize(c.Path)).ToList();
         if (binary.Count > 0)
         {
@@ -232,9 +239,10 @@ public static class MergeGate
 
         if (gate.RequireTestChange)
         {
-            // Documentation is not code: a docs-only change needs no test line.
+            // CSS and documentation (gate.docPaths) have nothing a test could check. A rename counts by both names: code renamed to a doc is code.
             var docPaths = gate.DocPaths ?? [];
-            var sourceChanged = changes.Any(c => !IsTest(c.Path) && !GlobMatcher.IsMatch(c.Path, docPaths));
+            var sourceChanged = changes.Any(c => !IsTest(c.Path)
+                && !(IsCssOrDoc(c.Path, docPaths) && (c.OldPath is null || IsTest(c.OldPath) || IsCssOrDoc(c.OldPath, docPaths))));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
             if (sourceChanged && !testChanged)
@@ -324,6 +332,12 @@ public static class MergeGate
         ArgumentNullException.ThrowIfNull(gate);
         var limits = GateLimitResolver.Resolve(null, gate, slices: slices);
         return new TaskSizeLimits(limits.MaxFilesChanged, limits.MaxSourceLinesChanged, limits.Multiplier);
+    }
+
+    private static bool IsCssOrDoc(string path, IReadOnlyList<string> docPaths)
+    {
+        return GlobMatcher.Normalize(path).EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+            || GlobMatcher.IsMatch(path, docPaths);
     }
 
     private static string Names(IReadOnlyList<string> paths)

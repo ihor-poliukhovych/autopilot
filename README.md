@@ -315,6 +315,9 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot inbox restore`: Show the dismissed questions of a work item in the Inbox again.
   - `autopilot inbox retriage`: Triage a work item again: the new result replaces its question, or the item leaves the Inbox when it becomes agent-ready. The same as autopilot triage <id>.
   - `autopilot inbox retriage-stale`: Triage again, one at a time, the needs-human items whose triage is stale because the triage rules changed
+- `autopilot workspace`: The workspace folder keeps a local git history of the project settings
+  - `autopilot workspace history`: List the commits of the settings history
+  - `autopilot workspace restore`: Show how a project's autopilot.json of an older commit differs from the current file; with --yes write the old version back as a new commit
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
@@ -348,6 +351,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool status`: Who is working on what, what waits and why, the pause, parked tasks and the master's decisions
   - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
+  - `autopilot pool link-plan`: Ask the planner which of the given open tasks must wait for another because of what the other adds (read only; no worktree, no writes)
   - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool

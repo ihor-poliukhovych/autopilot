@@ -3,8 +3,8 @@ title: The Pool page (tiles, progress, slots, queue, waiting groups, estimate)
 kind: feature
 tags: [ui, pool, estimate, waiting, live, autopilot-mode]
 status: current
-updated: 2026-12-05
-sources: [574, 525, 523, 507, 680, 767]
+updated: 2026-12-08
+sources: [574, 525, 523, 507, 680, 767, 831]
 roles: [implementer, reviewer]
 ---
 # The Pool page
@@ -44,6 +44,39 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
   gone (#613): the meta line has the branch, the final PR link while it is open (#858: opening the draft is the "ready
   for you" step, or an item of the header's ⋯ in the other states) and a "N tasks merged" disclosure (`finalPrControl`, `mergedTasks` in `poolintegration.js`). A task's branch
   is in the meta line of the task panel (Task and Pipeline tabs).
+
+## Planned: the lower panels, option (a) (task 831)
+
+**Not built yet.** The section above is the page as it is today. A follow-up task builds this in `js/pool.js`,
+`js/poolinsights.js` and the Pool block of `app.css`. Drawing: `docs/design/pool-lower-panels-mockup.html`.
+
+Block order, top to bottom. The phone order is the same, in one column.
+
+1. State bar.
+2. Notices: pause, agent failure, Autopilot banner, self-check.
+3. Dashboard card. Its ⋯ menu holds Add tasks, Open the Pipeline, a divider, Settings in effect… (the state bar's
+   ⋯ items move here, so the menu does not exist twice).
+4. Work panel, full width.
+5. Events feed, full width, closed by default.
+6. Parked tasks, answers in Autopilot mode, the master's decisions.
+
+- **Work panel**: one panel with the tabs Running · Queued · Done today, a divider, then Insights. Counts: working /
+  slots, waiting rows, done since local midnight; Insights has none; a tab with 0 stays. Default tab: Running when a
+  task runs or just finished, else Queued when it has rows, else Running. The 10 s refresh keeps the tab and the focus.
+  Tabs are `tablist` / `tab` / `tabpanel` with a roving tabindex (arrows, Home, End, Enter, Space).
+  - Running and Queued keep today's rows and behaviour; the drag hint and Add tasks sit at the right end of the tab row
+    (desktop, Queued only).
+  - Done today: merged and reported tasks, newest first (time, task, Merged or Report, time taken), 8 rows then
+    Show all. The follow-up task picks the data source.
+  - Insights, aligned with #678: the total line, the speed and quality pairs as tiles ("not available", never 0), then
+    one Calls / Tokens / Cost table with a By switch (Task, Model, Role, Pool run) in place of four tables. Warnings
+    use `--amber` / `--amber-text`.
+- **Events**: a collapsible feed (`details`). Closed, it shows today's count and the newest event on one line; open,
+  every sentence wraps in full, with All events (n). Whether the open state is remembered is open.
+- **Settings in effect**: the menu item opens a non-modal popover under ⋯ (a full-width sheet under the card on a
+  phone) with today's rows and one primary Change, which opens the settings dialog. Escape, ✕ or a click outside
+  closes it and returns the focus to ⋯. If the settings cannot be read it says so, offers Try again and disables
+  Change.
 
 ## Whom a task waits for (#523)
 

@@ -85,6 +85,14 @@
   :root .cp .bt.i { width: var(--h-touch); }
   :root .cp-foot, :root .cp-kbd, :root .cp-enter, :root .cp-hint, :root .cp-meta .branch { display: none; }
   :root .cp-hint.cp-current { display: inline; }
+  /* Project checklist and its setup dialog (task 840): one column, full-width buttons, 44px choice rows. */
+  :root .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
+  :root .onb-actions .bt { flex: 1; }
+  :root .onb-head .bt { width: 100%; }
+  :root .su-row { grid-template-columns: 1fr; gap: 0; }
+  :root .su-rows { margin-left: 0; }
+  :root .su-step-head, :root .su-radio label { min-height: var(--h-touch); }
+  :root .su-foot .bt { flex: 1; }
 }
 
 /* ---- Command palette (task 675, docs/design/task-675-mockup.html): Ctrl+K, a native <dialog> over the dialog::backdrop scrim ---- */
@@ -976,9 +984,16 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* ===== The detail panel, GoOps look (#571, D-055): shared by the Pipeline and the Tasks page ===== */
 .rp { padding: 0 22px 24px; }
 .rp .ptabs { display: flex; align-items: flex-end; gap: 2px; margin: 0 -22px; padding: 4px 14px 0 22px; border-bottom: 1px solid var(--line); }
-.rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: 0; height: auto; cursor: pointer; }
+.rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: var(--h-tab); height: auto; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
 .rp .ptabs .ptab:hover { color: var(--text); background: none; }
 .rp .ptabs .ptab.active { color: var(--text); border-bottom-color: var(--blue); }
+.rp .ptabs .ptab:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+/* An empty tab stays in the bar (D-123): a faint label and a hollow ring. */
+.rp .ptabs .ptab.empty { color: var(--faint); }
+.rp .ptabs .ptab.empty::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: 1px; }
+.rp .ptabs .ptab.empty.active { color: var(--muted); }
+.rp .ptabs .ptab.empty:hover { color: var(--text); }
+.pdetail-empty.tab-empty { margin: 16px 0 0; padding: 14px 16px; border: 1px dashed var(--line); border-radius: var(--radius-panel); font-size: 13px; color: var(--muted); }
 .rp .ptabs .end { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-bottom: 7px; font-size: 12px; }
 .xbtn { all: unset; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); cursor: pointer; }
 .xbtn:hover { background: var(--raised); color: var(--text); }
@@ -1118,7 +1133,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 @media (max-width: 640px) { .logview-files button { min-height: 44px; } }
 @media (max-width: 760px) {
   .rp { padding: 0 14px 18px; }
-  .rp .ptabs { margin: 0 -14px; padding-left: 10px; }
+  .rp .ptabs { margin: 0 -14px; padding-left: 10px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
   .rp-head { flex-direction: column; }
   .rp-head .acts { margin-left: 0; }
   .stepper { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 14px; }
@@ -1383,6 +1398,9 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .autopilot-off { margin: 0; font-size: 12.5px; color: var(--muted); }
 .pool-selfcheck[data-verdict="warning"] { color: var(--amber-text); }
 .pool-selfcheck[data-verdict="problem"] { color: var(--red); }
+.pool-meta .pool-signal-link a { color: var(--link); font-weight: 600; }
+.pool-meta .pool-signal-link a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px; }
+@media (max-width: 640px) { .pool-meta .pool-signal-link a { display: inline-flex; align-items: center; min-height: var(--h-touch); } }
 /* #858: a task signal is a small amber mark with its count after the row's title; hover shows the signals, a click
    lists them under the mark. A bare mark, not a .bt and not a pill. */
 .pool-warn-wrap { position: relative; flex: none; display: inline-flex; }
@@ -2026,6 +2044,10 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .inbox .kind.act { color: var(--red); border-color: var(--red); }
 .inbox .kind.q { color: var(--amber-text); border-color: var(--amber); }
 .inbox .kind.mst { color: var(--violet); border-color: var(--violet); }
+.inbox .kind.warning { color: var(--amber-text); border-color: var(--amber); }
+.inbox .kind.problem { color: var(--red); border-color: var(--red); }
+.inbox .w-row.busy { opacity: .6; }
+.inbox-left { display: grid; gap: 14px; min-width: 0; }
 .inbox .w-why.mdiag { color: var(--faint); }
 .inbox .mdiag-box { margin: 8px 0 0 19px; padding: 8px 10px; border-left: 3px solid var(--violet); background: color-mix(in srgb, var(--violet) 8%, transparent); border-radius: 0 6px 6px 0; font-size: 12.5px; overflow-wrap: anywhere; }
 .inbox .mdiag-box p { margin: 0 0 4px; }
@@ -2561,11 +2583,38 @@ button.more { font-size: 12px; }
 .onb-item.open .onb-mark { color: var(--amber-text); }
 .onb-item.skipped .onb-mark { color: var(--muted); }
 .onb-actions { display: flex; gap: var(--s2); flex-wrap: wrap; }
-.onb-btn { min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 0 var(--s4); text-decoration: none; }
+/* Set up from the repository (task 840, docs/design/task-840-mockup.html): the head button, the detected values, the dialog. */
+.onb-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); flex-wrap: wrap; }
+.onb-detected { margin-top: var(--s1); margin-right: var(--s2); padding: var(--s1) var(--s2); border-radius: var(--radius-sm); background: var(--blue-soft); font-size: var(--fs-sm); display: flex; gap: var(--s2); align-items: baseline; flex-wrap: wrap; overflow-wrap: anywhere; }
+.onb-detected .ev { color: var(--muted); }
+.onb-detecting { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--faint); }
+.onb-waiting { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--amber-text); }
+.onb-error { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--red); font-weight: 700; }
+.onb-spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; vertical-align: -1px; margin-right: var(--s1); animation: cp-spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .onb-spin { animation: none; } }
+.onb-dialog .su-step { border-top: 1px solid var(--line-soft); padding: var(--s3) 0; }
+.su-step-head { display: flex; align-items: center; gap: var(--s2); min-height: var(--h-control); }
+.su-step-head label { font-weight: 700; flex: 1; }
+.onb-dialog input[type="checkbox"], .onb-dialog input[type="radio"] { width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--blue); }
+.su-tag { font-size: 11px; font-weight: 700; padding: 2px var(--s2); border-radius: var(--radius-pill); }
+.su-tag.free { background: var(--green-soft); color: var(--green); }
+.su-tag.paid { background: var(--amber-soft); color: var(--amber-text); }
+.su-tag.person { background: var(--blue-soft); color: var(--link); }
+.su-rows { margin: var(--s2) 0 0 26px; display: grid; gap: var(--s2); }
+.su-row { display: grid; grid-template-columns: 7.5rem 1fr; gap: var(--s2); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.su-row .k, .su-row .ev { color: var(--muted); }
+.su-row .ev { display: block; }
+.su-files { margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.su-files li { display: flex; justify-content: space-between; gap: var(--s2); padding: 2px 0; }
+.su-radio { border: 0; padding: 0; margin: 0; display: grid; gap: var(--s1); }
+.su-radio legend { padding: 0; }
+.su-radio label { display: flex; align-items: center; gap: var(--s2); min-height: var(--h-control); font-size: var(--fs-sm); }
+.su-warn { padding: var(--s2); border-radius: var(--radius-sm); background: var(--q-bg); color: var(--text); font-size: var(--fs-sm); }
+.su-foot { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
 @media (max-width: 760px) {
   .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
-  .onb-actions .onb-btn { flex: 1; }
 }
+/* The checklist's touch and phone rules are in the touch block at the top of this file. */
 
 /* Line comments (task 213): the 'Changed lines' section of the System diff tab */
 .lc { margin-top: var(--sp-12); }
