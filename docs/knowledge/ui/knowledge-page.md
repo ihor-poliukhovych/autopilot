@@ -66,6 +66,14 @@ a separator row (`|---|:-:|`), body rows while lines hold a pipe; `\|` is a pipe
 
 The tree has no dates. Task 760 adds a "Changed this week" group, task 761 a marker for entries not reviewed for long.
 
+## Reads use a cached view
+
+`GET /kb/tree` also returns `proposals` (the number of pending proposals) and `viewAt` (when git was read), so one request
+draws the bar, the list and the count; the entry loads after it. Tree, entry, search, proposals and decisions reads share
+one cached view per project (`KbUpdateFlow`): 30 seconds, dropped on every save, accept, reject, a change of the base branch
+head and `GET /kb/tree?refresh=true`. Reads never ask the pull request host. Only the pending list's "Check the pull request
+again" (the refresh) and saves do; a merged or closed pull request otherwise shows after a save or a check.
+
 ## Tests
 
 `KnowledgePageTests` (Node harness `tests/Autopilot.Web.Tests/js/kb-harness.mjs`: scenarios `waiting`, `proposals`,
