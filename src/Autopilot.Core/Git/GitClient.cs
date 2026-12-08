@@ -712,12 +712,8 @@ public sealed class GitClient
     public async Task RemoveWorktreeAsync(string path, CancellationToken ct = default)
     {
         var full = Path.GetFullPath(path);
-        if (Directory.Exists(full))
-        {
-            // A leftover build server of the gate or the agent may still hold files in the folder.
-            await FolderRetry.ShutdownQuietlyAsync(RepositoryPath, ct).ConfigureAwait(false);
-        }
-
+        // Build servers are shut down only when a folder is really locked (in FolderRetry): the shutdown is
+        // machine-wide and would also stop the builds of other pool slots.
         await RunGitAsync(RepositoryPath, ["worktree", "remove", "--force", "--force", full], ct).ConfigureAwait(false);
         if (Directory.Exists(full))
         {
