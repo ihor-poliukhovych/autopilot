@@ -9,6 +9,18 @@ namespace Autopilot.Core.Gate;
 /// </summary>
 public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProjects, string Description, bool BuildOnly = false)
 {
+    /// <summary>The changed projects (not test projects) the selection found; empty when the plan fell back before it knew them.</summary>
+    public IReadOnlyList<string> ChangedProjects { get; init; } = [];
+
+    /// <summary>Changed projects that no test project covers, by reference or by the Foo to Foo.Tests naming rule (ADR 0108).</summary>
+    public IReadOnlyList<string> UncoveredProjects { get; init; } = [];
+
+    /// <summary>Changed projects the configured build command does not build: the checks build each of them too (ADR 0108).</summary>
+    public IReadOnlyList<string> ExtraBuilds { get; init; } = [];
+
+    /// <summary>The honest note for the run log when some changed project has no test, or null.</summary>
+    public string? NoTestNote => UncoveredProjects.Count == 0 ? null : $"no test covers {string.Join(", ", UncoveredProjects)}";
+
     /// <summary>Only docs changed: the build runs, no test does (ADR 0071).</summary>
     public static TestPlan DocsOnly { get; } = new(true, [], "gate scope: affected (tests skipped: only documentation changed, the build still runs)", BuildOnly: true);
 
@@ -109,11 +121,6 @@ public static class GateScopeSelector
             return TestPlan.DocsOnly;
         }
 
-        if (graph.TestProjects.Count == 0)
-        {
-            return TestPlan.FullByFallback("the solution has no test project");
-        }
-
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var change in changes)
         {
@@ -151,8 +158,43 @@ public static class GateScopeSelector
             }
         }
 
+        var changedProjects = changed.Where(p => !graph.TestProjects.Contains(p)).OrderBy(p => p, StringComparer.Ordinal).ToList();
+
         // Dependents, transitively: a project is affected when it references an affected project.
-        var affected = new HashSet<string>(changed, StringComparer.OrdinalIgnoreCase);
+        var affected = Dependents(changed, graph);
+        var named = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var project in changedProjects)
+        {
+            named.UnionWith(ConventionTests(project, graph));
+        }
+
+        var picked = new HashSet<string>(affected, StringComparer.OrdinalIgnoreCase);
+        picked.UnionWith(named);
+        var tests = graph.TestProjects.Where(picked.Contains).OrderBy(p => p, StringComparer.Ordinal).ToList();
+        var uncovered = changedProjects.Where(p =>
+            !Dependents([p], graph).Any(graph.TestProjects.Contains) && ConventionTests(p, graph).Count == 0).ToList();
+
+        if (graph.TestProjects.Count == 0)
+        {
+            return TestPlan.FullByFallback("the solution has no test project") with { ChangedProjects = changedProjects, UncoveredProjects = changedProjects };
+        }
+
+        if (tests.Count == 0)
+        {
+            return TestPlan.FullByFallback("no test project references the changed projects") with { ChangedProjects = changedProjects, UncoveredProjects = uncovered };
+        }
+
+        return new TestPlan(true, tests,
+            $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})")
+        {
+            ChangedProjects = changedProjects,
+            UncoveredProjects = uncovered,
+        };
+    }
+
+    private static HashSet<string> Dependents(IEnumerable<string> seed, ProjectGraph graph)
+    {
+        var affected = new HashSet<string>(seed, StringComparer.OrdinalIgnoreCase);
         var grew = true;
         while (grew)
         {
@@ -167,14 +209,20 @@ public static class GateScopeSelector
             }
         }
 
-        var tests = graph.TestProjects.Where(affected.Contains).OrderBy(p => p, StringComparer.Ordinal).ToList();
-        if (tests.Count == 0)
-        {
-            return TestPlan.FullByFallback("no test project references the changed projects");
-        }
+        return affected;
+    }
 
-        return new TestPlan(true, tests,
-            $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})");
+    private static readonly string[] TestSuffixes = [".Tests", ".Test", ".UnitTests", ".IntegrationTests"];
+
+    /// <summary>Test projects named after the project: <c>Foo</c> to <c>Foo.Tests</c>, also without a project reference (ADR 0108).</summary>
+    private static List<string> ConventionTests(string project, ProjectGraph graph)
+    {
+        var name = Path.GetFileNameWithoutExtension(project);
+        return [.. graph.TestProjects.Where(t =>
+        {
+            var testName = Path.GetFileNameWithoutExtension(t);
+            return TestSuffixes.Any(s => string.Equals(testName, name + s, StringComparison.OrdinalIgnoreCase));
+        })];
     }
 
     /// <summary>A file under <c>docs/</c> or a Markdown file: it can change no test result.</summary>

@@ -125,6 +125,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0102](0102-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 | [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 | [0106](0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md) | Pull requests are checked by a build; the full test suite runs nightly on main and a red night becomes an issue | accepted | 2026-12-08 |
+| [0108](0108-affected-checks-build-uncovered-projects-and-say-when-no-test-covers-a-change.md) | Affected checks build changed projects the build misses and say when no test covers a change | accepted | 2026-12-08 |
 | [0109](0109-agents-and-gate-commands-run-as-a-separate-local-windows-user.md) | Agents and gate commands run as a separate local Windows user | proposed | 2026-12-08 |
 | [0110](0110-task-lifecycle-events-are-recorded-once-and-tell-the-task-source-through-one-write-back.md) | Task lifecycle events are recorded once and tell the task source through one write-back | proposed | 2026-12-08 |
 

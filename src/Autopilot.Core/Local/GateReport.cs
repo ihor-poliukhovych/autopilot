@@ -120,6 +120,13 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? RemovedTests { get; init; }
 
+    /// <summary>
+    /// Changed projects that no test project covers (ADR 0108): the gate did not test them, and it does not say it did.
+    /// Left out of gate.json when empty.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? NoTestCovers { get; init; }
+
     /// <summary>How many test names a row of the facts table lists before it only counts the rest.</summary>
     public const int MaxListedTests = 20;
 
@@ -175,6 +182,7 @@ public sealed record GateReport(
             FlakyTests = tests?.FlakyTests ?? [],
             AddedTests = tests?.AddedTests,
             RemovedTests = tests?.RemovedTests,
+            NoTestCovers = tests?.UncoveredProjects is { Count: > 0 } uncovered ? uncovered : null,
         };
     }
 
