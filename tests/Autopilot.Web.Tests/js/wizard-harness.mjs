@@ -143,7 +143,7 @@ globalThis.__api = {
           identity: { name: 'Autopilot', email: 'autopilot@localhost' }, triage: { maxToolCalls: 10 }, implementer: { maxToolCalls: 10, allowedCommands: [] },
           reviewer: { maxToolCalls: 10, allowedCommands: [] }, maxFilesChanged: 6, maxSourceLinesChanged: 150, requireTestChange: false, repoAssets: 'none',
         },
-        analysis: { baseBranch: null, key: null, displayName: null, build: null, test: null, writablePaths: [], riskPaths: [], context: [], needsInput: [], warnings: [], taskSource: null, agentCommands: [] },
+        analysis: { baseBranch: null, key: null, displayName: null, build: null, test: null, writablePaths: [], riskPaths: [], context: [], needsInput: [], warnings: [], taskSource: null, agentCommands: [], gitAuthor: { name: 'Team Bot', email: 'bot@example.com' } },
         contextWarning: '',
       };
     }
@@ -329,6 +329,31 @@ switch (scenario) {
     const editedDuringRun = { duringEditCreateDisabled, createEnabled: !create().disabled, outdated: text().includes('Out of date'), round: text().includes('Round 3') };
     stop();
     result = { afterRun, afterEdit, markers, greyed, during, done, editedDuringRun };
+    break;
+  }
+  case 'summary-identity-confirm': {
+    // The summary asks who the agent commits as while the placeholder is set; the repository's git author is one choice.
+    const view = await mount();
+    await analyze(view, 'C:\code\demo');
+    await toSummary(view);
+    const use = () => all(view).find(e => e.attrs['data-part'] === 'identity-use-git');
+    const keep = () => all(view).find(e => e.attrs['data-part'] === 'identity-keep');
+    const o = { askedFirst: !!use(), offersGitAuthor: use()?.textContent.includes('Team Bot <bot@example.com>') ?? false, createEnabledBefore: !button(view, 'Add this project').disabled };
+    await click(keep());
+    o.askedAfterKeep = !!use();
+    result = o;
+    break;
+  }
+  case 'summary-identity-use-git': {
+    const view = await mount();
+    await analyze(view, 'C:\code\demo');
+    await toSummary(view);
+    await click(all(view).find(e => e.attrs['data-part'] === 'identity-use-git'));
+    const o = { askedAfter: !!all(view).find(e => e.attrs['data-part'] === 'identity-confirm' && e.children.length), summaryShowsAuthor: view.textContent.includes('Team Bot <bot@example.com>') };
+    const pressing = fire(button(view, 'Add this project'), 'click');
+    await settle(); await Promise.all(pressing); await settle();
+    o.created = count('POST /projects');
+    result = o;
     break;
   }
   case 'summary-running': {

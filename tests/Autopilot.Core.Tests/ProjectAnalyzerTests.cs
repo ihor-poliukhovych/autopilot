@@ -713,4 +713,15 @@ public sealed class ProjectAnalyzerTests
         Assert.Contains("\"evidence\"", json, StringComparison.Ordinal);
         Assert.Contains("dotnet build", AnalysisApplier.Describe(a), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task The_repository_git_author_is_read_for_the_agent_identity_offer()
+    {
+        using var folder = new AnalyzerFolder();
+        folder.Repository("main").Git("config", "user.name", "Team Bot").Git("config", "user.email", "bot@example.com");
+
+        var a = await folder.AnalyzeAsync();
+
+        Assert.Equal(new Autopilot.Core.Git.GitIdentity("Team Bot", "bot@example.com"), a.GitAuthor);
+    }
 }
