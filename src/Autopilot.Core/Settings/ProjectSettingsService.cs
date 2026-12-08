@@ -19,7 +19,7 @@ public sealed class SettingsInvalidException(IReadOnlyList<string> problems)
 /// files for a person (the web UI calls this; the CLI is a thin layer). Saving merges a change onto the
 /// file, so keys this version does not know are kept.
 /// </summary>
-public sealed class ProjectSettingsService(string repositoryRoot, string? dataFolder = null)
+public sealed class ProjectSettingsService(string repositoryRoot, string? dataFolder = null, string? ownKey = null, Func<IReadOnlyCollection<string>>? knownProjects = null)
 {
     public const int MaxContextFileBytes = 256 * 1024;
 
@@ -37,8 +37,12 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         var text = File.ReadAllText(Path);
         var raw = ParseObject(text, Path);
         var config = ConfigLoader.Parse(text, Path);
-        return new ProjectSettingsView(Path, config, raw, ConfigLoader.Validate(config));
+        return new ProjectSettingsView(Path, config, raw, Validate(config));
     }
+
+    // With the workspace known (key and project list) the related projects are checked against it too.
+    private IReadOnlyList<string> Validate(AutopilotConfig config) =>
+        ConfigLoader.Validate(config, ownKey, ownKey is null ? null : knownProjects?.Invoke());
 
     /// <summary>The problems the file would have after <paramref name="change"/> is merged onto it. Nothing is written.</summary>
     public IReadOnlyList<string> Check(JsonObject change)
@@ -46,7 +50,7 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         try
         {
             var merged = Merge(change);
-            return ConfigLoader.Validate(ConfigLoader.Parse(merged.ToJsonString(), Path));
+            return Validate(ConfigLoader.Parse(merged.ToJsonString(), Path));
         }
         catch (ConfigException ex)
         {

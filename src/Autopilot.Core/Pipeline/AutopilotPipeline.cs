@@ -91,6 +91,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IReadOnlyList<TaskQuestion>>? EarlierQuestions { get; init; }
 
     /// <summary>
+    /// Prepares the read-only copies of the related projects (<c>related</c> in the config; the argument reports a warning for
+    /// the run log). Triage and implementer runs read them and their prompts name them. Null: no related projects.
+    /// </summary>
+    public Func<Action<string>, CancellationToken, Task<IReadOnlyList<RelatedRepository>>>? PrepareRelated { get; init; }
+
+    /// <summary>
     /// Runs one configured command line (the build, then the tests) in the task's worktree after a slice of a slice
     /// plan; the arguments are the command line and the worktree. Null runs it in the shell.
     /// </summary>
@@ -131,6 +137,7 @@ public sealed record AutopilotPipelineOptions
 public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 {
     private readonly AutopilotConfig _config = options.Config;
+    private IReadOnlyList<RelatedRepository>? _relatedRepositories;
     private readonly GitClient _git = options.Git;
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
@@ -2079,6 +2086,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             prompt += numbers.PromptNote;
         }
 
+        // Triage and the implementer may read the related projects (their prompts name the folders); the reviewer and the rest never do.
+        IReadOnlyList<string>? readOnlyFolders = null;
+        if (overrides is null && role is AgentRole.Triage or AgentRole.Implementer && options.PrepareRelated is { } prepareRelated)
+        {
+            // Fetched and moved once per pipeline: a run of several steps does not fetch before each one.
+            var related = _relatedRepositories ??= await prepareRelated(line => Write($"{id}: {line}"), ct).ConfigureAwait(false);
+            if (related.Count > 0)
+            {
+                readOnlyFolders = related.Select(r => r.Folder).ToList();
+                prompt += RelatedRepositories.Section(related);
+            }
+        }
+
         string? model = null;
         string? effort = null;
         if (role == AgentRole.Implementer)
@@ -2118,6 +2138,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             resumeSession,
             images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList(),
             Environment: environment,
+            ReadOnlyFolders: readOnlyFolders,
             GateOnlyTestCommand: gateOnlyTestCommand);
 
         AgentRunResult result;

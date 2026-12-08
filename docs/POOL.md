@@ -529,6 +529,29 @@ marks a PR ready or merges one on its own; the final merge is always triggered b
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
 
+## Related projects (ADR 0099)
+
+A project can name other projects of the same workspace whose repositories its triage and implementer runs may read, for
+example a front end that calls a backend:
+
+```json
+{ "related": [ { "project": "backend", "why": "the API contracts the client calls" } ] }
+```
+
+- `project` is the key of another project of the workspace. The config check refuses an unknown key, the project itself, a
+  duplicate and an empty key.
+- Before a triage or implementer run Autopilot fetches the base branch of each related project and moves a read-only copy to its
+  head: a detached worktree in `<workspace>/projects/<this project>/related/<key>`. Your own working copy is never used. A
+  project that cannot be prepared is skipped and the run log says why.
+- The prompt gets a "Related repositories" section: key, why, folder, and "read-only, read its AGENTS.md or CLAUDE.md first".
+  A project without `related` gets no section.
+- The folders are read-only folders of the tool policy: Read, Grep and Glob work there; Write, Edit and Bash on those paths are
+  denied. Reviewer and research runs do not get them.
+- Triage may ask `needs-human` with "needs a change in <project>" and offer an option with the action `close-and-follow-up`
+  and that project in `optionProjects`. Saving that option closes the task and creates the option's text as a task of the
+  related project, with a line naming the original task. A project that is not in `related` is ignored: the follow-up stays a
+  person task. The two tasks are not linked with `depends-on`.
+
 ## Scheduled runs
 
 ```

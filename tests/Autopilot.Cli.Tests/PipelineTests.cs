@@ -166,6 +166,57 @@ public sealed class PipelineTests
     }
 
     [Fact]
+    public async Task Triage_and_the_implementer_read_the_related_projects_the_reviewer_does_not()
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner(reviewerAsksForChanges: false);
+        var related = new Autopilot.Core.Git.RelatedRepository("backend", "its API contracts", Path.Combine(repo.WorktreeRoot, "..", "backend-copy"));
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = Config,
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new FakeFactsCollector(),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = PassWhenApproved,
+            PrepareRelated = (_, _) => Task.FromResult<IReadOnlyList<Autopilot.Core.Git.RelatedRepository>>([related]),
+        });
+
+        await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
+        foreach (var request in runner.Requests.Where(r => r.Role is AgentRole.Triage or AgentRole.Implementer))
+        {
+            Assert.Equal([related.Folder], request.ReadOnlyFolders);
+            Assert.Contains("## Related repositories", request.Prompt);
+            Assert.Contains("backend (its API contracts): " + related.Folder, request.Prompt);
+        }
+
+        var reviewer = runner.Requests[2];
+        Assert.Null(reviewer.ReadOnlyFolders);
+        Assert.DoesNotContain("## Related repositories", reviewer.Prompt);
+    }
+
+    [Fact]
+    public async Task A_project_without_related_projects_gets_no_section_and_no_read_only_folder()
+    {
+        using var repo = await CreateProjectAsync();
+        var runner = ScriptedRunner(reviewerAsksForChanges: false);
+        var pipeline = CreatePipeline(repo, runner, new FakeFactsCollector(), PassWhenApproved);
+
+        await pipeline.RunAsync(limit: null, CancellationToken.None);
+
+        Assert.All(runner.Requests, r =>
+        {
+            Assert.Null(r.ReadOnlyFolders);
+            Assert.DoesNotContain("## Related repositories", r.Prompt);
+        });
+    }
+
+    [Fact]
     public async Task Full_run_with_one_review_round_publishes_a_draft()
     {
         using var repo = await CreateProjectAsync();
