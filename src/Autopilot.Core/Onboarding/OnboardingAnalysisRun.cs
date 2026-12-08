@@ -68,7 +68,8 @@ public sealed class OnboardingAnalysisRun(IOnboardingAnalyst analyst, KbProposal
         var sources = p.SourceTaskIds
             .Select(s => s.StartsWith(SourcePrefix, StringComparison.Ordinal) ? s : SourcePrefix + s)
             .Concat(produced.Files.Select(f => $"{SourcePrefix}file:{f}"))
-            .Concat(produced.Facts.Select(f => $"{SourcePrefix}fact:{f}"));
+            .Concat(produced.Facts.Select(f => $"{SourcePrefix}fact:{f}"))
+            .Concat((produced.Conflicts ?? []).Select(c => $"{SourcePrefix}conflict:{c}"));
         var basis = $"Based on files: {string.Join(", ", produced.Files)}; facts: {string.Join(", ", produced.Facts)}.";
         var reason = string.IsNullOrWhiteSpace(p.Reason) ? basis : $"{p.Reason} {basis}";
         return new KbProposal(p.Kind, p.TargetPath, p.Content, sources, reason);

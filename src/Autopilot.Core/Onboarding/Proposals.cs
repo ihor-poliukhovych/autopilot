@@ -132,7 +132,7 @@ public static class ProposalsParser
         var title = Text(item, "title") ?? kind.Title;
         var reason = Text(item, "reason") ?? "";
         var proposal = new KbProposal(KbProposalKind.NewEntry, kind.TargetPath, EntryText(kind, title, body), [kind.Id], reason);
-        return new AnalystProposal(proposal, files, facts, step, tokens);
+        return new AnalystProposal(proposal, files, facts, step, tokens, Strings(item, "conflicts", where));
     }
 
     /// <summary>The entry text with front matter; a Code style rule is marked always for the implementer and reviewer.</summary>

@@ -127,8 +127,20 @@ internal static class Endpoints
         api.MapGet("/pipeline/steps", () => PipelineSteps.Registry());
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
-        api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>
-            Results.Created($"/api/projects/{draft.Key}", await s.CreateAsync(draft, ct).ConfigureAwait(false)));
+        api.MapPost("/projects", async (ProjectDraft draft, SetupService s, OnboardingOperations ops, ProjectScopes p, CancellationToken ct) =>
+        {
+            var created = await s.CreateAsync(draft, ct).ConfigureAwait(false);
+            // ADR 0119: the onboarding analysis starts by itself when the repository has no style rule and the budget allows one run.
+            try
+            {
+                ops.StartAutomatic(p.Get(draft.Key));
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+            }
+
+            return Results.Created($"/api/projects/{draft.Key}", created);
+        });
 
         var project = api.MapGroup("/projects/{key}");
         project.MapGet("/", (string key, ProjectScopes p) => Summary(p.Get(key).Project));
