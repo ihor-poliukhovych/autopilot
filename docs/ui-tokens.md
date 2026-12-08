@@ -36,7 +36,7 @@ All values are the design's reference values, except light `--faint`: the refere
 
 Fonts: `--sans` is `Sep, Overpass, "Segoe UI", system-ui, sans-serif`; `--mono` is `"Overpass Mono", Consolas, ...`.
 `Sep` is a small face (U+0060, U+00A8, U+00B4 and U+00B7 from Segoe UI or Arial): Overpass draws these with zero width, so
-"Implement · Gate" would collapse. Every proportional stack starts with `Sep`; write `var(--sans)`, not a new stack.
+"Approve · Gate" would collapse. Every proportional stack starts with `Sep`; write `var(--sans)`, not a new stack.
 
 ## Spacing
 

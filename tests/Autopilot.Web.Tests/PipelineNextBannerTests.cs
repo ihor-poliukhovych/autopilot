@@ -12,7 +12,7 @@ public sealed class PipelineNextBannerTests
 {
     private const string Setup = """
         const { detailPanel } = await import('./pipeline.js');
-        const card = () => ({ detail: { meta: [], result: '-', note: '-' }, stages: [{ step: 'Qualify', state: 'pending', subSteps: [] }, { step: 'Implement', state: 'pending', subSteps: [] }], dots: [], outsideAutopilot: false });
+        const card = () => ({ detail: { meta: [], result: '-', note: '-' }, stages: [{ step: 'Triage', id: 'triage', state: 'pending', subSteps: [] }, { step: 'Build', id: 'build', state: 'pending', subSteps: [] }], dots: [], outsideAutopilot: false });
         const panel = (item, jobs = [], opts = {}, c = card()) => detailPanel('k', item, c, { tab: 'progress' }, () => {}, jobs, async () => {}, null, null, { from: 'pipeline', ...opts });
         const visible = (p, cls) => find(p, e => e.attrs['data-part'] === 'next-bar').flatMap(b => find(b, e => e.tag === 'button' && e.attrs.role !== 'menuitem' && cls(e)));
         const info = p => {

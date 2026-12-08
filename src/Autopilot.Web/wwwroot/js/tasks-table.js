@@ -45,13 +45,15 @@ export function stepsOf(card, job) {
       : job ? 'now'
       : cur.state === 'paused' ? 'hold'
         : card.actionDue ? 'wait'
-          : cur.step === 'Start' ? 'idle' : 'cur';
+          : cur.id === 'intake' ? 'idle' : 'cur';
   const cls = d => d.state === 'done' ? 'ok' : (d === cur ? tone : '');
+  const allDone = dots.length > 0 && dots.every(d => d.state === 'done');
+  const doneName = (dots.find(d => d.id === 'done') || {}).step || 'Done';
   let stage = 'Not started';
-  if (job) stage = `${cur ? cur.step : 'Implement'} · ${job.step || job.status || 'running'}`;
-  else if (cur && cur.step !== 'Start') stage = card.actionLabel ? `${cur.step} · ${card.actionLabel}` : cur.step;
-  else if (dots.length && dots.every(d => d.state === 'done')) stage = 'Done';
-  return { dots: dots.map(d => ({ step: d.step, state: d.state, cls: cls(d) })), stage, tone: stage === 'Done' ? 'ok' : tone };
+  if (job) stage = `${cur ? cur.step : (dots.find(d => d.id === 'build') || {}).step || 'Build'} · ${job.step || job.status || 'running'}`;
+  else if (cur && cur.id !== 'intake') stage = card.actionLabel ? `${cur.step} · ${card.actionLabel}` : cur.step;
+  else if (allDone) stage = doneName;
+  return { dots: dots.map(d => ({ step: d.step, id: d.id, state: d.state, cls: cls(d) })), stage, tone: allDone ? 'ok' : tone };
 }
 
 export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';

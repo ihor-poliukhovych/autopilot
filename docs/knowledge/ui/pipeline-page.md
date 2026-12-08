@@ -25,13 +25,13 @@ table row, the compact list item, the mini stepper and its label, the stats, the
 - **Compact list** (a task open): 340 px beside the panel; the clicked task keeps its place on the screen. Each item is
   the one-line tree row of the Tasks list (`treeTaskRow` in `js/task-row.js`, task 586, `listItem` calls it): `#id`, the
   title on up to 2 lines (D-068), the `Last` age (`ageText`, the head of the list says `Work item` and `Last`) and the status
-  ring at the right end (fills by steps done, colour of the current step, tooltip "Step 3 of 8: Gate · failed"). The row
+  ring at the right end (fills by steps done, colour of the current step, tooltip "Step 6 of 9: Approve · failed"). The row
   has no chevron gap (`noGap`), so `#id` starts at the left edge. No step dots or label line in it. The Tasks list is
   340 px too. The wide table keeps the mini stepper.
 
 The dot states: done green, the current one pulses green while an agent runs it (also over a failed stage being
-retried), red while it waits for a person, otherwise empty. The label under the dots: "Implement · Gate" while it
-runs, "Qualify · Answer the question", "Merge · Review the draft", "Done", "Not started".
+retried), red while it waits for a person, otherwise empty. The label under the dots: "Approve · Gate" while it
+runs, "Triage · Answer the question", "Merge · Review the draft", "Done", "Not started".
 
 ## The detail panel
 
@@ -48,17 +48,17 @@ full time in the tooltip).
 Each stage shows its models short and once ("Opus 5.5", or "Sonnet 5.5 · Opus 5.5"), the roles with full ids in the
 tooltip. Sub-steps are left-aligned chips at the width of the column. Within one attempt a sub-step is shown once
 (owner, 30 Nov): its repeats merge into the chip of the first, with the state and time of the latest, so a retry that
-passed turns the red chip green. Implement, when it ran several attempts (owner, 6 Dec, task 762), groups its chips
+passed turns the red chip green. Build, when it ran several attempts (owner, 6 Dec, task 762), groups its chips
 under a header per attempt shaped like a sub-step pill: the arrow (▸ folded, ▾ open) in the place of the dot and the
 colour of how the attempt ended (amber for a gate timeout or usage limit, red for a failure, green while it runs). The
 header says only "Attempt N": to see why an attempt ended, open it (the reason is also its tooltip). Only the last
 attempt is open. Other stages are
-never grouped. The server numbers the attempt of each Implement chip (`PipelineSubStep.Attempt`): a new pool run (another
+never grouped. The server numbers the attempt of each Build, Review and Approve chip (`PipelineSubStep.Attempt`): a new pool run (another
 pipeline run id) or a new attempt within one starts the next group, because a run resumed after a reboot keeps attempt 1.
 Within a group the chips keep the order they ran in and pending chips come last; one attempt has no header and looks as
 before (`attemptGroups` in `js/pipeline.js`). The server adds the pending default chips after the last attempt's chips
 only, and a gate that ran out of `gate.commandTimeoutMinutes` is amber (paused, like a usage limit) with that note, not
-red: it judged nothing (`PipelineLiveSteps`). Only the last attempt can make Implement the failed step.
+red: it judged nothing (`PipelineLiveSteps`). Only the last attempt can make Build, Review or Approve the failed step.
 
 ## No Runs pages (D-056)
 
@@ -79,6 +79,6 @@ or `$12` from $10. `PoolRunningView.Slot` names the pool slot shown in the Next 
   column. The compact list beside the panel is the same card as on the Tasks page.
 - **Task page pipeline**: step names above, big circles on one line, under each step an always-open list of sub-step pills
   (done bold with a green dot, not run grey and hollow, running a green pill, failed a red pill, paused amber, several attempts
-  grouped under a folding header each, times only in tooltips). There is no dropdown and no Implement summary line.
+  grouped under a folding header each, times only in tooltips). There is no dropdown and no Build summary line.
 - **Cost**: "Cost $X at API prices" in the title, one row per run (name, when, price on the right).
   **Log**: one block per step with its time span, a bar on the left and a dark monospace block with one line per event.

@@ -22,7 +22,7 @@ public sealed class CompactPipelineCssTests
     [InlineData(".pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }")]
     [InlineData(".rp-head .train { font-weight: 800; font-size: 30px;")]
     [InlineData(".rp .ptabs { display: flex;")]
-    [InlineData(".stepper { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr));")]
+    [InlineData(".stepper { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));")]
     [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
     [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]
     [InlineData(".costs .crow { display: grid; grid-template-columns: minmax(0, 1fr) 160px 80px;")]

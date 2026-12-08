@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1660 290" width="1660" height="290" role="img" aria-label="From a task to a merged change: tasks from prod errors, stories and bugs go to Qualify, Implement, Merge and Verify; a person decides at Qualify and Merge.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1660 290" width="1660" height="290" role="img" aria-label="From a task to a merged change: tasks from prod errors, stories and bugs go to Triage, Build, Merge and Verify; a person decides at Triage and Merge.">
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto"><path d="M0 0L10 5L0 10z" fill="#8FA0C6"/></marker></defs>
 <rect width="1660" height="290" rx="28" fill="#0B111E"/>
 <g transform="translate(40,50)">
@@ -13,10 +13,10 @@
 <path d="M300 159 C 345 159, 335 55, 380 55" fill="none" stroke="#5A6C95" stroke-width="3" stroke-dasharray="7 7"/>
 <text x="24" y="202" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-size="0"></text>
 <rect x="380" y="0" width="270" height="110" rx="16" fill="#243764" stroke="#8FB0FF" stroke-width="3"/>
-<text x="404" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Qualify</text>
+<text x="404" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Triage</text>
 <rect x="404" y="68" width="97" height="34" rx="17" fill="#223559"/><text x="452.5" y="92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="600" font-size="20" text-anchor="middle" fill="#8FB0FF">agent</text>
 <rect x="690" y="0" width="270" height="110" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
-<text x="714" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Implement</text>
+<text x="714" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Build</text>
 <rect x="714" y="68" width="97" height="34" rx="17" fill="#223559"/><text x="762.5" y="92" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="600" font-size="20" text-anchor="middle" fill="#8FB0FF">agent</text>
 <rect x="1000" y="0" width="270" height="110" rx="16" fill="#1A2744" stroke="#3A4C75" stroke-width="3"/>
 <text x="1024" y="52" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-weight="700" font-size="38" fill="#F7F6F2">Merge</text>

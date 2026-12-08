@@ -1,4 +1,5 @@
 import { stepsOf, lastOf } from './tasks-table.js';
+import { stepName as stepNameOf, stepNames, currentName } from './stepnames.js';
 import { isUngrouped } from './tree.js';
 
 /**
@@ -33,9 +34,10 @@ export function triageKeys(item) {
 
 /** The step a task is at, by name: the current (or failed) dot of its card, "Done", or "Not started". */
 export function stepName(entry, cards = {}, jobs = {}) {
-  if (entry.node && entry.node.closed) return 'Done';
+  const doneName = (((cards[entry.id] || {}).dots || []).find(d => d.id === 'done') || {}).step || stepNameOf('done');
+  if (entry.node && entry.node.closed) return doneName;
   const s = stepsOf(cards[entry.id], jobs[entry.id]);
-  if (s.stage === 'Done' || s.stage === 'Not started') return s.stage;
+  if (s.stage === doneName || s.stage === 'Not started') return s.stage;
   return s.stage.split(' · ')[0];
 }
 
@@ -88,7 +90,8 @@ export function matches(entry, f, cards, jobs) {
   const closed = !!(entry.node && entry.node.closed);
   if (!any(f.state, [closed ? 'closed' : 'open'])) return false;
   if (!any(f.triage, entry.item ? triageKeys(entry.item) : [])) return false;
-  if (!any(f.step, [stepName(entry, cards, jobs)])) return false;
+  // A saved filter that holds an old step name (Qualify, Implement...) selects the step it is now.
+  if (!any(f.step.map(currentName), [stepName(entry, cards, jobs)])) return false;
   if (!any(f.label, plainLabels(entry.item && entry.item.labels))) return false;
   if (!any(f.parent, [entry.parent])) return false;
   if (f.pool && !(entry.item && entry.item.inPool)) return false;
@@ -103,7 +106,8 @@ export function chipOptions(entries, groups, cards, jobs) {
   const steps = count(entries.map(e => stepName(e, cards, jobs)));
   const labels = count(entries.flatMap(e => plainLabels(e.item && e.item.labels)));
   const parents = count(entries.map(e => e.parent));
-  const ORDER = ['Not started', 'Start', 'Qualify', 'Plan', 'Implement', 'Gate', 'Review', 'Merge', 'Done'];
+  // The order is the server's: Not started first, then the steps as the cards' dots (the Core registry) list them.
+  const ORDER = ['Not started', ...stepNames(cards)];
   const rank = s => { const i = ORDER.indexOf(s); return i < 0 ? 50 : i; };
   return {
     state: [['open', 'Open'], ['closed', 'Closed']].map(([value, text]) => ({ value, text, count: states.get(value) || 0 })),

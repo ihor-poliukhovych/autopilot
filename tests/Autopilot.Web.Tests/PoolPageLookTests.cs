@@ -16,7 +16,8 @@ public sealed class PoolPageLookTests
     private static JsonElement? Eval(string expression)
     {
         var module = new Uri(WwwrootFiles.FullPath("js/poolstatus.js")).AbsoluteUri;
-        var script = $"import * as m from '{module}'; console.log(JSON.stringify({expression}));";
+        var names = new Uri(WwwrootFiles.FullPath("js/stepnames.js")).AbsoluteUri;
+        var script = $"import * as m from '{module}'; import {{ setStepRegistry }} from '{names}'; setStepRegistry({WwwrootFiles.StepRegistryJson}); console.log(JSON.stringify({expression}));";
         ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, StandardOutputEncoding = System.Text.Encoding.UTF8 };
         info.ArgumentList.Add("--input-type=module");
         info.ArgumentList.Add("-e");
@@ -101,7 +102,7 @@ public sealed class PoolPageLookTests
     }
 
     [Theory]
-    [InlineData("implementer", 0, "Implement")]
+    [InlineData("implementer", 0, "Build")]
     [InlineData("triage", 0, "Triage")]
     [InlineData("reviewer round 2", 1, "Review 2")]
     [InlineData("gate", 2, "Gate")]

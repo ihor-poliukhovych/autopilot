@@ -1,5 +1,6 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
+import { ensureStepRegistry, stepIdOf } from './stepnames.js';
 import { h, clear, toast, badge, ago, emptyState, loading, busy, ask, keepStickyFit, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip, sortHeader } from './ui.js';
 
@@ -208,14 +209,31 @@ export function elapsed(since, now = Date.now()) {
 
 /** The card's stages with the live chips of the selected task laid over them (a live state wins over the dot). */
 export function liveStages(stages, steps) {
-  const live = new Map(((steps && steps.stages) || []).map(s => [s.step, s]));
+  const live = new Map(((steps && steps.stages) || []).map(s => [s.id || stepIdOf(s.step), s]));
   return stages.map(s => {
-    const l = live.get(s.step);
+    const l = live.get(s.id || stepIdOf(s.step));
     return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [] } : s;
   });
 }
 
+/**
+ * A step that waits for a person (Merge with a draft, Verify) is amber with the words "needs a person", like the strip's dot:
+ * the card says a person is due and no agent works on it (no chip runs live). Only the existing `.paused` classes are used.
+ */
+export function personStages(stages, c) {
+  if (!c || !c.actionDue) return stages;
+  return stages.map(s => {
+    const chips = s.subSteps || [];
+    if (s.state !== 'current' || chips.some(x => x.state === 'current' && x.since)) return s;
+    return { ...s, person: true, subSteps: chips.map(x => (x.state === 'current' ? { ...x, state: 'paused', person: true } : x)) };
+  });
+}
+
 const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending' };
+
+/** The five status words of a step (the strip uses the same ones); a usage-limit pause keeps its own text. */
+const STAGE_WORD = { done: 'passed', current: 'running', pending: 'waiting', problem: 'failed', paused: 'paused: usage limit' };
+const stageWord = s => (s.person ? 'needs a person' : STAGE_WORD[s.state] || s.state);
 
 /** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */
 export function shortModel(id) {
@@ -245,22 +263,28 @@ export function nextState(item, jobs = [], ctx = {}) {
   return { state: model.state, text: model.say, reason: stepReason(model) };
 }
 
-/**
- * Where the last attempt failed, from the live stages: the Implement chip whose latest state is a problem, and how many attempts
- * that chip has had. Null when nothing failed, or the stage is running or the failed step was run again and passed.
- */
-// The stage whose sub-steps can fail the run: the one place this page names it (renamed with the other steps, task 635).
-const IMPLEMENT_STEP = 'Implement';
+// The step whose sub-steps are grouped by attempt, by id (task 635): the ids are the Core registry's.
+const BUILD_ID = 'build';
+// The steps whose chips can fail an attempt: Build, then Review and Approve (the gate), each on its own chips.
+const ATTEMPT_IDS = [BUILD_ID, 'review', 'approve'];
 
+/**
+ * Where the last attempt failed, from the live stages: the Build, Review or Approve chip whose latest state is a problem, and how
+ * many attempts Build has had. Null when nothing failed, or a step is running or the failed step was run again and passed.
+ */
 export function implementFailure(steps) {
-  const stage = ((steps && steps.stages) || []).find(s => s.step === IMPLEMENT_STEP);
-  if (!stage) return null;
+  const stages = (steps && steps.stages) || [];
+  if (!stages.some(s => s.id === BUILD_ID)) return null;
   // Only the last attempt counts: an earlier one was followed by a new attempt, and a timed-out gate is paused, not a problem.
-  const groups = attemptGroups(stage.subSteps);
-  const chips = groups.length ? groups[groups.length - 1].chips : [];
+  const groupsOf = id => attemptGroups((stages.find(s => s.id === id) || {}).subSteps);
+  const build = groupsOf(BUILD_ID);
+  const current = build.length ? build[build.length - 1].attempt : 1;
+  // A step an earlier attempt reached but the last one has not yet does not count.
+  const lastChips = id => { const g = groupsOf(id); return g.length && g[g.length - 1].attempt >= current ? g[g.length - 1].chips : []; };
+  const chips = ATTEMPT_IDS.flatMap(lastChips);
   if (chips.some(x => x.state === 'current')) return null;
   const bad = chips.find(x => x.state === 'problem');
-  return bad ? { at: bad.base, attempts: groups.length } : null;
+  return bad ? { at: bad.base, attempts: build.length } : null;
 }
 
 /** 'running', 'paused' or 'stopped' from the pool status API; null when it is unknown (no banner is guessed from nothing). */
@@ -279,19 +303,24 @@ export function poolStateOf(status) {
 function stepper(stages, models, reason = null) {
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
   return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
-    // Only Implement is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
-    const groups = s.step === IMPLEMENT_STEP ? attemptGroups(s.subSteps) : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
+    // Only Build is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
+    // Review and Approve show the last attempt's chips as one plain list (an earlier attempt is the Build step's folded group).
+    const lastOnly = ATTEMPT_IDS.includes(s.id) && s.id !== BUILD_ID ? attemptGroups(s.subSteps).slice(-1) : null;
+    const groups = s.id === BUILD_ID ? attemptGroups(s.subSteps)
+      : lastOnly ? lastOnly.map(g => ({ ...g, attempt: 1 }))
+        : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
     const chip = (x, folded) => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
       const title = x.hint
         ? `${x.base}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
         : `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
+      // A chip that waits for a person is amber (the existing paused look) and says so in words.
       return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title,
           'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
         h('span', { class: 'sname' }, x.hint && x.note ? `${x.base} · ${x.note}` : x.base),
-        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+        h('span', { class: 'sr-only' }, ` (${x.person ? 'needs a person' : CHIP_LABEL[state] || state})`));
     };
     const items = groups.length > 1 ? groups.flatMap((g, i) => {
       const folded = i < groups.length - 1;
@@ -312,8 +341,10 @@ function stepper(stages, models, reason = null) {
       return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
     }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
     const list = items.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, items) : null;
-    return h('li', { class: `stage ${s.state}`, 'data-stage': s.step },
-      h('span', { class: 'node', title: `${s.step}: ${s.state}` }, h('span', { class: 'sr-only' }, `${s.step}: ${s.state}`)),
+    // The node is "Step · status" with one of the five words; a step that waits for a person is the amber paused node.
+    const word = stageWord(s);
+    return h('li', { class: `stage ${s.person ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
+      h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
       h('div', { class: 'stage-name' }, s.step),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
@@ -326,7 +357,7 @@ const ATTEMPT_SUFFIX = /^(.*?)\s*\(attempt (\d+)\)$/;
 const baseName = name => { const m = ATTEMPT_SUFFIX.exec(name || ''); return m ? m[1] : name; };
 
 /**
- * The sub-steps of Implement by attempt (owner, 6 Dec): one group per attempt, in order. The server numbers each Implement
+ * The sub-steps of Build by attempt (owner, 6 Dec): one group per attempt, in order. The server numbers each Build
  * chip's attempt (`attempt`: a new pool run or a new attempt within one, task 762); without it the name says ("Gate
  * (attempt 2)"), and a chip with neither belongs to the attempt before it. Within an attempt the chips keep the order
  * they ran in and each sub-step is one chip in the place of the first, with the state and time of the latest, so a
@@ -625,7 +656,7 @@ export const logFromRest = rest => Array.isArray(rest) && !!rest[0] && rest[0] !
 export const tabFromRest = rest => (Array.isArray(rest) && (rest[1] === 'diff' || rest[1] === 'task') ? rest[1] : null);
 
 /** The task waits for a person at the Merge step. */
-export const waitsAtMerge = c => !!(c && (c.dots || []).some(d => d.step === 'Merge' && d.state === 'current'));
+export const waitsAtMerge = c => !!(c && (c.dots || []).some(d => d.id === 'merge' && d.state === 'current'));
 
 /** The tab that shows: no page means Progress; an explicit choice wins; otherwise System diff while waiting at Merge. */
 /** The panel's tab names: the ids stay as in the address (progress is the Pipeline tab). */
@@ -752,13 +783,13 @@ export function diffTab(key, run, hasPage = false) {
 export function panelLog(steps, cardLog) {
   const stored = (steps && steps.log) || [];
   if (!stored.length) return cardLog || [];
-  return [...stored, ...(cardLog || []).filter(g => g.stage === 'Merge' && (g.lines || []).some(l => l.actor === 'person'))];
+  return [...stored, ...(cardLog || []).filter(g => String(g.stage).toLowerCase() === 'merge' &&(g.lines || []).some(l => l.actor === 'person'))];
 }
 
-/** True when the task waits for a person's answer: triage marked it needs-human, or its Qualify dot is a problem. */
+/** True when the task waits for a person's answer: triage marked it needs-human, or its Triage dot is a problem. */
 export function needsAnswer(item, c) {
   if (item && item.triage && item.triage.label === 'needs-human') return true;
-  return !!(c && (c.dots || []).some(d => d.step === 'Qualify' && d.state === 'problem'));
+  return !!(c && (c.dots || []).some(d => d.id === 'triage' && d.state === 'problem'));
 }
 
 /**
@@ -804,7 +835,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const choose = id => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); };
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     onclick: () => choose(id) }, TAB_LABELS[id]);
-  const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, state: d.state, subSteps: [] })), steps);
+  const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, id: d.id, state: d.state, subSteps: [] })), steps);
   const log = panelLog(steps, d.log);
   // Edit opens the Task tab's form; the tab reads the request when it draws (it may not be drawn yet).
   const edit = () => {
@@ -868,6 +899,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
 }
 
 export async function render({ view, key, rest, go }) {
+  ensureStepRegistry(get); // the step names and aliases come from the server (Core registry)
   if (rest[0] === 'job' && rest[1]) return renderJob({ view, key, go }, rest[1]);
   const holder = h('div', {}, loading());
   view.append(holder);
@@ -1103,7 +1135,7 @@ async function renderJob({ view, key }, id) {
     clear(holder);
     const steps = [
       ['Picked up', 'done', job.startedAt ? `started ${ago(job.startedAt)}` : 'queued'],
-      ['Implement', job.isActive && !/gate|build|test|pr/i.test(job.step || '') ? 'active' : 'done', job.step || job.status],
+      ['Agent run', job.isActive&& !/gate|build|test|pr/i.test(job.step || '') ? 'active' : 'done', job.step || job.status],
       ['Build, tests and gate', /gate|build|test/i.test(job.step || '') ? 'active' : (job.isActive ? 'pending' : 'done'), ''],
       ['Draft PR', job.status === 'succeeded' ? 'done' : 'pending', ''],
     ];

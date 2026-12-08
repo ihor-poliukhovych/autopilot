@@ -88,7 +88,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 7. **Watch progress.**
    - **Inbox**: what waits for you (questions, parked tasks, a pause) and what the pool
      master answered today.
-   - **Pipeline**: every task as it moves through Start, Qualify, Implement, Merge, Verify dev, Verify prod and Done;
+   - **Pipeline**: every task as it moves through Intake, Triage, Spec, Build, Review, Approve, Merge, Verify and Done;
      a click opens the task with its stepper, cost and log.
    - **Pool**: what runs now, the queue, whom each task waits for, the estimate, events and
      settings in effect.

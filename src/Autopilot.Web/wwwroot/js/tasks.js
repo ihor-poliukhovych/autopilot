@@ -1,6 +1,7 @@
 import * as api from './api.js';
 import { get, post, put } from './api.js';
 import { releaseUrl } from './release.js';
+import { ensureStepRegistry } from './stepnames.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
 import { btn } from './buttons.js';
@@ -32,6 +33,7 @@ const base = key => `/projects/${encodeURIComponent(key)}`;
  * narrows the table to a list on the left and shows the shared panel on the right; its ✕ goes back to the table.
  */
 export async function render(ctx) {
+  ensureStepRegistry(get); // the step names and aliases come from the server (Core registry)
   const right = h('div', { class: 'app-right open', 'data-part': 'task-detail' });
   const left = h('div', { class: 'app-left stack', 'data-part': 'task-list' });
   const sel = { id: ctx.rest[0] ? String(ctx.rest[0]) : null, paintList: () => {}, loadDetail: async () => {} };

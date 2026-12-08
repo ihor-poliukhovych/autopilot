@@ -34,7 +34,8 @@ const MENU_ORDER = ['triage-again', 'add-to-pool', 'remove-from-pool', 'implemen
 const FAILED_STATUS = /^(Failed|Rejected by the (gate|harness))/;
 
 const lower = v => String(v || '').toLowerCase();
-const dotOf = (dots, step) => ((dots || []).find(d => d.step === step) || {}).state || null;
+// A dot is found by its step id (the Core registry's), never by its display name.
+const dotOf = (dots, id) => ((dots || []).find(d => d.id === id) || {}).state || null;
 const firstLine = t => String(t || '').split('\n').map(s => s.trim()).find(Boolean) || '';
 const clip = (t, n = 90) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}…` : t);
 const timeOf = t => {
@@ -93,23 +94,25 @@ export function decide(f) {
   const run = item.lastRun || null;
   const dots = f.card.dots || [];
   const labels = f.labels || [];
-  const merged = dotOf(dots, 'Merge') === 'done' || (run && run.humanDecision === 'merged') || /^merged/i.test(f.status);
+  const merged = dotOf(dots, 'merge') === 'done' || (run && run.humanDecision === 'merged') || /^merged/i.test(f.status);
   if (labels.includes('verified:prod')) return 'done';
   if (isClosed(item)) return merged ? 'done' : 'closed';
   const slotPaused = f.slot && /paus|limit/i.test(f.slot.stage || '');
   if (f.job || f.slot) return slotPaused ? 'paused' : 'running';
   if (f.triageJob && f.triageJob.isActive) return 'triaging';
   if (f.pending > 0) return 'comments';
-  if (f.card.actionLabel === 'Verify dev' || dotOf(dots, 'Verify dev') === 'current') return 'verify-dev';
-  if (f.card.actionLabel === 'Verify prod' || dotOf(dots, 'Verify prod') === 'current') return 'verify-prod';
+  // A running Verify asks for dev until verified:dev is on the labels, then for prod (the card's action label says the same).
+  if (f.card.actionLabel === 'Verify on dev') return 'verify-dev';
+  if (f.card.actionLabel === 'Verify in prod') return 'verify-prod';
+  if (dotOf(dots, 'verify') === 'current') return labels.includes('verified:dev') ? 'verify-prod' : 'verify-dev';
   if (merged) return f.card.byPool ? 'pool-merged' : 'done';
-  if ((run && run.humanDecision === 'rejected') || dotOf(dots, 'Merge') === 'problem') return 'rejected';
+  if ((run && run.humanDecision === 'rejected') || dotOf(dots, 'merge') === 'problem') return 'rejected';
   if (/^Parked/.test(f.status)) return 'parked';
-  if (/^Paused: usage limit/.test(f.status) || dotOf(dots, 'Implement') === 'paused') return 'paused';
+  if (/^Paused: usage limit/.test(f.status) || dotOf(dots, 'build') === 'paused') return 'paused';
   const willRetry = /Will retry\.?$/.test(f.status);
   if ((FAILED_STATUS.test(f.status) && !willRetry) || f.failure) return 'failed';
   if (run && !run.humanDecision && lower(run.gateVerdict) === 'passed') return f.card.byPool || item.inPool ? 'pool-wait' : 'draft';
-  if (dotOf(dots, 'Merge') === 'current') return f.card.byPool ? 'pool-wait' : 'draft';
+  if (dotOf(dots, 'merge') === 'current') return f.card.byPool ? 'pool-wait' : 'draft';
   const tj = f.triageJob;
   if (tj && /fail/i.test(String(tj.status)) && (!tr || new Date(tj.createdAt) > new Date(tr.triagedAt))) return 'triage-failed';
   if (!tr) return item.inPool ? (f.pool === 'paused' || f.pool === 'stopped' ? 'queued-paused' : 'queued') : 'not-triaged';
@@ -267,7 +270,7 @@ export function barModel(f, state = decide(f)) {
         menu: [inPool ? item('remove-from-pool', 'Remove from the pool') : null, item('implement-again', 'Implement again')] });
       break;
     case 'pool-merged':
-      Object.assign(m, { dot: 'violet', say: 'In the integration branch · nothing to press', line: 'A person merges the final PR; then the task goes to Verify dev.',
+      Object.assign(m, { dot: 'violet', say: 'In the integration branch · nothing to press', line: 'A person merges the final PR; then the task goes to Verify.',
         links: pr ? [{ action: 'open-pr', label: 'Final PR ↗', href: pr }] : [] });
       break;
     case 'rejected': {

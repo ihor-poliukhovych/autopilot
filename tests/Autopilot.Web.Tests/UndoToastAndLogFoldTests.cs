@@ -41,7 +41,7 @@ public sealed class UndoToastAndLogFoldTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const put = () => {}; export const post = (u, b) => globalThis.__post(u, b); export const del = u => globalThis.__del(u);");
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js", "task-row.js", "stepdots.js", "taskquestions.js", "taskedit-pool.js", "pooldrop.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js", "task-row.js", "stepdots.js", "stepnames.js","taskquestions.js", "taskedit-pool.js", "pooldrop.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), PipelineRunStepsTests.FakeDom + Setup + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -257,7 +257,7 @@ public sealed class UndoToastAndLogFoldTests
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
             const L = (time, actor, state, extra = {}) => ({ time, actor, state, message: 'm', ...extra });
-            const block = logBlock([{ stage: 'Implement', from: 'a', to: 'b', lines: [
+            const block = logBlock([{ stage: 'Build', from: 'a', to: 'b', lines: [
               L('2026-11-29 10:00:00 UTC', 'triage', 'done'), L('2026-11-29 10:01:00 UTC', 'implementer round 1', 'passed'),
               L('2026-11-29 10:02:00 UTC', 'gate', 'failed', { problem: true, logDir: 'runs/7/1-gate' }),
               L('2026-11-29 10:03:00 UTC', 'merge', 'ok') ] }], { key: 'demo', taskId: '7' });
@@ -285,7 +285,7 @@ public sealed class UndoToastAndLogFoldTests
     {
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
-            const mk = () => logBlock([{ stage: 'Qualify', from: 'a', to: 'b', lines: [
+            const mk = () => logBlock([{ stage: 'Triage', from: 'a', to: 'b', lines: [
               { time: 'a', actor: 'triage', state: 'done', message: 'ok' }, { time: 'b', actor: 'spec', state: 'created', message: 'ok' } ] }]);
             const block = mk();
             const fold = find(block, e => has(e, 'log-fold'))[0];
@@ -301,7 +301,7 @@ public sealed class UndoToastAndLogFoldTests
               none: logBlock([]) === null, noLines: logBlock([{ stage: 'x', lines: [] }]) === null }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Qualify a – b"], Strings(v, "heading"));
+        Assert.Equal(["Triage a – b"], Strings(v, "heading"));
         Assert.Equal(1, v.GetProperty("folds").GetInt32());
         Assert.Equal("false", v.GetProperty("s0").GetProperty("expanded").GetString());
         Assert.True(v.GetProperty("s0").GetProperty("hidden").GetBoolean());

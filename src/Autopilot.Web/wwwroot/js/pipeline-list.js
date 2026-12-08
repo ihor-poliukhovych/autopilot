@@ -4,45 +4,61 @@ import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';
 import { taskCard, lastTime, ageText, ACTION_TEXT, shortWhen as dayShort, lastOf } from './task-row.js';
 import { stepDots } from './stepdots.js';
+import { stepIdOf, stepName, stepNames, currentName } from './stepnames.js';
 
-/** The step names the lists know when no card has loaded yet; the lists use the names of the cards' own dots (PipelineSteps.Steps on the server). */
-export const STAGE_NAMES = ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
+/** The step names in order: the first card that has dots gives them (the server's own), else the registry the page loaded. */
+export const stageNamesOf = stepNames;
 
-/** The step names in order, from the first card that has dots, else STAGE_NAMES. */
-export function stageNamesOf(cards) {
-  for (const c of Object.values(cards || {})) if (c && c.dots && c.dots.length) return c.dots.map(d => d.step);
-  return STAGE_NAMES;
-}
-
-
-
-/** The pool's slot stage as the stepper's stage and sub-step ("gate" → Implement · Gate). */
+/**
+ * The pool's slot stage as the stepper's step name and sub-step ("gate" → Approve · Gate). The step comes from the server's
+ * alias map (a stage with a tail, such as "reviewer round 2", reads by its first word); an unknown stage stays in Build.
+ */
 export function poolStep(stage) {
   const s = String(stage || '');
-  if (s === 'triage') return ['Qualify', 'Triage'];
-  if (s === 'implementer') return ['Implement', 'Implementer 1'];
-  if (s === 'gate') return ['Implement', 'Gate'];
-  if (s === 'waiting to merge') return ['Merge', 'Waiting to merge'];
-  if (s === 'merging') return ['Merge', 'Merge into pool branch'];
+  const id = stepIdOf(s) || 'build';
   const round = /^reviewer round (\d+)$/.exec(s);
-  if (round) return ['Implement', `Review ${round[1]}`];
-  return ['Implement', s || 'running'];
+  const chip = round ? `Review ${round[1]}`
+    : s === 'triage' ? 'Triage'
+      : s === 'spec' ? 'Spec'
+        : s === 'implementer' ? 'Implementer 1'
+          : s === 'gate' ? 'Gate'
+            : s === 'waiting to merge' ? 'Waiting to merge'
+              : s === 'merging' ? 'Merge into pool branch'
+                : s || 'running';
+  return [stepName(id), chip];
 }
 
 const dotsOf = c => (c && c.dots) || [];
-const isDone = c => { const d = dotsOf(c); return d.length > 0 && d[d.length - 1].state === 'done'; };
+const lastDot = c => { const d = dotsOf(c); return d.length ? d[d.length - 1] : null; };
+const isDone = c => { const d = lastDot(c); return !!d && d.id === 'done' && d.state === 'done'; };
 
-/** The stage a task stands at: the stage with a problem, else the current one, else Done or Start. */
+/** The dot a task stands at: the one with a problem, else a paused one, else the current one; null when none. */
+const standingDot = c => { const d = dotsOf(c); return d.find(x => x.state === 'problem') || d.find(x => x.state === 'paused') || d.find(x => x.state === 'current') || null; };
+
+/** The id of the step a task stands at: the step with a problem, else the current one, else the last step when done, else the first. */
+export function stageIdOf(c) {
+  if (isDone(c)) return 'done';
+  const at = standingDot(c);
+  return at ? at.id : (dotsOf(c)[0] || {}).id || null;
+}
+
+/** The step a task stands at, by name: the step with a problem, else the current one, else the last when done, else the first. */
 export function stageOf(c) {
   const d = dotsOf(c);
-  if (isDone(c)) return 'Done';
-  const at = d.find(x => x.state === 'problem') || d.find(x => x.state === 'paused') || d.find(x => x.state === 'current');
-  return at ? at.step : 'Start';
+  if (isDone(c)) return d[d.length - 1].step;
+  const at = standingDot(c);
+  return at ? at.step : d.length ? d[0].step : stepName('intake');
 }
 
 /** The words under the dots and their tone: now (the agent works), wait (needs you), done, idle. */
 export function stepLabel(c, running) {
-  if (running) { const [stage, step] = poolStep(running.stage); return { text: `${stage} · ${step}`, cls: 'now' }; }
+  if (running) {
+    const [name, step] = poolStep(running.stage);
+    // The card's own dot names the step also before the registry has arrived.
+    const id = stepIdOf(running.stage) || 'build';
+    const stage = (dotsOf(c).find(d => d.id === id) || {}).step || name;
+    return { text: `${stage} · ${step}`, cls: 'now' };
+  }
   if (isDone(c)) return { text: 'Done', cls: 'done' };
   const stage = stageOf(c);
   const problem = dotsOf(c).some(x => x.state === 'problem');
@@ -56,14 +72,16 @@ export function stepLabel(c, running) {
     return { text: `${stage} · ${action}`, cls: problem ? 'wait' : 'hold' };
   }
   if (dotsOf(c).some(x => x.state === 'paused')) return { text: `${stage} · paused: usage limit`, cls: 'hold' };
-  if (stage === 'Start' || (c && c.outsideAutopilot)) return { text: 'Not started', cls: 'idle' };
+  if (stageIdOf(c) === 'intake' || (c && c.outsideAutopilot)) return { text: 'Not started', cls: 'idle' };
   return { text: stage, cls: 'idle' };
 }
 
 /**
- * The mini stepper: seven 12px dots (the base's status dots) joined by 20px lines, green up to the furthest stage
- * reached. The current dot pulses only while the pool or a job runs the task; a stage that waits for a person is red.
+ * The mini stepper: nine 12px dots (the base's status dots, one per step the server sends) joined by 20px lines, green up to
+ * the furthest stage reached. The current dot pulses only while the pool or a job runs the task; a stage that waits for a person is red.
  */
+const WORD = { pending: 'waiting', current: 'running', done: 'passed', problem: 'failed', paused: 'paused: usage limit' };
+
 export function miniSteps(dots, running = null, c = null) {
   const d = dots || [];
   const waits = c && c.actionDue;
@@ -72,7 +90,7 @@ export function miniSteps(dots, running = null, c = null) {
     // A new run over a failed stage: the agent works there again, so the dot pulses instead of staying red.
     : x.state === 'problem' ? (running ? 'now' : 'wait')
       : x.state === 'current' ? (running ? 'now' : waits ? 'human' : '') : '';
-  return h('span', { class: 'ap', role: 'img', 'aria-label': d.map(x => `${x.step}: ${x.state}`).join(', ') },
+  return h('span', { class: 'ap', role: 'img', 'aria-label': d.map(x => `${x.step} · ${WORD[x.state] || x.state}`).join(', ') },
     d.flatMap((x, i) => [i ? h('b', { class: x.state !== 'pending' ? 'ok' : '' }) : null, statusDot(stateOf(x))]));
 }
 
@@ -124,7 +142,7 @@ export function listItem(key, item, c, opts = {}) {
 /** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */
 export function statsOf(items, cards, running, inboxCount = null, gate = null) {
   const card = i => (cards && cards[i.id]) || {};
-  const drafts = items.filter(i => { const c = card(i); return c.actionDue && stageOf(c) === 'Merge'; }).length;
+  const drafts = items.filter(i => { const c = card(i); return c.actionDue && stageIdOf(c) === 'merge'; }).length;
   return [
     { label: 'Work items', n: items.length },
     { label: 'Running', n: items.filter(i => running.has(String(i.id))).length },
@@ -175,7 +193,8 @@ export function matchesFilters(item, c, f, running) {
   const words = q.replace(/^#/, '');
   return (!f.running || !!run)
     && pick(f.state, item.state || 'open')
-    && pick(f.step, stageOf(c))
+    // A saved filter or an address that holds an old step name (Qualify, Implement...) selects the step it is now.
+    && pick((f.step || []).map(currentName), stageOf(c))
     && pick(f.next, nextOf(c, run))
     && any(f.label, item.labels || c.labels || [])
     && pick(f.owner, item.assignedTo || NOBODY)

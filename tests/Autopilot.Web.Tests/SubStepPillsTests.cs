@@ -12,8 +12,8 @@ public sealed class SubStepPillsTests
         const NOW = Date.parse('2026-12-02T12:00:00Z');
         const done = (name, seconds) => ({ name, state: 'done', seconds, time: Math.round(seconds / 60) + ' min' });
         const panel = (subSteps, state) => {
-          const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Implement', state: 'pending', subSteps: [] }] };
-          const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [{ step: 'Implement', state, subSteps }] };
+          const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Build', id: 'build', state: 'pending', subSteps: [] }] };
+          const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] }, stages: [{ step: 'Build', id: 'build', state, subSteps }] };
           return detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps);
         };
         const pills = el => find(el, e => has(e, 'sub')).map(e => ({ cls: [...e.set].filter(c => c !== 'sub' && c !== 'pulse').join(' '), name: text(find(e, x => has(x, 'sname'))[0]), title: e.attrs.title }));

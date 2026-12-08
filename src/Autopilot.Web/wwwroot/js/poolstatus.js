@@ -1,6 +1,7 @@
 // What the Pool page says about a pool run, worked out from the pool status the API sends.
 // Pure functions: no DOM, no network, no clock unless one is passed in. The page and the tests share them.
 import { isPersonPause } from './poolrun.js';
+import { stepIdOf, stepName } from './stepnames.js';
 
 /** Rows the queue shows before "Show N more". */
 export const QUEUE_CAP = 5;
@@ -338,8 +339,9 @@ export function estimateLines(status) {
   return { percent: `${e.percent} %`, main, range, rate, excluded, budget };
 }
 
-/** The four steps of a running task's small stepper. */
-export const SLOT_STEPS = ['Implement', 'Review', 'Gate', 'Merge'];
+/** The ids of the four steps of a running task's small stepper; their names are the server's (the Core registry). */
+const SLOT_IDS = ['build', 'review', 'approve', 'merge'];
+const slotNames = () => SLOT_IDS.map(stepName);
 
 /** The steps of a research task: the agent reads and searches, its proposals become tasks, the report is ready. */
 export const RESEARCH_STEPS = ['Research', 'Proposals', 'Report'];
@@ -354,20 +356,22 @@ export function slotSteps(stage) {
     return { at, label: RESEARCH_STEPS[at], steps: RESEARCH_STEPS, dots: dotsAt(RESEARCH_STEPS, at) };
   }
   const round = /^reviewer round (\d+)/.exec(word);
-  let at = 0;
+  // The step comes from the server's alias map (a stage such as "implementer, slice 1 of 3" reads by its first word).
+  const id = stepIdOf(word);
+  const at = Math.max(0, SLOT_IDS.indexOf(id));
   let label = 'Working';
-  if (word === 'triage') label = 'Triage';
-  else if (word.startsWith('implement')) label = 'Implement';
-  else if (round) { at = 1; label = `Review ${round[1]}`; }
-  else if (word === 'gate') { at = 2; label = 'Gate'; }
-  else if (word === 'waiting to merge') { at = 3; label = 'Waiting to merge'; }
-  else if (word === 'merging') { at = 3; label = 'Merge'; }
-  return { at, label, steps: SLOT_STEPS, dots: dotsAt(SLOT_STEPS, at) };
+  if (id === 'triage' || id === 'spec' || id === 'build') label = stepName(id);
+  else if (round) label = `Review ${round[1]}`;
+  else if (word === 'gate') label = 'Gate';
+  else if (word === 'waiting to merge') label = 'Waiting to merge';
+  else if (word === 'merging') label = stepName('merge');
+  const steps = slotNames();
+  return { at, label, steps, dots: dotsAt(steps, at) };
 }
 
 /** The stepper of a task that just ended (status.finished): every step done and how it ended. */
 export function finishedSteps(outcome) {
-  const steps = outcome === 'report' ? RESEARCH_STEPS : SLOT_STEPS;
+  const steps = outcome === 'report' ? RESEARCH_STEPS : slotNames();
   return { at: steps.length - 1, label: outcome === 'report' ? 'Report ready' : 'Merged', steps, dots: steps.map(() => 'ok') };
 }
 

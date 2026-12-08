@@ -56,7 +56,7 @@ Models section of the project Settings page.
 
 | Key | Role |
 | --- | --- |
-| `roles.triage.model` | Triage, which qualifies a task. |
+| `roles.triage.model` | Triage, which decides whether a task is ready. |
 | `roles.implementer.model` | The implementer, which writes the change. |
 | `roles.reviewer.model` | The reviewer, which checks the change. |
 | `pool.master.model` | The pool master. |
@@ -65,7 +65,7 @@ Models section of the project Settings page.
 Another value is either an id from the known model list or another id: at most 100 characters of
 letters, digits, `.`, `-` and `_`, with no spaces. The Settings page rejects any other value and
 names the key in the message. A change applies after pool restart. The task page shows, next to
-each stage, the model the run used (the `model` field of the run's `runs.jsonl`, or "default"
+each step (Triage, Build, Review and so on), the model the run used (the `model` field of the run's `runs.jsonl`, or "default"
 when that field is missing).
 
 ## Pool-level override of the project defaults
@@ -297,7 +297,7 @@ not end the attempt:
 3. After that one round the gate decides as it always did. A fix round that changes nothing does not run the gate again.
 
 Size, paths, risk, deleted or skipped tests, a missing triage or a missing reviewer verdict still end the attempt at once.
-The step "Gate" of the task keeps one stored row for all of it; its outcome is `fixed-after-review` or `fixed-after-tests`
+The sub-step "Gate" (step Approve) of the task keeps one stored row for all of it; its outcome is `fixed-after-review` or `fixed-after-tests`
 with the detail "1 round" (or `rejected-after-fix`), which is what the Pipeline page shows as "Gate: fixed after review,
 1 round".
 

@@ -7,103 +7,159 @@ public sealed class PipelineStepsTests
 {
     private static string[] States(PipelineInput i) => PipelineSteps.Dots(i).Select(d => d.State).ToArray();
 
+    private static readonly string[] Names = ["Intake", "Triage", "Spec", "Build", "Review", "Approve", "Merge", "Verify", "Done"];
+
+    private static string StateOf(IReadOnlyList<PipelineDot> dots, string id) => dots.Single(d => d.Id == id).State;
+
     [Fact]
-    public void There_are_seven_dots_in_order()
+    public void There_are_nine_dots_in_order()
     {
-        Assert.Equal(["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"],
-            PipelineSteps.Dots(new PipelineInput()).Select(d => d.Step).ToArray());
+        Assert.Equal(Names, PipelineSteps.Dots(new PipelineInput()).Select(d => d.Step).ToArray());
+        Assert.Equal(Names, PipelineSteps.Steps);
     }
 
     [Fact]
-    public void Item_with_no_run_and_no_triage_is_outside_autopilot_and_starts_at_Start()
+    public void Item_with_no_run_and_no_triage_is_outside_autopilot_and_starts_at_Intake()
     {
         var input = new PipelineInput(TrackerState: "Open");
         Assert.True(PipelineSteps.IsOutsideAutopilot(input));
-        Assert.Equal(["current", "pending", "pending", "pending", "pending", "pending", "pending"], States(input));
+        Assert.Equal(["current", "pending", "pending", "pending", "pending", "pending", "pending", "pending", "pending"], States(input));
     }
 
     [Fact]
-    public void Triaged_ready_item_waits_to_be_implemented()
+    public void Triaged_ready_item_waits_to_be_built()
     {
         var input = new PipelineInput(TriageLabel: "agent-ready", InPool: true);
         Assert.False(PipelineSteps.IsOutsideAutopilot(input));
-        Assert.Equal(["done", "done", "current", "pending", "pending", "pending", "pending"], States(input));
+        Assert.Equal(["done", "done", "pending", "current", "pending", "pending", "pending", "pending", "pending"], States(input));
     }
 
     [Fact]
-    public void Needs_human_triage_is_a_problem_on_Qualify_with_an_action()
+    public void Needs_human_triage_is_a_problem_on_Triage_with_an_action()
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "needs-human"));
-        Assert.Equal("problem", dots[1].State);
-        Assert.True(PipelineSteps.ActionDue(dots).Due);
+        Assert.Equal("problem", StateOf(dots, "triage"));
+        Assert.Equal((true, "Answer"), PipelineSteps.ActionDue(dots));
     }
 
     [Fact]
-    public void Running_job_makes_Implement_current()
+    public void Running_job_makes_Build_current_and_passes_Spec()
     {
-        var input = new PipelineInput(TriageLabel: "agent-ready", JobActive: true);
-        Assert.Equal("current", States(input)[2]);
-        Assert.False(PipelineSteps.ActionDue(PipelineSteps.Dots(input)).Due);
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", JobActive: true));
+        Assert.Equal("done", StateOf(dots, "spec"));
+        Assert.Equal("current", StateOf(dots, "build"));
+        Assert.Equal("pending", StateOf(dots, "review"));
+        Assert.False(PipelineSteps.ActionDue(dots).Due);
     }
 
     [Fact]
-    public void Gate_rejected_run_is_a_problem_on_Implement()
+    public void Gate_rejected_run_is_a_problem_on_Approve_not_on_Build()
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, GateVerdict: "rejected"));
-        Assert.Equal("problem", dots[2].State);
-        Assert.True(PipelineSteps.ActionDue(dots).Due);
+        Assert.Equal("done", StateOf(dots, "build"));
+        Assert.Equal("problem", StateOf(dots, "approve"));
+        Assert.Equal((true, "Review"), PipelineSteps.ActionDue(dots));
     }
 
     [Fact]
-    public void Draft_waiting_for_a_person_makes_Merge_current_with_an_action()
+    public void Draft_waiting_for_a_person_passes_Review_and_Approve_and_makes_Merge_current_with_an_action()
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed"));
-        Assert.Equal(["done", "done", "done", "current", "pending", "pending", "pending"], dots.Select(d => d.State).ToArray());
+        Assert.Equal(["done", "done", "done", "done", "done", "done", "current", "pending", "pending"], dots.Select(d => d.State).ToArray());
         Assert.Equal((true, "Review draft"), PipelineSteps.ActionDue(dots));
+    }
+
+    [Fact]
+    public void Verify_asks_to_verify_on_dev_and_then_in_prod()
+    {
+        var merged = new PipelineInput(TriageLabel: "agent-ready", HasRun: true, HumanDecision: "merged");
+        Assert.Equal((true, "Verify on dev"), PipelineSteps.ActionDue(PipelineSteps.Dots(merged), []));
+        var dev = merged with { Labels = ["Verified:Dev"] };
+        Assert.Equal((true, "Verify in prod"), PipelineSteps.ActionDue(PipelineSteps.Dots(dev), dev.Labels));
+        var prod = merged with { Labels = ["verified:prod"] };
+        Assert.Equal((false, null), PipelineSteps.ActionDue(PipelineSteps.Dots(prod), prod.Labels));
+    }
+
+    /// <summary>The state of each step in a situation that puts it there: every step uses the same set of states.</summary>
+    [Theory]
+    [InlineData("intake", "current", null, false, null, null, null)]
+    [InlineData("intake", "done", "agent-ready", false, null, null, null)]
+    [InlineData("triage", "pending", null, false, null, null, null)]
+    [InlineData("triage", "problem", "needs-human", false, null, null, null)]
+    [InlineData("spec", "pending", "agent-ready", false, null, null, null)]
+    [InlineData("spec", "done", "agent-ready", true, "published", "passed", null)]
+    [InlineData("build", "pending", null, false, null, null, null)]
+    [InlineData("build", "problem", "agent-ready", true, "failed", null, null)]
+    [InlineData("build", "done", "agent-ready", true, "published", "passed", null)]
+    [InlineData("review", "pending", "agent-ready", false, null, null, null)]
+    [InlineData("review", "done", "agent-ready", true, "published", "passed", null)]
+    [InlineData("approve", "pending", "agent-ready", false, null, null, null)]
+    [InlineData("approve", "problem", "agent-ready", true, "rejected", "rejected", null)]
+    [InlineData("approve", "done", "agent-ready", true, "published", "passed", null)]
+    [InlineData("merge", "current", "agent-ready", true, "published", "passed", null)]
+    [InlineData("merge", "problem", "agent-ready", true, "published", "passed", "rejected")]
+    [InlineData("merge", "done", "agent-ready", true, "published", "passed", "merged")]
+    [InlineData("verify", "pending", "agent-ready", true, "published", "passed", null)]
+    [InlineData("verify", "current", "agent-ready", true, "published", "passed", "merged")]
+    [InlineData("done", "pending", "agent-ready", true, "published", "passed", "merged")]
+    public void Each_step_has_the_state_of_its_situation(string step, string state, string? triage, bool hasRun, string? outcome, string? gate, string? decision)
+    {
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: triage, HasRun: hasRun, RunOutcome: outcome, GateVerdict: gate, HumanDecision: decision));
+        Assert.Equal(state, StateOf(dots, step));
+    }
+
+    [Fact]
+    public void A_usage_limit_pauses_Build_and_asks_for_nothing()
+    {
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "failed", StoppedByUsageLimit: true));
+        Assert.Equal("paused", StateOf(dots, "build"));
+        Assert.False(PipelineSteps.ActionDue(dots).Due);
     }
 
     [Fact]
     public void Rejected_by_person_is_a_problem_on_Merge()
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed", HumanDecision: "rejected"));
-        Assert.Equal("problem", dots[3].State);
+        Assert.Equal("problem", StateOf(dots, "merge"));
     }
 
     [Fact]
-    public void Merged_run_makes_Verify_dev_current()
+    public void Merged_run_makes_Verify_current()
     {
         var input = new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed", HumanDecision: "merged");
-        Assert.Equal(["done", "done", "done", "done", "current", "pending", "pending"], States(input));
+        Assert.Equal(["done", "done", "done", "done", "done", "done", "done", "current", "pending"], States(input));
     }
 
     [Fact]
-    public void Label_verified_dev_completes_Verify_dev_and_makes_Verify_prod_current()
+    public void Label_verified_dev_passes_the_dev_sub_step_and_Verify_stays_current_for_prod()
     {
         var input = new PipelineInput(Labels: ["release:1.4", "Verified:Dev"], HasRun: true, HumanDecision: "merged", TriageLabel: "agent-ready");
-        Assert.Equal(["done", "done", "done", "done", "done", "current", "pending"], States(input));
+        Assert.Equal(["done", "done", "done", "done", "done", "done", "done", "current", "pending"], States(input));
+        var verify = PipelineSteps.Stages(PipelineSteps.Dots(input), input.Labels).Single(s => s.Id == "verify");
+        Assert.Equal(["dev:done", "prod:current"], verify.SubSteps.Select(x => $"{x.Name}:{x.State}"));
     }
 
     [Fact]
     public void Label_verified_prod_completes_everything()
     {
         var input = new PipelineInput(Labels: ["verified:prod"], TriageLabel: "agent-ready", HasRun: true, HumanDecision: "merged");
-        Assert.Equal(["done", "done", "done", "done", "done", "done", "done"], States(input));
+        Assert.Equal(["done", "done", "done", "done", "done", "done", "done", "done", "done"], States(input));
     }
 
     [Fact]
     public void Verified_label_on_an_outside_item_implies_it_was_merged()
     {
         var input = new PipelineInput(Labels: ["verified:dev"]);
-        Assert.Equal("done", States(input)[3]);
-        Assert.Equal("current", States(input)[5]);
+        Assert.Equal("done", States(input)[6]);
+        Assert.Equal("current", States(input)[7]);
         Assert.True(PipelineSteps.IsOutsideAutopilot(input));
     }
 
     [Fact]
     public void Closed_tracker_state_makes_Done_done()
     {
-        Assert.Equal("done", States(new PipelineInput(TrackerState: "Closed"))[6]);
-        Assert.Equal("pending", States(new PipelineInput(TrackerState: "Active"))[6]);
+        Assert.Equal("done", States(new PipelineInput(TrackerState: "Closed"))[8]);
+        Assert.Equal("pending", States(new PipelineInput(TrackerState: "Active"))[8]);
     }
 
     [Theory]
@@ -115,7 +171,7 @@ public sealed class PipelineStepsTests
         var input = new PipelineInput(TrackerState: state);
         var dots = PipelineSteps.Dots(input);
 
-        Assert.Equal(["done", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State).ToArray());
+        Assert.Equal(["done", "pending", "pending", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State).ToArray());
         Assert.False(PipelineSteps.ActionDue(dots).Due);
         Assert.Null(PipelineSteps.ActionDue(dots).Label);
         Assert.True(PipelineSteps.IsOutsideAutopilot(input));
@@ -153,7 +209,7 @@ public sealed class PipelineStepsTests
         var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed");
         var dots = PipelineSteps.Dots(input);
 
-        Assert.Equal(["done", "done", "done", "done", "current", "pending", "done"], dots.Select(d => d.State).ToArray());
+        Assert.Equal(["done", "done", "done", "done", "done", "done", "done", "current", "done"], dots.Select(d => d.State).ToArray());
         Assert.Equal("Done", PipelineSteps.StatusOf(input, dots)!.Text);
     }
 
@@ -173,23 +229,26 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
-    public void Stages_list_seven_nodes_with_the_sub_steps_of_each()
+    public void Stages_list_nine_nodes_with_the_sub_steps_of_each()
     {
         var stages = PipelineSteps.Stages(PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", InPool: true)));
-        Assert.Equal(["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"], stages.Select(s => s.Step).ToArray());
-        // Our own pipeline's steps (task 452); Verify dev and prod have none until an executor runs them.
-        Assert.Equal([0, 1, 4, 2, 0, 0, 0], stages.Select(s => s.SubSteps.Count).ToArray());
+        Assert.Equal(Names, stages.Select(s => s.Step).ToArray());
+        // Our own pipeline's steps (task 452); Verify has its two sub-steps, dev and prod.
+        Assert.Equal([0, 1, 1, 1, 1, 2, 2, 2, 0], stages.Select(s => s.SubSteps.Count).ToArray());
         Assert.Equal(["Triage"], stages[1].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["Implementer 1", "Review 1", "Gate", "Publish"], stages[2].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["Waiting to merge", "Merge into pool branch"], stages[3].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["done", "done", "current", "pending", "pending", "pending", "pending"], stages.Select(s => s.State!).ToArray());
+        Assert.Equal(["Implementer 1"], stages[3].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Review 1"], stages[4].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Gate", "Publish"], stages[5].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Waiting to merge", "Merge into pool branch"], stages[6].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["dev", "prod"], stages[7].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["done", "done", "pending", "current", "pending", "pending", "pending", "pending", "pending"], stages.Select(s => s.State!).ToArray());
     }
 
     [Fact]
     public void Stages_with_no_data_are_all_pending()
     {
         var stages = PipelineSteps.Stages([]);
-        Assert.Equal(7, stages.Count);
+        Assert.Equal(9, stages.Count);
         Assert.All(stages, s => Assert.Equal("pending", s.State));
         Assert.All(stages.SelectMany(s => s.SubSteps), x => Assert.Equal("pending", x.State));
     }
@@ -202,10 +261,10 @@ public sealed class PipelineStepsTests
         Assert.True(card.OutsideAutopilot);
         Assert.Equal("2.0", card.Release);
         Assert.False(card.ActionDue);
-        Assert.Equal(7, card.Dots.Count);
+        Assert.Equal(9, card.Dots.Count);
         Assert.NotNull(card.Stages);
         Assert.Equal(card.Dots.Select(d => d.State), card.Stages!.Select(s => s.State));
-        Assert.Equal([0, 1, 4, 2, 0, 0, 0], card.Stages!.Select(s => s.SubSteps.Count));
+        Assert.Equal([0, 1, 1, 1, 1, 2, 2, 2, 0], card.Stages!.Select(s => s.SubSteps.Count));
         Assert.NotNull(card.Detail);
     }
 
@@ -254,15 +313,15 @@ public sealed class PipelineStepsTests
     {
         var run = new RunRecord(1, "p", "7", null, T0, T0.AddMinutes(5), "succeeded", "rejected", false, false, null, null, null, "tests weak");
         var log = PipelineSteps.LogOf(Entry(run));
-        var g = Assert.Single(log);
-        Assert.Equal("Implement", g.Stage);
+        Assert.Equal(["Build", "Approve"], log.Select(g => g.Stage));
+        var g = log[0];
         Assert.Equal("2026-01-02 10:00:00 UTC", g.From);
         Assert.Equal("2026-01-02 10:05:00 UTC", g.To);
-        Assert.Equal(2, g.Lines.Count);
-        Assert.Equal("succeeded", g.Lines[0].State);
-        Assert.Equal("tests weak", g.Lines[0].Message);
-        Assert.Equal("rejected", g.Lines[1].State);
-        Assert.All(g.Lines, l => Assert.Null(l.Href));
+        var line = Assert.Single(g.Lines);
+        Assert.Equal("succeeded", line.State);
+        Assert.Equal("tests weak", line.Message);
+        Assert.Equal("rejected", Assert.Single(log[1].Lines).State);
+        Assert.All(log.SelectMany(x => x.Lines), l => Assert.Null(l.Href));
     }
 
     [Fact]
@@ -270,8 +329,8 @@ public sealed class PipelineStepsTests
     {
         var run = new RunRecord(1, "p", "7", null, T0, T0.AddMinutes(5), "succeeded", "passed", false, true, HumanDecision.Merged, T0.AddHours(1), null, null);
         var log = PipelineSteps.LogOf(Entry(run));
-        Assert.Equal(["Implement", "Merge"], log.Select(g => g.Stage));
-        var line = Assert.Single(log[1].Lines);
+        Assert.Equal(["Build", "Approve", "Merge"], log.Select(g => g.Stage));
+        var line = Assert.Single(log[2].Lines);
         Assert.Equal("merged", line.State);
         Assert.Equal("2026-01-02 11:00:00 UTC", line.Time);
         Assert.Null(log[0].Lines[0].Message);
@@ -294,9 +353,9 @@ public sealed class PipelineStepsTests
         var json = System.Text.Json.JsonSerializer.Serialize(PipelineSteps.DetailOf(Entry(run), 0), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
         using var doc = System.Text.Json.JsonDocument.Parse(json);
         var log = doc.RootElement.GetProperty("log");
-        Assert.Equal("Implement", log[0].GetProperty("stage").GetString());
+        Assert.Equal("Build", log[0].GetProperty("stage").GetString());
         Assert.Equal("succeeded", log[0].GetProperty("lines")[0].GetProperty("state").GetString());
-        Assert.Equal("Merge", log[1].GetProperty("stage").GetString());
+        Assert.Equal("Merge", log[2].GetProperty("stage").GetString());
         Assert.True(log[0].TryGetProperty("from", out _));
         Assert.True(log[0].TryGetProperty("to", out _));
     }
@@ -323,7 +382,7 @@ public sealed class PipelineStepsTests
             globalThis.document = { createElement: t => new El(t), createTextNode: s => String(s), getElementById: () => null };
             const { logBlock } = await import(process.argv[2]);
             const data = [
-              { stage: 'Implement', from: 'A', to: 'B', lines: [{ time: 'A', actor: 'agent', step: 'Implement', state: 'succeeded', message: 'ok' }] },
+              { stage: 'Build', from: 'A', to: 'B', lines: [{ time: 'A', actor: 'agent', step: 'Build',state: 'succeeded', message: 'ok' }] },
               { stage: 'Merge', from: 'C', to: 'C', lines: [] },
             ];
             const full = logBlock(data);
@@ -359,8 +418,8 @@ public sealed class PipelineStepsTests
             Assert.True(r.GetProperty("onlyEmptyGroups").GetBoolean());
             Assert.True(r.GetProperty("present").GetBoolean());
             Assert.Equal(1, r.GetProperty("groups").GetInt32());
-            Assert.Equal("Implement A – B", r.GetProperty("heading").GetString());
-            Assert.Equal("A agent Implement succeeded ok", r.GetProperty("line").GetString());
+            Assert.Equal("Build A – B", r.GetProperty("heading").GetString());
+            Assert.Equal("A agent Build succeeded ok",r.GetProperty("line").GetString());
             Assert.Contains("log-line", r.GetProperty("lineClass").GetString()); // the .log box around the lines sets the mono font (D-055)
         }
         finally { File.Delete(file); }
@@ -385,7 +444,7 @@ public sealed class PipelineStepsTests
     {
         var input = Run("published", "passed");
         var dots = PipelineSteps.Dots(input);
-        Assert.Equal("current", dots[3].State);
+        Assert.Equal("current", StateOf(dots, "merge"));
         Assert.Equal((true, "Review draft"), PipelineSteps.ActionDue(dots));
         var status = PipelineSteps.StatusOf(input, dots)!;
         Assert.Equal("Review draft", status.Pill);
@@ -393,25 +452,25 @@ public sealed class PipelineStepsTests
     }
 
     [Theory]
-    [InlineData("rejected", null)]
-    [InlineData("failed", null)]
-    [InlineData("rejected", "rejected")]
-    [InlineData("published", null)]
-    public void A_run_that_made_no_draft_is_not_Review_draft(string outcome, string? gate)
+    [InlineData("rejected", null, "build")]
+    [InlineData("failed", null, "build")]
+    [InlineData("rejected", "rejected", "approve")]
+    [InlineData("published", null, "build")]
+    public void A_run_that_made_no_draft_is_not_Review_draft(string outcome, string? gate, string failed)
     {
         var dots = PipelineSteps.Dots(Run(outcome, gate, message: "test command failed"));
-        Assert.Equal("problem", dots[2].State);
-        Assert.Equal("pending", dots[3].State);
+        Assert.Equal("problem", StateOf(dots, failed));
+        Assert.Equal("pending", StateOf(dots, "merge"));
         Assert.NotEqual("Review draft", PipelineSteps.ActionDue(dots).Label);
     }
 
     [Fact]
-    public void A_harness_rejected_run_that_the_pool_will_retry_keeps_Implement_current_and_says_so()
+    public void A_harness_rejected_run_that_the_pool_will_retry_keeps_Build_current_and_says_so()
     {
         var input = Run("rejected", inPool: true, message: "no gate verdict");
         var dots = PipelineSteps.Dots(input);
-        Assert.Equal("current", dots[2].State);
-        Assert.Equal("pending", dots[3].State);
+        Assert.Equal("current", StateOf(dots, "build"));
+        Assert.Equal("pending", StateOf(dots, "merge"));
         Assert.False(PipelineSteps.ActionDue(dots).Due);
         Assert.Equal("Rejected by the harness: no gate verdict. Will retry.", PipelineSteps.StatusOf(input, dots)!.Text);
     }
@@ -440,8 +499,8 @@ public sealed class PipelineStepsTests
     {
         var input = Run("published", "passed", park: "waits for #515");
         var dots = PipelineSteps.Dots(input);
-        Assert.Equal("pending", dots[2].State);
-        Assert.Equal("pending", dots[3].State);
+        Assert.Equal("pending", StateOf(dots, "build"));
+        Assert.Equal("pending", StateOf(dots, "merge"));
         Assert.False(PipelineSteps.ActionDue(dots).Due);
         var status = PipelineSteps.StatusOf(input, dots)!;
         Assert.Equal("Parked: waits for #515", status.Text);
@@ -453,7 +512,7 @@ public sealed class PipelineStepsTests
     {
         var input = Run("failed", park: "depends on 515");
         var dots = PipelineSteps.Dots(input);
-        Assert.Equal("problem", dots[2].State);
+        Assert.Equal("problem", StateOf(dots, "build"));
         Assert.Equal("Parked: depends on 515", PipelineSteps.StatusOf(input, dots)!.Text);
         Assert.Equal(StatusTone.Bad, PipelineSteps.StatusOf(input, dots)!.Tone);
     }
@@ -462,8 +521,8 @@ public sealed class PipelineStepsTests
     public void A_cancelled_run_with_no_outcome_and_a_task_that_made_no_change_show_no_draft()
     {
         // No stored outcome (a cancelled run) and "not ready" (no change made) never count as a draft.
-        Assert.NotEqual("current", PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true))[3].State);
-        Assert.NotEqual("current", PipelineSteps.Dots(Run("notready"))[3].State);
+        Assert.NotEqual("current", StateOf(PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true)), "merge"));
+        Assert.NotEqual("current", StateOf(PipelineSteps.Dots(Run("notready")), "merge"));
     }
 
     // ----- Task 623: a merged task is Merged and green -----
@@ -473,7 +532,7 @@ public sealed class PipelineStepsTests
     {
         var input = Run("published", "passed") with { MergedInto = "Merged into pool as 3f2a9c1." };
         var dots = PipelineSteps.Dots(input);
-        Assert.Equal("done", dots[3].State);
+        Assert.Equal("done", StateOf(dots, "merge"));
         Assert.False(PipelineSteps.ActionDue(dots).Due || PipelineSteps.ActionDue(dots).Label == "Review draft");
         var status = PipelineSteps.StatusOf(input, dots)!;
         Assert.Equal("Merged", status.Pill);
@@ -485,7 +544,7 @@ public sealed class PipelineStepsTests
     public void A_merged_task_that_is_also_parked_stays_Merged()
     {
         var input = Run("published", "passed", park: "waits for #515") with { MergedInto = "Merged" };
-        Assert.Equal("done", PipelineSteps.Dots(input)[3].State);
+        Assert.Equal("done", StateOf(PipelineSteps.Dots(input), "merge"));
     }
 
     [Fact]
