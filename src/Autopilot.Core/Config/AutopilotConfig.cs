@@ -135,6 +135,9 @@ public sealed record AutopilotConfig
     /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
     public NotificationsConfig Notifications { get; init; } = new();
 
+    /// <summary>Local tasks: whether a new task is put in the group of its title scope.</summary>
+    public TasksConfig Tasks { get; init; } = new();
+
     /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
     public IntakeConfig Intake { get; init; } = new();
 

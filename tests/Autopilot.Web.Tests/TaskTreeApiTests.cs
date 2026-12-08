@@ -62,7 +62,7 @@ public sealed class TaskTreeApiTests
         var (status, tree) = await ui.GetAsync(Tasks + "/tree");
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal([1, 7], tree.EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
+        Assert.Equal([1, 0], tree.EnumerateArray().Select(n => n.GetProperty("id").GetInt32())); // 7 is loose: under Ungrouped
         var root = Node(tree, 1);
         Assert.Equal([2, 3], root.GetProperty("children").EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
         Assert.Equal([1, 1, 1, 1], Counts(root));
@@ -172,7 +172,7 @@ public sealed class TaskTreeApiTests
 
         await ui.PostAsync(Tasks + "/3/parent", new { parentId = (int?)null });
         (_, tree) = await ui.GetAsync(Tasks + "/tree");
-        Assert.Equal([1, 2, 3], tree.EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
+        Assert.Equal([1, 2, 3], Node(tree, 0).GetProperty("children").EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
     }
 
     [Fact]

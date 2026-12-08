@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
@@ -111,8 +112,39 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// <summary>The goal checks of this project's tasks (D-071).</summary>
     public GoalCheckStore GoalChecks => new(workspace, projectKey);
 
+    /// <summary>
+    /// Creates a task. In a local project with <c>tasks.autoGroup</c> on, a title with a Conventional Commits scope puts
+    /// it in the group of that name (<see cref="TaskGrouping.PlaceNew"/>). Use <see cref="AddChild"/> to give a parent.
+    /// </summary>
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
-        Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created.");
+        AutoGroup(Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created."));
+
+    internal const string GroupCreatedSummary = "Group created.";
+
+    /// <summary>Creates a task that is to hold others. It is never put inside another group.</summary>
+    internal LocalTask AddGroup(string title) =>
+        Create(RequireTitle(title), string.Empty, [], DefaultAuthor(), null, null, false, HistoryKind.Created, GroupCreatedSummary);
+
+    private LocalTask AutoGroup(LocalTask task) => AutoGroupIsOn() ? TaskGrouping.PlaceNew(this, task) : task;
+
+    // Only a registered project that keeps its tasks here is grouped. Settings that cannot be read place nothing:
+    // creating the task must not fail because of them.
+    private bool AutoGroupIsOn()
+    {
+        if (new ProjectRegistry(workspace).Get(projectKey) is not { TaskSource: ProjectRegistry.LocalSource } project)
+        {
+            return false;
+        }
+
+        try
+        {
+            return ConfigLoader.Load(project.RepositoryFolder, workspace.ProjectFolder(project.Key)).Tasks?.AutoGroup ?? true;
+        }
+        catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Changes the title and body of a task. A null part is left as it is. Returns false when nothing changed.
@@ -552,7 +584,8 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         if (existing is null)
         {
             var created = Create(title, item.Body, labels, "import", item.ExternalId, item.Url, item.Closed, HistoryKind.Imported, $"Imported from {item.ExternalId}.");
-            return (created, ImportOutcome.Created);
+            // Only the GitHub intake is grouped on create; a tracker's items get their groups from the tracker.
+            return (item.ExternalId.StartsWith("github:", StringComparison.Ordinal) ? AutoGroup(created) : created, ImportOutcome.Created);
         }
 
         var same = existing.Title == title && existing.Body == item.Body && existing.Closed == item.Closed && existing.ExternalUrl == item.Url

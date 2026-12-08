@@ -95,6 +95,25 @@ Checkboxes feed the selection bar (Move to group..., Add to the pool, Triage aga
 group row moves into that group; dropped on the header row it leaves its group. Both go to `POST /tasks/{id}/parent`,
 and `canMoveTo` from `tree.js` refuses a move into the task itself or its own descendants.
 
+## Groups on create and the Ungrouped row (task 836)
+
+**On create.** A new task without a parent whose title has a Conventional Commits scope (`fix(gate): x`) goes into the
+top-level group of that name ("gate", matched ignoring case; a task without children is not a group), which is made when
+it is missing. The rule is `TaskGrouping.PlaceNew`, called by `LocalTaskService.Add` and by `Import` for `github:` ids,
+so the web page, `task add`, scheduled runs, follow-ups and the GitHub intake all follow it. Tracker projects, tracker
+and file imports, and tasks given a parent are left alone. `tasks.autoGroup: false` in `autopilot.json` turns it off
+(default on). It never writes the undo of "Group automatically". Existing tasks are not moved. "Add a task to this
+group" creates the task and then moves it; a scope group that this leaves empty and untouched is removed
+(`TaskGrouping.DropUnusedGroup`, only on `POST /tasks/{id}/parent`).
+
+**The row.** `GET /tasks/tree` has only groups at the root, then one node for the loose tasks: id 0, title "Ungrouped",
+kind `ungrouped`, `parentId: null`, group counts. It is not stored and 0 is never a parent. No loose task, no node. The
+page draws it last whatever the sort (dashed top border, muted name, "N tasks"). It only folds and unfolds (open by
+default, remembered as `ungrouped` in `autopilot.tasks.tree.{key}`): no panel, route or checkbox. A task dropped on it
+leaves its group (`parentId: null`); a group cannot be dropped there. Move to group does not list it, and the flat list,
+the filters and "N of M" count real tasks only. Tests: `TaskAutoGroupTests`, `TaskAutoGroupApiTests`,
+`TaskUngroupedRowTests`, `TaskAddGroupTests`.
+
 ## Triage again and stale triage
 
 **Triage again** (bulk bar, `tasks-triage.js`) queues the ticked tasks one after another through the existing triage job
