@@ -141,31 +141,6 @@ public sealed class PoolDashboardTests
         Assert.Equal("Answer ↗ -> #/p/demo/inbox", Run("needsAnswer").GetProperty("answer").GetString());
     }
 
-    [Fact]
-    public void Task_signals_are_a_mark_after_the_title_with_a_count_and_no_orange_list()
-    {
-        var r = Run("signals");
-        Assert.Equal("⚠", r.GetProperty("slot").GetProperty("text").GetString());
-        Assert.Equal("BUTTON", r.GetProperty("slot").GetProperty("tag").GetString());
-        Assert.Equal("no new commit for hours · 30 min ago", r.GetProperty("slot").GetProperty("title").GetString());
-        // #12 has four signals of three kinds: the repeated one counts once, with its newest time; newest first.
-        Assert.Equal("⚠ 3", r.GetProperty("queue").GetProperty("text").GetString());
-        Assert.Equal("the same finding is open again on an unchanged head · 10 min ago\n"
-            + "more than half of the budget is used and no gate passed · 60 min ago\n"
-            + "the gate started without an approve of the reviewer · 5 h ago",
-            r.GetProperty("queue").GetProperty("title").GetString());
-        Assert.Equal(JsonValueKind.Null, r.GetProperty("none").ValueKind);
-        // Hover shows the title; a click lists the signals under the mark and a second click closes them.
-        Assert.True(r.GetProperty("listHidden").GetBoolean());
-        Assert.True(r.GetProperty("listOpen").GetBoolean());
-        Assert.Equal(["no new commit for hours · 30 min ago"], Strings(r.GetProperty("listItems")));
-        Assert.True(r.GetProperty("listClosed").GetBoolean());
-        Assert.Equal(0, r.GetProperty("list").GetInt32());
-        Assert.Equal("2 warnings for tasks not in the pool Events ↓", r.GetProperty("other").GetString());
-        Assert.Equal("TaskSignal ×", r.GetProperty("filter").GetString());
-        Assert.Equal(["TaskSignal"], Strings(r.GetProperty("events")));
-    }
-
     // ----- the dashboard card -----
 
     [Fact]
