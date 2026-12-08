@@ -21,6 +21,7 @@ export const LABELS = {
   'implementer.allowedCommands': 'Implementer allowed commands', 'reviewer.allowedCommands': 'Reviewer allowed commands',
   maxFilesChanged: 'Most files changed', maxSourceLinesChanged: 'Most source lines changed', gatePreset: 'Gate preset', requireTestChange: 'Require a test change',
   repoAssets: 'Repository agent files and skills',
+  repoAssetFiles: 'Repository agent files chosen one by one',
 };
 
 const sectionTitle = id => SECTIONS.find(s => s.id === id).title;

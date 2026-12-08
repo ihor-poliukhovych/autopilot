@@ -59,6 +59,11 @@ public static class RepoAssetDetector
         {
             var name = Path.GetFileName(sub);
             if (SkippedDirs.Contains(name)) continue;
+            // .claude/worktrees holds whole copies of the repository made by local worktrees: their rule files are not the project's.
+            if (name.Equals("worktrees", StringComparison.OrdinalIgnoreCase)
+                && Path.GetFileName(dir).Equals(".claude", StringComparison.OrdinalIgnoreCase)) continue;
+            // A nested linked worktree or submodule has a ".git" file (not a folder) in its root: it is another checkout.
+            if (File.Exists(Path.Combine(sub, ".git"))) continue;
             if ((File.GetAttributes(sub) & FileAttributes.ReparsePoint) != 0) continue;
             Walk(root, sub, result);
         }
@@ -86,7 +91,7 @@ public static class RepoAssetDetector
 
         if (isRoot && (name.Equals(".cursorrules", cmp) || name.Equals(".windsurfrules", cmp) || name.Equals(".clinerules", cmp)))
             return RepoAssetGroup.RulesAndInstructions;
-        if (rel.StartsWith(".claude/rules/", cmp) && name.EndsWith(".md", cmp)) return RepoAssetGroup.RulesAndInstructions;
+        if (rel.StartsWith(".claude/rules/", cmp) && (name.EndsWith(".md", cmp) || name.EndsWith(".mdc", cmp))) return RepoAssetGroup.RulesAndInstructions;
         if (rel.StartsWith(".cursor/rules/", cmp) || rel.StartsWith(".clinerules/", cmp) || rel.StartsWith(".windsurf/rules/", cmp))
             return RepoAssetGroup.RulesAndInstructions;
         if (rel.Equals(".github/copilot-instructions.md", cmp)) return RepoAssetGroup.RulesAndInstructions;

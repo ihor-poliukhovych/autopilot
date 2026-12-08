@@ -8,7 +8,7 @@ namespace Autopilot.Web.Tests;
 /// <summary>The repository-assets block: the draft value, saving it, the detected files and the switch rules (js in Node).</summary>
 public sealed class RepoAssetsSetupTests
 {
-    private static object DraftWith(UiFixture ui, string? repoAssets, string key = "demo") => new
+    private static object DraftWith(UiFixture ui, string? repoAssets, string key = "demo", string[]? repoAssetFiles = null) => new
     {
         key,
         displayName = "Demo",
@@ -21,6 +21,7 @@ public sealed class RepoAssetsSetupTests
         taskSource = "local",
         ado = new { },
         repoAssets,
+        repoAssetFiles,
     };
 
     private static AutopilotConfig Config(UiFixture ui, string key = "demo") => ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder(key));
@@ -223,5 +224,47 @@ public sealed class RepoAssetsSetupTests
         Assert.Contains("min-height: var(--h-control)", section, StringComparison.Ordinal);
         Assert.Contains("border-radius: var(--radius-control)", section, StringComparison.Ordinal);
         Assert.DoesNotMatch("#[0-9a-fA-F]{3,6}\\b", section);
+    }
+
+    [Fact]
+    public void A_new_draft_selects_no_file_and_the_files_round_trip_through_the_config()
+    {
+        Assert.Empty(new ProjectDraft().RepoAssetFiles);
+        var config = new AutopilotConfig { RepoAssetFiles = [".claude/rules/a.md"] };
+        var draft = ProjectDraft.FromConfig(config, "k", "K", "C:/r", "local");
+        Assert.Equal([".claude/rules/a.md"], draft.RepoAssetFiles);
+        var saved = (draft with { RepoAssetFiles = [".claude\\rules\\b.md", ".claude/rules/b.md", " "] }).ApplyTo(new AutopilotConfig());
+        Assert.Equal([".claude/rules/b.md"], saved.RepoAssetFiles);
+    }
+
+    [Fact]
+    public async Task Selected_files_are_saved_and_listed_with_size_and_source()
+    {
+        await using var ui = new UiFixture();
+        Directory.CreateDirectory(Path.Combine(ui.RepoFolder, ".claude", "rules"));
+        File.WriteAllText(Path.Combine(ui.RepoFolder, ".claude", "rules", "style.md"), "1234");
+        var (status, body) = await ui.PostAsync("/api/projects", DraftWith(ui, "none", repoAssetFiles: [".claude/rules/style.md"]));
+        Assert.True(status == HttpStatusCode.Created, body.ToString());
+        Assert.Equal([".claude/rules/style.md"], Config(ui).RepoAssetFiles);
+        Assert.Equal(RepoAssets.None, Config(ui).RepoAssets);
+
+        var (_, listed) = await ui.GetAsync("/api/projects/demo/repo-assets");
+        var file = listed.GetProperty("groups").EnumerateArray().First().GetProperty("files").EnumerateArray().Single();
+        Assert.Equal(4, file.GetProperty("sizeBytes").GetInt64());
+        Assert.Equal("Rules and instructions", file.GetProperty("source").GetString());
+    }
+
+    [Fact]
+    public void File_selection_helpers_toggle_one_file_and_name_missing_ones()
+    {
+        var result = Eval("""
+            (() => {
+              const view = { groups: [{ files: [{ relativePath: 'a.md' }] }] };
+              const on = m.toggleFile(['a.md'], 'b.md', true);
+              return [on, m.toggleFile(on, 'a.md', false), m.toggleFile(['a.md'], 'a.md', true), m.missingFiles(on, view)];
+            })()
+            """);
+        if (result is null) return;
+        Assert.Equal("""[["a.md","b.md"],["b.md"],["a.md"],["b.md"]]""", result.Value.GetRawText());
     }
 }

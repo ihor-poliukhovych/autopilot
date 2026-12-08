@@ -84,6 +84,9 @@ public sealed record ProjectDraft
     /// <summary>Which of the repository's own agent assets a run may see: none (the default), rules or rules+skills.</summary>
     public string RepoAssets { get; init; } = Core.Config.RepoAssets.None;
 
+    /// <summary>Repository agent files selected one by one (config key <c>repoAssetFiles</c>); empty by default.</summary>
+    public IReadOnlyList<string> RepoAssetFiles { get; init; } = [];
+
     /// <summary>Always "human": the agent never merges.</summary>
     public string MergeBy => MergeConfig.Human;
 
@@ -132,6 +135,7 @@ public sealed record ProjectDraft
             Trust = config.Trust,
             Pipeline = config.Pipeline,
             RepoAssets = config.RepoAssets,
+            RepoAssetFiles = config.RepoAssetFiles,
         };
     }
 
@@ -216,6 +220,7 @@ public sealed record ProjectDraft
             Trust = Trust,
             Pipeline = Pipeline?.Trim() ?? string.Empty,
             RepoAssets = RepoAssets,
+            RepoAssetFiles = [.. (RepoAssetFiles ?? []).Select(Core.Config.RepoAssets.NormalizeFilePath).Where(f => f.Length > 0).Distinct(StringComparer.Ordinal)],
             Gate = GateOf(current.Gate) with
             {
                 RequireTestChange = RequireTestChange,

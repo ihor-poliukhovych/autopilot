@@ -212,6 +212,19 @@ public static class ConfigLoader
             problems.Add($"repoAssets is \"{config.RepoAssets}\". Use one of: {string.Join(", ", Config.RepoAssets.All)}.");
         }
 
+        if ((config.RepoAssetFiles?.Count ?? 0) > Config.RepoAssets.MaxFiles)
+        {
+            problems.Add($"repoAssetFiles lists {config.RepoAssetFiles!.Count} files. Select at most {Config.RepoAssets.MaxFiles}.");
+        }
+
+        foreach (var file in config.RepoAssetFiles ?? [])
+        {
+            if (!Config.RepoAssets.IsValidFilePath(file))
+            {
+                problems.Add($"repoAssetFiles has \"{file}\". Use a path inside the repository, such as \".claude/rules/code-style.md\".");
+            }
+        }
+
         if (!KbStorage.All.Contains(config.Kb?.Storage ?? string.Empty, StringComparer.Ordinal))
         {
             problems.Add($"kb.storage is \"{config.Kb?.Storage}\". Use one of: {string.Join(", ", KbStorage.All)}.");

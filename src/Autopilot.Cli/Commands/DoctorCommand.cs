@@ -358,6 +358,11 @@ public static partial class DoctorCommand
                 await Report(agentCommands).ConfigureAwait(false);
             }
 
+            if (RepoAssetsCheck(projectRoot, config) is { } repoAssetsCheck)
+            {
+                await Report(repoAssetsCheck).ConfigureAwait(false);
+            }
+
             await Report(NamingCheck(config)).ConfigureAwait(false);
             await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
@@ -627,6 +632,29 @@ public static partial class DoctorCommand
     }
 
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
+    /// <summary>
+    /// A warning (never a failure) when a repository file the agent will get asks to wait for a person: runs are unattended,
+    /// so nobody answers. Null when no such file is given to the agent, or the setting is unreadable (the config check says so).
+    /// </summary>
+    public static CheckResult? RepoAssetsCheck(string projectRoot, AutopilotConfig config)
+    {
+        IReadOnlyList<Autopilot.Core.Knowledge.WaitForPersonWarning> found;
+        try
+        {
+            found = Autopilot.Core.Knowledge.RepoAssetWarnings.Find(projectRoot, config.RepoAssets, config.RepoAssetFiles);
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return null;
+        }
+
+        return found.Count == 0
+            ? null
+            : new CheckResult(CheckStatus.Warn, "repository agent files",
+                "these files ask the agent to wait for a person, and runs are unattended: " + string.Join("; ", found.Select(f => $"{f.Path} (\"{f.Phrase}\")")),
+                "Take the file out of repoAssets or repoAssetFiles, or change its wording. The agent cannot ask anyone.");
+    }
+
     public static CheckResult NamingCheck(AutopilotConfig config)
     {
         var sample = new Autopilot.Core.WorkItem("42", "Add retry to the upload client", string.Empty, ["bug"]);

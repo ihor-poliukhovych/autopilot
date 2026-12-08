@@ -224,7 +224,8 @@ public static class ProjectCommand
             var mayAsk = !parse.GetValue(yes) && (context.IsInputInteractive?.Invoke() ?? !(ReferenceEquals(context.In, Console.In) && Console.IsInputRedirected));
             // A person who is asked about the rule files decides; otherwise the auto setup below does (ADR 0105).
             var assetsAsked = mayAsk && RepoAssetDetector.Detect(repoFolder).Any(a => a.Group == RepoAssetGroup.RulesAndInstructions);
-            config = config with { RepoAssets = await RepoAssetsPrompt.AskAsync(repoFolder, mayAsk, context, ct).ConfigureAwait(false) };
+            var assetsChoice = await RepoAssetsPrompt.AskAsync(repoFolder, mayAsk, context, ct).ConfigureAwait(false);
+            config = config with { RepoAssets = assetsChoice.Value, RepoAssetFiles = assetsChoice.Files };
 
             var record = registry.Add(new NewProject(projectKey, repoFolder, parse.GetValue(name) ?? detected?.DisplayName.Value, config.BaseBranch, taskSource));
             var folder = registry.Workspace.ProjectFolder(record.Key);

@@ -11,18 +11,25 @@ namespace Autopilot.Core.Knowledge;
 /// </summary>
 public static class RepoAssetKnowledge
 {
-    public static IReadOnlyList<KbEntry> Build(string root, string repoAssets)
+    /// <summary>
+    /// The entries for the project's <c>repoAssets</c> value plus the files a person selected one by one
+    /// (<paramref name="selectedFiles"/>, <c>repoAssetFiles</c>). A selected file counts only when the detector finds it as a
+    /// rules or skills asset, so a path can never reach MCP config, settings or a file outside the repository.
+    /// </summary>
+    public static IReadOnlyList<KbEntry> Build(string root, string repoAssets, IReadOnlyList<string>? selectedFiles = null)
     {
         // Throws for an unknown value, like everywhere else repoAssets is read.
         var sources = RepoAssets.AllowedSources(repoAssets);
-        if (sources.Count == 0) return [];
+        var selected = (selectedFiles ?? []).Select(RepoAssets.NormalizeFilePath).ToHashSet(StringComparer.Ordinal);
+        if (sources.Count == 0 && selected.Count == 0) return [];
 
         var entries = new List<KbEntry>();
         foreach (var asset in RepoAssetDetector.Detect(root))
         {
-            if (asset.Group == RepoAssetGroup.RulesAndInstructions && sources.Contains("rules"))
+            var picked = selected.Contains(asset.RelativePath);
+            if (asset.Group == RepoAssetGroup.RulesAndInstructions && (picked || sources.Contains("rules")))
                 entries.Add(Rule(root, asset));
-            else if (asset.Group == RepoAssetGroup.SkillsAndCommands && sources.Contains("skills"))
+            else if (asset.Group == RepoAssetGroup.SkillsAndCommands && (picked || sources.Contains("skills")))
                 entries.Add(Skill(root, asset));
         }
         return entries.OrderBy(e => e.Path, StringComparer.Ordinal).ToList();

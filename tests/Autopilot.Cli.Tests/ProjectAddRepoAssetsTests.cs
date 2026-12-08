@@ -213,4 +213,26 @@ public sealed class ProjectAddRepoAssetsTests : IDisposable
         var exit = await CliApp.RunAsync(["project", "remove", "demo", "--delete-data", "--yes", "--workspace", WorkspacePath], new CliContext(TextReader.Null, output, new StringWriter()) { DoctorChecksTools = false });
         return (exit, output.ToString(), string.Empty);
     }
+
+    [Fact]
+    public async Task Declining_the_groups_and_choosing_single_files_saves_only_those_files()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["CLAUDE.md"] = "process notes",
+            [".claude/rules/style.md"] = "four spaces",
+            [".mcp.json"] = "{}",
+        });
+
+        // Rules group: no. Choose single files: yes. Files are asked in path order: .claude/rules/style.md, CLAUDE.md.
+        var result = await AddAsync(repo.Root, "n\ny\ny\nn\n");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Contains("No project rule reaches the agent until you select one.", result.Out);
+        Assert.Contains(".claude/rules/style.md (", result.Out);
+        Assert.DoesNotContain(".mcp.json (", result.Out);
+        var config = ConfigLoader.LoadFile(SettingsPath);
+        Assert.Equal(RepoAssets.None, config.RepoAssets);
+        Assert.Equal([".claude/rules/style.md"], config.RepoAssetFiles);
+    }
 }

@@ -26,6 +26,26 @@ The project setting `repoAssets` in `.autopilot/autopilot.json` decides which of
 
 Any other value is rejected by the config check with the message `repoAssets is "...". Use one of: none, rules, rules+skills.`
 
+## Choosing files one by one (`repoAssetFiles`)
+
+```json
+{ "repoAssets": "none", "repoAssetFiles": [".claude/rules/code-style.md"] }
+```
+
+`repoAssetFiles` lists repository-relative paths of single files the agent may see. It is empty by default, so nothing is
+selected until a person selects it, and no project rule reaches the agent before that. A listed file is given whatever
+`repoAssets` says, so you can take the code rules without a `CLAUDE.md` written for interactive work. Only files the detector
+finds as rules or skills count; MCP config, settings files and any other path are ignored. Paths with `..`, a drive or a leading
+slash are rejected by the config check, and at most 100 files can be listed (ADR 0128).
+
+The detector finds `CLAUDE.md`, `AGENTS.md`, `.claude/rules/**` and the other rule files, and skips `.claude/worktrees/` and nested
+checkouts (a folder with a `.git` file). `autopilot project add` and the web pages list each file with its size and source.
+
+For unattended runs `autopilot doctor` warns when a file the agent will get (by group or by selection) contains a phrase such as
+"wait for approval" or "ask the user": nobody answers in an unattended run. It is a warning, not a block.
+
+Not done yet: applying a rule with `paths:` front matter only to tasks that touch those paths.
+
 ## MCP config and settings files are never applied
 
 Whatever the value, MCP config and settings files are **never applied automatically**. They can run commands,

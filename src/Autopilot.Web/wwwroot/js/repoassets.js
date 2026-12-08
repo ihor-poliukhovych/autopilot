@@ -2,7 +2,7 @@
 // with their sizes, the prompt injection warning, and one switch per group. Saves draft.repoAssets.
 import { get, post } from './api.js';
 import { h, clear } from './dom.js';
-import { switchesFor, valueFor, toggle, isEmpty, formatSize, groupSize } from './repoassets-model.js';
+import { switchesFor, valueFor, toggle, isEmpty, formatSize, groupSize, toggleFile, missingFiles } from './repoassets-model.js';
 
 /** Reads the detected assets: of a registered project (`projectKey`) or of a folder (`folder`, the add-project page). */
 export function loadRepoAssets({ projectKey, folder }) {
@@ -40,6 +40,9 @@ function drawView(box, draft, view) {
   };
 
   box.append(h('div', { class: 'banner warn ra-warning', role: 'note' }, view.warning));
+  if (!empty) box.append(h('p', { class: 'ra-none-note muted' }, 'No project rule reaches the agent until you select one: turn on a group below, or tick single files.'));
+  const gone = missingFiles(draft.repoAssetFiles, view);
+  if (gone.length) box.append(h('div', { class: 'banner warn ra-missing', role: 'note' }, `Selected but not found in the repository: ${gone.join(', ')}.`));
   if (empty) box.append(h('p', { class: 'ra-empty muted' }, 'No repository assets were found: no CLAUDE.md, AGENTS.md, skills, commands, MCP config or settings files. There is nothing to turn on.'));
 
   for (const group of view.groups) {
@@ -59,6 +62,17 @@ function drawView(box, draft, view) {
         h('span', { class: 'ra-count muted' }, files.length ? `${files.length} file${files.length === 1 ? '' : 's'}, ${formatSize(groupSize(group))}` : 'none found'),
         locked ? h('span', { class: 'badge warn' }, 'locked') : null),
       h('p', { class: 'hint' }, SWITCH_HINTS[group.switch] || ''),
-      files.length ? h('ul', { class: 'ra-files' }, files.map(f => h('li', {}, h('code', {}, f.relativePath), h('span', { class: 'ra-size muted' }, formatSize(f.sizeBytes))))) : null));
+      files.length ? h('ul', { class: 'ra-files' }, files.map(f => fileRow(draft, f, locked || empty)))) : null));
   }
+}
+
+/** One candidate file: a tick box that selects it by itself, its path, size and source (the group it was found in). */
+function fileRow(draft, f, locked) {
+  const input = h('input', {
+    type: 'checkbox', class: 'ra-file', 'data-file': f.relativePath, 'aria-label': `Let the agent see the file ${f.relativePath}`,
+    checked: (draft.repoAssetFiles || []).includes(f.relativePath), disabled: locked,
+  });
+  input.addEventListener('change', () => { draft.repoAssetFiles = toggleFile(draft.repoAssetFiles, f.relativePath, input.checked); });
+  return h('li', {}, h('label', {}, input, h('code', {}, f.relativePath)),
+    h('span', { class: 'ra-size muted' }, formatSize(f.sizeBytes)), f.source ? h('span', { class: 'ra-source muted' }, f.source) : null);
 }

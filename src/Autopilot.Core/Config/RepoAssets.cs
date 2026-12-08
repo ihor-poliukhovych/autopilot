@@ -33,4 +33,21 @@ public static class RepoAssets
         RulesAndSkills => ["rules", "skills"],
         _ => throw new ArgumentOutOfRangeException(nameof(value), value, $"Unknown repoAssets value. Use one of: {string.Join(", ", All)}."),
     };
+
+    /// <summary>The most single files that can be selected in <c>repoAssetFiles</c>.</summary>
+    public const int MaxFiles = 100;
+
+    /// <summary>
+    /// Whether a value of <c>repoAssetFiles</c> is a plain path inside the repository: relative, no "..", no drive,
+    /// no control characters. Whether the file exists and is an agent asset is decided when the files are read.
+    /// </summary>
+    public static bool IsValidFilePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 260 || path.Any(char.IsControl)) return false;
+        if (path.StartsWith('/') || path.StartsWith('\\') || path.Contains(':')) return false;
+        return !path.Replace('\\', '/').Split('/').Any(part => part is ".." or "." or "");
+    }
+
+    /// <summary>The path as stored: forward slashes, no surrounding blanks.</summary>
+    public static string NormalizeFilePath(string path) => path.Trim().Replace('\\', '/');
 }

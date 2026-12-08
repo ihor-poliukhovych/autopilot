@@ -114,6 +114,13 @@ public sealed record AutopilotConfig
     /// </summary>
     public string RepoAssets { get; init; } = Config.RepoAssets.None;
 
+    /// <summary>
+    /// Repository agent files chosen one by one: repository-relative paths (forward slashes) of files the detector finds as
+    /// rules or skills, for example <c>.claude/rules/code-style.md</c>. Nothing is selected by default. A listed file is given to
+    /// the agent whatever <see cref="RepoAssets"/> says; MCP config and settings files are never given. See docs/REPO-ASSETS.md.
+    /// </summary>
+    public IReadOnlyList<string> RepoAssetFiles { get; init; } = [];
+
     /// <summary>Who merges. Only "human" exists: the agent never merges.</summary>
     public MergeConfig Merge { get; init; } = new();
 

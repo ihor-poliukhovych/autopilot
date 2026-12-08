@@ -197,7 +197,7 @@ public static class KbPromptSection
     /// tree), the entries of the workspace store when <paramref name="workspaceRoot"/> is given (ADR 0118), and the
     /// repository's own agent assets the project opted in to.
     /// </summary>
-    public static async Task<IReadOnlyList<KbEntry>> LoadAsync(GitClient git, string commit, string projectRoot, string? repoAssets, CancellationToken ct, string? workspaceRoot = null)
+    public static async Task<IReadOnlyList<KbEntry>> LoadAsync(GitClient git, string commit, string projectRoot, string? repoAssets, CancellationToken ct, string? workspaceRoot = null, IReadOnlyList<string>? repoAssetFiles = null)
     {
         ArgumentNullException.ThrowIfNull(git);
         var entries = new List<KbEntry>();
@@ -226,7 +226,7 @@ public static class KbPromptSection
             }
         }
 
-        entries.AddRange(RepoAssetKnowledge.Build(projectRoot, repoAssets ?? RepoAssets.None));
+        entries.AddRange(RepoAssetKnowledge.Build(projectRoot, repoAssets ?? RepoAssets.None, repoAssetFiles));
         return entries;
     }
 }

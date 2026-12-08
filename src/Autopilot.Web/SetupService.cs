@@ -37,7 +37,7 @@ public sealed record ProposalResult(
     Detected? Test);
 
 /// <summary>One detected repository asset as the page shows it.</summary>
-public sealed record RepoAssetFile(string RelativePath, long SizeBytes);
+public sealed record RepoAssetFile(string RelativePath, long SizeBytes, string Source = "");
 
 /// <summary>
 /// One group of detected assets. <see cref="Switch"/> is the switch that turns the group on (rules, skills) and
@@ -218,7 +218,7 @@ public sealed partial class SetupService(WebUiOptions options)
         var found = RepoAssetDetector.Detect(path);
         RepoAssetGroupView Group(RepoAssetGroup group, string title, string toggle, bool locked) =>
             new(group.ToString(), title, toggle, locked,
-                [.. found.Where(a => a.Group == group).Select(a => new RepoAssetFile(a.RelativePath, a.SizeBytes))]);
+                [.. found.Where(a => a.Group == group).Select(a => new RepoAssetFile(a.RelativePath, a.SizeBytes, title))]);
         return new RepoAssetsView(RepoAssets.PromptInjectionWarning, RepoAssets.All,
         [
             Group(RepoAssetGroup.RulesAndInstructions, "Rules and instructions", "rules", locked: false),
