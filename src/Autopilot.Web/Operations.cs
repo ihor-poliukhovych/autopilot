@@ -1523,6 +1523,9 @@ public sealed record PoolStatusView(
     /// <summary>A warning about how the latest run was started (for example inside an app container); null when there is none.</summary>
     public string? Warning { get; init; }
 
+    /// <summary>Task 916: what differs between the local integration branch and its remote copy (as last fetched); null when they are equal or there is no remote.</summary>
+    public string? IntegrationRemote { get; init; }
+
     /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
     public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];
 
@@ -2025,7 +2028,17 @@ public sealed class PoolOperations(WebUiOptions options)
         state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
         var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
-        var integration = Integration(scope, view.Config).Info();
+        var integrationService = Integration(scope, view.Config);
+        var integration = integrationService.Info();
+        IntegrationRemoteState? remoteState = null;
+        try
+        {
+            remoteState = await integrationService.RemoteStateAsync(ct).ConfigureAwait(false);
+        }
+        catch (Autopilot.Core.Git.GitException)
+        {
+            // Only a hint on the page: a git problem shows up where git is used.
+        }
 
         var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
         var runId = events.LatestRunId();
@@ -2102,6 +2115,7 @@ public sealed class PoolOperations(WebUiOptions options)
             ReleaseIntegrations = [.. IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
                 .Select(r => new ReleaseIntegrationView(r.Release, Integration(scope, view.Config, r.Release).Info()))],
             Warning = RunWarning(runEvents),
+            IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,
