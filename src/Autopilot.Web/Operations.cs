@@ -205,6 +205,9 @@ public static class InboxKinds
     /// <summary>The sync command is failing: one item for the project, not one per event (#588).</summary>
     public const string SyncFailing = "sync";
 
+    /// <summary>A Claude Code sign-in lost its login (ADR 0074): one item per sign-in, until a person signs in there again. The pool uses the other sign-ins.</summary>
+    public const string SignIn = "sign-in";
+
     /// <summary>The pool's self-update was rolled back or is blocked after a migration: one item for the workspace (ADR 0067).</summary>
     public const string SelfUpdate = "self-update";
 
@@ -839,6 +842,8 @@ public sealed class TaskOperations(WebUiOptions options)
         var selfUpdate = new Autopilot.Core.SelfUpdate.SelfUpdateStore(scope.Workspace.Root, null) is { Alert: { } selfAlert } updateStore
             ? new[] { new InboxItem(InboxKinds.SelfUpdate, InboxKinds.SelfUpdate, "The pool's self-update needs a look", updateStore.AlertAt ?? DateTimeOffset.UtcNow, selfAlert, null) }
             : [];
+        // A sign-in whose login was lost (ADR 0074) is one item each: only a person can sign in again. It ends by itself when they do.
+        var lostSignIns = LostSignInItems(scope.Workspace);
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
         // The pause and a schedule belong to no task: they stay.
         var releaseById = items.ToDictionary(i => i.Id, i => i.Release, StringComparer.Ordinal);
@@ -850,9 +855,24 @@ public sealed class TaskOperations(WebUiOptions options)
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
-        return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
+    }
+
+    /// <summary>The Inbox items of the sign-ins whose login was lost: what to do to sign in again.</summary>
+    internal static IReadOnlyList<InboxItem> LostSignInItems(Autopilot.Core.Workspace.Workspace workspace)
+    {
+        var rotation = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace);
+        if (!rotation.HasConfigured)
+        {
+            return [];
+        }
+
+        var folders = rotation.List().ToDictionary(s => s.Name, s => s.ConfigFolder, StringComparer.Ordinal);
+        return [.. rotation.Out().Values.Where(m => m.LostLogin).OrderBy(m => m.Since).Select(m =>
+            new InboxItem(InboxKinds.SignIn, m.Name, $"Claude Code sign-in \"{m.Name}\" is signed out", m.Since,
+                $"Sign in again with CLAUDE_CONFIG_DIR set to {folders.GetValueOrDefault(m.Name)}: claude auth login. Until then the pool runs on the other sign-ins.", null))];
     }
 
     // ---------- the pool master reviews questions outside the pool (#843) ----------

@@ -2063,12 +2063,17 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images, slice: slice, signIn: signIn).ConfigureAwait(false);
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
-        // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
+        // A usage limit or a lost sign-in fails that way too; with no other sign-in to take the run the conversation is kept
+        // for later, otherwise (ADR 0074) the run starts a new session on another sign-in at once, as the old one cannot be read there.
         // A timeout also reports 0 turns, but the session was resumed and worked: a second run now would only take the time again.
-        if (resume && !result.Succeeded && result.Turns == 0 && !Pool.AgentTimeout.IsTimeout(result.Error)
-            && Evals.InfrastructureErrors.ClassifyRun(result) is null)
+        var accountProblem = resume && !result.Succeeded && Evals.InfrastructureErrors.IsAccountProblem(Evals.InfrastructureErrors.ClassifyRun(result));
+        var otherSignIn = accountProblem && options.SignIns is { HasConfigured: true } rotation && rotation.AnyAvailable();
+        if (resume && !result.Succeeded && !Pool.AgentTimeout.IsTimeout(result.Error)
+            && (otherSignIn || (result.Turns == 0 && Evals.InfrastructureErrors.ClassifyRun(result) is null)))
         {
-            Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
+            Write(otherSignIn
+                ? $"{id}: the sign-in \"{signIn}\" cannot run the session now, starting a new session on another sign-in: {result.Error}"
+                : $"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
             signIn = options.SignIns?.Next().Name;
             await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId, signIn) }, ct).ConfigureAwait(false);
@@ -2078,6 +2083,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         if (result.Succeeded)
         {
             await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = null }, ct).ConfigureAwait(false);
+        }
+        else if (options.SignIns is not null && result.SignIn is { } ranOn && ranOn != signIn)
+        {
+            // The runner moved a new session to another sign-in after a limit or a lost login: a later resume must look there.
+            await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId, ranOn) }, ct).ConfigureAwait(false);
         }
 
         return result;

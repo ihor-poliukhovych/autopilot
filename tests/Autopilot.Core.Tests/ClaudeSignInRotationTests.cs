@@ -107,4 +107,70 @@ public sealed class ClaudeSignInRotationTests : IDisposable
         Assert.Equal("two", runs[0].SignIn);
         Assert.Null(runs[1].SignIn);
     }
+
+    [Fact]
+    public void A_sign_in_at_its_limit_is_skipped_until_its_reset()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
+        var rotation = new ClaudeSignInRotation(ws, clock);
+
+        rotation.MarkLimited("one", clock.GetUtcNow().AddHours(2), "limit");
+
+        Assert.Equal(["two", "two", "two"], Enumerable.Range(0, 3).Select(_ => rotation.Next().Name));
+        Assert.True(rotation.AnyAvailable());
+        Assert.Null(rotation.EarliestReset());
+        clock.Advance(TimeSpan.FromHours(2) + TimeSpan.FromSeconds(1));
+        Assert.Equal(["one", "two"], Enumerable.Range(0, 2).Select(_ => rotation.Next().Name));
+    }
+
+    [Fact]
+    public void When_every_sign_in_is_out_the_earliest_reset_is_given_and_the_one_that_returns_first_is_taken()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
+        var rotation = new ClaudeSignInRotation(ws, clock);
+
+        rotation.MarkLimited("one", clock.GetUtcNow().AddHours(5), "limit");
+        rotation.MarkLimited("two", clock.GetUtcNow().AddHours(3), "limit");
+
+        Assert.False(rotation.AnyAvailable());
+        Assert.Equal(clock.GetUtcNow().AddHours(3), rotation.EarliestReset());
+        Assert.Equal("two", rotation.Next().Name);
+    }
+
+    [Fact]
+    public void A_lost_login_stays_out_until_cleared_and_marks_do_nothing_with_no_sign_in_added()
+    {
+        var ws = Open();
+        var none = new ClaudeSignInRotation(ws);
+        none.MarkLimited("default", null, "limit");
+        none.MarkLost("default", "lost");
+        Assert.Empty(none.Out());
+        Assert.True(none.AnyAvailable());
+
+        Add(ws, "one", "two");
+        var rotation = new ClaudeSignInRotation(ws);
+        rotation.MarkLost("one", "lost");
+
+        Assert.Equal(["two", "two"], Enumerable.Range(0, 2).Select(_ => rotation.Next().Name));
+        Assert.Null(rotation.EarliestReset());
+        rotation.ClearLostLogin("one");
+        Assert.Empty(rotation.Out());
+    }
+
+    [Fact]
+    public void A_run_that_worked_puts_its_sign_in_back()
+    {
+        var ws = Open();
+        Add(ws, "one", "two");
+        var rotation = new ClaudeSignInRotation(ws);
+        rotation.MarkLimited("one", DateTimeOffset.UtcNow.AddHours(1), "limit");
+
+        rotation.MarkWorking("one");
+
+        Assert.Empty(rotation.Out());
+    }
 }

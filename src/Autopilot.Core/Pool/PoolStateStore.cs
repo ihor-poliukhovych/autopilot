@@ -970,6 +970,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public bool Resume()
     {
         using var connection = workspace.Open();
+        // Resuming is the person's word that they signed in again: a sign-in whose login was lost is tried again (ADR 0074).
+        Autopilot.Core.Workspace.ClaudeSignInRotation.ClearLostLogins(connection);
         return Db.Execute(connection, "DELETE FROM pool_pause WHERE project_key = $k", ("$k", projectKey)) > 0;
     }
 
