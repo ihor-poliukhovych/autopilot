@@ -206,12 +206,7 @@ public sealed class UpdateCommandTests : IDisposable
 
         return Task.Run(async () =>
         {
-            while (state.CurrentPause() is null)
-            {
-                await Task.Delay(20);
-            }
-
-            await Task.Delay(100);
+            await Autopilot.TestSupport.Wait.UntilAsync(() => state.CurrentPause() is not null, "the update to pause the pool");
             state.ClearSlots();
             state.EndBeat(4321);
             _alive.Remove(4321);

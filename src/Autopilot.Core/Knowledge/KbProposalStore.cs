@@ -65,7 +65,7 @@ public sealed class KbProposalStore(Ws workspace, string projectKey, Func<DateTi
     private bool Decide(long id, bool accepted)
     {
         using var connection = workspace.Open();
-        using var transaction = connection.BeginTransaction();
+        using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var stamp = Db.Stamp(_now());
         using (var update = Db.Command(connection, "UPDATE kb_proposals SET status = $s, decided_at = $at WHERE project_key = $p AND id = $i AND status = 'pending'",
             ("$s", accepted ? "accepted" : "rejected"), ("$at", stamp), ("$p", projectKey), ("$i", id)))

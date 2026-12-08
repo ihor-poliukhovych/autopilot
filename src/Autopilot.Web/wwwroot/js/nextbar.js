@@ -7,7 +7,13 @@
 // ActionDue on the server, the pool state, the jobs, the triage). `barModel` turns a state into the sentence and the
 // buttons. `nextBar` draws it and runs the actions.
 import * as api from './api.js';
-import { h, toast, busy, ask } from './dom.js';
+import { h, toast, undoToast, busy, ask } from './dom.js';
+
+/** The toast after a pause is lifted (also by Undo of a pause). */
+export const RESUMED = 'Pause lifted. If no pool run is working, start it with Run pool.';
+
+// The Undo toast lives in dom.js (task 674); the group panel of tasks.js imports it from here.
+export { undoToast };
 
 // A namespace import: the tests' small api.js fakes do not all have every call.
 const get = (...a) => api.get(...a);
@@ -314,16 +320,6 @@ export function stepReason(model) {
 
 // ---- drawing ----
 
-/** "Close task" (and "Close group", #860) with Undo for 10 s in a toast, instead of "Are you sure?". */
-export function undoToast(message, undo) {
-  const box = globalThis.document && document.getElementById('toasts');
-  if (!box) return;
-  const it = h('div', { class: 'toast', 'data-part': 'undo-toast' }, message, ' ',
-    h('button', { type: 'button', class: 'bt g', 'data-action': 'undo', onclick: async () => { it.remove(); await undo(); } }, 'Undo'));
-  box.append(it);
-  setTimeout(() => it.remove(), 10000);
-}
-
 /** A POST that answers 404 marks its route missing (task 852 builds it): the button is hidden from then on. */
 async function optionalPost(name, url, body) {
   try { return await post(url, body); } catch (e) {
@@ -395,9 +391,7 @@ export async function runAction(action, button, ctx) {
       return call(async () => {
         await post(taskUrl(key, id, '/close'));
         if (ctx.reload) await ctx.reload();
-        undoToast(`Task #${id} closed.`, async () => {
-          try { await post(taskUrl(key, id, '/reopen')); await done('Task reopened.'); } catch (e) { toast(e.message, true); }
-        });
+        undoToast(`Task #${id} closed.`, () => post(taskUrl(key, id, '/reopen')), { done: 'Task reopened.', after: ctx.reload });
       });
     case 'reopen':
       return call(async () => { await post(taskUrl(key, id, '/reopen')); await done('Task reopened.'); });

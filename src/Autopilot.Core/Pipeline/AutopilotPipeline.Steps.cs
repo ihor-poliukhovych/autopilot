@@ -705,7 +705,7 @@ public sealed partial class AutopilotPipeline
             }
 
             // The reviewer reads the whole change once, after the last slice.
-            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
+            var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
             await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
@@ -748,7 +748,7 @@ public sealed partial class AutopilotPipeline
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
                 var asked = review.Findings;
-                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta).ConfigureAwait(false);
+                review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
                 if (review is { Verdict: ReviewVerdict.RequestChanges } && secondSelfReview is { SaysNotFixed: true })
                 {
@@ -827,6 +827,10 @@ public sealed partial class AutopilotPipeline
             GateDecision decision;
             string headCommit;
             Evidence evidence;
+            // Advice only (task 806): the draft targets the base branch of this run, which may not be the branch of the
+            // task's own release. The release is the task's, never the one selected in the UI.
+            var releases = new Config.ReleaseCatalog(p._config.Releases);
+            var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
             while (true)
             {
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
@@ -844,7 +848,7 @@ public sealed partial class AutopilotPipeline
 
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
                 var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
-                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence };
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning };
                 try
                 {
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
@@ -873,6 +877,16 @@ public sealed partial class AutopilotPipeline
                         }
 
                         decision = p.Options.EvaluateGate(input, p._config);
+                        if (decision.Warnings.Count > 0)
+                        {
+                            var warningLines = string.Concat(decision.Warnings.Select(w => $"{Environment.NewLine}gate warning [{w.RuleId}] {w.Message}"));
+                            await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), warningLines + Environment.NewLine, ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
+                    {
+                        p.Write($"{id}: {ignored.Message}");
                     }
                 }
                 catch (Exception ex)
@@ -920,6 +934,13 @@ public sealed partial class AutopilotPipeline
                 p.Write($"{id}: merge gate again after the fix round (build and tests on clean checkouts)");
             }
 
+            if (targetWarning is not null)
+            {
+                // Appended once, after the last round: each round writes the gate log anew.
+                p.Write($"{id}: merge gate warning: {targetWarning}");
+                await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), $"{Environment.NewLine}gate warning: {targetWarning}{Environment.NewLine}", ct).ConfigureAwait(false);
+            }
+
             gateStep?.End(decision.Outcome == GateOutcome.Passed,
                 decision.Outcome == GateOutcome.Passed ? null : string.Join("; ", decision.Findings.Select(f => f.Message)));
             if (rounds > 0 && fixedBy is not null)
@@ -942,7 +963,7 @@ public sealed partial class AutopilotPipeline
                 await p.SaveRedCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
-                await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped).ConfigureAwait(false);
+                await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped, targetWarning).ConfigureAwait(false);
                 return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, run.Review?.Findings, run.Review?.Dropped), branch, run.RunFolder, decision);
             }
 
@@ -1053,7 +1074,7 @@ public sealed partial class AutopilotPipeline
             // acceptance test wins, so without a new review the old "not covered" would stay.
             if (fix.Review || fix.HasAcceptanceGaps)
             {
-                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta).ConfigureAwait(false);
+                var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
                 await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);

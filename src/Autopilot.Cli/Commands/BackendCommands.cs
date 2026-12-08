@@ -500,9 +500,10 @@ public static class BackendCommands
                 await context.Out.WriteLineAsync("No runs yet.").ConfigureAwait(false);
             }
 
+            var regressions = new RegressionStore(workspace, project.Key).Counts();
             foreach (var r in runs)
             {
-                await context.Out.WriteLineAsync($"{r.Id,4}  {r.WorkItemId,-8} {r.Outcome,-10} gate {r.GateVerdict ?? "-",-9} person {r.HumanDecision?.ToString().ToLowerInvariant() ?? "-"}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{r.Id,4}  {r.WorkItemId,-8} {r.Outcome,-10} gate {r.GateVerdict ?? "-",-9} person {r.HumanDecision?.ToString().ToLowerInvariant() ?? "-",-9} regressions {regressions.GetValueOrDefault(r.WorkItemId)}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;
@@ -520,11 +521,12 @@ public static class BackendCommands
             var stats = new RunStore(workspace, project.Key).Stats();
             if (parse.GetValue(json))
             {
-                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate }, Json)).ConfigureAwait(false);
+                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate, stats.Regressions }, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
             await context.Out.WriteLineAsync($"Runs: {stats.TotalRuns} (gate passed {stats.GatePassed}, rejected {stats.GateRejected})").ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"Regressions after merge: {stats.Regressions}").ConfigureAwait(false);
             await context.Out.WriteLineAsync(stats.Decided == 0
                 ? "No person has decided on a run yet. Record it with 'autopilot decide <run-id> merged|rejected'."
                 : $"Decided by a person: {stats.Decided}. Agreed with the gate: {stats.Agreed} ({stats.AgreementRate:P0}). " +

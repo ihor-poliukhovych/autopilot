@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 761 mockup: Knowledge page, entries not reviewed for a long time</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4; --sel: rgba(0, 120, 212, .08);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c; --sel: rgba(79, 163, 227, .10);
+  color-scheme: dark;
+}
+.light, .dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent);
+  --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --sp-2: 2px; --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-md: 13px; --fs-lg: 15px; --fs-xl: 20px;
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+  --h-control: 32px; --h-touch: 44px; --left-col: 340px;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans);
+}
+.phone { --fs-body: 14px; --h-control: 44px; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: Overpass, "Segoe UI", system-ui, sans-serif; background: #8886; }
+.frame { padding: 16px 20px 24px; margin: 0 0 24px; }
+.cap { font: 700 12px/1.4 "Segoe UI", system-ui, sans-serif; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 10px; }
+.note { font-size: 12px; color: var(--muted); margin: 6px 0 0; max-width: 900px; }
+.row-of { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+
+/* shared classes, as in app.css */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.muted { color: var(--muted); } .small { font-size: var(--fs-sm); }
+code { font-family: var(--mono); font-size: .88em; background: var(--log); padding: .1em .35em; border-radius: 4px; }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.dz { color: var(--red); border-color: color-mix(in srgb, var(--red) 55%, var(--line)); }
+.bt.i { width: 28px; padding: 0; }
+.bt:focus-visible, .bt.focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+.phone .bt.i { width: var(--h-touch); }
+.spinner { width: 14px; height: 14px; border: 2px solid var(--track); border-top-color: var(--blue); border-radius: 50%; display: inline-block; }
+.banner.bad { padding: 8px 12px; border: 1px solid var(--red); background: var(--red-soft); border-radius: var(--radius-control); font-size: var(--fs-sm); }
+.toast { display: inline-block; background: var(--text); color: var(--page); padding: .6rem .9rem; border-radius: 6px; font-size: 13px; }
+.toast.bad { background: var(--red); color: #fff; }
+
+.kb-layout { display: grid; grid-template-columns: var(--left-col) minmax(0, 1fr); gap: 10px; }
+.kb-tree-card { padding: 0; overflow: hidden; }
+.kb-search { padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
+.kb-search-input { width: 100%; height: var(--h-control); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); padding: 0 10px; display: flex; align-items: center; font-size: 13px; }
+.kb-nav { display: flex; align-items: center; gap: var(--sp-8); width: calc(100% - 12px); margin: var(--sp-6); padding: 0 var(--sp-10); height: 34px; border-radius: var(--radius-control); color: var(--text); font: 600 var(--fs-body)/1 var(--sans); }
+.kb-nav-label { flex: 1; }
+.kb-nav-count { font: 600 11px/1 var(--mono); padding: 3px 7px; border-radius: var(--radius-pill); background: var(--amber-soft); color: var(--amber-text); }
+.kb-tree { border-top: 1px solid var(--line-soft); }
+.tree-row { position: relative; display: flex; align-items: center; gap: var(--sp-6); min-height: var(--h-control); box-sizing: border-box; padding: 0 var(--sp-8) 0 calc(var(--sp-8) + var(--depth, 0) * 30px); font-size: var(--fs-body); border-left: 3px solid transparent; cursor: pointer; }
+.tree-row.selected { border-left-color: var(--blue); background: var(--sel); }
+.tree-row.hover { background: var(--raised); }
+.tree-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tree-group .tree-title { font-size: var(--fs-label); font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tree-count { flex: 0 0 auto; min-width: 18px; text-align: center; font-size: var(--fs-label); color: var(--muted); background: var(--line-soft); border-radius: var(--radius-pill); padding: 0 var(--sp-6); }
+.tree-chevron { width: 12px; font-size: 11px; color: var(--muted); }
+.ico { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.kb-pdot { flex: none; width: 7px; height: 7px; margin-right: var(--sp-4); border-radius: 50%; background: var(--blue); }
+/* NEW: the amber marker of an entry not reviewed for STALE_DAYS. Same shape as .kb-pdot. */
+.kb-sdot { flex: none; width: 7px; height: 7px; margin-right: var(--sp-4); border-radius: 50%; background: var(--amber); }
+.tip { position: absolute; right: 4px; top: calc(100% + 2px); z-index: 2; background: var(--text); color: var(--page); font-size: 12px; padding: 3px 8px; border-radius: 4px; white-space: nowrap; }
+
+.kb-entry { padding: var(--sp-12) var(--sp-16); margin: 0; }
+.kb-entry-head { display: grid; gap: var(--sp-4); padding-bottom: var(--sp-10); border-bottom: 1px solid var(--line-soft); }
+.kb-entry-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-6); }
+.kb-kind { font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 var(--sp-8); border-radius: var(--radius-pill); background: var(--blue-soft); color: var(--link); }
+.kb-tag { font-size: var(--fs-label); line-height: 1.6; padding: 0 var(--sp-6); border-radius: var(--radius-pill); background: var(--raised); color: var(--muted); border: 1px solid var(--line); }
+.kb-entry-title { display: flex; align-items: flex-start; gap: var(--sp-8); margin-top: var(--sp-4); }
+.kb-entry-title h1 { flex: 1 1 auto; min-width: 0; margin: 0; font-size: var(--fs-xl); line-height: 1.25; font-weight: 800; }
+.kb-entry-actions { flex: 0 0 auto; display: inline-flex; gap: var(--sp-6); align-items: center; }
+.kb-facts { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.kb-facts b { color: var(--text); font-weight: 600; }
+.kb-path { font-size: 11.5px; color: var(--faint); background: none; padding: 0; }
+.kb-nb { display: flex; align-items: center; gap: var(--sp-10); padding: var(--sp-8) var(--sp-8) var(--sp-8) var(--sp-12); border: 1px solid var(--line); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--raised) 55%, var(--surface)); }
+.kb-entry > .kb-nb { margin-top: var(--sp-12); }
+.kb-nb-txt { flex: 1; min-width: 0; display: grid; gap: var(--sp-2); }
+.kb-nb-txt > b { display: flex; align-items: center; gap: var(--sp-8); font-size: var(--fs-body); }
+.kb-nb-why { font-size: var(--fs-sm); color: var(--muted); }
+.kb-nb-acts { flex: none; display: inline-flex; gap: var(--sp-6); align-items: center; }
+.kb-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.kb-nb.wait .kb-dot { background: var(--amber); }
+.kb-nb[aria-busy="true"] { background: var(--sel); }
+.kb-prop-busy { display: flex; align-items: center; gap: var(--sp-8); font-size: var(--fs-body); color: var(--muted); white-space: nowrap; }
+.kb-body { padding: var(--sp-8) 0; line-height: 1.55; font-size: 14px; }
+.kb-body p { margin: 0 0 var(--sp-8); }
+.kb-entry-err { margin-top: var(--sp-8); }
+
+/* phone: two screens, everything 44px */
+.phone .tree-row { min-height: var(--h-touch); }
+.phone .kb-nav { height: var(--h-touch); }
+.phone .kb-entry { padding: var(--sp-10) var(--sp-12); }
+.phone .kb-nb { flex-wrap: wrap; }
+.phone .kb-nb-acts { width: 100%; justify-content: flex-end; }
+.phone .kb-back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px; padding: 0 12px; }
+.phone-box { width: 375px; border: 1px solid #8886; border-radius: 12px; padding: 12px; overflow: hidden; }
+</style>
+</head>
+<body>
+
+<!-- ========== 1. Desktop, light: list with markers, reader with the bar ========== -->
+<section class="frame light">
+  <p class="cap">1 · Desktop, light: an entry last reviewed 90 days ago (today 2026-12-06)</p>
+  <div class="kb-layout">
+    <div class="card kb-tree-card">
+      <div class="kb-search"><div class="kb-search-input">Search the knowledge base</div></div>
+      <div class="kb-nav"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></div>
+      <div class="kb-tree" role="tree" aria-label="Knowledge entries by kind">
+        <div class="tree-row tree-group" style="--depth:0"><span class="tree-chevron">▾</span><svg class="ico" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Rules</span><span class="tree-count">4</span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Branch names</span></div>
+        <div class="tree-row tree-entry selected" style="--depth:1"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Commit message format</span><span class="kb-sdot" role="img" title="Not reviewed since 2026-09-07" aria-label="Not reviewed since 2026-09-07"></span></div>
+        <div class="tree-row tree-entry hover" style="--depth:1"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Error messages</span><span class="kb-sdot" role="img" aria-label="Not reviewed yet"></span><span class="tip">Not reviewed yet</span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Test names</span><span class="kb-pdot" role="img" aria-label="Pending in PR #42"></span><span class="kb-sdot" role="img" aria-label="Not reviewed since 2026-08-30"></span></div>
+        <div class="tree-row tree-group" style="--depth:0"><span class="tree-chevron">▾</span><svg class="ico" viewBox="0 0 16 16"><path d="M2.5 3.5h4l1.5 1.5h5.5v7.5h-11z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Features</span><span class="tree-count">2</span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Search page</span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><svg class="ico" viewBox="0 0 16 16"><path d="M4.5 2h5l3 3v9h-8zM9.5 2v3h3" fill="none" stroke="currentColor" stroke-width="1.2"/></svg><span class="tree-title">Sign-in flow</span></div>
+      </div>
+    </div>
+    <article class="card kb-entry" aria-label="Entry: Commit message format">
+      <header class="kb-entry-head">
+        <div class="kb-entry-meta"><span class="kb-kind">Rules</span><span class="kb-tag">git</span></div>
+        <div class="kb-entry-title"><h1>Commit message format</h1><span class="kb-entry-actions"><button class="bt i" title="Edit this entry" aria-label="Edit this entry">✎</button><button class="bt dz">Delete</button></span></div>
+        <p class="kb-facts"><span><b>active</b></span> · <span>updated 2026-08-12</span> · <span>reviewed 2026-09-07</span> · <span>from <a style="color:var(--link)">#120</a></span></p>
+        <code class="kb-path">docs/knowledge/rules/commit-messages.md</code>
+      </header>
+      <div class="kb-nb wait" data-part="kb-stale-bar">
+        <div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true"></span>Not reviewed since 2026-09-07</b><span class="kb-nb-why">Older than 60 days. Read it, fix what is wrong, then mark it reviewed.</span></div>
+        <div class="kb-nb-acts"><button class="bt p" data-part="kb-mark-reviewed">Mark reviewed</button></div>
+      </div>
+      <div class="kb-body"><p>Start the subject with the task number and a short verb: <code>#120 fix: …</code>. Keep the subject under 72 characters.</p><p>The body says why, not what.</p></div>
+    </article>
+  </div>
+  <p class="note">The amber dot sits at the right end of the row, after the blue pending dot when both apply. Hover or focus shows the tooltip (the row's <code>title</code> stays the summary or path; the dot has its own <code>title</code> and <code>aria-label</code>). An entry with neither date reads "Not reviewed yet". System pages and decision records outside <code>docs/knowledge</code> never get a dot.</p>
+</section>
+
+<!-- ========== 2. States of the bar, light ========== -->
+<section class="frame light">
+  <p class="cap">2 · States of the bar (light): saving, failed, done</p>
+  <div style="display:grid; gap:12px; max-width:760px">
+    <div class="kb-nb wait" aria-busy="true">
+      <div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true"></span>Not reviewed since 2026-09-07</b><span class="kb-nb-why">Older than 60 days. Read it, fix what is wrong, then mark it reviewed.</span></div>
+      <div class="kb-nb-acts"><span class="kb-prop-busy" role="status"><span class="spinner" aria-hidden="true"></span>Saving to the pull request…</span></div>
+    </div>
+    <div>
+      <div class="kb-nb wait">
+        <div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true"></span>Not reviewed since 2026-09-07</b><span class="kb-nb-why">Older than 60 days. Read it, fix what is wrong, then mark it reviewed.</span></div>
+        <div class="kb-nb-acts"><button class="bt p focus">Mark reviewed</button></div>
+      </div>
+      <div class="banner bad kb-entry-err" role="alert">Mark reviewed failed: the file changed since it was opened. Reload the entry and try again.</div>
+      <p class="note">Failed: the bar and the marker stay, focus goes back to the button, a red toast says the same line.</p>
+    </div>
+    <div>
+      <article class="card kb-entry">
+        <header class="kb-entry-head">
+          <div class="kb-entry-title"><h1>Commit message format</h1><span class="kb-entry-actions"><button class="bt i" aria-label="Edit this entry">✎</button><button class="bt dz">Delete</button></span></div>
+          <p class="kb-facts"><span><b>active</b></span> · <span>updated 2026-08-12</span> · <span>reviewed 2026-12-06</span></p>
+          <code class="kb-path">docs/knowledge/rules/commit-messages.md</code>
+        </header>
+        <div class="kb-nb" style="margin-top:12px; --x:0"><div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true" style="background:var(--blue)"></span>A change waits: Pending in PR #42</b><span class="kb-nb-why">Agents read the merged version until it is merged.</span></div><div class="kb-nb-acts"><a class="bt">Open the pull request ↗</a></div></div>
+      </article>
+      <div style="margin-top:8px"><span class="toast">Saved docs/knowledge/rules/commit-messages.md. Added to PR #42.</span></div>
+      <p class="note">Done: the reviewed fact reads today, the amber bar and the list dot are gone; the file now waits in the pull request, so the existing pending bar and blue dot show (as after any save).</p>
+    </div>
+  </div>
+</section>
+
+<!-- ========== 3. Desktop, dark ========== -->
+<section class="frame dark">
+  <p class="cap">3 · Desktop, dark</p>
+  <div class="kb-layout">
+    <div class="card kb-tree-card">
+      <div class="kb-tree">
+        <div class="tree-row tree-group" style="--depth:0"><span class="tree-chevron">▾</span><span class="tree-title">Rules</span><span class="tree-count">4</span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Branch names</span></div>
+        <div class="tree-row tree-entry selected" style="--depth:1"><span class="tree-title">Commit message format</span><span class="kb-sdot" role="img" aria-label="Not reviewed since 2026-09-07"></span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Error messages</span><span class="kb-sdot" role="img" aria-label="Not reviewed yet"></span></div>
+        <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Test names</span><span class="kb-pdot" role="img" aria-label="Pending in PR #42"></span><span class="kb-sdot" role="img" aria-label="Not reviewed since 2026-08-30"></span></div>
+      </div>
+    </div>
+    <article class="card kb-entry">
+      <header class="kb-entry-head">
+        <div class="kb-entry-meta"><span class="kb-kind">Rules</span><span class="kb-tag">git</span></div>
+        <div class="kb-entry-title"><h1>Commit message format</h1><span class="kb-entry-actions"><button class="bt i" aria-label="Edit this entry">✎</button><button class="bt dz">Delete</button></span></div>
+        <p class="kb-facts"><span><b>active</b></span> · <span>updated 2026-08-12</span> · <span>reviewed 2026-09-07</span></p>
+        <code class="kb-path">docs/knowledge/rules/commit-messages.md</code>
+      </header>
+      <div class="kb-nb wait">
+        <div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true"></span>Not reviewed since 2026-09-07</b><span class="kb-nb-why">Older than 60 days. Read it, fix what is wrong, then mark it reviewed.</span></div>
+        <div class="kb-nb-acts"><button class="bt p">Mark reviewed</button></div>
+      </div>
+      <div class="kb-body"><p>Start the subject with the task number and a short verb. Keep the subject under 72 characters.</p></div>
+    </article>
+  </div>
+</section>
+
+<!-- ========== 4. Phone 375px, light and dark ========== -->
+<section class="frame light">
+  <p class="cap">4 · Phone, 375px: list screen and entry screen (light, dark)</p>
+  <div class="row-of">
+    <div class="phone-box light phone">
+      <div class="card kb-tree-card">
+        <div class="kb-nav"><span class="kb-nav-label">Proposals to review</span><span class="kb-nav-count">3</span></div>
+        <div class="kb-tree">
+          <div class="tree-row tree-group" style="--depth:0"><span class="tree-chevron">▾</span><span class="tree-title">Rules</span><span class="tree-count">4</span></div>
+          <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Branch names</span></div>
+          <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Commit message format</span><span class="kb-sdot" role="img" aria-label="Not reviewed since 2026-09-07"></span></div>
+          <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Error messages</span><span class="kb-sdot" role="img" aria-label="Not reviewed yet"></span></div>
+          <div class="tree-row tree-entry" style="--depth:1"><span class="tree-title">Test names with a long title that is cut</span><span class="kb-pdot" role="img" aria-label="Pending in PR #42"></span><span class="kb-sdot" role="img" aria-label="Not reviewed since 2026-08-30"></span></div>
+        </div>
+      </div>
+    </div>
+    <div class="phone-box light phone">
+      <button class="bt kb-back">← Back to the list</button>
+      <article class="card kb-entry">
+        <header class="kb-entry-head">
+          <div class="kb-entry-title"><h1>Commit message format</h1><span class="kb-entry-actions"><button class="bt i" aria-label="Edit this entry">✎</button><button class="bt dz">Delete</button></span></div>
+          <p class="kb-facts"><span><b>active</b></span> · <span>updated 2026-08-12</span> · <span>reviewed 2026-09-07</span></p>
+          <code class="kb-path">docs/knowledge/rules/commit-messages.md</code>
+        </header>
+        <div class="kb-nb wait">
+          <div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true"></span>Not reviewed since 2026-09-07</b><span class="kb-nb-why">Older than 60 days. Read it, fix what is wrong, then mark it reviewed.</span></div>
+          <div class="kb-nb-acts"><button class="bt p">Mark reviewed</button></div>
+        </div>
+      </article>
+    </div>
+    <div class="phone-box dark phone">
+      <button class="bt kb-back">← Back to the list</button>
+      <article class="card kb-entry">
+        <header class="kb-entry-head">
+          <div class="kb-entry-title"><h1>Error messages</h1><span class="kb-entry-actions"><button class="bt i" aria-label="Edit this entry">✎</button><button class="bt dz">Delete</button></span></div>
+          <p class="kb-facts"><span><b>active</b></span></p>
+          <code class="kb-path">docs/knowledge/rules/error-messages.md</code>
+        </header>
+        <div class="kb-nb wait">
+          <div class="kb-nb-txt"><b><span class="kb-dot" aria-hidden="true"></span>Not reviewed yet</b><span class="kb-nb-why">This entry has no reviewed or updated date. Read it, fix what is wrong, then mark it reviewed.</span></div>
+          <div class="kb-nb-acts"><button class="bt p">Mark reviewed</button></div>
+        </div>
+      </article>
+    </div>
+  </div>
+  <p class="note">Phone: the dot is 7px but the row is 44px, so the whole row stays the target; the bar wraps and Mark reviewed sits on its own line at 44px.</p>
+</section>
+
+</body>
+</html>

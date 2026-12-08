@@ -83,6 +83,9 @@ public static class WebUi
         guard.Use(app);
         app.Use(ErrorsToJson);
         EmbeddedSite.Use(app);
+        // An old project key (ADR 0087) is rewritten to the new one before routing, so every handler sees the real key.
+        app.Use(ProjectAliasRewrite(options));
+        app.UseRouting();
         Endpoints.Map(app);
         return app;
     }
@@ -163,6 +166,30 @@ public static class WebUi
         {
             options.RequestLog?.Invoke($"{context.Request.Method} {context.Request.Path} {context.Response.StatusCode} {watch.Elapsed.TotalMilliseconds:0} ms");
         }
+    };
+
+    private const string ProjectApiPrefix = "/api/projects/";
+
+    /// <summary>Rewrites <c>/api/projects/&lt;old key&gt;/...</c> to the project's new key after a rename. Other paths are left alone.</summary>
+    internal static Func<HttpContext, RequestDelegate, Task> ProjectAliasRewrite(WebUiOptions options) => (context, next) =>
+    {
+        var path = context.Request.Path.Value ?? string.Empty;
+        if (path.StartsWith(ProjectApiPrefix, StringComparison.Ordinal))
+        {
+            var rest = path[ProjectApiPrefix.Length..];
+            var slash = rest.IndexOf('/', StringComparison.Ordinal);
+            var segment = Uri.UnescapeDataString(slash < 0 ? rest : rest[..slash]);
+            if (ProjectRegistry.IsValidKey(segment))
+            {
+                var registry = new ProjectRegistry(options.Workspace);
+                if (registry.Get(segment) is null && registry.AliasTarget(segment) is { } target)
+                {
+                    context.Request.Path = new PathString(ProjectApiPrefix + target + (slash < 0 ? string.Empty : rest[slash..]));
+                }
+            }
+        }
+
+        return next(context);
     };
 
     private static async Task ErrorsToJson(HttpContext context, RequestDelegate next)

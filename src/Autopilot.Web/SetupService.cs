@@ -106,6 +106,8 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         var draft = ProjectDraft.FromConfig(config, analysis.Key.Value, analysis.DisplayName.Value, analysis.Folder, analysis.TaskSource.Value);
+        // The wizard writes only gate.preset: the limits equal the preset's, so ApplyTo leaves the numbers out.
+        draft = draft with { GatePreset = Core.Config.GatePreset.DefaultName };
         analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
         return new AnalyzeResult(draft, analysis, Naming: naming);
@@ -398,7 +400,7 @@ public sealed partial class SetupService(WebUiOptions options)
     /// Imports the work items of the project's Azure DevOps query as local tasks (read only on the Azure DevOps side).
     /// A dry run only counts. Uses the saved settings of the project.
     /// </summary>
-    public async Task<TrackerImportReport> ImportAsync(ProjectScope scope, bool dryRun, int? limit, CancellationToken ct)
+    public async Task<TrackerImportReport> ImportAsync(ProjectScope scope, bool dryRun, int? limit, string? release, CancellationToken ct)
     {
         if (options.AzureDevOps is null)
         {
@@ -408,8 +410,9 @@ public sealed partial class SetupService(WebUiOptions options)
         var config = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder);
         var module = new[] { config.Modules.Publisher, config.Modules.WorkItems }.FirstOrDefault(m => m.Type is not null && (m.Type.Equals(ProjectRegistry.AzureDevOpsSource, StringComparison.OrdinalIgnoreCase) || m.Type.Equals("azuredevops", StringComparison.OrdinalIgnoreCase) || m.Type.Equals("ado", StringComparison.OrdinalIgnoreCase)))
             ?? throw new ArgumentException("This project is not connected to Azure DevOps yet. Open Settings, press \"Connect Azure DevOps\", fill in the steps and save.");
+        var iteration = new ReleaseCatalog(config.Releases).IterationOfChosen(release);
         var tasks = new LocalTaskService(scope.Workspace, scope.Project.Key);
-        var report = await options.AzureDevOps.ImportAsync(module, scope.Project.RepositoryFolder, tasks, limit, dryRun, ct).ConfigureAwait(false);
+        var report = await options.AzureDevOps.ImportAsync(module, scope.Project.RepositoryFolder, tasks, limit, dryRun, iteration, ct).ConfigureAwait(false);
         options.ListCache.Invalidate(scope.Project.Key);
         return report;
     }
@@ -790,7 +793,7 @@ public sealed partial class SetupService(WebUiOptions options)
         }
 
         return [.. hints.Select(h => new CheckLine(CheckLine.Warn, GateLimitsCheck,
-            $"9 in 10 of the last {h.Changes} merged changes on {branch} have up to {h.Percentile90} {h.What} (90th percentile), but {h.Field} is {h.Limit}. " +
+            $"9 in 10 of the last {h.Changes} merged changes on {branch} have up to {h.Percentile90} {h.What} (90th percentile), but {h.Field} is {h.Limit} ({h.Source}). " +
             "A change over the limit goes to a person (needs-human), so many tasks of this size would stop there.",
             $"History suggests {h.Field} = {h.Suggested}. Raise it in the gate limits above if changes of that size are normal here."))];
     }

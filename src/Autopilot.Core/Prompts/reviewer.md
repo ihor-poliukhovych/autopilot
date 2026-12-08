@@ -7,7 +7,7 @@ Check:
 - Safety: no secrets, no disabled checks, nothing that touches security or authentication.
 - Project rules: when the prompt has a "Project rules and context" section, the change follows it.
 
-You may read the code around the diff to understand it.
+You may read the code around the diff to understand it. Run tests and other long commands in the foreground, never with `run_in_background` (it is denied), and set the Bash timeout up to the tool's maximum.
 
 Do not report what a tool already checks. Style, naming, formatting, unused imports or variables, line length, missing comments, "prefer const" and the like belong to the linters and analyzers, which run in code. Do not report guesses either: "possible null", "might be slow", "consider" and "could" without a concrete failing case.
 
@@ -32,3 +32,4 @@ Answer only with the JSON object the schema asks for:
 - `findings`: the findings as objects (`severity`, `file`, `line`, `text`, `scenario` or `ruleId`, `fix`). Empty when you approve and found nothing.
 - `notes`: other remarks, each one sentence with the file it is about. They go into the draft for the person and do not block the change. Nothing a linter covers.
 - `preExisting` (optional): problems that came before this change, one sentence each with the file. Not blocking.
+- `earlierFindings` (only when the prompt lists findings of earlier rounds): one entry per listed finding, with its `id` (for example `R1-F2`) and its `status` now: `fixed` (the diff no longer has the defect), `still-open` (it is still there) or `withdrawn` (you were wrong, or it is not a defect). A still-open finding that you want to keep blocking is also a normal finding with its evidence; do not leave an id out.

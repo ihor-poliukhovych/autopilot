@@ -448,6 +448,15 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny("empty shell command");
         }
 
+        // A background shell keeps Claude Code open after the final answer and wakes the agent again.
+        if (input.TryGetProperty("run_in_background", out var background)
+            && (background.ValueKind == JsonValueKind.True
+                || (background.ValueKind == JsonValueKind.String
+                    && string.Equals(background.GetString(), "true", StringComparison.OrdinalIgnoreCase))))
+        {
+            return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer");
+        }
+
         if (policy.GateOnlyTestCommand?.Trim() is { Length: > 0 } suite && IsWholeTestSuite(command, suite))
         {
             return PolicyDecision.Deny("the merge gate runs the whole test suite; run only the tests of your change, for example 'dotnet test <project> --filter FullyQualifiedName=<full test name>'");

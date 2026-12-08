@@ -26,7 +26,9 @@ public sealed class TaskSignalDecisionTests : IDisposable
     private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 6, 10, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
-    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+    // The fake clock moves one self-check step per look, so on a loaded computer a run can see many looks; a high
+    // no-commit limit keeps that unrelated time signal from firing next to the one a test is about.
+    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, TaskSignalNoCommitHours = 100_000, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
     private IReadOnlyList<string> _riskPaths = [];
     private bool _room = true;
     private readonly List<(string Id, bool Decided)> _asked = [];
@@ -333,11 +335,15 @@ public sealed class TaskSignalDecisionTests : IDisposable
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var run = Run(release);
         var step = TimeSpan.FromMinutes(_config.SelfCheckMinutes);
-        await Wait.UntilAsync(() => Volatile.Read(ref _looks) >= 1, "the first look of the self-check at task 7", _clock, step);
+        // A look asks for the run folder before it reads the rounds, so wait for the second look to start: only then has
+        // the first look surely read round 1 alone. If round 2 were written while the first look was still reading, that
+        // look would take round 2 as the first round on this head and the repeated finding would never show.
+        await Wait.UntilAsync(() => Volatile.Read(ref _looks) >= 2, "the second look of the self-check at task 7", _clock, step);
 
         await new RunCheckpoint("hash") { ImplementedHead = Head, ReviewRound = 2 }.SaveAsync(folder);
         await ReviewRoundHistory.AppendAsync(folder, 2, Changes("src/A.cs:12: The value is still not checked."));
-        await Wait.UntilAsync(() => _events.OfKind(PoolRunEvent.TaskSignal).Count > 0, "the task signal", _clock, step);
+        // A warning (budget-half, no-commit) can come first when the fake clock moves far, so wait for this one.
+        await Wait.UntilAsync(() => TaskSignal.Since(_events, DateTimeOffset.MinValue).Any(s => s.Kind == TaskSignalKinds.SameFinding), "the same-finding signal", _clock, step);
         return (run, release);
     }
 
@@ -349,7 +355,9 @@ public sealed class TaskSignalDecisionTests : IDisposable
         var (run, _) = await StuckRunAsync();
         var result = await Wait.ForAsync(run, "the run to end after the task was parked");
 
-        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        // The fake clock moves at every look, so on a slow computer it can also pass the no-commit limit; that signal is
+        // not what this test is about, so only the same-finding signal is counted.
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue), s => s.Kind == TaskSignalKinds.SameFinding);
         Assert.Equal(TaskSignalKinds.SameFinding, signal.Kind);
         var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.Signal);
         Assert.Equal(TaskSignalActor.ParkedAnswer, decision.Answer);
@@ -371,7 +379,7 @@ public sealed class TaskSignalDecisionTests : IDisposable
         release.SetResult();
         var result = await Wait.ForAsync(run, "the run to end");
 
-        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue), s => s.Kind == TaskSignalKinds.SameFinding);
         Assert.Empty(_events.OfKind(PoolRunEvent.SelfCheck));
         Assert.Empty(_master.SignalAsked);
         Assert.DoesNotContain(_state.Decisions(), d => d.Kind == DecisionKinds.Signal);

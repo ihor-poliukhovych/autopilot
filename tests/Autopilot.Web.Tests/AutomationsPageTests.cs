@@ -338,7 +338,209 @@ public sealed class AutomationsPageTests
         Assert.False(v.GetProperty("nullText").GetBoolean());
         Assert.True(v.GetProperty("inPanel").GetBoolean());
         var templates = v.GetProperty("templates").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(4, templates.Length);
+        Assert.Equal(7, templates.Length);
         Assert.All(templates, t => Assert.Equal("bt", t));
+    }
+
+    [Fact]
+    public void The_close_merged_template_is_offered_and_fills_name_repeat_time_and_a_policy_safe_prompt()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            const fill = m.templateFill('close-merged');
+            console.log(JSON.stringify({ fill, offered: m.TEMPLATES.filter(t => t.key === 'close-merged').map(t => t.label) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Close merged tasks"], v.GetProperty("offered").EnumerateArray().Select(x => x.GetString()!));
+        var fill = v.GetProperty("fill");
+        Assert.Equal("Close merged tasks", fill.GetProperty("name").GetString());
+        Assert.Equal("daily", fill.GetProperty("repeat").GetString());
+        Assert.Equal("07:30", fill.GetProperty("at").GetString());
+        var prompt = fill.GetProperty("prompt").GetString()!;
+        Assert.Contains("autopilot task close-merged --project <key> --yes", prompt, StringComparison.Ordinal);
+        Assert.Contains("blocked", prompt, StringComparison.Ordinal);
+        Assert.Contains("nothing was closed", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("$", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("|", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("`", prompt, StringComparison.Ordinal);
+    }
+
+    // Task 764: the template "Pool run report" fills the event trigger, the model and 15 minutes, and its text is the prompt doc.
+    [Fact]
+    public void The_Pool_run_report_template_fills_the_event_trigger_model_and_time_limit_and_matches_its_doc()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            console.log(JSON.stringify({
+              pool: m.templateFill('pool-run-report'), nightly: m.templateFill('nightly-docs'), missing: m.templateFill('nope'),
+              label: m.TEMPLATES.find(t => t.key === 'pool-run-report')?.label,
+              triggerOf: m.triggerOf(m.templateFill('pool-run-report')),
+              eventKinds: m.EVENT_KINDS.map(e => e[0]),
+            }));
+            """);
+        if (r is not { } v) return;
+        var pool = v.GetProperty("pool");
+        Assert.Equal("Pool run report", pool.GetProperty("name").GetString());
+        Assert.Equal("pool-run-finished", pool.GetProperty("eventKind").GetString());
+        Assert.Equal("claude-sonnet-5-5", pool.GetProperty("model").GetString());
+        Assert.Equal(15, pool.GetProperty("timeLimitMinutes").GetInt32());
+        Assert.False(pool.TryGetProperty("repeat", out _));
+        Assert.Equal("event", v.GetProperty("triggerOf").GetString());
+        Assert.Contains("pool-run-finished", v.GetProperty("eventKinds").EnumerateArray().Select(x => x.GetString()));
+
+        // The time-based templates fill as before: no event, model or limit.
+        var nightly = v.GetProperty("nightly");
+        Assert.Equal("daily", nightly.GetProperty("repeat").GetString());
+        Assert.Equal("03:00", nightly.GetProperty("at").GetString());
+        Assert.False(nightly.TryGetProperty("eventKind", out _));
+        Assert.False(nightly.TryGetProperty("model", out _));
+        Assert.False(nightly.TryGetProperty("timeLimitMinutes", out _));
+        Assert.Equal(JsonValueKind.Null, v.GetProperty("missing").ValueKind);
+
+        // The doc's text below the line is the template's prompt, and it keeps to the three allowed commands.
+        var prompt = pool.GetProperty("prompt").GetString()!;
+        var doc = File.ReadAllText(DocPath("docs/schedules/pool-run-report.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(prompt, doc[(doc.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim());
+        foreach (var command in new[] { "autopilot pool status --project dev-autopilot", "autopilot runs --project dev-autopilot", "autopilot task list --project dev-autopilot" })
+        {
+            Assert.Contains(command, prompt, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("start with the word blocked", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("autopilot task show", prompt, StringComparison.Ordinal);
+        Assert.Equal(-1, prompt.IndexOfAny(['"', '\'', '`', '$', '|', ';', '&', '>', '<']));
+    }
+
+    [Fact]
+    public void Choosing_the_Pool_run_report_template_opens_the_form_with_the_event_model_and_15_minutes()
+    {
+        var api = Api.Replace("mcpServers: [], claudeApp, schedules };", "mcpServers: [], claudeApp: null, schedules: [] };", StringComparison.Ordinal);
+        Assert.NotEqual(Api, api);
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            find(view, e => e.tag === 'button' && e.attrs['data-template'] === 'pool-run-report')[0].listeners.click();
+            await flush();
+            const panel = find(view, e => has(e, 'auto-panel'))[0];
+            const byId = id => find(panel, e => e.attrs.id === id)[0];
+            const selected = id => find(byId(id), e => e.tag === 'option' && e.selected).map(e => e.value);
+            console.log(JSON.stringify({
+              trigger: selected('auto-trigger'), event: selected('auto-event'),
+              model: byId('auto-model').value, limit: byId('auto-limit').value, name: byId('auto-name').value,
+              prompt: text(byId('auto-prompt')),
+              shown: find(panel, e => has(e, 'f') && !('hidden' in e.attrs)).map(e => text(e.kids[0])),
+            }));
+            stop();
+            """, api);
+        if (r is not { } v) return;
+        Assert.Equal(["event"], v.GetProperty("trigger").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(["pool-run-finished"], v.GetProperty("event").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal("claude-sonnet-5-5", v.GetProperty("model").GetString());
+        Assert.Equal("15", v.GetProperty("limit").GetString());
+        Assert.Equal("Pool run report", v.GetProperty("name").GetString());
+        Assert.Contains("blocked", v.GetProperty("prompt").GetString(), StringComparison.Ordinal);
+        Assert.Contains("Event", v.GetProperty("shown").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    // Task 765: the template "Stale task triage" replaces "Stale task reminder"; its prompt is the one in the docs file.
+    [Fact]
+    public void The_Stale_task_triage_template_runs_on_Mondays_at_nine_and_matches_its_doc()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            console.log(JSON.stringify({
+              fill: m.templateFill('stale-tasks'),
+              labels: m.TEMPLATES.map(t => t.label), names: m.TEMPLATES.map(t => t.name),
+            }));
+            """);
+        if (r is not { } v) return;
+        var fill = v.GetProperty("fill");
+        Assert.Equal("Stale task triage", fill.GetProperty("name").GetString());
+        Assert.Equal("mon", fill.GetProperty("repeat").GetString());
+        Assert.Equal("09:00", fill.GetProperty("at").GetString());
+        Assert.Equal("claude-sonnet-5-5", fill.GetProperty("model").GetString());
+        Assert.Equal(20, fill.GetProperty("timeLimitMinutes").GetInt32());
+        Assert.DoesNotContain("Stale task reminder", v.GetProperty("labels").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("Stale task reminder", v.GetProperty("names").EnumerateArray().Select(x => x.GetString()));
+
+        var prompt = fill.GetProperty("prompt").GetString()!;
+        var doc = File.ReadAllText(DocPath("docs/schedules/stale-task-triage.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(prompt, doc[(doc.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim());
+        Assert.Contains("14 days", prompt, StringComparison.Ordinal);
+        Assert.Contains("not in the pool", prompt, StringComparison.Ordinal);
+        Assert.Contains("keep, close or split", prompt, StringComparison.Ordinal);
+        Assert.Contains("You may not change any task", prompt, StringComparison.Ordinal);
+        foreach (var command in new[] { "autopilot task list --project dev-autopilot", "autopilot task show <number> --project dev-autopilot", "autopilot pool status --project dev-autopilot" })
+        {
+            Assert.Contains(command, prompt, StringComparison.Ordinal);
+        }
+
+        foreach (var write in new[] { "task comment", "task add", "task close", "pool add", "pool move", "task move" })
+        {
+            Assert.DoesNotContain(write, prompt, StringComparison.Ordinal);
+        }
+
+        var header = doc[..doc.IndexOf("\n---\n", StringComparison.Ordinal)];
+        Assert.Contains("autopilot schedule on stale-task-triage --project dev-autopilot", header, StringComparison.Ordinal);
+        Assert.Contains("Monday at 09:00", header, StringComparison.Ordinal);
+        Assert.Contains("$0.3-0.6 a week", header, StringComparison.Ordinal);
+    }
+
+    // Task 766: the template "GitHub intake" fills weekdays 08:00, Sonnet 5.5 and 10 minutes, and its text is the prompt doc.
+    [Fact]
+    public void The_GitHub_intake_template_fills_weekdays_0800_model_and_limit_and_matches_its_doc()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const m = await import('./automations-model.js');
+            console.log(JSON.stringify({ fill: m.templateFill('github-intake'), label: m.TEMPLATES.find(t => t.key === 'github-intake')?.label }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("GitHub intake", v.GetProperty("label").GetString());
+        var fill = v.GetProperty("fill");
+        Assert.Equal("GitHub intake", fill.GetProperty("name").GetString());
+        Assert.Equal("weekdays", fill.GetProperty("repeat").GetString());
+        Assert.Equal("08:00", fill.GetProperty("at").GetString());
+        Assert.Equal("claude-sonnet-5-5", fill.GetProperty("model").GetString());
+        Assert.Equal(10, fill.GetProperty("timeLimitMinutes").GetInt32());
+        var prompt = fill.GetProperty("prompt").GetString()!;
+        var doc = File.ReadAllText(DocPath("docs/schedules/github-intake.md")).Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Equal(prompt, doc[(doc.IndexOf("\n---\n", StringComparison.Ordinal) + 5)..].Trim().Replace("\n", " ", StringComparison.Ordinal));
+        Assert.Contains("autopilot intake github --project dev-autopilot", prompt, StringComparison.Ordinal);
+        Assert.Contains("blocked", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Choosing_the_GitHub_intake_template_opens_the_form_with_weekdays_0800_model_and_10_minutes()
+    {
+        var api = Api.Replace("mcpServers: [], claudeApp, schedules };", "mcpServers: [], claudeApp: null, schedules: [] };", StringComparison.Ordinal);
+        Assert.NotEqual(Api, api);
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            find(view, e => e.tag === 'button' && e.attrs['data-template'] === 'github-intake')[0].listeners.click();
+            await flush();
+            const panel = find(view, e => has(e, 'auto-panel'))[0];
+            const byId = id => find(panel, e => e.attrs.id === id)[0];
+            console.log(JSON.stringify({
+              name: byId('auto-name').value, model: byId('auto-model').value, limit: byId('auto-limit').value,
+              at: byId('auto-at').value, prompt: text(byId('auto-prompt')),
+            }));
+            stop();
+            """, api);
+        if (r is not { } v) return;
+        Assert.Equal("GitHub intake", v.GetProperty("name").GetString());
+        Assert.Equal("claude-sonnet-5-5", v.GetProperty("model").GetString());
+        Assert.Equal("10", v.GetProperty("limit").GetString());
+        Assert.Equal("08:00", v.GetProperty("at").GetString());
+        Assert.Contains("autopilot intake github --project dev-autopilot", v.GetProperty("prompt").GetString(), StringComparison.Ordinal);
+    }
+
+    private static string DocPath(string relative)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            var path = Path.Combine(dir.FullName, relative);
+            if (File.Exists(path)) return path;
+            dir = dir.Parent;
+        }
+
+        throw new FileNotFoundException(relative);
     }
 }

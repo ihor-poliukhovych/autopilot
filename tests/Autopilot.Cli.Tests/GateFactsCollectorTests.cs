@@ -107,6 +107,38 @@ public sealed class GateFactsCollectorTests
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
     }
 
+    [Fact]
+    public async Task A_docs_only_change_with_scope_affected_builds_base_and_head_and_runs_no_tests()
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        Directory.CreateDirectory(Path.Combine(agentWorktree, "docs"));
+        File.WriteAllText(Path.Combine(agentWorktree, "docs", "GATE.md"), "text\n");
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "docs");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+
+        // The test command fails when it runs: a docs-only change must not run it.
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test-that-must-not-run" },
+        };
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.BuildSucceeded);
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Equal(input.Tests.TestCountBefore, input.Tests.TestCountAfter);
+        Assert.Equal(0, input.Tests.SkipsAdded);
+        Assert.Contains("tests skipped: only documentation changed", input.Tests.Log, StringComparison.Ordinal);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(input.Tests.Log, "== gate-(head|base) \\(").Count);
+        Assert.DoesNotContain("--logger trx", input.Tests.Log, StringComparison.Ordinal);
+        var decision = MergeGate.Evaluate(input, config);
+        Assert.DoesNotContain(decision.Findings, f => f.RuleId is "tests.count" or "tests.pass");
+    }
+
     private static async Task<(CheckoutRun Run, string Log)> RunWithSetupAsync(string? setup)
     {
         using var repo = await TestRepo.CreateAsync(Files(Trx(1, 0)));
@@ -407,6 +439,98 @@ public sealed class GateFactsCollectorTests
         Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build", "test2", "1"));
         Assert.NotEqual(key, GateFactsCollector.BaseCacheKey("abc", "build", "test", "2"));
         Assert.Matches("^[0-9a-f]{32}$", key);
+    }
+
+    [Fact]
+    public void Cache_key_is_the_v3_text_so_a_v2_entry_is_never_used()
+    {
+        static string Key(string version) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes($"{version}\nabc\nbuild\ntest\n1")))[..32];
+
+        var key = GateFactsCollector.BaseCacheKey("abc", "build", "test", "1");
+
+        Assert.Equal(Key("gate-base/v3"), key);
+        Assert.NotEqual(Key("gate-base/v2"), key);
+    }
+
+    private static string NamedTrx(params string[] names) => Trx(names.Length, 0).Replace(
+        "</TestRun>",
+        $"<Results>{string.Concat(names.Select(n => $"<UnitTestResult testName=\"{n}\" outcome=\"Passed\" />"))}</Results></TestRun>",
+        StringComparison.Ordinal);
+
+    [Fact]
+    public async Task Added_and_removed_tests_come_from_base_and_branch_names_also_from_the_cache_and_are_unknown_without_them()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(NamedTrx("A.Kept", "A.Gone")));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "work", "main");
+        repo.Write("result.trx", NamedTrx("A.Kept", "A.New"));
+        await repo.Git.CommitAllAsync(repo.Root, "change");
+        var head = await repo.Git.GetCommitAsync("work");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path, ToolVersion = "1" };
+
+        var first = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        var cached = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("reused the cached result", cached.Tests.Log, StringComparison.Ordinal);
+        foreach (var input in new[] { first, cached })
+        {
+            Assert.Equal(["A.New"], input.Tests.AddedTests!);
+            Assert.Equal(["A.Gone"], input.Tests.RemovedTests!);
+        }
+
+        // An entry without names, as one written for a report that carries none.
+        var file = Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1") + ".json");
+        var entry = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        Assert.True(entry.Remove("testNames"));
+        File.WriteAllText(file, entry.ToJsonString());
+
+        var unnamed = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("reused the cached result", unnamed.Tests.Log, StringComparison.Ordinal);
+        Assert.Null(unnamed.Tests.AddedTests);
+        Assert.Null(unnamed.Tests.RemovedTests);
+        var table = Autopilot.Core.Local.GateReport.Create(unnamed, MergeGate.Evaluate(unnamed, config), config).FactsTable();
+        Assert.Contains("| Tests added | unknown |", table);
+        Assert.Contains("| Tests removed | unknown |", table);
+    }
+
+    [Fact]
+    public async Task Affected_scope_collects_test_names_on_both_sides()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        var files = TwoProjectFiles();
+        files["result.trx"] = NamedTrx("A.One");
+        using var repo = await TestRepo.CreateAsync(files);
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change lib");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test" },
+        };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.Contains("gate scope: affected", input.Tests.Log, StringComparison.Ordinal);
+        Assert.Equal(["A.One"], input.Tests.TestNamesBefore!);
+        Assert.Equal(["A.One"], input.Tests.TestNamesAfter!);
+        Assert.Empty(input.Tests.AddedTests!);
+        Assert.Empty(input.Tests.RemovedTests!);
     }
 
     private static string Slow => OperatingSystem.IsWindows() ? "ping -n 30 127.0.0.1 > nul" : "sleep 30";
@@ -760,6 +884,145 @@ public sealed class GateFactsCollectorTests
             Environment.SetEnvironmentVariable("MY_PASSED_VAR_X", null);
         }
     }
+
+    private const string NewTestFile = "tests/Demo.Tests/NewFeatureTests.cs";
+    private const string OtherTestFile = "tests/Demo.Tests/OtherTests.cs";
+
+    private static string TrxWithResults(params (string Name, string Outcome)[] results)
+    {
+        var failed = results.Count(r => r.Outcome == "Failed");
+        var items = string.Concat(results.Select(r => $"<UnitTestResult testName=\"{r.Name}\" outcome=\"{r.Outcome}\" />"));
+        return Trx(results.Length, 0, failed).Replace("</TestRun>", $"<Results>{items}</Results></TestRun>", StringComparison.Ordinal);
+    }
+
+    /// <summary>A repo whose branch adds two test classes (and a marker file, which the base lacks), plus the head commit.</summary>
+    private static async Task<(string Base, string Head)> CommitNewTestsAsync(TestRepo repo, bool withTests = true)
+    {
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("new.marker", "x");
+        if (withTests)
+        {
+            repo.Write(NewTestFile, "namespace Demo.Tests; public class NewFeatureTests { }\n");
+            repo.Write(OtherTestFile, "namespace Demo.Tests; public class OtherTests { }\n");
+        }
+
+        return (baseCommit, (await repo.Git.CommitAllAsync(repo.Root, "add tests"))!);
+    }
+
+    private static string BuildFailingOnBaseWith(string how) =>
+        $"if exist tests\\Demo.Tests\\NewFeatureTests.cs if not exist new.marker {how}";
+
+    [Fact]
+    public async Task New_tests_are_run_on_a_base_worktree_and_classified_fails_or_passes()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(TrxWithResults(
+            ("Demo.Tests.NewFeatureTests.Works", "Failed"), ("Demo.Tests.OtherTests.Fine", "Passed"))));
+        var (baseCommit, head) = await CommitNewTestsAsync(repo);
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        var result = input.Tests.NewTestsOnBase;
+        Assert.NotNull(result);
+        Assert.Equal(BaseTestOutcome.FailsOnBase, Assert.Single(result, r => r.ClassName == "NewFeatureTests").Outcome);
+        Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(result, r => r.ClassName == "OtherTests").Outcome);
+        Assert.Equal(NewTestFile, Assert.Single(result, r => r.ClassName == "NewFeatureTests").File);
+        Assert.Contains("gate-basetests", input.Tests.Log);
+        Assert.Contains("--filter \"FullyQualifiedName~NewFeatureTests|FullyQualifiedName~OtherTests\"", input.Tests.Log);
+        Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task New_tests_that_do_not_build_on_the_base_are_DoesNotBuildOnBase()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var (baseCommit, head) = await CommitNewTestsAsync(repo);
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = BuildFailingOnBaseWith("exit /b 1"), Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
+        Assert.NotNull(input.Tests.NewTestsOnBase);
+        Assert.All(input.Tests.NewTestsOnBase, r => Assert.Equal(BaseTestOutcome.DoesNotBuildOnBase, r.Outcome));
+        Assert.Equal(2, input.Tests.NewTestsOnBase.Count);
+        Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task A_timeout_of_the_new_tests_step_is_recorded_and_does_not_stop_the_gate()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var (baseCommit, head) = await CommitNewTestsAsync(repo);
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = BuildFailingOnBaseWith("ping -n 30 127.0.0.1 > nul"), Test = "dotnet test" } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { CommandTimeoutOverride = TimeSpan.FromSeconds(3) };
+
+        var input = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
+        Assert.NotNull(input.Tests.NewTestsOnBase);
+        Assert.All(input.Tests.NewTestsOnBase, r => Assert.Equal(BaseTestOutcome.DoesNotBuildOnBase, r.Outcome));
+        Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task An_error_making_the_base_worktree_skips_the_step_without_throwing()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var (baseCommit, head) = await CommitNewTestsAsync(repo);
+        // A file where the worktree should go: git cannot add the worktree there.
+        Directory.CreateDirectory(repo.WorktreeRoot);
+        File.WriteAllText(Path.Combine(repo.WorktreeRoot, GateFactsCollector.InternalName("001", "gate-basetests")), "in the way");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
+        Assert.Null(input.Tests.NewTestsOnBase);
+        Assert.Contains("gate-basetests: skipped", input.Tests.Log);
+    }
+
+    [Fact]
+    public async Task New_tests_on_base_is_null_and_nothing_runs_when_the_branch_has_no_test_files()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var (baseCommit, head) = await CommitNewTestsAsync(repo, withTests: false);
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Null(input.Tests.NewTestsOnBase);
+        Assert.DoesNotContain("gate-basetests", input.Tests.Log);
+    }
 }
 
 public sealed class TrxTestCountsTests
@@ -811,6 +1074,58 @@ public sealed class TrxTestCountsTests
         using var temp = new TempFolder();
         Assert.False(TrxTestCounts.Read(temp.Path, DateTime.MinValue).Found);
         Assert.False(TrxTestCounts.Read(temp.Combine("missing"), DateTime.MinValue).Found);
+    }
+
+    private static string Results(params string[] names) =>
+        $"""
+        <TestRun><Results>{string.Concat(names.Select(n => $"<UnitTestResult testName='{n}' outcome='Passed' />"))}</Results>
+        <ResultSummary><Counters total="{names.Length}" /></ResultSummary></TestRun>
+        """;
+
+    [Fact]
+    public void Test_names_of_one_file_are_listed_without_theory_arguments()
+    {
+        using var temp = new TempFolder();
+        temp.Write("one.trx", Results("N.A.First", "N.A.Theory(x: 1)", "N.A.Theory(x: 2)"));
+
+        Assert.Equal(["N.A.First", "N.A.Theory"], TrxTestCounts.TestNames(temp.Path, DateTime.MinValue)!);
+    }
+
+    [Fact]
+    public void Test_names_of_several_files_are_joined_and_a_duplicate_counts_once()
+    {
+        using var temp = new TempFolder();
+        temp.Write("a/one.trx", Results("N.A.Same", "N.A.Same", "N.A.First"));
+        temp.Write("b/two.trx", Results("N.A.Same", "N.B.Second"));
+
+        Assert.Equal(["N.A.First", "N.A.Same", "N.B.Second"], TrxTestCounts.TestNames(temp.Path, DateTime.MinValue)!);
+    }
+
+    [Fact]
+    public void A_short_test_name_gets_the_class_of_its_definition()
+    {
+        using var temp = new TempFolder();
+        temp.Write("ms.trx", """
+            <TestRun>
+              <Results><UnitTestResult testId="1" testName="Adds" /><UnitTestResult testId="2" testName="Adds" /></Results>
+              <TestDefinitions>
+                <UnitTest id="1"><TestMethod className="N.CalcTests" name="Adds" /></UnitTest>
+                <UnitTest id="2"><TestMethod className="N.SumTests, Some.Assembly" name="Adds" /></UnitTest>
+              </TestDefinitions>
+              <ResultSummary><Counters total="2" /></ResultSummary>
+            </TestRun>
+            """);
+
+        Assert.Equal(["N.CalcTests.Adds", "N.SumTests.Adds"], TrxTestCounts.TestNames(temp.Path, DateTime.MinValue)!);
+    }
+
+    [Fact]
+    public void Test_names_of_an_empty_or_missing_folder_are_unknown()
+    {
+        using var temp = new TempFolder();
+
+        Assert.Null(TrxTestCounts.TestNames(temp.Path, DateTime.MinValue));
+        Assert.Null(TrxTestCounts.TestNames(temp.Combine("missing"), DateTime.MinValue));
     }
 
     [Fact]

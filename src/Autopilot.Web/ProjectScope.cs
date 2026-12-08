@@ -104,7 +104,7 @@ public sealed class ProjectScopes(WebUiOptions options)
 {
     public ProjectScope Get(string key)
     {
-        var project = new ProjectRegistry(options.Workspace).Get(key)
+        var project = new ProjectRegistry(options.Workspace).Resolve(key)?.Project
             ?? throw new NotFoundException($"There is no project \"{key}\".");
         return new ProjectScope(options, project);
     }

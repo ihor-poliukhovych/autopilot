@@ -55,6 +55,12 @@ public sealed record ProjectDraft
     public double MaxSourceLinesChanged { get; init; } = 150;
     public bool RequireTestChange { get; init; } = true;
 
+    /// <summary>gate.preset: a name from gate.presets. Null keeps the saved name; empty clears it.</summary>
+    public string? GatePreset { get; init; }
+
+    /// <summary>The presets the page offers (gate.presets). Read only: saving ignores it.</summary>
+    public IReadOnlyDictionary<string, GatePreset>? GatePresets { get; init; }
+
     /// <summary>Glob patterns that mark a test file. Null keeps the saved list.</summary>
     public IReadOnlyList<string>? TestPaths { get; init; }
 
@@ -117,6 +123,8 @@ public sealed record ProjectDraft
             MaxFilesChanged = config.Gate.MaxFilesChanged,
             MaxSourceLinesChanged = config.Gate.MaxSourceLinesChanged,
             RequireTestChange = config.Gate.RequireTestChange,
+            GatePreset = config.Gate.Preset ?? string.Empty,
+            GatePresets = config.Gate.Presets,
             TestPaths = config.Gate.TestPaths,
             BranchTemplate = config.BranchTemplate,
             CommitTemplate = config.CommitTemplate,
@@ -129,6 +137,23 @@ public sealed record ProjectDraft
 
     private static int ToLimit(double value) =>
         double.IsNaN(value) ? 0 : (int)Math.Clamp(Math.Round(value), int.MinValue, int.MaxValue);
+
+    /// <summary>
+    /// The preset and the two limits of the draft. A limit the project did not set and the person did not touch keeps
+    /// following the preset; a number equal to the preset's (or the default) is not written.
+    /// </summary>
+    private GateConfig GateOf(GateConfig current)
+    {
+        var preset = GatePreset is null ? current.Preset : (string.IsNullOrWhiteSpace(GatePreset) ? null : GatePreset.Trim());
+        var files = ToLimit(MaxFilesChanged);
+        var lines = ToLimit(MaxSourceLinesChanged);
+        return Core.Gate.GateLimitResolver.DropRedundant(current with
+        {
+            Preset = preset,
+            ConfiguredMaxFilesChanged = current.ConfiguredMaxFilesChanged is null && files == current.MaxFilesChanged ? null : files,
+            ConfiguredMaxSourceLinesChanged = current.ConfiguredMaxSourceLinesChanged is null && lines == current.MaxSourceLinesChanged ? null : lines,
+        });
+    }
 
     /// <summary>Applies the draft onto <paramref name="current"/>; settings the draft does not cover are kept.</summary>
     public AutopilotConfig ApplyTo(AutopilotConfig current)
@@ -191,10 +216,8 @@ public sealed record ProjectDraft
             Trust = Trust,
             Pipeline = Pipeline?.Trim() ?? string.Empty,
             RepoAssets = RepoAssets,
-            Gate = current.Gate with
+            Gate = GateOf(current.Gate) with
             {
-                MaxFilesChanged = ToLimit(MaxFilesChanged),
-                MaxSourceLinesChanged = ToLimit(MaxSourceLinesChanged),
                 RequireTestChange = RequireTestChange,
                 TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },

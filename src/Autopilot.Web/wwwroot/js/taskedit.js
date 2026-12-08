@@ -38,7 +38,7 @@ export function isSaveKey(ev) {
  * Try again / Copy my text / Reload and compare. `clipboard` ({ writeText }) and `onReload()` are injectable.
  */
 export function renderShell(id, { store, state = 'open', readOnly = false, onSave, history = [], comments = [], project, postComment,
-  isNew = false, actions = {}, onCreated, onTriage, onAddToPool, confirm, version = null, onReload,
+  isNew = false, actions = {}, onCreated, version = null, onReload,
   clipboard = globalThis.navigator?.clipboard, phone = isPhoneLayout(), tracker = readOnly, trackerUrl = null, onBack,
   markers = {}, imageProject = project, lastSyncedAt = null, openTracker, spec = null, issue = null } = {}) {
   // The Spec tab (and, on the phone, the Spec section) shows when the task detail carried a spec summary.
@@ -58,7 +58,7 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
     ? createSaveFlow({ store: changes, readOnly, version, getState: () => head?.mode.state, send: body => actions.save(head.mode.number, body) })
     : null;
   head = editHeader({
-    store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, onTriage, onAddToPool, confirm, saver, multiline: phone,
+    store: changes, number: isNew ? null : id, state, readOnly, onSave, isNew, saver, multiline: phone,
     trackerUrl, issue, ...(openTracker ? { openTracker } : {}),
     onCreate: actions.create && (() => actions.create({ title: changes.get('title'), text: changes.get('text'), labels: changes.get('labels') })),
     onCreated: task => {
@@ -66,9 +66,6 @@ export function renderShell(id, { store, state = 'open', readOnly = false, onSav
       if (task && task.number !== undefined && task.number !== null) page.setAttribute('data-task', String(task.number));
       onCreated?.(task);
     },
-    // Only handlers the caller really supplies reach the header; a missing one disables its button.
-    onClose: actions.close && (number => actions.close(number)),
-    onReopen: actions.reopen && (number => actions.reopen(number)),
   });
   // The side-panel chips (or the store lists while the panel has none) are what the 'Read from the text' strip compares with.
   const list = (chips, get, name) => (chips ? chips[get]() : Array.isArray(changes.get(name)) ? changes.get(name) : undefined);

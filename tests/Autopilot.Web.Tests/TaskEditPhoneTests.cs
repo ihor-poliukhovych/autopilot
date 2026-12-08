@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Phone layout of the task edit page (js/taskedit-phone.js): run in Node on a tiny fake DOM, CSS read as text.</summary>
-public sealed class TaskEditPhoneTests
+public sealed class TaskEditPhoneTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -30,29 +30,19 @@ public sealed class TaskEditPhoneTests
         const texts = el => el.children.map(c => c.textContent);
         """;
 
-    private static JsonElement? Run(string body)
+    private readonly NodeRunner node;
+
+    public TaskEditPhoneTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
     {
-        string Uri(string f) => new Uri(WwwrootFiles.FullPath("js/" + f)).AbsoluteUri;
+        string Uri(string f) => NodeRunner.Wwwroot("js/" + f);
         var script = FakeDom + $"\nconst S = await import('{Uri("taskedit-store.js")}'); const P = await import('{Uri("taskedit-phone.js")}');"
             + $" const T = await import('{Uri("taskedit.js")}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+        return node.RunJson(script);
     }
 
     private const string Mk = "const mk = () => S.createChangeStore({ title: { label: 'Title', value: 'Sample task' }, text: { label: 'Text', value: 'Some text' }, labels: { label: 'Labels', value: ['ui'] } });\n";
-
-    private static string Css() => File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n");
 
     [Fact]
     public void DefaultOpen_opens_Text_and_sections_with_an_error_or_changed_marker_only()
@@ -72,12 +62,11 @@ public sealed class TaskEditPhoneTests
     }
 
     [Fact]
-    public void MoreItems_list_pool_triage_close_and_the_tracker_link_only_for_tracker_projects()
+    public void MoreItems_list_only_the_tracker_link_and_only_for_tracker_projects_and_no_run_action()
     {
-        var r = Run("const l = o => P.moreItems(o).map(i => i.label); console.log(JSON.stringify([l({}), l({ tracker: true }), l({ closed: true })]));");
+        var r = Run("const l = o => P.moreItems(o).map(i => i.label); console.log(JSON.stringify([l({}), l({ tracker: true })]));");
         if (r is null) return;
-        Assert.Equal("[[\"Add to pool\",\"Triage again\",\"Close task\"],[\"Add to pool\",\"Triage again\",\"Close in tracker\",\"Open in tracker\"],[\"Add to pool\",\"Triage again\",\"Reopen task\"]]",
-            r.Value.GetRawText());
+        Assert.Equal("[[],[\"Open in tracker\"]]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -126,41 +115,36 @@ public sealed class TaskEditPhoneTests
     }
 
     [Fact]
-    public void Bottom_bar_has_Discard_Triage_Save_and_More_and_reuses_the_header_rules()
+    public void Bottom_bar_has_Discard_and_Save_no_run_action_and_reuses_the_header_rules()
     {
         var r = Run(Mk + "const s = mk(); let saved = 0; const e = T.renderShell(7, { phone: true, store: s, onSave: async () => { saved++; } });"
-            + " const bar = e.find('te-bottombar'); const o = [texts(bar), bar.find('te-save').disabled, bar.find('te-discard').disabled, bar.find('te-bar-triage').disabled];"
+            + " const bar = e.find('te-bottombar'); const o = [texts(bar), bar.find('te-save').disabled, bar.find('te-discard').disabled, bar.find('te-bar-triage')];"
             + " s.set('title', 'Other'); o.push(bar.find('te-save').disabled, e.find('te-unsaved').textContent); await bar.find('te-save').click(); o.push(saved, s.isDirty());"
             + " console.log(JSON.stringify(o));");
         if (r is null) return;
-        Assert.Equal("[[\"Discard\",\"Triage\",\"Save\",\"More\"],true,true,true,false,\"Unsaved: Title\",1,false]", r.Value.GetRawText());
+        Assert.Equal("[[\"Discard\",\"Save\"],true,true,null,false,\"Unsaved: Title\",1,false]", r.Value.GetRawText());
     }
 
     [Fact]
-    public void More_sheet_lists_the_items_and_Close_task_asks_first()
+    public void Non_tracker_phone_page_has_no_More_button_and_no_run_action_in_the_sheet()
     {
-        var r = Run(Mk + "let closed = 0; let asked = 0; let triaged = 0; let pooled = 0;"
-            + " const e = T.renderShell(7, { phone: true, store: mk(), confirm: async () => { asked++; return true; }, onTriage: async () => { triaged++; }, onAddToPool: async () => { pooled++; },"
-            + " actions: { close: async () => { closed++; } } });"
-            + " const sheet = e.find('te-sheet-layer'); const o = [sheet.hidden]; await e.find('te-more').click();"
-            + " o.push(sheet.hidden, texts(e.find('te-sheet').children[0]), e.find('te-sheet-tracker'));"
-            + " await e.find('te-sheet-triage').click(); o.push(sheet.hidden, triaged); await e.find('te-more').click(); await e.find('te-sheet-add-pool').click(); o.push(pooled);"
-            + " await e.find('te-more').click(); await e.find('te-sheet-close').click(); o.push(asked, closed, e.find('te-state').textContent);"
-            + " await e.find('te-more').click(); o.push(texts(e.find('te-sheet').children[0])[2]); await e.find('te-sheet-cancel').click(); o.push(sheet.hidden);"
+        var r = Run(Mk + "const e = T.renderShell(7, { phone: true, store: mk(), state: 'closed' });"
+            + " const sheet = e.find('te-sheet-layer'); const o = [sheet.hidden, e.find('te-bottombar').find('te-more'), e.find('te-sheet-triage'), e.find('te-sheet-add-pool'), e.find('te-sheet-close')];"
+            + " await e.phone.openSheet(); o.push(sheet.hidden, texts(e.find('te-sheet').children[0]), e.find('te-sheet-tracker')); await e.find('te-sheet-cancel').click(); o.push(sheet.hidden);"
             + " console.log(JSON.stringify(o));");
         if (r is null) return;
-        Assert.Equal("[true,false,[\"Add to pool\",\"Triage again\",\"Close task\"],null,true,1,1,1,1,\"Closed\",\"Reopen task\",true]", r.Value.GetRawText());
+        Assert.Equal("[true,null,null,null,null,false,[],null,true]", r.Value.GetRawText());
     }
 
     [Fact]
-    public void Tracker_project_keeps_title_and_text_read_only_adds_Open_in_tracker_and_keeps_triage_and_pool()
+    public void Tracker_project_keeps_title_and_text_read_only_adds_Open_in_tracker_and_has_no_run_action()
     {
-        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { phone: true, store: s, readOnly: true, trackerUrl: 'https://tracker.example/7', onTriage: async () => {}, onAddToPool: async () => {} });"
+        var r = Run(Mk + "const s = mk(); const e = T.renderShell(7, { phone: true, store: s, readOnly: true, trackerUrl: 'https://tracker.example/7' });"
             + " const t = e.find('te-title'); t.value = 'Changed'; t.fire('input'); await e.find('te-more').click(); const link = e.find('te-sheet-tracker');"
             + " console.log(JSON.stringify([t.readOnly, e.editor.textarea.readOnly, s.isDirty(), texts(e.find('te-sheet').children[0]), link.tagName, link.getAttribute('href'),"
-            + " e.find('te-sheet-triage').disabled, e.find('te-sheet-add-pool').disabled, e.find('te-bar-triage').disabled]));");
+            + " e.find('te-sheet-triage'), e.find('te-sheet-add-pool'), e.find('te-bar-triage')]));");
         if (r is null) return;
-        Assert.Equal("[true,true,false,[\"Add to pool\",\"Triage again\",\"Close in tracker\",\"Open in tracker\"],\"a\",\"https://tracker.example/7\",false,false,false]", r.Value.GetRawText());
+        Assert.Equal("[true,true,false,[\"Open in tracker\"],\"a\",\"https://tracker.example/7\",null,null,null]", r.Value.GetRawText());
     }
 
     [Fact]
@@ -175,23 +159,26 @@ public sealed class TaskEditPhoneTests
     [Fact]
     public void Phone_css_is_scoped_sticky_safe_area_padded_44px_and_tokened()
     {
-        var css = Css();
-        var start = css.IndexOf("/* Task edit, phone layout", StringComparison.Ordinal);
-        Assert.True(start >= 0);
-        var end = css.IndexOf(".stepper {", start, StringComparison.Ordinal);
-        var block = css[start..end];
-        Assert.Matches(@"\.te-bottombar \{[^}]*position: sticky; bottom: 0;[^}]*env\(safe-area-inset-bottom\)", block);
-        Assert.Matches(@"\.te-sheet \{[^}]*env\(safe-area-inset-bottom\)", block);
-        Assert.Matches(@"\.te-bottombar button \{[^}]*flex: 1 1 0;[^}]*min-height: var\(--h-touch\)", block);
-        Assert.Contains(".te-bottombar .te-save { flex: 2 1 0;", block);
-        Assert.Matches(@"\.te-page\.is-phone button, [^{]*\{ min-height: var\(--h-touch\); \}", block);
-        Assert.Matches(@"\.te-sheet-item \{[^}]*min-height: var\(--h-touch\)", block);
-        Assert.Matches(@"\.te-back \{[^}]*min-height: var\(--h-touch\)", block);
+        var css = CssSheet.Load();
+        Assert.Equal("sticky", css.Value(".te-bottombar", "position"));
+        Assert.Equal("0", css.Value(".te-bottombar", "bottom"));
+        Assert.Contains("env(safe-area-inset-bottom)", string.Join(" ", css.For(".te-bottombar").SelectMany(r => r.Declarations.Select(d => d.Value))));
+        Assert.Contains("env(safe-area-inset-bottom)", string.Join(" ", css.For(".te-sheet").SelectMany(r => r.Declarations.Select(d => d.Value))));
+        Assert.Equal("1 1 0", css.Value(".te-bottombar button", "flex"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-bottombar button", "min-height"));
+        Assert.StartsWith("2 1 0", css.Value(".te-bottombar .te-save", "flex"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-page.is-phone button", "min-height"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-sheet-item", "min-height"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-back", "min-height"));
         // Colours come only from the theme tokens, so light and dark both work.
-        Assert.DoesNotMatch(new Regex(@"#[0-9a-fA-F]{3,8}\b|rgba?\("), block);
-        // Desktop selectors are not restyled: shared ones are only touched under .te-page.is-phone.
-        Assert.DoesNotContain("\n.te-head {", block);
-        Assert.DoesNotContain("\n.te-header {", block);
-        Assert.DoesNotContain("\n.te-columns", block);
+        Assert.Empty(css.RawColours(@"is-phone|\.te-(bottombar|sheet|back|taskbar|accordion)", includeRgb: true));
+        // Desktop selectors are not restyled by the phone rules (they sit between .te-bottombar and .stepper in the sheet):
+        // the shared ones are only touched under .te-page.is-phone.
+        var first = css.Rules.ToList().FindIndex(r => r.Selectors.Any(s => s.StartsWith(".te-bottombar", StringComparison.Ordinal)));
+        Assert.True(first >= 0);
+        var last = css.Rules.ToList().FindIndex(first, r => r.Selectors.Contains(".stepper"));
+        Assert.True(last > first);
+        var phoneRules = css.Rules.Skip(first).Take(last - first).ToList();
+        Assert.DoesNotContain(phoneRules, r => r.Selectors.Any(s => s is ".te-head" or ".te-header" || s.StartsWith(".te-columns", StringComparison.Ordinal)));
     }
 }

@@ -4,6 +4,7 @@
 same services as the command line: the pages call the same code for the task list, the pool,
 runs, schedule, settings and the `doctor` checks. Nothing runs in the cloud, nothing is
 loaded from the internet, and the page works offline.
+The names of the tabs and the words Autopilot uses are in the [glossary](VOCABULARY.md).
 
 ```powershell
 autopilot ui                       # http://localhost:<port>, opens the browser

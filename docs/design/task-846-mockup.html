@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 846 mockup: one action language (Pool, Settings, Inbox)</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (see docs/ui-tokens.md). Scoped so light and dark sit side by side. */
+.light {
+  --page:#faf9f8; --surface:#ffffff; --raised:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9;
+  --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --blue-hover:#106ebe; --link:#0062ad;
+  --green:#107c10; --amber:#c87d0a; --amber-text:#8a5300; --red:#c4314b; --violet:#8764b8; --unlit:#c8c6c4;
+  --sel:rgba(0,120,212,.08);
+  --shadow:0 1px 2px rgba(0,0,0,.06); --pop:0 8px 24px rgba(0,0,0,.14);
+}
+.dark {
+  --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --line:#3b3a39; --line-soft:#323130;
+  --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3;
+  --green:#54b054; --amber:#f1a940; --amber-text:#f1a940; --red:#e05a52; --violet:#b4a0e5; --unlit:#605e5c;
+  --sel:rgba(79,163,227,.10);
+  --shadow:0 1px 2px rgba(0,0,0,.4); --pop:0 8px 24px rgba(0,0,0,.5);
+}
+.light, .dark {
+  --blue-soft:color-mix(in srgb, var(--blue) 14%, transparent);
+  --green-soft:color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft:color-mix(in srgb, var(--amber) 16%, transparent);
+  --red-soft:color-mix(in srgb, var(--red) 12%, transparent);
+  --sans:Overpass, "Segoe UI", system-ui, sans-serif;
+  --h-control:32px; --h-touch:44px; --radius-panel:8px; --radius-control:6px; --radius-pill:999px;
+  --fs-body:13px; --fs-sm:12px; --fs-label:10.5px;
+  background:var(--page); color:var(--text); font:14px/1.45 var(--sans);
+}
+/* Phone width: the touch rule of app.css raises controls to 44px. */
+.phone { width:375px; --fs-body:14px; --h-control:44px; }
+.phone .bt { height:44px; min-height:44px; }
+.phone .bt.i { width:44px; }
+.phone .menu .mi { min-height:44px; align-items:center; }
+
+* { box-sizing:border-box; }
+body { margin:0; background:#8a8886; font-family:"Segoe UI", system-ui, sans-serif; }
+.doc { max-width:1360px; margin:0 auto; padding:24px; display:grid; gap:28px; }
+.doc > header, .note { background:#fff; color:#201f1e; border-radius:8px; padding:16px 20px; }
+.doc h1 { margin:0 0 6px; font-size:20px; }
+.note h2 { margin:0 0 6px; font-size:16px; }
+.note p, .note li { margin:4px 0; font-size:13px; color:#3b3a39; }
+.row { display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap; }
+.frame { border-radius:10px; overflow:hidden; box-shadow:0 2px 10px rgba(0,0,0,.25); }
+.frame-cap { font:600 11px/1 "Segoe UI", system-ui, sans-serif; letter-spacing:.04em; text-transform:uppercase; color:#fff; margin:0 0 6px; }
+.desk { width:640px; }
+
+/* Product classes (app.css) */
+.topbar { padding:14px 16px 0; min-height:40px; display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.topbar b { font-size:15px; }
+.topbar-end { margin-left:auto; display:flex; align-items:center; gap:8px; }
+.tabs { padding:0 16px; display:flex; gap:4px; margin-top:12px; border-bottom:2px solid var(--line); overflow:hidden; }
+.tabs a { display:inline-flex; align-items:center; min-height:34px; padding:8px 12px 10px; margin-bottom:-2px; color:var(--muted); text-decoration:none; border-bottom:3px solid transparent; font-weight:600; white-space:nowrap; font-size:13px; }
+.tabs a[aria-current="page"] { color:var(--text); border-bottom-color:var(--blue); }
+.tabs .count { display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 5px; margin-left:6px; border-radius:9px; background:var(--red); color:var(--surface); font-size:11px; font-weight:800; }
+.stage { padding:14px 16px 18px; display:grid; gap:10px; }
+.bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; font-size:12.5px; color:var(--muted); }
+.bar .acts { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.panel, .card { background:var(--surface); border:1px solid var(--line); border-radius:8px; box-shadow:var(--shadow); }
+.card { padding:14px 16px; }
+.card h3 { margin:0 0 8px; font-size:14px; }
+.chip { min-height:26px; display:inline-flex; align-items:center; gap:7px; padding:0 10px; border-radius:var(--radius-pill); font-size:var(--fs-sm); font-weight:600; background:var(--raised); color:var(--muted); white-space:nowrap; }
+.chip .dot { width:7px; height:7px; border:0; background:currentColor; }
+.chip.warn { background:var(--amber-soft); color:var(--amber-text); }
+.chip.run { background:var(--green-soft); color:var(--text); }
+.chip.run .dot { background:var(--green); }
+.dot { width:12px; height:12px; border-radius:50%; border:2px solid var(--unlit); background:var(--surface); display:inline-block; flex:none; }
+.dot.ok { background:var(--green); border-color:var(--green); }
+.dot.human { background:var(--amber); border-color:var(--amber); }
+.dot.wait { background:var(--red); border-color:var(--red); }
+.badge { display:inline-flex; align-items:center; padding:1px 9px; border-radius:var(--radius-pill); font-size:var(--fs-label); font-weight:600; background:var(--raised); color:var(--muted); white-space:nowrap; }
+.badge.warn { background:var(--amber-soft); color:var(--amber-text); }
+.badge.ok { background:var(--green-soft); color:var(--green); }
+a { color:var(--link); text-decoration:none; }
+a:hover { text-decoration:underline; }
+
+.bt { font:600 12px/1 var(--sans); height:28px; min-height:28px; padding:0 10px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer; border:1px solid var(--line); background:var(--surface); color:var(--text); white-space:nowrap; text-decoration:none; }
+.bt:hover:not(:disabled) { background:var(--raised); }
+.bt:focus-visible, .bt.focus { outline:2px solid var(--blue); outline-offset:2px; }
+.bt.p { background:var(--blue); border-color:var(--blue); color:var(--surface); }
+.bt.g { border-color:transparent; background:transparent; color:var(--link); padding:0 6px; }
+.bt.dz { color:var(--red); border-color:color-mix(in srgb, var(--red) 55%, var(--line)); }
+.bt.i { width:28px; padding:0; }
+.bt:disabled, .bt[aria-disabled="true"] { opacity:.45; cursor:not-allowed; }
+
+.menu-wrap { position:relative; display:inline-block; }
+.menu { position:absolute; top:34px; right:0; min-width:210px; z-index:5; background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:4px; box-shadow:var(--pop); }
+.phone .menu { top:50px; }
+.menu .mi { display:flex; justify-content:space-between; gap:12px; width:100%; padding:8px 12px; border:0; border-radius:6px; background:transparent; color:var(--text); font:13px var(--sans); text-align:left; }
+.menu .mi:first-child { background:var(--raised); }
+.menu .mi small { color:var(--faint); }
+.menu .mi.dz { color:var(--red); }
+.menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
+
+.why { font-size:var(--fs-sm); color:var(--muted); margin:6px 0 0; }
+.rows { list-style:none; margin:0; padding:0; }
+.rows li { display:flex; align-items:center; gap:10px; padding:9px 14px; border-top:1px solid var(--line-soft); font-size:var(--fs-body); }
+.rows li:first-child { border-top:0; }
+.rows .ttl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rows .id { font-weight:700; }
+.empty { text-align:center; padding:22px 16px; color:var(--muted); display:grid; gap:10px; justify-items:center; }
+.empty .icon { width:44px; height:44px; border-radius:50%; background:var(--sel); color:var(--blue); display:grid; place-items:center; font-size:1.2rem; }
+.empty h4 { margin:0; color:var(--text); font-size:14px; }
+.empty p { margin:0; font-size:13px; }
+
+.field { display:grid; gap:4px; margin:0 0 10px; font-size:13px; }
+.field label { font-weight:600; }
+.field .in { height:var(--h-control); border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--text); padding:0 10px; display:flex; align-items:center; justify-content:space-between; font-size:13px; }
+.field .meta { display:flex; gap:6px; align-items:center; font-size:var(--fs-sm); color:var(--muted); }
+.foot { display:flex; justify-content:flex-end; align-items:center; gap:10px; border-top:1px solid var(--line-soft); padding-top:10px; margin-top:4px; }
+.foot .why { margin:0 auto 0 0; }
+
+.inbox-item { padding:12px 14px; display:grid; gap:6px; }
+.inbox-item + .inbox-item { border-top:1px solid var(--line-soft); }
+.inbox-item .head { display:flex; gap:8px; align-items:center; font-size:13px; }
+.inbox-item .head b { flex:1; min-width:0; }
+.inbox-item .age { color:var(--faint); font-size:var(--fs-sm); white-space:nowrap; }
+.inbox-item p { margin:0; font-size:13px; color:var(--muted); }
+.inbox-item .acts { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+.inbox-item .acts .nav { margin-left:auto; font-size:var(--fs-sm); }
+
+.dialog { width:340px; background:var(--surface); border:1px solid var(--line); border-radius:8px; box-shadow:var(--pop); padding:16px; display:grid; gap:10px; }
+.dialog h4 { margin:0; font-size:15px; }
+.dialog p { margin:0; font-size:13px; color:var(--muted); }
+.dialog .acts { display:flex; justify-content:flex-end; gap:8px; }
+
+/* Legend */
+.legend { display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:10px; padding:14px 16px; }
+.legend div { display:grid; gap:6px; font-size:12px; color:var(--muted); }
+.mark { outline:2px dashed #c4314b; outline-offset:3px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="doc">
+
+<header>
+  <h1>Task 846: one action language</h1>
+  <p style="margin:0;font-size:13px;color:#3b3a39">A drawing only. The three worst pages are redrawn by <code>docs/knowledge/ui/actions.md</code>
+  with the <code>.bt</code> classes and tokens of <code>app.css</code>. Light and dark at desktop width, and the 375px phone width
+  with 44px targets. The sample data is made up. The audit (<code>docs/design/action-audit.md</code>) decides which three pages are
+  the worst; this drawing assumes Pool, Settings and Inbox.</p>
+</header>
+
+<!-- ============ LEGEND ============ -->
+<section>
+  <p class="frame-cap">The controls, in light and dark</p>
+  <div class="row">
+    <div class="frame light desk" style="width:660px">
+      <div class="legend">
+        <div><a href="#tasks">Open Tasks</a>Link: only goes to another page. Its label starts with "Open".</div>
+        <div><span><button class="bt p" type="button">Run pool</button></span>Primary <code>.bt.p</code>: at most one per panel, toolbar, card or dialog.</div>
+        <div><span><button class="bt" type="button">Queue</button></span>Secondary <code>.bt</code>: only when there are two real choices.</div>
+        <div><span><button class="bt i" type="button" aria-label="More actions" title="More actions">⋯</button></span>⋯ menu: the rare actions, danger last after a divider.</div>
+        <div><span><button class="bt dz" type="button">Remove project</button></span>Danger <code>.bt.dz</code>: a red outline, never filled. Always asks to confirm.</div>
+        <div><span><button class="bt g" type="button">Reset to default</button></span>Ghost <code>.bt.g</code>: only changes something in place (Show all, Undo, Reset).</div>
+        <div><span><button class="bt i" type="button" aria-label="Edit name" title="Edit name">✎</button></span>Pencil <code>.bt.i</code>: Edit, next to the text it changes.</div>
+        <div><span><button class="bt p" type="button" disabled aria-describedby="lg-why">Save</button></span><span id="lg-why">Disabled: one sentence says why. "No changes to save."</span></div>
+      </div>
+    </div>
+    <div class="frame dark desk" style="width:660px">
+      <div class="legend">
+        <div><a href="#tasks">Open Tasks</a>Link</div>
+        <div><span><button class="bt p" type="button">Run pool</button></span>Primary</div>
+        <div><span><button class="bt" type="button">Queue</button></span>Secondary</div>
+        <div><span><button class="bt i" type="button" aria-label="More actions" title="More actions">⋯</button></span>⋯ menu</div>
+        <div><span><button class="bt dz" type="button">Remove project</button></span>Danger</div>
+        <div><span><button class="bt g" type="button">Reset to default</button></span>Ghost</div>
+        <div><span><button class="bt i focus" type="button" aria-label="Edit name" title="Edit name">✎</button></span>Keyboard focus: the 2px blue ring</div>
+        <div><span><button class="bt p" type="button" disabled>Save</button></span>Disabled, with a reason next to it</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ POOL ============ -->
+<section class="note">
+  <h2>1. Pool</h2>
+  <ul>
+    <li>Before: Run pool, Edit pool, Integration branch, Unattended and the pause banner each draw their own buttons with the old
+      <code>primary</code> and <code>link</code> classes, so the toolbar shows several blue buttons.</li>
+    <li>After: the toolbar has one primary button (Run pool, or Stop pool as <code>.bt.dz</code> while it runs). The settings of the pool sit
+      under ⋯. Task numbers and "Open Tasks" are links because they only go somewhere.</li>
+    <li>Nothing is hidden without a reason: when the queue is empty, Run pool stays visible but disabled, and one sentence says why.</li>
+  </ul>
+</section>
+<section>
+  <div class="row">
+    <div>
+      <p class="frame-cap">Pool · light · stopped, 3 queued, ⋯ open</p>
+      <div class="frame light desk">
+        <div class="topbar"><b>Sample project</b><div class="topbar-end"><span class="chip warn"><span class="dot"></span>Pool stopped</span></div></div>
+        <nav class="tabs"><a href="#i">Inbox<span class="count">2</span></a><a href="#t">Tasks</a><a href="#p" aria-current="page">Pool</a><a href="#a">Automations</a><a href="#k">Knowledge</a><a href="#s">Settings</a></nav>
+        <div class="stage">
+          <div class="bar">
+            <span><b style="color:var(--text)">3 tasks queued</b> · up to 2 at a time</span>
+            <span class="acts">
+              <button class="bt p" type="button">Run pool</button>
+              <span class="menu-wrap">
+                <button class="bt i" type="button" aria-label="More pool actions" aria-haspopup="menu" aria-expanded="true" title="More pool actions">⋯</button>
+                <span class="menu" role="menu">
+                  <button class="mi" role="menuitem" type="button">Edit pool settings…</button>
+                  <button class="mi" role="menuitem" type="button">Integration branch…</button>
+                  <button class="mi" role="menuitem" type="button">Run unattended…</button>
+                  <hr>
+                  <button class="mi dz" role="menuitem" type="button">Clear the queue…</button>
+                </span>
+              </span>
+            </span>
+          </div>
+          <div class="panel">
+            <ul class="rows">
+              <li><span class="dot ok"></span><a class="id" href="#t101">#101</a><span class="ttl">Add export to CSV</span><span class="badge ok">ready</span></li>
+              <li><span class="dot ok"></span><a class="id" href="#t102">#102</a><span class="ttl">Show the date in the list header</span><span class="badge ok">ready</span></li>
+              <li><span class="dot human"></span><a class="id" href="#t103">#103</a><span class="ttl">Sort tags by name</span><span class="badge warn">waits on you</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="frame-cap">Pool · dark · empty queue</p>
+      <div class="frame dark desk">
+        <div class="topbar"><b>Sample project</b><div class="topbar-end"><span class="chip warn"><span class="dot"></span>Pool stopped</span></div></div>
+        <nav class="tabs"><a href="#i">Inbox</a><a href="#t">Tasks</a><a href="#p" aria-current="page">Pool</a><a href="#a">Automations</a><a href="#k">Knowledge</a><a href="#s">Settings</a></nav>
+        <div class="stage">
+          <div class="bar">
+            <span><b style="color:var(--text)">0 tasks queued</b></span>
+            <span class="acts">
+              <button class="bt p" type="button" disabled aria-describedby="pool-why">Run pool</button>
+              <button class="bt i" type="button" aria-label="More pool actions" title="More pool actions">⋯</button>
+            </span>
+          </div>
+          <p class="why" id="pool-why" style="margin:-4px 0 0;text-align:right">Run pool is off because the queue is empty.</p>
+          <div class="panel">
+            <div class="empty">
+              <div class="icon">≡</div>
+              <h4>The queue is empty</h4>
+              <p>Queue a ready task on the Tasks page and it shows up here.</p>
+              <a href="#tasks">Open Tasks</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="frame-cap">Pool · 375px · light · running</p>
+      <div class="frame light phone">
+        <div class="topbar"><b>Sample project</b><div class="topbar-end"><span class="chip run"><span class="dot"></span>Running</span></div></div>
+        <nav class="tabs"><a href="#i">Inbox</a><a href="#t">Tasks</a><a href="#p" aria-current="page">Pool</a><a href="#more" aria-label="More pages">⋯</a></nav>
+        <div class="stage">
+          <div class="bar">
+            <span><b style="color:var(--text)">2 running</b> · 1 queued</span>
+            <span class="acts">
+              <button class="bt dz" type="button">Stop pool</button>
+              <button class="bt i" type="button" aria-label="More pool actions" title="More pool actions">⋯</button>
+            </span>
+          </div>
+          <div class="panel">
+            <ul class="rows">
+              <li style="min-height:44px"><span class="dot ok"></span><a class="id" href="#t101">#101</a><span class="ttl">Add export to CSV</span></li>
+              <li style="min-height:44px"><span class="dot ok"></span><a class="id" href="#t102">#102</a><span class="ttl">Show the date in the list header</span></li>
+              <li style="min-height:44px"><span class="dot"></span><a class="id" href="#t103">#103</a><span class="ttl">Sort tags by name</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ SETTINGS ============ -->
+<section class="note">
+  <h2>2. Settings</h2>
+  <ul>
+    <li>Before: each section has its own blue "Save …" button, and "Reset to default" is a <code>button.link</code> that looks like a link.</li>
+    <li>After: each section card has one primary Save at its foot. It stays disabled until something changes, and the reason sits next to it.
+      Reset to default is <code>.bt.g</code> beside the field it resets. Remove project is <code>.bt.dz</code> in its own card and asks to confirm.</li>
+  </ul>
+</section>
+<section>
+  <div class="row">
+    <div>
+      <p class="frame-cap">Settings · light · nothing changed</p>
+      <div class="frame light desk">
+        <div class="topbar"><b>Sample project</b></div>
+        <nav class="tabs"><a href="#i">Inbox</a><a href="#t">Tasks</a><a href="#p">Pool</a><a href="#a">Automations</a><a href="#k">Knowledge</a><a href="#s" aria-current="page">Settings</a></nav>
+        <div class="stage">
+          <div class="card">
+            <h3>Pool</h3>
+            <div class="field"><label>Tasks at a time</label><div class="in">2<span style="color:var(--faint)">default</span></div></div>
+            <div class="field"><label>Daily cost limit</label><div class="in">$20.00</div>
+              <div class="meta">Changed from the default ($10.00). <button class="bt g" type="button">Reset to default</button></div></div>
+            <div class="foot"><p class="why" id="set-why">No changes to save.</p><button class="bt p" type="button" disabled aria-describedby="set-why">Save</button></div>
+          </div>
+          <div class="card">
+            <h3>Remove this project</h3>
+            <p class="why" style="margin:0 0 10px">Autopilot forgets its tasks and settings. The repository stays as it is.</p>
+            <button class="bt dz" type="button">Remove project…</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="frame-cap">Settings · dark · edited, with the confirm open</p>
+      <div class="frame dark desk" style="position:relative">
+        <div class="topbar"><b>Sample project</b></div>
+        <nav class="tabs"><a href="#i">Inbox</a><a href="#t">Tasks</a><a href="#p">Pool</a><a href="#a">Automations</a><a href="#k">Knowledge</a><a href="#s" aria-current="page">Settings</a></nav>
+        <div class="stage">
+          <div class="card">
+            <h3>Pool</h3>
+            <div class="field"><label>Tasks at a time</label><div class="in">3</div>
+              <div class="meta">Changed from the default (2). <button class="bt g" type="button">Reset to default</button></div></div>
+            <div class="foot"><button class="bt p" type="button">Save</button></div>
+          </div>
+          <div class="card">
+            <h3>Remove this project</h3>
+            <p class="why" style="margin:0 0 10px">Autopilot forgets its tasks and settings. The repository stays as it is.</p>
+            <button class="bt dz" type="button">Remove project…</button>
+          </div>
+        </div>
+        <div style="position:absolute;inset:0;background:rgba(0,0,0,.45);display:grid;place-items:center">
+          <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+            <h4 id="dlg-t">Remove Sample project?</h4>
+            <p>Its 14 tasks and its settings are removed from Autopilot. The repository is not touched.</p>
+            <div class="acts"><button class="bt focus" type="button">Cancel</button><button class="bt dz" type="button">Remove project</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="frame-cap">Settings · 375px · dark</p>
+      <div class="frame dark phone">
+        <div class="topbar"><b>Sample project</b></div>
+        <nav class="tabs"><a href="#i">Inbox</a><a href="#t">Tasks</a><a href="#s" aria-current="page">Settings</a><a href="#more" aria-label="More pages">⋯</a></nav>
+        <div class="stage">
+          <div class="card">
+            <h3>Pool</h3>
+            <div class="field"><label>Daily cost limit</label><div class="in">$20.00</div>
+              <div class="meta" style="flex-wrap:wrap">Changed from the default ($10.00). <button class="bt g" type="button">Reset to default</button></div></div>
+            <div class="foot" style="flex-wrap:wrap"><p class="why" id="ph-why">No changes to save.</p><button class="bt p" type="button" disabled aria-describedby="ph-why" style="width:100%">Save</button></div>
+          </div>
+          <div class="card">
+            <h3>Remove this project</h3>
+            <button class="bt dz" type="button" style="width:100%">Remove project…</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ INBOX ============ -->
+<section class="note">
+  <h2>3. Inbox</h2>
+  <ul>
+    <li>Before: "Edit the task" is an <code>&lt;a&gt;</code> carrying an action marker, and the list from <code>needs.js</code> uses old classes.
+      Some items have no button at all and do not say what to do.</li>
+    <li>After: every item says in one sentence what it waits for. It has at most one primary button (the step that ends the wait) and one link
+      at the end ("Open in Pipeline", "Open Automations") that only goes somewhere. Rare actions (Dismiss) sit under the item's ⋯ menu.</li>
+    <li>The empty Inbox says why it is empty and gives no button.</li>
+  </ul>
+</section>
+<section>
+  <div class="row">
+    <div>
+      <p class="frame-cap">Inbox · light · three items</p>
+      <div class="frame light desk">
+        <div class="topbar"><b>Sample project</b></div>
+        <nav class="tabs"><a href="#i" aria-current="page">Inbox<span class="count">3</span></a><a href="#t">Tasks</a><a href="#p">Pool</a><a href="#a">Automations</a><a href="#k">Knowledge</a><a href="#s">Settings</a></nav>
+        <div class="stage">
+          <div class="panel">
+            <div class="inbox-item">
+              <div class="head"><span class="dot human"></span><a class="id" href="#t103">#103</a><b>Sort tags by name</b><span class="age">2h</span></div>
+              <p>The agent asks: should the sort ignore upper and lower case?</p>
+              <div class="acts"><button class="bt p" type="button">Answer</button><button class="bt i" type="button" aria-label="More actions for #103" title="More actions">⋯</button><a class="nav" href="#t103">Open in Pipeline</a></div>
+            </div>
+            <div class="inbox-item">
+              <div class="head"><span class="dot wait"></span><a class="id" href="#t104">#104</a><b>Add a search box to the list</b><span class="age">5h</span></div>
+              <p>The review asked for changes twice. It waits for you to decide.</p>
+              <div class="acts"><button class="bt p" type="button">Implement again</button><button class="bt" type="button">Close task</button><a class="nav" href="#t104">Open in Pipeline</a></div>
+            </div>
+            <div class="inbox-item">
+              <div class="head"><span class="dot human"></span><b>The nightly check did not run</b><span class="age">1d</span></div>
+              <p>The schedule is paused because its last two runs failed.</p>
+              <div class="acts"><button class="bt i" type="button" aria-label="More actions" title="More actions">⋯</button><a class="nav" href="#a">Open Automations</a></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="frame-cap">Inbox · dark · empty</p>
+      <div class="frame dark desk">
+        <div class="topbar"><b>Sample project</b></div>
+        <nav class="tabs"><a href="#i" aria-current="page">Inbox</a><a href="#t">Tasks</a><a href="#p">Pool</a><a href="#a">Automations</a><a href="#k">Knowledge</a><a href="#s">Settings</a></nav>
+        <div class="stage">
+          <div class="panel">
+            <div class="empty">
+              <div class="icon">✓</div>
+              <h4>Nothing waits for you</h4>
+              <p>No agent has a question and no task needs a decision.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <p class="frame-cap">Inbox · 375px · dark · ⋯ open</p>
+      <div class="frame dark phone">
+        <div class="topbar"><b>Sample project</b></div>
+        <nav class="tabs"><a href="#i" aria-current="page">Inbox<span class="count">3</span></a><a href="#t">Tasks</a><a href="#p">Pool</a><a href="#more" aria-label="More pages">⋯</a></nav>
+        <div class="stage">
+          <div class="panel" style="padding-bottom:110px">
+            <div class="inbox-item">
+              <div class="head"><span class="dot human"></span><a class="id" href="#t103">#103</a><b>Sort tags by name</b><span class="age">2h</span></div>
+              <p>The agent asks: should the sort ignore upper and lower case?</p>
+              <div class="acts">
+                <button class="bt p" type="button">Answer</button>
+                <span class="menu-wrap">
+                  <button class="bt i" type="button" aria-label="More actions for #103" aria-haspopup="menu" aria-expanded="true" title="More actions">⋯</button>
+                  <span class="menu" role="menu" style="left:0;right:auto">
+                    <button class="mi" role="menuitem" type="button">Re-triage</button>
+                    <hr>
+                    <button class="mi dz" role="menuitem" type="button">Close task…</button>
+                  </span>
+                </span>
+                <a class="nav" href="#t103" style="min-height:44px;display:inline-flex;align-items:center">Open in Pipeline</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

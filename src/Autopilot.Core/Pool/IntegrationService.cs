@@ -53,6 +53,9 @@ public sealed class IntegrationService(
 {
     public const string WorktreeName = "@integration";
 
+    /// <summary>The start of the message of a merge whose build or tests failed; the task id follows (task 681 reads it for the regression kind).</summary>
+    public const string VerifyFailedPrefix = "Build or tests failed after merging task";
+
     private readonly SemaphoreSlim _mergeGate = new(1, 1);
 
     private static readonly string[] NeverMergedInto = ["main", "master"];
@@ -364,7 +367,7 @@ public sealed class IntegrationService(
                 {
                     SaveCheckLog(checkLogPath, message, retry.Message);
                     var errors = FirstErrorLines(message);
-                    return new IntegrationResult(false, $"Build or tests failed after merging task {workItemId} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
+                    return new IntegrationResult(false, $"{VerifyFailedPrefix} {workItemId} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
                 }
             }
 

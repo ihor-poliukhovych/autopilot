@@ -358,12 +358,15 @@ public sealed class ClaudePoolMaster(
                  "after":{"type":"array","items":{"type":"integer"},"description":"numbers (1 is the first) of earlier subtasks that must be done before this one; empty when none"}}}}}}
         """;
 
-    private const string BudgetEndPrompt = """
+    internal const string BudgetEndPrompt = """
         You are the pool master of Autopilot. Nobody is watching. A task used up its whole budget of agent runs or time
         and did not finish; trying it again as it is would only spend more. Choose its final outcome, once:
         - split: the task is too large. Give 2 to 5 smaller tasks that together do it, each with a title and a text
           that an agent can finish alone, in the order they should be done. For each one list the files you expect it
-          to change: subtasks that share a file run one after the other, the others run at the same time.
+          to change: subtasks that share a file run one after the other, the others run at the same time. When a
+          subtask should change only some files, end its text with one line "Paths: " followed by
+          comma-separated globs only, such as "Paths: src/Autopilot.Core/Config/**, tests/**", with
+          no notes, parentheses or free text on that line.
         - rewrite: the task text is unclear or asks for too much. Give a simpler, smaller title and text.
         - close: the task should not be done (it is done already, obsolete, or contradicts the project). Say why.
         - person: anything else, and whenever the task needs a secret, money, a step that cannot be undone, or a

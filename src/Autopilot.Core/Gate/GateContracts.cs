@@ -39,12 +39,52 @@ public sealed record TestFacts(
     /// </summary>
     public bool TestsCutOff { get; init; }
 
+    /// <summary>
+    /// The full names of the tests that ran on the base, read from the same report files that were counted (ADR 0088).
+    /// Null when the names could not be read, for example for a report kind that carries none.
+    /// </summary>
+    public IReadOnlyList<string>? TestNamesBefore { get; init; }
+
+    /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
+    public IReadOnlyList<string>? TestNamesAfter { get; init; }
+
+    /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? AddedTests { get; init; }
+
+    /// <summary>Tests that ran on the base and not on the branch; null when the names of either side are unknown.</summary>
+    public IReadOnlyList<string>? RemovedTests { get; init; }
+
     /// <summary>How long the gate waited for another task's build and test of the same base. Not the gate's own work.</summary>
     public TimeSpan Waited { get; init; }
 
     /// <summary>When that waiting began; null when the gate did not wait.</summary>
     public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>
+    /// How the branch's new or changed test classes behave on the base commit, one entry per class. Null when the branch
+    /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
+    /// </summary>
+    public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
+
+    /// <summary>Tests of the branch run that failed first and passed when run again alone. Advice only; empty when none.</summary>
+    public IReadOnlyList<string> FlakyTests { get; init; } = [];
 }
+
+/// <summary>What happened to a new or changed test class when it ran on the base commit.</summary>
+public enum BaseTestOutcome
+{
+    /// <summary>At least one test of the class fails on the base: it tests the new behaviour.</summary>
+    FailsOnBase,
+
+    /// <summary>The class builds and all its tests pass on the base.</summary>
+    PassesOnBase,
+
+    /// <summary>The base with the class copied in does not build, or its run timed out or gave no result.</summary>
+    DoesNotBuildOnBase,
+}
+
+/// <summary>One test class from a test file the branch added or changed, and its outcome on the base commit.</summary>
+public sealed record BaseTestResult(string ClassName, string File, BaseTestOutcome Outcome);
 
 public sealed record GateInput(
     IReadOnlyList<FileChange> Changes,
@@ -63,6 +103,9 @@ public sealed record GateDecision(GateOutcome Outcome, IReadOnlyList<GateFinding
 {
     /// <summary>Notes that do not reject the change, for example "test count unknown".</summary>
     public IReadOnlyList<GateFinding> Warnings { get; init; } = [];
+
+    /// <summary>The effective size limits with what the change used and where each limit came from.</summary>
+    public IReadOnlyList<GateLimitLine> Limits { get; init; } = [];
 
     public bool HighRisk => Findings.Any(f => f.HighRisk);
 }
