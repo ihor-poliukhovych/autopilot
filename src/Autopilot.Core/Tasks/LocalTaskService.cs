@@ -429,6 +429,31 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             "SELECT COUNT(*) FROM tasks WHERE project_key = $k AND external_id IS NOT NULL AND substr(external_id, 1, length($p)) = $p", ("$k", projectKey), ("$p", prefix)).FirstOrDefault();
     }
 
+    /// <summary>
+    /// Closes the open copies of tracker items whose external id is not in <paramref name="listed"/>: the tracker's
+    /// query no longer returns them. Only for a tracker project, where every task with an external id is such a
+    /// copy. The pool is not touched: it knows a tracker item by its tracker id, not by the copy's number.
+    /// Returns how many copies were closed.
+    /// </summary>
+    public int CloseTrackerCopiesExcept(IReadOnlySet<string> listed)
+    {
+        ArgumentNullException.ThrowIfNull(listed);
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        var gone = Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND external_id IS NOT NULL AND state = $s", ("$k", projectKey), ("$s", OpenState))
+            .Where(t => !listed.Contains(t.ExternalId!)).ToList();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var task in gone)
+        {
+            Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $c WHERE project_key = $k AND number = $n",
+                ("$s", ClosedState), ("$c", Db.Stamp(now)), ("$k", projectKey), ("$n", task.Number));
+            AddHistory(connection, task.Number, HistoryKind.Closed, $"Closed: the tracker's query no longer returns {task.ExternalId}.", null, now, synced: true);
+        }
+
+        transaction.Commit();
+        return gone.Count;
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();
