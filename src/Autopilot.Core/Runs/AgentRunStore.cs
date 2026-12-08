@@ -45,7 +45,10 @@ public static class AgentRunRoles
     public const string ReviewGuide = "review-guide";
 
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or GateWait or Publish or Merge or GoalCheck or Setup;
+    public static bool IsHarnessStep(string role) => role is Gate or GateWait or Publish or Merge or GoalCheck or Setup or GreenTest;
+
+    /// <summary>The green-test step: build and tests only, no agent (so never "unknown").</summary>
+    public const string GreenTest = "green-test";
 }
 
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>
@@ -64,9 +67,18 @@ public sealed record AgentRunRecord(
     string? Model,
     string? Error,
     string? Outcome = null,
-    string? Details = null)
+    string? Details = null,
+    bool UsageKnown = true,
+    long? ContextTokens = null,
+    int? Slice = null)
 {
     public bool Running => EndedAt is null;
+
+    /// <summary>
+    /// A finished agent step whose output carried no token numbers: its tokens are unknown, not zero, and add nothing to a
+    /// total. A running, skipped or harness step is not one (the harness steps use no agent).
+    /// </summary>
+    public bool UsageUnknown => !UsageKnown && !Running && !Skipped && !AgentRunRoles.IsHarnessStep(Role);
 
     /// <summary>An agent step the account's usage limit ended: it is paused, not failed. A harness step is never one.</summary>
     public bool StoppedByUsageLimit =>
@@ -82,10 +94,16 @@ public sealed record AgentRunRecord(
 }
 
 /// <summary>Sums over a set of runs. <see cref="RunsWithoutCost"/> counts finished agent runs that reported no cost.</summary>
-public sealed record AgentRunTotals(int Runs, TokenUsage Usage, decimal CostUsd, int RunsWithoutCost)
+public sealed record AgentRunTotals(int Runs, TokenUsage Usage, decimal CostUsd, int RunsWithoutCost, int RunsWithUnknownUsage = 0)
 {
     public static AgentRunTotals Zero { get; } = new(0, TokenUsage.Zero, 0m, 0);
+
+    /// <summary>False when a step of the total reported no tokens: the token sums then miss that step.</summary>
+    public bool UsageComplete => RunsWithUnknownUsage == 0;
 }
+
+/// <summary>The token total of one slice of a slice plan: its implementer steps, with the largest context size any of them reported.</summary>
+public sealed record AgentSliceTotals(int Slice, AgentRunTotals Totals, long? MaxContextTokens);
 
 /// <summary>
 /// Writes and reads the steps of task runs (table <c>agent_runs</c>, one row per step). The store creates the table
@@ -95,7 +113,7 @@ public sealed record AgentRunTotals(int Runs, TokenUsage Usage, decimal CostUsd,
 public sealed class AgentRunStore(Workspace.Workspace workspace, string projectKey)
 {
     private const string Columns =
-        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error, outcome, details";
+        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error, outcome, details, usage_reported, context_tokens, slice";
 
     private const string CreateTable = """
         CREATE TABLE IF NOT EXISTS agent_runs (
@@ -122,29 +140,33 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         """;
 
     /// <summary>Stores the start of a step and returns its id.</summary>
-    public long Start(string taskId, string role, int? round, int? attempt, string? pipelineRunId, DateTimeOffset at)
+    public long Start(string taskId, string role, int? round, int? attempt, string? pipelineRunId, DateTimeOffset at, int? slice = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
         using var connection = Open();
         Db.Execute(connection,
-            "INSERT INTO agent_runs (project_key, task_id, pipeline_run_id, role, round, attempt, started_at) VALUES ($k, $t, $p, $r, $n, $a, $s)",
-            ("$k", projectKey), ("$t", taskId), ("$p", pipelineRunId), ("$r", role), ("$n", round), ("$a", attempt), ("$s", Db.Stamp(at)));
+            "INSERT INTO agent_runs (project_key, task_id, pipeline_run_id, role, round, attempt, started_at, slice) VALUES ($k, $t, $p, $r, $n, $a, $s, $sl)",
+            ("$k", projectKey), ("$t", taskId), ("$p", pipelineRunId), ("$r", role), ("$n", round), ("$a", attempt), ("$s", Db.Stamp(at)), ("$sl", slice));
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return Convert.ToInt64(id.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Stores the end of a step: whether it succeeded, what it used and what it cost (null when not reported).</summary>
-    public void Finish(long id, DateTimeOffset at, bool succeeded, TokenUsage usage, decimal? costUsd, string? model, string? error)
+    /// <summary>
+    /// Stores the end of a step: whether it succeeded, what it used and what it cost (null when not reported). With
+    /// <paramref name="usageKnown"/> false the agent reported no tokens: the row says unknown instead of passing as zero.
+    /// </summary>
+    public void Finish(long id, DateTimeOffset at, bool succeeded, TokenUsage usage, decimal? costUsd, string? model, string? error,
+        bool usageKnown = true, long? contextTokens = null)
     {
         ArgumentNullException.ThrowIfNull(usage);
         using var connection = Open();
         Db.Execute(connection,
             "UPDATE agent_runs SET ended_at = $e, succeeded = $ok, input_tokens = $in, output_tokens = $out, cache_read_tokens = $cr, "
-            + "cache_creation_tokens = $cc, cost_usd = $c, model = $m, error = $err WHERE id = $id AND project_key = $k",
+            + "cache_creation_tokens = $cc, cost_usd = $c, model = $m, error = $err, usage_reported = $ur, context_tokens = $ctx WHERE id = $id AND project_key = $k",
             ("$e", Db.Stamp(at)), ("$ok", succeeded ? 1 : 0), ("$in", usage.InputTokens), ("$out", usage.OutputTokens),
             ("$cr", usage.CacheReadInputTokens), ("$cc", usage.CacheCreationInputTokens), ("$c", costUsd is { } cost ? (double)cost : null),
-            ("$m", model), ("$err", error), ("$id", id), ("$k", projectKey));
+            ("$m", model), ("$err", error), ("$ur", usageKnown ? 1 : 0), ("$ctx", contextTokens), ("$id", id), ("$k", projectKey));
     }
 
     /// <summary>Stores a step as skipped: it ends with no result (succeeded stays null) and the reason in the error column.</summary>
@@ -219,12 +241,21 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         {
             totals = new AgentRunTotals(
                 totals.Runs + 1,
-                totals.Usage.Add(run.Usage),
+                run.UsageKnown ? totals.Usage.Add(run.Usage) : totals.Usage,
                 totals.CostUsd + (run.CostUsd ?? 0m),
-                totals.RunsWithoutCost + (run is { CostUsd: null, Running: false, Skipped: false } ? 1 : 0));
+                totals.RunsWithoutCost + (run is { CostUsd: null, Running: false, Skipped: false } ? 1 : 0),
+                totals.RunsWithUnknownUsage + (run.UsageUnknown ? 1 : 0));
         }
 
         return totals;
+    }
+
+    /// <summary>The token total of each slice of a plan (steps stored with a slice number), by slice number.</summary>
+    public static IReadOnlyList<AgentSliceTotals> SliceTotals(IEnumerable<AgentRunRecord> runs)
+    {
+        ArgumentNullException.ThrowIfNull(runs);
+        return [.. runs.Where(r => r.Slice is not null).GroupBy(r => r.Slice!.Value).OrderBy(g => g.Key)
+            .Select(g => new AgentSliceTotals(g.Key, Total(g), g.Max(r => r.ContextTokens)))];
     }
 
     private SqliteConnection Open()
@@ -257,7 +288,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             }
         }
 
-        foreach (var column in new[] { "outcome", "details" })
+        foreach (var (column, type) in new[] { ("outcome", "TEXT"), ("details", "TEXT"), ("usage_reported", "INTEGER"), ("context_tokens", "INTEGER"), ("slice", "INTEGER") })
         {
             if (have.Contains(column))
             {
@@ -266,7 +297,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
 
             try
             {
-                Db.Execute(connection, $"ALTER TABLE agent_runs ADD COLUMN {column} TEXT NULL");
+                Db.Execute(connection, $"ALTER TABLE agent_runs ADD COLUMN {column} {type} NULL");
             }
             catch (SqliteException)
             {
@@ -280,7 +311,14 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         r.IsDBNull(4) ? null : r.GetInt32(4), r.IsDBNull(5) ? null : r.GetInt32(5),
         Db.ParseStamp(r.GetString(6)), Db.ParseStampOrNull(r, 7), r.IsDBNull(8) ? null : r.GetInt32(8) != 0,
         new TokenUsage(r.GetInt64(9), r.GetInt64(10), r.GetInt64(11), r.GetInt64(12)),
-        r.IsDBNull(13) ? null : (decimal)r.GetDouble(13), Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17));
+        r.IsDBNull(13) ? null : (decimal)r.GetDouble(13), Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17),
+        UsageKnownOf(r), r.IsDBNull(19) ? null : r.GetInt64(19), r.IsDBNull(20) ? null : r.GetInt32(20));
+
+    // A row written before the column existed: a harness step has no tokens by design, an agent step is known when it has any.
+    private static bool UsageKnownOf(SqliteDataReader r) =>
+        !r.IsDBNull(18)
+            ? r.GetInt32(18) != 0
+            : AgentRunRoles.IsHarnessStep(r.GetString(3)) || r.GetInt64(9) + r.GetInt64(10) + r.GetInt64(11) + r.GetInt64(12) > 0;
 }
 
 /// <summary>
@@ -296,11 +334,11 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
     public Func<string, int?>? Attempt { get; set; }
 
     /// <summary>Stores the start of a step; end it with <see cref="Scope.End(AgentRunResult)"/>.</summary>
-    public Scope Begin(string taskId, string role, int? round = null)
+    public Scope Begin(string taskId, string role, int? round = null, int? slice = null)
     {
         try
         {
-            var id = store.Start(taskId, role, round, Attempt?.Invoke(taskId), PipelineRunId?.Invoke(), _clock.GetUtcNow());
+            var id = store.Start(taskId, role, round, Attempt?.Invoke(taskId), PipelineRunId?.Invoke(), _clock.GetUtcNow(), slice);
             return new Scope(this, id);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -309,7 +347,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
     }
 
-    private void Finish(long id, bool succeeded, TokenUsage usage, decimal? cost, string? model, string? error)
+    private void Finish(long id, bool succeeded, TokenUsage usage, decimal? cost, string? model, string? error, bool usageKnown = true, long? contextTokens = null)
     {
         if (id == 0)
         {
@@ -318,7 +356,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
 
         try
         {
-            store.Finish(id, _clock.GetUtcNow(), succeeded, usage, cost, model, error);
+            store.Finish(id, _clock.GetUtcNow(), succeeded, usage, cost, model, error, usageKnown, contextTokens);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -385,7 +423,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         {
             ArgumentNullException.ThrowIfNull(result);
             var id = Interlocked.Exchange(ref _id, 0);
-            _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error);
+            _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error, result.UsageReported, result.ContextTokens);
         }
 
         /// <summary>Ends a step that did not run, with the reason: no tokens, no result.</summary>
@@ -395,11 +433,14 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
             _recorder.Skip(id, reason);
         }
 
-        /// <summary>Ends a harness step (gate, publish, merge): no tokens, cost 0.</summary>
+        /// <summary>
+        /// Ends a harness step (gate, publish, merge): no tokens, cost 0. An agent step ended this way (cancelled) has no
+        /// usage to report, so it is stored as unknown, not as zero.
+        /// </summary>
         public void End(bool succeeded, string? error)
         {
             var id = Interlocked.Exchange(ref _id, 0);
-            _recorder.Finish(id, succeeded, TokenUsage.Zero, 0m, null, error);
+            _recorder.Finish(id, succeeded, TokenUsage.Zero, 0m, null, error, usageKnown: false);
         }
     }
 }

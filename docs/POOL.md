@@ -164,10 +164,12 @@ applies at once.
 Retries and the re-check give a failing task new attempts, and without a total a task can loop put-back, failure,
 put-back for days. So each task has a budget, counted in the workspace from `pool_agent_runs` for that task: at most
 `budget.taskRuns` work runs (implement, retry and research; triage and master runs do not count) and at most
-`budget.taskHours` hours since its first work run. The task card shows the use in its meta line, for example
-"budget 3 of 8 runs, 5 of 24 hours".
+`budget.taskHours` hours of active time since its first work run. Time it is parked, queued for a slot, held by the
+master's decision window, paused for the usage limit or waiting for another task's gate does not count (ADR 0063). The
+task card shows the use in its meta line, for example "budget 3 of 8 runs, active 5 of 24 h (wall 96 h)".
 
-In an unattended run a task whose budget is used up does not run again, and the re-check never puts it back. Instead
+In an unattended run a task whose budget is used up does not run again, and the re-check does not put it back (except a
+task parked for its time alone whose active time is under the cap). Instead
 the pool master chooses its final outcome once, from a closed list:
 
 - **split**: 2 to 5 subtasks, each with a title and a text, are created under the task and added to the pool; the
@@ -447,6 +449,35 @@ The pool refuses to use the base branch, `main` or `master` as the integration b
 marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
+
+### The release of a run (task 804, ADR 0072)
+
+A project that defines `releases` can start a run for one release: `autopilot pool run --release <name|none>`.
+
+- The release is fixed when the run starts and is never read again. The run takes only queued tasks of that release
+  (by their `release:<name>` label or tracker iteration); `none` takes only tasks without a release. Other queued tasks
+  stay in the pool for their own run.
+- Without `--release`, a project with releases uses the current release (`none` when no release is current). The output
+  says so. A project with no releases takes every queued task, as before.
+- The run records its release on its start event: `autopilot pool status` and the Pool page name it.
+- The Run dialog of the Pool page sends the release selected in the header; under "All releases" it asks for a release
+  or "No release", with the current release chosen first.
+- A release run has its own integration branch, `integration/<date>-release-<name>`, cut from the release's branch.
+  Task branches start from it, so they build on the release branch, and its final pull request targets the release
+  branch. It is stored in the table `pool_integration_release`; the project's own integration branch is not touched.
+- A task that depends on a queued task of another release waits in the pool: that dependency is merged only by the run
+  of its own release.
+- With `pool.integration.enabled` false there is no integration branch: task branches of a release run start from the
+  release branch, and each task pull request targets it.
+- The `none` run keeps the project's integration branch and base branch unchanged. A project with no releases is
+  unchanged too.
+- A release branch is not given the tasks carried from an earlier integration branch (ADR 0048), and what was merged
+  into a release branch is never carried into the project's branch.
+- The final pull request of a release: `autopilot pool integration --release <name>` and its `pr`, `review`, `merge`
+  and `new` subcommands work on that release's branch. Without `--release` they work on the project's branch;
+  `autopilot pool integration` also lists the release branches. The Pool page has a final PR button for each.
+- A run of a task group from the Tasks page uses the release the same way; a named release uses its own branch, not a
+  group branch.
 
 ## Scheduled runs
 

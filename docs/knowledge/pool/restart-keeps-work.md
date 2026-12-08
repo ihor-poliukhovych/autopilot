@@ -29,6 +29,15 @@ A pool that stops (pause, Ctrl+C, kill, reboot) goes on with its tasks instead o
   it and `CheckAfterMergeAsync` run build and tests. See [Continuing after a conflict or a stopped slice
   review](continue-without-losses.md).
 
+## A task already merged is not run again (task 861)
+
+A task stays open after its merge into the integration branch, so a re-check, a master decision, a budget end or a
+person can queue it again. `IPoolTasks.IntegratedAsync` (`IntegrationService.BranchHoldingTaskAsync`) answers this
+without a checkpoint: a merge recorded for the active branch whose commit is still on it, or `chore: merge task <id>`
+among the commits the branch has beyond its base. The pool then runs no triage, implementer or gate, ends the task as
+done and writes one history line. `PoolParkedRecheck` never puts such a park back. A merge into an earlier integration
+branch alone does not count. More work on a merged task needs a new task, or a rework run (`implement --rework-file`).
+
 ## Traps
 
 - A new step that lets an agent write must leave its edits committed, or save them on every way out.

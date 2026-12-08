@@ -178,10 +178,11 @@ public sealed class GitHubIntakeTests : IDisposable
     {
         var tasks = Tasks();
         Assert.Null(tasks.LastIntake());
-        await new GitHubIntakeService(tasks, new FakeReader(Issue(1), Issue(2))).RunAsync(On(), default);
+        var clock = Autopilot.TestSupport.TestClock.At(new DateTimeOffset(2026, 12, 7, 9, 0, 0, TimeSpan.Zero));
+        await new GitHubIntakeService(tasks, new FakeReader(Issue(1), Issue(2)), clock).RunAsync(On(), default);
         var last = tasks.LastIntake()!.Value;
         Assert.Equal("2 new issues became tasks #1, #2. 0 already imported.", last.Note);
-        Assert.True(DateTimeOffset.UtcNow - last.At < TimeSpan.FromMinutes(1));
+        Assert.Equal(clock.GetUtcNow(), last.At);
     }
 
     [Fact]
@@ -241,6 +242,27 @@ public sealed class GitHubIntakeTests : IDisposable
         Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Intake = new() { Github = new() { Enabled = true } } }), p => p.Contains("repository is empty"));
         Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Intake = new() { Github = new() { Repository = "--oops" } } }), p => p.Contains("owner/name"));
         Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Intake = new() { Github = new() { IntervalMinutes = 1 } } }), p => p.Contains("intervalMinutes"));
+    }
+
+    [Theory]
+    [InlineData("""{ "intake": { "github": { "closeOnMerge": true } } }""", true)]
+    [InlineData("""{ "intake": { "github": { "closeOnMerge": false } } }""", false)]
+    [InlineData("""{ "intake": { "github": { "enabled": false } } }""", false)]
+    [InlineData("{}", false)]
+    public void Close_on_merge_loads_from_the_file_and_is_off_when_missing(string json, bool expected)
+    {
+        var folder = Directory.CreateTempSubdirectory("autopilot-intake-config-").FullName;
+        try
+        {
+            var file = Path.Combine(folder, "autopilot.json");
+            File.WriteAllText(file, json);
+
+            Assert.Equal(expected, ConfigLoader.LoadFile(file).Intake.Github.CloseOnMerge);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 
     private sealed class StubHandler(string json) : HttpMessageHandler

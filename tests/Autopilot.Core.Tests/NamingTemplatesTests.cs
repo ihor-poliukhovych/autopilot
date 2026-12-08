@@ -10,12 +10,19 @@ public sealed class NamingTemplatesTests
     private static AutopilotConfig Config(string? branch = null, string? commit = null, string? pr = null) =>
         new() { BranchTemplate = branch, CommitTemplate = commit, PrTitleTemplate = pr };
 
-    [Fact]
-    public void Placeholder_id() => Assert.Equal("task/task-185", NamingTemplates.Render("task/task-{id}", Item(), null));
-
-    [Fact]
-    public void Placeholder_slug_is_made_from_the_title() =>
-        Assert.Equal("t/185-add-retry-to-the-upload-client", NamingTemplates.Render("t/{id}-{slug}", Item(), null));
+    /// <summary>Placeholders: id, slug from the title, type from the labels (default feat), one-line title, unknown text left alone.</summary>
+    [Theory]
+    [InlineData("task/task-{id}", "Add Retry to the Upload client!", "", "task/task-185")]
+    [InlineData("t/{id}-{slug}", "Add Retry to the Upload client!", "", "t/185-add-retry-to-the-upload-client")]
+    [InlineData("{type}/{id}", "x", "bug", "fix/185")]
+    [InlineData("{type}", "Add Retry to the Upload client!", "", "feat")]
+    [InlineData("{title}", "a\r\nb", "", "a b")]
+    [InlineData("{nope}-{id}", "Add Retry to the Upload client!", "", "{nope}-185")]
+    public void Placeholders_are_rendered(string template, string title, string labels, string expected)
+    {
+        var item = Item(title, labels.Length == 0 ? Array.Empty<string>() : labels.Split(','));
+        Assert.Equal(expected, NamingTemplates.Render(template, item, null));
+    }
 
     [Fact]
     public void Placeholder_slug_is_cut_and_never_empty()
@@ -25,27 +32,12 @@ public sealed class NamingTemplatesTests
     }
 
     [Fact]
-    public void Placeholder_type_comes_from_the_labels() =>
-        Assert.Equal("fix/185", NamingTemplates.Render("{type}/{id}", Item("x", "bug"), null));
-
-    [Fact]
-    public void Placeholder_type_defaults_to_feat() =>
-        Assert.Equal("feat", NamingTemplates.Render("{type}", Item(), null));
-
-    [Fact]
-    public void Placeholder_title_is_one_line() =>
-        Assert.Equal("a b", NamingTemplates.Render("{title}", Item("a\r\nb"), null));
-
-    [Fact]
     public void Placeholder_subject_is_the_title_in_round_one_and_the_review_subject_later()
     {
         var config = Config(commit: "#{id} {subject}");
         Assert.Equal("#185 Add Retry to the Upload client!", NamingTemplates.Commit(config, Item(), 1));
         Assert.Equal("#185 address review findings", NamingTemplates.Commit(config, Item(), 2));
     }
-
-    [Fact]
-    public void Unknown_text_in_braces_is_left_alone() => Assert.Equal("{nope}-185", NamingTemplates.Render("{nope}-{id}", Item(), null));
 
     [Fact]
     public void Default_branch_is_the_prefix_and_id()
@@ -65,13 +57,12 @@ public sealed class NamingTemplatesTests
         Assert.Equal(CommitMessages.Build(style, item, 2), NamingTemplates.Commit(config, item, 2));
     }
 
-    [Fact]
-    public void Default_pr_title_is_autopilot_prefix_and_title()
-    {
-        Assert.Equal("[autopilot] Fix the parser", NamingTemplates.PullRequestTitle(new AutopilotConfig(), Item("Fix the parser")));
-        Assert.Equal("[autopilot] two lines", NamingTemplates.PullRequestTitle(new AutopilotConfig(), Item("two\r\nlines")));
-        Assert.Equal("[autopilot] change", NamingTemplates.PullRequestTitle(new AutopilotConfig(), Item("")));
-    }
+    [Theory]
+    [InlineData("Fix the parser", "[autopilot] Fix the parser")]
+    [InlineData("two\r\nlines", "[autopilot] two lines")]
+    [InlineData("", "[autopilot] change")]
+    public void Default_pr_title_is_autopilot_prefix_and_title(string title, string expected) =>
+        Assert.Equal(expected, NamingTemplates.PullRequestTitle(new AutopilotConfig(), Item(title)));
 
     [Fact]
     public void Configured_templates_are_used()

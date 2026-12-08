@@ -40,7 +40,7 @@ public static class Wait
                 throw new Xunit.Sdk.XunitException($"Gave up waiting for: {what}.");
             }
 
-            await Task.Delay(BetweenLooks).ConfigureAwait(false);
+            await Task.Delay(BetweenLooks).ConfigureAwait(false); // pause-allowed: between two looks, the one shared wait
         }
     }
 

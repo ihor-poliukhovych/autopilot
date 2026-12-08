@@ -762,6 +762,235 @@ switch (scenario) {
     };
     break;
   }
+  case 'recent': {
+    // A fixed today: 6 Dec 2026, local noon. Only the no-argument Date is replaced.
+    const RealDate = Date;
+    globalThis.Date = class extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(2026, 11, 6, 12, 0, 0); }
+    };
+    const dated = (path, title, kind, updated) => ({ ...entry(path, title, kind), updated });
+    const treeOf = items => ({ roots: [folder('docs/knowledge', items)] });
+    const rowsText = view => rowsOf(part(view, 'kb-tree')).map(r => (r.hasClass('tree-group') ? 'G:' : 'E:') + r.querySelector('.tree-title').textContent);
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, treeOf([
+      dated('docs/knowledge/a-old.md', 'Old', 'rule', '2026-11-06'),
+      dated('docs/knowledge/b-today.md', 'Today one', 'rule', '2026-12-06'),
+      dated('docs/knowledge/c-yday.md', 'Yesterday one', 'note', '2026-12-05'),
+      dated('docs/knowledge/d-edge.md', 'Edge', 'note', '2026-11-30'),
+      dated('docs/knowledge/e-seven.md', 'Seven days', 'note', '2026-11-29'),
+      dated('docs/knowledge/f-future.md', 'Future', 'note', '2026-12-07'),
+      dated('docs/knowledge/g-bad.md', 'Bad', 'note', 'soon'),
+      entry('docs/knowledge/h-none.md', 'None', 'note'),
+    ])] };
+    const view = await page();
+    const rows = rowsOf(part(view, 'kb-tree'));
+    const recentRows = [];
+    let inRecent = false;
+    for (const r of rows) {
+      if (r.hasClass('tree-group')) inRecent = r.dataset.kind === 'recent';
+      else if (inRecent) recentRows.push(r);
+    }
+    const group = rows.find(r => r.dataset.kind === 'recent');
+    const dates = recentRows.map(r => ({ text: part(r, 'kb-date')?.textContent, title: part(r, 'kb-date')?.getAttribute('title') }));
+    const kindRows = rows.filter(r => r.hasClass('tree-entry') && r.dataset.path === 'docs/knowledge/b-today.md').length;
+    const groupCountLabel = group.querySelector('.tree-count').getAttribute('aria-label');
+    const count = part(view, 'kb-count').textContent;
+    const rowsOpen = rowsText(view);
+    // closing the group hides its rows and is remembered under 'recent'
+    group.click();
+    await tick();
+    const closed = rowsText(view);
+    const stored = store.get('autopilot.kb.closed.demo') ?? null;
+    // a tree with nothing recent has no group
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [200, treeOf([dated('docs/knowledge/a-old.md', 'Old', 'rule', '2026-11-06'), entry('docs/knowledge/h-none.md', 'None', 'note')])] };
+    const none = await page();
+    const noneRows = rowsText(none);
+    const noneDates = rowsOf(part(none, 'kb-tree')).filter(r => part(r, 'kb-date')).length;
+    result = {
+      first: rowsOpen[0], recentTitles: recentRows.map(r => r.querySelector('.tree-title').textContent), dates,
+      groupLevel: group.getAttribute('aria-level'), expanded: group.getAttribute('aria-expanded'), groupCount: group.querySelector('.tree-count').textContent, groupCountLabel,
+      recentEnd: recentRows.map(r => r.hasClass('kb-recent-end')), todayRowsTotal: kindRows, count, closed, stored, noneRows, noneDates,
+      kindGroupCounts: rows.filter(r => r.hasClass('tree-group') && r.dataset.kind !== 'recent').map(r => r.querySelector('.tree-count').textContent),
+      weekHelper: kbTree.changedThisWeek([{ path: 'a', title: 'A', updated: '2026-12-06' }, { path: 'b', title: 'B', updated: '2026-11-30' }, { path: 'c', title: 'C', updated: '2026-11-29' }], new Date()).map(e => e.path),
+      flat: kbTree.flattenEntries(treeOf([dated('docs/knowledge/x.md', 'X', 'note', '2026-12-01'), entry('docs/knowledge/y.md', 'Y', 'note')]).roots).map(e => e.updated),
+    };
+    globalThis.Date = RealDate;
+    break;
+  }
+  case 'ask-row':
+  case 'ask-answer':
+  case 'ask-states':
+  case 'ask-phone': {
+    // The Ask pane (task 728). Each scenario below draws the real knowledge.js and knowledge-ask.js.
+    const answerBody = { state: 'answered', answer: 'The gate builds in a clean copy [1]. The record explains why [2]. Not a cite [9]. Code `a[1]` stays. <b>x</b>', seconds: 18,
+      sources: [{ path: 'docs/knowledge/area/build.md', title: 'Build steps', kind: 'rule' }, { path: 'docs/adr/0001-storage.md', title: 'Store tasks as files', kind: 'adr' }] };
+    const entryRoute = p => [200, { path: decodeURIComponent(p.split('path=')[1]), title: 'Opened entry', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }];
+    const askRoutes = (reply) => ({ ...baseRoutes(), 'GET /projects/demo/kb/entry': entryRoute, 'POST /projects/demo/kb/ask': reply });
+    const askCalls = () => calls.filter(c => c.method === 'POST' && c.path === '/projects/demo/kb/ask');
+    const typeInto = (view, text) => { const el = part(view, 'kb-ask-input'); el.value = text; el.fire('input'); return el; };
+    const tools = view => ({
+      pane: () => part(view, 'kb-ask'), input: () => part(view, 'kb-ask-input'), submit: () => part(view, 'kb-ask-submit'),
+      busy: () => part(view, 'kb-ask-busy'), error: () => part(view, 'kb-ask-error'), none: () => part(view, 'kb-ask-none'), answer: () => part(view, 'kb-ask-answer'),
+    });
+    if (scenario === 'ask-row') {
+      routes = askRoutes(() => [200, answerBody]);
+      const view = await page();
+      const left = part(view, 'kb-left').querySelector('.kb-tree-card');
+      const kids = left.children.map(c => c.getAttribute?.('data-part') ?? null);
+      const row = part(view, 'kb-ask-btn');
+      const before = { pressed: row.getAttribute('aria-pressed'), label: row.textContent, cls: row.className, pane: part(view, 'kb-ask') !== null, icon: row.querySelector('svg') !== null };
+      const proposalsView = part(view, 'kb-proposals-view') !== null;
+      row.click();
+      await tick();
+      const t = tools(view);
+      const label = t.pane().querySelector('label');
+      const primary = t.pane().querySelectorAll('button').filter(b => b.hasClass('p'));
+      result = {
+        order: [kids.indexOf('kb-proposals-btn'), kids.indexOf('kb-ask-btn'), kids.indexOf('kb-tree')], before, proposalsView,
+        after: { pressed: row.getAttribute('aria-pressed'), proposalsPressed: part(view, 'kb-proposals-btn').getAttribute('aria-pressed'), proposalsGone: part(view, 'kb-proposals') === null },
+        pane: { role: t.pane().getAttribute('role'), labelled: t.pane().getAttribute('aria-labelledby'), heading: t.pane().querySelector('h2').textContent, headingId: t.pane().querySelector('h2').getAttribute('id'),
+          sub: t.pane().querySelector('.kb-pane-sub').textContent, label: label.textContent, labelFor: label.getAttribute('for'), inputId: t.input().getAttribute('id'), maxlength: t.input().getAttribute('maxlength'),
+          placeholder: t.input().getAttribute('placeholder'), count: part(view, 'kb-ask-count').textContent, hint: t.pane().querySelector('.kb-ask-hint').textContent,
+          primary: primary.length, primaryLabel: primary[0].textContent, submitDisabled: t.submit().disabled, focus: document.activeElement === t.input() },
+        address: addresses.at(-1),
+      };
+      // The row hides with the proposals row while the search box has text.
+      routes['GET /projects/demo/kb/search'] = () => [200, { query: 'build', results: [] }];
+      const box = part(view, 'kb-search');
+      box.value = 'build'; box.fire('input'); await tick();
+      const hiddenInSearch = { ask: row.hidden, proposals: part(view, 'kb-proposals-btn').hidden };
+      box.value = ''; box.fire('input'); await tick();
+      const routed = await page(['ask']);
+      result.hiddenInSearch = hiddenInSearch;
+      result.shownAgain = row.hidden;
+      result.routed = { pane: part(routed, 'kb-ask') !== null, pressed: part(routed, 'kb-ask-btn').getAttribute('aria-pressed'), proposals: part(routed, 'kb-proposals') !== null, screen: routed.querySelector('[data-page="knowledge"]').getAttribute('data-screen') };
+      result.fromRest = [kb.pathFromRest(['ask']), kb.pathFromRest(['proposals']), kb.pathFromRest([]), kb.pathFromRest(['docs/knowledge/a.md'])];
+    } else if (scenario === 'ask-answer') {
+      let release = null;
+      routes = askRoutes(() => new Promise(r => { release = () => r([200, answerBody]); }));
+      const view = await page();
+      const t = tools(view);
+      part(view, 'kb-ask-btn').click();
+      await tick();
+      const input = typeInto(view, '  Why does the gate build on a clean checkout?  ');
+      const typed = { count: part(view, 'kb-ask-count').textContent, disabled: t.submit().disabled };
+      // plain Enter adds a new line and asks nothing; Ctrl+Enter asks
+      input.fire('keydown', { key: 'Enter' });
+      const afterEnter = askCalls().length;
+      input.fire('keydown', { key: 'Enter', ctrlKey: true });
+      await tick();
+      const running = {
+        calls: askCalls().length, body: askCalls()[0]?.body, readonly: input.hasAttribute('readonly'), submitDisabled: t.submit().disabled,
+        status: t.busy()?.getAttribute('role'), live: t.busy()?.getAttribute('aria-live'), text: t.busy()?.textContent ?? null, spinner: t.busy()?.querySelector('.spinner') !== null,
+        cancel: t.busy()?.querySelector('[data-part="kb-ask-cancel"]')?.className ?? null, busyAttr: t.pane().getAttribute('aria-busy'),
+        treeUsable: part(view, 'kb-search').disabled !== true && rowsOf(part(view, 'kb-tree')).length > 0,
+      };
+      // a second Ctrl+Enter while running does not start another run
+      input.fire('keydown', { key: 'Enter', ctrlKey: true });
+      const stillOne = askCalls().length;
+      release();
+      await tick();
+      const sources = t.answer().querySelectorAll('.kb-ask-src');
+      const links = sources.map(s => s.querySelector('a'));
+      result = {
+        typed, afterEnter, running, stillOne, busyGone: t.busy() === null, readonlyAfter: input.hasAttribute('readonly'), valueKept: input.value,
+        answer: { live: t.answer().getAttribute('aria-live'), question: t.answer().querySelector('.kb-ask-q').textContent, html: part(view, 'kb-ask-body').innerHTML,
+          heading: part(view, 'kb-ask-sources').querySelector('h3').textContent, foot: t.answer().querySelector('.kb-ask-foot').textContent,
+          kinds: sources.map(s => s.querySelector('.kb-kind').textContent), titles: links.map(a => a.textContent), hrefs: links.map(a => a.getAttribute('href')),
+          paths: sources.map(s => s.querySelector('.kb-path').textContent), focusKept: document.activeElement === input },
+      };
+      // open the second source (a decision record): the reader shows it; Ask a question shows the answer again
+      links[1].click();
+      await tick();
+      const opened = { reader: part(view, 'kb-reader')?.getAttribute('data-path') ?? null, askGone: part(view, 'kb-ask') === null, address: addresses.at(-1), pressed: part(view, 'kb-ask-btn').getAttribute('aria-pressed') };
+      part(view, 'kb-ask-btn').click();
+      await tick();
+      const back = { value: part(view, 'kb-ask-input').value, question: part(view, 'kb-ask-answer')?.querySelector('.kb-ask-q').textContent ?? null, sources: part(view, 'kb-ask').querySelectorAll('.kb-ask-src').length, calls: askCalls().length };
+      // a reload (a new page) starts empty and nothing went to localStorage
+      const fresh = await page(['ask']);
+      result.opened = opened;
+      result.back = back;
+      result.fresh = { value: part(fresh, 'kb-ask-input').value, answer: part(fresh, 'kb-ask-answer') !== null };
+      result.stored = store.size;
+    } else if (scenario === 'ask-states') {
+      let release = null;
+      let mode = 'pending';
+      routes = askRoutes(() => {
+        if (mode === 'none') return [200, { state: 'no-answer', answer: '', sources: [], seconds: 4 }];
+        if (mode === 'error') return [502, { error: 'Claude Code is not signed in on this computer.' }];
+        if (mode === 'ok') return [200, answerBody];
+        return new Promise(r => { release = () => r([200, answerBody]); });
+      });
+      const view = await page();
+      const t = tools(view);
+      part(view, 'kb-ask-btn').click();
+      await tick();
+      const input = typeInto(view, 'How are release notes written?');
+      // Cancel: back to the question with its text kept, no answer, no error
+      t.submit().click();
+      await tick();
+      const cancelButton = t.busy().querySelector('[data-part="kb-ask-cancel"]');
+      cancelButton.click();
+      await tick();
+      const cancelled = { busy: t.busy() !== null, value: input.value, readonly: input.hasAttribute('readonly'), disabled: t.submit().disabled, answer: t.answer() !== null, error: t.error() !== null, focus: document.activeElement === input };
+      // a late answer of the cancelled run is dropped
+      release?.();
+      await tick();
+      const lateAnswer = t.answer() !== null;
+      // Esc cancels too
+      t.submit().click();
+      await tick();
+      t.pane().fire('keydown', { key: 'Escape' });
+      await tick();
+      const escaped = { busy: t.busy() !== null, value: input.value };
+      // no answer: the amber bar and the New entry action
+      mode = 'none';
+      t.submit().click();
+      await tick();
+      const none = { bar: t.none()?.className ?? null, text: t.none()?.textContent ?? null, action: t.none()?.querySelector('[data-part="kb-ask-new"]')?.className ?? null, answer: t.answer() !== null, sources: view.querySelectorAll('.kb-ask-src').length };
+      // an error: the banner, the question stays, Ask again retries
+      mode = 'error';
+      t.submit().click();
+      await tick();
+      const error = { class: t.error()?.className ?? null, role: t.error()?.getAttribute('role') ?? null, text: t.error()?.textContent ?? null, value: input.value, enabled: !t.submit().disabled, answer: t.answer() !== null, none: t.none() !== null };
+      mode = 'ok';
+      t.submit().click();
+      await tick();
+      const retried = { error: t.error() !== null, answer: t.answer() !== null, calls: askCalls().length };
+      // a question that is too long is not sent
+      typeInto(view, 'x'.repeat(501));
+      const before = askCalls().length;
+      t.submit().click();
+      const tooLong = askCalls().length === before;
+      // the New entry action of the no-answer bar opens the editor
+      mode = 'none';
+      typeInto(view, 'another question');
+      t.submit().click();
+      await tick();
+      t.none().querySelector('[data-part="kb-ask-new"]').click();
+      await tick();
+      result = { cancelled, lateAnswer, escaped, none, error, retried, tooLong, newEntry: { askGone: part(view, 'kb-ask') === null, editor: part(view, 'kb-editor') !== null || part(view, 'kb-save') !== null } };
+    } else {
+      // phone: 375px wide
+      globalThis.matchMedia = q => ({ matches: /max-width: (640|900)px/.test(q) });
+      routes = askRoutes(() => [200, answerBody]);
+      const view = await page();
+      const layout = view.querySelector('[data-page="knowledge"]');
+      const first = layout.getAttribute('data-screen');
+      const inList = part(view, 'kb-ask-btn').parentNode === part(view, 'kb-proposals-btn').parentNode;
+      part(view, 'kb-ask-btn').click();
+      await tick();
+      const opened = { screen: layout.getAttribute('data-screen'), backFocus: document.activeElement === part(view, 'kb-back') };
+      typeInto(view, 'Why?');
+      part(view, 'kb-ask-submit').click();
+      await tick();
+      const answered = part(view, 'kb-ask-answer') !== null;
+      part(view, 'kb-back').click();
+      await tick();
+      const afterBack = { screen: layout.getAttribute('data-screen'), askKept: part(view, 'kb-ask') !== null };
+      result = { first, inList, opened, answered, afterBack };
+    }
+    break;
+  }
   default:
     throw new Error('unknown scenario ' + scenario);
 }

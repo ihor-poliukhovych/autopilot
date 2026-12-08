@@ -57,6 +57,25 @@ public sealed class GroupRunSummaryTests
     }
 
     [Fact]
+    public async Task The_open_count_of_the_tree_equals_the_tasks_the_group_pool_run_adds()
+    {
+        await using var ui = await NestedAsync();
+        var (_, tree) = await ui.GetAsync("/api/projects/demo/tasks/tree");
+        var group = tree.EnumerateArray().Single(n => n.GetProperty("id").GetInt32() == 1);
+        var counts = group.GetProperty("counts");
+
+        await ui.PostAsync(string.Format(Run, 1), new { });
+
+        var added = await PoolIdsAsync(ui);
+        Assert.Equal(3, counts.GetProperty("open").GetInt32());
+        Assert.Equal(added.Count, counts.GetProperty("open").GetInt32());
+        Assert.Equal(1, counts.GetProperty("done").GetInt32());
+        Assert.Equal(0, counts.GetProperty("ready").GetInt32());   // nothing is triaged in this sample
+        var (_, summary) = await ui.GetAsync(string.Format(Summary, 1));
+        Assert.Equal(summary.GetProperty("openCount").GetInt32(), counts.GetProperty("open").GetInt32());
+    }
+
+    [Fact]
     public async Task The_summary_changes_nothing_and_a_fully_done_group_says_so()
     {
         await using var ui = await NestedAsync();
@@ -198,7 +217,7 @@ public sealed class GroupRunSummaryTests
     {
         if (TasksHarness.Run("group-run-summary") is not { } r) return;
 
-        Assert.Equal("Run pool for this group", r.GetProperty("label").GetString());
+        Assert.Equal("Run 2 open", r.GetProperty("label").GetString());
         Assert.Equal(0, r.GetProperty("before").GetInt32());                       // closed until the click
         Assert.Equal(["Confirm", "Cancel"], r.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
         var text = r.GetProperty("text").GetString()!;

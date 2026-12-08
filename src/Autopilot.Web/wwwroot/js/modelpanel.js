@@ -72,7 +72,7 @@ export function modelPanel({ url, level, onSaved, settingsHref } = {}) {
     if (level === 'project') {
       for (const r of view.roles) fields.push(select(`${r.role} model`, r.role, r.configuredModel ?? '', view.knownModels, 'Not set'));
     }
-    const save = h('button', { type: 'submit', class: 'primary sm', 'data-action': 'save-models' }, 'Save');
+    const save = h('button', { type: 'submit', class: 'bt p', 'data-action': 'save-models' }, 'Save');
     form.append(...fields, save);
     form.onsubmit = ev => {
       ev.preventDefault();

@@ -1,6 +1,9 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Autopilot.Core.Intake;
+using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
@@ -67,6 +70,60 @@ public sealed class IntakeSettingsTests
         var tasks = new LocalTaskService(ui.Workspace, "demo");
         Assert.Equal(2, tasks.List(includeClosed: true).Count);
         Assert.Equal("https://github.com/acme/widgets/issues/41", tasks.FindByExternalId("github:acme/widgets#41")!.ExternalUrl);
+    }
+
+    [Fact]
+    public async Task Close_on_merge_is_saved_alone_and_leaves_the_other_settings()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var (_, before) = await ui.GetAsync(Url);
+        Assert.False(before.GetProperty("closeOnMerge").GetBoolean());
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets", labels = new[] { "bug" }, intervalMinutes = 60 });
+
+        foreach (var value in new[] { true, false })
+        {
+            var (status, saved) = await ui.SendAsync(HttpMethod.Put, Url, new { closeOnMerge = value });
+            var (_, reloaded) = await ui.GetAsync(Url);
+
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Equal(value, saved.GetProperty("closeOnMerge").GetBoolean());
+            Assert.Equal(value, reloaded.GetProperty("closeOnMerge").GetBoolean());
+            Assert.True(reloaded.GetProperty("enabled").GetBoolean());
+            Assert.Equal("acme/widgets", reloaded.GetProperty("repository").GetString());
+            Assert.Equal("bug", Assert.Single(reloaded.GetProperty("labels").EnumerateArray()).GetString());
+            Assert.Equal(60, reloaded.GetProperty("intervalMinutes").GetInt32());
+            var file = new ProjectSettingsService(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).Read().Config;
+            Assert.Equal(value, file.Intake.Github.CloseOnMerge);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_github_issues_block_shows_the_close_on_merge_checkbox_and_saves_it(bool stored)
+    {
+        var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true };
+        info.ArgumentList.Add(KnowledgePageTests.Find("tests", "Autopilot.Web.Tests", "js", "intake-harness.mjs"));
+        info.ArgumentList.Add(KnowledgePageTests.Find("src", "Autopilot.Web", "wwwroot", "js"));
+        info.ArgumentList.Add(stored ? "true" : "false");
+        Process process;
+        try { process = Process.Start(info)!; }
+        catch (Win32Exception) { return; }
+        using (process)
+        {
+            var error = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEnd();
+            await process.WaitForExitAsync();
+            Assert.True(process.ExitCode == 0, await error);
+            var result = JsonDocument.Parse(output).RootElement;
+
+            Assert.StartsWith("GitHub issues", result.GetProperty("heading").GetString());
+            Assert.Equal("Comment on and close the GitHub issue when its task reaches main", result.GetProperty("label").GetString());
+            Assert.Equal(stored, result.GetProperty("checked").GetBoolean());
+            Assert.Equal(!stored, result.GetProperty("sent").GetProperty("closeOnMerge").GetBoolean());
+            Assert.Equal(30, result.GetProperty("sent").GetProperty("intervalMinutes").GetInt32());
+        }
     }
 
     [Fact]

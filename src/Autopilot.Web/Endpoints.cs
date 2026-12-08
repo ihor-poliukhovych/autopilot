@@ -19,6 +19,9 @@ public sealed record TaskBody(string? Title, string? Body, string[]? Labels)
 
 public sealed record TextBody(string? Text);
 
+/// <summary>Which task signal to dismiss: its kind and its head (null when it had none).</summary>
+public sealed record SignalDismissBody(string? Kind, string? Head = null);
+
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
 public sealed record AnswerBody(string? Text, int? Option = null);
 
@@ -30,7 +33,7 @@ public sealed record GroupingBody(Autopilot.Core.Tasks.GroupChoice[]? Groups);
 
 public sealed record MoveBody(int Position);
 
-public sealed record LimitBody(int? Limit, bool? Resume = null);
+public sealed record LimitBody(int? Limit, bool? Resume = null, string? Release = null);
 
 public sealed record ScheduleBody(string? At, int? Limit, bool Confirmed, string? Repeat = null, string? Until = null, bool? Unattended = null);
 
@@ -41,7 +44,7 @@ public sealed record StepBody(int Step, ProjectDraft Draft, bool Force = false);
 
 public sealed record PreviewBody(ProjectDraft Draft, int? Skip);
 
-public sealed record ImportBody(bool DryRun, int? Limit);
+public sealed record ImportBody(bool DryRun, int? Limit, string? Release = null);
 
 public sealed record FolderBody(string? Folder, string? BaseBranch);
 public sealed record CloneBody(string? Url, string? Parent);
@@ -140,6 +143,10 @@ internal static class Endpoints
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
         project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
+        // Task 840: the free detection (reads only) and the one-step setup, which needs an explicit confirm.
+        project.MapGet("/checklist/detect", (string key, ProjectScopes p, CancellationToken ct) => OnboardingOperations.DetectAsync(p.Get(key), ct));
+        project.MapPost("/checklist/setup", (string key, RepoSetupBody? b, ProjectScopes p, OnboardingOperations o, CancellationToken ct) =>
+            o.SetUpAsync(p.Get(key), b, ct));
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         project.MapGet("/pipelines", (string key, ProjectScopes p, SetupService s) => PipelineChoices.Build(s.Load(p.Get(key)).Pipeline));
@@ -155,7 +162,13 @@ internal static class Endpoints
         project.MapPost("/tasks/close-merged", async (string key, ProjectScopes p, MergedTaskOperations m, CancellationToken ct) => new { closed = await m.CloseAsync(p.Get(key), ct).ConfigureAwait(false) });
         project.MapGet("/tasks/{number:int}/models", (string key, int number, ProjectScopes p, ModelOperations m) => m.ForTask(p.Get(key), number));
         project.MapPut("/tasks/{number:int}/models", (string key, int number, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SaveTask(p.Get(key), number, b));
-        project.MapGet("/insights", (string key, ProjectScopes p) => Autopilot.Core.Runs.UsageInsights.Build(p.Get(key).AgentRuns.All()));
+        project.MapGet("/insights", async (string key, ProjectScopes p, CancellationToken ct, string? release) =>
+        {
+            var scope = p.Get(key);
+            var inRelease = await QualityInsights.InReleaseAsync(scope, release, ct).ConfigureAwait(false);
+            var steps = scope.AgentRuns.All().Where(r => inRelease?.Invoke(r.TaskId) ?? true);
+            return Autopilot.Core.Runs.UsageInsights.Build(steps) with { Quality = QualityInsights.For(scope, DateTimeOffset.UtcNow, inRelease) };
+        });
         project.MapGet("/notifications", (string key, ProjectScopes p, NotificationOperations n) => n.Get(p.Get(key)));
         project.MapPut("/notifications", (string key, WebhookChangeBody b, ProjectScopes p, NotificationOperations n) => n.Save(p.Get(key), b));
         project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
@@ -184,7 +197,7 @@ internal static class Endpoints
         });
 
         project.MapPost("/azure-devops/import", (string key, ImportBody b, ProjectScopes p, SetupService s, CancellationToken ct) =>
-            s.ImportAsync(p.Get(key), b.DryRun, b.Limit, ct));
+            s.ImportAsync(p.Get(key), b.DryRun, b.Limit, b.Release, ct));
 
         // ----- images of task descriptions -----
         project.MapPost("/attachments", (string key, HttpRequest request, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -236,7 +249,11 @@ internal static class Endpoints
                 ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
                 : null;
             return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
-                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with { Questions = TaskQuestions.For(scope, id) };
+                new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause()) with
+            {
+                Questions = TaskQuestions.For(scope, id),
+                Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
+            };
         });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
@@ -251,6 +268,13 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
+        // Task signals are apart from the list above, so they are in no "waits for you" count (task 830).
+        project.MapGet("/inbox/signals", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
+        project.MapPost("/inbox/signals/{id}/dismiss", (string key, string id, SignalDismissBody b, ProjectScopes p, TaskOperations t) =>
+        {
+            t.DismissSignal(p.Get(key), id, b.Kind, b.Head);
+            return Results.Ok(new { dismissed = true });
+        });
         project.MapGet("/releases", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.ReleasesAsync(p.Get(key), ct));
         project.MapPut("/releases", (string key, ReleasesBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.SaveReleasesAsync(p.Get(key), b, ct));
         // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
@@ -282,6 +306,9 @@ internal static class Endpoints
         project.MapGet("/kb/tree", (string key, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Tree(v.Scope)));
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
+
+        // Ask: one read-only Sonnet run (kb_search and kb_read only). Saves nothing; the browser's abort cancels it.
+        project.MapPost("/kb/ask", (string key, KbAskBody? b, ProjectScopes p, WebUiOptions o, CancellationToken ct) => KbAskEndpoint.HandleAsync(key, b, p, o, ct));
 
         // ----- knowledge base: writes go to the kb/updates branch and its draft pull request, or stay uncommitted without a remote -----
         // Starter entries: written once per project, never over a file that exists (see KnowledgeStarters).
@@ -317,8 +344,8 @@ internal static class Endpoints
         pool.MapPost("/", (string key, IdBody b, ProjectScopes p, PoolOperations o) => new { added = o.Add(p.Get(key), b.Id ?? string.Empty) });
         pool.MapDelete("/{id}", (string key, string id, ProjectScopes p, PoolOperations o) => new { removed = o.Remove(p.Get(key), id) });
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
-        pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false) });
-        pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false) });
+        pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false, b.Release) });
+        pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false, b?.Release) });
         pool.MapGet("/group/{id:int}/summary", (string key, int id, ProjectScopes p, PoolOperations o) => o.GroupSummary(p.Get(key), id));
         pool.MapGet("/schedule",(string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
         pool.MapPost("/schedule/plan", (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
@@ -342,8 +369,8 @@ internal static class Endpoints
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });
         pool.MapPost("/pause", (string key, PoolPauseBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), b?.Now is true, ct));
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o) => new { resumed = o.Resume(p.Get(key)) });
-        pool.MapPost("/integration/pr", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
-            new { url = await o.OpenFinalPrAsync(p.Get(key), ct).ConfigureAwait(false) });
+        pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
+            new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false) });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { removed = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false) });
 

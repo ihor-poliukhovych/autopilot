@@ -1,6 +1,6 @@
 import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
-import { h, clear, put, toast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
+import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { signInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
@@ -140,6 +140,16 @@ export async function render({ view, key }) {
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
   const working = new Set();
   const rows = new Map();     // row key -> { sig, el, age }
+  let signals = [];           // task signals (#830): something to look at, not counted in "Waits for you"
+  let shownSignals = [];
+  const dismissing = new Set();
+  const signalsCount = h('span', { class: 'n' });
+  const signalsList = h('ul', { class: 'w-list' });
+  const signalsPanel = h('section', { class: 'panel', 'data-part': 'signals', 'aria-label': 'Task signals' },
+    h('div', { class: 'w-head' }, h('h3', {}, 'Task signals'), signalsCount, h('span', { class: 'sub' }, 'newest first')),
+    signalsList);
+  let signalsShown = false;
+  let leftColumn = null;
 
   const stats = h('div', { class: 'inbox-stats', role: 'group', 'aria-label': 'Counts' });
   const waitsCount = h('span', { class: 'n' });
@@ -156,20 +166,23 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered)]);
+    const [nextItems, nextAnswered, nextSignals] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+      get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals)]);
     if (stopped) return;
     items = nextItems || [];
     answered = nextAnswered || [];
+    signals = Array.isArray(nextSignals) ? nextSignals : [];
     if (!questions().some(q => q.id === openId)) openId = questions()[0]?.id ?? null;
     paint();
   }
 
   function paintStats() {
     const stat = (label, value, hot) => h('span', { class: hot ? 'hot' : null }, label, h('b', {}, String(value)));
-    clear(stats).append(
+    put(clear(stats),
       stat('Waits for you', items.length, items.length > 0),
       stat('Parked', items.filter(i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && i.parkReason)).length),
       stat('Open questions', questions().length),
+      signals.length ? stat('Signals', signals.length) : null,
       stat('Answered by the master', answered.length));
   }
 
@@ -178,12 +191,85 @@ export async function render({ view, key }) {
     paintStats();
     waitsCount.textContent = String(items.length);
     paintWaits();
+    paintSignals();
     paintAnswered();
+  }
+
+  // ----- task signals: their own panel under "Waits for you", drawn only when there is one -----
+  function paintSignals() {
+    const now = Date.now();
+    const next = signals.map(item => {
+      const rowKey = `signal:${item.id}`;
+      const sig = JSON.stringify([item, dismissing.has(item.id)]);
+      let row = rows.get(rowKey);
+      if (!row || row.sig !== sig) {
+        row = makeSignalRow(item);
+        row.sig = sig;
+        rows.set(rowKey, row);
+      }
+      row.age.textContent = waited(item.createdAt, now);
+      return row.el;
+    });
+    for (const k of [...rows.keys()]) if (k.startsWith('signal:') && !signals.some(i => `signal:${i.id}` === k)) rows.delete(k);
+    signalsCount.textContent = String(signals.length);
+    // As in the list above: moving an unchanged row would take the focus out of it.
+    if (shownSignals.length !== next.length || next.some((el, i) => shownSignals[i] !== el)) { signalsList.replaceChildren(...next); shownSignals = next; }
+    placeSignals();
+  }
+
+  function placeSignals() {
+    if (!leftColumn || signalsShown === signals.length > 0) return;
+    signalsShown = signals.length > 0;
+    if (signalsShown) leftColumn.append(signalsPanel); else signalsPanel.remove();
+  }
+
+  function makeSignalRow(item) {
+    const s = item.signal || {};
+    const problem = s.verdict === 'problem';
+    const busy = dismissing.has(item.id);
+    const facts = s.facts || [];
+    const detail = [...facts, ...(s.evidence || []).map(p => 'Evidence: ' + p)].join('\n');
+    const age = h('span', { class: 'age ' + (problem ? 'red' : 'amber'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
+    const button = h('button', { type: 'button', class: 'bt', 'data-action': 'dismiss-signal', 'aria-label': `Dismiss the signal of #${item.id}`,
+      disabled: busy, onclick: () => dismiss(item) }, busy ? 'Dismissing…' : 'Dismiss');
+    const li = h('li', { class: 'w-row' + (busy ? ' busy' : ''), 'data-kind': 'signal', 'data-id': item.id, 'aria-busy': busy ? 'true' : null },
+      h('div', { class: 'w-line' }, h('span', { class: 'ring' + (problem ? '' : ' q'), 'aria-hidden': 'true' }),
+        h('span', { class: 'kind ' + (problem ? 'problem' : 'warning') }, problem ? 'Problem' : 'Warning'),
+        h('span', { class: 'w-title', title: detail }, item.title),
+        h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open task'), button)),
+      facts.length ? h('div', { class: 'w-why', title: detail }, facts[0]) : null);
+    return { el: li, age, button };
+  }
+
+  /** Hides the signal that is shown: its kind and head go along, so a newer one that arrived meanwhile stays. */
+  async function dismiss(item) {
+    const id = item.id;
+    if (dismissing.has(id)) return;
+    const at = signals.findIndex(i => i.id === id);
+    dismissing.add(id); paint();
+    try {
+      await post(`${base(key)}/inbox/signals/${encodeURIComponent(id)}/dismiss`, { kind: item.signal?.kind, head: item.signal?.head ?? null });
+    } catch (e) {
+      dismissing.delete(id); paint();
+      rows.get(`signal:${id}`)?.button.focus?.();
+      toast(e.message, true);
+      return;
+    }
+    toast(`The signal of #${id} is dismissed.`);
+    try { await load(); } catch { signals = signals.filter(i => i.id !== id); }
+    dismissing.delete(id); paint();
+    // The focus goes to the next signal's Dismiss, else to the first thing to act on in the page's list.
+    const following = signals[Math.min(Math.max(at, 0), signals.length - 1)];
+    const focusable = 'a[href], button, input, textarea, [tabindex="0"]';
+    const target = following ? rows.get(`signal:${following.id}`)?.button
+      : waitsBody.querySelector?.(focusable) ?? answeredBody.querySelector?.(focusable);
+    target?.focus?.();
   }
 
   function paintWaits() {
     if (!items.length) {
-      rows.clear(); shown = []; listShown = false;
+      for (const k of [...rows.keys()]) if (!k.startsWith('signal:')) rows.delete(k);
+      shown = []; listShown = false;
       clear(waitsBody).append(emptyState('Questions for you and tasks the pool parked show up here.', null, 'Nothing waits for you'));
       return;
     }
@@ -202,7 +288,7 @@ export async function render({ view, key }) {
       row.age.textContent = waited(item.createdAt, now);
       return row.el;
     });
-    for (const k of [...rows.keys()]) if (!items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
+    for (const k of [...rows.keys()]) if (!k.startsWith('signal:') && !items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
     // Only re-order the list when it really changed: moving a row would take the focus out of its note.
     if (shown.length !== next.length || next.some((el, i) => shown[i] !== el)) { waitsList.replaceChildren(...next); shown = next; }
   }
@@ -253,8 +339,13 @@ export async function render({ view, key }) {
       // Every parked card has an ending (D-069): one click each, no other page.
       const pid = encodeURIComponent(item.id);
       const note = h('input', { type: 'text', class: 'w-note', 'data-part': 'retry-note', placeholder: 'Note for the retry', 'aria-label': `Note for the retry of #${item.id}` });
-      const end = (path, body, message) => async () => {
-        try { await post(`${base(key)}/pool/parked/${pid}/${path}`, body); toast(message); await load(); } catch (e) { toast(e.message, true); }
+      // `undo: true` gives the toast an Undo button that reopens the task (a close, task 674); shown only after the request succeeded.
+      const end = (path, body, message, undo) => async () => {
+        try {
+          await post(`${base(key)}/pool/parked/${pid}/${path}`, body);
+          if (undo) reopenToast(item.id, message); else toast(message);
+          await load();
+        } catch (e) { toast(e.message, true); }
       };
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Parked'), masterChip(item.master), idLink, title,
@@ -272,9 +363,9 @@ export async function render({ view, key }) {
             { label: 'Take it myself', action: 'take-it', title: 'Remove it from the pool and label it person', run: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) },
             'sep',
             { label: 'Close as done', action: 'close-done', close: true, run: confirmClose({ title: `Close #${item.id} as done?`, body: 'The task is closed as done and leaves the pool.', confirm: 'Close as done' },
-              end('close-done', undefined, `#${item.id} is closed as done.`)) },
+              end('close-done', undefined, `#${item.id} is closed as done.`, true)) },
             { label: 'Close (not needed)', action: 'close-not-needed', close: true, run: confirmClose({ title: `Close #${item.id}? (not needed)`, body: 'The task is closed because it is not needed and leaves the pool.', confirm: 'Close (not needed)' },
-              end('close-not-needed', undefined, `#${item.id} is closed.`)) },
+              end('close-not-needed', undefined, `#${item.id} is closed.`, true)) },
           ]).el));
       return { el: li, age };
     }
@@ -333,8 +424,13 @@ export async function render({ view, key }) {
 
   const closeDone = item => act(item, async () => {
     await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/close`);
-    toast(`#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
+    reopenToast(item.id, `#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`);
   });
+
+  /** The close toast with Undo: Undo calls POST tasks/{id}/reopen and then reloads the list (task 674). */
+  function reopenToast(id, message) {
+    undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
+  }
 
   const buildAnyway = item => act(item, async () => {
     const result = await post(`${base(key)}/tasks/${encodeURIComponent(item.id)}/answer-and-continue`,
@@ -501,12 +597,15 @@ export async function render({ view, key }) {
   live.beat(true);
   mountLive(live);
   live.start();
+  leftColumn = h('div', { class: 'inbox-left' },
+    h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
+      h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, h('span', { class: 'sub' }, 'oldest first')),
+      waitsBody));
+  placeSignals();
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
     h('div', { class: 'inbox-bar' }, stats),
     h('div', { class: 'inbox-cols' },
-      h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
-        h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, h('span', { class: 'sub' }, 'oldest first')),
-        waitsBody),
+      leftColumn,
       h('section', { class: 'panel', 'data-part': 'answered', 'aria-label': 'Answered by the master' },
         h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'newest first')),
         answeredBody))));

@@ -135,10 +135,7 @@ public sealed class PoolSelfCheckWebTests
           hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
           stored: (() => { const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
             s.hideCheck(store, 'demo', '2026-11-29T11:55:00Z'); return [s.hiddenCheckAt(store, 'demo'), s.hiddenCheckAt(store, 'other')]; })(),
-          signals: s.taskSignalLines({ taskSignals: [
-            { taskId: '762', kind: 'same-finding', verdict: 'problem', at: '2026-11-29T11:40:00Z', facts: ['The reviewer named docs/adr/0047.md in 2 rounds'], evidence: ['runs/762/review-rounds.json'] },
-            { taskId: '700', kind: 'no-commit', verdict: 'warning', at: '2026-11-29T08:00:00Z', facts: [], evidence: [] }] }, now),
-          signalsNone: s.taskSignalLines(st(null), now),
+          signalLinks: [s.signalLinkText({ inboxSignals: 2 }), s.signalLinkText({ inboxSignals: 1 }), s.signalLinkText({ inboxSignals: 0 }), s.signalLinkText({})],
           storageOff: s.hiddenCheckAt({ getItem: () => { throw new Error('off'); } }, 'demo'),
         }));
         """;
@@ -209,14 +206,14 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
-    public void A_task_signal_is_one_line_with_the_task_what_was_seen_and_the_evidence_in_the_title()
+    public void The_pool_card_counts_the_signals_of_the_Inbox_and_says_nothing_when_there_are_none()
     {
         if (RunHarness() is not { } r) return;
-        Assert.Equal(0, r.GetProperty("signalsNone").GetArrayLength());
-        var signals = r.GetProperty("signals");
-        Assert.Equal("Task #762: the same finding is open again on an unchanged head (problem, 20 min ago).", signals[0].GetProperty("text").GetString());
-        Assert.Equal("The reviewer named docs/adr/0047.md in 2 rounds\nEvidence: runs/762/review-rounds.json", signals[0].GetProperty("title").GetString());
-        Assert.Equal("Task #700: no new commit for hours (warning, 4 h ago).", signals[1].GetProperty("text").GetString());
+        var links = r.GetProperty("signalLinks");
+        Assert.Equal("2 signals in the Inbox", links[0].GetString());
+        Assert.Equal("1 signal in the Inbox", links[1].GetString());
+        Assert.Equal(JsonValueKind.Null, links[2].ValueKind);
+        Assert.Equal(JsonValueKind.Null, links[3].ValueKind);
     }
 
     [Fact]
@@ -243,7 +240,8 @@ public sealed class PoolSelfCheckWebTests
         var state = new PoolStateStore(ui.Workspace, "demo");
         Assert.Empty(state.Decisions());
         Assert.Empty(state.Parked());
-        Assert.Contains("taskSignalLines(status", WwwrootFiles.Read("js/pool.js"));
+        Assert.Contains("signalLinkText(status", WwwrootFiles.Read("js/pool.js"));
+        Assert.DoesNotContain("pool-task-signals", WwwrootFiles.Read("js/pool.js"));
     }
 
     [Fact]

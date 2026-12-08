@@ -254,6 +254,8 @@ Consequences: a change to the panel shows on both pages. The Tasks page loads no
 card comes from its list, and the steps from one small read. A task opened by address beyond the loaded page of
 the list reads its own card (`GET /tasks/{id}/card`).
 
+Changed by D-123: the three tabs always show.
+
 ## D-037 Failed attempts are counted in the workspace, and the master reads the gate's findings (accepted, 2026-11-29)
 
 Context: task 524 ran eight attempts although `pool.onFailure.retries` is 1. The pool kept the count in the
@@ -1689,3 +1691,17 @@ scheduled run gets its own project's `out` folder, so another project's runs sta
 `docs/schedules/process-review.md`. `task add` and `task comment` accept several unquoted words.
 
 Consequences: a schedule's prompt can create labelled tasks and queue them; the label is the only guard.
+
+## D-123 The task panel always shows the Task, Pipeline and System diff tabs (accepted, 2026-12-08)
+
+Changes D-036. Context: the panel left out the Pipeline tab for a task that never went through the pipeline, and System
+diff for a task with no run. The owner reported the tabs as missing: a tab that comes and goes reads as a bug.
+
+Decision: the three tabs always show, in this order, on both pages. A tab with nothing to show is marked (faint label,
+hollow ring, hidden " (empty)"), stays clickable and shows one sentence that says why: "No run yet. Triage this task or
+add it to the pool to start one.", "No run yet, so there is no change to show.", or, for a tracker work item never
+triaged or run, "This work item has not been triaged or run here yet.". The sentence has no button; the next step stays
+in the next-step bar (D-087). The first tab rule of D-036 is unchanged.
+
+Consequences: an address ending in `/diff` opens System diff also for a task with no run. On a phone the tab bar scrolls
+sideways when it is too narrow, one more exception to "pages scroll as one document".

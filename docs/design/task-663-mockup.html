@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 663 – the Pool page while the pool is paused</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root, dark :root[data-theme="dark"]); scoped to a frame here so both show side by side. */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4;
+  --shadow: 0 1px 2px rgba(0, 0, 0, .06); --pop: 0 10px 28px rgba(0, 0, 0, .18);
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c;
+  --shadow: 0 1px 0 rgba(0, 0, 0, .25); --pop: 0 10px 28px rgba(0, 0, 0, .45);
+  color-scheme: dark;
+}
+.theme-light, .theme-dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --radius-panel: 8px; --radius-control: 6px; --radius-pill: 999px; --s3: 12px;
+  --fs-sm: 12px; --h-control: 32px; --h-row-control: 24px; --h-hit: 32px;
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  background: var(--page); color: var(--text); font: 14px/1.5 var(--sans); font-feature-settings: "tnum";
+}
+.phone { --fs-body: 14px; --h-control: 44px; --h-row-control: 44px; --h-hit: 44px; }
+
+/* mockup frame only */
+* { box-sizing: border-box; }
+body.mock { margin: 0; background: #8a8886; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: #201f1e; }
+.mock-h { margin: 24px 24px 8px; font-size: 15px; font-weight: 700; color: #fff; }
+.mock-note { margin: 0 24px 12px; max-width: 980px; font-size: 13px; color: #fff; }
+.frame { margin: 0 24px 24px; border-radius: 10px; overflow: hidden; padding: 20px 24px; }
+.frame.phone { width: 375px; padding: 16px; display: inline-block; vertical-align: top; margin-right: 0; }
+.phones { white-space: nowrap; }
+.phones > .frame { white-space: normal; }
+
+/* from app.css: base, chips, buttons */
+a { color: var(--link); text-decoration: none; }
+code { font-family: var(--mono); font-size: .88em; background: var(--log); padding: .1em .35em; border-radius: 4px; }
+button { font: 600 13px/1 var(--sans); padding: 0 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); color: var(--text); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--h-control); white-space: nowrap; }
+button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+button.sm { min-height: var(--h-row-control); padding: 0 10px; font-size: var(--fs-sm); position: relative; }
+button.link { all: unset; display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; line-height: 1.3; font-family: var(--sans); color: var(--link); cursor: pointer; }
+.chip { min-height: 26px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--fs-sm); font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+.chip .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+/* from app.css: the Pool page */
+.pool-page { display: flex; flex-direction: column; gap: 12px; }
+.pool-page .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; }
+.pool-page .w-head { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.pool-page .w-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.pool-page .w-head .n { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.pool-page .w-head .sub { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.pool-page .id { font-family: var(--mono); font-size: 13px; flex: none; }
+.pool-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); }
+.pool-state { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.pool-state h1 { margin: 0; font-size: 18px; font-weight: 800; color: var(--text); }
+.pool-state .chip { min-height: 24px; font-size: 12px; }
+.pool-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.pool-notices { display: flex; flex-direction: column; gap: 8px; }
+.pool-pause { display: flex; gap: var(--s3); align-items: center; justify-content: space-between; flex-wrap: wrap; border: 1px solid var(--amber); border-radius: var(--radius-panel); padding: 8px 8px 8px 12px; background: var(--amber-soft); font-size: 13px; }
+.pool-pause p { margin: 0; }
+.pool-dash { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); overflow: hidden; }
+.pool-dash .prog { padding: 14px 16px 6px; }
+.pool-dash .ptop { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-bottom: 8px; }
+.pool-dash .ptop .big { font-size: 26px; font-weight: 700; line-height: 1.2; }
+.pool-dash .ptop .of { color: var(--muted); }
+.pool-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--raised); }
+.pool-bar span { display: block; min-width: 3px; }
+.pool-seg-done { background: var(--green); }
+.pool-seg-running { background: var(--blue); }
+.pool-seg-pool { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
+.pool-dash .leg { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; font-size: 12px; }
+.pool-dash .leg a, .pool-dash .leg button.link { display: inline-flex; align-items: center; gap: 6px; color: var(--text); padding: 2px 0; }
+.pool-dash .leg i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.pool-dash .leg .n { font-weight: 700; }
+.pool-dash .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line-soft); margin-top: 12px; }
+.pool-dash .tile { padding: 10px 16px; border-right: 1px solid var(--line-soft); min-width: 0; }
+.pool-dash .tile:last-child { border-right: 0; }
+.pool-dash .tile .k { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.pool-dash .tile .v { font-size: 20px; font-weight: 700; margin-top: 2px; }
+.pool-dash .tile .s { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pool-meta { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; list-style: none; margin: 0; padding: 0; min-width: 0; }
+.pool-meta > li { white-space: nowrap; max-width: 100%; }
+.pool-meta > li:not(:last-child)::after { content: "·"; margin: 0 8px; color: var(--faint); }
+.pool-dash .meta { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line-soft); background: var(--raised); color: var(--muted); font-size: 12px; }
+.pool-dash .pool-selfcheck { white-space: normal; }
+.pool-dash .pool-selfcheck[data-verdict="warning"] { color: var(--amber-text); }
+.pool-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.pool-col { display: grid; gap: 14px; min-width: 0; }
+.pool-slot { display: grid; grid-template-columns: 54px minmax(0, 1fr) 150px 56px; gap: 10px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; }
+.w-head + .pool-slot { border-top: 0; }
+.pool-slot .k { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+.pool-slot .t { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
+.pool-slot .id { font-size: 11.5px; }
+.pool-slot .ttl { overflow: hidden; text-overflow: ellipsis; }
+.pool-slot .num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; }
+.pool-subs { display: flex; align-items: center; min-width: 0; }
+.pool-subs .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--unlit); display: inline-block; flex: none; }
+.pool-subs .dot.ok { background: var(--green); }
+.pool-subs .dot.now { background: var(--blue); }
+.pool-subs b { width: 10px; height: 2px; background: var(--unlit); flex: none; }
+.pool-subs b.ok { background: var(--green); }
+.pool-subs .lab { margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--green); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pool-q-list { list-style: none; margin: 0; padding: 0; }
+.pool-q { display: grid; grid-template-columns: 16px 28px minmax(0, 1fr) 120px 72px; gap: 8px; align-items: center; height: 34px; padding: 0 12px; border-top: 1px solid var(--line-soft); font-size: 12.5px; position: relative; }
+.pool-q-list > .pool-q:first-child { border-top: 0; }
+.pool-q:focus-visible, .pool-q.focus { outline: 2px solid var(--blue); outline-offset: -2px; }
+.pool-q-handle { color: var(--faint); font-size: 13px; letter-spacing: -2px; text-align: center; }
+.pool-q .p { font-family: var(--mono); font-size: 11px; color: var(--muted); text-align: right; }
+.pool-q-title { display: flex; gap: 6px; align-items: baseline; min-width: 0; white-space: nowrap; }
+.pool-q-title .id { font-size: 11.5px; }
+.pool-q-title .ttl { overflow: hidden; text-overflow: ellipsis; }
+.pool-q-note { text-align: right; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pool-q-hint { font-weight: 400; }
+/* the native title tooltip of a queue row, drawn here so it can be seen */
+.mock-tip { position: absolute; right: 12px; top: 30px; z-index: 4; max-width: 340px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--text); box-shadow: var(--pop); font-size: 12px; white-space: normal; line-height: 1.4; }
+.mock-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--blue-soft); color: var(--text); font: 600 10.5px/18px var(--sans); vertical-align: middle; }
+.mock-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mock-table th, .mock-table td { text-align: left; padding: 6px 12px; border-top: 1px solid var(--line-soft); vertical-align: top; }
+.mock-table th { font-size: 10.5px; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); background: var(--raised); border-top: 0; }
+
+@media (max-width: 900px) { .pool-cols { grid-template-columns: minmax(0, 1fr); } }
+/* the 640px rules of app.css, applied to the phone frames */
+.phone .pool-top { align-items: flex-start; }
+.phone .pool-actions { width: 100%; justify-content: flex-start; }
+.phone .pool-cols { grid-template-columns: minmax(0, 1fr); }
+.phone .pool-dash .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.phone .pool-dash .tile:nth-child(2) { border-right: 0; }
+.phone .pool-dash .tile:nth-child(-n+2) { border-bottom: 1px solid var(--line-soft); }
+.phone .pool-slot { grid-template-columns: minmax(0, 1fr) auto 44px; gap: 8px; padding: 0 10px; }
+.phone .pool-slot .k, .phone .pool-subs .lab { display: none; }
+.phone .pool-subs b { width: 6px; }
+.phone .pool-q { padding: 0 8px 0 10px; grid-template-columns: minmax(0, 1fr) auto auto; height: 44px; }
+.phone .pool-q-handle, .phone .pool-q .p, .phone .pool-q-hint { display: none; }
+.phone .pool-q-note { max-width: 96px; }
+.phone .pool-pause button { min-height: 44px; }
+.phone .mock-tip { right: 8px; left: 8px; top: 40px; max-width: none; }
+</style>
+</head>
+<body class="mock">
+
+<h1 class="mock-h">Task 663: the Pool page while the pool is paused (here an infrastructure pause)</h1>
+<p class="mock-note">Nothing new on the page: the existing header chip, pause notice, dashboard and queue, with the right words.
+The header chip says <b>Paused</b> for every kind of pause. Each waiting row's chip says <b>Held</b>, and its tooltip and reason say
+<b>"Paused: &lt;short reason&gt; · resumes at &lt;time&gt;"</b> or <b>"… · until you resume"</b>, never "all 4 slot(s) are busy".
+The self-check line names the pause as the reason for the idle slots. Blue tags mark what changes; they are not part of the page.</p>
+
+<!-- ======================= LIGHT, desktop ======================= -->
+<div class="frame theme-light">
+  <div class="pool-page">
+    <div class="pool-top" data-part="pool-status">
+      <div class="pool-state">
+        <h1>Pool</h1>
+        <span class="chip" title="Paused; 6 merged; nothing needs you right now"><span class="dot" aria-hidden="true"></span>Paused</span>
+        <span class="mock-tag">was "Running · paused: a tool or the network failed"</span>
+      </div>
+      <div class="pool-actions"></div>
+    </div>
+
+    <div class="pool-notices">
+      <div class="pool-pause" role="status">
+        <p><b>Paused. </b>A git command failed: the file .git/info/exclude is locked. It can start again after 05/12/2026, 14:30:00.</p>
+        <button type="button" class="sm">Resume now</button>
+      </div>
+    </div>
+
+    <section class="dash pool-dash" aria-label="Pool dashboard">
+      <div class="prog" role="group" aria-label="Progress">
+        <div class="ptop"><span class="big">50%</span><span class="of">6 of 12 tasks done</span></div>
+        <div class="pool-bar" role="img" aria-label="6 done, 1 running, 5 held by the pool">
+          <span class="pool-seg-done" style="flex:6"></span><span class="pool-seg-running" style="flex:1"></span><span class="pool-seg-pool" style="flex:5"></span>
+        </div>
+        <div class="leg">
+          <a href="#"><i class="pool-seg-done" aria-hidden="true"></i><span class="n">6</span> done</a>
+          <a href="#"><i class="pool-seg-running" aria-hidden="true"></i><span class="n">1</span> running</a>
+          <button type="button" class="link" aria-pressed="false" title="Show only these in the queue"><i class="pool-seg-pool" aria-hidden="true"></i><span class="n">5</span> held by the pool</button>
+          <span class="mock-tag">was "5 wait for a slot"</span>
+        </div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><div class="k">Slots</div><div class="v">1 / 4</div><div class="s">busy now</div></div>
+        <div class="tile"><div class="k">This run</div><div class="v">2 / 8</div><div class="s">merged since 09:10</div></div>
+        <div class="tile"><div class="k">Waiting for you</div><div class="v">0</div><div class="s">nothing needs you</div></div>
+        <div class="tile"><div class="k">Agent runs today</div><div class="v">14</div><div class="s">of 40 allowed</div></div>
+      </div>
+      <ul class="pool-meta meta">
+        <li>Started 09:10</li>
+        <li><code>autopilot/integration</code></li>
+        <li class="pool-selfcheck" data-verdict="warning">Self-check 3 min ago: idle slots 3 of 4 (paused: A git command failed: the file .git/info/exclude is locked; 5 waiting) <span class="mock-tag">was "(reason not known)"</span></li>
+      </ul>
+    </section>
+
+    <div class="pool-cols">
+      <div class="pool-col">
+        <section class="panel pool-slots" aria-label="Running now">
+          <div class="w-head"><h2>Running now</h2><span class="n">1 / 4</span><span class="sub"></span></div>
+          <div class="pool-slot">
+            <span class="k">slot 1</span>
+            <div class="t"><a class="id" href="#">#41</a><span class="ttl">Add the export button to the report page</span></div>
+            <div class="pool-subs" role="img" aria-label="Stage: Gate"><span class="dot ok"></span><b class="ok"></b><span class="dot ok"></span><b class="ok"></b><span class="dot now"></span><b></b><span class="dot"></span><span class="lab">Gate</span></div>
+            <span class="num">38m</span>
+          </div>
+        </section>
+
+        <section class="panel pool-queue" aria-label="Queue">
+          <div class="w-head"><h2>Queue</h2><span class="n">5</span><span class="sub"><span class="pool-q-hint">drag a row to reorder · Alt+↑/↓ with the keyboard</span><a class="btn sm" href="#">Add tasks</a></span></div>
+          <ul class="pool-q-list" role="list">
+            <li class="pool-q focus" tabindex="0" title="Paused: A git command failed: the file .git/info/exclude is locked · resumes at 14:30">
+              <span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">1</span>
+              <span class="pool-q-title"><a class="id" href="#">#42</a><span class="ttl">Show the order total in the footer</span></span>
+              <span class="pool-q-note">Held</span><span></span>
+              <div class="mock-tip" role="tooltip">Paused: A git command failed: the file .git/info/exclude is locked · resumes at 14:30</div>
+            </li>
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">2</span>
+              <span class="pool-q-title"><a class="id" href="#">#43</a><span class="ttl">Sort the customer list by last visit</span></span><span class="pool-q-note">Held</span><span></span></li>
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">3</span>
+              <span class="pool-q-title"><a class="id" href="#">#44</a><span class="ttl">Fix the date picker on narrow screens</span></span><span class="pool-q-note">Held</span><span></span></li>
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">4</span>
+              <span class="pool-q-title"><a class="id" href="#">#45</a><span class="ttl">Rename the settings section</span></span><span class="pool-q-note">Waits for #42</span><span></span></li>
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">5</span>
+              <span class="pool-q-title"><a class="id" href="#">#46</a><span class="ttl">Cache the product images</span></span><span class="pool-q-note">Held</span><span></span></li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="pool-col">
+        <section class="panel" aria-label="The reason per kind of pause">
+          <div class="w-head"><h2>Reason text per kind of pause</h2><span class="sub">spec, not on the page</span></div>
+          <table class="mock-table">
+            <tr><th>Pause</th><th>Waiting task reason (PoolWaiting.PauseText)</th></tr>
+            <tr><td>Pause pool (a person)</td><td>Paused: Paused by a person · until you resume</td></tr>
+            <tr><td>Pause now (a person)</td><td>Paused: Paused by a person, running tasks stopped · until you resume</td></tr>
+            <tr><td>Infrastructure</td><td>Paused: A git command failed: the file .git/info/exclude is locked · resumes at 14:30</td></tr>
+            <tr><td>Usage limit</td><td>Paused: &lt;the usage limit reason&gt; · resumes at 17:00</td></tr>
+            <tr><td>Budget</td><td>Paused: Budget: 40 agent runs in 24 hours are used up · resumes at 09:10</td></tr>
+          </table>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ======================= DARK, desktop ======================= -->
+<div class="frame theme-dark">
+  <div class="pool-page">
+    <div class="pool-top">
+      <div class="pool-state">
+        <h1>Pool</h1>
+        <span class="chip" title="Paused; 6 merged; nothing needs you right now"><span class="dot" aria-hidden="true"></span>Paused</span>
+      </div>
+      <div class="pool-actions"></div>
+    </div>
+    <div class="pool-notices">
+      <div class="pool-pause" role="status">
+        <p><b>Paused. </b>Paused by a person</p>
+        <button type="button" class="sm">Resume now</button>
+      </div>
+    </div>
+    <section class="dash pool-dash" aria-label="Pool dashboard">
+      <div class="prog">
+        <div class="ptop"><span class="big">50%</span><span class="of">6 of 12 tasks done</span></div>
+        <div class="pool-bar" role="img" aria-label="6 done, 1 running, 5 held by the pool">
+          <span class="pool-seg-done" style="flex:6"></span><span class="pool-seg-running" style="flex:1"></span><span class="pool-seg-pool" style="flex:5"></span>
+        </div>
+        <div class="leg">
+          <a href="#"><i class="pool-seg-done"></i><span class="n">6</span> done</a>
+          <a href="#"><i class="pool-seg-running"></i><span class="n">1</span> running</a>
+          <button type="button" class="link" aria-pressed="false"><i class="pool-seg-pool"></i><span class="n">5</span> held by the pool</button>
+        </div>
+      </div>
+      <ul class="pool-meta meta">
+        <li>Started 09:10</li>
+        <li><code>autopilot/integration</code></li>
+        <li class="pool-selfcheck" data-verdict="warning">Self-check 3 min ago: idle slots 3 of 4 (paused: Paused by a person; 5 waiting)</li>
+      </ul>
+    </section>
+    <section class="panel pool-queue" aria-label="Queue">
+      <div class="w-head"><h2>Queue</h2><span class="n">5</span><span class="sub"><span class="pool-q-hint">drag a row to reorder · Alt+↑/↓ with the keyboard</span></span></div>
+      <ul class="pool-q-list" role="list">
+        <li class="pool-q focus" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">1</span>
+          <span class="pool-q-title"><a class="id" href="#">#42</a><span class="ttl">Show the order total in the footer</span></span><span class="pool-q-note">Held</span><span></span>
+          <div class="mock-tip" role="tooltip">Paused: Paused by a person · until you resume</div></li>
+        <li class="pool-q" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">2</span>
+          <span class="pool-q-title"><a class="id" href="#">#43</a><span class="ttl">Sort the customer list by last visit</span></span><span class="pool-q-note">Held</span><span></span></li>
+        <li class="pool-q" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">3</span>
+          <span class="pool-q-title"><a class="id" href="#">#44</a><span class="ttl">Fix the date picker on narrow screens</span></span><span class="pool-q-note">Held</span><span></span></li>
+      </ul>
+    </section>
+  </div>
+</div>
+
+<!-- ======================= 375px phone, light and dark ======================= -->
+<h2 class="mock-h">375px phone: usage limit pause (light) and budget pause (dark)</h2>
+<div class="phones">
+  <div class="frame phone theme-light">
+    <div class="pool-page">
+      <div class="pool-top">
+        <div class="pool-state"><h1>Pool</h1><span class="chip"><span class="dot" aria-hidden="true"></span>Paused</span></div>
+        <div class="pool-actions"></div>
+      </div>
+      <div class="pool-notices">
+        <div class="pool-pause" role="status">
+          <p><b>Paused. </b>The usage limit was reached. It can start again after 05/12/2026, 17:00:00.</p>
+          <button type="button" class="sm">Resume now</button>
+        </div>
+      </div>
+      <section class="dash pool-dash">
+        <div class="prog">
+          <div class="ptop"><span class="big">50%</span><span class="of">6 of 12 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:6"></span><span class="pool-seg-running" style="flex:1"></span><span class="pool-seg-pool" style="flex:5"></span></div>
+          <div class="leg">
+            <a href="#"><i class="pool-seg-done"></i><span class="n">6</span> done</a>
+            <a href="#"><i class="pool-seg-running"></i><span class="n">1</span> running</a>
+            <button type="button" class="link"><i class="pool-seg-pool"></i><span class="n">5</span> held by the pool</button>
+          </div>
+        </div>
+        <ul class="pool-meta meta">
+          <li class="pool-selfcheck" data-verdict="warning">Self-check 3 min ago: idle slots 3 of 4 (paused: the usage limit was reached; 5 waiting)</li>
+        </ul>
+      </section>
+      <section class="panel pool-queue">
+        <div class="w-head"><h2>Queue</h2><span class="n">5</span><span class="sub"></span></div>
+        <ul class="pool-q-list" role="list">
+          <li class="pool-q focus" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">1</span>
+            <span class="pool-q-title"><a class="id" href="#">#42</a><span class="ttl">Show the order total in the footer</span></span><span class="pool-q-note">Held</span><span></span>
+            <div class="mock-tip" role="tooltip">Paused: The usage limit was reached · resumes at 17:00</div></li>
+          <li class="pool-q" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">2</span>
+            <span class="pool-q-title"><a class="id" href="#">#43</a><span class="ttl">Sort the customer list by last visit</span></span><span class="pool-q-note">Held</span><span></span></li>
+          <li class="pool-q" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">3</span>
+            <span class="pool-q-title"><a class="id" href="#">#44</a><span class="ttl">Fix the date picker on narrow screens</span></span><span class="pool-q-note">Held</span><span></span></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+
+  <div class="frame phone theme-dark">
+    <div class="pool-page">
+      <div class="pool-top">
+        <div class="pool-state"><h1>Pool</h1><span class="chip"><span class="dot" aria-hidden="true"></span>Paused</span></div>
+        <div class="pool-actions"></div>
+      </div>
+      <div class="pool-notices">
+        <div class="pool-pause" role="status">
+          <p><b>Paused. </b>Budget: 40 agent runs in 24 hours are used up. It can start again after 06/12/2026, 09:10:00.</p>
+          <button type="button" class="sm">Resume now</button>
+        </div>
+      </div>
+      <section class="dash pool-dash">
+        <div class="prog">
+          <div class="ptop"><span class="big">50%</span><span class="of">6 of 12 tasks done</span></div>
+          <div class="pool-bar"><span class="pool-seg-done" style="flex:6"></span><span class="pool-seg-pool" style="flex:6"></span></div>
+          <div class="leg">
+            <a href="#"><i class="pool-seg-done"></i><span class="n">6</span> done</a>
+            <a href="#"><i class="pool-seg-running"></i><span class="n">0</span> running</a>
+            <button type="button" class="link"><i class="pool-seg-pool"></i><span class="n">6</span> held by the pool</button>
+          </div>
+        </div>
+        <ul class="pool-meta meta">
+          <li class="pool-selfcheck" data-verdict="warning">Self-check 3 min ago: idle slots 4 of 4 (paused: Budget: 40 agent runs in 24 hours are used up; 6 waiting)</li>
+        </ul>
+      </section>
+      <section class="panel pool-slots">
+        <div class="w-head"><h2>Running now</h2><span class="n">0 / 4</span><span class="sub"></span></div>
+        <p style="margin:0;padding:10px 12px;font-size:12.5px;color:var(--muted)">No task is running right now.</p>
+      </section>
+      <section class="panel pool-queue">
+        <div class="w-head"><h2>Queue</h2><span class="n">6</span><span class="sub"></span></div>
+        <ul class="pool-q-list" role="list">
+          <li class="pool-q focus" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">1</span>
+            <span class="pool-q-title"><a class="id" href="#">#41</a><span class="ttl">Add the export button to the report page</span></span><span class="pool-q-note">Held</span><span></span>
+            <div class="mock-tip" role="tooltip">Paused: Budget: 40 agent runs in 24 hours are used up · resumes at 09:10</div></li>
+          <li class="pool-q" tabindex="0"><span class="pool-q-handle">⋮⋮</span><span class="p">2</span>
+            <span class="pool-q-title"><a class="id" href="#">#42</a><span class="ttl">Show the order total in the footer</span></span><span class="pool-q-note">Held</span><span></span></li>
+        </ul>
+      </section>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

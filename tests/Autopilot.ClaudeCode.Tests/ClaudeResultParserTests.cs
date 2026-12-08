@@ -21,6 +21,24 @@ public class ClaudeResultParserTests
         Assert.Equal(0.00208802m, result.CostUsd);
     }
 
+    [Fact]
+    public void The_context_size_is_read_only_when_the_output_names_it_and_a_result_without_usage_is_not_reported()
+    {
+        var fixture = ClaudeResultParser.Parse(TestData.Fixture("result-success.json"), "", 0, Duration, expectStructuredOutput: false);
+        Assert.Null(fixture.ContextTokens); // the fixture names no context size; the window of the model is not it
+        Assert.True(fixture.UsageReported);
+
+        var named = ClaudeResultParser.Parse(
+            """{"type":"result","subtype":"success","is_error":false,"result":"x","num_turns":1,"usage":{"input_tokens":5,"output_tokens":6,"context_tokens":1234}}""",
+            "", 0, Duration, expectStructuredOutput: false);
+        Assert.Equal(1234, named.ContextTokens);
+        Assert.True(named.UsageReported);
+
+        var none = ClaudeResultParser.Parse("""{"type":"result","subtype":"success","is_error":false,"result":"x","num_turns":1}""", "", 0, Duration, expectStructuredOutput: false);
+        Assert.Null(none.ContextTokens);
+        Assert.False(none.UsageReported);
+    }
+
     private static string ErrorJson(string text) =>
         System.Text.Json.JsonSerializer.Serialize(new { type = "result", subtype = "error_during_execution", is_error = true, result = text, num_turns = 1 });
 

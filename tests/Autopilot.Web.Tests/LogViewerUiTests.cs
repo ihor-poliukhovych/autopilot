@@ -27,7 +27,7 @@ public sealed class LogViewerUiTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = u => globalThis.__get(u); export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js", "logviewer.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js", "logviewer.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), PipelineRunStepsTests.FakeDom + Setup + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -119,7 +119,8 @@ public sealed class LogViewerUiTests
         if (r is not { } v) return;
         Assert.DoesNotContain("prominent", v.GetProperty("ok").GetString(), StringComparison.Ordinal);
         Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
-        Assert.Contains("outline", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("outline", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
         Assert.Equal([1], v.GetProperty("inReason").EnumerateArray().Select(x => x.GetInt32()));
     }
 
@@ -140,12 +141,12 @@ public sealed class LogViewerUiTests
               inPanel: find(panel, e => e.attrs['data-part'] === 'pipeline-empty').map(text) }));
             """);
         if (r is not { } v) return;
-        Assert.Equal("Run triage, or add the task to the pool", v.GetProperty("line").GetString());
+        Assert.Equal("No run yet. Triage this task or add it to the pool to start one.", v.GetProperty("line").GetString());
         Assert.True(v.GetProperty("withLog").GetBoolean());
         Assert.True(v.GetProperty("withRun").GetBoolean());
         Assert.True(v.GetProperty("withJob").GetBoolean());
         Assert.True(v.GetProperty("withCost").GetBoolean());
-        Assert.Equal(["Run triage, or add the task to the pool"], v.GetProperty("inPanel").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["No run yet. Triage this task or add it to the pool to start one."], v.GetProperty("inPanel").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]

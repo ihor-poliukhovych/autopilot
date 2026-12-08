@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>Runs the real History / Comments tabs (js/taskedit-tabs.js) in Node on a tiny fake DOM. Does nothing without Node.</summary>
-public sealed class TaskEditTabsTests
+public sealed class TaskEditTabsTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -30,25 +30,16 @@ public sealed class TaskEditTabsTests
         const tick = () => new Promise(r => setTimeout(r, 0));
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var tabs = new Uri(WwwrootFiles.FullPath("js/taskedit-tabs.js")).AbsoluteUri;
-        var store = new Uri(WwwrootFiles.FullPath("js/taskedit-store.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst m = await import('{tabs}'); const s = await import('{store}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditTabsTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var tabs = NodeRunner.Wwwroot("js/taskedit-tabs.js");
+        var store = NodeRunner.Wwwroot("js/taskedit-store.js");
+        var script = FakeDom + $"\nconst m = await import('{tabs}'); const s = await import('{store}');\n{body}";
+        return node.RunJson(script);
     }
 
     private static string Json(JsonElement? r) => r!.Value.GetRawText();
@@ -171,11 +162,18 @@ public sealed class TaskEditTabsTests
     [Fact]
     public void Shell_mounts_the_tabs_in_the_strip_and_css_uses_tokens_and_touch_targets()
     {
-        var js = File.ReadAllText(WwwrootFiles.FullPath("js/taskedit.js"));
-        Assert.Contains("from './taskedit-tabs.js'", js);
-        Assert.Contains("tabsStrip(", js);
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css")).Replace("\r\n", "\n");
-        Assert.Contains(".te-hist-time { flex: 0 0 auto; min-width: 6rem; font-family: var(--mono)", css);
-        Assert.Contains("@media (max-width: 640px) {\n  .te-tab, .te-comment-post { min-height: var(--h-touch); }", css);
+        // The shell draws the tabs strip (History and Comments tabs, then the panel of the open one) in its te-strip region.
+        var r = Run($"const sh = await import('{NodeRunner.Wwwroot("js/taskedit.js")}');"
+            + " const page = sh.renderShell(5, { history: [{ summary: 'Task created.', createdAt: '2026-11-28T12:18:00Z' }], comments: [{ author: 'me', body: 'first', createdAt: '2026-11-28T12:20:00Z' }] });"
+            + " const strip = all(page).find(e => e.attrs['data-part'] === 'te-strip');"
+            + " console.log(JSON.stringify([cls(strip, 'te-tab').map(t => t.textContent.replace(/[^A-Za-z]/g, '')), cls(strip, 'te-hist-time').length, texts(strip, 'te-hist-text').length]));");
+        if (r is not null) Assert.Equal("""[["History","Comments"],1,1]""", Json(r));
+
+        var css = CssSheet.Load();
+        Assert.Equal("0 0 auto", css.Value(".te-hist-time", "flex"));
+        Assert.Equal("6rem", css.Value(".te-hist-time", "min-width"));
+        Assert.StartsWith("var(--mono)", css.Value(".te-hist-time", "font-family"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-tab", "min-height", "(max-width: 640px)"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-comment-post", "min-height", "(max-width: 640px)"));
     }
 }

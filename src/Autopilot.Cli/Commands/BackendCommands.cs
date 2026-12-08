@@ -203,7 +203,7 @@ public static class BackendCommands
 
         var limit = new Option<int?>("--limit") { Description = "Try at most this many items; the rest stay in the pool." };
         var extra = PoolUnattendedCommands.RunOptions.Create();
-        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch };
+        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch, extra.Release };
         var flags = new ModelFlags();
         flags.AddTo(run);
         run.SetAction(async (parse, ct) =>
@@ -218,7 +218,7 @@ public static class BackendCommands
             var target = options.Resolve(parse);
             target.RequireRegistered();
             return await PoolUnattendedCommands.RunPoolAsync(target, runContext, extra, max, parse.GetValue(extra.Unattended), parse.GetValue(extra.Until),
-                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), ct).ConfigureAwait(false);
+                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), ct).ConfigureAwait(false);
         });
         command.Subcommands.Add(run);
         PoolUnattendedCommands.AddTo(command, options, context);
@@ -498,9 +498,10 @@ public static class BackendCommands
                 await context.Out.WriteLineAsync("No runs yet.").ConfigureAwait(false);
             }
 
+            var regressions = new RegressionStore(workspace, project.Key).Counts();
             foreach (var r in runs)
             {
-                await context.Out.WriteLineAsync($"{r.Id,4}  {r.WorkItemId,-8} {r.Outcome,-10} gate {r.GateVerdict ?? "-",-9} person {r.HumanDecision?.ToString().ToLowerInvariant() ?? "-"}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{r.Id,4}  {r.WorkItemId,-8} {r.Outcome,-10} gate {r.GateVerdict ?? "-",-9} person {r.HumanDecision?.ToString().ToLowerInvariant() ?? "-",-9} regressions {regressions.GetValueOrDefault(r.WorkItemId)}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;
@@ -518,11 +519,12 @@ public static class BackendCommands
             var stats = new RunStore(workspace, project.Key).Stats();
             if (parse.GetValue(json))
             {
-                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate }, Json)).ConfigureAwait(false);
+                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate, stats.Regressions }, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
             await context.Out.WriteLineAsync($"Runs: {stats.TotalRuns} (gate passed {stats.GatePassed}, rejected {stats.GateRejected})").ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"Regressions after merge: {stats.Regressions}").ConfigureAwait(false);
             await context.Out.WriteLineAsync(stats.Decided == 0
                 ? "No person has decided on a run yet. Record it with 'autopilot decide <run-id> merged|rejected'."
                 : $"Decided by a person: {stats.Decided}. Agreed with the gate: {stats.Agreed} ({stats.AgreementRate:P0}). " +

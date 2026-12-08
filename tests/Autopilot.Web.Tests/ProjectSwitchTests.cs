@@ -54,7 +54,8 @@ public sealed class ProjectSwitchTests
         Assert.Equal(JsonValueKind.Null, r.GetProperty("enterNone").ValueKind);
         Assert.True(r.GetProperty("esc").GetProperty("close").GetBoolean());
         Assert.Equal(JsonValueKind.Null, r.GetProperty("other").ValueKind);
-        Assert.True(r.GetProperty("ctrlK").GetBoolean());
+        Assert.False(r.GetProperty("ctrlK").GetBoolean()); // Ctrl+K opens the command palette now (task 675)
+        Assert.False(r.GetProperty("metaK").GetBoolean());
         Assert.True(r.GetProperty("altP").GetBoolean());
         Assert.False(r.GetProperty("plainK").GetBoolean());
         Assert.Equal("shop-site", r.GetProperty("remembered").GetString());
@@ -170,6 +171,7 @@ public sealed class ProjectSwitchTests
     public void The_keyboard_shortcut_opens_and_closes_the_popover()
     {
         if (Run("shortcut", Dom) is not { } r) return;
+        Assert.False(r.GetProperty("ctrlKOpened").GetBoolean());
         Assert.True(r.GetProperty("opened").GetBoolean());
         Assert.True(r.GetProperty("closedAgain").GetBoolean());
     }

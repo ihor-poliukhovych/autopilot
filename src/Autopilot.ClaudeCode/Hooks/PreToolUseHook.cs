@@ -19,6 +19,8 @@ public static class PreToolUseHook
 
     public const string LogFileName = "hook-log.jsonl";
 
+    private const int LoggedCommandLength = 200;
+
     /// <summary>Readable log lines: quotes and '+' are not escaped.</summary>
     private static readonly JsonSerializerOptions LogJsonOptions = new()
     {
@@ -55,11 +57,12 @@ public static class PreToolUseHook
         string toolName = "(unknown)";
         int? callNumber = null;
         PolicyDecision decision;
+        ToolCall? call = null;
 
         try
         {
             string input = await stdin.ReadToEndAsync().ConfigureAwait(false);
-            ToolCall call = ParseCall(input);
+            call = ParseCall(input);
             toolName = call.ToolName;
 
             if (string.IsNullOrWhiteSpace(policyFile))
@@ -94,7 +97,11 @@ public static class PreToolUseHook
             decision = PolicyDecision.Deny($"Autopilot hook failed, so the call is denied: {ex.GetType().Name}: {ex.Message}");
         }
 
-        TryLog(policyFile, toolName, callNumber, decision);
+        TryLog(policyFile, toolName, callNumber, decision, call);
+        if (!string.IsNullOrWhiteSpace(policyFile) && Path.GetDirectoryName(Path.GetFullPath(policyFile)) is { } runDirectory)
+        {
+            FinalAnswerFile.Record(runDirectory, call, decision.Allowed);
+        }
 
         if (decision.Allowed)
         {
@@ -155,8 +162,32 @@ public static class PreToolUseHook
         return new ToolCall(name.GetString()!, toolInput);
     }
 
-    /// <summary>One line per decision: time, tool, call number, decision and reason. Never tool input.</summary>
-    private static void TryLog(string policyFile, string toolName, int? callNumber, PolicyDecision decision)
+    /// <summary>The command of a Bash call, cut to <see cref="LoggedCommandLength"/> characters; null for every other call.</summary>
+    private static string? LoggedCommand(ToolCall? call)
+    {
+        if (call is not { ToolName: "Bash" }
+            || !call.ToolInput.TryGetProperty("command", out JsonElement value)
+            || value.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        string command = value.GetString()!;
+        if (command.Length <= LoggedCommandLength)
+        {
+            return command;
+        }
+
+        // A surrogate pair is not cut in half.
+        int length = char.IsHighSurrogate(command[LoggedCommandLength - 1]) ? LoggedCommandLength - 1 : LoggedCommandLength;
+        return command[..length];
+    }
+
+    /// <summary>
+    /// One line per decision: time, tool, call number, decision and reason. A Bash call also has its command, cut to
+    /// 200 characters. No other tool input is logged.
+    /// </summary>
+    private static void TryLog(string policyFile, string toolName, int? callNumber, PolicyDecision decision, ToolCall? call)
     {
         try
         {
@@ -166,14 +197,20 @@ public static class PreToolUseHook
                 return;
             }
 
-            string line = new JsonObject
+            var entry = new JsonObject
             {
                 ["time"] = DateTimeOffset.UtcNow.ToString("O"),
                 ["tool"] = toolName,
                 ["call"] = callNumber,
                 ["decision"] = decision.Allowed ? "allow" : "deny",
                 ["reason"] = decision.Reason,
-            }.ToJsonString(LogJsonOptions);
+            };
+            if (LoggedCommand(call) is { } command)
+            {
+                entry["command"] = command;
+            }
+
+            string line = entry.ToJsonString(LogJsonOptions);
 
             File.AppendAllText(Path.Combine(directory, LogFileName), line + Environment.NewLine);
         }

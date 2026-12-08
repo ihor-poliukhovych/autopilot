@@ -10,6 +10,30 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     public static TrxCounts None { get; } = new(0, 0, 0, 0);
 
     public bool Found => Files > 0;
+
+    /// <summary>
+    /// The full names of the tests in the counted files, each once (ADR 0061). Null when a counted file carries no
+    /// names (for example a Jest report) or no name could be read: the names are then unknown, never "none".
+    /// </summary>
+    public IReadOnlyList<string>? Names { get; init; }
+
+    // The names are extra detail about the counts, not part of them: two results with the same counts are equal.
+    public bool Equals(TrxCounts? other) =>
+        other is not null && Files == other.Files && Total == other.Total && Skipped == other.Skipped && Failed == other.Failed;
+
+    public override int GetHashCode() => HashCode.Combine(Files, Total, Skipped, Failed);
+
+    /// <summary>Adds the names of one more file to a running set; <paramref name="complete"/> turns false when the file has none.</summary>
+    internal static void Collect(SortedSet<string> all, ref bool complete, TrxCounts file)
+    {
+        if (file.Names is null)
+        {
+            complete = false;
+            return;
+        }
+
+        all.UnionWith(file.Names);
+    }
 }
 
 /// <summary>
@@ -66,6 +90,8 @@ public static class TrxTestCounts
         }
 
         int files = 0, total = 0, skipped = 0, failed = 0;
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var complete = true;
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -74,14 +100,24 @@ public static class TrxTestCounts
             }
 
             var counts = ReadFile(file);
+            TrxCounts.Collect(names, ref complete, counts);
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
             failed += counts.Failed;
         }
 
-        return new TrxCounts(files, total, skipped, failed);
+        return new TrxCounts(files, total, skipped, failed) { Names = complete && files > 0 ? [.. names] : null };
     }
+
+    /// <summary>
+    /// The fully qualified names of the tests in the TRX files under <paramref name="resultsDirectory"/> written at or
+    /// after <paramref name="notBeforeUtc"/>, each once, without the arguments of a theory case. Null when the names are
+    /// unknown (no folder, no file, or a file that counts tests but names none), never an empty set for that.
+    /// Throws <see cref="InvalidDataException"/> for a file that cannot be read, as <see cref="Read"/> does.
+    /// </summary>
+    public static IReadOnlySet<string>? TestNames(string resultsDirectory, DateTime notBeforeUtc) =>
+        Read(resultsDirectory, notBeforeUtc).Names is { } names ? new SortedSet<string>(names, StringComparer.Ordinal) : null;
 
     /// <summary>
     /// The full names of the tests that failed (outcome Failed or Error) in the TRX files under
@@ -169,7 +205,38 @@ public static class TrxTestCounts
             ?? throw new InvalidDataException($"{Path.GetFileName(path)} has no total test count.");
         var skipped = Attribute(counters, "notExecuted") ?? Attribute(counters, "skipped") ?? 0;
         var failed = (Attribute(counters, "failed") ?? 0) + (Attribute(counters, "error") ?? 0);
-        return new TrxCounts(1, total, skipped, failed);
+        // The class of each test definition: MSTest and NUnit name a result by its method only.
+        var classes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in document.Descendants().Where(e => e.Name.LocalName == "UnitTest"))
+        {
+            var id = definition.Attribute("id")?.Value;
+            var className = definition.Elements().FirstOrDefault(e => e.Name.LocalName == "TestMethod")?.Attribute("className")?.Value;
+            if (id is not null && !string.IsNullOrWhiteSpace(className))
+            {
+                // An old writer adds the assembly after a comma.
+                classes[id] = className.Split(',')[0].Trim();
+            }
+        }
+
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var result in document.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"))
+        {
+            if (result.Attribute("testName")?.Value is { } name)
+            {
+                var paren = name.IndexOf('(', StringComparison.Ordinal);
+                var full = (paren > 0 ? name[..paren] : name).Trim();
+                if (full.Length > 0)
+                {
+                    var testId = result.Attribute("testId")?.Value;
+                    names.Add(!full.Contains('.') && testId is not null && classes.TryGetValue(testId, out var owner)
+                        ? $"{owner}.{full}"
+                        : full);
+                }
+            }
+        }
+
+        // A file that counts tests but names none: the names are unknown, not empty.
+        return new TrxCounts(1, total, skipped, failed) { Names = names.Count > 0 || total == 0 ? [.. names] : null };
     }
 
     private static int? Attribute(XElement element, string name)

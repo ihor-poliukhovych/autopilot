@@ -229,6 +229,83 @@ public class MergeGateTests
         Assert.False(decision.HighRisk);
     }
 
+    // ---------- paths.needs-person ----------
+
+    private static readonly AutopilotConfig AllWritable = Config with { WritablePaths = ["**"] };
+
+    private static GateDecision RunWith(params FileChange[] extra) =>
+        Run(Clean([Source(), Test(), .. extra]), AllWritable);
+
+    [Fact]
+    public void Needs_person_list_has_the_built_in_patterns()
+    {
+        string[] expected =
+            ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md"];
+        Assert.Equal(expected, MergeGate.NeedsPersonPaths);
+    }
+
+    [Theory]
+    [InlineData("CLAUDE.md")]
+    [InlineData("AGENTS.md")]
+    [InlineData(".claude/settings.json")]
+    [InlineData(".claude/agents/deep/x.md")]
+    [InlineData(".github/workflows/ci.yml")]
+    [InlineData(".gitattributes")]
+    [InlineData("src/Autopilot.Core/Prompts/implementer.md")]
+    [InlineData("claude.MD")]
+    public void Needs_person_path_gets_a_high_risk_finding(string path)
+    {
+        var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));
+
+        var finding = Single(decision, "paths.needs-person");
+        Assert.True(finding.HighRisk);
+        Assert.True(decision.HighRisk);
+        Assert.Contains(path, finding.Message);
+    }
+
+    [Fact]
+    public void Needs_person_path_with_backslashes_matches()
+    {
+        var decision = RunWith(new FileChange(@".github\workflows\ci.yml", FileChangeKind.Modified, 1, 0));
+
+        Assert.Contains(".github/workflows/ci.yml", Single(decision, "paths.needs-person").Message);
+    }
+
+    [Fact]
+    public void Rename_where_only_the_old_path_matches_gets_the_finding()
+    {
+        var rename = new FileChange("docs/Agents-old.md", FileChangeKind.Renamed, 0, 0, OldPath: "AGENTS.md");
+
+        var finding = Single(RunWith(rename), "paths.needs-person");
+        Assert.Contains("AGENTS.md", finding.Message);
+        Assert.DoesNotContain("docs/Agents-old.md", finding.Message);
+    }
+
+    [Theory]
+    [InlineData("docs/CLAUDE.md.bak")]
+    [InlineData("src/Other/prompts.md")]
+    [InlineData("src/Autopilot.Core/Prompts/sub/x.md")]
+    [InlineData("src/Autopilot.Core/Prompts/x.txt")]
+    [InlineData("docs/AGENTS.md")]
+    public void Other_paths_do_not_get_the_needs_person_finding(string path)
+    {
+        var decision = RunWith(new FileChange(path, FileChangeKind.Modified, 1, 0));
+
+        Assert.DoesNotContain("paths.needs-person", Rules(decision));
+    }
+
+    [Fact]
+    public void Needs_person_finding_names_every_matching_file()
+    {
+        var decision = RunWith(
+            new FileChange("CLAUDE.md", FileChangeKind.Modified, 1, 0),
+            new FileChange(".gitattributes", FileChangeKind.Modified, 1, 0));
+
+        var message = Single(decision, "paths.needs-person").Message;
+        Assert.Contains("CLAUDE.md", message);
+        Assert.Contains(".gitattributes", message);
+    }
+
     // ---------- tests.* ----------
 
     [Fact]
@@ -528,6 +605,78 @@ public class MergeGateTests
         Assert.Equal(GateOutcome.Rejected, decision.Outcome);
         Assert.Contains("tests.count", Rules(decision));
         Assert.Empty(decision.Warnings);
+    }
+
+    private static TestFacts DroppedWithNames(int removed, IReadOnlyList<string>? before = null, IReadOnlyList<string>? after = null)
+    {
+        var kept = Enumerable.Range(0, 3).Select(i => $"Ns.Kept.Test{i}").ToList();
+        var gone = Enumerable.Range(0, removed).Select(i => $"Ns.Duplicate.Test{i:00}").ToList();
+        return GoodTests() with
+        {
+            TestCountBefore = kept.Count + removed,
+            TestCountAfter = kept.Count,
+            TestNamesBefore = before ?? [.. kept, .. gone],
+            TestNamesAfter = after ?? kept,
+        };
+    }
+
+    private static Evidence Labelled(params string[] labels) => GoodEvidence() with { Labels = labels };
+
+    [Fact]
+    public void Test_count_drop_without_the_consolidation_label_is_rejected()
+    {
+        var decision = Run(Clean(tests: DroppedWithNames(2), evidence: Labelled("proposal")));
+
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
+    }
+
+    [Theory]
+    [InlineData("consolidation")]
+    [InlineData("Consolidation")]
+    public void Test_count_drop_with_the_consolidation_label_is_a_warning_naming_every_removed_test(string label)
+    {
+        var decision = Run(Clean(tests: DroppedWithNames(14), evidence: Labelled("proposal", label)));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Empty(decision.Findings);
+        var warning = Assert.Single(decision.Warnings, w => w.RuleId == "tests.count");
+        for (var i = 0; i < 14; i++)
+        {
+            Assert.Contains($"Ns.Duplicate.Test{i:00}", warning.Message);
+        }
+
+        Assert.DoesNotContain("Ns.Kept", warning.Message);
+        Assert.DoesNotContain("more", warning.Message);
+    }
+
+    [Fact]
+    public void Test_count_drop_with_the_label_stays_rejected_when_the_names_cannot_be_read()
+    {
+        var facts = DroppedWithNames(2) with { TestNamesBefore = null };
+
+        var decision = Run(Clean(tests: facts, evidence: Labelled("consolidation")));
+
+        Assert.Contains("tests.count", Rules(decision));
+        Assert.Empty(decision.Warnings);
+        Assert.Contains("tests.count", Rules(Run(Clean(tests: DroppedWithNames(2) with { TestNamesAfter = null }, evidence: Labelled("consolidation")))));
+    }
+
+    [Fact]
+    public void The_consolidation_label_changes_no_other_rule()
+    {
+        var facts = DroppedWithNames(2) with { BuildSucceeded = false, TestsSucceeded = false, SkipsAdded = 1 };
+        var changes = new List<FileChange> { Source(), new("tests/Old/DuplicateTests.cs", FileChangeKind.Deleted, 0, 40) };
+
+        var plain = Run(Clean(changes, facts, Labelled()));
+        var labelled = Run(Clean(changes, facts, Labelled("consolidation")));
+
+        Assert.Contains("tests.count", Rules(plain));
+        Assert.Equal(Rules(plain).Where(r => r != "tests.count"), Rules(labelled));
+        Assert.Contains("tests.deleted", Rules(labelled));
+        Assert.Contains("tests.build", Rules(labelled));
+        Assert.Contains("tests.pass", Rules(labelled));
+        Assert.Contains("tests.skips", Rules(labelled));
     }
 
     [Fact]

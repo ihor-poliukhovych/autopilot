@@ -125,9 +125,11 @@ if (scenario === 'popover') {
 
 if (scenario === 'shortcut') {
   for (const fn of docListeners.keydown ?? []) fn({ key: 'k', ctrlKey: true, preventDefault() {}, stopPropagation() {} });
+  const ctrlKOpened = !pop.hidden; // Ctrl+K belongs to the command palette (task 675)
+  for (const fn of docListeners.keydown ?? []) fn({ key: 'p', altKey: true, preventDefault() {}, stopPropagation() {} });
   const opened = !pop.hidden;
-  for (const fn of docListeners.keydown ?? []) fn({ key: 'k', ctrlKey: true, preventDefault() {}, stopPropagation() {} });
-  console.log(JSON.stringify({ opened, closedAgain: pop.hidden }));
+  for (const fn of docListeners.keydown ?? []) fn({ key: 'p', altKey: true, preventDefault() {}, stopPropagation() {} });
+  console.log(JSON.stringify({ ctrlKOpened, opened, closedAgain: pop.hidden }));
 }
 
 if (scenario === 'startup') {

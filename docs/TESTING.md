@@ -33,7 +33,7 @@ Core tests. A waiting slot in the pool status says the same for a task the pool 
 ## Pauses that remain
 
 A test never needs a pause to pass. These pauses are in the suite on purpose; do not add another without the same
-reason, and say it in a comment.
+reason, and say it in a comment. `TestConventionTests` asks for that comment as `// pause-allowed: <reason>`.
 
 - A fake that stays slow so that a bug has time to show: the test passes whatever the length is, and a longer or
   shorter pause only changes how likely a broken product is caught. `PoolAnswerAheadTests` (one answer at a time),

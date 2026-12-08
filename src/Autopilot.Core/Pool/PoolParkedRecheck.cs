@@ -57,6 +57,9 @@ public sealed partial class PoolParkedRecheck(
     /// <summary>The answer of a put-back after a held lock or a failed helper run, which may come again after each park (task 745).</summary>
     public const string TransientAnswer = "Put back: the passing error is over and the pool is not paused.";
 
+    /// <summary>The answer of a put-back of a task whose time budget ended on idle time (task 817).</summary>
+    public const string UnderBudgetAnswer = "Put back: its active time is under the budget.";
+
     private readonly SemaphoreSlim _gate = new(1, 1);
 
     /// <summary>
@@ -201,6 +204,25 @@ public sealed partial class PoolParkedRecheck(
                 var use = TaskBudget.Of(state, settings.Budget, parked.WorkItemId, clock.GetUtcNow());
                 // ADR 0051: a task that only waits for its merge runs no agent again, so a used-up budget does not end it.
                 var mergeWaits = ParkCodes.CodeOf(parked) == ParkCode.MergeWaiting;
+                // Task 861: a task the integration branch already holds is never put back, nor split or rewritten at a
+                // budget end. The "already done" check only adds evidence to the park, so it still runs.
+                var mightPutBack = (classified is { } kind && kind != Cause.AlreadyDone) || ParkCodes.CodeOf(parked) is ParkCode.Budget or ParkCode.BudgetPending;
+                if (mightPutBack && await IntegratedAsync(parked.WorkItemId, ct).ConfigureAwait(false))
+                {
+                    continue;
+                }
+
+                // Task 817: a budget end for time alone whose active time is under the cap (idle time was counted then).
+                if (EndedOnIdleTime(parked, use, stayHuman, settings.AlwaysAsk))
+                {
+                    if (PutBacksToday(parked.WorkItemId) < MaxPutBacksPerDay)
+                    {
+                        made.Add(PutBackUnderBudget(parked, use, putBack));
+                    }
+
+                    continue;
+                }
+
                 if (ParkCodes.CodeOf(parked) == ParkCode.BudgetPending || (classified is { } putsBack && putsBack != Cause.AlreadyDone && use.UsedUp && !mergeWaits))
                 {
                     var end = new TaskBudgetEnd(state, pool, tasks, master, config, clock);
@@ -346,6 +368,38 @@ public sealed partial class PoolParkedRecheck(
         }
 
         return made;
+    }
+
+    // When git cannot say, the task is treated as not merged: the pool asks again before any agent runs.
+    private async Task<bool> IntegratedAsync(string id, CancellationToken ct)
+    {
+        try
+        {
+            return await tasks.IntegratedAsync(id, ct).ConfigureAwait(false) is not null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private static bool EndedOnIdleTime(ParkedTask parked, TaskBudgetUse use, IReadOnlyList<string> stayHuman, IReadOnlyList<string> alwaysAsk) =>
+        ParkCodes.CodeOf(parked) is ParkCode.Budget or ParkCode.BudgetPending
+        && !use.UsedUp
+        && parked.Reason.Contains(TaskBudgetUse.TimeOnlyEnd, StringComparison.Ordinal)
+        && !(parked.Category is { } category && !string.Equals(category, PoolCategories.Other, StringComparison.OrdinalIgnoreCase)
+            && (stayHuman.Contains(category, StringComparer.OrdinalIgnoreCase) || alwaysAsk.Contains(category, StringComparer.OrdinalIgnoreCase)));
+
+    private PoolDecision PutBackUnderBudget(ParkedTask parked, TaskBudgetUse use, Action<PoolDecision>? putBack)
+    {
+        var failures = state.Failures(parked.WorkItemId);
+        state.RemoveParked(parked.WorkItemId);
+        var decision = state.AddDecision(parked.WorkItemId, DecisionKinds.PutBack, SelfAnsweredAudit.ParkedPrefix + parked.Reason, UnderBudgetAnswer,
+            $"Its time budget ended with idle time counted; with active time only it has used {use.Text}.", null, clock.GetUtcNow());
+        state.SetPutBackUndo(decision.Id, new PutBackUndo(parked.Category, parked.Reason, failures, null, ParkCodes.CodeOf(parked) is { } kept ? ParkCodes.Name(kept) : null));
+        putBack?.Invoke(decision);
+        pool.Add(parked.WorkItemId);
+        return decision;
     }
 
     private sealed record ExtraAttempt(string Why, string? Note, bool Reviewed);

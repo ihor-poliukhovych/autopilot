@@ -7,7 +7,7 @@ namespace Autopilot.Web.Tests;
 /// <summary>
 /// Runs the real label chips (js/taskedit-labels.js) in Node on a tiny fake DOM. The Node tests do nothing on a machine without Node.
 /// </summary>
-public sealed class TaskEditLabelsTests
+public sealed class TaskEditLabelsTests : IClassFixture<NodeRunner>
 {
     private const string FakeDom = """
         class Node {}
@@ -33,25 +33,16 @@ public sealed class TaskEditLabelsTests
         const texts = (el, c) => cls(el, c).map(e => e.textContent);
         """;
 
-    private static JsonElement? Run(string body)
-    {
-        var labels = new Uri(WwwrootFiles.FullPath("js/taskedit-labels.js")).AbsoluteUri;
-        var panel = new Uri(WwwrootFiles.FullPath("js/taskedit-panel.js")).AbsoluteUri;
-        var script = FakeDom + $"\nconst m = await import('{labels}'); const p = await import('{panel}');\n{body}";
-        ProcessStartInfo info = new("node") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
-        info.ArgumentList.Add("--input-type=module");
-        info.ArgumentList.Add("-e");
-        info.ArgumentList.Add(script);
-        Process? started;
-        try { started = Process.Start(info); }
-        catch (System.ComponentModel.Win32Exception) { return null; }
+    private readonly NodeRunner node;
 
-        using var process = started ?? throw new InvalidOperationException("node did not start");
-        var output = process.StandardOutput.ReadToEnd();
-        var error = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        Assert.True(process.ExitCode == 0, error);
-        return JsonDocument.Parse(output).RootElement.Clone();
+    public TaskEditLabelsTests(NodeRunner node) => this.node = node;
+
+    private JsonElement? Run(string body)
+    {
+        var labels = NodeRunner.Wwwroot("js/taskedit-labels.js");
+        var panel = NodeRunner.Wwwroot("js/taskedit-panel.js");
+        var script = FakeDom + $"\nconst m = await import('{labels}'); const p = await import('{panel}');\n{body}";
+        return node.RunJson(script);
     }
 
     private static string Json(JsonElement? r) => r!.Value.GetRawText();
@@ -185,9 +176,10 @@ public sealed class TaskEditLabelsTests
     [Fact]
     public void Label_css_uses_tokens_only_has_dashed_suggestions_and_44px_phone_targets()
     {
-        var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
-        Assert.Matches(@"\.te-suggest-chip\s*\{[^}]*border: 1px dashed var\(--track\)", css);
-        Assert.Matches(@"@media \(max-width: 640px\)\s*\{\s*\.te-chip, \.te-suggest-chip\s*\{\s*min-height: var\(--h-touch\)", css);
-        Assert.DoesNotMatch(new Regex(@"\.te-(chip|suggest|label)[\w-]*[^{]*\{[^}]*#[0-9a-fA-F]{3,6}"), css);
+        var css = CssSheet.Load();
+        Assert.Equal("1px dashed var(--track)", css.Value(".te-suggest-chip", "border"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-chip", "min-height", "(max-width: 640px)"));
+        Assert.Equal("var(--h-touch)", css.Value(".te-suggest-chip", "min-height", "(max-width: 640px)"));
+        Assert.Empty(css.RawColours(@"\.te-(chip|suggest|label)"));
     }
 }

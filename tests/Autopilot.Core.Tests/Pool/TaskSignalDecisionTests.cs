@@ -26,7 +26,9 @@ public sealed class TaskSignalDecisionTests : IDisposable
     private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 6, 10, 0, 0, TimeSpan.Zero));
     private readonly FakeMaster _master = new();
     private readonly FakeTasks _tasks = new();
-    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+    // The fake clock moves one self-check step per look, so on a loaded computer a run can see many looks; a high
+    // no-commit limit keeps that unrelated time signal from firing next to the one a test is about.
+    private PoolConfig _config = new() { Unattended = true, Concurrency = 2, TaskSignalNoCommitHours = 100_000, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
     private IReadOnlyList<string> _riskPaths = [];
     private bool _room = true;
     private readonly List<(string Id, bool Decided)> _asked = [];
@@ -117,6 +119,23 @@ public sealed class TaskSignalDecisionTests : IDisposable
 
         Assert.Equal(2, _state.Decisions().Count);
         Assert.Equal(2, _master.SignalAsked.Count);
+    }
+
+    [Fact]
+    public async Task A_problem_signal_dismissed_in_the_inbox_still_gets_the_same_master_decision()
+    {
+        _master.Signal = _ => Park();
+        var signal = Problem();
+        var dismissals = new Autopilot.Core.Workspace.InboxSignalDismissals(_workspace, "demo");
+        dismissals.Add(signal.TaskId, signal.Kind, signal.Head, signal.At, _clock.GetUtcNow());
+        Assert.True(TaskSignalInbox.Hidden(signal, dismissals.List()));
+
+        var result = await Decide(signal);
+
+        Assert.Equal(SignalOutcomes.Park, result.Outcome);
+        Assert.Single(_master.SignalAsked);
+        Assert.Equal(TaskSignalActor.ParkedAnswer, Assert.Single(_state.Decisions()).Answer);
+        Assert.Equal(ParkCodes.Name(ParkCode.SignalParked), Assert.Single(_state.Parked()).Code);
     }
 
     // ---------- mode off, and signals that are no problem ----------
@@ -337,7 +356,8 @@ public sealed class TaskSignalDecisionTests : IDisposable
 
         await new RunCheckpoint("hash") { ImplementedHead = Head, ReviewRound = 2 }.SaveAsync(folder);
         await ReviewRoundHistory.AppendAsync(folder, 2, Changes("src/A.cs:12: The value is still not checked."));
-        await Wait.UntilAsync(() => _events.OfKind(PoolRunEvent.TaskSignal).Count > 0, "the task signal", _clock, step);
+        // A warning (budget-half, no-commit) can come first when the fake clock moves far, so wait for this one.
+        await Wait.UntilAsync(() => TaskSignal.Since(_events, DateTimeOffset.MinValue).Any(s => s.Kind == TaskSignalKinds.SameFinding), "the same-finding signal", _clock, step);
         return (run, release);
     }
 
@@ -349,7 +369,9 @@ public sealed class TaskSignalDecisionTests : IDisposable
         var (run, _) = await StuckRunAsync();
         var result = await Wait.ForAsync(run, "the run to end after the task was parked");
 
-        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        // The fake clock moves at every look, so on a slow computer it can also pass the no-commit limit; that signal is
+        // not what this test is about, so only the same-finding signal is counted.
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue), s => s.Kind == TaskSignalKinds.SameFinding);
         Assert.Equal(TaskSignalKinds.SameFinding, signal.Kind);
         var decision = Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.Signal);
         Assert.Equal(TaskSignalActor.ParkedAnswer, decision.Answer);
@@ -371,7 +393,7 @@ public sealed class TaskSignalDecisionTests : IDisposable
         release.SetResult();
         var result = await Wait.ForAsync(run, "the run to end");
 
-        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue), s => s.Kind == TaskSignalKinds.SameFinding);
         Assert.Empty(_events.OfKind(PoolRunEvent.SelfCheck));
         Assert.Empty(_master.SignalAsked);
         Assert.DoesNotContain(_state.Decisions(), d => d.Kind == DecisionKinds.Signal);

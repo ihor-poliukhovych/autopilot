@@ -31,7 +31,7 @@ public sealed record GitHubIntakeReport(IReadOnlyList<int> CreatedTasks, int Alr
 /// Turns the open issues of a GitHub repository into local tasks in the Inbox, reusing <see cref="LocalTaskService.Import"/>
 /// (the path of the tracker import). The task's external id is <c>github:owner/repo#N</c>, so a repeat run creates
 /// nothing and a task a person changed is never overwritten. Issue text is untrusted data: see <see cref="IssueText"/>.
-/// Nothing is written to GitHub, and no task joins the pool by itself.
+/// The intake writes nothing to GitHub, and no task joins the pool by itself.
 /// </summary>
 public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueReader reader, TimeProvider? clock = null)
 {

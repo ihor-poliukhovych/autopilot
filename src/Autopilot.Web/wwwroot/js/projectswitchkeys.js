@@ -2,10 +2,9 @@
 
 export const STORE_KEY = 'autopilot-project';
 
-/** The shortcut that opens the popover: Ctrl+K or Alt+P (not while typing in a field other than the switcher). */
+/** The shortcut that opens the popover: Alt+P only. Ctrl+K belongs to the command palette (task 675). */
 export function isOpenShortcut(e) {
   const k = String(e.key ?? '').toLowerCase();
-  if (e.ctrlKey && !e.altKey && !e.metaKey && k === 'k') return true;
   if (e.altKey && !e.ctrlKey && !e.metaKey && k === 'p') return true;
   return false;
 }

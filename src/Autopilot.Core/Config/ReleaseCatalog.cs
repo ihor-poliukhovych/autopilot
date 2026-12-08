@@ -23,10 +23,43 @@ public sealed class ReleaseCatalog(ReleasesConfig? config)
     public ReleaseConfig? Find(string? name) =>
         string.IsNullOrWhiteSpace(name) ? null : _config.Items.FirstOrDefault(r => string.Equals(r.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// The iteration of the release a person chose; null when none was chosen or the release has no iteration.
+    /// Throws <see cref="ArgumentException"/> for a name that is not a defined release.
+    /// </summary>
+    public string? IterationOfChosen(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var release = Find(name) ?? throw new ArgumentException(
+            $"There is no release \"{name.Trim()}\". " + (Any ? $"Defined releases: {string.Join(", ", Items.Select(r => r.Name))}." : "This project defines no releases."));
+        return string.IsNullOrWhiteSpace(release.Iteration) ? null : release.Iteration;
+    }
+
     /// <summary>The release in state current; null when none is.</summary>
     public ReleaseConfig? Current => _config.Items.FirstOrDefault(r => r.State == ReleaseStates.Current);
 
     public ReleaseConfig? DefaultForNewTasks => Find(_config.DefaultForNewTasks);
+
+    /// <summary>
+    /// The scope of a pool run, fixed at its start (task 804): the requested release name or "none". With nothing
+    /// requested: the current release, or "none" when no release is current, so release work never lands on the base
+    /// branch unasked. Null when the project defines no release and nothing is requested. False for an unknown name.
+    /// </summary>
+    public bool TryRunScope(string? requested, out string? scope)
+    {
+        if (string.IsNullOrWhiteSpace(requested))
+        {
+            scope = Any ? Current?.Name ?? None : null;
+            return true;
+        }
+
+        scope = string.Equals(requested.Trim(), None, StringComparison.OrdinalIgnoreCase) ? None : Find(requested)?.Name;
+        return scope is not null;
+    }
 
     /// <summary>The name of the release of a task, or null when it has none.</summary>
     public string? ReleaseOf(IEnumerable<string>? labels, string? iteration)

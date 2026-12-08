@@ -171,7 +171,7 @@ public sealed class PipelineDiffPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -199,8 +199,8 @@ public sealed class PipelineDiffPanelTests
     public void The_System_diff_tab_is_drawn_for_a_task_with_a_run_and_has_the_explainer_frame_only_when_a_page_exists()
     {
         if (RunNode() is not { } r) return;
-        // The shared panel (D-036): Task always, Pipeline and System diff when the task has a run. Without an explainer page the
-        // tab holds the raw diff only: no frame.
+        // The shared panel (D-036, D-123): the three tabs always show. Without an explainer page the System diff tab holds the
+        // raw diff only: no frame.
         foreach (var none in new[] { "noDiff", "diffWithoutPage" })
         {
             var v = r.GetProperty(none);
@@ -214,8 +214,9 @@ public sealed class PipelineDiffPanelTests
         Assert.Equal(0, r.GetProperty("diffWithoutPage").GetProperty("progress").GetInt32());
 
         var noRun = r.GetProperty("noRun");
-        Assert.Equal(["task"], Strings(noRun.GetProperty("tabs")));
+        Assert.Equal(["task", "progress", "diff"], Strings(noRun.GetProperty("tabs")));
         Assert.Empty(noRun.GetProperty("frames").EnumerateArray());
+        Assert.Equal(0, noRun.GetProperty("rawDiffs").GetInt32());
         Assert.Equal(["task", "progress", "diff"], Strings(r.GetProperty("withDiffIdle").GetProperty("tabs")));
     }
 
