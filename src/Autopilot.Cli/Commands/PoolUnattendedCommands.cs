@@ -750,6 +750,12 @@ internal static class PoolUnattendedCommands
             {
                 var result = await service.MergeFinalPrAsync(context.IntegrationRun, ct).ConfigureAwait(false);
                 await (result.Merged ? context.Out : context.Error).WriteLineAsync(result.Message).ConfigureAwait(false);
+                if (result.Merged)
+                {
+                    // ADR 0110, section 4: right after the final merge, fetch the base and close what reached it (no agent run).
+                    await ReleasedCheckHost.RunAsync(context, options.Resolve(parse), force: true, ct).ConfigureAwait(false);
+                }
+
                 return result.Merged ? ExitCodes.Ok : ExitCodes.Failure;
             }
             catch (GitException ex)
