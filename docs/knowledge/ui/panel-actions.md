@@ -175,7 +175,7 @@ pool now. Tests: `NextBarTests`.
 - Adding a task is the last row of the group's task list: "+ Add a task to this group". Each row shows its state on
   the right (merged, ready, waits on you).
 
-Built (task 787): the button reads "Run N open", not "Run N ready" (decided by the pool master). N is the group run's own
+Built (task 787; since #860 the group panel has no Run button of its own and "Run pool for this group…" is an item of its ⋯, so the label "Run N open" is not drawn now, the run summary still counts open leaves): the run reads "Run N open", not "Run N ready" (decided by the pool master). N is the group run's own
 selection, every open leaf at any depth, from one helper (`GroupSelection.OpenLeaves` in `Operations.cs`) that
 `PoolOperations.RunGroup`, the run summary and the task tree all use. The tree's group `counts` also carry `ready`
 (open, agent-ready, no job running) and `open`; `done` is the merged count. A leaf node has `ready` too, for the row state.
