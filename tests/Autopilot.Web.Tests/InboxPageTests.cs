@@ -720,7 +720,7 @@ public sealed class InboxPageTests
         """;
 
     [Fact]
-    public void A_tracker_question_says_Answer_in_tracker_with_a_link_on_the_collapsed_row_and_when_opened()
+    public void A_tracker_question_says_Open_in_tracker_with_a_link_on_the_collapsed_row_and_when_opened()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             const row = id => rows().find(e => e.attrs['data-id'] === id);
@@ -734,7 +734,7 @@ public sealed class InboxPageTests
         foreach (var (part, id) in new[] { ("opened", "51"), ("collapsed", "52") })
         {
             var link = v.GetProperty(part).EnumerateArray().Single();
-            Assert.Equal("Answer in tracker ↗", link.GetProperty("text").GetString());
+            Assert.Equal("Open in tracker ↗", link.GetProperty("text").GetString());
             Assert.Equal($"https://tracker.example/items/{id}", link.GetProperty("href").GetString());
         }
         Assert.DoesNotContain("Answer", v.GetProperty("collapsedButtons").EnumerateArray().Select(x => x.GetString()));
