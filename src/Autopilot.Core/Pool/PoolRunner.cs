@@ -341,7 +341,16 @@ public sealed class PoolRunner(
             var kept = new List<string>();
             foreach (var id in ids)
             {
-                if ((busy?.Invoke(id) ?? false) || !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
+                var running = busy?.Invoke(id) ?? false;
+                if (!running && await gate.IsPersonAsync(id, cancel).ConfigureAwait(false) && !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
+                {
+                    // A task labelled person is for a person: no triage, no implement, and it does not stay in the queue.
+                    pool.Remove(id);
+                    Record(PoolRunEvent.TaskDropped, id, PersonTasks.DroppedDetail);
+                    continue;
+                }
+
+                if (running || !await gate.IsGoneAsync(id, cancel).ConfigureAwait(false))
                 {
                     // Task 804: a task of another release stays queued for its own run; this run never sees it.
                     if (await InReleaseScopeAsync([id], cancel).ConfigureAwait(false) is { Count: > 0 })

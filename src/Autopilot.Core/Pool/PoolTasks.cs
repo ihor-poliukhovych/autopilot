@@ -79,6 +79,9 @@ public interface IPoolTasks
     /// <summary>True when the task is closed or does not exist: it must not stay in the queue or start.</summary>
     Task<bool> IsGoneAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 
+    /// <summary>True when the task is labelled <c>person</c>: only a person can do it, so the pool takes it out of the queue and never triages or builds it.</summary>
+    Task<bool> IsPersonAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
+
     /// <summary>Reads the stored triage of the task without running an agent. Missing when there is none for the current text.</summary>
     Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct);
 

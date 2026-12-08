@@ -56,6 +56,47 @@ public sealed class InboxProcessImprovementTests
     }
 
     [Fact]
+    public async Task A_task_labelled_person_is_listed_once_under_for_you_and_is_not_a_question_or_in_the_pool()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var person = tasks.Add("Record the demo video", "Only a person can do this.", ["person"]);
+        tasks.Add("A plain task", "Build it.");
+
+        var (_, forYou) = await ui.GetAsync(Inbox + "/for-you");
+        var (_, waiting) = await ui.GetAsync(Inbox);
+        var (status, _) = await ui.PostAsync("/api/projects/demo/pool", new { id = person.Number.ToString() });
+        var (_, pool) = await ui.GetAsync("/api/projects/demo/pool");
+
+        var item = Assert.Single(forYou.EnumerateArray());
+        Assert.Equal("for-you", item.GetProperty("kind").GetString());
+        Assert.Equal(person.Number.ToString(), item.GetProperty("id").GetString());
+        Assert.Empty(waiting.EnumerateArray());
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, status);
+        Assert.Empty(pool.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task A_group_run_skips_its_person_tasks()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var group = tasks.Add("Group", "g");
+        var person = tasks.Add("Record the demo video", "p", ["person"]);
+        var plain = tasks.Add("A plain task", "b");
+        tasks.SetParent(person.Number, group.Number);
+        tasks.SetParent(plain.Number, group.Number);
+
+        var (status, _) = await ui.PostAsync($"/api/projects/demo/pool/group/{group.Number}/run", new { });
+        var (_, pool) = await ui.GetAsync("/api/projects/demo/pool");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, status);
+        Assert.Equal([plain.Number.ToString()], pool.EnumerateArray().Select(e => e.GetProperty("id").GetString()));
+    }
+
+    [Fact]
     public async Task A_task_without_the_label_is_not_a_process_question()
     {
         await using var ui = new UiFixture();
