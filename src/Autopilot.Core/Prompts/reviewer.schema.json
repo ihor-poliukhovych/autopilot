@@ -20,6 +20,19 @@
         "additionalProperties": false
       }
     },
+    "earlierFindings": {
+      "description": "Only when the prompt lists findings of earlier rounds: one entry per listed id with its status now. A missing entry or an unknown status counts as still-open.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "description": "The id from the prompt, for example R1-F2." },
+          "status": { "type": "string", "enum": ["fixed", "still-open", "withdrawn"] }
+        },
+        "required": ["id", "status"],
+        "additionalProperties": false
+      }
+    },
     "notes": {
       "description": "Non-blocking remarks. They go into the draft for the person and never block the change. Nothing a linter or analyzer covers.",
       "type": "array", "items": { "type": "string" }
