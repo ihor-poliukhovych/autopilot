@@ -208,7 +208,9 @@ internal static class PoolUnattendedCommands
                 FetchBase = _ => Task.FromResult(baseFetchWarning),
                 ReleaseCheck = target.LocalTasks is { } releaseTasks
                     ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
-                        new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)
+                        new PoolService(workspace, project.Key), git, config.BaseBranch, null,
+                        new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(releaseTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
+                        () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl).CloseReleasedAsync(token)
                     : null,
                 Intake = target.LocalTasks is { } intakeTasks
                     ? async token =>
