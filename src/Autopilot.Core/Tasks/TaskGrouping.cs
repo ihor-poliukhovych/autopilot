@@ -36,6 +36,56 @@ public sealed partial class TaskGrouping(LocalTaskService tasks, string undoFile
         return string.IsNullOrEmpty(scope) ? null : scope;
     }
 
+    /// <summary>
+    /// The on-create rule: a task without a parent whose title has a scope goes under the top-level group of that name,
+    /// which is made when it is missing. Returns the task as stored. It never writes the undo file, so "Undo last
+    /// grouping" still means the last grouping a person applied. The caller decides whether the rule is on.
+    /// </summary>
+    public static LocalTask PlaceNew(LocalTaskService tasks, LocalTask task)
+    {
+        ArgumentNullException.ThrowIfNull(tasks);
+        ArgumentNullException.ThrowIfNull(task);
+        if (task.ParentNumber is not null || ScopeOf(task.Title) is not { } scope)
+        {
+            return task;
+        }
+
+        var (group, _) = FindOrCreateGroup(tasks, RootGroups(tasks.Tree()), scope);
+        return tasks.SetParent(task.Number, group);
+    }
+
+    /// <summary>
+    /// Removes a group that grouping made once its last task was moved elsewhere, provided nothing else ever happened
+    /// to it. This is the case of "add a task to this group", which creates the task first and moves it after: without
+    /// this, an empty group named by the scope would stay behind as a task of its own.
+    /// </summary>
+    public static void DropUnusedGroup(LocalTaskService tasks, int? number)
+    {
+        ArgumentNullException.ThrowIfNull(tasks);
+        if (number is { } group && tasks.Show(group) is { Comments.Count: 0, History: [{ Summary: LocalTaskService.GroupCreatedSummary }] } detail
+            && detail.Task.Body.Length == 0 && detail.Task.Labels.Count == 0)
+        {
+            tasks.DeleteChildless(group);
+        }
+    }
+
+    // A group is a top-level task with children; its name is its trimmed title, whatever the case.
+    private static Dictionary<string, int> RootGroups(IReadOnlyList<TaskNode> tree) =>
+        tree.Where(n => n.IsGroup).GroupBy(n => n.Task.Title.Trim(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First().Task.Number, StringComparer.OrdinalIgnoreCase);
+
+    private static (int Number, bool Created) FindOrCreateGroup(LocalTaskService tasks, Dictionary<string, int> groups, string name)
+    {
+        if (groups.TryGetValue(name, out var existing))
+        {
+            return (existing, false);
+        }
+
+        var number = tasks.AddGroup(name).Number;
+        groups[name] = number;
+        return (number, true);
+    }
+
     /// <summary>Builds the proposal. Reads only: no task is changed.</summary>
     public IReadOnlyList<GroupProposal> Preview()
     {
@@ -67,8 +117,7 @@ public sealed partial class TaskGrouping(LocalTaskService tasks, string undoFile
     {
         var tree = tasks.Tree();
         var movable = tree.Where(n => !n.IsGroup).Select(n => n.Task.Number).ToHashSet();
-        var groupsByName = tree.Where(n => n.IsGroup).GroupBy(n => n.Task.Title.Trim(), StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key, g => g.First().Task.Number, StringComparer.OrdinalIgnoreCase);
+        var groupsByName = RootGroups(tree);
         var created = new List<int>();
         var moves = new List<GroupingMove>();
         foreach (var choice in choices)
@@ -85,10 +134,9 @@ public sealed partial class TaskGrouping(LocalTaskService tasks, string undoFile
                 continue;
             }
 
-            if (!groupsByName.TryGetValue(name, out var group))
+            var (group, isNew) = FindOrCreateGroup(tasks, groupsByName, name);
+            if (isNew)
             {
-                group = tasks.Add(name).Number;
-                groupsByName[name] = group;
                 created.Add(group);
             }
 

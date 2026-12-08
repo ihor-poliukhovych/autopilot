@@ -56,10 +56,17 @@ export function expandedStore(storageKey, storage = globalThis.localStorage) {
   };
 }
 
-/** A node may move to a group unless that is itself or one of its own descendants (null = top level is always fine). */
+/** The "Ungrouped" node of the task tree: the server draws it around the tasks without a group; it is not a task. */
+export const isUngrouped = node => !!node && node.kind === 'ungrouped';
+
+/** The key a group's open state is remembered under. */
+export const foldKey = node => (isUngrouped(node) ? 'ungrouped' : node.id);
+
+/** A node may move to a group unless that is itself or one of its own descendants (null = top level is always fine). A group cannot go under Ungrouped. */
 export function canMoveTo(nodes, id, parentId) {
   if (parentId === null || parentId === undefined) return true;
   const node = findNode(nodes, id);
+  if (isUngrouped(findNode(nodes, parentId))) return !node?.counts;
   if (!node) return true;
   return String(node.id) !== String(parentId) && !inside(node).has(String(parentId));
 }
@@ -74,7 +81,7 @@ export function findNode(nodes, id) {
 }
 
 function collectGroups(nodes, out = []) {
-  for (const n of nodes) if (n.counts) { out.push(n); collectGroups(n.children || [], out); }
+  for (const n of nodes) if (n.counts && !isUngrouped(n)) { out.push(n); collectGroups(n.children || [], out); }
   return out;
 }
 

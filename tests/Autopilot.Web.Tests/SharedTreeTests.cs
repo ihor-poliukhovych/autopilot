@@ -122,8 +122,8 @@ public sealed class SharedTreeTests
         // Since task 436 the Tasks page is a table (tasks-table.js); it takes the remembered expand state and the move rule from tree.js.
         var tasks = Wwwroot("js/tasks.js");
         var table = Wwwroot("js/tasks-table.js");
-        Assert.Contains("import { expandedStore, findNode } from './tree.js'", tasks);
-        Assert.Contains("import { canMoveTo } from './tree.js'", table);
+        Assert.Contains("import { expandedStore, findNode, isUngrouped } from './tree.js'", tasks);
+        Assert.Contains("import { canMoveTo, isUngrouped, foldKey } from './tree.js'", table);
         Assert.DoesNotContain("class: 'tree-row", tasks + table);
         Assert.DoesNotContain("function canMoveTo", table);
         Assert.Contains("export function renderTree", Wwwroot("js/tree.js"));

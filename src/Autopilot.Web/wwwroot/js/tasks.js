@@ -6,7 +6,7 @@ import { filterChip } from './ui.js';
 import { btn } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
-import { expandedStore, findNode } from './tree.js';
+import { expandedStore, findNode, isUngrouped } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
 import { detailPanel, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
@@ -79,7 +79,7 @@ function descendantIds(node, out = new Set()) {
 }
 
 function allGroups(nodes, out = []) {
-  for (const n of nodes) if (n.counts) { out.push(n); allGroups(n.children, out); }
+  for (const n of nodes) if (n.counts && !isUngrouped(n)) { out.push(n); allGroups(n.children, out); }
   return out;
 }
 
@@ -93,7 +93,7 @@ export async function renderTaskTab(ctx, id, changed, { tree = null, open = null
   const group = findNode(t || [], id);
   // After a change inside the group (a new task or sub-group, a move) the tab is drawn again from a fresh tree.
   const again = async () => { await changed?.(); clear(ctx.view); await renderTaskTab(ctx, id, changed, { open }); };
-  if (group && group.counts) return renderGroupPanel(ctx, group, t, open || (() => {}), again, items);
+  if (group && group.counts && !isUngrouped(group)) return renderGroupPanel(ctx, group, t, open || (() => {}), again, items);
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
 
@@ -486,7 +486,7 @@ async function renderList(ctx, sel, select) {
     const jobs = data.activeJobs || {};
     const byId = Object.fromEntries(data.items.map(i => [String(i.id), i]));
     const groups = [];
-    const collect = ns => { for (const n of ns) if (n.counts) { groups.push(n); collect(n.children); } };
+    const collect = ns => { for (const n of ns) if (n.counts && !isUngrouped(n)) { groups.push(n); collect(n.children); } };
     collect(tree || []);
     sel.groups = groups;
     const entries = taskEntries(tree || [], data.items);

@@ -265,10 +265,16 @@ public sealed class UiFixture : IAsyncDisposable
         ado = ado ?? new { },
     };
 
-    public async Task<JsonElement> CreateProjectAsync(string key = "demo")
+    /// <summary>
+    /// Adds a project. <c>tasks.autoGroup</c> is off unless asked for, so a test places its own tasks in the tree; the
+    /// product default is on, and the tests of that rule pass true.
+    /// </summary>
+    public async Task<JsonElement> CreateProjectAsync(string key = "demo", bool autoGroup = false)
     {
         var (status, body) = await PostAsync("/api/projects", Draft(key));
         Assert.True(status == HttpStatusCode.Created, body.ToString());
+        var data = Workspace.ProjectFolder(key);
+        ConfigLoader.Save(ConfigLoader.Load(RepoFolder, data) with { Tasks = new TasksConfig { AutoGroup = autoGroup } }, RepoFolder, data);
         return body;
     }
 
