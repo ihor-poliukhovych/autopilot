@@ -2,7 +2,7 @@
 
 ## Status
 
-proposed
+accepted
 
 ## Date
 
@@ -91,21 +91,32 @@ Bad:
   event leaves a gap; restore must reconcile (compare the branch head with the last recorded commit).
 - Event data shapes become a contract. Changing one needs a version number and a reader for the old shape.
 
-### Open questions for the owner
+### Open questions for the owner (answered)
+
+The owner accepted all seven proposals as written (task 795, 8 Dec 2026).
 
 1. **Who may roll back a step?** Proposal: the owner from the UI or CLI only; the master in Autopilot mode only
    inside the retry rules it already has.
+   **Decided:** the owner from the UI or CLI only; the master in Autopilot mode only inside the retry rules it already has.
 2. **Can a rollback cross Merge?** Proposal: rolling back Merge or later makes a revert commit on the pool branch
    (as a failed post-merge check does today); a merge into `main` by a person is never rolled back by Autopilot.
+   **Decided:** rolling back Merge or later makes a revert commit on the pool branch (as a failed post-merge check does today); a merge into `main` by a person is never rolled back by Autopilot.
 3. **Is the full text kept in events?** Proposal: no. Events keep hashes, short summaries and pointers (task text in
    `tasks`, reports in files, cost in `agent_runs`). Answers to questions and master decisions are kept in full,
    because they are decisions.
+   **Decided:** no. Events keep hashes, short summaries and pointers (task text in `tasks`, reports in files, cost in `agent_runs`). Answers to questions and master decisions are kept in full, because they are decisions.
 4. **Does `task_history` become a projection?** Proposal: yes. The History tab renders events; the old table is kept
    read-only for the imported rows.
+   **Decided:** yes. The History tab renders events; the old table is kept read-only for the imported rows.
 5. **Tasks that live in a tracker (GitHub issues)**: are events synced back as comments? Proposal: no, the log stays
    local; the existing comment sync is unchanged.
+   **Decided:** no, the log stays local; the existing comment sync is unchanged.
+   Note: ADR 0110 (proposed) later adds write-back of task lifecycle events to the task source; it reads its own outbox (ADR 0033), not `task_events`, so this decision stands.
 6. **How long are events kept?** Proposal: forever, with an export of one task's events as JSON lines for support.
+   **Decided:** forever, with an export of one task's events as JSON lines for support.
+   Note: ADR 0110 proposes retention for its outbox records; that outbox is separate from `task_events`.
 7. **When are the old tables dropped?** Proposal: one release after the last reader moved, by a new ADR.
+   **Decided:** one release after the last reader moved, by a new ADR.
 
 ## Alternatives considered
 
