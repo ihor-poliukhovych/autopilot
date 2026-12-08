@@ -62,6 +62,26 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
 
         ClaudeEnvironment.ApplyForRun(startInfo.Environment, Options.PassEnvironment, request.Environment);
 
+        // The sign-in of this run (ADR 0074): the one a resumed session started on, else the next in turn.
+        string? signInName = null;
+        if (Options.SignIns is { } rotation)
+        {
+            var signIn = request.SignIn is { } wanted ? rotation.Find(wanted) : rotation.Next();
+            if (signIn is null)
+            {
+                return ClaudeResultParser.Failure($"The sign-in \"{request.SignIn}\" is not in the workspace list any more, so its session cannot be resumed.", clock.Elapsed);
+            }
+
+            signInName = signIn.Name;
+            if (ClaudeAuth.ConfigFolderEnvironment(signIn.ConfigFolder) is { } folderVariables)
+            {
+                foreach (var (name, value) in folderVariables)
+                {
+                    startInfo.Environment[name] = value;
+                }
+            }
+        }
+
         Options.ConfigureProcess?.Invoke(startInfo);
 
         using var process = new Process { StartInfo = startInfo };
@@ -150,7 +170,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         if (answered is { } final)
         {
             // Claude Code printed no result, so turns, tokens and cost are unknown.
-            return new AgentRunResult(true, final.Text, final.Answer, 0, TokenUsage.Zero, clock.Elapsed, null, null);
+            return new AgentRunResult(true, final.Text, final.Answer, 0, TokenUsage.Zero, clock.Elapsed, null, null, SignIn: signInName);
         }
 
         if (killed)
@@ -158,7 +178,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             return ClaudeResultParser.Failure(
                 Autopilot.Core.Pool.AgentTimeout.Message(limit),
                 clock.Elapsed,
-                AgentFailureKind.Timeout);
+                AgentFailureKind.Timeout) with { SignIn = signInName };
         }
 
         AgentRunResult result = ClaudeResultParser.Parse(
@@ -167,7 +187,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             process.HasExited ? process.ExitCode : -1,
             clock.Elapsed,
             expectStructuredOutput: !string.IsNullOrWhiteSpace(request.OutputJsonSchema));
-        return CheckHookRan(ExplainSignIn(result, executable), files);
+        return CheckHookRan(ExplainSignIn(result, executable), files) with { SignIn = signInName };
     }
 
     /// <summary>

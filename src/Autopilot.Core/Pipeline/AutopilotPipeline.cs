@@ -65,6 +65,9 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public AdrNumberCli? AdrNumbers { get; init; }
 
+    /// <summary>The workspace sign-ins taken in turn (ADR 0074). Used to fix the sign-in of a new agent session before it starts, so a resume keeps it. Null: none.</summary>
+    public Autopilot.Core.Workspace.ClaudeSignInRotation? SignIns { get; init; }
+
     /// <summary>
     /// Takes the per-task triage lock (the id of the work item is the argument) and returns the handle that releases it.
     /// Throws <see cref="Pool.TaskLockHeldException"/> when a live process already triages that task. Null means no lock.
@@ -2048,14 +2051,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var pending = (await RunCheckpoint.LoadAsync(runFolder, ct).ConfigureAwait(false))?.Session;
         var resume = pending?.Step == session;
         var sessionId = resume ? pending!.Id : Guid.NewGuid().ToString();
-        await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId) }, ct).ConfigureAwait(false);
+        // A resumed session keeps the sign-in that started it (its files are in that sign-in's config folder); a session written before sign-ins existed ran on the default one. A new session takes the next sign-in in turn (ADR 0074).
+        var signIn = options.SignIns is null ? null : resume ? pending!.SignIn ?? Workspace.ClaudeSignIn.DefaultName : options.SignIns.Next().Name;
+        await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId, signIn) }, ct).ConfigureAwait(false);
         if (resume)
         {
             Write($"{id}: resuming the interrupted {role.ToString().ToLowerInvariant()} session");
         }
 
         var result = await RunAgentOnceAsync(id, role, workingDirectory, resume ? PromptLibrary.ResumedPrompt(prompt) : prompt,
-            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images, slice: slice).ConfigureAwait(false);
+            writablePaths, ct, recordAs, round, postCheck, sessionId, resume, images, slice: slice, signIn: signIn).ConfigureAwait(false);
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
         // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
@@ -2065,8 +2070,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
-            await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId) }, ct).ConfigureAwait(false);
-            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images, slice: slice).ConfigureAwait(false);
+            signIn = options.SignIns?.Next().Name;
+            await RunCheckpoint.UpdateAsync(runFolder, c => c with { Session = new AgentSession(session, sessionId, signIn) }, ct).ConfigureAwait(false);
+            result = await RunAgentOnceAsync(id, role, workingDirectory, prompt, writablePaths, ct, recordAs, round, postCheck, sessionId, false, images, slice: slice, signIn: signIn).ConfigureAwait(false);
         }
 
         if (result.Succeeded)
@@ -2083,7 +2089,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     private async Task<AgentRunResult> RunAgentOnceAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
         string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images,
-        AgentOverrides? overrides = null, int? slice = null)
+        AgentOverrides? overrides = null, int? slice = null, string? signIn = null)
     {
         var runFolder = ProjectPaths.RunFolder(_projectRoot, id, options.DataFolder);
         var number = NextRunNumber(runFolder);
@@ -2191,7 +2197,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Environment: environment,
             ReadOnlyFolders: readOnlyFolders,
             GateOnlyTestCommand: gateOnly ? _config.Commands!.Test : null,
-            GuardedTestCommand: writesCode ? _config.Commands?.Test : null);
+            GuardedTestCommand: writesCode ? _config.Commands?.Test : null,
+            SignIn: signIn);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);

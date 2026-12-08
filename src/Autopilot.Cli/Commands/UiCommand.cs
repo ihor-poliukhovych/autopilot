@@ -111,7 +111,7 @@ public static class UiCommand
         Autopilot.Core.Config.AutopilotConfig config;
         try { config = Autopilot.Core.Config.ConfigLoader.Load(project.RepositoryFolder, workspace.ProjectFolder(project.Key)); }
         catch (Autopilot.Core.Config.ConfigException) { return null; }
-        var options = ProjectServices.RunnerOptions(context, config) with
+        var options = ProjectServices.RunnerOptions(context, config, workspace) with
         {
             MaxTurns = Autopilot.Core.Knowledge.KbAskLimits.MaxSteps,
             Timeout = Autopilot.Core.Knowledge.KbAskLimits.Timeout,

@@ -58,6 +58,12 @@ public sealed record ClaudeCodeRunnerOptions
     /// <summary>The resolved effort (low, medium or high), passed as <c>--effort</c>. Null: Claude Code's own default.</summary>
     public string? Effort { get; init; }
 
+    /// <summary>
+    /// The workspace sign-ins taken in turn (ADR 0074). Null: no rotation, the run uses the environment as it is (the
+    /// default sign-in), as before.
+    /// </summary>
+    public Autopilot.Core.Workspace.ClaudeSignInRotation? SignIns { get; init; }
+
     /// <summary>Optional <c>--max-turns</c> limit. Null means no limit beyond the hook's tool call limit.</summary>
     public int? MaxTurns { get; init; }
 }

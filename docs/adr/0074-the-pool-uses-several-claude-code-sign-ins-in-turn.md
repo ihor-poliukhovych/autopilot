@@ -91,3 +91,9 @@ Part 1 (this decision accepted with it): the workspace list (`claude.signIns` in
 sign-in's folder. Agent runs still use the one default sign-in. Taking sign-ins in turn, the limit handling per
 sign-in and the "Add a sign-in" page follow in later parts. The change touches `ClaudeAuth.cs` (a risk path), so a
 person reviews the whole pull request.
+
+Part 2 (task 848): every agent run takes the next sign-in in turn. The turn is one row in the workspace database
+(`claude_sign_in_turn`, an additive script); no sign-in added means the default sign-in, as before. A new agent session
+fixes its sign-in before it starts and stores the name in the run checkpoint, so a resumed session runs on the sign-in that
+started it. The run record (`agent_runs.sign_in`, added in place like the other result columns, D-030) names the sign-in, and
+the run log of the task page shows it. The limit handling per sign-in and the "Add a sign-in" page are still to come.

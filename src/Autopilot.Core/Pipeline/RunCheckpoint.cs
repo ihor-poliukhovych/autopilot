@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace Autopilot.Core.Pipeline;
 
 /// <summary>An implementer run that has not finished: the step it works on and the id its session can be resumed with.</summary>
-public sealed record AgentSession(string Step, string Id);
+public sealed record AgentSession(string Step, string Id, string? SignIn = null);
 
 /// <summary>
 /// The review of a committed slice that is not worked off yet. <paramref name="Findings"/> is what the reviewer asked
