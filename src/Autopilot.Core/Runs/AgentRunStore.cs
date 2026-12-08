@@ -167,6 +167,25 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             ("$e", Db.Stamp(at)), ("$ok", succeeded ? 1 : 0), ("$in", usage.InputTokens), ("$out", usage.OutputTokens),
             ("$cr", usage.CacheReadInputTokens), ("$cc", usage.CacheCreationInputTokens), ("$c", costUsd is { } cost ? (double)cost : null),
             ("$m", model), ("$err", error), ("$ur", usageKnown ? 1 : 0), ("$ctx", contextTokens), ("$id", id), ("$k", projectKey));
+        if (!succeeded)
+        {
+            RecordFailure(id, at, error);
+        }
+    }
+
+    // An implementer step that ended without success is the automation event task-run-failed (task 585, ADR 0110).
+    private void RecordFailure(long id, DateTimeOffset at, string? error)
+    {
+        using var connection = Open();
+        var step = Db.Query(connection, r => (Task: r.GetString(0), Role: r.GetString(1)), "SELECT task_id, role FROM agent_runs WHERE id = $id AND project_key = $k", ("$id", id), ("$k", projectKey)).FirstOrDefault();
+        if (step.Role != "implementer" || !int.TryParse(step.Task, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number))
+        {
+            return;
+        }
+
+        var result = Scheduling.PromptRunRules.FirstLine(error) is { Length: > 0 } line ? line : "failed";
+        Sync.TaskEventLog.For(workspace, projectKey).Record(Sync.TaskEventNames.RunFailed, number,
+            id.ToString(System.Globalization.CultureInfo.InvariantCulture), e => e with { Result = result }, at);
     }
 
     /// <summary>Stores a step as skipped: it ends with no result (succeeded stays null) and the reason in the error column.</summary>

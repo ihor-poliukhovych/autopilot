@@ -120,9 +120,11 @@ internal static class PromptScheduleCommands
         var limit = new Option<int?>("--time-limit") { Description = $"Minutes after which a run is stopped (default {PromptSchedule.DefaultTimeLimitMinutes})." };
         var why = new Option<string?>("--why") { Description = "Once-only: why this exists. Put at the top of the prompt." };
         var nextStep = new Option<string?>("--next-step") { Description = "Once-only: what the agent should do. Put at the top of the prompt." };
-        var onEvent = new Option<string?>("--on-event") { Description = $"Run on an event instead of a time: {ScheduleEventKinds.TaskLabelled}, {ScheduleEventKinds.PoolRunFinished} or {ScheduleEventKinds.TaskRunFailed}." };
-        var eventLabel = new Option<string?>("--label") { Description = $"The label of a {ScheduleEventKinds.TaskLabelled} trigger." };
-        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel };
+        var onEvent = new Option<string?>("--on-event") { Description = $"Run on an event instead of a time: {string.Join(", ", ScheduleEventKinds.All)}." };
+        var eventLabel = new Option<string?>("--label") { Description = $"The label of a {ScheduleEventKinds.TaskLabelled} trigger; for another event only tasks with this label fire it." };
+        var eventSource = new Option<string?>("--source") { Description = "Only events of tasks from this source: github, azure-devops or local." };
+        var eventReason = new Option<string?>("--reason") { Description = "Only events with this reason (task-closed, task-parked, task-failed, task-needs-human)." };
+        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason };
         command.SetAction(async (parse, ct) =>
         {
             var jobs = Jobs(options, parse, context);
@@ -153,6 +155,8 @@ internal static class PromptScheduleCommands
                 NextStep = parse.GetValue(nextStep),
                 EventKind = parse.GetValue(onEvent),
                 EventLabel = parse.GetValue(eventLabel),
+                EventSource = parse.GetValue(eventSource),
+                EventReason = parse.GetValue(eventReason),
             }, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Added schedule {added.Id}: {added.When}, off.").ConfigureAwait(false);
             return ExitCodes.Ok;

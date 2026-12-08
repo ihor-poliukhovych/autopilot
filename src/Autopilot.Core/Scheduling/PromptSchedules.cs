@@ -44,8 +44,14 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
     /// <summary>One of <see cref="ScheduleEventKinds"/> for an automation that fires on an event, else null.</summary>
     public string? EventKind { get; init; }
 
-    /// <summary>The label of a <see cref="ScheduleEventKinds.TaskLabelled"/> trigger.</summary>
+    /// <summary>The label of a <see cref="ScheduleEventKinds.TaskLabelled"/> trigger; for any other event an optional filter on the task's labels.</summary>
     public string? EventLabel { get; init; }
+
+    /// <summary>Optional filter on the task's source: <c>github</c>, <c>azure-devops</c> or <c>local</c>. Empty matches all.</summary>
+    public string? EventSource { get; init; }
+
+    /// <summary>Optional filter on the event's reason (<c>closed</c>, <c>parked</c>, <c>failed</c>, <c>needs-human</c>). Empty matches all.</summary>
+    public string? EventReason { get; init; }
 
     /// <summary>When a once-only automation ran and turned itself off; null until then.</summary>
     public DateTimeOffset? RanAt { get; init; }
@@ -62,6 +68,27 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
 
     public bool IsOnce => EventKind is null && Repeat == ScheduleRepeats.None;
 
+    private string FilterText()
+    {
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(EventSource))
+        {
+            parts.Add($"source {EventSource}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(EventLabel))
+        {
+            parts.Add($"label {EventLabel}");
+        }
+
+        if (!string.IsNullOrWhiteSpace(EventReason))
+        {
+            parts.Add($"reason {EventReason}");
+        }
+
+        return parts.Count == 0 ? string.Empty : " (" + string.Join(", ", parts) + ")";
+    }
+
     /// <summary>The schedule in words: "every day 03:00", "weekdays 08:30", "Mon 08:00", "on 2026-12-01 09:00", "when a task gets label bug".</summary>
     public string When
     {
@@ -74,7 +101,7 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
                     ScheduleEventKinds.TaskLabelled => $"when a task gets label {EventLabel}",
                     ScheduleEventKinds.PoolRunFinished => "when a pool run finishes",
                     ScheduleEventKinds.TaskRunFailed => "when a task's run fails",
-                    _ => $"on event {EventKind}",
+                    _ => $"on event {EventKind}{FilterText()}",
                 };
             }
 
@@ -173,8 +200,10 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
+    private static readonly string[] EventSources = [Sync.TaskEventNames.Sources.GitHub, Sync.TaskEventNames.Sources.AzureDevOps, Sync.TaskEventNames.Sources.Local];
+
     private const string ScheduleColumns =
-        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes";
+        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes, event_source, event_reason";
 
     private const string RunColumns = "id, schedule_id, started_at, finished_at, state, summary, cost_usd, log_path, scheduled";
 
@@ -192,6 +221,8 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("prompt_runs", "once_key", "TEXT NULL"),
         ("prompt_schedules", "kind", "TEXT NULL"),
         ("prompt_schedules", "every_minutes", "INTEGER NULL"),
+        ("prompt_schedules", "event_source", "TEXT NULL"),
+        ("prompt_schedules", "event_reason", "TEXT NULL"),
     ];
 
     private const string CreateTables = """
@@ -265,9 +296,14 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         }
 
         var isEvent = schedule.EventKind is not null;
-        if (isEvent && schedule.EventKind is not (ScheduleEventKinds.TaskLabelled or ScheduleEventKinds.PoolRunFinished or ScheduleEventKinds.TaskRunFailed))
+        if (isEvent && !ScheduleEventKinds.IsKind(schedule.EventKind))
         {
-            throw new WorkspaceException($"\"{schedule.EventKind}\" is not an event. Use {ScheduleEventKinds.TaskLabelled}, {ScheduleEventKinds.PoolRunFinished} or {ScheduleEventKinds.TaskRunFailed}.");
+            throw new WorkspaceException($"\"{schedule.EventKind}\" is not an event. Use one of: {string.Join(", ", ScheduleEventKinds.All)}.");
+        }
+
+        if (isEvent && Blank(schedule.EventSource) is { } eventSource && !EventSources.Contains(eventSource, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new WorkspaceException($"\"{eventSource}\" is not a source. Use {string.Join(", ", EventSources)}.");
         }
 
         if (schedule.EventKind == ScheduleEventKinds.TaskLabelled && string.IsNullOrWhiteSpace(schedule.EventLabel))
@@ -310,7 +346,9 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             Name = schedule.Name.Trim(),
             Why = Blank(schedule.Why),
             NextStep = Blank(schedule.NextStep),
-            EventLabel = isEvent && schedule.EventKind == ScheduleEventKinds.TaskLabelled ? schedule.EventLabel!.Trim() : null,
+            EventLabel = isEvent ? Blank(schedule.EventLabel) : null,
+            EventSource = isEvent ? Blank(schedule.EventSource)?.ToLowerInvariant() : null,
+            EventReason = isEvent ? Blank(schedule.EventReason) : null,
         };
     }
 
@@ -326,7 +364,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         try
         {
             Db.Execute(connection,
-                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every)",
+                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every, $esource, $ereason)",
                 Parameters(valid));
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -346,7 +384,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         using var connection = Open();
         Db.Execute(connection,
             "UPDATE prompt_schedules SET name = $name, prompt = $prompt, repeat = $repeat, at_time = $at, run_date = $date, model = $model, time_limit_minutes = $limit, "
-            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every "
+            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every, event_source = $esource, event_reason = $ereason "
             + "WHERE project_key = $k AND id = $id",
             Parameters(valid));
         return valid;
@@ -483,7 +521,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("$folders", JsonSerializer.Serialize(s.ExtraWriteFolders)), ("$on", s.Enabled ? 1 : 0), ("$from", s.ImportedFrom),
         ("$created", Db.Stamp(s.CreatedAt)), ("$updated", Db.Stamp(s.UpdatedAt)),
         ("$why", s.Why), ("$next", s.NextStep), ("$ekind", s.EventKind), ("$elabel", s.EventLabel), ("$ran", s.RanAt is { } ran ? Db.Stamp(ran) : null),
-        ("$kind", s.Kind), ("$every", s.EveryMinutes),
+        ("$kind", s.Kind), ("$every", s.EveryMinutes), ("$esource", s.EventSource), ("$ereason", s.EventReason),
     ];
 
     private SqliteConnection Open()
@@ -529,6 +567,8 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         RanAt = Db.ParseStampOrNull(r, 18),
         Kind = Db.StringOrNull(r, 19),
         EveryMinutes = r.IsDBNull(20) ? null : r.GetInt32(20),
+        EventSource = Db.StringOrNull(r, 21),
+        EventReason = Db.StringOrNull(r, 22),
     };
 
     private static PromptRun ReadRun(SqliteDataReader r) => new(r.GetString(1), r.GetInt64(0), Db.ParseStamp(r.GetString(2)), r.GetString(4), r.GetInt32(8) != 0)

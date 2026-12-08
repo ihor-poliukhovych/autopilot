@@ -106,6 +106,9 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string WriteBack = "write-back";
     }
 
+    /// <summary>The lifecycle events of this project's tasks (ADR 0110).</summary>
+    public Autopilot.Core.Sync.TaskEventLog Events => Autopilot.Core.Sync.TaskEventLog.For(workspace, projectKey);
+
     /// <summary>The images of this project's task descriptions.</summary>
     public TaskAttachments Attachments => TaskAttachments.For(workspace, projectKey);
 
@@ -295,7 +298,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         if (wantClosed is { } closed)
         {
-            SetState(number, closed, author);
+            SetState(number, closed, author, null);
         }
 
         return Version(number);
@@ -483,6 +486,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         transaction.Commit();
+        foreach (var task in gone)
+        {
+            RecordClosed(task.Number, Autopilot.Core.Sync.TaskEventNames.CloseReasons.ByPerson);
+        }
+
         return gone.Count;
     }
 
@@ -532,10 +540,13 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     }
 
     /// <summary>Closes a task. Returns false when it was already closed.</summary>
-    public bool Close(int number, string? author = null) => SetState(number, true, author);
+    public bool Close(int number, string? author = null) => SetState(number, true, author, null);
+
+    /// <summary>Closes a task and says why in the <c>closed</c> event (<see cref="Autopilot.Core.Sync.TaskEventNames.CloseReasons"/>). Returns false when it was already closed.</summary>
+    public bool Close(int number, string? author, string reason) => SetState(number, true, author, reason);
 
     /// <summary>Reopens a task. Returns false when it was already open.</summary>
-    public bool Reopen(int number, string? author = null) => SetState(number, false, author);
+    public bool Reopen(int number, string? author = null) => SetState(number, false, author, null);
 
     /// <summary>Adds and removes labels (case-insensitive). Returns the labels after the change.</summary>
     public IReadOnlyList<string> ChangeLabels(int number, IEnumerable<string>? add, IEnumerable<string>? remove)
@@ -543,6 +554,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
         var task = RequireTask(connection, number);
+        var labelsAt = DateTimeOffset.UtcNow;
         var labels = task.Labels.ToList();
         var removed = NormalizeLabels(remove);
         labels.RemoveAll(l => removed.Contains(l, StringComparer.OrdinalIgnoreCase));
@@ -563,6 +575,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         transaction.Commit();
+        foreach (var label in labels.Where(l => !task.Labels.Contains(l, StringComparer.OrdinalIgnoreCase)))
+        {
+            Events.Record(Autopilot.Core.Sync.TaskEventNames.Labelled, number, label.ToLowerInvariant() + "@" + Db.Stamp(labelsAt), e => e with { Label = label });
+        }
+
         return labels;
     }
 
@@ -612,6 +629,10 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         if (item.Closed)
         {
             LeaveParkedList(existing.Number);
+            if (!existing.Closed)
+            {
+                RecordClosed(existing.Number, Autopilot.Core.Sync.TaskEventNames.CloseReasons.ByPerson);
+            }
         }
 
         return (Get(existing.Number)!, ImportOutcome.Updated);
@@ -715,8 +736,16 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         transaction.Commit();
+        if (summary != GroupCreatedSummary && kind is HistoryKind.Created or HistoryKind.Imported)
+        {
+            Events.Record(Autopilot.Core.Sync.TaskEventNames.Imported, number, externalId);
+        }
+
         return GetCore(connection, number)!;
     }
+
+    private void RecordClosed(int number, string reason) =>
+        Events.Record(Autopilot.Core.Sync.TaskEventNames.Closed, number, reason, e => e with { Reason = reason });
 
     private List<LocalTask> ChildrenCore(SqliteConnection connection, int parentNumber) =>
         Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND parent_number = $p ORDER BY number", ("$k", projectKey), ("$p", parentNumber));
@@ -746,7 +775,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
     }
 
-    private bool SetState(int number, bool close, string? author)
+    private bool SetState(int number, bool close, string? author, string? reason)
     {
         using var connection = workspace.Open();
         using var transaction = Autopilot.Core.Workspace.Workspace.BeginWrite(connection);
@@ -781,9 +810,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         if (close)
         {
             LeaveParkedList(number);
+            RecordClosed(number, reason ?? Autopilot.Core.Sync.TaskEventNames.CloseReasons.ByPerson);
             if (closedParent is { } parent)
             {
                 LeaveParkedList(parent);
+                RecordClosed(parent, Autopilot.Core.Sync.TaskEventNames.CloseReasons.ByPerson);
             }
         }
 
