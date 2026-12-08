@@ -108,7 +108,11 @@ public sealed class ProjectScopes(WebUiOptions options)
 }
 
 /// <summary>The thing asked for does not exist (HTTP 404).</summary>
-public sealed class NotFoundException(string message) : Exception(message);
+public sealed class NotFoundException(string message, string? url = null) : Exception(message)
+{
+    /// <summary>Where the thing lives instead (a tracker work item's page); null when unknown.</summary>
+    public string? Url { get; } = url;
+}
 
 /// <summary>The request cannot be done now, for example a run is already active (HTTP 409).</summary>
 public sealed class ConflictException(string message) : Exception(message);
