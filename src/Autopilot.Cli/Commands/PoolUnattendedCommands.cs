@@ -303,6 +303,7 @@ internal static class PoolUnattendedCommands
             await context.Error.WriteLineAsync($"Could not record how this run was started, so Update cannot start it again: {ex.Message}").ConfigureAwait(false);
         }
 
+        await InboxCommand.QueueAutoRetriageAsync(target, config, items, context, ct).ConfigureAwait(false);
         var result = await runner.RunAsync(limit, workspace.ProjectFolder(project.Key), ct).ConfigureAwait(false);
         await context.Out.WriteLineAsync(
             $"Done {result.Done.Count}, rejected {result.Rejected.Count}, needs a person {result.NeedsHuman.Count}, parked {result.Parked.Count}, not reached {result.NotReached.Count}.").ConfigureAwait(false);
