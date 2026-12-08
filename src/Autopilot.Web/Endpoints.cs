@@ -19,6 +19,9 @@ public sealed record TaskBody(string? Title, string? Body, string[]? Labels)
 
 public sealed record TextBody(string? Text);
 
+/// <summary>Which task signal to dismiss: its kind and its head (null when it had none).</summary>
+public sealed record SignalDismissBody(string? Kind, string? Head = null);
+
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
 public sealed record AnswerBody(string? Text, int? Option = null);
 
@@ -265,6 +268,13 @@ internal static class Endpoints
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
+        // Task signals are apart from the list above, so they are in no "waits for you" count (task 830).
+        project.MapGet("/inbox/signals", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
+        project.MapPost("/inbox/signals/{id}/dismiss", (string key, string id, SignalDismissBody b, ProjectScopes p, TaskOperations t) =>
+        {
+            t.DismissSignal(p.Get(key), id, b.Kind, b.Head);
+            return Results.Ok(new { dismissed = true });
+        });
         project.MapGet("/releases", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.ReleasesAsync(p.Get(key), ct));
         project.MapPut("/releases", (string key, ReleasesBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.SaveReleasesAsync(p.Get(key), b, ct));
         // The switcher's small counters: what waits for a person (the Inbox list) and what the pool runs now.
