@@ -254,6 +254,9 @@ public sealed record GateConfig
     /// </summary>
     public int MaxSliceMultiplier { get; init; } = 4;
 
+    /// <summary>Added lines in test files above which the gate warns (never rejects). 0 or less turns the warning off.</summary>
+    public int MaxTestLinesAdded { get; init; } = 400;
+
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];
 

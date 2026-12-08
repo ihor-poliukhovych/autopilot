@@ -56,6 +56,13 @@ public static class MergeGate
                 $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{withSlices}."));
         }
 
+        var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines);
+        if (gate.MaxTestLinesAdded > 0 && testLines > gate.MaxTestLinesAdded)
+        {
+            warnings.Add(new("tests.budget",
+                $"{testLines} lines added to test files; the budget is {gate.MaxTestLinesAdded}. Extend existing tests instead of adding new ones."));
+        }
+
         var binary = changes.Where(c => c.Binary).Select(c => GlobMatcher.Normalize(c.Path)).ToList();
         if (binary.Count > 0)
         {

@@ -515,6 +515,32 @@ public class MergeGateTests
         Assert.Equal(GateOutcome.Passed, MergeGate.Evaluate(Clean([Source()]), config).Outcome);
     }
 
+    // ---------- tests.budget ----------
+
+    [Fact]
+    public void Test_lines_over_the_budget_warn_and_the_gate_still_passes()
+    {
+        var input = Clean([Source(), Test(added: 300), Test("tests/App.Tests/OtherTests.cs", added: 101)]);
+
+        var decision = Run(input);
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Empty(decision.Findings);
+        var warning = Assert.Single(decision.Warnings);
+        Assert.Equal("tests.budget", warning.RuleId);
+        Assert.Contains("401", warning.Message);
+        Assert.Contains("400", warning.Message);
+        Assert.Contains("Extend existing tests", warning.Message);
+        Assert.Empty(Run(input, Config with { Gate = Config.Gate with { MaxTestLinesAdded = 0 } }).Warnings);
+    }
+
+    [Fact]
+    public void Test_lines_within_the_budget_give_no_warning()
+    {
+        // Source lines do not count toward the test budget.
+        Assert.Empty(Run(Clean([Source(added: 100), Test(added: 400)])).Warnings);
+    }
+
     // ---------- all findings ----------
 
     [Fact]

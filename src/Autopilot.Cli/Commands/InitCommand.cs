@@ -299,6 +299,7 @@ public static class InitCommand
           When no report is found the test count is unknown: the gate records a warning and still applies the other rules.
         - `gate.maxFilesChanged`: most files outside tests one change may touch; test files do not count.
         - `gate.maxSourceLinesChanged`: most added plus removed lines outside test files; test lines have no limit.
+        - `gate.maxTestLinesAdded`: added test lines above which the gate warns, never rejects (default 400; 0 is off).
         - `gate.testPaths`: glob patterns that mark a file as a test file.
         - `gate.requireTestChange`: when non-test code changed, a test file must change too.
         - `roles.triage`, `roles.implementer`, `roles.reviewer`:
