@@ -5,6 +5,7 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Runs;
+using Autopilot.Core.Triage;
 
 namespace Autopilot.Core.Pool;
 
@@ -53,6 +54,9 @@ public sealed class PoolRunOptions
 
     /// <summary>The project's risk paths, read when a question is looked at. A task that touches one never gets the default option applied. Null: none.</summary>
     public Func<IReadOnlyList<string>>? RiskPaths { get; init; }
+
+    /// <summary>triage.autoRetriageMax: how many times in 24 hours the pool triages a task again because its text changed (task 907). Null: the default.</summary>
+    public Func<int>? StaleRetriageMax { get; init; }
 
     /// <summary>
     /// The run folder of a task (its checkpoint, review rounds and gate result), for the task signals of the self-check
@@ -200,6 +204,7 @@ public sealed class PoolRunner(
     /// <summary>A pool pause that only says the budget is used up. It starts the pause reason the Pool page shows.</summary>
     public const string BudgetPausePrefix = "Budget used up";
 
+    private const string StaleRetriageKind = "stale-retriage";
     private const string SetupRefusalPrefix = "setup warning:";
     private const string PersonPauseNowStop = "The pool is paused by a person. The running tasks were stopped and their work is saved.";
     private const string PersonPauseStop = "The pool is paused by a person. No new task starts; tasks already started finish.";
@@ -2432,6 +2437,18 @@ public sealed class PoolRunner(
 
                     case ImplementOutcome.NotReady when master is not null && _options.Tasks is { } tasks:
                     {
+                        // Task 907: the text changed after the triage. The pool triages it again by itself, within the daily cap
+                        // and the agent-run budget, and the task goes on when it is agent-ready.
+                        if (StaleTriageText.Is(result.Message))
+                        {
+                            if (await RetriageStaleAsync(result, tasks).ConfigureAwait(false) is { } staleEnd)
+                            {
+                                return staleEnd;
+                            }
+
+                            continue;
+                        }
+
                         // The stored triage changed under us (an edit, a person): look at it again once.
                         if (retriages++ > 0)
                         {
@@ -2667,6 +2684,56 @@ public sealed class PoolRunner(
         {
             _options.State?.Park(id, category, reason, _options.Clock.GetUtcNow(), code);
             return new Processed(BucketParked, result, null, false, reason + ((category is not null) ? $" ({category})" : string.Empty));
+        }
+
+        // Task 907: triages a task again that the triage step refused because its text changed. Null when the new triage is
+        // agent-ready (the caller runs the task again). A needs-human result is parked as the question it is; when the
+        // cap or the agent-run budget says no, the task waits for a person (cap) or stays queued (budget).
+        async Task<Processed?> RetriageStaleAsync(ImplementResult stale, IPoolTasks tasks)
+        {
+            var now = _options.Clock.GetUtcNow();
+            var cap = Math.Max(0, _options.StaleRetriageMax?.Invoke() ?? TriageConfig.DefaultAutoRetriageMax);
+            if ((_options.State?.AgentRunsInLastDay(now, StaleRetriageKind) ?? 0) >= cap)
+            {
+                var capped = $"The text of the task changed since it was triaged, and the pool triaged it again {cap} time(s) in 24 hours already (triage.autoRetriageMax). Triage it again by hand.";
+                return Parked(stale, null, capped, ParkCode.StaleTriage);
+            }
+
+            if (TriageHolderPark() is { } busy)
+            {
+                return busy;
+            }
+
+            if (reserve(id, StaleRetriageKind) is { } problem)
+            {
+                return new Processed(BucketStopped, null, problem, true);
+            }
+
+            var triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+            if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
+            {
+                throw new HostFailureException(triage.Detail);
+            }
+
+            if (triage.State == PoolTriageState.Missing)
+            {
+                return InfrastructurePause(triage.Detail, _options.Config())
+                    ?? Parked(stale, null, $"The text of the task changed since it was triaged, and triaging it again failed: {Excerpt(triage.Detail)}", ParkCode.StaleTriage);
+            }
+
+            if (triage.State == PoolTriageState.AgentReady)
+            {
+                return null;
+            }
+
+            // Needs-human: the question is what the Inbox shows, not the stale-triage parking.
+            if (AlreadyDonePark(triage, _options.Config()) is { } done)
+            {
+                return done;
+            }
+
+            var question = $"Triage marked the task needs-human: {Excerpt(triage.Detail)}";
+            return NotReadyPark(null, question, ParkCodes.ForNotReadyText(question));
         }
 
         // Makes the task ready to implement: reads the stored triage, triages when there is none, lets the pool

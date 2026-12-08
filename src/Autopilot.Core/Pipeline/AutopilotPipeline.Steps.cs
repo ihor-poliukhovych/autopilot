@@ -219,8 +219,7 @@ public sealed partial class AutopilotPipeline
             // Triage decided on one text; an edited work item needs a new decision.
             if (!string.Equals(record!.TextHash, TriageStore.TextHash(run.Item), StringComparison.Ordinal))
             {
-                return new ImplementResult(id, ImplementOutcome.NotReady,
-                    $"The text of work item {id} changed since it was triaged. Run 'autopilot triage {id}' again.");
+                return new ImplementResult(id, ImplementOutcome.NotReady, Autopilot.Core.Triage.StaleTriageText.Message(id));
             }
 
             if (triage.Label != TriageLabel.AgentReady)
