@@ -1674,9 +1674,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// the gated head, unless that part touches a risk path or a protected path; what it read is left in
     /// <see cref="DeltaRun.Read"/>. With nothing new since the gated head no reviewer runs and the earlier approval is the verdict.
     /// </summary>
-    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null)
+    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null, string? runFolder = null)
     {
         ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
+        // From the second round on the reviewer sees the findings still open from earlier rounds, with their ids, and gives each a status.
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding> earlier = runFolder is null
+            ? []
+            : Autopilot.Core.Review.ReviewRoundHistory.OpenFindings(await Autopilot.Core.Review.ReviewRoundHistory.ReadAsync(runFolder, ct).ConfigureAwait(false));
+        var earlierIds = earlier.Select(f => f.Id).ToList();
         string? prompt = null;
         if (delta is not null)
         {
@@ -1704,7 +1709,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             Write($"{item.Id}: reviewer");
             var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth);
+            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier);
         }
 
         var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));
@@ -1713,7 +1718,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         ReviewResult? Whole(ReviewResult? given) => partOnly && given is not null
             ? given with { AcceptanceTestResults = MergeAcceptance(delta!.Record.Approved[^1].Review.AcceptanceTestResults, given.AcceptanceTestResults) }
             : given;
-        if (OutputParser.TryParseReview(run, out var review, out var error, seen))
+        if (OutputParser.TryParseReview(run, out var review, out var error, seen, earlierIds))
         {
             return Whole(review);
         }
@@ -1729,7 +1734,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var again = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree,
             $"{prompt}\n\nYour previous answer was rejected: {error}. Answer again with the JSON object the schema asks for, every finding with severity, file, line, text, scenario or ruleId, and fix.",
             [], ct, round: round, images: item.Images).ConfigureAwait(false);
-        return OutputParser.TryParseReview(again, out review, out _, seen) ? Whole(review) : null;
+        return OutputParser.TryParseReview(again, out review, out _, seen, earlierIds) ? Whole(review) : null;
     }
 
     // Keys of the findings kept in earlier review rounds of a task, so a finding that comes again is merged (ReviewFindingFilter).

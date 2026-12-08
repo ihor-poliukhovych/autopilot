@@ -1,4 +1,5 @@
 using Autopilot.Core;
+using Autopilot.Core.Prompts;
 using Autopilot.Core.Review;
 using Xunit;
 
@@ -51,5 +52,59 @@ public sealed class ReviewRoundHistoryTests
         {
             Directory.Delete(folder, true);
         }
+    }
+
+    private static AgentRunResult Run(string json) =>
+        new(true, json, null, 1, new TokenUsage(0, 0, 0, 0), TimeSpan.Zero, null, null);
+
+    [Fact]
+    public void Statuses_of_earlier_findings_are_read_and_a_missing_or_unknown_one_is_still_open()
+    {
+        var json = """{"verdict":"request-changes","findings":[],"earlierFindings":[{"id":"R1-F1","status":"fixed"},{"id":"R1-F2","status":"maybe"},{"id":"R9-F9","status":"fixed"},{"id":"R1-F4","status":"Withdrawn"}]}""";
+
+        Assert.True(OutputParser.TryParseReview(Run(json), out var review, out var error, null, ["R1-F1", "R1-F2", "R1-F3", "R1-F4"]), error);
+
+        Assert.Equal(
+            [("R1-F1", "fixed"), ("R1-F2", "still-open"), ("R1-F3", "still-open"), ("R1-F4", "withdrawn")],
+            review.EarlierStatuses!.Select(s => (s.Id, s.Status)));
+
+        // No earlier findings were shown: nothing is recorded.
+        Assert.True(OutputParser.TryParseReview(Run(json), out var none, out _));
+        Assert.Null(none.EarlierStatuses);
+    }
+
+    [Fact]
+    public async Task Statuses_are_written_to_the_round_record_and_closed_findings_leave_the_open_list()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "review-rounds-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            await ReviewRoundHistory.AppendAsync(folder, 1, new ReviewResult(ReviewVerdict.RequestChanges, ["x", "y"]));
+            Assert.Equal(["R1-F1", "R1-F2"], ReviewRoundHistory.OpenFindings(await ReviewRoundHistory.ReadAsync(folder)).Select(f => f.Id));
+
+            await ReviewRoundHistory.AppendAsync(folder, 2, new ReviewResult(ReviewVerdict.RequestChanges, ["z"],
+                EarlierStatuses: [new EarlierFindingStatus("R1-F1", "fixed"), new EarlierFindingStatus("R1-F2", "still-open")]));
+
+            var records = await ReviewRoundHistory.ReadAsync(folder);
+            Assert.Equal(["fixed", "still-open"], records[1].EarlierStatuses!.Select(s => s.Status));
+            Assert.Equal(["R1-F2", "R2-F1"], ReviewRoundHistory.OpenFindings(records).Select(f => f.Id));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public void The_reviewer_prompt_lists_earlier_findings_with_ids_only_when_there_are_some()
+    {
+        var item = new WorkItem("1", "T", "body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["a"], RiskLevel.Low);
+        var withEarlier = PromptLibrary.ReviewerPrompt(item, triage, "diff", null, "standard", ReviewRoundHistory.AssignIds(1, ["off by one"]));
+
+        Assert.Contains("## Findings of earlier review rounds", withEarlier);
+        Assert.Contains("- R1-F1: off by one", withEarlier);
+        Assert.DoesNotContain("earlier review rounds", PromptLibrary.ReviewerPrompt(item, triage, "diff"));
     }
 }
