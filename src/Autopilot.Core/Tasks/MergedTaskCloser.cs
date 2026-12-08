@@ -1,4 +1,6 @@
+using Autopilot.Core.Config;
 using Autopilot.Core.Git;
+using Autopilot.Core.Intake;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
 
@@ -15,7 +17,8 @@ public sealed record ReleasedTask(int Number, string Title, string Branch, strin
 /// </summary>
 public sealed class MergedTaskCloser(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, GitClient git, string baseBranch,
-    Func<IReadOnlySet<string>>? running = null)
+    Func<IReadOnlySet<string>>? running = null, GitHubIssueCloseOnMerge? issueCloser = null,
+    Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null)
 {
     /// <summary>The open tasks that are already in the base branch, in task order. Nothing is changed.</summary>
     public async Task<IReadOnlyList<ReleasedTask>> FindAsync(CancellationToken ct = default)
@@ -52,7 +55,13 @@ public sealed class MergedTaskCloser(
     }
 
     /// <summary>Closes the given tasks with the event "Released in main as &lt;sha&gt;". Returns how many it closed.</summary>
-    public int Close(IEnumerable<ReleasedTask> released)
+    public int Close(IEnumerable<ReleasedTask> released) => CloseAsync(released).GetAwaiter().GetResult();
+
+    /// <summary>
+    /// Closes the given tasks. With <c>intake.github.closeOnMerge</c> on, the GitHub issue of a closed task is then
+    /// commented and closed (task 803); a failure there is logged by the service and never stops the task from closing.
+    /// </summary>
+    public async Task<int> CloseAsync(IEnumerable<ReleasedTask> released, CancellationToken ct = default)
     {
         var closed = 0;
         foreach (var task in released)
@@ -61,6 +70,7 @@ public sealed class MergedTaskCloser(
             if (tasks.Close(task.Number, "pool"))
             {
                 closed++;
+                await CloseIssueAsync(task.Number, ct).ConfigureAwait(false);
             }
         }
 
@@ -68,7 +78,31 @@ public sealed class MergedTaskCloser(
     }
 
     /// <summary>Finds and closes in one step (the pool calls it after a fetch).</summary>
-    public async Task<int> CloseReleasedAsync(CancellationToken ct = default) => Close(await FindAsync(ct).ConfigureAwait(false));
+    public async Task<int> CloseReleasedAsync(CancellationToken ct = default) =>
+        await CloseAsync(await FindAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    private async Task CloseIssueAsync(int number, CancellationToken ct)
+    {
+        if (issueCloser is null || intake is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var config = intake();
+            if (!config.CloseOnMerge || tasks.Get(number) is not { } task)
+            {
+                return;
+            }
+
+            await issueCloser.RunAsync(config, task, prLink?.Invoke() ?? string.Empty, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The task is closed already; the GitHub write-back is best effort.
+        }
+    }
 
     private async Task<string?> BaseRefAsync(CancellationToken ct)
     {

@@ -122,6 +122,11 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
     /// <summary>Task ids this task waits for (from its depends-on labels).</summary>
     public IReadOnlyList<string> DependsOn { get; init; } = [];
 
+    /// <summary>The node that holds the tasks without a group; no task has the number 0.</summary>
+    internal const int UngroupedId = 0;
+
+    internal const string UngroupedKind = "ungrouped";
+
     internal static readonly string[] StatusWords = ["done", "in progress", "needs you", "not started"];
 
     /// <summary>How many leaf tasks of this subtree fall in a bucket (0 done, 1 in progress, 2 needs you, 3 not started).</summary>
@@ -521,7 +526,18 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
-    public LocalTask SetParent(ProjectScope scope, int number, int? parentId) => Local(scope).SetParent(number, parentId);
+    public LocalTask SetParent(ProjectScope scope, int number, int? parentId)
+    {
+        var tasks = Local(scope);
+        var previous = tasks.Get(number)?.ParentNumber;
+        var moved = tasks.SetParent(number, parentId);
+        if (previous != parentId)
+        {
+            TaskGrouping.DropUnusedGroup(tasks, previous);
+        }
+
+        return moved;
+    }
 
     private static TaskGrouping Grouping(ProjectScope scope) =>
         new(Local(scope), Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "task-grouping-undo.json"));
@@ -575,7 +591,27 @@ public sealed class TaskOperations(WebUiOptions options)
             return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word], Parked = parked, DependsOn = dependsOn };
         }
 
-        return roots.Select(Build).ToList();
+        return WithUngrouped(roots.Select(Build).ToList());
+    }
+
+    /// <summary>
+    /// The root holds groups only: the tasks without a group go under one node that is drawn, not stored. Its id is 0,
+    /// which no task has, and its tasks keep a null parent. There is no such node when no task is loose.
+    /// </summary>
+    private static List<TaskTreeNode> WithUngrouped(List<TaskTreeNode> roots)
+    {
+        var loose = roots.Where(n => n.Counts is null).ToList();
+        if (loose.Count == 0)
+        {
+            return roots;
+        }
+
+        var counts = new TaskTreeCounts(
+            loose.Sum(c => c.Leaf(0)), loose.Sum(c => c.Leaf(1)), loose.Sum(c => c.Leaf(2)), loose.Sum(c => c.Leaf(3)),
+            loose.Count(c => c.Ready), loose.Count(c => !c.Closed));
+        var word = counts.Done == loose.Count ? 0 : counts.InProgress > 0 ? 1 : counts.NeedsYou > 0 ? 2 : 3;
+        var ungrouped = new TaskTreeNode(TaskTreeNode.UngroupedId, "Ungrouped", null, false, TaskTreeNode.UngroupedKind, counts, loose) { Status = TaskTreeNode.StatusWords[word] };
+        return [.. roots.Where(n => n.Counts is not null), ungrouped];
     }
 
     /// <summary>Keeps the leaf tasks of the selected release and the groups that still hold one. No selection keeps everything.</summary>

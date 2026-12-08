@@ -1,5 +1,5 @@
 import { h, clear, append } from './dom.js';
-import { canMoveTo } from './tree.js';
+import { canMoveTo, isUngrouped, foldKey } from './tree.js';
 import { sortHeader } from './ui.js';
 import { chevronEl, needChipEl, taskCard, groupNode, kidsEl, ageText, shortWhen, lastOf } from './task-row.js';
 import { stepDots } from './stepdots.js';
@@ -117,6 +117,39 @@ function groupSum(c) {
       h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))));
 }
 
+const UNGROUPED_TIP = 'Tasks without a group. Drag one onto a group to move it.';
+
+/**
+ * The "Ungrouped" row, in both layouts: a group row without a number, progress or "needs you". It only folds and unfolds
+ * (it is not a task, so it is never selected and has no checkbox).
+ */
+function ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle }) {
+  const count = (node.children || []).length;
+  const text = `${count} ${count === 1 ? 'task' : 'tasks'}`;
+  const twist = chevronEl('', { open, onToggle });
+  twist.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} Ungrouped`);
+  const attrs = {
+    role: 'row', tabindex: '0', 'aria-expanded': String(open), title: UNGROUPED_TIP, 'data-part': 'ungrouped',
+    style: 'border-top:1px dashed var(--line)', onclick: onToggle,
+    // A key on the chevron is the button's own click; only a key on the row folds from here.
+    onkeydown: ev => { if (ev.target && ev.target !== ev.currentTarget) return; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onToggle(); } },
+  };
+  const name = cls => h('span', { class: `${cls} muted`, style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, 'Ungrouped');
+  if (narrow) {
+    return h('div', { class: `cg tt-item cg-ungrouped${open ? '' : ' closed'}`, ...attrs },
+      twist, name('cg-name'), h('span', { class: 'cg-sum' }, text));
+  }
+  const row = h('div', { class: 'tt-row tt-item tt-group tt-ungrouped', ...attrs });
+  append(row, [
+    selectMode ? h('span', { class: 'tt-lead' }) : null,
+    h('div', { class: 'tt-col tt-c0 tt-task' }, h('div', { class: 'tt-title' }, twist, name('tt-ttl'), h('span', { class: 'tt-count' }, `· ${text}`))),
+    h('div', { class: 'tt-col tt-c1' }),
+    h('div', { class: 'tt-col tt-c2' }),
+    showLabels ? h('div', { class: 'tt-col tt-c3' }) : null,
+    h('div', { class: 'tt-col tt-c4' })]);
+  return row;
+}
+
 /**
  * Draws the table into `box` (task 646). Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
  * and item the list item. The wide list has the columns Task, Triage, Autopilot steps and Updated (Labels when `showLabels`);
@@ -171,6 +204,24 @@ export function renderTable(box, rows, opts) {
 
   const kids = [box]; // the container of each depth in the compact tree
   for (const { node, item, depth } of rows) {
+    if (isUngrouped(node)) {
+      const open = expanded ? expanded.get(foldKey(node)) : true;
+      const onToggle = () => { expanded?.set(foldKey(node), !open); opts.onRepaint?.(); };
+      const row = ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle });
+      box.append(row);
+      if (onMove) {
+        // A task dropped here leaves its group; a group stays where it is.
+        row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
+        row.addEventListener('dragleave', () => row.classList.remove('drop'));
+        row.addEventListener('drop', ev => {
+          ev.preventDefault(); row.classList.remove('drop');
+          const moved = ev.dataTransfer?.getData('text/plain');
+          if (moved && canMoveTo(nodes, moved, node.id)) onMove(moved, null);
+        });
+      }
+      if (narrow && open) { const k = kidsEl(); box.append(k); kids[depth + 1] = k; } else kids[depth + 1] = null;
+      continue;
+    }
     const id = String(node ? node.id : item.id);
     const isGroup = !!(node && node.counts);
     const open = isGroup && expanded ? expanded.get(node.id) : true;
@@ -237,7 +288,7 @@ export function renderTable(box, rows, opts) {
 export function treeRows(nodes, byId, expanded, depth = 0, out = []) {
   for (const n of nodes) {
     out.push({ node: n, item: byId[String(n.id)] || null, depth });
-    if (n.counts && (!expanded || expanded.get(n.id))) treeRows(n.children || [], byId, expanded, depth + 1, out);
+    if (n.counts && (!expanded || expanded.get(foldKey(n)))) treeRows(n.children || [], byId, expanded, depth + 1, out);
   }
   return out;
 }

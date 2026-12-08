@@ -1,5 +1,6 @@
 import { stepsOf, lastOf } from './tasks-table.js';
 import { stepName as stepNameOf, stepNames, currentName } from './stepnames.js';
+import { isUngrouped } from './tree.js';
 
 /**
  * The filters of the Tasks page (#572), applied in the page to the list it already loaded (every open task and the
@@ -51,6 +52,7 @@ export function taskEntries(tree, items) {
   const groups = new Set();
   const walk = (nodes, parent) => {
     for (const n of nodes || []) {
+      if (isUngrouped(n)) { walk(n.children, NO_GROUP); continue; } // not a task and not a group of the filters
       if (n.counts) { groups.add(String(n.id)); walk(n.children, String(n.id)); continue; }
       const id = String(n.id);
       seen.add(id);
@@ -145,5 +147,6 @@ export function sortNodes(nodes, sort, byId, cards, jobs) {
   const dir = sort.dir === 'desc' ? -1 : 1;
   const key = n => sortKey(sort.key, String(n.id), byId[String(n.id)], cards[String(n.id)], jobs[String(n.id)]);
   return [...nodes].map(n => (n.children && n.children.length ? { ...n, children: sortNodes(n.children, sort, byId, cards, jobs) } : n))
-    .sort((a, b) => (key(a) - key(b)) * dir || (Number(a.id) - Number(b.id)));
+    // Ungrouped stays the last row whatever the column and direction.
+    .sort((a, b) => (isUngrouped(a) - isUngrouped(b)) || (key(a) - key(b)) * dir || (Number(a.id) - Number(b.id)));
 }

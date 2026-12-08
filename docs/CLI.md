@@ -227,6 +227,23 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot mcp` | MCP servers that Claude Code starts during an agent run. |
 | `autopilot mcp diagnostics` | Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio. |
 
+## Groups of new tasks
+
+`autopilot task add` puts a new task in a group by the scope of its title:
+
+```
+autopilot task add "fix(gate): x" --project shop            # Created task 213: fix(gate): x (in group #140 gate)
+autopilot task add "fix(gate): x" --parent 12 --project shop  # stays under task 12
+```
+
+- A title with a Conventional Commits scope goes into the top-level group named by the scope (ignoring case). The group
+  is made when it is missing.
+- A title without a scope stays without a group; the Tasks page shows it under "Ungrouped".
+- `--parent <n>` gives the parent yourself. An unknown number is refused and no task is created.
+- `"tasks": { "autoGroup": false }` in `autopilot.json` turns the rule off (default on). Tracker projects are not grouped.
+
+The same rule applies to tasks added on the Tasks page, by scheduled runs and by the GitHub intake.
+
 ## Reporting from a script
 
 Another system or an agent can send a feedback or error report the same way the UI form does: the text is redacted
