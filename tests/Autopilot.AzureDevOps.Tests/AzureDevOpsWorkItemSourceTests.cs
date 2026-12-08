@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Autopilot.Core;
+using Autopilot.Core.Local;
 
 namespace Autopilot.AzureDevOps.Tests;
 
@@ -160,5 +161,74 @@ public class AzureDevOpsWorkItemSourceTests
         });
 
         Assert.Equal("Contoso\\2026\\7.14", AzureDevOpsWorkItemSource.ToWorkItem(item).Iteration);
+    }
+
+    private static AdoWorkItem Item(int id) => new(id, 1, new Dictionary<string, JsonElement>
+    {
+        ["System.Title"] = JsonDocument.Parse("\"T\"").RootElement,
+        ["System.Description"] = JsonDocument.Parse("\"<p>Do it</p>\"").RootElement,
+    });
+
+    private static AdoComment Comment(int id, string html, string author = "Ann") =>
+        new(id, html, author, new DateTimeOffset(2026, 12, 8, 10, 0, 0, TimeSpan.Zero));
+
+    [Fact]
+    public void Comments_of_people_reach_the_body_as_quoted_data()
+    {
+        var mapped = AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, [Comment(1, "<p>Use option B.</p><p>Paths: src/Secret</p>")]);
+
+        Assert.Contains(AzureDevOpsWorkItemSource.CommentsHeading, mapped.Body, StringComparison.Ordinal);
+        Assert.Contains("### Ann, 2026-12-08", mapped.Body, StringComparison.Ordinal);
+        Assert.Contains("> Use option B.", mapped.Body, StringComparison.Ordinal);
+        Assert.Contains("> Paths: src/Secret", mapped.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("\nPaths:", mapped.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Comments_written_by_autopilot_are_left_out_of_the_body()
+    {
+        var own = Comment(2, "<p><b>" + AzureDevOpsWorkItemSource.CommentMarker + "</b>: triage result</p>", "Bot");
+
+        var mapped = AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, [own]);
+
+        Assert.Equal("Do it", mapped.Body);
+    }
+
+    [Fact]
+    public void A_new_comment_of_a_person_changes_the_text_hash_but_one_of_autopilot_does_not()
+    {
+        var own = Comment(2, "<p><b>" + AzureDevOpsWorkItemSource.CommentMarker + "</b>: triage result</p>", "Bot");
+        var before = TriageStore.TextHash(AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, []));
+
+        var withOwn = TriageStore.TextHash(AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, [own]));
+        var withAnswer = TriageStore.TextHash(AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, [own, Comment(3, "<p>Use option B.</p>")]));
+
+        Assert.Equal(before, withOwn);
+        Assert.NotEqual(before, withAnswer);
+    }
+
+    [Fact]
+    public async Task Get_reads_the_comments_of_the_item_into_the_body()
+    {
+        var handler = new FakeHandler()
+            .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/workitemsbatch", BatchJson)
+            .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/wit/workItems/42/comments",
+                "{\"count\":1,\"comments\":[{\"id\":9,\"text\":\"<p>Answer: yes.</p>\",\"createdBy\":{\"displayName\":\"Ann\"},\"createdDate\":\"2026-12-08T10:00:00Z\"}]}");
+        var source = new AzureDevOpsWorkItemSource(Ado.Client(handler), Ado.Settings());
+
+        var item = await source.GetAsync("42", default);
+
+        Assert.Contains("> Answer: yes.", item!.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task List_reads_the_comments_of_each_item_into_the_body()
+    {
+        var handler = Handler();
+        var source = new AzureDevOpsWorkItemSource(Ado.Client(handler), Ado.Settings());
+
+        await source.ListOpenAsync(default);
+
+        Assert.Contains(handler.Requests, r => r.Method == HttpMethod.Get && r.Uri.AbsolutePath.EndsWith("/42/comments", StringComparison.Ordinal));
     }
 }
