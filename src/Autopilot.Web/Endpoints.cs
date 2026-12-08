@@ -152,33 +152,36 @@ internal static class Endpoints
             return SetupWarningOf(o, SetupWarning.TurnOff(new ProjectRegistry(o.Workspace), key));
         });
         // The project checklist: done is derived from existing state, skipped is stored per project in the registry settings.
-        project.MapGet("/checklist", (string key, ProjectScopes p) => ProjectChecklist.Build(p.Get(key)));
-        project.MapPost("/checklist/{id}/skip", (string key, string id, ProjectScopes p, WebUiOptions o) =>
-            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
-        project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
-            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
+        project.MapGet("/checklist", (string key, ProjectScopes p, OnboardingOperations o) => ProjectChecklist.Build(p.Get(key), o.IsAvailable));
+        project.MapPost("/checklist/{id}/skip", (string key, string id, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true, ops.IsAvailable));
+        project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false, ops.IsAvailable));
+        // Task 881: the person points at a code style document the repository already has; the path is stored, the file is only checked to exist.
+        project.MapPost("/checklist/style-rule/document", (string key, StyleDocumentBody b, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
+            ProjectChecklist.SetStyleDocument(p.Get(key), new ProjectRegistry(o.Workspace), b?.Path, ops.IsAvailable));
         // Task 840: the free detection (reads only) and the one-step setup, which needs an explicit confirm.
         project.MapGet("/checklist/detect", (string key, ProjectScopes p, CancellationToken ct) => OnboardingOperations.DetectAsync(p.Get(key), ct));
         project.MapPost("/checklist/setup", (string key, RepoSetupBody? b, ProjectScopes p, OnboardingOperations o, CancellationToken ct) =>
             o.SetUpAsync(p.Get(key), b, ct));
         // The auto setup (ADR 0105): analyze again, undo what it changed, or close its summary. Each answers with the checklist.
-        project.MapPost("/auto-setup", async (string key, ProjectScopes p, WebUiOptions o, CancellationToken ct) =>
+        project.MapPost("/auto-setup", async (string key, ProjectScopes p, WebUiOptions o, OnboardingOperations ops, CancellationToken ct) =>
         {
             p.Get(key);
             await ProjectAutoSetupRunner.RunAsync(new ProjectRegistry(o.Workspace), key, ct).ConfigureAwait(false);
-            return ProjectChecklist.Build(p.Get(key));
+            return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
-        project.MapPost("/auto-setup/undo", (string key, ProjectScopes p, WebUiOptions o) =>
+        project.MapPost("/auto-setup/undo", (string key, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
         {
             p.Get(key);
             ProjectAutoSetupRunner.Undo(new ProjectRegistry(o.Workspace), key);
-            return ProjectChecklist.Build(p.Get(key));
+            return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
-        project.MapPost("/auto-setup/ok", (string key, ProjectScopes p, WebUiOptions o) =>
+        project.MapPost("/auto-setup/ok", (string key, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
         {
             p.Get(key);
             ProjectAutoSetupRunner.Acknowledge(new ProjectRegistry(o.Workspace), key);
-            return ProjectChecklist.Build(p.Get(key));
+            return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));

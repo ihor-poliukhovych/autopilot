@@ -12,6 +12,9 @@ namespace Autopilot.Web;
 /// </summary>
 public sealed record ChecklistItem(string Id, string Title, string State, string Detail, string? Link, long? ProposalId = null);
 
+/// <summary>The body of the call that points the Style rule item at an existing code style document.</summary>
+public sealed record StyleDocumentBody(string? Path);
+
 /// <summary>The project checklist: the items, and whether it is still shown (some item is open).</summary>
 public sealed record ChecklistView(bool Visible, IReadOnlyList<ChecklistItem> Items, AutoSetupRecord? AutoSetup = null);
 
@@ -35,11 +38,14 @@ public static class ProjectChecklist
 
     private const string SettingsKey = "onboardingChecklist";
     private const string ReviewedKey = "repoAssetsReviewed";
+    private const string StyleDocumentKey = "styleDocument";
 
     /// <summary>The ids in the order they are shown.</summary>
     public static IReadOnlyList<string> Ids { get; } = [Conventions, StyleRule, RepoAssetsReviewed, DoctorPasses];
 
-    public static ChecklistView Build(ProjectScope scope)
+    /// <param name="scope">The project.</param>
+    /// <param name="analysisAvailable">Whether the repository analysis is connected; when it is not, no text asks for it.</param>
+    public static ChecklistView Build(ProjectScope scope, bool analysisAvailable = true)
     {
         ArgumentNullException.ThrowIfNull(scope);
         var skipped = SkippedOf(scope.Project);
@@ -60,8 +66,13 @@ public static class ProjectChecklist
         }
 
         var auto = ProjectAutoSetupRunner.Read(scope.Project);
-        var (styleDone, styleDetail, proposal) = StyleRuleState(scope);
+        var (styleDone, styleDetail, proposal) = StyleRuleState(scope, analysisAvailable);
         var style = Item(StyleRule, "Style rule accepted", skipped, Auto(auto, StyleRule) ?? (styleDone, styleDetail), scope.Project.Key, "knowledge");
+        if (style.State == Open && proposal is null && !analysisAvailable && Auto(auto, StyleRule) is null)
+        {
+            style = style with { Link = null }; // the Knowledge page offers nothing for this item while the analysis is off
+        }
+
         var items = new List<ChecklistItem>
         {
             Item(Conventions, "Conventions confirmed", skipped, Auto(auto, Conventions) ?? ConventionsState(config), scope.Project.Key, "settings"),
@@ -75,7 +86,7 @@ public static class ProjectChecklist
     }
 
     /// <summary>Skips (<paramref name="skip"/> true) or brings back one item. Other settings of the project stay.</summary>
-    public static ChecklistView SetSkipped(ProjectScope scope, ProjectRegistry registry, string id, bool skip)
+    public static ChecklistView SetSkipped(ProjectScope scope, ProjectRegistry registry, string id, bool skip, bool analysisAvailable = true)
     {
         ArgumentNullException.ThrowIfNull(scope);
         if (!Ids.Contains(id, StringComparer.Ordinal))
@@ -86,7 +97,7 @@ public static class ProjectChecklist
         var skipped = SkippedOf(scope.Project).ToHashSet(StringComparer.Ordinal);
         if (!(skip ? skipped.Add(id) : skipped.Remove(id)))
         {
-            return Build(scope);
+            return Build(scope, analysisAvailable);
         }
 
         var settings = SettingsOf(scope.Project);
@@ -100,8 +111,56 @@ public static class ProjectChecklist
             node["skipped"] = new JsonArray([.. Ids.Where(skipped.Contains).Select(s => (JsonNode)JsonValue.Create(s)!)]);
         }
 
-        return Build(Store(scope, registry, settings, node));
+        return Build(Store(scope, registry, settings, node), analysisAvailable);
     }
+
+    /// <summary>
+    /// Stores the code style document a person points at (a repository-relative path, forward slashes) and returns the checklist.
+    /// Only existence is checked, never the content. Refuses an empty path, a path outside the repository and a path with no file.
+    /// </summary>
+    public static ChecklistView SetStyleDocument(ProjectScope scope, ProjectRegistry registry, string? path, bool analysisAvailable = true)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new ArgumentException("Give the path of the code style document.");
+        }
+
+        var relative = path.Trim().Replace('\\', '/');
+        while (relative.StartsWith("./", StringComparison.Ordinal))
+        {
+            relative = relative[2..];
+        }
+
+        const string outside = "Give a path inside the repository, such as docs/CODE_STYLE.md.";
+        if (relative.Length == 0 || Path.IsPathRooted(relative) || relative.StartsWith('/'))
+        {
+            throw new ArgumentException(outside);
+        }
+
+        var root = Path.GetFullPath(scope.Project.RepositoryFolder);
+        var full = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+        var rootWithSeparator = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+        if (!full.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException(outside);
+        }
+
+        if (!File.Exists(full))
+        {
+            throw new ArgumentException($"There is no file {relative} in the repository.");
+        }
+
+        var settings = SettingsOf(scope.Project);
+        var node = settings[SettingsKey] as JsonObject ?? [];
+        node[StyleDocumentKey] = relative;
+        return Build(Store(scope, registry, settings, node), analysisAvailable);
+    }
+
+    private static string? StyleDocumentOf(ProjectRecord project) =>
+        SettingsOf(project)[SettingsKey] is JsonObject node && node[StyleDocumentKey] is JsonValue v && v.TryGetValue(out string? path) && !string.IsNullOrWhiteSpace(path)
+            ? path
+            : null;
 
     /// <summary>Records that a person looked at the agent files and kept them off. Returns the project as it is now.</summary>
     public static ProjectScope MarkRepoAssetsReviewed(ProjectScope scope, ProjectRegistry registry)
@@ -186,7 +245,7 @@ public static class ProjectChecklist
             : (false, "No naming convention is set. Confirm the branch, commit and pull request naming in Settings, or skip if the defaults are fine.");
     }
 
-    private static (bool, string, long?) StyleRuleState(ProjectScope scope)
+    private static (bool, string, long?) StyleRuleState(ProjectScope scope, bool analysisAvailable)
     {
         var target = OnboardingProposalKinds.CodeStyle.TargetPath;
         var store = new KbProposalStore(scope.Workspace, scope.Project.Key);
@@ -198,9 +257,26 @@ public static class ProjectChecklist
             return (true, "A code style rule is in the knowledge base.", null);
         }
 
-        return store.List(KbProposalStatus.Pending).LastOrDefault(IsStyle) is { } waiting
-            ? (false, "A Code style proposal waits for your review.", waiting.Id)
-            : (false, "No code style rule yet. Analyze the repository on the Knowledge page and accept the Code style proposal, or skip.", null);
+        if (StyleDocumentOf(scope.Project) is { } document)
+        {
+            var inside = Path.GetFullPath(Path.Combine(scope.Project.RepositoryFolder, document.Replace('/', Path.DirectorySeparatorChar)));
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(scope.Project.RepositoryFolder)) + Path.DirectorySeparatorChar;
+            if (inside.StartsWith(root, StringComparison.OrdinalIgnoreCase) && File.Exists(inside))
+            {
+                return (true, $"The code style document is {document}.", null);
+            }
+
+            return (false, $"The code style document {document} is no longer in the repository. Point at another one, or skip.", null);
+        }
+
+        if (store.List(KbProposalStatus.Pending).LastOrDefault(IsStyle) is { } waiting)
+        {
+            return (false, "A Code style proposal waits for your review.", waiting.Id);
+        }
+
+        return analysisAvailable
+            ? (false, "No code style rule yet. Analyze the repository on the Knowledge page and accept the Code style proposal, or skip.", null)
+            : (false, "No code style rule yet. Point at the code style document the repository already has, or add docs/knowledge/rules/code-style.md, or skip.", null);
     }
 
     private static (bool, string) RepoAssetsState(ProjectScope scope, AutopilotConfig? config)

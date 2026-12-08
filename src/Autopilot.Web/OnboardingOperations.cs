@@ -172,7 +172,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
             Start(scope, new OnboardingStartBody(true));
         }
 
-        return ProjectChecklist.Build(scope);
+        return ProjectChecklist.Build(scope, IsAvailable);
     }
 
     /// <summary>The same load, check and save the Settings page uses, changing only the given values.</summary>
