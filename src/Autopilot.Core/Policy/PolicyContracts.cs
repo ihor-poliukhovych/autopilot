@@ -52,10 +52,16 @@ public sealed record ToolPolicy(
     /// </summary>
     IReadOnlyDictionary<string, int>? CommandLimits = null,
     /// <summary>
-    /// The project's test command when only the merge gate may run the whole suite (ADR 0068): that line, and a
-    /// <c>dotnet test</c> without <c>--filter</c>, are denied. Null: no such rule.
+    /// The project's test command when only the merge gate may run the whole suite
+    /// (<c>commands.fullTestsInGateOnly</c>): that line, and a <c>dotnet test</c> without <c>--filter</c>, are denied.
+    /// Null: no such rule.
     /// </summary>
-    string? GateOnlyTestCommand = null);
+    string? GateOnlyTestCommand = null,
+    /// <summary>
+    /// The project's test command that <see cref="TestRunGuard"/> watches: after slow unfiltered runs, further ones are
+    /// denied. Null: no guard.
+    /// </summary>
+    string? GuardedTestCommand = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);

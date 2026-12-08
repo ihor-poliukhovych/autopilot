@@ -14,11 +14,26 @@ public sealed class OldButtonClassGuardTests
     /// <summary>Files under wwwroot/js that still use old classes. Remove a file when it is migrated; never add one.</summary>
     private static readonly string[] Allowlist =
     [
-        "claudeaccount.js", "connect.js", "dom.js", "feedback.js", "home.js", "importpanel.js",
-        "intakepanel.js", "naming.js", "notifypanel.js", "pausebanner.js", "pooleditor.js",
-        "poolintegration.js", "poolunattended.js", "projectchecklist.js", "projects.js",
-        "releasessettings.js", "settingsautopilot.js", "setupform.js",
-        "update.js", "wizard.js",
+        "claudeaccount.js",
+        "connect.js",
+        "dom.js",
+        "feedback.js",
+        "home.js",
+        "importpanel.js",
+        "intakepanel.js",
+        "naming.js",
+        "notifypanel.js",
+        "pausebanner.js",
+        "pooleditor.js",
+        "poolintegration.js",
+        "poolunattended.js",
+        "projectchecklist.js",
+        "projects.js",
+        "releasessettings.js",
+        "settingsautopilot.js",
+        "setupform.js",
+        "update.js",
+        "wizard.js"
     ];
 
     private static readonly Regex Created = new(

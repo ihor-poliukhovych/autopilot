@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Autopilot.Core.Paths;
 
 namespace Autopilot.Core.Policy;
@@ -410,9 +411,16 @@ public static class ToolPolicyEvaluator
             && new FileInfo(full).LinkTarget is null;
     }
 
-    private static bool IsWholeTestSuite(string command, string suite)
+    /// <summary>
+    /// True when <paramref name="command"/> runs the whole test suite: the configured test command exactly, or a
+    /// <c>dotnet test</c> without <c>--filter</c>.
+    /// </summary>
+    public static bool IsWholeTestSuite(string command, string suite)
     {
-        if (command.Equals(suite, StringComparison.Ordinal))
+        ArgumentNullException.ThrowIfNull(command);
+        ArgumentNullException.ThrowIfNull(suite);
+        command = command.Trim();
+        if (command.Equals(suite.Trim(), StringComparison.Ordinal))
         {
             return true;
         }
@@ -421,6 +429,10 @@ public static class ToolPolicyEvaluator
         return tokens is ["dotnet", "test", ..]
             && !tokens.Any(t => t == "--filter" || t.StartsWith("--filter=", StringComparison.Ordinal) || t.StartsWith("--filter:", StringComparison.Ordinal));
     }
+
+    // The "contains" operator of a dotnet test filter (Name~x, Name!~x). A shell expands '~' only at the start of a word or
+    // after '=' or ':', so one that follows a name inside the --filter value is plain text.
+    private static readonly Regex FilterContains = new(@"(?<=(?:^|\s)--filter(?:\s+|=)[^\s]*[A-Za-z0-9_.!])~", RegexOptions.CultureInvariant);
 
     private static PolicyDecision EvaluateBash(JsonElement input, ToolPolicy policy)
     {
@@ -457,10 +469,18 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer");
         }
 
-        if (policy.GateOnlyTestCommand?.Trim() is { Length: > 0 } suite && IsWholeTestSuite(command, suite))
+        var filterAllowed = false;
+        if (policy.GateOnlyTestCommand?.Trim() is { Length: > 0 } suite)
         {
-            return PolicyDecision.Deny("the merge gate runs the whole test suite; run only the tests of your change, for example 'dotnet test <project> --filter FullyQualifiedName=<full test name>'");
+            if (IsWholeTestSuite(command, suite))
+            {
+                return PolicyDecision.Deny("the merge gate runs the whole test suite; run only the tests of your change, for example 'dotnet test <project> --filter FullyQualifiedName~<TestClass>'");
+            }
+
+            filterAllowed = command.StartsWith("dotnet test ", StringComparison.Ordinal);
         }
+
+        string Unfiltered(string text) => filterAllowed ? FilterContains.Replace(text, "_") : text;
 
         // The project's own build and test command lines come from its reviewed config, so they are
         // allowed exactly as written. Extra trailing arguments must pass the normal rules.
@@ -474,14 +494,14 @@ public static class ToolPolicyEvaluator
             if (command.StartsWith(line + " ", StringComparison.Ordinal))
             {
                 var extra = command[line.Length..];
-                if (ForbiddenTextProblem(extra) is null && CheckArguments(extra) is null)
+                if (ForbiddenTextProblem(Unfiltered(extra)) is null && CheckArguments(extra) is null)
                 {
                     return PolicyDecision.Allow("shell command is the configured build or test command with extra arguments");
                 }
             }
         }
 
-        var textProblem = ForbiddenTextProblem(command);
+        var textProblem = ForbiddenTextProblem(Unfiltered(command));
         if (textProblem is not null)
         {
             return PolicyDecision.Deny(textProblem);

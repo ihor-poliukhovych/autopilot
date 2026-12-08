@@ -23,6 +23,7 @@ alias of anything, even when something today sounds close.
 | run | Triage every open item, then implement the agent-ready ones. | `autopilot run` | Available |
 | eval | Run the eval cases and write a report. | `autopilot eval` | Available |
 | project | Register and manage projects in the workspace. | `autopilot project` | Available |
+| workspace | Look at the local git history of the project settings and restore an older version. | `autopilot workspace` | Available |
 | inbox | Act on Inbox questions: dismiss, restore, retriage. | `autopilot inbox` | Available |
 | adr | Hand out the next number for an ADR or a decision. | `autopilot adr` | Available |
 | ado | Work with Azure DevOps. | `autopilot ado` | Available |
@@ -119,6 +120,7 @@ Each current name and the glossary word it belongs to.
 | run | The command keeps its name and is not the same as `ship`. | `autopilot run` | Available |
 | eval | The command keeps its name. | `autopilot eval` | Available |
 | project | The command keeps its name. | `autopilot project` | Available |
+| workspace | The command keeps its name. | `autopilot workspace` | Available |
 | inbox | The command keeps its name. | `autopilot inbox` | Available |
 | adr | The command keeps its name. | `autopilot adr` | Available |
 | ado | The command keeps its name. | `autopilot ado` | Available |

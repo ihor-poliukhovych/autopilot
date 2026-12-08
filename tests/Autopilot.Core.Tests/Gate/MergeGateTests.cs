@@ -469,6 +469,29 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void Css_only_change_needs_no_test_change()
+    {
+        var decision = Run(Clean([Source("src/App/wwwroot/site.css"), Source("src/App/wwwroot/panel.css")]));
+
+        Assert.DoesNotContain("evidence.test-change", Rules(decision));
+    }
+
+    [Fact]
+    public void Doc_only_change_also_mixed_with_css_needs_no_test_change()
+    {
+        FileChange[] docs = [Source("README.md"), Source("docs/design/mockup.html")];
+
+        Assert.DoesNotContain("evidence.test-change", Rules(Run(Clean(docs))));
+        Assert.DoesNotContain("evidence.test-change", Rules(Run(Clean([.. docs, Source("src/App/wwwroot/site.css")]))));
+    }
+
+    [Fact]
+    public void Code_next_to_css_and_docs_still_needs_a_test_change()
+    {
+        Single(Run(Clean([Source(), Source("src/App/wwwroot/site.css"), Source("README.md")])), "evidence.test-change");
+    }
+
+    [Fact]
     public void Source_change_with_only_a_deleted_test_does_not_count_as_test_change()
     {
         var decision = Run(Clean([Source(), new("tests/App.Tests/OldTests.cs", FileChangeKind.Deleted, 0, 5)]));
@@ -540,6 +563,32 @@ public class MergeGateTests
         var config = Config with { Gate = Config.Gate with { RequireTestChange = false } };
 
         Assert.Equal(GateOutcome.Passed, MergeGate.Evaluate(Clean([Source()]), config).Outcome);
+    }
+
+    // ---------- tests.budget ----------
+
+    [Fact]
+    public void Test_lines_over_the_budget_warn_and_the_gate_still_passes()
+    {
+        var input = Clean([Source(), Test(added: 300), Test("tests/App.Tests/OtherTests.cs", added: 101)]);
+
+        var decision = Run(input);
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Empty(decision.Findings);
+        var warning = Assert.Single(decision.Warnings);
+        Assert.Equal("tests.budget", warning.RuleId);
+        Assert.Contains("401", warning.Message);
+        Assert.Contains("400", warning.Message);
+        Assert.Contains("Extend existing tests", warning.Message);
+        Assert.Empty(Run(input, Config with { Gate = Config.Gate with { MaxTestLinesAdded = 0 } }).Warnings);
+    }
+
+    [Fact]
+    public void Test_lines_within_the_budget_give_no_warning()
+    {
+        // Source lines do not count toward the test budget.
+        Assert.Empty(Run(Clean([Source(added: 100), Test(added: 400)])).Warnings);
     }
 
     // ---------- all findings ----------

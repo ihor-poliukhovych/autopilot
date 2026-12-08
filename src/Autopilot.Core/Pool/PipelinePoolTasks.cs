@@ -449,6 +449,29 @@ public sealed class PipelinePoolTasks(
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"Merged into {target} before the pool stopped.", branch, runFolder, decision);
     }
 
+    public async Task<ImplementResult?> IntegratedAsync(string workItemId, CancellationToken ct)
+    {
+        var branch = config.BranchPrefix + workItemId;
+        if (integration is null || await integration.BranchHoldingTaskAsync(workItemId, branch, ct).ConfigureAwait(false) is not { } target)
+        {
+            return null;
+        }
+
+        var runFolder = RunFolder(workItemId);
+        var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
+        return new ImplementResult(workItemId, ImplementOutcome.Published, $"Already merged into the integration branch {target}; no agent ran.", branch, Decision: decision);
+    }
+
+    public Task AddHistoryAsync(string workItemId, string line, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is { } task)
+        {
+            tasks!.AppendHistory(task.Number, LocalTaskService.HistoryKind.Pool, line);
+        }
+
+        return Task.CompletedTask;
+    }
+
     public async Task<ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct)
     {
         if (integration is not { Enabled: true } || integration.CurrentBranch() is not { } target)

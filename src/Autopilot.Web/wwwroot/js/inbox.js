@@ -126,7 +126,7 @@ function moreMenu(id, entries, busy = false) {
 
 
 /** The filter values of the counters: which rows the page shows. */
-export const FILTERS = ['waits', 'parked', 'questions', 'answered'];
+export const FILTERS = ['waits', 'parked', 'questions', 'signals', 'answered'];
 
 /** True when the item counts as parked (the "Parked" filter). */
 const isParked = i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && !!i.parkReason);
@@ -148,6 +148,17 @@ export async function render({ view, key }) {
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
   const working = new Set();
   const rows = new Map();     // row key -> { sig, el, age }
+  let signals = [];           // task signals (#830): something to look at, not counted in "Waits for you"
+  let shownSignals = [];
+  const dismissing = new Set();
+  const signalRows = new Map();  // signal id -> its row, apart from the rows of the lists above
+  const signalsCount = h('span', { class: 'n' });
+  const signalsList = h('ul', { class: 'w-list' });
+  const signalsPanel = h('section', { class: 'panel', 'data-part': 'signals', 'aria-label': 'Task signals' },
+    h('div', { class: 'w-head' }, h('h3', {}, 'Task signals'), signalsCount, h('span', { class: 'sub' }, 'newest first')),
+    signalsList);
+  let signalsShown = false;
+  let leftColumn = null;
   let filter = 'waits';       // the counter pressed: every waiting item, parked ones, questions, or only the master's answers
   // #843: the pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
   // so another tab or the command line shows the same progress; `reviewText` is the result of the last review, kept until the next one.
@@ -177,11 +188,13 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered, nextReview] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
-      get(`${base(key)}/inbox/master-review`).catch(() => review)]);
+    const [nextItems, nextAnswered, nextReview, nextSignals] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+      get(`${base(key)}/inbox/master-review`).catch(() => review),
+      get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals)]);
     if (stopped) return;
     items = nextItems || [];
     answered = nextAnswered || [];
+    signals = Array.isArray(nextSignals) ? nextSignals : [];
     const wasRunning = review.running;
     review = { running: false, done: 0, total: 0, currentId: null, summary: null, masterOn: true, ...(nextReview || {}) };
     // A review that ended since the last look (also one started in another tab or from the command line): say how it went.
@@ -262,6 +275,7 @@ export async function render({ view, key }) {
       { value: 'waits', label: 'Waits for you', count: items.length, hot: items.length > 0, on: filter === 'waits' },
       { value: 'parked', label: 'Parked', count: items.filter(isParked).length, on: filter === 'parked' },
       { value: 'questions', label: 'Open questions', count: questions().length, on: filter === 'questions' },
+      ...(signals.length ? [{ value: 'signals', label: 'Signals', count: signals.length, on: filter === 'signals' }] : []),
       { value: 'answered', label: 'Answered by the master', count: answered.length, on: filter === 'answered' },
     ]);
   }
@@ -272,13 +286,87 @@ export async function render({ view, key }) {
   function paint() {
     setBadge(key, items.length);
     paintReview();
+    if (filter === 'signals' && !signals.length) filter = 'waits';
     paintStats();
     const list = filtered();
     waitsCount.textContent = String(list.length);
-    if (waitsSection) waitsSection.hidden = filter === 'answered';
-    if (answeredSection) answeredSection.hidden = filter === 'parked' || filter === 'questions';
+    if (waitsSection) waitsSection.hidden = filter === 'answered' || filter === 'signals';
+    if (answeredSection) answeredSection.hidden = filter === 'parked' || filter === 'questions' || filter === 'signals';
     paintWaits(list);
+    paintSignals();
+    signalsPanel.hidden = filter !== 'waits' && filter !== 'signals'; // signals sit with the waiting items; "Signals" shows only them
     paintAnswered();
+  }
+
+  // ----- task signals: their own panel under "Waits for you", drawn only when there is one -----
+  function paintSignals() {
+    const now = Date.now();
+    const next = signals.map(item => {
+      const rowKey = `signal:${item.id}`;
+      const sig = JSON.stringify([item, dismissing.has(item.id)]);
+      let row = signalRows.get(rowKey);
+      if (!row || row.sig !== sig) {
+        row = makeSignalRow(item);
+        row.sig = sig;
+        signalRows.set(rowKey, row);
+      }
+      row.age.textContent = waited(item.createdAt, now);
+      return row.el;
+    });
+    for (const k of [...signalRows.keys()]) if (!signals.some(i => `signal:${i.id}` === k)) signalRows.delete(k);
+    signalsCount.textContent = String(signals.length);
+    // As in the list above: moving an unchanged row would take the focus out of it.
+    if (shownSignals.length !== next.length || next.some((el, i) => shownSignals[i] !== el)) { signalsList.replaceChildren(...next); shownSignals = next; }
+    placeSignals();
+  }
+
+  function placeSignals() {
+    if (!leftColumn || signalsShown === signals.length > 0) return;
+    signalsShown = signals.length > 0;
+    if (signalsShown) leftColumn.append(signalsPanel); else signalsPanel.remove();
+  }
+
+  function makeSignalRow(item) {
+    const s = item.signal || {};
+    const problem = s.verdict === 'problem';
+    const busy = dismissing.has(item.id);
+    const facts = s.facts || [];
+    const detail = [...facts, ...(s.evidence || []).map(p => 'Evidence: ' + p)].join('\n');
+    const age = h('span', { class: 'age ' + (problem ? 'red' : 'amber'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
+    const button = h('button', { type: 'button', class: 'bt', 'data-action': 'dismiss-signal', 'aria-label': `Dismiss the signal of #${item.id}`,
+      disabled: busy, onclick: () => dismissSignal(item) }, busy ? 'Dismissing…' : 'Dismiss');
+    const li = h('li', { class: 'w-row' + (busy ? ' busy' : ''), 'data-kind': 'signal', 'data-id': item.id, 'aria-busy': busy ? 'true' : null },
+      h('div', { class: 'w-line' }, h('span', { class: 'ring' + (problem ? '' : ' q'), 'aria-hidden': 'true' }),
+        h('span', { class: 'kind ' + (problem ? 'problem' : 'warning') }, problem ? 'Problem' : 'Warning'),
+        h('span', { class: 'w-title', title: detail }, item.title),
+        h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open task'), button)),
+      facts.length ? h('div', { class: 'w-why', title: detail }, facts[0]) : null);
+    return { el: li, age, button };
+  }
+
+  /** Hides the signal that is shown: its kind and head go along, so a newer one that arrived meanwhile stays. */
+  async function dismissSignal(item) {
+    const id = item.id;
+    if (dismissing.has(id)) return;
+    const at = signals.findIndex(i => i.id === id);
+    dismissing.add(id); paint();
+    try {
+      await post(`${base(key)}/inbox/signals/${encodeURIComponent(id)}/dismiss`, { kind: item.signal?.kind, head: item.signal?.head ?? null });
+    } catch (e) {
+      dismissing.delete(id); paint();
+      signalRows.get(`signal:${id}`)?.button.focus?.();
+      toast(e.message, true);
+      return;
+    }
+    toast(`The signal of #${id} is dismissed.`);
+    try { await load(); } catch { signals = signals.filter(i => i.id !== id); }
+    dismissing.delete(id); paint();
+    // The focus goes to the next signal's Dismiss, else to the first thing to act on in the page's list.
+    const following = signals[Math.min(Math.max(at, 0), signals.length - 1)];
+    const focusable = 'a[href], button, input, textarea, [tabindex="0"]';
+    const target = following ? signalRows.get(`signal:${following.id}`)?.button
+      : waitsBody.querySelector?.(focusable) ?? answeredBody.querySelector?.(focusable);
+    target?.focus?.();
   }
 
   function paintWaits(list) {
@@ -307,7 +395,7 @@ export async function render({ view, key }) {
       row.age.textContent = waited(item.createdAt, now);
       return row.el;
     });
-    for (const k of [...rows.keys()]) if (!items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
+    for (const k of [...rows.keys()]) if (!k.startsWith('signal:') && !items.some(i => `${i.kind}:${i.id}` === k)) rows.delete(k);
     // Only re-order the list when it really changed: moving a row would take the focus out of its note.
     if (shown.length !== next.length || next.some((el, i) => shown[i] !== el)) { waitsList.replaceChildren(...next); shown = next; }
   }
@@ -706,8 +794,10 @@ export async function render({ view, key }) {
   answeredSection = h('section', { class: 'panel', 'data-part': 'answered', 'aria-label': 'Answered by the master' },
     h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'newest first')),
     answeredBody);
+  leftColumn = h('div', { class: 'inbox-left' }, waitsSection);
+  placeSignals();
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
     h('div', { class: 'inbox-bar' }, stats, reviewBar),
-    h('div', { class: 'inbox-cols' }, waitsSection, answeredSection)));
+    h('div', { class: 'inbox-cols' }, leftColumn, answeredSection)));
   return () => { stopped = true; live.stop(); };
 }

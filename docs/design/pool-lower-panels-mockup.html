@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The lower panels of the Pool page, option (a): mockup (task 831)</title>
+<style>
+/* Tokens: copied from src/Autopilot.Web/wwwroot/app.css under the same names. No colour is written outside these two blocks.
+   .light and .dark let one page show both themes side by side. */
+:root,.light{--page:#faf9f8;--surface:#ffffff;--raised:#f3f2f1;--log:#f3f2f1;--line:#e1dfdd;--line-soft:#edebe9;--text:#201f1e;--muted:#605e5c;--faint:#6f6d6b;
+--blue:#0078d4;--blue-hover:#106ebe;--link:#0062ad;--green:#107c10;--amber:#c87d0a;--amber-text:#8a5300;--red:#c4314b;--violet:#8764b8;--unlit:#c8c6c4;--track:#c8c6c4;
+--q-bg:#fdf3e1;--sel:rgba(0,120,212,.08);--shadow:0 1px 2px rgba(0,0,0,.06);--pop:0 10px 28px rgba(0,0,0,.18);color-scheme:light}
+:root[data-theme="dark"],.dark{--page:#1e1e1e;--surface:#252423;--raised:#2d2c2b;--log:#1b1a19;--line:#3b3a39;--line-soft:#323130;--text:#f3f2f1;--muted:#c8c6c4;--faint:#a19f9d;
+--blue:#4fa3e3;--blue-hover:#72b6ea;--link:#4fa3e3;--green:#54b054;--amber:#f1a940;--amber-text:#f1a940;--red:#e05a52;--violet:#b4a0e5;--unlit:#605e5c;--track:#605e5c;
+--q-bg:#3a3226;--sel:rgba(79,163,227,.10);--shadow:0 1px 0 rgba(0,0,0,.25);--pop:0 10px 28px rgba(0,0,0,.45);color-scheme:dark}
+:root,.light,.dark{--blue-soft:color-mix(in srgb,var(--blue) 14%,transparent);--green-soft:color-mix(in srgb,var(--green) 14%,transparent);
+--amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);--red-soft:color-mix(in srgb,var(--red) 12%,transparent);
+--sp-2:2px;--sp-4:4px;--sp-6:6px;--sp-8:8px;--sp-10:10px;--sp-12:12px;--sp-16:16px;--sp-20:20px;
+--s1:var(--sp-4);--s2:var(--sp-8);--s3:var(--sp-12);--s4:var(--sp-16);--s5:var(--sp-20);--s6:32px;
+--gutter:10px;--page-max:1440px;--page-pad:24px;
+--radius-panel:8px;--radius-control:6px;--radius:var(--radius-panel);--radius-sm:var(--radius-control);--radius-pill:999px;
+--fs-body:13px;--fs-label:10.5px;--fs-xs:var(--fs-label);--fs-sm:12px;--fs-md:var(--fs-body);--fs-lg:15px;--fs-xl:20px;
+--sans:Sep,Overpass,"Segoe UI",system-ui,sans-serif;--mono:"Overpass Mono",Consolas,"Cascadia Mono",ui-monospace,monospace;
+--h-control:32px;--h-tab:34px;--h-touch:44px;
+background:var(--page);color:var(--text);font-variant-numeric:tabular-nums}
+/* phone frame: the values of @media (pointer: coarse), (max-width: 640px) */
+.phone{--fs-body:14px;--h-control:44px;--h-tab:44px}
+
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 var(--sans)}
+.doc{max-width:var(--page-max);margin:0 auto;padding:var(--page-pad)}
+.doc>h1{margin:0 0 var(--sp-4);font-size:var(--fs-xl)}
+.doc>p{margin:0 0 var(--sp-8);max-width:860px;color:var(--muted)}
+.sheet{padding:var(--sp-20);border:1px solid var(--line);border-radius:var(--radius-panel);margin:var(--sp-20) 0}
+.sheet>h2{margin:0 0 var(--sp-4);font-size:var(--fs-lg)}
+.sheet>.cap{margin:0 0 var(--sp-16);font-size:var(--fs-sm);color:var(--muted)}
+.frames{display:flex;flex-wrap:wrap;gap:var(--page-pad);align-items:flex-start}
+.frame.phone{flex:0 0 375px;width:375px;border:1px solid var(--line);border-radius:var(--radius-panel);padding:var(--sp-10) var(--sp-8)}
+.lbl{font-size:var(--fs-sm);font-weight:700;color:var(--muted);margin:0 0 var(--sp-6)}
+code{font-family:var(--mono);font-size:var(--fs-sm)}
+a{color:var(--link)}
+
+/* ---- the page parts, the classes of app.css ---- */
+.pool-page{display:flex;flex-direction:column;gap:var(--sp-12)}
+.pool-top{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-12);flex-wrap:wrap;font-size:12.5px;color:var(--muted)}
+.pool-state{display:flex;align-items:center;gap:var(--sp-12);flex-wrap:wrap}
+.pool-state h1{margin:0;font-size:18px;font-weight:800;color:var(--text)}
+.chip{min-height:26px;display:inline-flex;align-items:center;gap:7px;padding:0 var(--sp-10);border:0;border-radius:var(--radius-pill);font:600 var(--fs-sm) var(--sans);background:var(--raised);color:var(--muted);white-space:nowrap}
+.chip .dot{width:7px;height:7px;border:0;background:currentColor}
+.chip.run{background:var(--green-soft);color:var(--text)}.chip.run .dot{background:var(--green)}
+.phone button.chip{min-height:var(--h-touch)}
+.pool-actions{display:flex;gap:var(--sp-8);align-items:center;flex-wrap:wrap;justify-content:flex-end}
+
+.bt{font:600 var(--fs-sm)/1 var(--sans);height:28px;min-height:28px;padding:0 var(--sp-10);border-radius:var(--radius-control);display:inline-flex;align-items:center;justify-content:center;gap:var(--sp-6);cursor:pointer;border:1px solid var(--line);background:var(--surface);color:var(--text);white-space:nowrap;text-decoration:none}
+.bt:hover:not(:disabled){background:var(--raised)}
+.bt:focus-visible,.focus{outline:2px solid var(--blue);outline-offset:var(--sp-2)}
+.bt.p{background:var(--blue);border-color:var(--blue);color:var(--surface)}
+.bt.p:hover:not(:disabled){background:var(--blue-hover);border-color:var(--blue-hover)}
+.bt[aria-expanded="true"]{background:var(--sel);border-color:var(--blue);color:var(--link)}
+.bt.g{border-color:transparent;background:transparent;color:var(--link);padding:0 var(--sp-6)}
+.bt.i{width:28px;padding:0}
+.bt:disabled{opacity:.45;cursor:not-allowed}
+.phone .bt{height:var(--h-touch);min-height:var(--h-touch)}.phone .bt.i{width:var(--h-touch)}
+
+.pool-dash{background:var(--surface);border:1px solid var(--line);border-radius:var(--gutter);box-shadow:var(--shadow);position:relative}
+.dash-head{display:flex;align-items:center;gap:var(--sp-10);padding:var(--sp-10) var(--sp-12) 0 var(--sp-16)}
+.dash-head .big{font-size:26px;font-weight:700;line-height:1.2}
+.dash-head .of{color:var(--muted)}
+.dash-head .eta{margin-left:auto;color:var(--muted);font-size:var(--fs-sm)}
+.prog{padding:var(--sp-6) var(--sp-16) var(--sp-12)}
+.pool-bar{display:flex;gap:var(--sp-2);height:10px;border-radius:var(--radius-control);overflow:hidden;background:var(--raised)}
+.pool-bar span{display:block;min-width:3px}
+.pool-seg-done{background:var(--green)}.pool-seg-running{background:var(--blue)}.pool-seg-you{background:var(--amber)}.pool-seg-slot{background:var(--track)}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-top:1px solid var(--line-soft)}
+.tile{padding:var(--sp-10) var(--sp-16);border-right:1px solid var(--line-soft);min-width:0}
+.tile:last-child{border-right:0}
+.tile .k{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.tile .v{font-size:var(--fs-xl);font-weight:700}
+.tile.att .v{color:var(--amber-text)}
+.phone .tiles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.phone .tile:nth-child(2){border-right:0}.phone .tile:nth-child(-n+2){border-bottom:1px solid var(--line-soft)}
+
+.menu{position:absolute;top:var(--h-touch);right:var(--sp-12);min-width:220px;z-index:5;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-sm);padding:var(--s1);box-shadow:var(--pop)}
+.menu .mi{display:flex;justify-content:space-between;gap:var(--s3);width:100%;padding:var(--s2) var(--s3);border:0;border-radius:var(--radius-sm);background:transparent;color:var(--text);font:400 var(--fs-sm) var(--sans);text-align:left;cursor:pointer}
+.menu .mi.on{background:var(--raised)}
+.menu .mi small{color:var(--faint)}
+.menu hr{border:0;border-top:1px solid var(--line);margin:var(--s1) 0}
+.phone .menu .mi{min-height:var(--h-touch);align-items:center}
+
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--shadow);overflow:hidden}
+.id{font-family:var(--mono);font-size:11.5px;color:var(--link);text-decoration:none;flex:none}
+
+/* PROPOSED (step 2): the Work panel (.pool-work-head, .pool-wtab, .pool-wsep). Tabs take the look of .rp .ptabs .ptab; counts are .bt-c. */
+.pool-work-head{display:flex;align-items:flex-end;gap:var(--sp-2);padding:0 var(--sp-12) 0 var(--sp-8);border-bottom:1px solid var(--line);background:var(--raised)}
+.pool-wtab{font:600 var(--fs-body) var(--sans);color:var(--muted);background:none;border:0;border-bottom:3px solid transparent;padding:var(--sp-10) var(--sp-12) var(--sp-8);margin-bottom:-1px;min-height:var(--h-tab);white-space:nowrap;display:inline-flex;align-items:center;gap:var(--sp-6);flex-shrink:0;cursor:pointer}
+.pool-wtab[aria-selected="true"]{color:var(--text);border-bottom-color:var(--blue)}
+.pool-wtab:focus-visible,.pool-wtab.focus{outline:2px solid var(--blue);outline-offset:-2px}
+.bt-c{color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.pool-wsep{width:1px;align-self:center;height:18px;background:var(--line);margin:0 var(--sp-6)}
+.pool-work-head .end{margin-left:auto;display:flex;align-items:center;gap:var(--sp-10);padding:0 0 var(--sp-6);font-size:var(--fs-sm);color:var(--muted)}
+.phone .pool-work-head{overflow-x:auto;padding-right:var(--sp-8)}
+.phone .pool-work-head .end{display:none}
+.pool-q-bar{display:flex;padding:var(--sp-6) var(--sp-12);border-bottom:1px solid var(--line-soft)}
+
+.pool-slot{display:grid;grid-template-columns:54px minmax(0,1fr) 170px 56px;gap:var(--sp-10);align-items:center;height:34px;padding:0 var(--sp-12);border-top:1px solid var(--line-soft);font-size:12.5px}
+.pool-slot:first-child{border-top:0}
+.pool-slot .k{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.pool-slot .t,.pool-q-title{display:flex;gap:var(--sp-6);align-items:baseline;min-width:0;white-space:nowrap}
+.ttl{overflow:hidden;text-overflow:ellipsis}
+.pool-slot.done .ttl,.pool-slot.done .k{color:var(--muted)}
+.num{font-family:var(--mono);font-size:11.5px;color:var(--muted);text-align:right;white-space:nowrap}
+.pool-subs{display:flex;align-items:center;min-width:0}
+.dot{width:8px;height:8px;border-radius:50%;border:2px solid var(--unlit);background:var(--surface);display:inline-block;flex:none}
+.dot.ok{background:var(--green);border-color:var(--green)}
+.dot.now{background:var(--blue);border-color:var(--blue)}
+.dot.human{background:var(--amber);border-color:var(--amber)}
+.pool-subs b{width:10px;height:2px;background:var(--unlit);flex:none}.pool-subs b.ok{background:var(--green)}
+.pool-subs .lab{margin-left:var(--sp-8);font-size:11.5px;font-weight:600;color:var(--green);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pool-subs .lab.need{color:var(--amber-text)}
+.phone .pool-slot{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t num" "s s";height:auto;min-height:var(--h-touch);padding:var(--sp-8) var(--sp-12);row-gap:var(--sp-4)}
+.phone .pool-slot .k{display:none}.phone .pool-slot .t{grid-area:t}.phone .pool-slot .pool-subs{grid-area:s}.phone .pool-slot .num{grid-area:num}
+
+.pool-q-list{list-style:none;margin:0;padding:0}
+.pool-q{display:grid;grid-template-columns:16px 28px minmax(0,1fr) 140px minmax(72px,auto);gap:var(--sp-8);align-items:center;height:34px;padding:0 var(--sp-12);border-top:1px solid var(--line-soft);font-size:12.5px}
+.pool-q:first-child{border-top:0}
+.pool-q-handle{color:var(--faint);font-size:var(--fs-body);letter-spacing:-2px;text-align:center}
+.pool-q .p{font-family:var(--mono);font-size:11px;color:var(--muted);text-align:right}
+.pool-q-note{text-align:right;color:var(--muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pool-q-note.need{color:var(--amber-text)}
+.phone .pool-q{grid-template-columns:20px minmax(0,1fr) auto;grid-template-areas:"h t a" "h n a";height:auto;min-height:var(--h-touch);padding:var(--sp-6) var(--sp-8) var(--sp-6) var(--sp-4);row-gap:0}
+.phone .pool-q .p{display:none}.phone .pool-q-handle{grid-area:h}.phone .pool-q-title{grid-area:t}.phone .pool-q-note{grid-area:n;text-align:left}.phone .pool-q>:last-child{grid-area:a}
+.pool-more{padding:var(--sp-6) var(--sp-10);border-top:1px solid var(--line-soft);font-size:12.5px;display:flex;align-items:center;gap:var(--sp-10);color:var(--muted)}
+
+/* PROPOSED: a Done today row (merged or report). */
+.pool-done{display:grid;grid-template-columns:56px minmax(0,1fr) auto 80px;gap:var(--sp-10);align-items:center;height:34px;padding:0 var(--sp-12);border-top:1px solid var(--line-soft);font-size:12.5px}
+.pool-done:first-child{border-top:0}
+.pool-done time{font-family:var(--mono);font-size:11px;color:var(--muted)}
+.pool-done .t{display:flex;gap:var(--sp-6);align-items:baseline;min-width:0;white-space:nowrap}
+.pool-done .res{font-size:11.5px;font-weight:600;color:var(--green);white-space:nowrap}
+.pool-done .res.r{color:var(--violet)}
+.phone .pool-done{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t time" "res num";height:auto;min-height:var(--h-touch);padding:var(--sp-6) var(--sp-12);row-gap:0}
+.phone .pool-done time{grid-area:time;text-align:right}.phone .pool-done .t{grid-area:t}.phone .pool-done .res{grid-area:res}.phone .pool-done .num{grid-area:num}
+
+/* PROPOSED: Insights tab, the speed and quality pairs of #678 (.ins-sum, .ins-pairs, .ins-by, table.ins). */
+.ins-sum{margin:0;padding:var(--sp-10) var(--sp-16);font-size:var(--fs-body);border-bottom:1px solid var(--line-soft);display:flex;flex-wrap:wrap;gap:var(--sp-4) var(--sp-12);align-items:center}
+.ins-sum .s{color:var(--muted);font-size:var(--fs-sm)}
+.ins-pairs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line-soft)}
+.ins-pair{padding:var(--sp-10) var(--sp-16);border-right:1px solid var(--line-soft);min-width:0}
+.ins-pair:last-child{border-right:0}
+.ins-pair .k{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted)}
+.ins-pair .v{font-size:18px;font-weight:700}
+.ins-pair .s{font-size:var(--fs-sm);color:var(--muted)}
+.ins-pair.warn{box-shadow:inset 3px 0 0 var(--amber)}.ins-pair.warn .s{color:var(--amber-text)}
+.ins-pair .na{font-size:var(--fs-body);color:var(--muted);font-style:italic}
+.ins-by{display:flex;align-items:center;gap:var(--sp-10);padding:var(--sp-10) var(--sp-16) var(--sp-4);font-size:var(--fs-sm);color:var(--muted);flex-wrap:wrap}
+.bt-seg{display:inline-flex;border:1px solid var(--line);border-radius:var(--radius-control);overflow:hidden;height:28px;background:var(--surface)}
+.bt-seg-item{font:600 var(--fs-sm)/1 var(--sans);padding:0 var(--sp-10);display:inline-flex;align-items:center;border:0;border-right:1px solid var(--line);background:transparent;color:var(--text);cursor:pointer}
+.bt-seg-item:last-child{border-right:0}
+.bt-seg-item[aria-pressed="true"]{background:var(--sel);color:var(--link)}
+table.ins{width:calc(100% - var(--s6));margin:0 var(--sp-16) var(--sp-12);border-collapse:collapse;font-size:12.5px}
+table.ins th{font-size:var(--fs-label);text-transform:uppercase;letter-spacing:.05em;color:var(--muted);font-weight:700;text-align:left;padding:var(--sp-6);border-bottom:1px solid var(--line)}
+table.ins td{padding:var(--sp-4) var(--sp-6);border-bottom:1px solid var(--line-soft)}
+table.ins .n{text-align:right;font-family:var(--mono)}
+
+/* PROPOSED: Events as one collapsible feed (.pool-feed, details/summary). */
+.pool-feed>summary{list-style:none;display:flex;align-items:center;gap:var(--sp-10);min-height:42px;padding:var(--sp-6) var(--sp-12) var(--sp-6) var(--sp-16);background:var(--raised);cursor:pointer;font-size:12.5px}
+.pool-feed>summary::-webkit-details-marker{display:none}
+.pool-feed>summary:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.pool-feed>summary h2{margin:0;font-size:var(--fs-lg);font-weight:600}
+.pool-feed .chev{width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(-45deg);flex:none;margin-right:var(--sp-2)}
+.pool-feed[open] .chev{transform:rotate(45deg)}
+.pool-feed .last{min-width:0;flex:1;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pool-feed .last b{color:var(--text);font-weight:600}
+.pool-feed .newn{font-family:var(--mono);font-size:var(--fs-sm);color:var(--muted);white-space:nowrap}
+.pool-feed[open]>summary{border-bottom:1px solid var(--line)}
+.phone .pool-feed>summary{min-height:var(--h-touch)}
+.pool-ev-list{list-style:none;margin:0;padding:0}
+.pool-ev{display:grid;grid-template-columns:64px 18px minmax(0,1fr);gap:var(--sp-8);align-items:baseline;padding:var(--sp-6) var(--sp-16);border-top:1px solid var(--line-soft);font-size:12.5px}
+.pool-ev:first-child{border-top:0}
+.pool-ev time{font:11.5px var(--mono);color:var(--muted)}
+.pool-ev .pd{width:8px;height:8px;border-radius:50%;display:inline-block;background:var(--track)}
+.pool-ev.ok .pd{background:var(--green)}.pool-ev.run .pd{background:var(--blue)}.pool-ev.need .pd{background:var(--amber)}.pool-ev.bad .pd{background:var(--red)}
+.pool-ev .txt{min-width:0;overflow-wrap:anywhere}
+.pool-ev.need .txt{color:var(--amber-text)}.pool-ev.bad .txt{color:var(--red);font-weight:600}
+.pool-ev .kind{font:11px var(--mono);color:var(--faint);margin-left:var(--sp-6)}
+.phone .pool-ev{grid-template-columns:52px 14px minmax(0,1fr);padding:var(--sp-8) var(--sp-12)}
+
+/* PROPOSED: Settings in effect as a popover from the card's ⋯ menu (.pool-sett). */
+.pool-sett{position:absolute;top:var(--h-touch);right:var(--sp-12);width:380px;z-index:6;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--pop)}
+.pool-sett-head{display:flex;align-items:center;gap:var(--sp-8);padding:var(--sp-10) var(--sp-8) var(--sp-10) var(--sp-16);border-bottom:1px solid var(--line)}
+.pool-sett-head h3{margin:0;font-size:14px;flex:1}
+.pool-sett dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--sp-6) var(--sp-16);margin:0;padding:var(--sp-12) var(--sp-16);font-size:12.5px}
+.pool-sett dt{color:var(--muted)}
+.pool-sett dd{margin:0;overflow-wrap:anywhere}
+.pool-sett-foot{display:flex;justify-content:flex-end;gap:var(--sp-8);padding:var(--sp-10) var(--sp-16);border-top:1px solid var(--line);background:var(--raised)}
+.phone .pool-sett{position:static;width:auto}
+
+/* Empty states: .empty and .pool-empty of app.css together, a title and one sentence why. */
+.empty{text-align:center;padding:var(--s6) var(--s4);color:var(--muted);display:grid;gap:var(--s3);justify-items:center}
+.pool-empty{padding:var(--page-pad) var(--sp-20);gap:var(--sp-8);font-size:var(--fs-sm)}
+.pool-empty b{color:var(--text);font-size:14px}
+.pool-none{margin:0;padding:var(--sp-12) var(--sp-16);color:var(--muted);font-size:var(--fs-body)}
+/* PROPOSED: a read error inside a block. */
+.err{display:flex;gap:var(--sp-10);align-items:center;flex-wrap:wrap;margin:var(--sp-10) var(--sp-16);padding:var(--sp-8) var(--sp-12);border:1px solid var(--red);border-radius:var(--radius-panel);background:var(--red-soft);font-size:12.5px}
+
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:var(--sp-16);align-items:start}
+.order{margin:0;padding-left:var(--sp-20);font-size:12.5px}
+.order li{margin:var(--sp-2) 0}
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>The lower panels of the Pool page, option (a)</h1>
+<p>One <b>Work</b> panel with tabs (Running · Queued · Done today, then Insights), <b>Events</b> as one collapsible feed under it,
+and <b>Settings in effect</b> in the dashboard card's ⋯ menu. The state bar and the dashboard card are today's.
+Design only: the page code is a later task. All data here is sample data. Tokens and classes come from <code>app.css</code>;
+blocks marked PROPOSED in the style are new classes built only on those tokens.</p>
+
+<!-- ============ 1. Desktop, light ============ -->
+<section class="sheet light">
+<h2>1 · Desktop, light: Running tab, Events closed, ⋯ menu open</h2>
+<p class="cap">Order: state bar → notices → dashboard card (⋯ holds Settings in effect) → Work panel → Events feed → parked tasks and decisions (unchanged).</p>
+<div class="pool-page">
+  <div class="pool-top">
+    <div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running · 3 working</span></div>
+    <div class="pool-actions"><button class="bt" type="button">Pause pool</button><button class="bt" type="button">Pause now</button></div>
+  </div>
+
+  <section class="pool-dash" aria-label="Pool dashboard">
+    <div class="dash-head"><span class="big">64 %</span><span class="of">32 of 50 merged</span><span class="eta">about 6 h left, around 21:40</span>
+      <button class="bt i" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="true">⋯</button></div>
+    <div class="menu" role="menu">
+      <button class="mi" role="menuitem" type="button">Add tasks</button>
+      <button class="mi" role="menuitem" type="button">Open the Pipeline</button>
+      <hr>
+      <button class="mi on" role="menuitem" type="button" aria-haspopup="dialog">Settings in effect… <small>4 slots · retries 2</small></button>
+    </div>
+    <div class="prog"><div class="pool-bar"><span class="pool-seg-done" style="flex:32"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-you" style="flex:2"></span><span class="pool-seg-slot" style="flex:13"></span></div></div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Running</div><div class="v">3 / 4</div></div>
+      <div class="tile"><div class="k">Queue</div><div class="v">13</div></div>
+      <div class="tile att"><div class="k">Waiting for you</div><div class="v">2</div></div>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">41 / 200</div></div>
+    </div>
+  </section>
+
+  <section class="panel pool-work" aria-label="Work">
+    <div class="pool-work-head" role="tablist" aria-label="Work">
+      <button class="pool-wtab" role="tab" aria-selected="true" type="button">Running <span class="bt-c">3 / 4</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Queued <span class="bt-c">13</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Done today <span class="bt-c">6</span></button>
+      <span class="pool-wsep" aria-hidden="true"></span>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Insights</button>
+    </div>
+    <div role="tabpanel">
+      <div class="pool-slot"><span class="k">slot 1</span><div class="t"><a class="id" href="#" title="Open task #412">#412</a><span class="ttl">Add export to CSV on the report page</span></div>
+        <div class="pool-subs"><i class="dot ok"></i><b class="ok"></b><i class="dot now"></i><b></b><i class="dot"></i><b></b><i class="dot"></i><span class="lab">Review</span></div><span class="num">18m</span></div>
+      <div class="pool-slot"><span class="k">slot 2</span><div class="t"><a class="id" href="#" title="Open task #418">#418</a><span class="ttl">Fix date parsing in the import step for short years</span></div>
+        <div class="pool-subs"><i class="dot now"></i><b></b><i class="dot"></i><b></b><i class="dot"></i><b></b><i class="dot"></i><span class="lab">Implement</span></div><span class="num">6m</span></div>
+      <div class="pool-slot"><span class="k">slot 3</span><div class="t"><a class="id" href="#" title="Open task #421">#421</a><span class="ttl">Rename the sample config keys</span></div>
+        <div class="pool-subs"><i class="dot ok"></i><b class="ok"></b><i class="dot ok"></i><b class="ok"></b><i class="dot human"></i><b></b><i class="dot"></i><span class="lab need">Gate · waits</span></div><span class="num">42m</span></div>
+      <div class="pool-slot done"><span class="k">done</span><div class="t"><a class="id" href="#" title="Open task #405">#405</a><span class="ttl">Show the build number in the footer</span></div>
+        <div class="pool-subs"><i class="dot ok"></i><b class="ok"></b><i class="dot ok"></i><b class="ok"></b><i class="dot ok"></i><b class="ok"></b><i class="dot ok"></i><span class="lab">Merged</span></div><span class="num">now</span></div>
+    </div>
+  </section>
+
+  <details class="panel pool-feed">
+    <summary><span class="chev" aria-hidden="true"></span><h2>Events</h2><span class="newn">24 today</span>
+      <span class="last"><b>14:02</b> #405 merged into the integration branch</span></summary>
+  </details>
+
+  <section class="panel"><p class="pool-none">Parked tasks, answers in Autopilot mode, the master's decisions (unchanged).</p></section>
+</div>
+</section>
+
+<!-- ============ 2. Desktop, dark ============ -->
+<section class="sheet dark">
+<h2>2 · Desktop, dark: Queued tab, Events open, Settings in effect open</h2>
+<p class="cap">Settings in effect is a popover from ⋯ with the same eight rows as today, and Change (opens today's settings dialog). Escape, ✕ or a click outside closes it and the focus goes back to ⋯.</p>
+<div class="pool-page">
+  <section class="pool-dash" aria-label="Pool dashboard">
+    <div class="dash-head"><span class="big">64 %</span><span class="of">32 of 50 merged</span><span class="eta">about 6 h left, around 21:40</span>
+      <button class="bt i" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+    <div class="pool-sett" role="dialog" aria-label="Settings in effect">
+      <div class="pool-sett-head"><h3>Settings in effect</h3><button class="bt i" type="button" aria-label="Close" title="Close">✕</button></div>
+      <dl>
+        <dt>Release of the run</dt><dd>Spring update</dd>
+        <dt>Slots</dt><dd>4 of 6</dd>
+        <dt>Retries</dt><dd>2</dd>
+        <dt>File overlap</dt><dd>hot files only · src/config, docs/index.md</dd>
+        <dt>Without a person</dt><dd>on, the pool master answers</dd>
+        <dt>Always a person</dt><dd>security · deletes</dd>
+        <dt>Agent runs a day</dt><dd>200</dd>
+        <dt>Stop at usage</dt><dd>90 %</dd>
+      </dl>
+      <div class="pool-sett-foot"><button class="bt p focus" type="button" aria-haspopup="dialog">Change</button></div>
+    </div>
+    <div class="prog"><div class="pool-bar"><span class="pool-seg-done" style="flex:32"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-you" style="flex:2"></span><span class="pool-seg-slot" style="flex:13"></span></div></div>
+    <div class="tiles">
+      <div class="tile"><div class="k">Running</div><div class="v">3 / 4</div></div>
+      <div class="tile"><div class="k">Queue</div><div class="v">13</div></div>
+      <div class="tile att"><div class="k">Waiting for you</div><div class="v">2</div></div>
+      <div class="tile"><div class="k">Agent runs today</div><div class="v">41 / 200</div></div>
+    </div>
+  </section>
+
+  <section class="panel pool-work" aria-label="Work" style="margin-top:240px">
+    <div class="pool-work-head" role="tablist" aria-label="Work">
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Running <span class="bt-c">3 / 4</span></button>
+      <button class="pool-wtab focus" role="tab" aria-selected="true" type="button">Queued <span class="bt-c">13</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Done today <span class="bt-c">6</span></button>
+      <span class="pool-wsep" aria-hidden="true"></span>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Insights</button>
+      <span class="end">drag a row to reorder · Alt+↑/↓ with the keyboard · <a href="#" title="Open the Tasks page">Add tasks</a></span>
+    </div>
+    <div role="tabpanel">
+      <div class="pool-q-bar"><button class="chip" type="button" title="Show the whole queue">waiting for a slot ×</button></div>
+      <ul class="pool-q-list">
+        <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">1</span><span class="pool-q-title"><a class="id" href="#" title="Open task #423">#423</a><span class="ttl">Add a retry note to the upload dialog</span></span><span class="pool-q-note">waits for a slot</span><span></span></li>
+        <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">2</span><span class="pool-q-title"><a class="id" href="#" title="Open task #424">#424</a><span class="ttl">Sort the user list by last sign-in</span></span><span class="pool-q-note">waits for a slot</span><span></span></li>
+        <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">3</span><span class="pool-q-title"><a class="id" href="#" title="Open task #409">#409</a><span class="ttl">Clean up the old theme file</span></span><span class="pool-q-note need">needs an answer</span><button class="bt" type="button">Re-triage</button></li>
+        <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">4</span><span class="pool-q-title"><a class="id" href="#" title="Open task #399">#399</a><span class="ttl">Split the settings page into sections</span></span><span class="pool-q-note">interrupted</span><button class="bt" type="button">Put back</button></li>
+      </ul>
+    </div>
+    <div class="pool-more"><button class="bt g" type="button">Show all 13</button></div>
+  </section>
+
+  <details class="panel pool-feed" open>
+    <summary><span class="chev" aria-hidden="true"></span><h2>Events</h2><span class="newn">24 today</span>
+      <span class="last"><b>14:02</b> #405 merged into the integration branch</span></summary>
+    <ol class="pool-ev-list">
+      <li class="pool-ev ok"><time>14:02:11</time><span class="pd"></span><span class="txt">#405 merged into the integration branch<span class="kind">TaskMerged</span></span></li>
+      <li class="pool-ev need"><time>13:58:40</time><span class="pd"></span><span class="txt">#421 waits for you at the gate: two tests fail on the sample data and the agent asks whether the sample should change<span class="kind">TaskParked</span></span></li>
+      <li class="pool-ev run"><time>13:51:02</time><span class="pd"></span><span class="txt">#418 started in slot 2<span class="kind">TaskStarted</span></span></li>
+      <li class="pool-ev bad"><time>13:40:19</time><span class="pd"></span><span class="txt">#399 interrupted: no heartbeat for 5 min<span class="kind">TaskInterrupted</span></span></li>
+      <li class="pool-ev"><time>13:12:00</time><span class="pd"></span><span class="txt">Run started with 4 slots<span class="kind">RunStarted</span></span></li>
+    </ol>
+    <div class="pool-more"><button class="bt g" type="button">All events (24)</button></div>
+  </details>
+</div>
+</section>
+
+<!-- ============ 3. Done today + Insights ============ -->
+<section class="sheet light">
+<h2>3 · Done today and Insights tabs (light)</h2>
+<p class="cap">Done today: merged and reported tasks since local midnight, newest first, at most 8 rows before Show all. Insights: the speed and quality pairs of #678 on top, then one table with a By switch in place of four tables.</p>
+<div class="grid2">
+  <section class="panel pool-work" aria-label="Work">
+    <div class="pool-work-head" role="tablist" aria-label="Work">
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Running <span class="bt-c">3 / 4</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Queued <span class="bt-c">13</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="true" type="button">Done today <span class="bt-c">12</span></button>
+      <span class="pool-wsep" aria-hidden="true"></span>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Insights</button>
+    </div>
+    <div role="tabpanel">
+      <div class="pool-done"><time>14:02</time><div class="t"><a class="id" href="#" title="Open task #405">#405</a><span class="ttl">Show the build number in the footer</span></div><span class="res">Merged</span><span class="num">1h 12m</span></div>
+      <div class="pool-done"><time>12:47</time><div class="t"><a class="id" href="#" title="Open task #401">#401</a><span class="ttl">Survey of logging libraries</span></div><span class="res r">Report</span><span class="num">38m</span></div>
+      <div class="pool-done"><time>11:30</time><div class="t"><a class="id" href="#" title="Open task #398">#398</a><span class="ttl">Add keyboard help to the editor</span></div><span class="res">Merged</span><span class="num">2h 05m</span></div>
+      <div class="pool-done"><time>11:02</time><div class="t"><a class="id" href="#" title="Open task #397">#397</a><span class="ttl">Add a print style to the report</span></div><span class="res">Merged</span><span class="num">51m</span></div>
+      <div class="pool-done"><time>10:40</time><div class="t"><a class="id" href="#" title="Open task #396">#396</a><span class="ttl">Trim the welcome text</span></div><span class="res">Merged</span><span class="num">24m</span></div>
+      <div class="pool-done"><time>10:05</time><div class="t"><a class="id" href="#" title="Open task #394">#394</a><span class="ttl">Remember the last used filter</span></div><span class="res">Merged</span><span class="num">1h 03m</span></div>
+      <div class="pool-done"><time>09:31</time><div class="t"><a class="id" href="#" title="Open task #392">#392</a><span class="ttl">Show a hint on an empty search</span></div><span class="res">Merged</span><span class="num">33m</span></div>
+      <div class="pool-done"><time>09:14</time><div class="t"><a class="id" href="#" title="Open task #390">#390</a><span class="ttl">Shorten the error for a missing file</span></div><span class="res">Merged</span><span class="num">19m</span></div>
+    </div>
+    <div class="pool-more"><button class="bt g" type="button">Show all 12</button></div>
+  </section>
+
+  <section class="panel pool-work" aria-label="Work">
+    <div class="pool-work-head" role="tablist" aria-label="Work">
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Running <span class="bt-c">3 / 4</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Queued <span class="bt-c">13</span></button>
+      <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Done today <span class="bt-c">12</span></button>
+      <span class="pool-wsep" aria-hidden="true"></span>
+      <button class="pool-wtab" role="tab" aria-selected="true" type="button">Insights</button>
+    </div>
+    <div role="tabpanel">
+      <p class="ins-sum"><b>412 agent calls</b><span>· 18.4M tokens · $96.20*</span><span class="s">Approximate: cost is what the agents reported. * Some calls reported none.</span></p>
+      <div class="ins-pairs">
+        <div class="ins-pair"><div class="k">Lead time</div><div class="v">3.4 h</div><div class="s">median, last 7 days</div></div>
+        <div class="ins-pair warn"><div class="k">Rework</div><div class="v">22%</div><div class="s">⚠ above 15%</div></div>
+        <div class="ins-pair"><div class="k">Merges a day</div><div class="v">9</div><div class="s">trend only</div></div>
+        <div class="ins-pair"><div class="k">Escaped bugs</div><div class="na">not available</div><div class="s">no links yet</div></div>
+      </div>
+      <div class="ins-by">By <div class="bt-seg" role="group" aria-label="Group by"><button class="bt-seg-item" aria-pressed="true" type="button">Task</button><button class="bt-seg-item" aria-pressed="false" type="button">Model</button><button class="bt-seg-item" aria-pressed="false" type="button">Role</button><button class="bt-seg-item" aria-pressed="false" type="button">Pool run</button></div></div>
+      <table class="ins"><thead><tr><th>Task</th><th class="n">Calls</th><th class="n">Tokens</th><th class="n">Cost</th></tr></thead>
+        <tbody><tr><td>#405</td><td class="n">18</td><td class="n">812.4k</td><td class="n">$4.10</td></tr><tr><td>#401</td><td class="n">11</td><td class="n">402.0k</td><td class="n">$2.02</td></tr><tr><td>#398</td><td class="n">24</td><td class="n">1.1M</td><td class="n">$5.64*</td></tr></tbody></table>
+    </div>
+  </section>
+</div>
+</section>
+
+<!-- ============ 4. Phone 375, light and dark ============ -->
+<section class="sheet light">
+<h2>4 · Phone, 375px: the phone order (light and dark)</h2>
+<p class="cap">One column, same order: state bar → dashboard card → Work panel → Events (closed) → the cards under them. The tab row scrolls sideways; rows take two lines; every target is 44px.</p>
+<div class="frames">
+  <div class="frame phone light">
+    <p class="lbl">Light · Running tab, Events closed</p>
+    <div class="pool-page">
+      <div class="pool-top"><div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running · 3 working</span></div>
+        <div class="pool-actions"><button class="bt" type="button">Pause pool</button><button class="bt" type="button">Pause now</button></div></div>
+      <section class="pool-dash" aria-label="Pool dashboard">
+        <div class="dash-head"><span class="big">64 %</span><span class="of">32 of 50</span><span class="eta"></span><button class="bt i" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="prog"><div class="pool-bar"><span class="pool-seg-done" style="flex:32"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-you" style="flex:2"></span><span class="pool-seg-slot" style="flex:13"></span></div></div>
+        <div class="tiles"><div class="tile"><div class="k">Running</div><div class="v">3 / 4</div></div><div class="tile"><div class="k">Queue</div><div class="v">13</div></div><div class="tile att"><div class="k">For you</div><div class="v">2</div></div><div class="tile"><div class="k">Runs today</div><div class="v">41</div></div></div>
+      </section>
+      <section class="panel pool-work" aria-label="Work">
+        <div class="pool-work-head" role="tablist" aria-label="Work">
+          <button class="pool-wtab" role="tab" aria-selected="true" type="button">Running <span class="bt-c">3/4</span></button>
+          <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Queued <span class="bt-c">13</span></button>
+          <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Done today <span class="bt-c">6</span></button>
+          <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Insights</button>
+        </div>
+        <div role="tabpanel">
+          <div class="pool-slot"><span class="k">slot 1</span><div class="t"><a class="id" href="#" title="Open task #412">#412</a><span class="ttl">Add export to CSV on the report page</span></div>
+            <div class="pool-subs"><i class="dot ok"></i><b class="ok"></b><i class="dot now"></i><b></b><i class="dot"></i><b></b><i class="dot"></i><span class="lab">Review</span></div><span class="num">18m</span></div>
+          <div class="pool-slot"><span class="k">slot 2</span><div class="t"><a class="id" href="#" title="Open task #418">#418</a><span class="ttl">Fix date parsing in the import step</span></div>
+            <div class="pool-subs"><i class="dot now"></i><b></b><i class="dot"></i><b></b><i class="dot"></i><b></b><i class="dot"></i><span class="lab">Implement</span></div><span class="num">6m</span></div>
+          <div class="pool-slot"><span class="k">slot 3</span><div class="t"><a class="id" href="#" title="Open task #421">#421</a><span class="ttl">Rename the sample config keys</span></div>
+            <div class="pool-subs"><i class="dot ok"></i><b class="ok"></b><i class="dot ok"></i><b class="ok"></b><i class="dot human"></i><b></b><i class="dot"></i><span class="lab need">Gate · waits</span></div><span class="num">42m</span></div>
+        </div>
+      </section>
+      <details class="panel pool-feed"><summary><span class="chev" aria-hidden="true"></span><h2>Events</h2><span class="newn">24 today</span><span class="last"><b>14:02</b> #405 merged</span></summary></details>
+      <section class="panel"><p class="pool-none">Parked tasks, answers in Autopilot mode, the master's decisions (unchanged).</p></section>
+    </div>
+  </div>
+
+  <div class="frame phone dark">
+    <p class="lbl">Dark · Settings sheet under the card, Queued tab, Events open</p>
+    <div class="pool-page">
+      <div class="pool-top"><div class="pool-state"><h1>Pool</h1><span class="chip run"><span class="dot"></span>Running · 3 working</span></div>
+        <div class="pool-actions"><button class="bt" type="button">Pause pool</button><button class="bt" type="button">Pause now</button></div></div>
+      <section class="pool-dash" aria-label="Pool dashboard">
+        <div class="dash-head"><span class="big">64 %</span><span class="of">32 of 50</span><span class="eta"></span><button class="bt i" type="button" aria-label="More" title="More" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="prog"><div class="pool-bar"><span class="pool-seg-done" style="flex:32"></span><span class="pool-seg-running" style="flex:3"></span><span class="pool-seg-you" style="flex:2"></span><span class="pool-seg-slot" style="flex:13"></span></div></div>
+      </section>
+      <div class="pool-sett" role="dialog" aria-label="Settings in effect">
+        <div class="pool-sett-head"><h3>Settings in effect</h3><button class="bt i" type="button" aria-label="Close" title="Close">✕</button></div>
+        <dl><dt>Release of the run</dt><dd>Spring update</dd><dt>Slots</dt><dd>4 of 6</dd><dt>Retries</dt><dd>2</dd><dt>File overlap</dt><dd>hot files only</dd><dt>Without a person</dt><dd>on, the pool master answers</dd><dt>Always a person</dt><dd>security · deletes</dd><dt>Agent runs a day</dt><dd>200</dd><dt>Stop at usage</dt><dd>90 %</dd></dl>
+        <div class="pool-sett-foot"><button class="bt p" type="button" aria-haspopup="dialog">Change</button></div>
+      </div>
+      <section class="panel pool-work" aria-label="Work">
+        <div class="pool-work-head" role="tablist" aria-label="Work">
+          <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Running <span class="bt-c">3/4</span></button>
+          <button class="pool-wtab" role="tab" aria-selected="true" type="button">Queued <span class="bt-c">13</span></button>
+          <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Done today <span class="bt-c">6</span></button>
+          <button class="pool-wtab" role="tab" aria-selected="false" tabindex="-1" type="button">Insights</button>
+        </div>
+        <div role="tabpanel">
+          <ul class="pool-q-list">
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">1</span><span class="pool-q-title"><a class="id" href="#" title="Open task #423">#423</a><span class="ttl">Add a retry note to the upload dialog</span></span><span class="pool-q-note">waits for a slot</span><span></span></li>
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">2</span><span class="pool-q-title"><a class="id" href="#" title="Open task #409">#409</a><span class="ttl">Clean up the old theme file</span></span><span class="pool-q-note need">needs an answer</span><button class="bt" type="button">Re-triage</button></li>
+            <li class="pool-q" tabindex="0"><span class="pool-q-handle" aria-hidden="true">⋮⋮</span><span class="p">3</span><span class="pool-q-title"><a class="id" href="#" title="Open task #399">#399</a><span class="ttl">Split the settings page into sections</span></span><span class="pool-q-note">interrupted</span><button class="bt" type="button">Put back</button></li>
+          </ul>
+        </div>
+        <div class="pool-more"><button class="bt g" type="button">Show all 13</button></div>
+      </section>
+      <details class="panel pool-feed" open>
+        <summary><span class="chev" aria-hidden="true"></span><h2>Events</h2><span class="newn">24 today</span><span class="last"><b>14:02</b> #405 merged</span></summary>
+        <ol class="pool-ev-list">
+          <li class="pool-ev ok"><time>14:02</time><span class="pd"></span><span class="txt">#405 merged into the integration branch<span class="kind">TaskMerged</span></span></li>
+          <li class="pool-ev need"><time>13:58</time><span class="pd"></span><span class="txt">#421 waits for you at the gate: two tests fail on the sample data<span class="kind">TaskParked</span></span></li>
+          <li class="pool-ev bad"><time>13:40</time><span class="pd"></span><span class="txt">#399 interrupted: no heartbeat for 5 min<span class="kind">TaskInterrupted</span></span></li>
+        </ol>
+        <div class="pool-more"><button class="bt g" type="button">All events (24)</button></div>
+      </details>
+      <section class="panel"><p class="pool-none">Parked tasks, answers in Autopilot mode, the master's decisions (unchanged).</p></section>
+    </div>
+  </div>
+</div>
+</section>
+
+<!-- ============ 5. Empty and error states ============ -->
+<section class="sheet light">
+<h2>5 · Empty states, one per block, and the read errors (light)</h2>
+<p class="cap">A tab keeps its name with a 0 count; the panel never disappears. Settings in effect always has values, so its case is a read error.</p>
+<div class="grid2">
+  <section class="panel" aria-label="Running, empty"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Running <span class="bt-c">0 / 4</span></button></div>
+    <div class="empty pool-empty"><b>No task is running right now.</b><span>A slot fills when the pool takes the next task from the queue.</span></div></section>
+  <section class="panel" aria-label="Queued, empty"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Queued <span class="bt-c">0</span></button></div>
+    <div class="empty pool-empty"><b>The pool is empty</b><span>The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.</span><a class="bt" href="#" title="Open the Tasks page">Pick tasks</a></div></section>
+  <section class="panel" aria-label="Done today, empty"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Done today <span class="bt-c">0</span></button></div>
+    <div class="empty pool-empty"><b>Nothing merged or reported today yet.</b><span>A task shows here once it is merged or its report is written.</span></div></section>
+  <section class="panel" aria-label="Insights, empty"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Insights</button></div>
+    <div class="empty pool-empty"><b>No agent has run in this project yet.</b><span>Calls, tokens and cost are counted from the first agent run.</span></div></section>
+  <details class="panel pool-feed" open><summary><span class="chev" aria-hidden="true"></span><h2>Events</h2><span class="newn">0 today</span><span class="last"></span></summary>
+    <div class="empty pool-empty"><b>Nothing has run yet</b><span>Starts, merges and questions for you will show up here as the pool works.</span></div></details>
+  <section class="panel pool-sett" role="dialog" aria-label="Settings in effect" style="position:static;width:auto;box-shadow:var(--shadow)">
+    <div class="pool-sett-head"><h3>Settings in effect</h3><button class="bt i" type="button" aria-label="Close" title="Close">✕</button></div>
+    <div class="empty pool-empty" role="alert"><b>The settings could not be read.</b><span>The pool did not answer, so there are no values to show.</span><button class="bt" type="button">Try again</button></div>
+    <div class="pool-sett-foot"><button class="bt p" type="button" disabled title="The settings could not be read.">Change</button></div></section>
+  <section class="panel" aria-label="Insights, read error"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Insights</button></div>
+    <div class="err" role="alert"><span>Insights could not be read.</span><button class="bt" type="button">Try again</button></div></section>
+</div>
+</section>
+
+<section class="sheet dark">
+<h2>6 · Empty states, dark</h2>
+<div class="grid2">
+  <section class="panel" aria-label="Running, empty"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Running <span class="bt-c">0 / 4</span></button></div>
+    <div class="empty pool-empty"><b>No task is running right now.</b><span>A slot fills when the pool takes the next task from the queue.</span></div></section>
+  <section class="panel" aria-label="Queued, empty"><div class="pool-work-head" role="tablist"><button class="pool-wtab" role="tab" aria-selected="true" type="button">Queued <span class="bt-c">0</span></button></div>
+    <div class="empty pool-empty"><b>The pool is empty</b><span>The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.</span><a class="bt" href="#" title="Open the Tasks page">Pick tasks</a></div></section>
+  <details class="panel pool-feed" open><summary><span class="chev" aria-hidden="true"></span><h2>Events</h2><span class="newn">0 today</span><span class="last"></span></summary>
+    <div class="empty pool-empty"><b>Nothing has run yet</b><span>Starts, merges and questions for you will show up here as the pool works.</span></div></details>
+</div>
+</section>
+
+<section class="sheet light">
+<h2>Block order and keyboard</h2>
+<ol class="order">
+  <li>State bar.</li>
+  <li>Notices: pause, agent failure, Autopilot banner, self-check.</li>
+  <li>Dashboard card; its ⋯ menu: Add tasks, Open the Pipeline, divider, Settings in effect….</li>
+  <li>Work panel, full width: tabs Running · Queued · Done today | Insights.</li>
+  <li>Events: one collapsible feed, full width, closed by default.</li>
+  <li>Parked tasks, answers in Autopilot mode, the master's decisions.</li>
+</ol>
+<p class="cap">Tabs: only the selected one is in the tab order; Left and Right move, Home and End go to the first and last, Enter and Space select.
+Events: Enter or Space on the summary opens it. Nothing new is animated.</p>
+</section>
+</div>
+</body>
+</html>

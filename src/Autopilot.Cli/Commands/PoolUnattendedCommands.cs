@@ -16,7 +16,7 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> LinkTasks)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
@@ -25,10 +25,11 @@ internal static class PoolUnattendedCommands
             new Option<bool>("--scheduled") { Description = "Marks a run started by the schedule, so a missed run is not started twice.", Hidden = true },
             new Option<bool>("--resume-limit") { Description = "Marks the start scheduled for the end of a usage limit: it runs only once that pause has passed.", Hidden = true },
             new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true },
+            new Option<string?>("--release") { Description = "Cover one release: a release name, or \"none\" for the tasks without a release. The run takes only queued tasks of that release and builds on its own integration branch cut from the release branch. Fixed when the run starts." },
             new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? linkTasks, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -86,10 +87,27 @@ internal static class PoolUnattendedCommands
 
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
-        var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot);
+        // Task 804 (ADR 0102): a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
+        var catalog = new ReleaseCatalog(config.Releases);
+        if (!catalog.TryRunScope(releaseScope, out var scope))
+        {
+            throw new UsageException($"--release \"{releaseScope}\" is not a defined release. Use one of: {string.Join(", ", catalog.Items.Select(r => r.Name).Append(ReleaseCatalog.None))}.");
+        }
+
+        var scopedRelease = scope == ReleaseCatalog.None ? null : catalog.Find(scope);
+        var defaulted = scope is not null && string.IsNullOrWhiteSpace(releaseScope);
+
+        var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot, null, scopedRelease?.Name, scopedRelease?.Branch);
         // Fetch the project's own base (its remote and base branch) before the integration branch is cut from it. The tasks
         // inside the pool do not fetch again: their base is the integration branch.
         var baseFetchWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config, git, null, ct).ConfigureAwait(false);
+        if (scopedRelease is not null)
+        {
+            // A release run builds on the release branch, so that one is fetched too.
+            var releaseWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config with { BaseBranch = scopedRelease.Branch }, git, null, ct).ConfigureAwait(false);
+            baseFetchWarning ??= releaseWarning;
+        }
+
         string? branch;
         try
         {
@@ -111,12 +129,16 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync($"Put back in the pool: task {carryId}. The carry into {branch} failed: {carryReason}").ConfigureAwait(false);
         }
 
+        // With integration off there is no integration branch: a release run's tasks start from and target the release branch.
+        var taskBase = branch ?? scopedRelease?.Branch;
+        var taskConfig = branch is null && scopedRelease is not null ? config with { BaseBranch = scopedRelease.Branch } : config;
+
         var state = new PoolStateStore(workspace, project.Key);
         Autopilot.Core.Pipeline.AutopilotPipeline pipeline;
         try
         {
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, null, target.DataFolder, target.LocalTasks,
-                c => (branch is null ? c : c with { BaseBranch = branch }) with { FetchBeforeRun = false },
+                c => (taskBase is null ? c : c with { BaseBranch = taskBase }) with { FetchBeforeRun = false },
                 PipelineCommands.TriageLockFor(target, context),
                 w => w is LocalTaskWorkItemSource ? w : new PoolNotesWorkItemSource(w, state)).ConfigureAwait(false);
         }
@@ -177,7 +199,7 @@ internal static class PoolUnattendedCommands
         // the master keeps its own model (pool.master.model), so a flag meant for the code does not change the judge.
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
-            git, () => branch, worktreeRoot, agentRuns);
+            git, () => taskBase, worktreeRoot, agentRuns);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -189,13 +211,17 @@ internal static class PoolUnattendedCommands
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,
+                Release = scope,
+                ReleaseOf = scope is null
+                    ? null
+                    : async (id, token) => await items.GetAsync(id, token).ConfigureAwait(false) is { } item ? catalog.ReleaseOf(item.Labels, item.Iteration) : null,
                 Master = master,
-                Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, config, integration, state, clock),
+                Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, taskConfig, integration, state, clock),
                 Research = new Autopilot.Core.Research.PipelinePoolResearch(items, target.LocalTasks,
                     new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
-                        config.Roles.Research, git, () => branch, worktreeRoot)),
+                        config.Roles.Research, git, () => taskBase, worktreeRoot)),
                 State = state,
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
                 IsProcessAlive = context.IsProcessAlive,
@@ -217,7 +243,8 @@ internal static class PoolUnattendedCommands
                 {
                     var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"
                         + (left is { } n ? $" --limit {n}" : string.Empty)
-                        + (stopAt is { } stop ? $" --until {stop:HH\\:mm}" : string.Empty);
+                        + (stopAt is { } stop ? $" --until {stop:HH\\:mm}" : string.Empty)
+                        + (scope is null ? string.Empty : $" --release \"{scope}\"");
                     try
                     {
                         await schedule.InstallResumeAsync(at, command, token).ConfigureAwait(false);
@@ -276,6 +303,16 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync($"Integration branch: {branch} (task branches start from it; nothing is merged into {integration.BaseBranch}).").ConfigureAwait(false);
         }
 
+        if (scope is not null)
+        {
+            var how = !defaulted ? string.Empty
+                : scopedRelease is null ? " No --release was given and no release is current."
+                : " No --release was given, so this is the current release.";
+            await context.Out.WriteLineAsync((scopedRelease is null
+                ? "Release: none (only tasks without a release)."
+                : $"Release: {scopedRelease.Name} (only tasks of this release; branch {scopedRelease.Branch}).") + how).ConfigureAwait(false);
+        }
+
         // So that Update can start this run again the same way (same program, project and options).
         try
         {
@@ -285,6 +322,7 @@ internal static class PoolUnattendedCommands
             if (limit is { } max) { again.AddRange(["--limit", max.ToString(System.Globalization.CultureInfo.InvariantCulture)]); }
             if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm",System.Globalization.CultureInfo.InvariantCulture)]); }
             if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
+            if (scope is not null) { again.AddRange(["--release", scope]); }
             if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
             PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot));
         }
@@ -427,13 +465,19 @@ internal static class PoolUnattendedCommands
             var pause = state.CurrentPause();
             var parked = state.Parked();
             var decisions = state.Decisions(10);
+            var release = new PoolRunEventStore(workspace, project.Key).LatestRunRelease();
             if (parse.GetValue(json))
             {
-                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
+                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
             await context.Out.WriteLineAsync(pause is null ? "Not paused." : $"Paused: {pause.Reason}" + (pause.RetryAt is { } at ? $" (retry after {at.ToLocalTime():yyyy-MM-dd HH:mm})" : string.Empty)).ConfigureAwait(false);
+            if (release is not null)
+            {
+                await context.Out.WriteLineAsync($"Release of the latest run: {release}").ConfigureAwait(false);
+            }
+
             foreach (var slot in slots)
             {
                 await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}").ConfigureAwait(false);
@@ -616,10 +660,11 @@ internal static class PoolUnattendedCommands
     private static Command IntegrationCommand(ProjectOptions options, CliContext context)
     {
         var json = Json();
-        var command = new Command("integration", "The integration branch: where task PRs go. Shows the branch and what the pool merged into it.") { json };
+        var release = new Option<string?>("--release") { Description = "Work with the integration branch of this release. Without it, or with \"none\": the project's own branch.", Recursive = true };
+        var command = new Command("integration", "The integration branch: where task PRs go. Shows the branch and what the pool merged into it.") { json, release };
         command.SetAction(async (parse, ct) =>
         {
-            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
             var info = service.Info();
             if (parse.GetValue(json))
             {
@@ -641,13 +686,22 @@ internal static class PoolUnattendedCommands
                 await context.Out.WriteLineAsync($"  task {m.WorkItemId} ({m.TaskBranch}) at {m.MergedAt.ToLocalTime():yyyy-MM-dd HH:mm}").ConfigureAwait(false);
             }
 
+            if (parse.GetValue(release) is null)
+            {
+                var (project, workspace) = options.Resolve(parse).RequireRegistered();
+                foreach (var r in IntegrationService.StoredReleases(workspace, project.Key))
+                {
+                    await context.Out.WriteLineAsync($"Release {r.Release}: branch {r.Branch} (final PR into {r.BaseBranch}). See it with --release \"{r.Release}\".").ConfigureAwait(false);
+                }
+            }
+
             return ExitCodes.Ok;
         });
 
         var pr = new Command("pr", "Push the integration branch and open the final PR into the base branch as a draft (needs the gh program). Autopilot never merges on its own: a person reviews it (\"review\") and triggers the merge (\"merge\"), which is bound to the reviewed commit.");
         pr.SetAction(async (parse, ct) =>
         {
-            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
             try
             {
                 var url = await service.OpenFinalPrAsync(null, ct).ConfigureAwait(false);
@@ -665,7 +719,7 @@ internal static class PoolUnattendedCommands
         var review = new Command("review", "Record the current head commit of the integration branch (and final PR) as the one you review, and print it. The merge is bound to this commit.");
         review.SetAction(async (parse, ct) =>
         {
-            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
             try
             {
                 var sha = await service.RecordReviewAsync(context.IntegrationRun, ct).ConfigureAwait(false);
@@ -683,7 +737,7 @@ internal static class PoolUnattendedCommands
         var merge = new Command("merge", "Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit). Refuses when anything changed since the review.");
         merge.SetAction(async (parse, ct) =>
         {
-            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
             try
             {
                 var result = await service.MergeFinalPrAsync(context.IntegrationRun, ct).ConfigureAwait(false);
@@ -701,7 +755,7 @@ internal static class PoolUnattendedCommands
         var fresh = new Command("new", "Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch.");
         fresh.SetAction(async (parse, ct) =>
         {
-            var service = await ServiceAsync(options, parse, ct).ConfigureAwait(false);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(service.StartNew() ? "The next pool run starts a new integration branch." : "There was no integration branch.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
@@ -709,12 +763,14 @@ internal static class PoolUnattendedCommands
         return command;
     }
 
-    private static async Task<IntegrationService> ServiceAsync(ProjectOptions options, ParseResult parse, CancellationToken ct)
+    private static async Task<IntegrationService> ServiceAsync(ProjectOptions options, ParseResult parse, Option<string?> release, CancellationToken ct)
     {
         var target = options.Resolve(parse);
         var (project, workspace) = target.RequireRegistered();
         var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
         var repoRoot = await GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false) ?? target.RepoRoot;
-        return new IntegrationService(workspace, project.Key, new GitClient(repoRoot), config, GitClient.DefaultWorktreeRoot(repoRoot));
+        var name = parse.GetValue(release);
+        return IntegrationService.ForRelease(workspace, project.Key, new GitClient(repoRoot), config, GitClient.DefaultWorktreeRoot(repoRoot), name)
+            ?? throw new UsageException($"--release \"{name}\" is not a defined release and has no integration branch.");
     }
 }

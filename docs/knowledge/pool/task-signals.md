@@ -3,8 +3,8 @@ title: Task signals, the self-check looks at each running task
 kind: feature
 tags: [pool, self-check, pool-master, autopilot-mode, cli, ui]
 status: current
-updated: 2026-12-06
-sources: [791, 431]
+updated: 2026-12-08
+sources: [830, 791, 431]
 roles: [triage, implementer, reviewer]
 ---
 # Task signals
@@ -46,8 +46,11 @@ for this, so a pool restart does not repeat them.
 
 - `autopilot pool signals` (`--json`, `--hours N`, `--since`, `--until`; default the last 24 hours): task id,
   kind, verdict, head, time, facts and evidence paths.
-- The Pool page lists the signals of the last 24 hours under the self-check line; the tooltip has the facts and
-  the evidence paths. `taskSignals` in `GET /api/projects/{key}/pool/status`.
+- The Inbox lists one item per running task: its newest signal of the last 24 hours, with the facts and the
+  evidence paths. A person can dismiss it (see `docs/knowledge/ui/inbox-page.md`). Dismissing only hides the Inbox
+  item: the pool master, the CLI and the timeline are not affected.
+- The Pool card shows only the link "N signals in the Inbox" (hidden when there is none), from `inboxSignals` in
+  `GET /api/projects/{key}/pool/status`. The status still has every signal of the last 24 hours in `taskSignals`.
 - The pool timeline shows each signal as one line.
 
 ## Limits to know

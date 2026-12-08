@@ -182,7 +182,9 @@ public sealed record AgentRunRequest(
     /// <summary>Most uses of a shell command line in this run (see <see cref="Policy.ToolPolicy.CommandLimits"/>). Null: no cap.</summary>
     IReadOnlyDictionary<string, int>? CommandLimits = null,
     /// <summary>See <see cref="Policy.ToolPolicy.GateOnlyTestCommand"/>.</summary>
-    string? GateOnlyTestCommand = null);
+    string? GateOnlyTestCommand = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.GuardedTestCommand"/>.</summary>
+    string? GuardedTestCommand = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
@@ -235,6 +237,8 @@ public enum AgentFailureKind
     Protocol,
     Policy,
     Other,
+    /// <summary>A timeout whose last shell calls were all the whole test suite.</summary>
+    TestLoop,
 }
 
 public interface IAgentRunner

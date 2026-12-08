@@ -14,6 +14,7 @@ export function intakePanel({ url }) {
     const chips = h('span', { class: 'row', 'data-part': 'intake-labels' });
     const addLabel = h('input', { type: 'text', placeholder: '+ label', 'aria-label': 'Add a label', size: 10 });
     let interval = view.intervalMinutes;
+    const closeOnMerge = h('input', { type: 'checkbox', name: 'closeOnMerge', checked: view.closeOnMerge });
     const choices = h('span', { class: 'row', 'data-part': 'intake-interval' });
     const drawLabels = () => {
       clear(chips);
@@ -45,7 +46,7 @@ export function intakePanel({ url }) {
     save.addEventListener('click', () => busy(save, async () => {
       const pending = addLabel.value.trim();
       if (pending && !labels.includes(pending)) labels.push(pending);
-      try { draw(await put(url, { enabled: enabled.checked, repository: repo.value, labels, intervalMinutes: interval })); toast('Saved.'); }
+      try { draw(await put(url, { enabled: enabled.checked, repository: repo.value, labels, intervalMinutes: interval, closeOnMerge: closeOnMerge.checked })); toast('Saved.'); }
       catch (e) { toast((e.problems || [e.message]).join(' '), true); }
     }));
     check.addEventListener('click', () => busy(check, async () => {
@@ -65,6 +66,8 @@ export function intakePanel({ url }) {
       h('div', { class: 'model-field stack' }, h('div', {}, 'Check every'), choices, h('div', { class: 'muted small' }, 'runs as its own automation (see Automations), also while the pool is stopped')),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Last check'), last, view.imported ? h('div', { class: 'muted small', 'data-part': 'intake-count' }, `${view.imported} imported in all`) : null),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Reads with'), h('div', { class: 'muted' }, view.readsWith)),
+      h('label', { class: 'check' }, closeOnMerge, ' Comment on and close the GitHub issue when its task reaches main'),
+      h('div', { class: 'muted small' }, 'Not active yet: the choice is saved, nothing is written to GitHub.'),
       h('div', { class: 'row' }, save, check));
   }
 

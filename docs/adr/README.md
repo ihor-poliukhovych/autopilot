@@ -89,10 +89,12 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0086](0086-a-rewritten-task-starts-from-base-and-a-red-base-or-a-usage-limit-is-not-an-attempt.md) | A rewritten task starts from base, and a red base or a usage limit is not an attempt | accepted | 2026-12-06 |
 | [0087](0087-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
 | [0071](0071-slice-and-conflict-checks-follow-the-gate-affected-selection.md) | Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests | accepted | 2026-12-07 |
+| [0070](0070-windows-host-exit-codes-are-an-infrastructure-stop.md) | Windows host exit codes are an infrastructure stop, not a task failure | accepted | 2026-12-07 |
+| [0093](0093-agents-do-not-loop-on-a-test-suite-longer-than-the-shell-limit.md) | Agents do not loop on a test suite longer than the shell limit | accepted | 2026-12-08 |
+| [0092](0092-tests-are-extended-not-multiplied-and-the-gate-warns-over-a-test-line-budget.md) | Tests are extended, not multiplied, and the gate warns over a test-line budget | accepted | 2026-12-08 |
 | [0088](0088-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
 | [0090](0090-the-task-hours-budget-counts-active-time-only.md) | The task hours budget counts active time only | accepted | 2026-12-07 |
 | [0089](0089-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |
-| [0070](0070-windows-host-exit-codes-are-an-infrastructure-stop.md) | Windows host exit codes are an infrastructure stop, not a task failure | accepted | 2026-12-07 |
 | [0072](0072-gate-presets-and-label-only-per-task-limits.md) | Gate presets and label-only per-task limits | accepted | 2026-12-07 |
 | [0061](0061-a-task-may-limit-its-own-paths-and-the-merge-gate-enforces-them.md) | A task may limit its own paths and the merge gate enforces them | accepted | 2026-12-06 |
 | [0062](0062-triage-does-not-ask-the-pool-master-again-what-it-answered.md) | Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker | accepted | 2026-12-06 |
@@ -120,6 +122,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |
 | [0096](0096-a-planner-proposes-depends-on-links-and-code-refuses-circles.md) | A planner proposes depends-on links and code refuses circles | accepted | 2026-12-08 |
 | [0101](0101-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md) | The GitHub intake is a built-in automation, not a part of the pool loop | accepted | 2026-12-08 |
+| [0102](0102-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 | [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

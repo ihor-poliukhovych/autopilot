@@ -30,6 +30,16 @@ public static class TaskSignalKinds
     /// another round would repeat it. The other kinds are warnings: they are written and shown, and nothing acts on them.
     /// </summary>
     public static string VerdictOf(string kind) => kind == SameFinding ? SelfCheckVerdicts.Problem : SelfCheckVerdicts.Warning;
+
+    /// <summary>What a kind means in words, for the Inbox title. An unknown kind is its own words.</summary>
+    public static string Words(string kind) => kind switch
+    {
+        SameFinding => "the same finding is open again on an unchanged head",
+        GateWithoutApprove => "the gate started without an approve of the reviewer",
+        NoCommit => "no new commit for hours",
+        BudgetHalf => "more than half of the budget is used and no gate passed",
+        _ => kind,
+    };
 }
 
 /// <summary>

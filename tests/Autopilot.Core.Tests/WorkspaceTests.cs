@@ -63,7 +63,10 @@ public sealed class WorkspaceTests : IDisposable
         Assert.True(reader.Read());
         Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(1));
         // One row per migration file; numbers may skip while two branches each add one.
-        Assert.Equal(typeof(Workspace.Workspace).Assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
+        // An "-- additive" script runs on every open and has no row.
+        var assembly = typeof(Workspace.Workspace).Assembly;
+        Assert.Equal(assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)
+            && !new StreamReader(assembly.GetManifestResourceStream(n)!).ReadToEnd().StartsWith("-- additive", StringComparison.Ordinal)), reader.GetInt32(0));
         Assert.True(File.Exists(workspace.DatabasePath));
     }
 

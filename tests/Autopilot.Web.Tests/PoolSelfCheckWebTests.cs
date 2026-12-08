@@ -163,6 +163,7 @@ public sealed class PoolSelfCheckWebTests
           hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
           stored: (() => { const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
             s.hideCheck(store, 'demo', '2026-11-29T11:55:00Z'); return [s.hiddenCheckAt(store, 'demo'), s.hiddenCheckAt(store, 'other')]; })(),
+          signalLinks: [s.signalLinkText({ inboxSignals: 2 }), s.signalLinkText({ inboxSignals: 1 }), s.signalLinkText({ inboxSignals: 0 }), s.signalLinkText({})],
           signals: s.taskSignalMarks({ taskSignals: [
             { taskId: '762', kind: 'same-finding', verdict: 'problem', at: '2026-11-29T11:40:00Z', facts: ['The reviewer named docs/adr/0047.md in 2 rounds'], evidence: ['runs/762/review-rounds.json'] },
             { taskId: '700', kind: 'no-commit', verdict: 'warning', at: '2026-11-29T08:00:00Z', facts: [], evidence: [] }] }, now),
@@ -237,6 +238,18 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
+    public void The_pool_card_counts_the_signals_of_the_Inbox_and_says_nothing_when_there_are_none()
+    {
+        // #830: the Pool card links to the task signals of the Inbox.
+        if (RunHarness() is not { } r) return;
+        var links = r.GetProperty("signalLinks");
+        Assert.Equal("2 signals in the Inbox", links[0].GetString());
+        Assert.Equal("1 signal in the Inbox", links[1].GetString());
+        Assert.Equal(JsonValueKind.Null, links[2].ValueKind);
+        Assert.Equal(JsonValueKind.Null, links[3].ValueKind);
+    }
+
+    [Fact]
     public void A_task_signal_is_a_mark_per_task_with_what_was_seen_and_when_in_the_title()
     {
         // #858: the signals are ⚠ marks on the Pool rows, keyed by task; the title says what was seen and how long ago.
@@ -275,6 +288,8 @@ public sealed class PoolSelfCheckWebTests
         var state = new PoolStateStore(ui.Workspace, "demo");
         Assert.Empty(state.Decisions());
         Assert.Empty(state.Parked());
+        Assert.Contains("signalLinkText(status", WwwrootFiles.Read("js/pool.js"));
+        Assert.DoesNotContain("pool-task-signals", WwwrootFiles.Read("js/pool.js"));
         Assert.Contains("taskSignalMarks(status", WwwrootFiles.Read("js/pool.js"));
     }
 

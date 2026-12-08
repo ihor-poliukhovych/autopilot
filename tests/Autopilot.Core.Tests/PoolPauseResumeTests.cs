@@ -163,8 +163,16 @@ public sealed class PoolPauseResumeTests : IDisposable
     public async Task A_run_keeps_waiting_while_the_pause_lasts()
     {
         var (run, release, started) = await PausedRunAsync();
+        var text = PoolWaiting.PauseText(_state.CurrentPause()!, _clock.LocalTimeZone);
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "3" && s.State == "waiting" && s.Detail == text), "task 3 to wait on the pause");
+
+        // The pause lasts: more turns of the pool still start nothing.
         await PoolTurnsAsync(10);
-        Assert.DoesNotContain("3", started);
+        lock (started)
+        {
+            Assert.DoesNotContain("3", started);
+        }
+
         Assert.False(HasEvent(PoolRunEvent.Resume));
 
         release.SetResult();

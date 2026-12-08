@@ -171,6 +171,33 @@ Read the draft and the gate report before you trust the next one.
 Put cases in `.autopilot/evals/` (format in [EVALS.md](EVALS.md)) to measure how the
 agent does on your kind of work before and after you change prompts, models or limits.
 
+## A project that was added before the analysis existed
+
+The add-project wizard reads the git history, can run the onboarding analysis and looks for the repository's agent
+files. A project registered before that (for example one moved over from an older registry) never had these steps, so
+its page shows **Finish setting up this project** until each item is done or skipped.
+
+**What happens by itself (free).** While Conventions or Repository assets is open, the page reads the git history and
+lists the agent files. No agent runs and nothing is written. A row then shows what was found, for example
+`Detected: {type}: {subject}` with `41 of 50 commits look like feat(scope): …`. **Use it** on the Conventions row
+writes the detected templates to the project settings; a template that was not detected keeps its default. Pull request
+titles are not in the git history, so that template stays as it is.
+
+**Set up from the repository…** opens one dialog. Nothing is written until you press **Set up**; Cancel and Esc write
+nothing. Untick what you do not want.
+
+1. **Conventions** (free): writes the detected branch, commit and pull request templates to the project settings.
+2. **Style rule** (costs an agent run): the onboarding analysis, at most 30 steps and 200,000 tokens. It is ticked by
+   default, so untick it if you do not want to pay for it. The result is only a **Code style proposal** to review on the
+   Knowledge page; nothing goes into the repository or `docs/knowledge` before you accept it. The step is not shown when
+   the analysis is not available in your version of Autopilot or is already running.
+3. **Repository assets** (your choice): keep them off, rules only, or rules and skills. "Rules only" is recommended
+   when the repository has rules or instruction files. MCP config and settings files are never used.
+
+The repository's agent files always need a person's choice: they are instructions the agent may follow (prompt
+injection), so the detection never turns them on. Only your **Set up** (or the Settings page) changes `repoAssets`.
+Choosing **Keep them off** counts as reviewed.
+
 ## Limits to know
 
 The hook controls the agent's tools, but code the agent writes runs during build and
