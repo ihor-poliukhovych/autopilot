@@ -66,7 +66,7 @@ public sealed class KnowledgePageTests
         if (Run("tree") is not { } r) return;
         Assert.Equal("app-layout kb-layout", r.GetProperty("layout").GetString());
         Assert.Equal("5 entries", r.GetProperty("count").GetString());
-        Assert.Equal(["G:Rules", "E:Build steps", "E:Coding style", "G:Glossary", "E:Words we use", "G:Decisions (ADR)", "E:Store tasks as files", "G:Notes", "E:Scratch"],
+        Assert.Equal(["G:Rules", "E:Build steps", "E:Coding style", "G:Glossary", "E:Words we use", "G:Decisions", "E:Store tasks as files", "G:Notes", "E:Scratch"],
             Strings(r.GetProperty("rows")));
         Assert.Equal(["2", "1", "1", "1"], Strings(r.GetProperty("groupCounts")));
         Assert.Empty(Strings(r.GetProperty("tags")));
@@ -92,11 +92,11 @@ public sealed class KnowledgePageTests
         Assert.Equal([false, false, true], [.. r.GetProperty("recentEnd").EnumerateArray().Select(x => x.GetBoolean())]);
         Assert.Equal(2, r.GetProperty("todayRowsTotal").GetInt32());
         Assert.Equal("8 entries", r.GetProperty("count").GetString());
-        Assert.Equal(["2", "6"], Strings(r.GetProperty("kindGroupCounts")));
+        Assert.Equal(["2", "0", "6"], Strings(r.GetProperty("kindGroupCounts"))); // the empty Decisions group is always there (task 832)
         var closed = Strings(r.GetProperty("closed"));
         Assert.Equal(["G:Changed this week", "G:Rules"], closed.Take(2));
         Assert.Contains("recent", r.GetProperty("stored").GetString());
-        Assert.Equal(["G:Rules", "E:Old", "G:Notes", "E:None"], Strings(r.GetProperty("noneRows")));
+        Assert.Equal(["G:Rules", "E:Old", "G:Decisions", "G:Notes", "E:None"], Strings(r.GetProperty("noneRows")));
         Assert.Equal(0, r.GetProperty("noneDates").GetInt32());
         Assert.Equal(["a", "b"], Strings(r.GetProperty("weekHelper")));
         Assert.Equal(["2026-12-01", "(null)"], [.. r.GetProperty("flat").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "(null)" : x.GetString()!)]);
@@ -533,7 +533,7 @@ public sealed class KnowledgePageTests
         Assert.Equal(["release", "ops"], Strings(post.GetProperty("tags")));
         Assert.Equal("Release checklist", r.GetProperty("afterCreate").GetProperty("reader").GetString());
         Assert.Equal("#/p/demo/knowledge/docs%2Fknowledge%2Frelease-checklist.md", r.GetProperty("afterCreate").GetProperty("address").GetString());
-        Assert.True(r.GetProperty("adrEditDisabled").GetBoolean(), "decision records outside docs/knowledge are read only");
+        Assert.True(r.GetProperty("adrEditDisabled").GetBoolean(), "a decision record opens in the Decisions reader, which has its own Edit");
         Assert.Equal(["docs/knowledge/hello-world-2.md", "docs/knowledge/new-entry.md", "true", "false"], Strings(r.GetProperty("slugs")));
     }
 

@@ -111,7 +111,7 @@ public sealed class CommandPaletteTests
         Assert.Equal(["tasks", "actions"], Strings(r.GetProperty("typed")));
         Assert.Equal(["tasks", "actions", "pages", "projects"], Strings(r.GetProperty("typedAll")));
         Assert.Equal(["pages"], Strings(r.GetProperty("pageOnly")));
-        Assert.Equal(["Inbox", "Tasks", "Pipeline", "Pool", "Automations", "Knowledge", "Decisions", "Settings"],
+        Assert.Equal(["Inbox", "Tasks", "Pipeline", "Pool", "Automations", "Knowledge", "Settings"],
             r.GetProperty("pages").EnumerateArray().Select(x => x[0].GetString()!).ToArray());
         Assert.Equal("#/p/dev/pool", r.GetProperty("pages").EnumerateArray().Select(x => x).First(x => x[0].GetString() == "Pool")[1].GetString());
         var projects = r.GetProperty("projectsRows").EnumerateArray().ToArray();

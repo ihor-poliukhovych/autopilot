@@ -3,15 +3,15 @@ title: The Knowledge page (proposals queue, list, reader)
 kind: feature
 tags: [ui, knowledge, proposals, page, design]
 status: current
-updated: 2026-12-05
-sources: ['D-092', 760, 761]
+updated: 2026-12-08
+sources: ['D-092', 760, 761, 832]
 roles: [spec, implementer, reviewer]
 ---
 # The Knowledge page
 
 The page of `docs/knowledge` and the decision records (D-092). Drawing: `docs/design/knowledge-page-mockup.html`.
 Code: `wwwroot/js/knowledge.js` (the page), `knowledge-proposals.js`, `knowledge-tree.js`, `knowledge-reader.js`,
-`knowledge-editor.js`, `knowledge-search.js`, `knowledge-analysis.js`; styles in the "Knowledge page" block of `app.css`.
+`knowledge-editor.js`, `knowledge-search.js`, `knowledge-analysis.js`; the decision records: `decisions-panel.js`, `decisions-model.js`; styles in the "Knowledge page" block of `app.css`.
 
 ## What it shows first
 
@@ -51,9 +51,29 @@ Only one is open; the first one at the start. An open bar shows its diff, at mos
 "Show all n lines". After Accept or Reject the next one opens and the counts in the bar and the row follow. With
 nothing waiting the pane says "Nothing waits for you".
 
+## Decisions (task 832)
+
+The records of `docs/adr` (files `NNNN-title.md`) are the **Decisions** group of the tree. There is no Decisions tab.
+- The group row has **New decision** (`.bt`, outlined) at its end. The group is always drawn once the project has entries,
+  so the first record can be made. The row of each record carries its status chip (`accepted`, `proposed`,
+  `superseded by NNNN`); a record that waits in the pull request gets the usual blue dot.
+- While the group is open, a chip row under it filters by status (All, Accepted, Proposed, Superseded, Other). It is hidden
+  with the group.
+- Picking a record opens its reader on the right: number and title once, the status chip, "Pending in PR #n" when it waits,
+  the path, **Edit**, **Supersede** and **Delete**, the missing-sections warning, the rendered text with links to other
+  records, and the links both ways. Edit checks the five headings while typing and saves with the loaded version; New asks
+  for a title and opens the new record in the editor; Supersede asks which record replaces it; Delete asks first.
+  They all call the `/projects/{key}/decisions` endpoints (unchanged) and end in the same toast as an entry:
+  "Pending in PR #n" (or "Not committed" without a remote).
+- Addresses: a record is `#/p/<key>/knowledge/docs%2Fadr%2FNNNN-title.md`. The old `#/p/<key>/decisions` and
+  `#/p/<key>/decisions/<file>` redirect to `#/p/<key>/knowledge/decisions` (group open) and to the record. Only ADR files
+  are in the group; the D-NNN entries of `DECISIONS.md` are not.
+- `docs/adr/README.md` and `template.md` are plain read-only entries of the group.
+- The old page's box of "Not committed" files is gone: the bar's pending list and the toast say what waits.
+
 ## The reader
 
-Kind chip and tags, the title with Edit (pencil `.bt.i`, disabled for decision records outside `docs/knowledge`) and
+Kind chip and tags, the title with Edit (pencil `.bt.i`, disabled for files outside `docs/knowledge`; decision records have their own reader, below) and
 Delete (`.bt.dz`, asks with the entries that link to it), one line of facts (`status · updated · reviewed · in the
 context of every task · for roles · from #tasks`), the path, then the text and the links both ways. Two states get a
 next-step bar: a generated page ("Generated, read only" with Open <source>) and a file with a change in the pull
