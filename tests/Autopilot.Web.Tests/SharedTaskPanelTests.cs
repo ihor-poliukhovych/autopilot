@@ -4,8 +4,8 @@ using System.Text.Json;
 namespace Autopilot.Web.Tests;
 
 /// <summary>
-/// The one detail panel of the Tasks and the Pipeline page (D-036): tabs Task, Pipeline (only when the task went through
-/// the pipeline) and System diff. From Tasks it opens on Task, from Pipeline on Pipeline.
+/// The one detail panel of the Tasks and the Pipeline page (D-036): the tabs Task, Pipeline and System diff always show,
+/// and an empty one says why (D-123). From Tasks it opens on Task, from Pipeline on Pipeline.
 /// </summary>
 public sealed class SharedTaskPanelTests
 {
@@ -95,28 +95,211 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(0, v.GetProperty("stepper").GetInt32());
     }
 
+    // One panel per case, tab and page: what the bar says and what the body holds.
+    private const string Cases = """
+        const cases = {
+          fresh: { item: { id: 8, title: 'Eight', lastRun: null }, card: card({ outsideAutopilot: true }), tracker: false },
+          pooled: { item: { id: 9, title: 'Nine', lastRun: null, inPool: true }, card: card({ outsideAutopilot: false }), tracker: false },
+          ran: { item: { id: 10, title: 'Ten', lastRun: { id: 'r1' } }, card: card({ outsideAutopilot: false }), tracker: false },
+          tracked: { item: { id: 11, title: 'Eleven', lastRun: null }, card: card({ outsideAutopilot: true }), tracker: true },
+        };
+        const view = p => ({
+          tabs: find(p, e => e.attrs['data-tab']).map(e => `${e.attrs['data-tab']}:${text(e)}`),
+          roles: find(p, e => e.attrs['data-tab']).map(e => `${e.tag}:${e.attrs.role}:${has(e, 'ptab')}`),
+          empty: find(p, e => e.attrs['data-tab'] && has(e, 'empty')).map(e => e.attrs['data-tab']),
+          titles: find(p, e => e.attrs['data-tab']).map(e => e.attrs.title || ''),
+          hidden: find(p, e => e.attrs['data-tab']).flatMap(t => find(t, e => has(e, 'sr-only'))).map(text),
+          selected: find(p, e => e.attrs['aria-selected'] === 'true').map(e => e.attrs['data-tab']),
+          sentences: find(p, e => has(e, 'tab-empty')).map(e => `${e.attrs['data-part']}:${text(e)}`),
+          line: find(p, e => e.attrs['data-part'] === 'pipeline-empty' && !has(e, 'tab-empty')).map(text),
+          stepper: find(p, e => has(e, 'stepper')).length,
+          sections: find(p, e => e.tag === 'h4').length,
+          rawDiff: find(p, e => e.attrs['data-part'] === 'raw-diff').length,
+          task: find(p, e => e.attrs['data-own'] === 'task-body').length,
+        });
+        const out = {};
+        for (const [name, c] of Object.entries(cases)) {
+          out[name] = { tabs: panelTabs(c.item, c.card, null, []) };
+          for (const from of ['tasks', 'pipeline']) {
+            for (const tab of [null, 'task', 'progress', 'diff']) {
+              out[name][`${from}-${tab || 'first'}`] = view(detailPanel('k', c.item, c.card, { tab }, () => {}, [], async () => {}, null, null,
+                { from, tracker: c.tracker, taskTab: taskBody(), hash: null }));
+            }
+          }
+        }
+        console.log(JSON.stringify(out));
+
+        """;
+
+    private const string NoRunSentence = "No run yet. Triage this task or add it to the pool to start one.";
+    private const string NoChangeSentence = "No run yet, so there is no change to show.";
+    private const string TrackerSentence = "This work item has not been triaged or run here yet.";
+
+    private static string[] Strings(JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
+
+    // Every panel of one case, from both pages and on every tab: three tabs, the same marks, the right first tab.
+    private static void AssertThreeTabs(JsonElement c, string[] empty, string pipelineFirst)
+    {
+        Assert.Equal(["task", "progress", "diff"], Strings(c.GetProperty("tabs")));
+        foreach (var from in new[] { "tasks", "pipeline" })
+        {
+            foreach (var tab in new[] { "first", "task", "progress", "diff" })
+            {
+                var p = c.GetProperty($"{from}-{tab}");
+                string Label(string id, string label) => $"{id}:{label}{(empty.Contains(id) ? " (empty)" : "")}";
+                Assert.Equal(["task:Task", Label("progress", "Pipeline"), Label("diff", "System diff")], Strings(p.GetProperty("tabs")));
+                Assert.Equal(["button:tab:true", "button:tab:true", "button:tab:true"], Strings(p.GetProperty("roles")));
+                Assert.Equal(empty, Strings(p.GetProperty("empty")));
+                Assert.Equal(empty.Select(_ => " (empty)"), Strings(p.GetProperty("hidden")));
+                var first = from == "tasks" ? "task" : pipelineFirst;
+                Assert.Equal([tab == "first" ? first : tab], Strings(p.GetProperty("selected")));
+            }
+
+            Assert.Equal(1, c.GetProperty($"{from}-task").GetProperty("task").GetInt32());
+            Assert.Empty(c.GetProperty($"{from}-task").GetProperty("sentences").EnumerateArray());
+        }
+    }
+
+    private static void AssertOnlySentence(JsonElement panel, string part, string sentence)
+    {
+        Assert.Equal([$"{part}:{sentence}"], Strings(panel.GetProperty("sentences")));
+        Assert.Equal(0, panel.GetProperty("stepper").GetInt32());
+        Assert.Equal(0, panel.GetProperty("sections").GetInt32());
+        Assert.Equal(0, panel.GetProperty("rawDiff").GetInt32());
+    }
+
     [Fact]
-    public void A_task_that_never_went_through_the_pipeline_has_no_Pipeline_tab_on_either_page()
+    public void The_panel_never_renders_fewer_than_three_tabs()
+    {
+        if (RunPanel(Setup + Cases) is not { } r) return;
+        foreach (var name in new[] { "fresh", "pooled", "ran", "tracked" })
+        {
+            var c = r.GetProperty(name);
+            Assert.Equal(["task", "progress", "diff"], Strings(c.GetProperty("tabs")));
+            foreach (var from in new[] { "tasks", "pipeline" })
+            {
+                foreach (var tab in new[] { "first", "task", "progress", "diff" })
+                {
+                    Assert.Equal(3, c.GetProperty($"{from}-{tab}").GetProperty("tabs").GetArrayLength());
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void A_task_with_no_run_job_or_triage_shows_three_tabs_and_the_empty_ones_say_why()
+    {
+        if (RunPanel(Setup + Cases) is not { } r) return;
+        var c = r.GetProperty("fresh");
+        AssertThreeTabs(c, ["progress", "diff"], "task");
+        foreach (var from in new[] { "tasks", "pipeline" })
+        {
+            AssertOnlySentence(c.GetProperty($"{from}-progress"), "pipeline-empty", NoRunSentence);
+            AssertOnlySentence(c.GetProperty($"{from}-diff"), "diff-empty", NoChangeSentence);
+            Assert.Equal(["", "No run yet", "No run yet"], Strings(c.GetProperty($"{from}-task").GetProperty("titles")));
+        }
+    }
+
+    [Fact]
+    public void A_task_in_the_pool_with_no_run_has_the_steps_and_an_empty_System_diff_tab()
+    {
+        if (RunPanel(Setup + Cases) is not { } r) return;
+        var c = r.GetProperty("pooled");
+        AssertThreeTabs(c, ["diff"], "progress");
+        foreach (var from in new[] { "tasks", "pipeline" })
+        {
+            var progress = c.GetProperty($"{from}-progress");
+            Assert.Equal(1, progress.GetProperty("stepper").GetInt32());
+            Assert.Empty(progress.GetProperty("sentences").EnumerateArray());
+            Assert.Equal([NoRunSentence], Strings(progress.GetProperty("line")));
+            AssertOnlySentence(c.GetProperty($"{from}-diff"), "diff-empty", NoChangeSentence);
+        }
+    }
+
+    [Fact]
+    public void A_task_with_a_run_shows_three_full_tabs_and_keeps_its_first_tab()
+    {
+        if (RunPanel(Setup + Cases) is not { } r) return;
+        var c = r.GetProperty("ran");
+        AssertThreeTabs(c, [], "progress");
+        foreach (var from in new[] { "tasks", "pipeline" })
+        {
+            Assert.Equal(1, c.GetProperty($"{from}-progress").GetProperty("stepper").GetInt32());
+            Assert.Empty(c.GetProperty($"{from}-progress").GetProperty("line").EnumerateArray());
+            Assert.Equal(1, c.GetProperty($"{from}-diff").GetProperty("rawDiff").GetInt32());
+            Assert.Empty(c.GetProperty($"{from}-diff").GetProperty("sentences").EnumerateArray());
+            Assert.Equal(["", "", ""], Strings(c.GetProperty($"{from}-diff").GetProperty("titles")));
+        }
+    }
+
+    [Fact]
+    public void A_tracker_work_item_never_triaged_or_run_says_so_on_both_empty_tabs()
+    {
+        if (RunPanel(Setup + Cases) is not { } r) return;
+        var c = r.GetProperty("tracked");
+        AssertThreeTabs(c, ["progress", "diff"], "task");
+        foreach (var from in new[] { "tasks", "pipeline" })
+        {
+            AssertOnlySentence(c.GetProperty($"{from}-progress"), "pipeline-empty", TrackerSentence);
+            AssertOnlySentence(c.GetProperty($"{from}-diff"), "diff-empty", TrackerSentence);
+            Assert.Equal(["", "Not triaged or run here yet", "Not triaged or run here yet"], Strings(c.GetProperty($"{from}-task").GetProperty("titles")));
+        }
+    }
+
+    [Fact]
+    public void A_tracker_work_item_in_the_pool_with_no_run_gets_the_local_System_diff_sentence()
+    {
+        var r = RunPanel(Setup + """
+            const p = detailPanel('k', { id: 12, title: 'Twelve', lastRun: null }, card(), { tab: 'diff' }, () => {}, [], async () => {}, null, null, { from: 'tasks', tracker: true });
+            console.log(JSON.stringify({ sentences: find(p, e => has(e, 'tab-empty')).map(text) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal([NoChangeSentence], Strings(v.GetProperty("sentences")));
+    }
+
+    [Fact]
+    public void The_empty_tab_styles_use_tokens_and_the_phone_bar_scrolls_instead_of_wrapping()
+    {
+        var css = CssSheet.Load();
+        Assert.Equal("var(--faint)", css.Value(".rp .ptabs .ptab.empty", "color"));
+        Assert.Equal("var(--muted)", css.Value(".rp .ptabs .ptab.empty.active", "color"));
+        Assert.Equal("var(--text)", css.Value(".rp .ptabs .ptab.empty:hover", "color"));
+        Assert.Equal("6px", css.Value(".rp .ptabs .ptab.empty::after", "width"));
+        Assert.Equal("1.5px solid currentColor", css.Value(".rp .ptabs .ptab.empty::after", "border"));
+        Assert.Equal("var(--h-tab)", css.Value(".rp .ptabs .ptab", "min-height"));
+        Assert.Equal("2px solid var(--blue)", css.Value(".rp .ptabs .ptab:focus-visible", "outline"));
+        Assert.Equal("1px dashed var(--line)", css.Value(".pdetail-empty.tab-empty", "border"));
+        Assert.Equal("var(--radius-panel)", css.Value(".pdetail-empty.tab-empty", "border-radius"));
+        var bar = css.Where(s => s == ".rp .ptabs").SelectMany(x => x.Declarations).ToList(); // the phone rules are in a media block
+        Assert.Contains(bar, d => d.Property == "overflow-x" && d.Value == "auto");
+        Assert.Contains(bar, d => d.Property == "flex-wrap" && d.Value == "nowrap");
+    }
+
+    [Fact]
+    public void An_empty_tab_is_clickable_and_a_running_step_clears_the_Pipeline_mark()
     {
         var r = RunPanel(Setup + """
             const item = { id: 8, title: 'Eight', lastRun: null };
             const c = card({ outsideAutopilot: true });
-            const fromPipeline = info(detailPanel('k', item, c, { tab: null }, () => {}, [], async () => {}, null, null, { from: 'pipeline', taskTab: taskBody() }));
-            const fromTasks = info(detailPanel('k', item, c, { tab: 'progress' }, () => {}, [], async () => {}, null, null, { from: 'tasks', taskTab: taskBody() }));
-            const withSteps = panelTabs(item, c, { live: true, cost: { rows: [] } });
-            console.log(JSON.stringify({ fromPipeline, fromTasks, withSteps,
+            const state = { tab: null };
+            let repaints = 0;
+            const p = detailPanel('k', item, c, state, () => repaints++, [], async () => {}, null, null, { from: 'tasks', hash: null });
+            find(p, e => e.attrs['data-tab'] === 'diff')[0].listeners.click();
+            const running = detailPanel('k', item, c, { tab: null }, () => {}, [], async () => {}, { live: true, cost: { rows: [] } }, null, { from: 'pipeline' });
+            console.log(JSON.stringify({ chosen: state.tab, repaints,
+              empty: find(running, e => e.attrs['data-tab'] && has(e, 'empty')).map(e => e.attrs['data-tab']),
+              selected: find(running, e => e.attrs['aria-selected'] === 'true').map(e => e.attrs['data-tab']),
+              requested: resolveTab(item, c, 'diff', 'pipeline'),
               rest: [tabFromRest(['8', 'task']), tabFromRest(['8', 'diff']), tabFromRest(['8'])],
               hashes: [taskHash('k', 8, 'task'), taskHash('k', 8, 'progress'), taskHash('k', 8, 'diff')] }));
             """);
         if (r is not { } v) return;
-        foreach (var name in new[] { "fromPipeline", "fromTasks" })
-        {
-            Assert.Equal(["task:Task"], v.GetProperty(name).GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
-            Assert.Equal(["task"], v.GetProperty(name).GetProperty("selected").EnumerateArray().Select(x => x.GetString()));
-        }
-
+        Assert.Equal("diff", v.GetProperty("chosen").GetString());
+        Assert.Equal(1, v.GetProperty("repaints").GetInt32());
         // A running step makes it a pipeline task even before the card knows.
-        Assert.Equal(["task", "progress"], v.GetProperty("withSteps").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["diff"], Strings(v.GetProperty("empty")));
+        Assert.Equal(["progress"], Strings(v.GetProperty("selected")));
+        Assert.Equal("diff", v.GetProperty("requested").GetString());
         Assert.Equal("task", v.GetProperty("rest")[0].GetString());
         Assert.Equal("diff", v.GetProperty("rest")[1].GetString());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("rest")[2].ValueKind);
@@ -141,7 +324,7 @@ public sealed class SharedTaskPanelTests
     public void A_task_opened_by_address_beyond_the_loaded_list_still_gets_its_title_and_Pipeline_tab()
     {
         if (TasksHarness.Run("panel-missing") is not { } r) return;
-        Assert.Equal(["task", "progress"], r.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["task", "progress", "diff"], r.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("Task nine", r.GetProperty("title").GetString());
         Assert.Contains("GET /tasks/9/card", r.GetProperty("calls").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(1, r.GetProperty("lists").GetInt32());
@@ -151,7 +334,7 @@ public sealed class SharedTaskPanelTests
     public void The_Tasks_page_draws_its_detail_in_the_shared_panel_on_the_Task_tab()
     {
         if (TasksHarness.Run("panel") is not { } r) return;
-        Assert.Equal(["task"], r.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["task", "progress", "diff"], r.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("task", r.GetProperty("selected").GetString());
         Assert.True(r.GetProperty("hasForm").GetBoolean());
         Assert.Equal(1, r.GetProperty("panels").GetInt32());

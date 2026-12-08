@@ -973,9 +973,16 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* ===== The detail panel, GoOps look (#571, D-055): shared by the Pipeline and the Tasks page ===== */
 .rp { padding: 0 22px 24px; }
 .rp .ptabs { display: flex; align-items: flex-end; gap: 2px; margin: 0 -22px; padding: 4px 14px 0 22px; border-bottom: 1px solid var(--line); }
-.rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: 0; height: auto; cursor: pointer; }
+.rp .ptabs .ptab { font: 600 13px var(--sans); color: var(--muted); background: none; border: 0; border-radius: 0; border-bottom: 3px solid transparent; padding: 10px 12px 9px; margin-bottom: -1px; min-height: var(--h-tab); height: auto; white-space: nowrap; flex-shrink: 0; cursor: pointer; }
 .rp .ptabs .ptab:hover { color: var(--text); background: none; }
 .rp .ptabs .ptab.active { color: var(--text); border-bottom-color: var(--blue); }
+.rp .ptabs .ptab:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+/* An empty tab stays in the bar (D-123): a faint label and a hollow ring. */
+.rp .ptabs .ptab.empty { color: var(--faint); }
+.rp .ptabs .ptab.empty::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: 1px; }
+.rp .ptabs .ptab.empty.active { color: var(--muted); }
+.rp .ptabs .ptab.empty:hover { color: var(--text); }
+.pdetail-empty.tab-empty { margin: 16px 0 0; padding: 14px 16px; border: 1px dashed var(--line); border-radius: var(--radius-panel); font-size: 13px; color: var(--muted); }
 .rp .ptabs .end { margin-left: auto; display: flex; align-items: center; gap: 10px; padding-bottom: 7px; font-size: 12px; }
 .xbtn { all: unset; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--muted); cursor: pointer; }
 .xbtn:hover { background: var(--raised); color: var(--text); }
@@ -1112,7 +1119,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 @media (max-width: 640px) { .logview-files button { min-height: 44px; } }
 @media (max-width: 760px) {
   .rp { padding: 0 14px 18px; }
-  .rp .ptabs { margin: 0 -14px; padding-left: 10px; }
+  .rp .ptabs { margin: 0 -14px; padding-left: 10px; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; }
   .rp-head { flex-direction: column; }
   .rp-head .acts { margin-left: 0; }
   .stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 14px; }
