@@ -136,6 +136,8 @@ the job tries again at the same time on the next day. Windows may not start it o
 be installed, the run says so and you start the pool by hand. **Resume now** only lifts the pause; if no pool run
 is working, start it with **Run pool**.
 
+**One slot stops them all** (ADR 0127). The pause is checked right before every Claude Code step, so once one slot meets the limit no other slot starts a step until the reset time. A shorter pause that comes later (an overload, a helper failure) never shortens it, and a run that failed with the limit does not count against the task's run budget.
+
 **What you see while it lasts** (D-063). A step the limit ended reads "Paused: usage limit, resumes at 19:00" in
 amber, not "failed", and uses no retry. The pause event and the report give the length ("until 19:00, 158
 minutes"). Every page has a banner under the header with the account, the reset time, a countdown, **Resume now**

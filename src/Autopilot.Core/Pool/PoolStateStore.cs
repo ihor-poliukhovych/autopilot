@@ -964,9 +964,21 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void Pause(string reason, DateTimeOffset? retryAt, DateTimeOffset at)
     {
         // A pause a person asked for is only lifted by a person.
-        if (CurrentPause() is { } existing && IsPersonPause(existing))
+        var existing = CurrentPause();
+        if (existing is not null && IsPersonPause(existing))
         {
             return;
+        }
+
+        // ADR 0127: a usage limit pause holds until its reset time. A shorter pause that comes after it (an overload,
+        // a helper failure, a budget) never replaces it; a later usage limit message only moves the end later.
+        if (existing is { IsUsageLimit: true, RetryAt: { } holdsUntil } && holdsUntil > at)
+        {
+            var isUsageLimit = string.Equals(reason, Evals.UsageLimit.Reason, StringComparison.Ordinal);
+            if (!isUsageLimit || retryAt is not { } later || later <= holdsUntil)
+            {
+                return;
+            }
         }
 
         using var connection = workspace.Open();

@@ -638,6 +638,14 @@ public sealed class PoolRunner(
             {
                 var config = _options.Config();
                 var now = clock.GetUtcNow();
+
+                // ADR 0127: this is the last place before every Claude Code step (triage, implement, retry, research, master).
+                // While a usage limit pause holds, no step starts and no run is counted, whichever slot got here first.
+                if (state?.CurrentPause() is { IsUsageLimit: true, RetryAt: { } holdsUntil } limited && holdsUntil > now)
+                {
+                    return UsageLimit.PausedText(limited.RetryAt, clock.LocalTimeZone);
+                }
+
                 if (config.Budget.MaxAgentRuns is { } max)
                 {
                     var used = state?.AgentRunsInLastDay(now) ?? agentRuns;
@@ -2323,6 +2331,12 @@ public sealed class PoolRunner(
                     if (failure.Environment)
                     {
                         // Not signed in, claude missing, usage limit: the run stops once, as for the implementer.
+                        // ADR 0127: a usage limit gives back the reserved research run too.
+                        if (UsageLimit.IsUsageLimit(ex.Message))
+                        {
+                            _options.State?.ReleaseAgentRun(id, "research");
+                        }
+
                         return InfrastructurePause(ex.Message, config) ?? Pause(id, failure.Reason, config);
                     }
 
