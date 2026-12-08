@@ -117,10 +117,10 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0099](0099-related-projects-are-read-only-copies-at-the-base-branch.md) | Related projects are read-only copies at the base branch | accepted | 2026-12-08 |
 | [0100](0100-tests-and-foreign-migrations-cannot-touch-the-live-workspace-database.md) | Tests and foreign migrations cannot touch the live workspace database | accepted | 2026-12-08 |
 | [0094](0094-tracker-work-items-are-grouped-under-their-parents.md) | Tracker work items are grouped under their parents | accepted | 2026-12-08 |
-| [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 | [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |
 | [0096](0096-a-planner-proposes-depends-on-links-and-code-refuses-circles.md) | A planner proposes depends-on links and code refuses circles | accepted | 2026-12-08 |
 | [0101](0101-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md) | The GitHub intake is a built-in automation, not a part of the pool loop | accepted | 2026-12-08 |
+| [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
