@@ -107,4 +107,34 @@ public sealed class NamingTemplatesTests
         var problems = ConfigLoader.Validate(Config(pr: template));
         Assert.Contains(problems, p => p.StartsWith("prTitleTemplate", StringComparison.Ordinal) && p.Contains("unbalanced", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void Pipeline_commit_uses_the_commit_template_in_both_rounds()
+    {
+        var config = Config(commit: "{type}: {subject} #{id}");
+        Assert.Equal("feat: Add Retry to the Upload client! #185", NamingTemplates.Commit(config, Item(), 1));
+        Assert.Equal("feat: address review findings #185", NamingTemplates.Commit(config, Item(), 2));
+    }
+
+    [Fact]
+    public void Pull_request_title_override_renders_the_template_over_the_commit_style()
+    {
+        var config = new AutopilotConfig { CommitStyle = CommitStyles.Conventional, PrTitleTemplate = "#{id} {title}" };
+        Assert.Equal("#185 Add Retry to the Upload client!", NamingTemplates.PullRequestTitleOverride(config, Item()));
+    }
+
+    [Fact]
+    public void Pull_request_title_override_without_a_template_follows_the_commit_style()
+    {
+        var item = Item("Fix the cart total", "bug");
+        Assert.Equal(CommitMessages.PullRequestTitle(CommitStyles.Conventional, item),
+            NamingTemplates.PullRequestTitleOverride(new AutopilotConfig { CommitStyle = CommitStyles.Conventional }, item));
+        Assert.Null(NamingTemplates.PullRequestTitleOverride(new AutopilotConfig { CommitStyle = CommitStyles.Plain }, item));
+    }
+
+    [Fact]
+    public void Pull_request_title_override_ignores_a_blank_template()
+    {
+        Assert.Null(NamingTemplates.PullRequestTitleOverride(new AutopilotConfig { CommitStyle = CommitStyles.Plain, PrTitleTemplate = "  " }, Item()));
+    }
 }
