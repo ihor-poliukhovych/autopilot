@@ -118,7 +118,7 @@ public static partial class WriteBackTemplate
             "event" => evt.Event,
             "state" => evt.Event,
             "branch" => evt.Branch ?? string.Empty,
-            "pullRequest" => evt.PullRequest ?? string.Empty,
+            "pullRequest" => evt.PullRequest ?? evt.MergedPullRequest ?? string.Empty,
             "reason" => evt.Reason ?? string.Empty,
             "commit" => evt.Commit ?? string.Empty,
             "baseBranch" => evt.BaseBranch ?? string.Empty,
@@ -271,7 +271,7 @@ public sealed class TrackerWriteBackService(
 
             var title = evt.Title ?? string.Empty;
             var comment = string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, title, evt);
-            if (skip is null && WriteBackTemplate.UsesPullRequest(rule.Comment) && string.IsNullOrWhiteSpace(evt.PullRequest))
+            if (skip is null && WriteBackTemplate.UsesPullRequest(rule.Comment) && string.IsNullOrWhiteSpace(evt.PullRequest ?? evt.MergedPullRequest))
             {
                 skip = "the event has no link to the pull request for {pullRequest}";
             }

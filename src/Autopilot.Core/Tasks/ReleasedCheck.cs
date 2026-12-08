@@ -4,7 +4,7 @@ using Autopilot.Core.Git;
 namespace Autopilot.Core.Tasks;
 
 /// <summary>What one released check did: the tasks it closed and why the fetch did not happen, when it did not.</summary>
-public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, string? FetchNote)
+public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, string? FetchNote, string? PullRequestNote = null)
 {
     /// <summary>One line for the command output, or null when nothing was closed.</summary>
     public string? Line => Closed.Count == 0
@@ -13,8 +13,8 @@ public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, str
 }
 
 /// <summary>
-/// The built-in <c>released-check</c> of ADR 0110, section 4: fetch the base branch (not more often than about every five
-/// minutes unless forced), find the open tasks whose work is in it, write <c>released</c> and then <c>closed(released)</c> for
+/// The built-in <c>released-check</c> of ADR 0110, section 4: fetch the base branch and list its pull requests (not more often than about every five
+/// minutes unless forced; one list call for the whole project, ADR 0121), find the open tasks whose work is in it, write <c>released</c> and then <c>closed(released)</c> for
 /// each. It runs Autopilot's own code: no agent run, no model cost. <c>schedule tick</c> and <c>pool integration merge</c> call it,
 /// and so does <c>task close-merged</c> through the same <see cref="MergedTaskCloser"/>.
 /// </summary>
@@ -32,7 +32,8 @@ public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToke
     public async Task<ReleasedCheckResult> RunAsync(bool force, CancellationToken ct = default)
     {
         string? note = null;
-        if (force || FetchDue())
+        var fetchDue = force || FetchDue();
+        if (fetchDue)
         {
             var result = await fetch(ct).ConfigureAwait(false);
             if (result.Succeeded)
@@ -46,13 +47,13 @@ public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToke
             }
         }
 
-        var found = await closer.FindAsync(ct).ConfigureAwait(false);
+        var found = await closer.FindAsync(ct, lookupPullRequests: fetchDue).ConfigureAwait(false);
         if (found.Count > 0)
         {
             await closer.CloseAsync(found, ct).ConfigureAwait(false);
         }
 
-        return new ReleasedCheckResult(found, note);
+        return new ReleasedCheckResult(found, note, closer.PullRequestNote);
     }
 
     private bool FetchDue()

@@ -40,7 +40,8 @@ public sealed class MergedTaskOperations
             () => scope.Jobs.List().Where(j => j.IsActive).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal),
             new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
             () => scope.Settings.Read().Config.Intake.Github,
-            () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl),
+            () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl,
+            await GhTaskPullRequests.ForRepositoryAsync(root, config.Remote, ct).ConfigureAwait(false)),
             config.BaseBranch);
     }
 }

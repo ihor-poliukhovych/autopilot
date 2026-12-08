@@ -137,6 +137,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0118](0118-a-project-can-keep-its-knowledge-in-the-workspace-instead-of-the-repository.md) | A project can keep its knowledge in the workspace instead of the repository | accepted | 2026-12-08 |
 | [0117](0117-a-research-run-reads-only-private-folders-a-person-approved-in-the-workspace.md) | A research run reads only private folders a person approved in the workspace | accepted | 2026-12-08 |
 | [0119](0119-an-auto-accepted-code-style-rule-goes-into-the-workspace-knowledge-store.md) | An auto-accepted code style rule goes into the workspace knowledge store | accepted | 2026-12-08 |
+| [0121](0121-a-merged-pull-request-titled-with-the-task-number-also-counts-as-released.md) | A merged pull request titled with the task number also counts as released | proposed | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
