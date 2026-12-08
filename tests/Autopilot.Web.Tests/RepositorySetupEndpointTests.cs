@@ -48,6 +48,10 @@ public sealed class RepositorySetupEndpointTests
                 }
             }
 
+            // Adding the project already ran the auto setup (ADR 0105) on the repository as it was then, and it settled the
+            // conventions and repository files items. These tests start from the open items, so put that setup back.
+            ProjectAutoSetupRunner.Undo(new ProjectRegistry(f.Ui.Workspace), "demo");
+
             f._app = WebUi.Build(f.Ui.Options, b =>
             {
                 b.WebHost.UseTestServer();
