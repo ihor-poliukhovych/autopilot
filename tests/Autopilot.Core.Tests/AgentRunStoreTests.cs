@@ -102,8 +102,8 @@ public sealed class AgentRunStoreTests : IDisposable
         using var connection = _workspace.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(version) FROM schema_version";
-        Assert.Equal(27L, Convert.ToInt64(command.ExecuteScalar()));
-        Assert.Equal(27, Ws.LatestVersion);
+        Assert.Equal(29L, Convert.ToInt64(command.ExecuteScalar()));
+        Assert.Equal(29, Ws.LatestVersion);
     }
 
     [Fact]

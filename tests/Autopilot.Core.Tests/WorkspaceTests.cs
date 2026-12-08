@@ -62,7 +62,8 @@ public sealed class WorkspaceTests : IDisposable
         using var reader = command.ExecuteReader();
         Assert.True(reader.Read());
         Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(1));
-        Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(0));
+        // One row per migration file; numbers may skip while two branches each add one.
+        Assert.Equal(typeof(Workspace.Workspace).Assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
         Assert.True(File.Exists(workspace.DatabasePath));
     }
 
@@ -95,7 +96,7 @@ public sealed class WorkspaceTests : IDisposable
         + "ALTER TABLE schedules DROP COLUMN unattended; ALTER TABLE schedules DROP COLUMN last_started_at; "
         + "ALTER TABLE tasks DROP COLUMN parent_number; "
         + "ALTER TABLE pool_overrides DROP COLUMN answer_human_questions; ALTER TABLE pool_overrides DROP COLUMN stay_human; "
-        + "ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; ALTER TABLE kb_proposals DROP COLUMN rewrite_reason; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; "
+        + "ALTER TABLE kb_proposals DROP COLUMN base_commit; ALTER TABLE kb_proposals DROP COLUMN revision; ALTER TABLE kb_proposals DROP COLUMN edited; ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; ALTER TABLE kb_proposals DROP COLUMN rewrite_reason; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; "
         + "DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ";
 
     [Fact]

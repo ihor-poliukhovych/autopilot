@@ -165,7 +165,7 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
-    public void A_proposal_that_no_longer_fits_its_file_says_why_and_offers_Reject_only()
+    public void A_proposal_that_no_longer_fits_its_file_says_why_and_offers_Reject_and_Refresh()
     {
         if (Run("stale") is not { } r) return;
         Assert.Equal("Out of date: change “Coding style”", r.GetProperty("title").GetString());
@@ -173,7 +173,71 @@ public sealed class KnowledgePageTests
         Assert.Contains("hunk 1 does not match the file", r.GetProperty("why").GetString());
         Assert.False(r.GetProperty("accept").GetBoolean(), "a proposal that cannot apply has no Accept");
         Assert.True(r.GetProperty("reject").GetBoolean());
-        Assert.Equal("bt p", r.GetProperty("rejectClass").GetString()); // #859: the open proposal's only step is the blue one
+        Assert.Equal("bt", r.GetProperty("rejectClass").GetString()); // #859: Refresh is the open proposal's blue step
+    }
+
+    [Fact]
+    public void Refresh_shows_a_spinner_then_turns_the_item_into_a_normal_change_with_Accept_and_keeps_it_unchanged_on_an_error()
+    {
+        if (Run("refresh") is not { } r) return;
+        var before = r.GetProperty("before");
+        Assert.Contains("Refresh rebuilds the change on the current file.", before.GetProperty("why").GetString());
+        Assert.Equal(["Reject", "Refresh"], Strings(before.GetProperty("buttons")));
+        Assert.Equal("bt p", before.GetProperty("refreshClass").GetString());
+        Assert.False(before.GetProperty("accept").GetBoolean());
+        var failed = r.GetProperty("failed");
+        Assert.Equal("Cannot refresh: No earlier version was found.", failed.GetProperty("toast").GetString());
+        Assert.Equal(["Reject", "Refresh"], Strings(failed.GetProperty("buttons")));
+        var refreshing = r.GetProperty("refreshing");
+        Assert.Equal("Refreshing on the current file", refreshing.GetProperty("status").GetString());
+        Assert.Equal("true", refreshing.GetProperty("busy").GetString());
+        var after = r.GetProperty("after");
+        Assert.Equal("Change “Coding style”", after.GetProperty("title").GetString());
+        Assert.Equal(["Reject", "Accept"], Strings(after.GetProperty("buttons")));
+        Assert.True(after.GetProperty("rev").GetBoolean());
+        Assert.Contains("refreshed", after.GetProperty("meta").GetString());
+        Assert.True(after.GetProperty("focusOnAccept").GetBoolean());
+        Assert.EndsWith("Refreshed docs/knowledge/coding-style.md. You can accept it now.", after.GetProperty("toast").GetString());
+        Assert.Equal(0, after.GetProperty("noAcceptCallYet").GetInt32()); // no proposal changes without a click
+    }
+
+    [Theory]
+    [InlineData("conflict", "Conflicts with the file: change “Coding style”", "The same lines changed in the file since this was written.", "The diff does not apply")]
+    [InlineData("malformed", "Needs a rewrite: change “Coding style”", "Edit and accept shows its added lines next to the file.", "+new line")]
+    public void A_conflicting_or_malformed_proposal_offers_Edit_and_accept_with_the_proposed_lines_and_saves_the_edited_text(string scenario, string title, string why, string side)
+    {
+        if (Run(scenario) is not { } r) return;
+        var bar = r.GetProperty("bar");
+        Assert.Equal(title, bar.GetProperty("title").GetString());
+        Assert.Contains(why, bar.GetProperty("why").GetString());
+        Assert.Equal(["Reject", "Edit and accept"], Strings(bar.GetProperty("buttons")));
+        Assert.False(bar.GetProperty("refresh").GetBoolean());
+        Assert.False(bar.GetProperty("accept").GetBoolean());
+        Assert.Equal("bt p", bar.GetProperty("editClass").GetString());
+        var opened = r.GetProperty("opened");
+        Assert.Equal("Edit and accept", opened.GetProperty("heading").GetString());
+        Assert.Equal("No changes", opened.GetProperty("state").GetString());
+        Assert.Equal("Text of docs/knowledge/coding-style.md", opened.GetProperty("label").GetString());
+        Assert.Equal("current file\n", opened.GetProperty("value").GetString());
+        Assert.Contains(scenario == "malformed" ? side : "-a", opened.GetProperty("side").GetString());
+        Assert.Equal("0", opened.GetProperty("sideTab").GetString());
+        Assert.True(opened.GetProperty("focus").GetBoolean());
+        Assert.True(opened.GetProperty("queueHidden").GetBoolean());
+        Assert.Equal("Unsaved changes", r.GetProperty("dirty").GetString());
+        Assert.Equal("edited file\n", r.GetProperty("body").GetProperty("text").GetString());
+        Assert.Equal("v1", r.GetProperty("body").GetProperty("version").GetString());
+        Assert.True(r.GetProperty("editorGone").GetBoolean());
+        Assert.Contains("Applied docs/knowledge/coding-style.md (edited).", r.GetProperty("toast").GetString());
+    }
+
+    [Fact]
+    public void Reject_is_offered_and_works_on_out_of_date_rewrite_refreshed_conflict_malformed_and_new_entry_proposals()
+    {
+        if (Run("reject-all") is not { } r) return;
+        Assert.All(r.GetProperty("shown").EnumerateArray(), c => Assert.Contains("Reject", Strings(c.GetProperty("buttons"))));
+        Assert.Equal(["1", "2", "3", "4", "5", "6"], Strings(r.GetProperty("rejected")));
+        Assert.Equal(6, r.GetProperty("rejectCalls").GetArrayLength());
+        Assert.Equal(0, r.GetProperty("left").GetInt32());
     }
 
     [Fact]

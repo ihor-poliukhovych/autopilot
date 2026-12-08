@@ -71,6 +71,8 @@ class FakeElement extends FakeNode {
 class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
 
 const toasts = new FakeElement('div');
+const toastLog = [];
+{ const original = toasts.append.bind(toasts); toasts.append = (...items) => { for (const t of items) toastLog.push(t.textContent); original(...items); }; }
 const dialog = new FakeElement('dialog');
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
@@ -763,6 +765,97 @@ switch (scenario) {
       systemSummaries: rows.filter(r => r.hasClass('tree-entry') && !r.dataset.path.startsWith('docs/')).filter(r => r.querySelector('.kb-entry-summary')).length,
       systemRows: rows.filter(r => !r.dataset.path?.startsWith('docs/') && r.hasClass('tree-entry')).length,
     };
+    break;
+  }
+  case 'refresh': {
+    const stale = { id: 4, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,2 +1,2 @@\n-a\n+b\n c', reason: 'Task 9 changed the style.', cannotApply: 'The diff does not apply: hunk 1 does not match the file.', revision: 1, sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' };
+    let items = [stale];
+    let finish = null;
+    let fail = false;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/proposals': () => [200, items],
+      'POST /projects/demo/kb/proposals/4/refresh': () => (fail ? [409, { error: 'No earlier version was found.' }]
+        : new Promise(r => { finish = () => { items = [{ ...stale, diff: '@@ -1,2 +1,2 @@\n-a\n+b\n d', cannotApply: null, revision: 2, refreshedAt: new Date().toISOString() }]; r([200, { refresh: 'merged' }]); }; })),
+      'POST /projects/demo/kb/proposals/4/accept': () => [200, { update: { mode: 'working-tree' } }],
+    };
+    const view = await page();
+    const card = () => part(view, 'kb-proposals').querySelector('section');
+    const names = () => card().querySelectorAll('button.bt').map(b => b.textContent);
+    const before = { title: card().querySelector('.kb-prop-title').textContent, why: card().querySelector('.kb-nb-why').textContent, buttons: names(),
+      refreshClass: part(view, 'kb-refresh').className, accept: part(view, 'kb-accept') !== null };
+    fail = true;
+    part(view, 'kb-refresh').click();
+    await tick();
+    const failed = { toast: toastLog.join('|'), buttons: names(), calls: calls.filter(c => c.path.endsWith('/refresh')).length };
+    fail = false;
+    part(view, 'kb-refresh').click();
+    await tick();
+    const refreshing = { status: part(view, 'kb-prop-busy')?.textContent ?? null, busy: card().getAttribute('aria-busy'), refreshGone: part(view, 'kb-refresh') === null };
+    finish();
+    await tick();
+    const after = { title: card().querySelector('.kb-prop-title').textContent, why: card().querySelector('.kb-nb-why')?.textContent ?? null, buttons: names(),
+      meta: card().querySelector('.kb-prop-meta').textContent, rev: card().querySelector('.kb-prop-rev') !== null,
+      focusOnAccept: globalThis.document.activeElement === part(view, 'kb-accept'), toast: toastLog.join('|'), noAcceptCallYet: calls.filter(c => c.path.endsWith('/accept')).length };
+    result = { before, failed, refreshing, after };
+    break;
+  }
+  case 'conflict':
+  case 'malformed': {
+    const malformed = scenario === 'malformed';
+    const item = { id: 5, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,1 +1,1 @@\n-a\n+new line', reason: 'r', cannotApply: malformed ? 'The diff is malformed near \'x\'.' : 'The diff does not apply.',
+      malformed, conflict: !malformed, addedLines: ['new line'], revision: 1, sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' };
+    let items = [item];
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/proposals': () => [200, items],
+      'GET /projects/demo/kb/proposals/5/edit': () => [200, { path: item.targetPath, text: 'current file\n', version: 'v1', diff: item.diff, addedLines: ['new line'], malformed }],
+      'POST /projects/demo/kb/proposals/5/edit-accept': () => { items = []; return [200, { status: 'accepted', update: { mode: 'working-tree' } }]; },
+    };
+    const view = await page();
+    const card = part(view, 'kb-proposals').querySelector('section');
+    const buttons = card.querySelectorAll('button.bt').map(b => b.textContent);
+    const bar = { title: card.querySelector('.kb-prop-title').textContent, why: card.querySelector('.kb-nb-why').textContent, buttons, refresh: part(view, 'kb-refresh') !== null, accept: part(view, 'kb-accept') !== null,
+      editClass: part(view, 'kb-edit-accept').className };
+    part(view, 'kb-edit-accept').click();
+    await tick();
+    const editor = part(view, 'kb-editor');
+    const text = editor.querySelector('textarea');
+    const side = part(view, 'kb-merge-proposed');
+    const opened = { heading: editor.querySelector('h1').textContent, state: part(editor, 'kb-unsaved').textContent, label: text.getAttribute('aria-label'), value: text.value,
+      side: side.textContent, sideTab: side.getAttribute('tabindex'), focus: globalThis.document.activeElement === text, queueHidden: part(view, 'kb-proposals-view').hidden };
+    text.value = 'edited file\n';
+    text.fire('input');
+    const dirty = part(editor, 'kb-unsaved').textContent;
+    editor.fire('submit');
+    await tick();
+    const body = calls.find(c => c.path.endsWith('/edit-accept'))?.body ?? null;
+    result = { bar, opened, dirty, body, queueAfter: part(view, 'kb-proposals-view').hidden, editorGone: part(view, 'kb-editor') === null, toast: toastLog.join('|') };
+    break;
+  }
+  case 'reject-all': {
+    const base = { kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,1 +1,1 @@\n-a\n+b', reason: 'r', sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z', revision: 1 };
+    let items = [
+      { ...base, id: 1, cannotApply: 'The diff does not apply.' },
+      { ...base, id: 2, needsRewrite: true, rewriteReason: 'It names files the branch does not have.' },
+      { ...base, id: 3, revision: 2, refreshedAt: '2026-12-02T00:00:00Z' },
+      { ...base, id: 4, cannotApply: 'The diff does not apply.', conflict: true },
+      { ...base, id: 5, cannotApply: 'The diff is malformed.', malformed: true },
+      { id: 6, kind: 'NewEntry', targetPath: 'docs/knowledge/n.md', content: '# N', reason: 'r', cannotApply: 'exists already.', sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' },
+    ];
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, items] };
+    for (const p of items) routes[`POST /projects/demo/kb/proposals/${p.id}/reject`] = () => { items = items.filter(x => x.id !== p.id); return [200, { status: 'rejected' }]; };
+    const view = await page();
+    const cards = () => part(view, 'kb-proposals').querySelectorAll('section');
+    const shown = cards().map(c => ({ id: c.dataset.id, buttons: c.querySelectorAll('button.bt').map(b => b.textContent) }));
+    const rejected = [];
+    for (let i = 0; i < 6; i++) {
+      const c = cards()[0];
+      rejected.push(c.dataset.id);
+      c.querySelector('[data-part="kb-reject"]').click();
+      await tick();
+    }
+    result = { shown, rejected, rejectCalls: calls.filter(c => c.path.endsWith('/reject')).map(c => c.path), left: cards().length };
     break;
   }
   default:

@@ -286,6 +286,9 @@ internal static class Endpoints
         kb.MapGet("/", (string key, ProjectScopes p, KbOperations k, CancellationToken ct) => k.PendingAsync(p.Get(key), ct));
         kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.AcceptAsync(p.Get(key), id, ct));
         kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
+        kb.MapPost("/{id:long}/refresh", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.RefreshAsync(p.Get(key), id, ct));
+        kb.MapGet("/{id:long}/edit", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.EditAsync(p.Get(key), id, ct));
+        kb.MapPost("/{id:long}/edit-accept", (string key, long id, EditAcceptBody b, ProjectScopes p, KbOperations k, CancellationToken ct) => k.EditAcceptAsync(p.Get(key), id, b.Text, b.Version, ct));
 
         // ----- knowledge base: reads show what is pending in the kb/updates pull request (ADR 0030) -----
         project.MapGet("/kb/tree", (string key, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Tree(v.Scope)));

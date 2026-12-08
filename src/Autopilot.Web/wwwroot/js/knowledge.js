@@ -150,7 +150,7 @@ export async function render(ctx) {
       clear(pane);
       announce.textContent = 'Knowledge proposals';
       const titles = new Map(page.entries.map(e => [e.path, e.title]));
-      await renderProposals({ view: pane, key, titles, changed: loadTree, onCount: n => { if (n !== null) showWaiting(n); } });
+      await renderProposals({ view: pane, key, titles, changed: loadTree, onCount: n => { if (n !== null) showWaiting(n); }, onDirty: dirty => { page.dirty = dirty; } });
       return;
     }
     let entry;
