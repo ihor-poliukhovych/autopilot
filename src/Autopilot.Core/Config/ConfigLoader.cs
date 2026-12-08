@@ -495,16 +495,31 @@ public static class ConfigLoader
 
         foreach (var (name, rule) in writeBack.Events ?? new Dictionary<string, WriteBackRule>())
         {
-            if (!SyncEvents.All.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            if (!SyncEvents.WriteBack.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
             {
-                problems.Add($"sync.writeBack.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.All)}.");
+                problems.Add($"sync.writeBack.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.WriteBack)}.");
                 continue;
             }
 
             if (rule is null || rule.IsEmpty)
             {
-                problems.Add($"sync.writeBack.events.{name} writes nothing. Set comment, tag or state, or remove the event.");
+                problems.Add($"sync.writeBack.events.{name} writes nothing. Set comment, tag, state or close, or remove the event.");
                 continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(rule.Close) && !WriteBackCloseReasons.All.Contains(rule.Close.Trim(), StringComparer.Ordinal))
+            {
+                problems.Add($"sync.writeBack.events.{name}.close is \"{rule.Close}\". Use one of: {string.Join(", ", WriteBackCloseReasons.All)}.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(rule.Source) && rule.Source.Trim() is not ("github" or "azure-devops"))
+            {
+                problems.Add($"sync.writeBack.events.{name}.source is \"{rule.Source}\". Use github or azure-devops, or leave it out.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(rule.Close) && string.Equals(rule.Source?.Trim(), "azure-devops", StringComparison.Ordinal))
+            {
+                problems.Add($"sync.writeBack.events.{name}.close cannot be used for azure-devops, which has no generic close. Set state to the tracker's own state name.");
             }
 
             foreach (var unknown in Autopilot.Core.Sync.WriteBackTemplate.UnknownPlaceholders(rule.Comment))

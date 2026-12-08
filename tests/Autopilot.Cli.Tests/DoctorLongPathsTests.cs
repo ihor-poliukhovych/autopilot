@@ -11,6 +11,9 @@ public sealed class DoctorLongPathsTests
     {
         public List<(string Repo, string Key)> Calls { get; } = [];
 
+        /// <summary>The reads of core.longpaths; doctor also reads other keys (remote, user) for its other checks.</summary>
+        public List<(string Repo, string Key)> LongPathsCalls => Calls.Where(c => c.Key == "core.longpaths").ToList();
+
         public Task<string?> ReadAsync(string repo, string key, CancellationToken ct)
         {
             Calls.Add((repo, key));
@@ -58,7 +61,7 @@ public sealed class DoctorLongPathsTests
         var check = Assert.Single(results, r => r.Name == DoctorCommand.LongPathsCheckName);
         Assert.Equal(CheckStatus.Ok, check.Status);
         Assert.Contains("OK    git longpaths:", output, StringComparison.Ordinal);
-        var call = Assert.Single(reader.Calls);
+        var call = Assert.Single(reader.LongPathsCalls);
         Assert.Equal("core.longpaths", call.Key);
         Assert.Equal(Path.GetFullPath(repo.Root).TrimEnd('\\', '/'), Path.GetFullPath(call.Repo).TrimEnd('\\', '/'), ignoreCase: true);
     }
@@ -102,7 +105,7 @@ public sealed class DoctorLongPathsTests
 
         var check = Assert.Single(results, r => r.Name == DoctorCommand.LongPathsCheckName);
         Assert.Equal(CheckStatus.Skip, check.Status);
-        Assert.Empty(reader.Calls);
+        Assert.Empty(reader.LongPathsCalls);
     }
 
     [Fact]
@@ -113,7 +116,7 @@ public sealed class DoctorLongPathsTests
         var check = await DoctorCommand.LongPathsCheckAsync(null, isWindows: true, reader.ReadAsync, CancellationToken.None);
 
         Assert.Equal(CheckStatus.Skip, check.Status);
-        Assert.Empty(reader.Calls);
+        Assert.Empty(reader.LongPathsCalls);
     }
 
     [Fact]

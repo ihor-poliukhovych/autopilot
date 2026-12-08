@@ -264,7 +264,8 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
-                Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
+                Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.TaskEventPublisher(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key)),
+                    new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
                     () => ReadSync().Sync.OnChange,
                     () => ReadSync().PassEnvironment,
                     number => target.LocalTasks?.Get(number),
@@ -749,6 +750,12 @@ internal static class PoolUnattendedCommands
             {
                 var result = await service.MergeFinalPrAsync(context.IntegrationRun, ct).ConfigureAwait(false);
                 await (result.Merged ? context.Out : context.Error).WriteLineAsync(result.Message).ConfigureAwait(false);
+                if (result.Merged)
+                {
+                    // ADR 0110, section 4: right after the final merge, fetch the base and close what reached it (no agent run).
+                    await ReleasedCheckHost.RunAsync(context, options.Resolve(parse), force: true, ct).ConfigureAwait(false);
+                }
+
                 return result.Merged ? ExitCodes.Ok : ExitCodes.Failure;
             }
             catch (GitException ex)

@@ -44,6 +44,9 @@ public sealed class PoolRunHistoryStore(Workspace.Workspace workspace)
             ("$e", record.EndState.ToString()), ("$b", record.IntegrationBranch), ("$u", record.FinalPrUrl),
             ("$d", record.Done), ("$rj", record.Rejected), ("$pk", record.Parked), ("$nh", record.NeedsHuman),
             ("$a", record.AgentRuns), ("$w", record.WeeklyLimitShare), ("$rp", record.Report));
+        Sync.TaskEventLog.For(workspace, record.ProjectKey).RecordProject(Sync.TaskEventNames.PoolRunFinished, record.RunId,
+            e => e with { Result = $"{record.EndState}, {record.Done} done, {record.Parked} parked", PullRequest = record.FinalPrUrl, IntegrationBranch = record.IntegrationBranch },
+            record.FinishedAt);
     }
 
     /// <summary>The runs of a project, newest first.</summary>

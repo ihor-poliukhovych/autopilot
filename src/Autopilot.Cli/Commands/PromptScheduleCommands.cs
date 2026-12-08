@@ -120,9 +120,11 @@ internal static class PromptScheduleCommands
         var limit = new Option<int?>("--time-limit") { Description = $"Minutes after which a run is stopped (default {PromptSchedule.DefaultTimeLimitMinutes})." };
         var why = new Option<string?>("--why") { Description = "Once-only: why this exists. Put at the top of the prompt." };
         var nextStep = new Option<string?>("--next-step") { Description = "Once-only: what the agent should do. Put at the top of the prompt." };
-        var onEvent = new Option<string?>("--on-event") { Description = $"Run on an event instead of a time: {ScheduleEventKinds.TaskLabelled}, {ScheduleEventKinds.PoolRunFinished} or {ScheduleEventKinds.TaskRunFailed}." };
-        var eventLabel = new Option<string?>("--label") { Description = $"The label of a {ScheduleEventKinds.TaskLabelled} trigger." };
-        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel };
+        var onEvent = new Option<string?>("--on-event") { Description = $"Run on an event instead of a time: {string.Join(", ", ScheduleEventKinds.All)}." };
+        var eventLabel = new Option<string?>("--label") { Description = $"The label of a {ScheduleEventKinds.TaskLabelled} trigger; for another event only tasks with this label fire it." };
+        var eventSource = new Option<string?>("--source") { Description = "Only events of tasks from this source: github, azure-devops or local." };
+        var eventReason = new Option<string?>("--reason") { Description = "Only events with this reason (task-closed, task-parked, task-failed, task-needs-human)." };
+        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason };
         command.SetAction(async (parse, ct) =>
         {
             var jobs = Jobs(options, parse, context);
@@ -153,6 +155,8 @@ internal static class PromptScheduleCommands
                 NextStep = parse.GetValue(nextStep),
                 EventKind = parse.GetValue(onEvent),
                 EventLabel = parse.GetValue(eventLabel),
+                EventSource = parse.GetValue(eventSource),
+                EventReason = parse.GetValue(eventReason),
             }, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Added schedule {added.Id}: {added.When}, off.").ConfigureAwait(false);
             return ExitCodes.Ok;
@@ -269,9 +273,12 @@ internal static class PromptScheduleCommands
         return new ScheduledPromptRunner(store, agent, target.RepoRoot, Path.Combine(workspace.ProjectFolder(projectKey), "schedule-runs"), config.Roles.Implementer.AllowedCommands,
             buildFolder: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), projectKey: projectKey, workspaceRoot: workspace.Root,
             readOnlyFolders: [Path.GetFullPath(Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder))],
-            builtIn: (schedule, token) => schedule.Kind == ScheduleKinds.GithubIntake
-                ? GithubIntakeAutomationHost.RunAsync(context, target, token)
-                : Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")));
+            builtIn: (schedule, token) => schedule.Kind switch
+            {
+                ScheduleKinds.GithubIntake => GithubIntakeAutomationHost.RunAsync(context, target, token),
+                ScheduleKinds.SourceWriteBack => SourceWriteBackAutomationHost.RunAsync(context, target, token),
+                _ => Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")),
+            });
     }
 
     /// <summary>
@@ -281,11 +288,14 @@ internal static class PromptScheduleCommands
     /// </summary>
     private static Command Tick(ProjectOptions options, CliContext context)
     {
-        var command = new Command("tick", "Run the event automations whose event happened and has not fired yet.");
+        var command = new Command("tick", "Close the tasks released to the base branch (no agent run), then run the event automations whose event happened and has not fired yet.");
         command.SetAction(async (parse, ct) =>
         {
             var target = options.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
+
+            // ADR 0110, section 4: the released check runs on every tick, in our own code, with no agent run.
+            await ReleasedCheckHost.RunAsync(context, target, force: false, ct).ConfigureAwait(false);
             var store = new PromptScheduleStore(workspace, project.Key);
             var source = context.ScheduleEvents ?? new WorkspaceScheduleEventSource(workspace, project.Key);
             if (new ScheduleTicker(store, null, source).Due().Count == 0)

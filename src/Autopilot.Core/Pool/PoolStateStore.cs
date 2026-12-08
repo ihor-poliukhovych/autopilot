@@ -422,6 +422,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             ("$k", projectKey), ("$i", workItemId), ("$c", category), ("$r", reason), ("$t", Db.Stamp(at)),
             ("$code", code is { } c ? ParkCodes.Name(c) : null));
         StartTaskIdle(workItemId, TaskWaitKinds.Parked, at);
+        if (int.TryParse(workItemId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number))
+        {
+            Sync.TaskEventLog.For(workspace, projectKey).Record(Sync.TaskEventNames.Parked, number, $"{category}|{reason}", e => e with { Reason = reason }, at);
+        }
     }
 
     /// <summary>

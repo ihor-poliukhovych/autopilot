@@ -105,3 +105,61 @@ is the first connector; for another tracker the write stays pending with the rea
 - The payload holds the task title, branch, pull request link and the reason or question. Do not send it to a place
   that should not see these.
 - The command's output is not stored in full: only the exit code and a short error line appear in the log.
+
+## Task lifecycle events and automations (ADR 0110)
+
+Every change of a task is written once into the project's event log, `task-events/` in the project's folder of the workspace
+(the file outbox of ADR 0033, one JSON file per idempotency key). It is written for every task, with or without an external id,
+and a replay (restart, second tick, second `task close-merged`) records nothing new. Writing never stops the change that caused it.
+
+| Event (automation kind) | Written when | Extra fields |
+|---|---|---|
+| `imported` (`task-imported`) | an intake, a tracker import or `task add` creates the task | none |
+| `triaged` (`task-triaged`) | triage stores a verdict; again for a changed text | `verdict`, `risk` |
+| `queued`, `started`, `pull-request`, `needs-human`, `merged`, `done`, `failed` | the pool raises the 0033 event | `branch`, `pullRequest`, `reason` (needs-human, failed) |
+| `parked` (`task-parked`) | the pool parks the task | `reason` |
+| `released` (`task-released`) | the task's work is in the base branch (`MergedTaskCloser`) | `commit`, `baseBranch`, `branch`, `pullRequest` (final pull request, when known) |
+| `closed` (`task-closed`) | the task is closed | `reason`: `released`, `by-person` |
+| `labelled` (`task-labelled`) | a label was added | `label` |
+| `run-failed` (`task-run-failed`) | an implementer step ended without success | `result` |
+| `pool-run-finished` | a pool run finished (no task) | `result`, `pullRequest`, `integrationBranch` |
+
+Every record has `id` (the idempotency key), `event`, `at` (UTC), `project`, and for a task event `taskNumber`, `title`,
+`source` (`github`, `azure-devops`, `local`), `externalId` and `labels`. Fields without a value are left out. `released` is written
+before `closed(released)`.
+
+A prompt automation waits for a kind with `schedule add --on-event task-released`, optionally narrowed with `--source github`,
+`--reason by-person` and `--label bug` (for events other than `task-labelled` the label must be among the task's labels). The
+run gets the facts at the top of its prompt (task, external id, commit, pull request, ...). Each automation handles an event once:
+its once-only key `event:<id>` is kept in the schedule store, so two automations never block each other and a second tick fires nothing.
+
+### Released check (ADR 0110, section 4; task 900)
+
+`released` and `closed(released)` are written by the built-in released check, which runs Autopilot's own code (no agent run, no
+model cost): on every `autopilot schedule tick` (the UI process starts a tick every five minutes, and the OS scheduler may too) and
+right after `autopilot pool integration merge`. It fetches the base branch (at most about every five minutes; the merge forces it),
+calls `MergedTaskCloser` and closes each task it finds. The rule is the one of `task close-merged`: the task's branch tip is in
+`origin/<base>`, the gate passed, and the task is not parked, queued or running. The schedule `close-merged` that ran the CLI through an
+agent is no longer created; `autopilot doctor` warns about an existing one and prints the command that removes it.
+
+## Write-back of lifecycle events to the source (ADR 0110, section 3)
+
+The built-in automation `source-writeback` (no agent run, row on the Automations page with its last run, every 15 minutes) reads
+the event log of the last 7 days and applies the rules of `sync.writeBack.events` for the events the log alone holds: `imported`,
+`triaged`, `parked`, `released`, `closed`. The seven pool events are written back by the pool as before. Rules live only in the
+project settings, never in an automation, so an agent cannot create a write to a tracker (ADR 0005).
+
+```json
+{ "sync": { "writeBack": { "mode": "preview", "events": { "released": {
+  "comment": "Done in {pullRequest}, merged to main.", "close": "completed", "source": "github" } } } } }
+```
+
+- A rule gets `close` (`completed` or `not-planned`; GitHub only, Azure DevOps uses `state`), and the filters `source` (`github`,
+  `azure-devops`) and `reason`. More placeholders: `{commit}`, `{baseBranch}`, `{integrationBranch}`.
+- `github:owner/repo#N` goes to `gh` (comment with a `ref:event:<key>` line, then close), only for the repository of
+  `intake.github.repository`; a closed issue gets no write. An Azure DevOps work item goes through the existing client.
+- A task with no external id, or from another source, is skipped once and the run's report says why. A failed write shows in the
+  run's report (the run counts as failed), is tried again on the next run and given up after three tries; the task history says so.
+- `intake.github.closeOnMerge: true` is read as `mode: on` with the rule above (when the project has no `released` rule of its
+  own); the Settings page writes the new keys when its mode is saved. Off by default for every project; `preview` stores the exact
+  text and sends nothing.

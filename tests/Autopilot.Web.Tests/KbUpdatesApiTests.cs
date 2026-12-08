@@ -374,7 +374,9 @@ public sealed class KbUpdatesApiTests
     {
         var (ui, repo, prs) = await StartAsync();
         Commit(repo, Original);
-        var proposal = new KbProposalStore(ui.Workspace, "demo").Add(new KbProposal(KbProposalKind.ChangeEntry, Path1, diff, ["5"], reason))!;
+        // The base commit is given: left empty, the refresh finds it by the creation time, which is whole seconds, and picks the later commit made in the same second.
+        var baseCommit = Git(repo.Folder, "rev-parse", "HEAD").Trim();
+        var proposal = new KbProposalStore(ui.Workspace, "demo").Add(new KbProposal(KbProposalKind.ChangeEntry, Path1, diff, ["5"], reason), baseCommit: baseCommit)!;
         Commit(repo, current);
         return (ui, repo, prs, proposal);
     }

@@ -3,6 +3,7 @@ using Autopilot.Core.Git;
 using Autopilot.Core.Intake;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Runs;
+using Autopilot.Core.Sync;
 
 namespace Autopilot.Core.Tasks;
 
@@ -67,7 +68,12 @@ public sealed class MergedTaskCloser(
         foreach (var task in released)
         {
             tasks.AppendHistory(task.Number, "released", $"Released in {baseBranch} as {Short(task.Sha)}.", task.Branch);
-            if (tasks.Close(task.Number, "pool"))
+
+            // ADR 0110: "released" is written before "closed(released)"; a second call for the same commit records nothing new.
+            var pullRequest = FinalPullRequest();
+            tasks.Events.Record(TaskEventNames.Released, task.Number, task.Sha,
+                e => e with { Commit = task.Sha, BaseBranch = baseBranch, Branch = task.Branch, PullRequest = pullRequest });
+            if (tasks.Close(task.Number, "pool", TaskEventNames.CloseReasons.Released))
             {
                 closed++;
                 await CloseIssueAsync(task.Number, ct).ConfigureAwait(false);
@@ -80,6 +86,19 @@ public sealed class MergedTaskCloser(
     /// <summary>Finds and closes in one step (the pool calls it after a fetch).</summary>
     public async Task<int> CloseReleasedAsync(CancellationToken ct = default) =>
         await CloseAsync(await FindAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>The final pull request into the base branch, when it is known and is a link.</summary>
+    private string? FinalPullRequest()
+    {
+        try
+        {
+            return prLink?.Invoke() is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? link : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
 
     private async Task CloseIssueAsync(int number, CancellationToken ct)
     {

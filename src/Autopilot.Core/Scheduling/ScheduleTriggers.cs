@@ -1,10 +1,13 @@
 using System.Globalization;
-using Autopilot.Core.Tasks;
-using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Scheduling;
 
-/// <summary>The events of a project that can start an automation (task 585).</summary>
+/// <summary>
+/// The events of a project that can start an automation (task 585, ADR 0110). The kind of a task event is <c>task-&lt;name&gt;</c>:
+/// <c>task-imported</c>, <c>task-triaged</c>, <c>task-queued</c>, <c>task-started</c>, <c>task-pull-request</c>, <c>task-needs-human</c>,
+/// <c>task-merged</c>, <c>task-done</c>, <c>task-failed</c>, <c>task-parked</c>, <c>task-released</c>, <c>task-closed</c>. The three
+/// kinds of task 585 keep their names. The payload of each is <see cref="Autopilot.Core.Sync.TaskEvent"/>.
+/// </summary>
 public static class ScheduleEventKinds
 {
     /// <summary>A task got a label (the automation names the label).</summary>
@@ -18,6 +21,12 @@ public static class ScheduleEventKinds
 
     /// <summary>The stored repeat word of an automation that fires on an event.</summary>
     public const string RepeatWord = "event";
+
+    /// <summary>Every kind an automation can wait for: the twelve lifecycle events and the three of task 585.</summary>
+    public static IReadOnlyList<string> All { get; } =
+        [.. Sync.TaskEventNames.Lifecycle.Select(Sync.TaskEventNames.KindOf), TaskLabelled, PoolRunFinished, TaskRunFailed];
+
+    public static bool IsKind(string? kind) => kind is not null && All.Contains(kind, StringComparer.Ordinal);
 }
 
 /// <summary>One event. <see cref="Id"/> is unique per event: the once-only key of the run it starts is built from it.</summary>
@@ -27,10 +36,53 @@ public sealed record ScheduleEvent(string Id, string Kind, DateTimeOffset At)
 
     public string? Title { get; init; }
 
+    /// <summary>For <c>task-labelled</c>: the label that was added.</summary>
     public string? Label { get; init; }
 
     /// <summary>The run result: the pool's end state, or the first line of the failure.</summary>
     public string? Result { get; init; }
+
+    /// <summary><c>github</c>, <c>azure-devops</c> or <c>local</c>.</summary>
+    public string? Source { get; init; }
+
+    public string? ExternalId { get; init; }
+
+    /// <summary>The labels the task had when the event was written.</summary>
+    public IReadOnlyList<string> Labels { get; init; } = [];
+
+    /// <summary>Why: of <c>task-closed</c>, <c>task-parked</c>, <c>task-failed</c>, <c>task-needs-human</c>.</summary>
+    public string? Reason { get; init; }
+
+    public string? Verdict { get; init; }
+
+    public string? Risk { get; init; }
+
+    public string? Branch { get; init; }
+
+    public string? Commit { get; init; }
+
+    public string? BaseBranch { get; init; }
+
+    /// <summary>The task pull request, or for <c>task-released</c> the final pull request into the base branch.</summary>
+    public string? PullRequest { get; init; }
+
+    public static ScheduleEvent From(Sync.TaskEvent e) => new(e.Id, Sync.TaskEventNames.KindOf(e.Event), e.At)
+    {
+        TaskNumber = e.TaskNumber,
+        Title = e.Title,
+        Label = e.Label,
+        Result = e.Result,
+        Source = e.Source,
+        ExternalId = string.IsNullOrEmpty(e.ExternalId) ? null : e.ExternalId,
+        Labels = e.Labels,
+        Reason = e.Reason,
+        Verdict = e.Verdict,
+        Risk = e.Risk,
+        Branch = e.Branch,
+        Commit = e.Commit,
+        BaseBranch = e.BaseBranch,
+        PullRequest = e.PullRequest,
+    };
 
     /// <summary>The facts as the lines put at the top of the prompt.</summary>
     public string Facts()
@@ -50,98 +102,45 @@ public sealed record ScheduleEvent(string Id, string Kind, DateTimeOffset At)
             lines.Add($"Task: #{n.ToString(CultureInfo.InvariantCulture)}{(Title is null ? string.Empty : " " + Title)}");
         }
 
-        if (Label is not null)
+        void Add(string name, string? value)
         {
-            lines.Add($"Label: {Label}");
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                lines.Add($"{name}: {value}");
+            }
         }
 
-        if (Result is not null)
-        {
-            lines.Add($"Result: {Result}");
-        }
-
+        Add("External id", ExternalId);
+        Add("Source", Source);
+        Add("Label", Label);
+        Add("Verdict", Verdict);
+        Add("Risk", Risk);
+        Add("Reason", Reason);
+        Add("Branch", Branch);
+        Add("Commit", Commit);
+        Add("Base branch", BaseBranch);
+        Add("Pull request", PullRequest);
+        Add("Result", Result);
         lines.Add($"At: {At:yyyy-MM-dd HH:mm} UTC");
         return string.Join('\n', lines);
     }
 }
 
-/// <summary>Where the events come from. Tests use a fake; the workspace one reads the task history and the run tables.</summary>
+/// <summary>Where the events come from. Tests use a fake; the workspace one reads the project's event log.</summary>
 public interface IScheduleEventSource
 {
     /// <summary>The events that happened at or after <paramref name="since"/>, oldest first.</summary>
     IReadOnlyList<ScheduleEvent> Since(DateTimeOffset since);
 }
 
-/// <summary>Reads the events of one project from the workspace database.</summary>
+/// <summary>
+/// Reads the events of one project from its event log (<see cref="Sync.TaskEventLog"/>, ADR 0110). The three events of task 585
+/// are recorded there too, where they happen: the label history, the finished pool runs and the failed implementer steps.
+/// </summary>
 public sealed class WorkspaceScheduleEventSource(Workspace.Workspace workspace, string projectKey) : IScheduleEventSource
 {
-    public IReadOnlyList<ScheduleEvent> Since(DateTimeOffset since)
-    {
-        var tasks = new LocalTaskService(workspace, projectKey);
-        string? Title(int number) => tasks.Get(number)?.Title;
-        var events = new List<ScheduleEvent>();
-        using var connection = workspace.Open();
-
-        // Labels: every history entry "Labels: a, b" is the full set; a label that was not in the entry before is new.
-        var before = new Dictionary<int, HashSet<string>>();
-        var entries = Workspace.Db.Query(connection, r => (Id: r.GetInt64(0), Task: r.GetInt32(1), Summary: r.GetString(2), At: Workspace.Db.ParseStamp(r.GetString(3))),
-            "SELECT id, task_number, summary, created_at FROM task_history WHERE project_key = $k AND kind = $kind ORDER BY id", ("$k", projectKey), ("$kind", LocalTaskService.HistoryKind.Labels));
-        foreach (var entry in entries)
-        {
-            var text = entry.Summary.StartsWith("Labels:", StringComparison.Ordinal) ? entry.Summary["Labels:".Length..].Trim() : string.Empty;
-            var set = text is "" or "(none)"
-                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-                : new HashSet<string>(text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), StringComparer.OrdinalIgnoreCase);
-            before.TryGetValue(entry.Task, out var previous);
-            before[entry.Task] = set;
-            if (entry.At < since)
-            {
-                continue;
-            }
-
-            foreach (var label in set.Where(l => previous is null || !previous.Contains(l)))
-            {
-                events.Add(new ScheduleEvent($"label:{entry.Task.ToString(CultureInfo.InvariantCulture)}:{label.ToLowerInvariant()}:{entry.Id.ToString(CultureInfo.InvariantCulture)}", ScheduleEventKinds.TaskLabelled, entry.At)
-                {
-                    TaskNumber = entry.Task,
-                    Title = Title(entry.Task),
-                    Label = label,
-                });
-            }
-        }
-
-        // Pool runs that finished.
-        foreach (var run in Workspace.Db.Query(connection, r => (Id: r.GetString(0), At: Workspace.Db.ParseStamp(r.GetString(1)), State: r.GetString(2), Done: r.GetInt32(3), Parked: r.GetInt32(4)),
-            "SELECT run_id, finished_at, end_state, done_count, parked_count FROM pool_run_history WHERE project_key = $k ORDER BY finished_at", ("$k", projectKey)).Where(r => r.At >= since))
-        {
-            events.Add(new ScheduleEvent($"pool-run:{run.Id}", ScheduleEventKinds.PoolRunFinished, run.At)
-            {
-                Result = $"{run.State}, {run.Done} done, {run.Parked} parked",
-            });
-        }
-
-        // Task runs that failed: an implementer step that ended without success.
-        try
-        {
-            foreach (var step in Workspace.Db.Query(connection, r => (Id: r.GetInt64(0), Task: r.GetString(1), At: Workspace.Db.ParseStamp(r.GetString(2)), Error: r.IsDBNull(3) ? null : r.GetString(3)),
-                "SELECT id, task_id, ended_at, error FROM agent_runs WHERE project_key = $k AND role = 'implementer' AND succeeded = 0 AND ended_at IS NOT NULL ORDER BY id", ("$k", projectKey)).Where(r => r.At >= since))
-            {
-                var number = int.TryParse(step.Task, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (int?)null;
-                events.Add(new ScheduleEvent($"run-failed:{step.Id.ToString(CultureInfo.InvariantCulture)}", ScheduleEventKinds.TaskRunFailed, step.At)
-                {
-                    TaskNumber = number,
-                    Title = number is { } num ? Title(num) : step.Task,
-                    Result = PromptRunRules.FirstLine(step.Error) is { Length: > 0 } line ? line : "failed",
-                });
-            }
-        }
-        catch (SqliteException ex) when (ex.SqliteErrorCode == 1)
-        {
-            // No agent_runs table yet: no task has run.
-        }
-
-        return [.. events.OrderBy(e => e.At)];
-    }
+    public IReadOnlyList<ScheduleEvent> Since(DateTimeOffset since) =>
+        [.. Sync.TaskEventLog.For(workspace, projectKey).Since(since).Select(ScheduleEvent.From)];
 }
 
 /// <summary>
@@ -158,9 +157,35 @@ public sealed class ScheduleTicker(PromptScheduleStore store, ScheduledPromptRun
 
     public static string KeyOf(ScheduleEvent evt) => $"event:{evt.Id}";
 
-    public static bool Matches(PromptSchedule schedule, ScheduleEvent evt) =>
-        schedule.EventKind == evt.Kind
-        && (evt.Kind != ScheduleEventKinds.TaskLabelled || string.Equals(schedule.EventLabel, evt.Label, StringComparison.OrdinalIgnoreCase));
+    /// <summary>
+    /// The kind matches, and so do the filters that are set (ADR 0110, section 2): <c>source</c>, <c>reason</c>, and <c>label</c>. For
+    /// <c>task-labelled</c> the label is the one that was added; for any other event it must be among the task's labels. An empty filter matches all.
+    /// </summary>
+    public static bool Matches(PromptSchedule schedule, ScheduleEvent evt)
+    {
+        if (schedule.EventKind != evt.Kind)
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrWhiteSpace(schedule.EventLabel))
+        {
+            var has = evt.Kind == ScheduleEventKinds.TaskLabelled
+                ? string.Equals(schedule.EventLabel, evt.Label, StringComparison.OrdinalIgnoreCase)
+                : evt.Labels.Contains(schedule.EventLabel, StringComparer.OrdinalIgnoreCase);
+            if (!has)
+            {
+                return false;
+            }
+        }
+        else if (evt.Kind == ScheduleEventKinds.TaskLabelled)
+        {
+            return false;
+        }
+
+        return (string.IsNullOrWhiteSpace(schedule.EventSource) || string.Equals(schedule.EventSource, evt.Source, StringComparison.OrdinalIgnoreCase))
+            && (string.IsNullOrWhiteSpace(schedule.EventReason) || string.Equals(schedule.EventReason, evt.Reason, StringComparison.OrdinalIgnoreCase));
+    }
 
     /// <summary>
     /// The (automation, event) pairs that are due: the automation is on, the event matches and happened after the automation

@@ -338,31 +338,21 @@ public sealed class AutomationsPageTests
         Assert.False(v.GetProperty("nullText").GetBoolean());
         Assert.True(v.GetProperty("inPanel").GetBoolean());
         var templates = v.GetProperty("templates").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(7, templates.Length);
+        Assert.Equal(6, templates.Length);
         Assert.All(templates, t => Assert.Equal("bt", t));
     }
 
+    // Task 900: the released check is built in (ADR 0110), so the prompt template that only called the CLI is gone.
     [Fact]
-    public void The_close_merged_template_is_offered_and_fills_name_repeat_time_and_a_policy_safe_prompt()
+    public void The_close_merged_prompt_template_is_no_longer_offered()
     {
         var r = PipelineLiveStepsTests.RunNode("""
             const m = await import('./automations-model.js');
-            const fill = m.templateFill('close-merged');
-            console.log(JSON.stringify({ fill, offered: m.TEMPLATES.filter(t => t.key === 'close-merged').map(t => t.label) }));
+            console.log(JSON.stringify({ fill: m.templateFill('close-merged'), keys: m.TEMPLATES.map(t => t.key) }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Close merged tasks"], v.GetProperty("offered").EnumerateArray().Select(x => x.GetString()!));
-        var fill = v.GetProperty("fill");
-        Assert.Equal("Close merged tasks", fill.GetProperty("name").GetString());
-        Assert.Equal("daily", fill.GetProperty("repeat").GetString());
-        Assert.Equal("07:30", fill.GetProperty("at").GetString());
-        var prompt = fill.GetProperty("prompt").GetString()!;
-        Assert.Contains("autopilot task close-merged --project <key> --yes", prompt, StringComparison.Ordinal);
-        Assert.Contains("blocked", prompt, StringComparison.Ordinal);
-        Assert.Contains("nothing was closed", prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("$", prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("|", prompt, StringComparison.Ordinal);
-        Assert.DoesNotContain("`", prompt, StringComparison.Ordinal);
+        Assert.Equal(JsonValueKind.Null, v.GetProperty("fill").ValueKind);
+        Assert.DoesNotContain("close-merged", v.GetProperty("keys").EnumerateArray().Select(x => x.GetString()!));
     }
 
     // Task 764: the template "Pool run report" fills the event trigger, the model and 15 minutes, and its text is the prompt doc.
