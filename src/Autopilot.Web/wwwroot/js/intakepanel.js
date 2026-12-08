@@ -67,7 +67,7 @@ export function intakePanel({ url }) {
       h('div', { class: 'model-field stack' }, h('div', {}, 'Labels (an issue with any of them is taken in)'), chips),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Check every'), choices, h('div', { class: 'muted small' }, 'runs as its own automation (see Automations), also while the pool is stopped')),
       h('label', { class: 'model-field', 'data-part': 'intake-autoqueue' }, h('span', {}, 'Auto queue'), autoQueue),
-      h('div', { class: 'muted small' }, 'off: triaged tasks wait in the Inbox. agent-ready: every task triage finds agent-ready joins the end of the pool (with Undo). master: the pool master decides, in Autopilot mode only. The run summary names the queued tasks and why others were not.'),
+      h('div', { class: 'muted small' }, 'off: triaged tasks wait in the Inbox. agent-ready: a task triage finds agent-ready joins the end of the pool (with Undo) when the project-level autoQueue is enabled and its risk is within maxRisk. master: the pool master decides, in Autopilot mode only. The run summary names the queued tasks and why others were not.'),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Last check'), last, view.imported ? h('div', { class: 'muted small', 'data-part': 'intake-count' }, `${view.imported} imported in all`) : null),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Reads with'), h('div', { class: 'muted' }, view.readsWith)),
       h('label', { class: 'check' }, closeOnMerge, ' Comment on and close the GitHub issue when its task reaches main'),

@@ -58,7 +58,7 @@ public sealed class GithubIntakeAutomationTests : IDisposable
         [
             .. _tasks.List(includeClosed: false).Select(t => new WorkItemListEntry(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), t.Title, null, null, null,
                 _triage.TryGetValue(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), out var label)
-                    ? new TriageSummary(label, "low", "r", _clock.GetUtcNow(), false) : null,
+                    ? new TriageSummary(label, _risk, "r", _clock.GetUtcNow(), false) : null,
                 null, new PoolService(_workspace, "shop").List().Any(p => p.WorkItemId == t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)), null, t.Labels)),
         ];
         return Task.FromResult(entries);
@@ -151,17 +151,20 @@ public sealed class GithubIntakeAutomationTests : IDisposable
 
     // ---------- autoQueue (task 902, ADR 0110 section 5) ----------
 
-    private GithubIntakeAutomation WithQueue(List<string>? queued = null) =>
+    private GithubIntakeAutomation WithQueue(List<string>? queued = null, AutoQueueConfig? guard = null, string risk = "low") =>
         new(_tasks, new Reader(_issues), List, (id, _) =>
         {
             _triage[id] = id == "1" ? "agent-ready" : "needs-human";
+            _risk = risk;
             return Task.FromResult(true);
         }, new CountingAgentRunBudget(100), null, clock: _clock, queue: id =>
         {
             new PoolService(_workspace, "shop").Add(id);
             queued?.Add(id);
             return null;
-        });
+        }, guard: guard);
+
+    private string _risk = "low";
 
     [Fact]
     public async Task AutoQueue_agent_ready_puts_the_agent_ready_task_in_the_pool_and_not_the_needs_human_one_and_the_summary_names_it()
@@ -174,6 +177,36 @@ public sealed class GithubIntakeAutomationTests : IDisposable
         Assert.Equal(["1"], report.AddedToPool);
         Assert.Contains("1 put into the pool (#1)", report.Text, StringComparison.Ordinal);
         Assert.Contains("Not queued: #2 is needs-human.", report.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AutoQueue_agent_ready_queues_nothing_while_the_project_guard_is_off_and_the_summary_says_why()
+    {
+        _issues.Add(Issue(41));
+        var queued = new List<string>();
+
+        var report = await WithQueue(queued, new AutoQueueConfig { Enabled = false }).RunAsync(On() with { AutoQueue = IntakeAutoQueue.AgentReady }, default);
+
+        Assert.Empty(queued);
+        Assert.Empty(new PoolService(_workspace, "shop").List());
+        Assert.Contains("autoQueue.enabled is false", report.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AutoQueue_agent_ready_queues_a_task_within_the_risk_ceiling_and_names_one_above_it()
+    {
+        _issues.Add(Issue(41));
+        var guard = new AutoQueueConfig { Enabled = true, MaxRisk = RiskLevel.Low };
+
+        var high = await WithQueue(null, guard, "high").RunAsync(On() with { AutoQueue = IntakeAutoQueue.AgentReady }, default);
+        Assert.Empty(new PoolService(_workspace, "shop").List());
+        Assert.Contains("#1 has risk high, above autoQueue.maxRisk low.", high.Text, StringComparison.Ordinal);
+
+        _tasks.List(includeClosed: true);
+        _triage.Clear();
+        var ok = await WithQueue(null, guard, "low").RunAsync(On() with { AutoQueue = IntakeAutoQueue.AgentReady }, default);
+        Assert.Equal(["1"], ok.AddedToPool);
+        Assert.Contains("(#1)", ok.Text, StringComparison.Ordinal);
     }
 
     [Fact]

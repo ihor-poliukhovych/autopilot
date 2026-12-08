@@ -121,7 +121,8 @@ public sealed class GithubIntakeAutomation(
     Func<IReadOnlyList<IntakePoolItem>, Func<string?, string, string?>, CancellationToken, Task<IReadOnlyList<PoolDecision>>>? decide,
     Func<string, CancellationToken, Task<string>>? bodyOf = null,
     TimeProvider? clock = null,
-    Func<string, string?>? queue = null)
+    Func<string, string?>? queue = null,
+    AutoQueueConfig? guard = null)
 {
     public async Task<GithubIntakeAutomationReport> RunAsync(GithubIntakeConfig config, CancellationToken ct)
     {
@@ -158,7 +159,7 @@ public sealed class GithubIntakeAutomation(
 
         var after = await list(ct).ConfigureAwait(false);
         var byId = after.ToDictionary(e => e.Id, StringComparer.Ordinal);
-        var ready = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "agent-ready");
+        var readyCount = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "agent-ready");
         var needsHuman = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "needs-human");
 
         var added = new List<string>();
@@ -181,10 +182,25 @@ public sealed class GithubIntakeAutomation(
         }
         else if (mode == IntakeAutoQueue.AgentReady && queue is not null)
         {
-            foreach (var e in after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "agent-ready", Stale: false }))
+            var ready = after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "agent-ready", Stale: false }).ToList();
+            if (guard is { Enabled: false })
+            {
+                if (ready.Count > 0)
+                {
+                    notQueued.Add($"autoQueue.enabled is false, so agent-ready queues nothing ({string.Join(", ", ready.Select(e => "#" + e.Id))} wait in the Inbox). Switch autoQueue.enabled on to queue them.");
+                }
+
+                ready.Clear();
+            }
+
+            foreach (var e in ready)
             {
                 ct.ThrowIfCancellationRequested();
-                if (queue(e.Id) is { } why)
+                if (guard is not null && (!Enum.TryParse<RiskLevel>(e.Triage!.Risk, true, out var risk) || risk > guard.MaxRisk))
+                {
+                    notQueued.Add($"#{e.Id} has risk {e.Triage.Risk}, above autoQueue.maxRisk {guard.MaxRisk.ToString().ToLowerInvariant()}.");
+                }
+                else if (queue(e.Id) is { } why)
                 {
                     notQueued.Add($"#{e.Id} {why}");
                 }
@@ -212,7 +228,7 @@ public sealed class GithubIntakeAutomation(
         }
 
         return new GithubIntakeAutomationReport(import.CreatedTasks.Count + import.AlreadyImported, import.CreatedTasks, import.AlreadyImported, triaged,
-            ready, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null, mode, notQueued);
+            readyCount, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null, mode, notQueued);
     }
 
     private static bool IsGithub(WorkItemListEntry e) => e.Labels?.Contains(GitHubIntakeService.FromGithubLabel, StringComparer.OrdinalIgnoreCase) == true;

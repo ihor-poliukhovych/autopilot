@@ -55,7 +55,8 @@ internal static class GithubIntakeAutomationHost
                 (candidates, reserve, token) => DecideAsync(context, target, config, state, pool, items, clock, candidates, reserve, token),
                 (id, _) => Task.FromResult(LocalTaskService.TryParseNumber(id, out var n) && local.Get(n) is { } task ? task.Body : string.Empty),
                 clock,
-                id => QueueAsAgentReady(state, pool, clock, id));
+                id => QueueAsAgentReady(state, pool, clock, id),
+                config.AutoQueue);
             report = await automation.RunAsync(github, ct).ConfigureAwait(false);
             return report.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         }, onIntegrationBranch: true).ConfigureAwait(false);
