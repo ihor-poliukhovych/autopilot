@@ -28,7 +28,7 @@ public static class KnowledgeScanner
     }
 
     /// <summary>
-    /// The knowledge folder of the repository with the workspace store laid over it (ADR 0116): both are scanned, and where both
+    /// The knowledge folder of the repository with the workspace store laid over it (ADR 0118): both are scanned, and where both
     /// have an entry at the same path the workspace one wins. The decision records come from the repository only. Without a
     /// <paramref name="workspaceRoot"/> this is <see cref="Scan"/>.
     /// </summary>

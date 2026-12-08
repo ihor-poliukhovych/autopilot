@@ -434,7 +434,7 @@ export async function render({ view, key, refreshState }) {
   await open(current);
 }
 
-/** Where the project's knowledge entries are kept (kb.storage, ADR 0116). Saved with the section. */
+/** Where the project's knowledge entries are kept (kb.storage, ADR 0118). Saved with the section. */
 function kbStorageCard(draft) {
   const select = h('select', { 'aria-label': 'Where knowledge is kept', 'data-field': 'kb.storage' },
     h('option', { value: 'repository' }, 'In the repository: a branch and a pull request'),

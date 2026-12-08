@@ -36,7 +36,7 @@ public static class KbUpdateFlow
     public static void Invalidate(ProjectScope scope) => Views.TryRemove(CacheKey(scope), out _);
 
     /// <summary>
-    /// Saves a knowledge change (not a decision record). A project that keeps its knowledge in the workspace (ADR 0116) gets it
+    /// Saves a knowledge change (not a decision record). A project that keeps its knowledge in the workspace (ADR 0118) gets it
     /// written at once into the store, with nothing committed or pushed; any other project goes through <see cref="SaveAsync{T}"/>.
     /// </summary>
     public static async Task<JsonNode> SaveKnowledgeAsync<T>(ProjectScope scope, string summary, Func<ProjectScope, T> write, CancellationToken ct)

@@ -175,7 +175,7 @@ public sealed record AutopilotConfig
     public KbConfig Kb { get; init; } = new();
 }
 
-/// <summary>The knowledge base settings of a project (<c>kb</c>). See ADR 0116.</summary>
+/// <summary>The knowledge base settings of a project (<c>kb</c>). See ADR 0118.</summary>
 public sealed record KbConfig
 {
     /// <summary><see cref="KbStorage.Repository"/> (default) or <see cref="KbStorage.Workspace"/>.</summary>

@@ -194,7 +194,7 @@ public static class KbPromptSection
 
     /// <summary>
     /// The knowledge base entries at a commit (the knowledge folder and docs/adr, read from git, never from the working
-    /// tree), the entries of the workspace store when <paramref name="workspaceRoot"/> is given (ADR 0116), and the
+    /// tree), the entries of the workspace store when <paramref name="workspaceRoot"/> is given (ADR 0118), and the
     /// repository's own agent assets the project opted in to.
     /// </summary>
     public static async Task<IReadOnlyList<KbEntry>> LoadAsync(GitClient git, string commit, string projectRoot, string? repoAssets, CancellationToken ct, string? workspaceRoot = null)
@@ -216,7 +216,7 @@ public static class KbPromptSection
             }
         }
 
-        // The workspace store (ADR 0116): its entries are given next to the repository's, and one at the same path wins.
+        // The workspace store (ADR 0118): its entries are given next to the repository's, and one at the same path wins.
         if (!string.IsNullOrWhiteSpace(workspaceRoot) && Directory.Exists(workspaceRoot))
         {
             foreach (var entry in KnowledgeScanner.Scan(workspaceRoot).Entries.Where(e => !e.Path.StartsWith(KnowledgeScanner.AdrPath + "/", StringComparison.OrdinalIgnoreCase)))

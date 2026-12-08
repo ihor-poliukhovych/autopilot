@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Config;
 
 /// <summary>
-/// Values of the <c>kb.storage</c> project setting and the folder of the workspace store (ADR 0116).
+/// Values of the <c>kb.storage</c> project setting and the folder of the workspace store (ADR 0118).
 /// <see cref="Repository"/>: knowledge entries are files in the repository, saved on the kb/updates branch (ADR 0030).
 /// <see cref="Workspace"/>: they are files in the project's workspace folder, saved at once, never committed or pushed.
 /// </summary>

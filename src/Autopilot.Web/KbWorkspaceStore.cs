@@ -5,7 +5,7 @@ using Autopilot.Core.Knowledge;
 namespace Autopilot.Web;
 
 /// <summary>
-/// Knowledge kept in the project's workspace folder (<c>kb.storage</c> = workspace, ADR 0116): the entries are files under
+/// Knowledge kept in the project's workspace folder (<c>kb.storage</c> = workspace, ADR 0118): the entries are files under
 /// <see cref="KbStorage.WorkspaceRoot"/>, saved at once, never committed or pushed. The store mirrors a repository, so the
 /// writer, reader and proposal applier work on it unchanged through <see cref="StoreScope"/>.
 /// </summary>

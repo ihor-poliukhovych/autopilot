@@ -5,7 +5,7 @@ using static Autopilot.Web.Tests.KbUpdatesApiTests;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>ADR 0116: with kb.storage = workspace an entry is saved at once in the project's workspace folder and nothing is pushed.</summary>
+/// <summary>ADR 0118: with kb.storage = workspace an entry is saved at once in the project's workspace folder and nothing is pushed.</summary>
 public sealed class KbWorkspaceStorageTests
 {
     private const string Api = "/api/projects/demo/kb";

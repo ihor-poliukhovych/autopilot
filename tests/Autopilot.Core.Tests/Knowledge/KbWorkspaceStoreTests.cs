@@ -7,7 +7,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests.Knowledge;
 
-/// <summary>ADR 0116: the workspace store is read next to the repository's entries, and its entry wins at the same path.</summary>
+/// <summary>ADR 0118: the workspace store is read next to the repository's entries, and its entry wins at the same path.</summary>
 public sealed class KbWorkspaceStoreTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
