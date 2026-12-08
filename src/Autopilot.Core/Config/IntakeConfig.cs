@@ -31,10 +31,7 @@ public sealed partial record GithubIntakeConfig
     /// <summary>How often the pool loop looks, while the pool runs.</summary>
     public int IntervalMinutes { get; init; } = DefaultIntervalMinutes;
 
-    /// <summary>
-    /// Comment on the issue and close it when its task is merged to main. Writes with the gh sign-in.
-    /// No effect yet: nothing calls <c>GitHubIssueCloseOnMerge</c>.
-    /// </summary>
+    /// <summary>Comment on the issue and close it when its task is merged to main. Writes with the gh sign-in.</summary>
     public bool CloseOnMerge { get; init; }
 
     public static bool IsRepository(string? text) => !string.IsNullOrWhiteSpace(text) && RepositoryPattern().IsMatch(text.Trim());

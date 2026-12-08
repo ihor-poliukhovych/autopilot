@@ -13,7 +13,7 @@ namespace Autopilot.Web;
 public sealed record ChecklistItem(string Id, string Title, string State, string Detail, string? Link, long? ProposalId = null);
 
 /// <summary>The project checklist: the items, and whether it is still shown (some item is open).</summary>
-public sealed record ChecklistView(bool Visible, IReadOnlyList<ChecklistItem> Items);
+public sealed record ChecklistView(bool Visible, IReadOnlyList<ChecklistItem> Items, AutoSetupRecord? AutoSetup = null);
 
 /// <summary>
 /// The checklist of what a new project still needs a person to look at. "Done" is derived from state that already
@@ -59,17 +59,19 @@ public static class ProjectChecklist
             configProblem = e.Message;
         }
 
+        var auto = ProjectAutoSetupRunner.Read(scope.Project);
         var (styleDone, styleDetail, proposal) = StyleRuleState(scope);
-        var style = Item(StyleRule, "Style rule accepted", skipped, (styleDone, styleDetail), scope.Project.Key, "knowledge");
+        var style = Item(StyleRule, "Style rule accepted", skipped, Auto(auto, StyleRule) ?? (styleDone, styleDetail), scope.Project.Key, "knowledge");
         var items = new List<ChecklistItem>
         {
-            Item(Conventions, "Conventions confirmed", skipped, ConventionsState(config), scope.Project.Key, "settings"),
+            Item(Conventions, "Conventions confirmed", skipped, Auto(auto, Conventions) ?? ConventionsState(config), scope.Project.Key, "settings"),
             // The Knowledge page shows its proposals queue first, so the link of a waiting proposal is the page itself.
             style.State == Open ? style with { ProposalId = proposal } : style,
-            Item(RepoAssetsReviewed, "Repository assets reviewed", skipped, RepoAssetsState(scope, config), scope.Project.Key, "settings"),
+            Item(RepoAssetsReviewed, "Repository assets reviewed", skipped, Auto(auto, RepoAssetsReviewed) ?? RepoAssetsState(scope, config), scope.Project.Key, "settings"),
             Item(DoctorPasses, "Doctor passes", skipped, DoctorState(scope, configProblem), scope.Project.Key, null),
         };
-        return new ChecklistView(items.Any(i => i.State == Open), items);
+        // The summary of the auto setup stays until a person closes it, even when nothing is left to do.
+        return new ChecklistView(items.Any(i => i.State == Open) || auto is { Acknowledged: false }, items, auto);
     }
 
     /// <summary>Skips (<paramref name="skip"/> true) or brings back one item. Other settings of the project stay.</summary>
@@ -163,6 +165,15 @@ public static class ProjectChecklist
         var link = state == Open && tab is not null ? $"#/p/{Uri.EscapeDataString(key)}/{tab}" : null;
         return new ChecklistItem(id, title, state, derived.Detail, link);
     }
+
+    /// <summary>
+    /// The state the auto setup decided for an item: done when it applied or kept a value on purpose, open with its reason
+    /// when a person must look. Null when it made no decision for the item, so the derived state counts.
+    /// </summary>
+    private static (bool, string)? Auto(AutoSetupRecord? record, string id) =>
+        record?.DecisionFor(id) is not { } d ? null
+        : d.Outcome == AutoSetupOutcomes.NeedsPerson ? (false, $"Auto setup could not decide: {d.Reason}")
+        : (true, $"Set up automatically. {d.Summary} {d.Reason}");
 
     private static (bool, string) ConventionsState(AutopilotConfig? config)
     {

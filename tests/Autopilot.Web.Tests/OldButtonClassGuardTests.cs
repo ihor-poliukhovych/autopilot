@@ -27,6 +27,7 @@ public sealed class OldButtonClassGuardTests
         "pooleditor.js",
         "poolintegration.js",
         "poolunattended.js",
+        "projectchecklist.js",
         "projects.js",
         "releasessettings.js",
         "settingsautopilot.js",
