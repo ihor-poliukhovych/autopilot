@@ -183,6 +183,12 @@ public static class InboxKinds
     public const string SyncFailing = "sync";
 
     public const string SyncId = "sync";
+
+    /// <summary>
+    /// The newest task signal of a running pool task (task 830). It is something to look at, not something that waits
+    /// for a person: it is listed apart (GET inbox/signals) and is in no waiting count.
+    /// </summary>
+    public const string Signal = "signal";
 }
 
 /// <summary>
@@ -192,6 +198,9 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
 {
+    /// <summary>The task signal of a <see cref="InboxKinds.Signal"/> item; null for the other kinds.</summary>
+    public PoolTaskSignalView? Signal { get; init; }
+
     /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
     public string? Leftover { get; init; }
 
@@ -663,6 +672,59 @@ public sealed class TaskOperations(WebUiOptions options)
         return [.. pause.Concat(sync).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))];
     }
 
+    /// <summary>The signal items of the Inbox, newest first, in the selected release (see <see cref="SignalItems"/>).</summary>
+    public async Task<IReadOnlyList<InboxItem>> InboxSignalsAsync(ProjectScope scope, CancellationToken ct, string? release = null)
+    {
+        var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        return [.. SignalItems(scope, entries, DateTimeOffset.UtcNow).Where(i => ReleaseCatalog.Matches(release, entries[i.Id].Release))];
+    }
+
+    /// <summary>
+    /// One item per task that runs in the pool (in the pool list, open, not parked, not merged since the signal), built
+    /// from its newest signal of the last 24 hours that is not dismissed. The Inbox and the pool status count both use
+    /// this. <paramref name="entries"/> are the open tasks.
+    /// </summary>
+    internal static IReadOnlyList<InboxItem> SignalItems(ProjectScope scope, IReadOnlyDictionary<string, WorkItemListEntry> entries, DateTimeOffset now)
+    {
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
+        var signals = TaskSignal.Since(events, now.AddHours(-24));
+        if (signals.Count == 0)
+        {
+            return [];
+        }
+
+        var running = scope.Pool.List().Select(e => e.WorkItemId).Where(entries.ContainsKey).ToHashSet(StringComparer.Ordinal);
+        running.ExceptWith(new PoolStateStore(scope.Workspace, scope.Project.Key).Parked().Select(p => p.WorkItemId));
+        var merges = events.OfKind(PoolRunEvent.TaskMerged);
+        var current = signals.Where(s => running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)).ToList();
+        var dismissals = new InboxSignalDismissals(scope.Workspace, scope.Project.Key).List();
+        return [.. TaskSignalInbox.Newest(current, dismissals).Select(s =>
+            new InboxItem(InboxKinds.Signal, s.TaskId, $"Task #{s.TaskId}: {TaskSignalKinds.Words(s.Kind)}", s.At, null, null)
+            {
+                Signal = PoolTaskSignalView.Of(s),
+            })];
+    }
+
+    /// <summary>Hides the signal of this (task, kind, head) for good, and the older signals of the task. Asking again is fine.</summary>
+    public void DismissSignal(ProjectScope scope, string id, string? kind, string? head)
+    {
+        if (!ProjectPaths.IsValidId(id))
+        {
+            throw new ArgumentException(ProjectPaths.InvalidIdMessage(id));
+        }
+
+        if (string.IsNullOrWhiteSpace(kind))
+        {
+            throw new ArgumentException("Say which kind of signal to dismiss.");
+        }
+
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
+        var signalAt = TaskSignal.Since(events, DateTimeOffset.MinValue)
+            .Where(s => s.TaskId == id && s.Kind == kind && (s.Head ?? string.Empty) == (head ?? string.Empty))
+            .Max(s => (DateTimeOffset?)s.At);
+        new InboxSignalDismissals(scope.Workspace, scope.Project.Key).Add(id, kind, head, signalAt, DateTimeOffset.UtcNow);
+    }
+
     /// <summary>
     /// The Inbox question of an open process-improvement task outside the pool: the last line of its text that ends with a
     /// question mark. Null for a task that is not local or already has a person's answer.
@@ -1045,8 +1107,11 @@ public sealed record PoolStatusView(
     /// <summary>The self-check of Autopilot mode; null while the mode is off.</summary>
     public PoolSelfCheckView? SelfCheck { get; init; }
 
-    /// <summary>The task signals of the last 24 hours, newest first. They are written and shown in both modes.</summary>
+    /// <summary>The task signals of the last 24 hours, newest first. They are written in both modes.</summary>
     public IReadOnlyList<PoolTaskSignalView> TaskSignals { get; init; } = [];
+
+    /// <summary>How many signal items the Inbox has without a release filter; the Pool card links to them.</summary>
+    public int InboxSignals { get; init; }
 
     /// <summary>True while a pool run is alive (a fresh heartbeat from a live process, or a live run lock holder).</summary>
     public bool PoolAlive { get; init; } = true;
@@ -1575,6 +1640,7 @@ public sealed class PoolOperations(WebUiOptions options)
             Warning = RunWarning(runEvents),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
+            InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
             WaitCounts = waitCounts,
             Estimate = estimate,
@@ -1696,7 +1762,7 @@ public sealed class PoolOperations(WebUiOptions options)
         return new PoolTasksView(which, runId, tasks, counts);
     }
 
-    /// <summary>The task signals the Pool page shows: those of the last 24 hours, newest first.</summary>
+    /// <summary>The task signals of the pool status: those of the last 24 hours, newest first.</summary>
     public static IReadOnlyList<PoolTaskSignalView> TaskSignalViews(PoolRunEventStore events, DateTimeOffset now) =>
         [.. TaskSignal.Since(events, now.AddHours(-24)).Reverse().Select(PoolTaskSignalView.Of)];
 

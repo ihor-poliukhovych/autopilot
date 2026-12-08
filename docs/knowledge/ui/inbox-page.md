@@ -3,8 +3,8 @@ title: The Inbox page (Waits for you, Answered by the master)
 kind: feature
 tags: [ui, inbox, questions, parked, pause, live]
 status: current
-updated: 2026-11-29
-sources: [573, 437]
+updated: 2026-12-08
+sources: [830, 573, 437]
 roles: [implementer, reviewer]
 ---
 # The Inbox page
@@ -29,6 +29,22 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - "Answered by the master", newest first, from `GET /api/projects/{key}/inbox/answered`: the pool master's decisions
   since local midnight that nobody undid (`InboxAnsweredAsync`). The first 20 show, the rest behind "Show all".
   Undo calls `POST pool/decisions/{id}/revert` after a confirm.
+
+## Task signals (#830)
+
+- Kind `signal`: one item per task that runs in the pool (in the pool list, open, not parked, not merged), its newest
+  task signal of the last 24 hours (ADR 0054). They come from `GET /api/projects/{key}/inbox/signals`, not from
+  `inbox`, so they are **not** counted in "Waits for you", the tab badge, `/counts`, the "Needs you" lists or
+  `pool.maxWaitingForYou`. An item leaves by itself when its task stops running in the pool.
+- The "Task signals" panel sits under "Waits for you", newest first, and is drawn only when there is an item; the
+  counts line then has "Signals N". A row has a Warning or Problem chip, the title "Task #N: <words>"
+  (`TaskSignalKinds.Words`), the age, "Open task", "Dismiss" and the first fact; all facts and evidence paths are in
+  the tooltip.
+- Dismiss posts `inbox/signals/{n}/dismiss` with the shown `{kind, head}`, without a confirm. That (task, kind, head)
+  never comes back, nor do the task's signals as old as it; a newer one with another head or kind shows again.
+- Dismissals are in the workspace database, table `inbox_signal_dismissals` (`InboxSignalDismissals` creates it; no
+  numbered migration, so the schema version stays). Nothing is stored in the browser.
+- Tests: `InboxSignalTests`, `TaskSignalInboxTests`.
 
 ## The open question
 

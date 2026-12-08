@@ -42,7 +42,14 @@ const statusBody = () => ({
   } : {}),
   ...problem,
   ...pausedStatus,
+  ...signalStatus,
 });
+// #830: the raw task signals stay in the status; inboxSignals is the number of signal items in the Inbox.
+const signalCount = /^signals(\d)$/.exec(scenarioName)?.[1];
+const signalStatus = signalCount === undefined ? {} : {
+  inboxSignals: Number(signalCount),
+  taskSignals: ['11', '12'].map(taskId => ({ taskId, kind: 'budget-half', verdict: 'warning', head: 'abc', at: new Date().toISOString(), facts: ['half used'], evidence: [] })),
+};
 const json = (body, status = 200) => ({ ok: status < 400, status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
 globalThis.fetch = async (url, options = {}) => {
   const path = String(url).split('?')[0];
@@ -118,6 +125,16 @@ if (scenario === 'dashWarn') {
   out.order = dash.children.map(c => c.getAttribute('data-part') ?? c.className);
   out.meta = dash.querySelector('[data-part="pool-meta"]').textContent;
   out.warning = dash.querySelector('[data-part="pool-selfcheck-warning"]')?.textContent ?? null;
+}
+if (signalCount !== undefined) {
+  const dash = view.querySelector('[data-part="pool-dash"]');
+  const items = dash.querySelector('[data-part="pool-meta"]').children;
+  const link = dash.querySelector('[data-part="pool-signal-link"]');
+  out.dash = dash.textContent.replace(/\s+/g, ' ');
+  out.link = link?.textContent ?? null;
+  out.href = link?.querySelector('a')?.getAttribute('href') ?? null;
+  out.last = items[items.length - 1].getAttribute('data-part');
+  out.lines = view.querySelectorAll('.pool-signals').length;
 }
 if (scenario === 'drag') {
   // Row 1 (y 17) dragged to the middle of row 3 (y 85): it lands after row 3.

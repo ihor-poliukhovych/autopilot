@@ -213,6 +213,31 @@ public sealed class PoolDashboardTests
         Assert.Equal("The pool is busy.The pool is busy.", r.GetProperty("toastAfterKey").GetString());
     }
 
+    // ----- #830: task signals are read in the Inbox, the card only links there -----
+
+    [Theory]
+    [InlineData("signals2", "2 signals in the Inbox")]
+    [InlineData("signals1", "1 signal in the Inbox")]
+    public void The_card_draws_no_signal_line_and_ends_its_meta_line_with_a_link_to_the_Inbox(string scenario, string words)
+    {
+        var r = Run(scenario);
+        Assert.Equal(words, r.GetProperty("link").GetString());
+        Assert.Equal("#/p/demo/inbox", r.GetProperty("href").GetString());
+        Assert.Equal("pool-signal-link", r.GetProperty("last").GetString());
+        Assert.Equal(0, r.GetProperty("lines").GetInt32());
+        Assert.DoesNotContain("Task #", r.GetProperty("dash").GetString());
+    }
+
+    [Fact]
+    public void With_no_signal_item_the_card_says_nothing_about_signals()
+    {
+        var r = Run("signals0");
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("link").ValueKind);
+        Assert.Equal(0, r.GetProperty("lines").GetInt32());
+        Assert.DoesNotContain("Task #", r.GetProperty("dash").GetString());
+        Assert.DoesNotContain("in the Inbox", r.GetProperty("dash").GetString());
+    }
+
     // ----- the self-check strip is the first thing in the card -----
 
     [Fact]
