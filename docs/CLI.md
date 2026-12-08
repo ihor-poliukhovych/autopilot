@@ -116,6 +116,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot init` | Create .autopilot/ in the project: settings, an example task and a README. |
 | `autopilot doctor` | Check the tools, the project and the settings. Prints OK, FAIL, WARN or SKIP for each check. |
 | `autopilot triage` | Sort work items into agent-ready and needs-human. |
+| `autopilot inbox dismiss question <id>` | Hide the current question of a work item from the Inbox (tracker or local tasks). Nothing is written to the tracker; a later triage with a new question shows it again. `inbox restore question <id>` undoes it, `inbox retriage <id>` triages the item again. |
 | `autopilot implement` | Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published. |
 | `autopilot run` | Triage every open item, then implement the agent-ready ones. Exit code 1 when something broke. |
 | `autopilot eval` | Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/. Exit code 0 when the eval ran, even with failing cases; 1 when it could not run or stopped on an infrastructure error. |

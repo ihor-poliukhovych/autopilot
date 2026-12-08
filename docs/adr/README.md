@@ -100,6 +100,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0074](0074-the-pool-uses-several-claude-code-sign-ins-in-turn.md) | The pool uses several Claude Code sign-ins in turn | proposed | 2026-12-07 |
 | [0075](0075-the-pool-finishes-started-tasks-before-it-starts-new-ones.md) | The pool finishes started tasks before it starts new ones | accepted | 2026-12-07 |
 | [0073](0073-task-events-are-written-back-to-the-tracker-item-through-a-built-in-connector.md) | Task events are written back to the tracker item through a built-in connector | accepted | 2026-12-07 |
+| [0081](0081-inbox-question-dismissals-live-in-the-workspace-database.md) | Inbox question dismissals live in the workspace database | accepted | 2026-12-07 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

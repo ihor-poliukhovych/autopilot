@@ -7,7 +7,7 @@ namespace Autopilot.Web.Tests;
 
 /// <summary>
 /// #857: a schedule, sync, report or self-update item of the Inbox can be dismissed, and the dismiss undone. A dismissed
-/// item stays away until a newer occurrence comes. Questions and parked tasks cannot be dismissed.
+/// item stays away until a newer occurrence comes. Parked tasks cannot be dismissed (a question can: InboxQuestionDismissTests).
 /// </summary>
 public sealed class InboxDismissTests
 {
@@ -59,12 +59,12 @@ public sealed class InboxDismissTests
     }
 
     [Fact]
-    public async Task A_question_cannot_be_dismissed_an_unknown_item_is_not_found_and_an_unknown_report_too()
+    public async Task A_parked_task_cannot_be_dismissed_an_unknown_item_is_not_found_and_an_unknown_report_too()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await ui.PostAsync($"{Inbox}/question/1/dismiss")).Status);
+        Assert.Equal(HttpStatusCode.BadRequest, (await ui.PostAsync($"{Inbox}/parked/1/dismiss")).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await ui.PostAsync($"{Inbox}/sync/sync/dismiss")).Status);
         Assert.Equal(HttpStatusCode.NotFound, (await ui.GetAsync($"{Inbox}/report/99")).Status);
         Assert.False((await ui.PostAsync($"{Inbox}/sync/sync/restore")).Body.GetProperty("restored").GetBoolean());
