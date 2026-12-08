@@ -110,6 +110,16 @@ public interface IPoolTasks
     Task<Pipeline.ImplementResult?> FinishedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
     /// <summary>
+    /// Task 861: the result of a task whose work the active integration branch already holds, whatever put it back in the
+    /// queue. The pool then runs no agent and the re-check never puts such a task back. Needs no run checkpoint.
+    /// <see cref="Pipeline.ImplementResult.Message"/> says where it is merged. Null when the task is not on the branch.
+    /// </summary>
+    Task<Pipeline.ImplementResult?> IntegratedAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
+    /// <summary>Writes one line into the task's history. A source whose tasks have no history here does nothing.</summary>
+    Task AddHistoryAsync(string workItemId, string line, CancellationToken ct) => Task.CompletedTask;
+
+    /// <summary>
     /// Asked right after <see cref="FinishedEarlierAsync"/>, under the task's lock: the published result of a run whose
     /// change passed the gate but could not be merged because the integration branch was busy (ADR 0051). The pool
     /// then only merges: no agent runs and no run of the task's budget is used. Null when there is none.
