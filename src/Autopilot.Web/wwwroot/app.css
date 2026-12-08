@@ -88,6 +88,8 @@
   /* Project checklist and its setup dialog (task 840): one column, full-width buttons, 44px choice rows. */
   :root .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
   :root .onb-actions .bt { flex: 1; }
+  :root .onb-doc { grid-column: 1; }
+  :root .onb-doc input { min-height: var(--h-touch); }
   :root .onb-head .bt { width: 100%; }
   :root .su-row { grid-template-columns: 1fr; gap: 0; }
   :root .su-rows { margin-left: 0; }
@@ -2590,6 +2592,12 @@ button.more { font-size: 12px; }
 .onb-detecting { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--faint); }
 .onb-waiting { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--amber-text); }
 .onb-error { margin-top: var(--s1); font-size: var(--fs-sm); color: var(--red); font-weight: 700; }
+.onb-doc { grid-column: 2 / -1; display: grid; gap: var(--s2); padding: var(--s3); background: var(--raised); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.onb-doc input { width: 100%; min-width: 0; }
+.onb-doc input[aria-invalid="true"] { border-color: var(--red); }
+.onb-doc .onb-error { margin-top: 0; }
+.onb-doc :focus-visible, .onb-item .bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.onb-text { overflow-wrap: anywhere; min-width: 0; }
 .onb-spin { display: inline-block; width: 10px; height: 10px; border: 2px solid var(--line); border-top-color: var(--blue); border-radius: 50%; vertical-align: -1px; margin-right: var(--s1); animation: cp-spin 0.8s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .onb-spin { animation: none; } }
 .onb-dialog .su-step { border-top: 1px solid var(--line-soft); padding: var(--s3) 0; }
@@ -2613,6 +2621,8 @@ button.more { font-size: 12px; }
 .su-foot { display: flex; justify-content: flex-end; gap: var(--s2); margin-top: var(--s4); }
 @media (max-width: 760px) {
   .onb-item { grid-template-columns: 1fr; gap: var(--s2); }
+  .onb-doc { grid-column: 1; }
+  .onb-doc input, .onb-doc .bt { min-height: var(--h-touch); }
 }
 /* The checklist's touch and phone rules are in the touch block at the top of this file. */
 

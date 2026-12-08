@@ -222,4 +222,112 @@ public sealed class ProjectChecklistTests
         Assert.Equal("open", StateOf(view, "repo-assets"));
         Assert.Contains("could not decide", view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == "repo-assets").GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
+
+    private static string DetailOf(JsonElement view, string id) =>
+        view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id).GetProperty("detail").GetString()!;
+
+    private static string WriteRepoFile(UiFixture ui, string relative)
+    {
+        var full = Path.Combine(ui.RepoFolder, relative.Replace('/', Path.DirectorySeparatorChar));
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, "# Style");
+        return full;
+    }
+
+    [Fact]
+    public async Task While_the_analysis_is_off_the_open_style_item_does_not_ask_for_it()
+    {
+        await using var ui = await NewProjectAsync();
+
+        var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        var item = view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == "style-rule");
+        Assert.Equal("No code style rule yet. Point at the code style document the repository already has, or add docs/knowledge/rules/code-style.md, or skip.", item.GetProperty("detail").GetString());
+        Assert.DoesNotContain("Analyze", item.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal(JsonValueKind.Null, item.GetProperty("link").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_rule_file_in_the_knowledge_folder_marks_the_style_rule_done()
+    {
+        await using var ui = await NewProjectAsync();
+        WriteRepoFile(ui, "docs/knowledge/rules/code-style.md");
+
+        var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        Assert.Equal("done", StateOf(view, "style-rule"));
+    }
+
+    [Fact]
+    public async Task Pointing_at_an_existing_document_marks_it_done_and_stores_the_path_next_to_other_settings()
+    {
+        await using var ui = await NewProjectAsync();
+        var registry = new ProjectRegistry(ui.Workspace);
+        registry.Update("demo", new ProjectUpdate(SettingsJson: """{"other":1}"""));
+        WriteRepoFile(ui, "docs/CODE_STYLE.md");
+
+        var (status, view) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/document", new { path = ".\\docs\\CODE_STYLE.md" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("done", StateOf(view, "style-rule"));
+        Assert.Equal("The code style document is docs/CODE_STYLE.md.", DetailOf(view, "style-rule"));
+        var settings = JsonDocument.Parse(registry.Get("demo")!.SettingsJson).RootElement;
+        Assert.Equal(1, settings.GetProperty("other").GetInt32());
+        Assert.Equal("docs/CODE_STYLE.md", settings.GetProperty("onboardingChecklist").GetProperty("styleDocument").GetString());
+        var (_, skipped) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/skip", new { });
+        Assert.Equal("done", StateOf(skipped, "style-rule"));
+        var (_, restored) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/restore", new { });
+        Assert.Equal("done", StateOf(restored, "style-rule"));
+        Assert.Contains("styleDocument", registry.Get("demo")!.SettingsJson, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("", "Give the path of the code style document.")]
+    [InlineData("   ", "Give the path of the code style document.")]
+    [InlineData("../x.md", "Give a path inside the repository, such as docs/CODE_STYLE.md.")]
+    [InlineData("docs/../../x.md", "Give a path inside the repository, such as docs/CODE_STYLE.md.")]
+    [InlineData("ABSOLUTE", "Give a path inside the repository, such as docs/CODE_STYLE.md.")]
+    [InlineData("missing.md", "There is no file missing.md in the repository.")]
+    [InlineData("docs", "There is no file docs in the repository.")]
+    public async Task A_bad_path_is_refused_and_nothing_is_stored(string path, string message)
+    {
+        await using var ui = await NewProjectAsync();
+        Directory.CreateDirectory(Path.Combine(ui.RepoFolder, "docs"));
+        var registry = new ProjectRegistry(ui.Workspace);
+        var before = registry.Get("demo")!.SettingsJson;
+        if (path == "ABSOLUTE")
+        {
+            path = Path.Combine(ui.RepoFolder, "CODE_STYLE.md");
+        }
+
+        var (status, body) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/document", new { path });
+
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains(message, body.ToString(), StringComparison.Ordinal);
+        Assert.Equal(before, registry.Get("demo")!.SettingsJson);
+    }
+
+    [Fact]
+    public async Task Pointing_at_a_document_of_an_unknown_project_is_not_found()
+    {
+        await using var ui = await NewProjectAsync();
+
+        var (status, _) = await ui.PostAsync("/api/projects/nope/checklist/style-rule/document", new { path = "a.md" });
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+    }
+
+    [Fact]
+    public async Task A_pointed_document_that_is_deleted_reopens_the_item()
+    {
+        await using var ui = await NewProjectAsync();
+        var file = WriteRepoFile(ui, "docs/CODE_STYLE.md");
+        await ui.PostAsync("/api/projects/demo/checklist/style-rule/document", new { path = "docs/CODE_STYLE.md" });
+        File.Delete(file);
+
+        var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        Assert.Equal("open", StateOf(view, "style-rule"));
+        Assert.Equal("The code style document docs/CODE_STYLE.md is no longer in the repository. Point at another one, or skip.", DetailOf(view, "style-rule"));
+    }
 }

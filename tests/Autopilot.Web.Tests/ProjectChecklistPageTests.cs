@@ -70,4 +70,28 @@ public sealed class ProjectChecklistPageTests
         Assert.Equal("To do", r.GetProperty("rows")[0].GetProperty("mark").GetString());
         Assert.Contains("nope", r.GetProperty("toast").GetString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Point_at_a_document_opens_the_form_keeps_it_on_a_refusal_and_posts_the_path()
+    {
+        if (Page("style-doc") is not { } r) return;
+        var before = r.GetProperty("before");
+        Assert.Equal(["Point at a document…", "Skip"], before.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
+        Assert.Equal(0, before.GetProperty("links").GetInt32());
+        Assert.False(before.GetProperty("form").GetBoolean());
+        var opened = r.GetProperty("opened");
+        Assert.True(opened.GetProperty("form").GetBoolean());
+        Assert.Equal("true", opened.GetProperty("expanded").GetString());
+        Assert.True(opened.GetProperty("focus").GetBoolean());
+        var rejected = r.GetProperty("rejected");
+        Assert.True(rejected.GetProperty("formKept").GetBoolean());
+        Assert.Equal("There is no file nope.md in the repository.", rejected.GetProperty("error").GetString());
+        Assert.True(rejected.GetProperty("errorShown").GetBoolean());
+        Assert.Equal("true", rejected.GetProperty("invalid").GetString());
+        Assert.Equal("nope.md", rejected.GetProperty("value").GetString());
+        Assert.Equal(["document", "nope.md"], r.GetProperty("calls")[0].EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("docs/CODE_STYLE.md", r.GetProperty("calls")[1][1].GetString());
+        Assert.Equal("Done", r.GetProperty("after").GetProperty("mark").GetString());
+        Assert.Equal(0, r.GetProperty("after").GetProperty("buttons").GetArrayLength());
+    }
 }

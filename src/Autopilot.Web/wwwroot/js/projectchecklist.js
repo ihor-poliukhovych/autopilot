@@ -14,6 +14,7 @@ export async function projectChecklist(key, {
   read = () => get(base(key)),
   skip = id => post(`${base(key)}/${encodeURIComponent(id)}/skip`),
   restore = id => post(`${base(key)}/${encodeURIComponent(id)}/restore`),
+  styleDocument = path => post(`${base(key)}/style-rule/document`, { path }),
   autoAgain = () => post(`/projects/${encodeURIComponent(key)}/auto-setup`),
   autoUndo = () => post(`/projects/${encodeURIComponent(key)}/auto-setup/undo`),
   autoOk = () => post(`/projects/${encodeURIComponent(key)}/auto-setup/ok`),
@@ -29,10 +30,51 @@ export async function projectChecklist(key, {
     });
   };
 
+  // Task 881: point the Style rule item at a code style document the repository already has. The form opens under the row.
+  const documentForm = (item, toggle) => {
+    const input = h('input', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'data-part': 'checklist-style-path' });
+    const error = h('div', { class: 'onb-error', role: 'alert', id: `onb-doc-error-${item.id}`, 'data-part': 'checklist-style-error' });
+    error.hidden = true;
+    const save = btn({ label: 'Save', kind: 'secondary', attrs: { 'data-part': 'checklist-style-save' } });
+    const cancel = btn({ label: 'Cancel', kind: 'text', attrs: { 'data-part': 'checklist-style-cancel' } });
+    const form = h('div', { class: 'onb-doc', id: `onb-doc-${item.id}`, 'data-part': 'checklist-style-form' },
+      h('label', { class: 'field' }, h('span', { class: 'lbl' }, 'Path in the repository'), input,
+        h('p', { class: 'hint' }, 'Relative to the repository root, for example docs/CODE_STYLE.md or .editorconfig.')),
+      error, h('div', { class: 'onb-actions' }, save, cancel));
+    const close = () => { form.remove(); toggle.setAttribute('aria-expanded', 'false'); toggle.focus?.(); };
+    const fail = message => {
+      error.textContent = message; error.hidden = false;
+      input.setAttribute('aria-invalid', 'true'); input.setAttribute('aria-describedby', error.id); input.focus?.();
+    };
+    const submit = () => busy(save, async () => {
+      error.hidden = true; error.textContent = ''; input.removeAttribute('aria-invalid'); input.removeAttribute('aria-describedby');
+      try { draw(await styleDocument(input.value)); block.querySelector('h2')?.focus?.(); } catch (e) { fail(e.message); }
+    });
+    save.addEventListener('click', submit);
+    cancel.addEventListener('click', close);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault?.(); submit(); } else if (e.key === 'Escape') { e.preventDefault?.(); close(); }
+    });
+    return { form, input, close };
+  };
+
   const row = item => {
     const actions = h('div', { class: 'onb-actions' });
+    let li;
     if (item.state === 'open') {
       if (item.link) actions.append(h('a', { class: 'btn onb-btn', href: item.link, 'data-part': 'checklist-open' }, 'Open'));
+      if (item.id === 'style-rule') {
+        const toggle = btn({ label: 'Point at a document…', kind: 'secondary', attrs: { 'data-part': 'checklist-style-document', 'aria-expanded': 'false', 'aria-controls': `onb-doc-${item.id}` } });
+        let current = null;
+        toggle.addEventListener('click', () => {
+          if (current?.form.parentNode) { current.close(); return; }
+          current = documentForm(item, toggle);
+          li.append(current.form);
+          toggle.setAttribute('aria-expanded', 'true');
+          current.input.focus?.();
+        });
+        actions.append(toggle);
+      }
       const skipButton = h('button', { type: 'button', class: 'onb-btn', 'data-part': 'checklist-skip' }, 'Skip');
       skipButton.addEventListener('click', () => change(skipButton, skip, item.id));
       actions.append(skipButton);
@@ -41,10 +83,11 @@ export async function projectChecklist(key, {
       back.addEventListener('click', () => change(back, restore, item.id));
       actions.append(back);
     }
-    return h('li', { class: `onb-item ${item.state}`, 'data-id': item.id, 'data-state': item.state },
+    li = h('li', { class: `onb-item ${item.state}`, 'data-id': item.id, 'data-state': item.state },
       h('span', { class: 'onb-mark', 'data-part': 'checklist-mark' }, MARK[item.state] ?? item.state),
       h('div', { class: 'onb-text' }, h('b', {}, item.title), h('div', { class: 'muted small' }, item.detail)),
       actions);
+    return li;
   };
 
   // ADR 0105: what the auto setup set when the project was added, and why. Undo puts the old values back.
@@ -74,7 +117,7 @@ export async function projectChecklist(key, {
     clear(block);
     if (!next.visible) { block.remove(); return; }
     const left = next.items.filter(i => i.state === 'open').length;
-    block.append(h('h2', {}, left ? 'Finish setting up this project' : 'This project is set up'),
+    block.append(h('h2', { tabindex: '-1' }, left ? 'Finish setting up this project' : 'This project is set up'),
       h('p', { class: 'muted small' }, left
         ? `${left} of ${next.items.length} still to do. This list goes away when every item is done or skipped.`
         : 'Nothing is left to do. Press OK to close this summary.'));
