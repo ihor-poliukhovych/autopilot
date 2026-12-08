@@ -41,6 +41,63 @@ public sealed class LocalTaskTests : IDisposable
     }
 
     [Fact]
+    public void Closing_a_parked_task_drops_its_parked_record_and_reopening_does_not_bring_it_back()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var pool = new Autopilot.Core.Pool.PoolService(workspace, "demo");
+        var state = new Autopilot.Core.Pool.PoolStateStore(workspace, "demo");
+        var parked = tasks.Add("parked");
+        var other = tasks.Add("other");
+        state.Park(parked.Id, null, "It failed.", DateTimeOffset.UtcNow);
+        state.Park(other.Id, null, "It failed.", DateTimeOffset.UtcNow);
+
+        Assert.True(tasks.Close(parked.Number));
+
+        Assert.Equal([other.Id], state.Parked().Select(p => p.WorkItemId));
+        Assert.Contains(tasks.Show(parked.Number)!.History, e => e.Kind == LocalTaskService.HistoryKind.Pool && e.Summary == "Removed from the parked list: closed.");
+
+        Assert.True(tasks.Reopen(parked.Number));
+
+        Assert.Equal([other.Id], state.Parked().Select(p => p.WorkItemId));
+        Assert.Empty(pool.List());
+    }
+
+    [Fact]
+    public void Closing_a_parent_with_the_last_child_drops_the_parked_record_of_the_parent()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var pool = new Autopilot.Core.Pool.PoolService(workspace, "demo");
+        var state = new Autopilot.Core.Pool.PoolStateStore(workspace, "demo");
+        var parent = tasks.Add("parent");
+        var child = tasks.Add("child");
+        tasks.SetParent(child.Number, parent.Number);
+        state.Park(parent.Id, null, "Split.", DateTimeOffset.UtcNow);
+        pool.Add(parent.Id);
+
+        tasks.Close(child.Number);
+
+        Assert.True(tasks.Get(parent.Number)!.Closed);
+        Assert.Empty(state.Parked());
+        Assert.Empty(pool.List());
+    }
+
+    [Fact]
+    public void A_tracker_item_that_went_to_a_closed_state_leaves_the_parked_list()
+    {
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var tasks = new LocalTaskService(workspace, "demo");
+        var state = new Autopilot.Core.Pool.PoolStateStore(workspace, "demo");
+        var (task, _) = tasks.Import(new TaskImport("ext-1", "Imported", "body", [], false));
+        state.Park(task.Id, null, "It failed.", DateTimeOffset.UtcNow);
+
+        tasks.Import(new TaskImport("ext-1", "Imported", "body", [], true));
+
+        Assert.Empty(state.Parked());
+    }
+
+    [Fact]
     public void A_tracker_item_that_went_to_a_closed_state_leaves_the_pool()
     {
         var workspace = new Ws(Path.Combine(_temp, "ws"));

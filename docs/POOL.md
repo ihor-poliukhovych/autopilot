@@ -387,6 +387,10 @@ lists them; `pool decisions revert <id>` (or the button in the UI) takes the ans
 puts the task back in the pool (an answer given for you parks it for your answer) and counts the undo. That count
 will feed the trust levels.
 Parked tasks: `autopilot pool parked`, `pool unpark <id>`.
+Closing a task by any path (`task close`, `task close-merged`, the Web close, a task that closes its parent, an
+imported closed state) takes it off the parked list and out of the queue in the same step, and the task history says
+so; a running task is left alone. `task reopen` does not put it back in either. A pool run also drops parked and queue
+records of closed or missing tasks when it reads its state, which cleans up what was written before this rule.
 
 **An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
 still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
@@ -453,7 +457,8 @@ are working finish first. Rules:
   dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the
   re-check will not put back), the dependent and its own dependents are parked with the code `DependencyParked`
   and that root task; they come back when the root merges, without the master and outside the daily cap of
-  put-backs (ADR 0044);
+  put-backs (ADR 0044). A closed dependency counts as done, like a merged one, even if an old parked or queue
+  record of it is still there; the pool and the re-check of parked tasks both read it so;
 - all agents share one budget, and an infrastructure failure stops the whole pool;
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").

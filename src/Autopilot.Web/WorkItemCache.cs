@@ -117,7 +117,31 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
 /// <summary>An <see cref="IWorkItemSource"/> whose list of open items comes through a <see cref="WorkItemCache"/>.</summary>
 public sealed class CachedWorkItemSource(IWorkItemSource inner, WorkItemCache cache, string key) : IWorkItemSource
 {
-    public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => cache.GetAsync(key, inner.ListOpenAsync, ct);
+    /// <summary>
+    /// Called with every list that was really read from the tracker (not with a kept one). The web UI uses it to
+    /// make the workspace copies follow the list. A failure in it must not lose the list, so it is not passed on.
+    /// </summary>
+    public Action<IReadOnlyList<WorkItem>>? Fetched { get; init; }
+
+    public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => cache.GetAsync(key, ReadListAsync, ct);
+
+    private async Task<IReadOnlyList<WorkItem>> ReadListAsync(CancellationToken ct)
+    {
+        var items = await inner.ListOpenAsync(ct).ConfigureAwait(false);
+        if (Fetched is { } fetched)
+        {
+            try
+            {
+                fetched(items);
+            }
+            catch (Exception ex) when (ex is Autopilot.Core.Workspace.WorkspaceException or Microsoft.Data.Sqlite.SqliteException or IOException or ArgumentException or InvalidOperationException)
+            {
+                // The list is still good; the copies are brought up to date by the next read.
+            }
+        }
+
+        return items;
+    }
 
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);
 

@@ -134,4 +134,21 @@ public sealed class MergedTaskCloserTests : IDisposable
         Assert.True(_tasks.Reopen(merged.Number));
         Assert.False(_tasks.Get(merged.Number)!.Closed);
     }
+
+    [Fact]
+    public void Closing_released_tasks_takes_them_off_the_parked_list_and_out_of_the_queue()
+    {
+        var parked = Task("parked", merge: true);
+        var queued = Task("queued", merge: true);
+        _state.Park(parked.Id, null, "waits for #1", DateTimeOffset.UtcNow);
+        _pool.Add(queued.Id);
+
+        var closed = Closer().Close([
+            new ReleasedTask(parked.Number, "parked", $"autopilot/{parked.Number}", "0123456789abcdef"),
+            new ReleasedTask(queued.Number, "queued", $"autopilot/{queued.Number}", "0123456789abcdef")]);
+
+        Assert.Equal(2, closed);
+        Assert.Empty(_state.Parked());
+        Assert.Empty(_pool.List());
+    }
 }

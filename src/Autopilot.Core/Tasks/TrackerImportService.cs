@@ -3,6 +3,9 @@ namespace Autopilot.Core.Tasks;
 /// <summary>Counts of one import. <see cref="DryRun"/> says nothing was written.</summary>
 public sealed record TrackerImportReport(int Created, int Updated, int Unchanged, bool DryRun);
 
+/// <summary>What one <see cref="TrackerImportService.Follow"/> changed in the copies.</summary>
+public sealed record TrackerFollowReport(int Created, int Updated, int Closed);
+
 /// <summary>
 /// Turns the work items of a tracker (read only) into local tasks, matched by the
 /// work item number. A second run creates nothing new and only updates what changed.
@@ -33,6 +36,35 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         }
 
         return new TrackerImportReport(created, updated, unchanged, dryRun);
+    }
+
+    /// <summary>
+    /// Makes the copies follow one read of the tracker's list (ADR 0080): every listed item is created or updated,
+    /// and an open copy whose item the list no longer holds is closed. Nothing is written to the tracker.
+    /// </summary>
+    public TrackerFollowReport Follow(IReadOnlyList<WorkItem> listed, DateTimeOffset now, IReadOnlyCollection<string>? doneStates = null)
+    {
+        ArgumentNullException.ThrowIfNull(listed);
+        int created = 0, updated = 0;
+        foreach (var item in listed)
+        {
+            try
+            {
+                switch (tasks.Import(ToImport(item, doneStates)).Outcome)
+                {
+                    case ImportOutcome.Created: created++; break;
+                    case ImportOutcome.Updated: updated++; break;
+                }
+            }
+            catch (Workspace.WorkspaceException)
+            {
+                // An item a task cannot hold (no title, a title that is too long) gets no copy; the others still do.
+            }
+        }
+
+        var closed = tasks.CloseTrackerCopiesExcept(listed.Select(i => i.Id).ToHashSet(StringComparer.Ordinal));
+        tasks.MarkTrackerRead(now);
+        return new TrackerFollowReport(created, updated, closed);
     }
 
     public static TaskImport ToImport(WorkItem item, IReadOnlyCollection<string>? doneStates = null) =>

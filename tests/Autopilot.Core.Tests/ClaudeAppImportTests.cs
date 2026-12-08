@@ -217,4 +217,116 @@ public sealed class ClaudeAppImportTests : IDisposable
 
         Assert.Empty(Importer().Candidates(Store()));
     }
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+
+    private string Export(string json)
+    {
+        var folder = Path.Combine(Repo, ".claude", "autopilot-runs");
+        Directory.CreateDirectory(folder);
+        var file = Path.Combine(folder, "automations.json");
+        File.WriteAllText(file, json);
+        return file;
+    }
+
+    [Fact]
+    public void The_mirror_reads_schedule_runs_summary_and_export_time_of_a_made_up_export()
+    {
+        Export("""
+            {"exportedAt":"2026-12-03T10:00:00Z","tasks":[
+              {"taskId":"alpha-report","title":"Alpha report","schedule":"At 07:00 AM, Monday through Friday","cronExpression":"0 7 * * 1-5","enabled":true,
+               "nextRunAt":"2026-12-04T07:00:00Z","lastRunAt":"2026-12-03T07:00:03Z","totalRuns":12,
+               "runs":[
+                 {"status":"succeeded","startedAt":"2026-12-02T07:00:00Z","summary":"Older summary.","error":null},
+                 {"status":"failed","startedAt":"2026-12-03T07:00:00Z","summary":null,"error":"boom"}]},
+              {"taskId":"beta-check","title":"Beta check","cronExpression":"0 8 * * *","enabled":false,"nextRunAt":null}]}
+            """);
+
+        var mirror = Importer().Mirror(Store(), Now);
+
+        Assert.Equal(new DateTimeOffset(2026, 12, 3, 10, 0, 0, TimeSpan.Zero), mirror.ExportedAt);
+        Assert.False(mirror.ExportedAtFromFile);
+        Assert.False(mirror.Stale);
+        var alpha = mirror.Tasks[0];
+        Assert.Equal("At 07:00 AM, Monday through Friday", alpha.Schedule);
+        Assert.Equal(12, alpha.TotalRuns);
+        Assert.Equal(["failed", "succeeded"], alpha.Runs.Select(r => r.Status!).ToArray());
+        Assert.True(alpha.Runs[0].NeedsLook);
+        Assert.False(alpha.Runs[1].NeedsLook);
+        Assert.Equal("Older summary.", alpha.LastSummary);
+        var beta = mirror.Tasks[1];
+        Assert.False(beta.Enabled);
+        Assert.Null(beta.NextRunAt);
+        Assert.Null(beta.Schedule);
+        Assert.Empty(beta.Runs);
+        Assert.Null(beta.LastSummary);
+        Assert.Null(beta.TotalRuns);
+    }
+
+    [Fact]
+    public void The_mirror_keeps_only_the_last_ten_runs_and_takes_alternative_field_names()
+    {
+        var runs = string.Join(',', Enumerable.Range(1, 12).Select(i => $$"""{"state":"succeeded","started":"2026-11-{{i:D2}}T07:00:00Z","result":"run {{i}}"}"""));
+        Export($$"""{"generated_at":1764756000,"tasks":[{"taskId":"gamma","title":"Gamma","recentRuns":[{{runs}}]}]}""");
+
+        var mirror = Importer().Mirror(Store(), Now);
+
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1764756000), mirror.ExportedAt);
+        var task = Assert.Single(mirror.Tasks);
+        Assert.Equal(10, task.Runs.Count);
+        Assert.Equal("run 12", task.LastSummary);
+        Assert.Equal(new DateTimeOffset(2026, 11, 12, 7, 0, 0, TimeSpan.Zero), task.LastRunAt);
+    }
+
+    [Fact]
+    public void An_unknown_run_status_needs_a_look_and_running_does_not()
+    {
+        Assert.True(new MirrorRun("cancelled", null, null, null).NeedsLook);
+        Assert.True(new MirrorRun("succeeded", null, null, "x").NeedsLook);
+        Assert.False(new MirrorRun("running", null, null, null).NeedsLook);
+        Assert.False(new MirrorRun(null, null, null, null).NeedsLook);
+    }
+
+    [Fact]
+    public void An_export_older_than_two_days_is_stale_and_without_exportedAt_the_file_time_stands_in()
+    {
+        Export("""{"exportedAt":"2026-12-01T11:00:00Z","tasks":[{"taskId":"a","title":"A"}]}""");
+        Assert.True(Importer().Mirror(Store(), Now).Stale);
+
+        var file = Export("""{"tasks":[{"taskId":"a","title":"A"}]}""");
+        File.SetLastWriteTimeUtc(file, Now.UtcDateTime.AddDays(-3));
+        var old = Importer().Mirror(Store(), Now);
+        Assert.True(old.ExportedAtFromFile);
+        Assert.True(old.Stale);
+
+        File.SetLastWriteTimeUtc(file, Now.UtcDateTime.AddHours(-1));
+        Assert.False(Importer().Mirror(Store(), Now).Stale);
+    }
+
+    [Fact]
+    public void An_imported_task_is_not_in_the_mirror_and_opening_it_writes_nothing()
+    {
+        Skill("alpha", "---\nname: alpha\n---\nDo it.");
+        var file = Export("""{"exportedAt":"2026-12-03T10:00:00Z","tasks":[{"taskId":"alpha","title":"Alpha","cronExpression":"0 7 * * *","enabled":true},{"taskId":"delta","title":"Delta","enabled":true}]}""");
+        var store = Store();
+        Importer().Import(store, ["alpha"], false);
+        var before = File.ReadAllBytes(file);
+        var stamp = File.GetLastWriteTimeUtc(file);
+
+        var mirror = Importer().Mirror(store, Now);
+
+        Assert.Equal(["delta"], mirror.Tasks.Select(t => t.TaskId).ToArray());
+        Assert.Equal(before, File.ReadAllBytes(file));
+        Assert.Equal(stamp, File.GetLastWriteTimeUtc(file));
+    }
+
+    [Fact]
+    public void A_missing_or_broken_export_gives_an_empty_mirror()
+    {
+        Assert.Empty(Importer().Mirror(Store(), Now).Tasks);
+        Export("not json");
+        Assert.Empty(Importer().Mirror(Store(), Now).Tasks);
+        Export("[1,2]");
+        Assert.Empty(Importer().Mirror(Store(), Now).Tasks);
+    }
 }
