@@ -309,10 +309,19 @@ public static class TaskCommand
         var at = AtOption();
         var atFile = AtFileOption();
         var json = JsonOption();
-        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, image, at, atFile, json };
+        var parent = new Option<string?>("--parent") { Description = "Task number of the parent, such as 12. Without it a title like 'fix(gate): x' goes to the group of its scope (tasks.autoGroup)." };
+        var command = new Command("add", "Create a task.") { title, body, bodyFile, label, image, at, atFile, parent, json };
         command.SetAction(async (parse, ct) =>
         {
             var service = Service(options, parse);
+            var parentNumber = parse.GetValue(parent) is { } given ? Number(given) : (int?)null;
+            // Checked before anything (an image too) is stored, with the same error SetParent gives.
+            if (parentNumber is { } wanted && service.Get(wanted) is null)
+            {
+                var (project, _) = options.Resolve(parse).RequireRegistered();
+                throw new UsageException($"There is no task {wanted} in project {project.Key}.");
+            }
+
             var text = parse.GetValue(body);
             var file = parse.GetValue(bodyFile);
             if (text is not null && file is not null)
@@ -340,8 +349,12 @@ public static class TaskCommand
                 text = AcceptanceTestsSection.Compose(AcceptanceTestsSection.Parse(text).Story, ats.Select(a => a.Trim()).Where(a => a.Length > 0).ToList());
             }
 
-            var task = service.Add(string.Join(' ', parse.GetRequiredValue(title)), text, parse.GetValue(label));
-            await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}").ConfigureAwait(false);
+            var name = string.Join(' ', parse.GetRequiredValue(title));
+            var task = parentNumber is { } under
+                ? service.AddChild(under, name, text, parse.GetValue(label))
+                : service.Add(name, text, parse.GetValue(label));
+            var group = task.ParentNumber is { } number && service.Get(number) is { } holder ? $" (in group #{holder.Number} {holder.Title})" : string.Empty;
+            await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(task, Json) : $"Created task {task.Number}: {task.Title}{group}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return command;
