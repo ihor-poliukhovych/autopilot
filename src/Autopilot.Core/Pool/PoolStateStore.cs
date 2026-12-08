@@ -1004,6 +1004,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return [.. rows.Select(Db.ParseStamp).Where(t => t > since).Order()];
     }
 
+    /// <summary>Agent runs of one kind started in the 24 hours before <paramref name="now"/>.</summary>
+    public int AgentRunsInLastDay(DateTimeOffset now, string kind)
+    {
+        using var connection = workspace.Open();
+        var rows = Db.Query(connection, r => r.GetString(0), "SELECT started_at FROM pool_agent_runs WHERE project_key = $k AND kind = $kind", ("$k", projectKey), ("$kind", kind));
+        return rows.Count(s => Db.ParseStamp(s) > now.AddHours(-24));
+    }
+
     public int AgentRunsInLastDay(DateTimeOffset now)
     {
         using var connection = workspace.Open();

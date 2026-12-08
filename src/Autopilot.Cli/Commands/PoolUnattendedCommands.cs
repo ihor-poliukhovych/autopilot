@@ -206,6 +206,7 @@ internal static class PoolUnattendedCommands
             {
                 Config = ReadPool,
                 RiskPaths = () => current.RiskPaths,
+                StaleRetriageMax = () => current.Triage.AutoRetriageMax,
                 RunFolder = id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
                 MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.

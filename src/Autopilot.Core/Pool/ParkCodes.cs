@@ -29,6 +29,12 @@ public enum ParkCode
     /// <summary>The task could not be made ready after its stored triage changed.</summary>
     NotMadeReady,
 
+    /// <summary>
+    /// The text changed after the triage and the pool could not triage it again (task 907): the daily cap
+    /// <c>triage.autoRetriageMax</c> is reached or the new triage gave no result. A person triages it by hand.
+    /// </summary>
+    StaleTriage,
+
     /// <summary>The master answered as often as it may and triage still asks.</summary>
     MasterStopped,
 
@@ -167,6 +173,7 @@ public static class ParkCodes
         [ParkCode.NotReady] = new(PoolParkedRecheck.Cause.NotReady, PoolWaitGroup.You, PoolWaitCodes.Question, true),
         [ParkCode.Waiting] = new(PoolParkedRecheck.Cause.NotReady, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.NotMadeReady] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        [ParkCode.StaleTriage] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.MasterStopped] = new(null, PoolWaitGroup.You, PoolWaitCodes.Question, true),
         // The page shows OwnerOnly instead of Parked when the park's category is one a person always decides.
         [ParkCode.AlwaysHuman] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
