@@ -70,7 +70,10 @@ public sealed class ProjectScope
         var source = Options.Sources.Create(Project.RepositoryFolder, config, DataFolder, LocalTasks);
         if (Project.TaskSource != ProjectRegistry.LocalSource)
         {
-            source = new CachedWorkItemSource(source, Options.ListCache, Project.Key);
+            // The copies in the workspace follow every list read from the tracker (ADR 0080), so the task panel
+            // shows the same items, text and state as the list next to it.
+            var copies = new TrackerImportService(new LocalTaskService(Workspace, Project.Key));
+            source = new CachedWorkItemSource(source, Options.ListCache, Project.Key) { Fetched = items => copies.Follow(items, Options.Clock.GetUtcNow()) };
         }
 
         return new WorkItemListService(source, Triage, Pool, Runs, ReleaseCatalog.For(config.Releases, Project.RepositoryFolder, Options.RemoteBranches));
@@ -108,7 +111,11 @@ public sealed class ProjectScopes(WebUiOptions options)
 }
 
 /// <summary>The thing asked for does not exist (HTTP 404).</summary>
-public sealed class NotFoundException(string message) : Exception(message);
+public sealed class NotFoundException(string message, string? url = null) : Exception(message)
+{
+    /// <summary>Where the thing lives instead (a tracker work item's page); null when unknown.</summary>
+    public string? Url { get; } = url;
+}
 
 /// <summary>The request cannot be done now, for example a run is already active (HTTP 409).</summary>
 public sealed class ConflictException(string message) : Exception(message);

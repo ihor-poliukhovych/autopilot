@@ -292,6 +292,27 @@ public sealed class PoolRunner(
             return kept;
         }
 
+        // The parked records of closed or missing tasks are stale (written before a close cleared them): drop them.
+        async Task DropGoneParkedAsync(CancellationToken cancel)
+        {
+            if (_options.Tasks is not { } gate || _options.State is not { } store)
+            {
+                return;
+            }
+
+            foreach (var row in store.Parked())
+            {
+                if (await gate.IsGoneAsync(row.WorkItemId, cancel).ConfigureAwait(false) && store.Unpark(row.WorkItemId))
+                {
+                    Record(PoolRunEvent.TaskDropped, row.WorkItemId, "Removed from the parked list: the task is closed or missing.");
+                }
+            }
+        }
+
+        // The tasks that a dependency check looks at and that are closed or missing: a closed task counts as completed,
+        // like a merged one, even when a stale parked record of it is still there.
+        var closedDeps = new HashSet<string>(StringComparer.Ordinal);
+
         void Record(PoolRunEvent runEvent, string? taskId = null, string? detail = null)
         {
             if (runEvent == PoolRunEvent.AgentFailed && taskId is not null)
@@ -415,6 +436,7 @@ public sealed class PoolRunner(
 
         Record(PoolRunEvent.Enqueue);
         Record(PoolRunEvent.Start);
+        await DropGoneParkedAsync(ct).ConfigureAwait(false);
         var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
         foreach (var queuedId in queue)
         {
@@ -716,6 +738,7 @@ public sealed class PoolRunner(
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
             // removed while it waits is never started. Tasks this run already started or parked are not added again.
+            await DropGoneParkedAsync(ct).ConfigureAwait(false);
             var inPool = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).ToList();
             // A task this run handled and removed from the pool that is in the pool again (unparked, retried from the
             // site, added again) was put back by a person: it is a new task for this run and gets a slot like any other.
@@ -814,6 +837,7 @@ public sealed class PoolRunner(
                     }
 
                     var info = await InfoAsync(id).ConfigureAwait(false);
+                    await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                     var wait = WaitReason(id, info, out var heldBy);
                     rootWaits.Remove(id);
                     if (wait is not null)
@@ -1713,6 +1737,30 @@ public sealed class PoolRunner(
             return held;
         }
 
+        // Looks up the dependencies of a task (and the roots its parked dependents wait behind) that have a parked record
+        // and tells which of them are closed. A dependency without a record holds nothing back, so it needs no look.
+        async Task RefreshClosedDependenciesAsync(PoolTaskInfo info, CancellationToken cancel)
+        {
+            closedDeps.Clear();
+            if (_options.Tasks is not { } gate || state is null)
+            {
+                return;
+            }
+
+            var rows = state.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal);
+            var candidates = new HashSet<string>(info.DependsOn, StringComparer.Ordinal);
+            candidates.UnionWith(parkedBehind.Values);
+            candidates.UnionWith(rows.Values.Where(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked)
+                .Select(p => ParkCodes.DependencyOf(p.Reason)).OfType<string>());
+            foreach (var candidate in candidates.Where(c => rows.ContainsKey(c) || parkedBehind.ContainsKey(c)))
+            {
+                if (await gate.IsGoneAsync(candidate, cancel).ConfigureAwait(false))
+                {
+                    closedDeps.Add(candidate);
+                }
+            }
+        }
+
         string? WaitReason(string id, PoolTaskInfo info, out DependencyHold? heldBy)
         {
             heldBy = null;
@@ -1809,6 +1857,12 @@ public sealed class PoolRunner(
         // behind the same root.
         DependencyHold? HoldOf(string dependency)
         {
+            // A closed dependency is completed, as a merged one is (its parked record, if any, is stale).
+            if (closedDeps.Contains(dependency))
+            {
+                return null;
+            }
+
             bool Queued(string task) => pending.Contains(task) || running.Values.Any(r => r.Id == task);
             if (Queued(dependency))
             {
@@ -1832,6 +1886,12 @@ public sealed class PoolRunner(
             }
 
             var via = root == dependency ? null : dependency;
+            if (via is not null && closedDeps.Contains(root))
+            {
+                // The root is closed: the re-check puts the task parked behind it back.
+                return new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false);
+            }
+
             if (via is not null && Queued(root))
             {
                 return new($"waits for task {dependency} (depends-on): it is parked until task {root}, which is queued again, has merged", null, false);

@@ -304,10 +304,14 @@ public sealed class TaskOperations(WebUiOptions options)
         // A tracker project's tasks are the ones imported into the workspace; they are read here, not changed.
         var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
         var source = tracker ? new LocalTaskService(scope.Workspace, scope.Project.Key) : Local(scope);
-        var detail = (tracker ? source.Show(ImportedNumber(source, number)) : source.Show(number))
-            ?? throw new NotFoundException(tracker
-                ? $"Work item {number} is not imported into the workspace. The tasks of this project live in its tracker; open it there, or triage it, start it or add it to the pool from the task list."
-                : $"There is no task {number}.");
+        var detail = tracker ? source.Show(ImportedNumber(source, number)) : source.Show(number);
+        if (detail is null)
+        {
+            throw new NotFoundException(tracker
+                ? $"Work item {number} is not imported yet. The tasks of this project live in its tracker."
+                : $"There is no task {number}.", tracker ? await TrackerUrlAsync(scope, number, ct).ConfigureAwait(false) : null);
+        }
+
         // Triage, jobs, the pool and runs of a tracker project know the item by its tracker id, not by the copy's number.
         var workItemId = tracker ? detail.Task.ExternalId ?? detail.Task.Id : detail.Task.Id;
         var triage = await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(detail.Task) with { Id = workItemId }, ct).ConfigureAwait(false);
@@ -317,6 +321,20 @@ public sealed class TaskOperations(WebUiOptions options)
         // The Spec tab: the kind of task and the parts of its Spec section, read with the project's own UI rule.
         var spec = Autopilot.Core.Spec.SpecSummary.Of(SpecRule(scope), LocalTaskWorkItemSource.ToItem(detail.Task));
         return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) { WorkItemId = workItemId, ReadOnly = tracker };
+    }
+
+    // The page of a work item that is not imported, from the list the Tasks page shows; a failed read gives no link.
+    private static async Task<string?> TrackerUrlAsync(ProjectScope scope, int id, CancellationToken ct)
+    {
+        try
+        {
+            var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+            return entries.FirstOrDefault(e => e.Id == id.ToString(System.Globalization.CultureInfo.InvariantCulture))?.Url;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
@@ -690,27 +708,39 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
         // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes (#857).
         var dismissed = InboxDismissals.For(scope).All();
+        // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
+        var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
         return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
-            .Where(i => !InboxDismissals.Hides(i, dismissed))];
+            .Where(i => !InboxDismissals.Hides(i, dismissed))
+            .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }
 
     /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
     public async Task<object> DismissInboxItemAsync(ProjectScope scope, string kind, string id, CancellationToken ct)
     {
-        if (!InboxDismissals.CanDismiss(kind))
+        if (!InboxDismissals.CanDismiss(kind) && kind != InboxKinds.Question)
         {
-            throw new ArgumentException($"A {kind} item cannot be dismissed; only {string.Join(", ", InboxDismissals.Kinds)} items can.");
+            throw new ArgumentException($"A {kind} item cannot be dismissed; only {InboxKinds.Question}, {string.Join(", ", InboxDismissals.Kinds)} items can.");
         }
 
         var item = (await InboxAsync(scope, ct).ConfigureAwait(false)).FirstOrDefault(i => i.Kind == kind && i.Id == id)
             ?? throw new NotFoundException($"The Inbox has no {kind} item {id}.");
-        InboxDismissals.For(scope).Dismiss(item);
+        if (kind == InboxKinds.Question)
+        {
+            // #826: the row says who and when, for a tracker item too; a local task also gets a history entry.
+            new QuestionDismissals(scope.Workspace, scope.Project.Key).Dismiss(item.Id, item.CreatedAt, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow, scope.LocalTasks);
+        }
+        else
+        {
+            InboxDismissals.For(scope).Dismiss(item);
+        }
+
         return new { dismissed = true };
     }
 
     /// <summary>Shows a dismissed Inbox item again (the Undo of Dismiss).</summary>
     public static object RestoreInboxItem(ProjectScope scope, string kind, string id) =>
-        new { restored = InboxDismissals.For(scope).Restore(kind, id) };
+        new { restored = kind == InboxKinds.Question ? new QuestionDismissals(scope.Workspace, scope.Project.Key).Restore(id) : InboxDismissals.For(scope).Restore(kind, id) };
 
     /// <summary>The text of a research report of the Inbox (#857: "Read the report").</summary>
     public static object InboxReport(ProjectScope scope, string id)
@@ -983,6 +1013,9 @@ public sealed record PoolSettingsView(
 
     /// <summary>pool.taskSignalNoCommitHours: hours without a commit before a running task gets a task signal.</summary>
     public int TaskSignalNoCommitHours { get; init; } = Autopilot.Core.Config.PoolConfig.DefaultTaskSignalNoCommitHours;
+
+    /// <summary>pool.maxWaitingForYou: no new task starts while this many tasks wait for a person; 0 is off.</summary>
+    public int MaxWaitingForYou { get; init; }
 
     /// <summary>Effective value and source ("pool" or "project") of the five settings a pool override can change.</summary>
     public EffectivePoolSettings? Effective { get; init; }
@@ -1909,6 +1942,7 @@ public sealed class PoolOperations(WebUiOptions options)
             SerialPaths = p.SerialPaths,
             SelfCheckMinutes = p.SelfCheckMinutes,
             TaskSignalNoCommitHours = p.TaskSignalNoCommitHours,
+            MaxWaitingForYou = p.MaxWaitingForYou,
             Effective = effective,
             Override = overrides,
         };

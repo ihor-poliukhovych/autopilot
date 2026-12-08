@@ -342,7 +342,7 @@ public static class PipelineCommands
         return await body(pipeline).ConfigureAwait(false);
     }
 
-    private static async Task PrintTriageAsync(TextWriter output, IReadOnlyList<TriageItemResult> results)
+    internal static async Task PrintTriageAsync(TextWriter output, IReadOnlyList<TriageItemResult> results)
     {
         if (results.Count == 0)
         {
