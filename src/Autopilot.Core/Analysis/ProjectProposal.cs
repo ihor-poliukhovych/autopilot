@@ -30,7 +30,10 @@ public static class ProjectProposal
         return new ProjectDetection(analysis, conventions);
     }
 
-    /// <summary>The detected templates written into <paramref name="config"/>. Findings without history leave the defaults.</summary>
+    /// <summary>The confidence from which a pattern in the history becomes a template (ADR 0105); below it the default stays.</summary>
+    public const double SureConfidence = 0.6;
+
+    /// <summary>The detected templates written into <paramref name="config"/>. Findings without history, or below <see cref="SureConfidence"/>, leave the defaults.</summary>
     public static AutopilotConfig WithConventions(AutopilotConfig config, ConventionProposal? c)
     {
         if (c is null || !c.HasHistory)
@@ -39,7 +42,7 @@ public static class ProjectProposal
         }
 
         string? branch = null;
-        if (c.BranchPattern.Confidence > 0)
+        if (c.BranchPattern.Confidence >= SureConfidence)
         {
             var t = c.BranchPattern.Value.Replace("<id>", "{id}", StringComparison.Ordinal).Replace("<slug>", "{slug}", StringComparison.Ordinal);
             branch = t.Contains("{id}", StringComparison.Ordinal) ? t : null;
@@ -55,7 +58,7 @@ public static class ProjectProposal
 
     private static string? FromPattern(ConventionFinding f, string text)
     {
-        if (f.Confidence <= 0)
+        if (f.Confidence < SureConfidence)
         {
             return null;
         }

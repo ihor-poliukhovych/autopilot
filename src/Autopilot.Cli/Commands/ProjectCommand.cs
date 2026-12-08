@@ -1,3 +1,4 @@
+using Autopilot.Core.Onboarding;
 using System.CommandLine;
 using System.Text.Json;
 using Autopilot.Core.Analysis;
@@ -23,8 +24,61 @@ public static class ProjectCommand
             CreateRemove(options, context),
             CreateRename(options, context),
             CreateImportLocal(options, context),
+            CreateSetup(options, context),
         };
         return command;
+    }
+
+    private static Command CreateSetup(ProjectOptions options, CliContext context)
+    {
+        var key = new Argument<string>("key") { Description = "The project key." };
+        var undo = new Option<bool>("--undo") { Description = "Put back what the last auto setup changed (values a person changed since stay)." };
+        var command = new Command("setup", "Analyze the repository again and set what it already says: naming from the git history and the repository's instructions, and whether the agent reads the repository's rule files. Prints what was set and why, and what a person must still decide.") { key, undo };
+        command.SetAction(async (parse, ct) =>
+        {
+            var registry = new ProjectRegistry(options.OpenWorkspace(parse));
+            var projectKey = parse.GetRequiredValue(key);
+            try
+            {
+                if (parse.GetValue(undo))
+                {
+                    ProjectAutoSetupRunner.Undo(registry, projectKey);
+                    await context.Out.WriteLineAsync($"Undone: the values the auto setup changed in project {projectKey} are back.").ConfigureAwait(false);
+                    return ExitCodes.Ok;
+                }
+
+                await WriteAutoSetupAsync(context, projectKey, await ProjectAutoSetupRunner.RunAsync(registry, projectKey, ct).ConfigureAwait(false)).ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+            catch (WorkspaceException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+        });
+        return command;
+    }
+
+    private static async Task WriteAutoSetupAsync(CliContext context, string key, AutoSetupRecord record)
+    {
+        await context.Out.WriteLineAsync("Auto setup (what the repository already says):").ConfigureAwait(false);
+        foreach (var d in record.Decisions)
+        {
+            var mark = d.Outcome switch
+            {
+                AutoSetupOutcomes.Applied => "set",
+                AutoSetupOutcomes.NeedsPerson => "DECIDE",
+                _ => "kept",
+            };
+            await context.Out.WriteLineAsync($"  [{mark}] {d.Item}: {d.Summary}").ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"         {d.Reason}").ConfigureAwait(false);
+        }
+
+        if (record.Decisions.Any(d => d.Outcome == AutoSetupOutcomes.Applied))
+        {
+            await context.Out.WriteLineAsync($"  Undo with 'autopilot project setup {key} --undo'.").ConfigureAwait(false);
+        }
+
+        await context.Out.WriteLineAsync().ConfigureAwait(false);
     }
 
     private static Command CreateRename(ProjectOptions options, CliContext context)
@@ -168,6 +222,8 @@ public static class ProjectCommand
             }
 
             var mayAsk = !parse.GetValue(yes) && (context.IsInputInteractive?.Invoke() ?? !(ReferenceEquals(context.In, Console.In) && Console.IsInputRedirected));
+            // A person who is asked about the rule files decides; otherwise the auto setup below does (ADR 0105).
+            var assetsAsked = mayAsk && RepoAssetDetector.Detect(repoFolder).Any(a => a.Group == RepoAssetGroup.RulesAndInstructions);
             config = config with { RepoAssets = await RepoAssetsPrompt.AskAsync(repoFolder, mayAsk, context, ct).ConfigureAwait(false) };
 
             var record = registry.Add(new NewProject(projectKey, repoFolder, parse.GetValue(name) ?? detected?.DisplayName.Value, config.BaseBranch, taskSource));
@@ -184,6 +240,16 @@ public static class ProjectCommand
                 await context.Out.WriteLineAsync("What was detected, and why (values in brackets say how sure the analyzer is):").ConfigureAwait(false);
                 await context.Out.WriteLineAsync(AnalysisApplier.Describe(detected)).ConfigureAwait(false);
                 await context.Out.WriteLineAsync().ConfigureAwait(false);
+            }
+
+            try
+            {
+                var auto = await ProjectAutoSetupRunner.RunAsync(registry, record.Key, ct, repoAssetsChosen: assetsAsked).ConfigureAwait(false);
+                await WriteAutoSetupAsync(context, record.Key, auto).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                await context.Out.WriteLineAsync($"Auto setup did not run: {ex.Message}. Run 'autopilot project setup {record.Key}' later.").ConfigureAwait(false);
             }
 
             await context.Out.WriteLineAsync($"Next: 'autopilot doctor --project {record.Key}'.").ConfigureAwait(false);

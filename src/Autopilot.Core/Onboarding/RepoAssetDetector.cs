@@ -86,6 +86,7 @@ public static class RepoAssetDetector
 
         if (isRoot && (name.Equals(".cursorrules", cmp) || name.Equals(".windsurfrules", cmp) || name.Equals(".clinerules", cmp)))
             return RepoAssetGroup.RulesAndInstructions;
+        if (rel.StartsWith(".claude/rules/", cmp) && name.EndsWith(".md", cmp)) return RepoAssetGroup.RulesAndInstructions;
         if (rel.StartsWith(".cursor/rules/", cmp) || rel.StartsWith(".clinerules/", cmp) || rel.StartsWith(".windsurf/rules/", cmp))
             return RepoAssetGroup.RulesAndInstructions;
         if (rel.Equals(".github/copilot-instructions.md", cmp)) return RepoAssetGroup.RulesAndInstructions;

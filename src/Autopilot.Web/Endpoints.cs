@@ -1,3 +1,4 @@
+using Autopilot.Core.Onboarding;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web;
@@ -153,6 +154,25 @@ internal static class Endpoints
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
         project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
             ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
+        // The auto setup (ADR 0105): analyze again, undo what it changed, or close its summary. Each answers with the checklist.
+        project.MapPost("/auto-setup", async (string key, ProjectScopes p, WebUiOptions o, CancellationToken ct) =>
+        {
+            p.Get(key);
+            await ProjectAutoSetupRunner.RunAsync(new ProjectRegistry(o.Workspace), key, ct).ConfigureAwait(false);
+            return ProjectChecklist.Build(p.Get(key));
+        });
+        project.MapPost("/auto-setup/undo", (string key, ProjectScopes p, WebUiOptions o) =>
+        {
+            p.Get(key);
+            ProjectAutoSetupRunner.Undo(new ProjectRegistry(o.Workspace), key);
+            return ProjectChecklist.Build(p.Get(key));
+        });
+        project.MapPost("/auto-setup/ok", (string key, ProjectScopes p, WebUiOptions o) =>
+        {
+            p.Get(key);
+            ProjectAutoSetupRunner.Acknowledge(new ProjectRegistry(o.Workspace), key);
+            return ProjectChecklist.Build(p.Get(key));
+        });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         project.MapGet("/pipelines", (string key, ProjectScopes p, SetupService s) => PipelineChoices.Build(s.Load(p.Get(key)).Pipeline));
