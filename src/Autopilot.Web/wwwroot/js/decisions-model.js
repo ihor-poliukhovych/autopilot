@@ -1,18 +1,24 @@
-// Pure helpers of the Decisions page (no DOM), so Node tests can load them.
+// Pure helpers of the Decisions group of the Knowledge page (no DOM), so Node tests can load them.
 
 /** The sections every decision record has (the same list as docs/adr/README.md and the server's check). */
 export const REQUIRED_HEADINGS = ['Status', 'Date', 'Context', 'Decision', 'Consequences'];
 
 export const STATUS_FILTERS = [['', 'All statuses'], ['accepted', 'Accepted'], ['proposed', 'Proposed'], ['superseded', 'Superseded'], ['other', 'Other']];
 
-/** Address of a record on the Decisions page. */
-export const recordHref = (key, file) => `#/p/${encodeURIComponent(key)}/decisions/${encodeURIComponent(file)}`;
+/** The folder of the decision records, the Decisions group of the Knowledge tree. */
+export const ADR_FOLDER = 'docs/adr';
 
-/** The record file in the route (#/p/key/decisions/<file>), or null. */
-export function fileFromRest(rest) {
-  const file = (rest || [])[0];
-  return file && /^\d{4}-[a-z0-9][a-z0-9-]*\.md$/.test(file) ? file : null;
+/** The entry path of a record file on the Knowledge page. */
+export const recordPath = file => `${ADR_FOLDER}/${file}`;
+
+/** The record file of an entry path (docs/adr/0007-x.md), or null for any other path (README.md, template.md, other folders). */
+export function fileOfPath(path) {
+  const m = /^docs\/adr\/(\d{4}-[a-z0-9][a-z0-9-]*\.md)$/.exec(String(path ?? ''));
+  return m ? m[1] : null;
 }
+
+/** Address of a record on the Knowledge page. */
+export const recordHref = (key, file) => `#/p/${encodeURIComponent(key)}/knowledge/${encodeURIComponent(recordPath(file))}`;
 
 /** The records that match the search text (number, title, status) and the status filter. */
 export function filterRecords(items, { q = '', status = '' } = {}) {
@@ -47,9 +53,9 @@ export function linkRecords(markdown, key, known) {
 
 /** The file name from a page address made by linkRecords, or null. */
 export function fileOfAddress(key, href) {
-  const prefix = `#/p/${encodeURIComponent(key)}/decisions/`;
+  const prefix = `#/p/${encodeURIComponent(key)}/knowledge/`;
   if (!href || !href.startsWith(prefix)) return null;
-  try { return decodeURIComponent(href.slice(prefix.length)); } catch { return null; }
+  try { return fileOfPath(decodeURIComponent(href.slice(prefix.length))); } catch { return null; }
 }
 
 /** The records a person may pick to replace `file`: every other record that is not itself superseded. */

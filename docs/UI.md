@@ -96,6 +96,12 @@ A running card opens the live job (steps, latest output, *Stop*); a finished car
 
 **Projects.** The projects of the workspace, and *Add a project* (the wizard below).
 
+**Knowledge.** The knowledge base and the architecture decision records on one page (see
+[knowledge/ui/knowledge-page.md](knowledge/ui/knowledge-page.md)). The records are the *Decisions* group of the tree:
+*New decision* sits on the group row, a row of status chips (All, Accepted, Proposed, Superseded, Other) shows only while
+the group is open, and an open record has *Edit*, *Supersede* and *Delete*. There is no Decisions tab; the old
+addresses `#/p/<key>/decisions` and `#/p/<key>/decisions/<file>` open the Knowledge page with that group or record open.
+
 **Tasks.** One table, at most 1440px wide: Task (number, title, pool place, what it depends on),
 Triage (agent-ready, needs a person or not triaged, with a *stale* mark when the text changed after
 triage), Autopilot steps (the seven pipeline dots and the current step, for example "Merge · Review
@@ -204,6 +210,8 @@ risk paths, rule documents, the task source from the remote). A folder inside a 
 whole repository. A folder that is not a git repository is analyzed too, and the checks ask you to
 run `git init` and make a first commit. The command line has the same analysis: `autopilot project
 analyze <folder>` and `autopilot project add <key> --repo <folder> --detect`.
+
+**History.** The Advanced section of the Settings page starts with a History block (`GET /projects/{key}/settings/history`, ADR 0098): the line "Last changed <time>: <message>" and the last 20 commits of the project's `autopilot.json`, each with a *Show diff* button. It is read only; going back is `autopilot workspace restore <commit> --project <key>`. When the workspace settings could not be versioned, the block says so with the reason.
 
 **Advanced.** *Go through the settings step by step* opens the older six step view of the same
 settings. Each step explains what it is for, shows the detected evidence, checks the value live and,

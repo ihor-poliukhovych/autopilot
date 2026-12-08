@@ -41,6 +41,8 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - Each option has an action set by triage (`optionActions`, D-069): `close`, `close-and-follow-up`, `retry` or `keep`. Save
   sends the picked option's number (`option`) with the text. For `close` and `close-and-follow-up` the server closes the task,
   removes it from the pool and starts no triage; the follow-up is a new task labelled `person` with the option's text.
+  When the option names a related project (`optionProjects`, ADR 0099) that is in the project's `related` list, the follow-up is
+  a task of that project instead, without the `person` label, with a line naming the original task.
   `keep` (and an option without an action) works as above.
 - Rows are kept between refreshes and only redrawn when their data changed, so a refresh never takes the focus out of
   the note. The age ("4h 12m") is updated in place.

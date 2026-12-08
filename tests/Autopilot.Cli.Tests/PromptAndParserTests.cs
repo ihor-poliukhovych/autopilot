@@ -130,6 +130,34 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_keeps_the_related_project_of_each_option_in_order()
+    {
+        var run = FakeAgentRunner.Answer(new
+        {
+            label = "needs-human",
+            reason = "Needs a change in backend. Which way?",
+            acceptanceCriteria = Array.Empty<string>(),
+            risk = "low",
+            options = new[] { "Add the field to OrderDto in backend", "Hide the field in the UI" },
+            optionActions = new[] { "close-and-follow-up", "keep" },
+            optionProjects = new[] { " backend ", "" },
+        });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var triage, out _));
+        Assert.Equal(["backend", ""], triage.OptionProjects);
+        Assert.Equal(["close-and-follow-up", "keep"], triage.OptionActions);
+    }
+
+    [Fact]
+    public void Triage_without_a_related_project_has_no_option_projects()
+    {
+        var run = FakeAgentRunner.Answer(new { label = "needs-human", reason = "Which?", acceptanceCriteria = Array.Empty<string>(), risk = "low", options = new[] { "A", "B" }, optionProjects = new[] { "", "" } });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var triage, out _));
+        Assert.Null(triage.OptionProjects);
+    }
+
+    [Fact]
     public void Triage_from_structured_output()
     {
         var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a", " " }, risk = "medium" });

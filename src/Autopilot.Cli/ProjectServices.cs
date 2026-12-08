@@ -37,7 +37,9 @@ public static class ProjectServices
             throw new ProjectSetupException(ex.Message);
         }
 
-        var problems = ConfigLoader.Validate(config);
+        var problems = tasks is null
+            ? ConfigLoader.Validate(config)
+            : ConfigLoader.Validate(config, tasks.ProjectKey, new Autopilot.Core.Workspace.ProjectRegistry(tasks.Workspace).List().Select(p => p.Key).ToList());
         if (problems.Count > 0)
         {
             throw new ProjectSetupException(
@@ -85,6 +87,9 @@ public static class ProjectServices
             GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
             LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
+            PrepareRelated = tasks is not null && config.Related.Count > 0
+                ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
+                : null,
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
         });
     }

@@ -299,6 +299,19 @@ export async function render({ view, key }) {
         selected = null; detail = null; draw();
       } }));
 
+    // A built-in automation runs Autopilot's own code: its settings live in Settings, so the panel only shows what it does and its runs.
+    if (s.kind) {
+      return h('aside', { class: 'panel rp auto-panel', 'aria-label': s.name, 'data-kind': s.kind },
+        panelHead(s.name,
+          s.running ? h('span', { class: 'chip run' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'running') : null,
+          () => { selected = null; detail = null; draw(); }),
+        h('div', { class: 'auto-body' },
+          h('p', { class: 'hint' }, 'Built-in. ' + s.prompt),
+          h('p', {}, 'Runs ' + s.when + '. Switching it off also switches off intake.github.enabled in Settings.'),
+          actions,
+          runsList(s)));
+    }
+
     return h('aside', { class: 'panel rp auto-panel', 'aria-label': isNew ? 'New schedule' : s.name },
       panelHead(isNew ? 'New schedule' : s.name,
         s.running ? h('span', { class: 'chip run' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'running') : null,

@@ -81,7 +81,8 @@ public static class OutputParser
         // "Already done" is only a claim about a needs-human item: an agent-ready one has work left.
         var alreadyDone = parsedLabel == TriageLabel.NeedsHuman && TryGetProperty(json, "alreadyDone", out var done) && done.ValueKind == JsonValueKind.True;
         result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach, hasTests ? acceptanceTests : null, alreadyDone,
-            ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList(), parsedLabel == TriageLabel.AgentReady && taskPaths.Count > 0 ? taskPaths : null);
+            ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList(), parsedLabel == TriageLabel.AgentReady && taskPaths.Count > 0 ? taskPaths : null,
+            ReadOptionProjects(json, options.Count));
         return true;
     }
 
@@ -543,6 +544,21 @@ public static class OutputParser
 
     private static string? ReadString(JsonElement json, string name) =>
         TryGetProperty(json, name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    /// <summary>The <c>optionProjects</c> entries in option order, an empty string where an option names no project; null when none does.</summary>
+    private static IReadOnlyList<string>? ReadOptionProjects(JsonElement json, int optionCount)
+    {
+        if (optionCount == 0 || !TryGetProperty(json, "optionProjects", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var projects = value.EnumerateArray()
+            .Take(optionCount)
+            .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()!.Trim() : string.Empty)
+            .ToList();
+        return projects.Any(p => p.Length > 0) ? projects : null;
+    }
 
     private static IReadOnlyList<string> ReadList(JsonElement json, string name)
     {

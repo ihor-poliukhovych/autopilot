@@ -5,7 +5,7 @@ import { projectName, initial, hue } from './projectswitchmodel.js';
 /** The pages of a project, in tab order (the TABS list of app.js). */
 export const PAGES = [
   ['inbox', 'Inbox'], ['tasks', 'Tasks'], ['pipeline', 'Pipeline'], ['pool', 'Pool'],
-  ['automations', 'Automations'], ['knowledge', 'Knowledge'], ['decisions', 'Decisions'], ['settings', 'Settings'],
+  ['automations', 'Automations'], ['knowledge', 'Knowledge'], ['settings', 'Settings'],
 ];
 
 export const MAX_TASK_ROWS = 8;

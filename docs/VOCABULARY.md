@@ -95,7 +95,7 @@ alias of anything, even when something today sounds close.
 | Releases | Where a project's releases and their branches are set. | UI section Releases in Settings | Available |
 | Tasks | Where you write and manage tasks. | UI tab | Available |
 | Knowledge | Where you read the knowledge base and its proposals. | UI tab | Available |
-| Decisions | Where you read the architecture decision records. | UI tab | Available |
+| Decisions | The group of the Knowledge page where you read, write, supersede and delete the architecture decision records. | UI group | Available |
 | Settings | Where you change a project's settings. | UI tab | Available |
 
 ## States
@@ -147,7 +147,7 @@ Each current name and the glossary word it belongs to.
 | Pool | The tab keeps its name. | UI tab Pool | Available |
 | Automations | The tab keeps its name. | UI tab Automations | Available |
 | Knowledge | The tab keeps its name. | UI tab Knowledge | Available |
-| Decisions | The tab keeps its name. | UI tab Decisions | Available |
+| Decisions | The tab became a group of the Knowledge page. | UI group Decisions | Available |
 | Settings | The tab keeps its name. | UI tab Settings | Available |
 | Triager | The role is called triage today. | `triage` role | Available |
 | Builder | The role is called implementer today. | `implementer` role | Available |

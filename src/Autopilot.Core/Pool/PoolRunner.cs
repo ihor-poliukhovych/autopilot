@@ -161,12 +161,6 @@ public sealed class PoolRunOptions
     /// </summary>
     public Func<CancellationToken, Task<string?>>? FetchBase { get; init; }
 
-    /// <summary>
-    /// The GitHub issue intake: called now and then while the pool runs (it decides itself whether a check is due) and never
-    /// while it does not. It runs beside the tasks and a failure is ignored. Null checks nothing.
-    /// </summary>
-    public Func<CancellationToken, Task>? Intake { get; init; }
-
     /// <summary>Tells an outside tool when a task reaches a final state (the project webhook). Null sends nothing.</summary>
     public Notifications.ITaskNotifier? Notifier { get; init; }
 
@@ -513,8 +507,6 @@ public sealed class PoolRunner(
 
         using var beat = new Heartbeat(state, pid, clock);
         // Autopilot mode watches the pool on a timer (read-only, one pool event per check).
-        Task? intakeTask = null;
-        DateTimeOffset? intakeAt = null;
         var selfCheck = state is not null && _options.Events is { } checkEvents
             ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent, _options.RunFolder)
             : null;
@@ -1035,16 +1027,6 @@ public sealed class PoolRunner(
             // While tasks wait for a slot, look again now and then: a person may have raised the concurrency.
             // The pool also beats now and then, so a run that dies is noticed.
             beat.Touch();
-            if (_options.Intake is { } intake && (intakeTask is null || intakeTask.IsCompleted)
-                && (intakeAt is null || clock.GetUtcNow() - intakeAt >= IntakeLookEvery))
-            {
-                intakeAt = clock.GetUtcNow();
-                intakeTask = Task.Run(async () =>
-                {
-                    try { await intake(ct).ConfigureAwait(false); }
-                    catch (Exception ex) when (ex is not OperationCanceledException) { /* the intake reports its own errors; the pool goes on */ }
-                }, CancellationToken.None);
-            }
 
             if (selfCheck?.Tick(runId) is not null)
             {
@@ -2965,8 +2947,6 @@ public sealed class PoolRunner(
 
     // The earlier decision a new question repeats by the meaning of its options (task 844); the stored ones, else this run's.
     private TriageRepeat.Carry? CarryOver(string id, string question, IReadOnlyList<string> options) => Answering.CarryOver(id, question, options);
-
-    private static readonly TimeSpan IntakeLookEvery = TimeSpan.FromSeconds(30);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 

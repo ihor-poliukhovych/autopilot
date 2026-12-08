@@ -128,7 +128,7 @@ public sealed class NavigationLayoutTests : IClassFixture<NodeRunner>
     }
 
     [Fact]
-    public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Automations_Knowledge_Decisions_Settings_in_order()
+    public void Tab_bar_is_exactly_Inbox_Tasks_Pipeline_Pool_Automations_Knowledge_Settings_in_order()
     {
         var r = Shell("#/p/demo/pool", """
             out.links = tabs.querySelectorAll('a').map(a => [text(a), a.getAttribute('href')]);
@@ -137,10 +137,10 @@ public sealed class NavigationLayoutTests : IClassFixture<NodeRunner>
         if (r is null) return;
         var links = r.Value.GetProperty("links").EnumerateArray().Select(a => (a[0].GetString(), a[1].GetString())).ToArray();
         Assert.Equal(
-            new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Automations", "Knowledge", "Decisions", "Settings" },
+            new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Automations", "Knowledge", "Settings" },
             links.Select(l => l.Item1).ToArray());
         Assert.Equal(
-            new[] { "inbox", "tasks", "pipeline", "pool", "automations", "knowledge", "decisions", "settings" }.Select(t => "#/p/demo/" + t).ToArray(),
+            new[] { "inbox", "tasks", "pipeline", "pool", "automations", "knowledge", "settings" }.Select(t => "#/p/demo/" + t).ToArray(),
             links.Select(l => l.Item2).ToArray());
         Assert.Equal("""["Pool"]""", r.Value.GetProperty("current").GetRawText());
     }

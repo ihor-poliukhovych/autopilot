@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Autopilot.Core.Config;
+using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Settings;
 
@@ -19,7 +20,7 @@ public sealed class SettingsInvalidException(IReadOnlyList<string> problems)
 /// files for a person (the web UI calls this; the CLI is a thin layer). Saving merges a change onto the
 /// file, so keys this version does not know are kept.
 /// </summary>
-public sealed class ProjectSettingsService(string repositoryRoot, string? dataFolder = null)
+public sealed class ProjectSettingsService(string repositoryRoot, string? dataFolder = null, string? ownKey = null, Func<IReadOnlyCollection<string>>? knownProjects = null)
 {
     public const int MaxContextFileBytes = 256 * 1024;
 
@@ -37,8 +38,12 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         var text = File.ReadAllText(Path);
         var raw = ParseObject(text, Path);
         var config = ConfigLoader.Parse(text, Path);
-        return new ProjectSettingsView(Path, config, raw, ConfigLoader.Validate(config));
+        return new ProjectSettingsView(Path, config, raw, Validate(config));
     }
+
+    // With the workspace known (key and project list) the related projects are checked against it too.
+    private IReadOnlyList<string> Validate(AutopilotConfig config) =>
+        ConfigLoader.Validate(config, ownKey, ownKey is null ? null : knownProjects?.Invoke());
 
     /// <summary>The problems the file would have after <paramref name="change"/> is merged onto it. Nothing is written.</summary>
     public IReadOnlyList<string> Check(JsonObject change)
@@ -46,7 +51,7 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         try
         {
             var merged = Merge(change);
-            return ConfigLoader.Validate(ConfigLoader.Parse(merged.ToJsonString(), Path));
+            return Validate(ConfigLoader.Parse(merged.ToJsonString(), Path));
         }
         catch (ConfigException ex)
         {
@@ -67,8 +72,33 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         }
 
         var merged = Merge(change);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        File.WriteAllText(Path, merged.ToJsonString(Indented) + Environment.NewLine);
+        WorkspaceHistory.WriteSettings(Path, merged.ToJsonString(Indented) + Environment.NewLine);
+        return Read();
+    }
+
+    /// <summary>
+    /// Replaces the whole file (restoring an older version). Checked like <see cref="Save"/>: the text must be valid
+    /// settings and hold no secret. The commit gets <paramref name="commitMessage"/>.
+    /// </summary>
+    public ProjectSettingsView Replace(JsonObject whole, string commitMessage)
+    {
+        ArgumentNullException.ThrowIfNull(whole);
+        IReadOnlyList<string> problems;
+        try
+        {
+            problems = ConfigLoader.Validate(ConfigLoader.Parse(whole.ToJsonString(), Path));
+        }
+        catch (ConfigException ex)
+        {
+            problems = [ex.Message];
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new SettingsInvalidException(problems);
+        }
+
+        WorkspaceHistory.WriteSettings(Path, whole.ToJsonString(Indented) + Environment.NewLine, commitMessage);
         return Read();
     }
 
@@ -79,7 +109,7 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         var current = ParseObject(File.ReadAllText(Path), Path);
         if (current.Remove(key))
         {
-            File.WriteAllText(Path, current.ToJsonString(Indented) + Environment.NewLine);
+            WorkspaceHistory.WriteSettings(Path, current.ToJsonString(Indented) + Environment.NewLine);
         }
     }
 

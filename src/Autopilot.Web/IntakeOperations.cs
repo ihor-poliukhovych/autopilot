@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Autopilot.Core.Config;
 using Autopilot.Core.Intake;
+using Autopilot.Core.Scheduling;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
@@ -17,7 +18,7 @@ public sealed record IntakeLastCheck(DateTimeOffset At, string Note);
 public sealed record IntakeView(bool Enabled, string? Repository, IReadOnlyList<string> Labels, int IntervalMinutes, IReadOnlyList<int> IntervalChoices, IntakeLastCheck? Last, int Imported, string ReadsWith);
 
 /// <summary>Reads and writes <c>intake.github</c> and runs one check on request. GitHub is only read.</summary>
-public sealed class IntakeOperations(IGitHubIssueReader? reader = null)
+public sealed class IntakeOperations(ScheduleOperations schedules)
 {
     public static readonly IReadOnlyList<int> Choices = [15, 30, 60];
 
@@ -32,7 +33,7 @@ public sealed class IntakeOperations(IGitHubIssueReader? reader = null)
             last is { } l ? new IntakeLastCheck(l.At, l.Note) : null, imported, "the gh CLI you are signed in with (no token stored)");
     }
 
-    public IntakeView Save(ProjectScope scope, IntakeChangeBody body)
+    public async Task<IntakeView> SaveAsync(ProjectScope scope, IntakeChangeBody body, CancellationToken ct)
     {
         var change = new JsonObject();
         if (body.Enabled is { } enabled) { change["enabled"] = enabled; }
@@ -44,10 +45,15 @@ public sealed class IntakeOperations(IGitHubIssueReader? reader = null)
             scope.Settings.Save(new JsonObject { ["intake"] = new JsonObject { ["github"] = change } });
         }
 
+        var saved = scope.Settings.Read().Config.Intake.Github;
+        await schedules.SyncGithubIntakeAsync(scope, saved.Enabled, saved.IntervalMinutes, ct).ConfigureAwait(false);
         return Get(scope);
     }
 
-    /// <summary>Checks now, whatever the interval. Only reads GitHub; creates tasks in the Inbox.</summary>
+    /// <summary>
+    /// "Check now": runs the same automation once, in the background (<c>schedule run github-intake</c>): import, triage and the
+    /// pool decision. Refused while it is off or while a run is going.
+    /// </summary>
     public async Task<IntakeView> CheckNowAsync(ProjectScope scope, CancellationToken ct)
     {
         var github = scope.Settings.Read().Config.Intake.Github;
@@ -56,8 +62,9 @@ public sealed class IntakeOperations(IGitHubIssueReader? reader = null)
             throw new WorkspaceException("The GitHub intake is off. Switch it on first.");
         }
 
-        var tasks = scope.LocalTasks ?? throw new WorkspaceException("This project keeps its tasks in a tracker, so the GitHub intake does not apply.");
-        await new GitHubIntakeService(tasks, reader ?? new DefaultIssueReader()).RunAsync(github, ct).ConfigureAwait(false);
+        _ = scope.LocalTasks ?? throw new WorkspaceException("This project keeps its tasks in a tracker, so the GitHub intake does not apply.");
+        await schedules.SyncGithubIntakeAsync(scope, true, github.IntervalMinutes, ct).ConfigureAwait(false);
+        schedules.Run(scope, ScheduleKinds.GithubIntakeId);
         return Get(scope);
     }
 }

@@ -96,6 +96,7 @@ const richTree = [
 globalThis.__api = {
   get: async path => {
     calls.push('GET ' + path.replace('/projects/k', ''));
+    if (state.plan && path.includes('/pool/group/10/link-plan/')) return state.plan;
     if (path.endsWith('/pool/group/10/summary')) {
       return { groupId: 10, title: 'Feedback loop', taskCount: 2, openCount: 2, doneCount: 0, toAddCount: 2, estimatedAgentRuns: 4,
         integrationBranch: 'integration/20261201-group-10', message: null,
@@ -446,6 +447,40 @@ switch (scenario) {
     const afterConfirm = walk(view).filter(e => e.getAttribute('data-part') === 'group-run-summary').length;
     stop();
     result = { writesBefore, writesAfter, afterConfirm };
+    break;
+  }
+  case 'group-link-proposals': {
+    // #823: "Propose links" shows each proposal as a checkbox with its reason and the refused ones; only Confirm sends the checked links, before the run.
+    state.rich = true;
+    state.post = async path => (path.endsWith('/link-plan') ? { token: 'abc123' } : {});
+    state.plan = { state: 'done', error: null,
+      links: [{ task: '12', dependsOn: '11', reason: 'Task 12 calls the API task 11 adds.' }, { task: '13', dependsOn: '11', reason: 'Also uses it.' }],
+      refused: [{ task: '11', dependsOn: '12', reason: 'x', why: 'It would close a dependency circle.' }] };
+    const { view, stop } = await mount(['10']);
+    const open = async () => {
+      walk(view).find(e => e.getAttribute('data-action') === 'run-pool-group')?.fire('click'); await settle();
+      const box = walk(view).find(e => e.getAttribute('data-part') === 'group-run-summary');
+      walk(box).find(e => e.getAttribute('data-action') === 'propose-links')?.fire('click'); await settle(); await settle();
+      return walk(view).find(e => e.getAttribute('data-part') === 'group-run-summary');
+    };
+    const writes = () => calls.filter(c => c.startsWith('POST') || c.startsWith('PUT'));
+    let box = await open();
+    const buttons = walk(box).filter(e => e.tagName === 'button').map(b => b.textContent);
+    const boxes = walk(box).filter(e => e.tagName === 'input');
+    const proposals = walk(box).filter(e => e.tagName === 'strong').map(e => e.textContent);
+    const refused = walk(box).find(e => e.getAttribute('data-part') === 'link-refused')?.textContent ?? '';
+    const writesBefore = writes();
+    boxes[1].checked = false;                       // the person unticks the second proposal
+    walk(box).find(e => e.getAttribute('data-action') === 'cancel-group-run')?.fire('click'); await settle();
+    const writesCancel = writes();
+    // Cancel sent nothing more; open again and confirm with one box unticked.
+    box = await open();
+    walk(box).filter(e => e.tagName === 'input')[1].checked = false;
+    walk(box).find(e => e.getAttribute('data-action') === 'confirm-group-run')?.fire('click'); await settle(); await settle();
+    const writesAfter = writes();
+    const sentLinks = (sent.find(x => x.path.endsWith('/links'))?.body.links) ?? [];
+    stop();
+    result = { buttons, proposals: proposals.slice(0, 1), refused, writesBefore, writesCancel, writesAfter: writesAfter.filter((w, i) => i === 0 || w !== writesAfter[i - 1]), sentLinks };
     break;
   }
   case 'bulk-triage': case 'triage-queue': {

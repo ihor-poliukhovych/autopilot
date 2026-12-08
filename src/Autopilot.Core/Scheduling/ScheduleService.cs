@@ -17,6 +17,9 @@ public sealed record ScheduledJob(string Name, string AtTime, string Command)
     public string? Date { get; init; }
 
     public bool OnLogon { get; init; }
+
+    /// <summary>Repeat every this many minutes (5 to 1440) instead of at a time of day. Null: at <see cref="AtTime"/>.</summary>
+    public int? EveryMinutes { get; init; }
 }
 
 public static class ScheduleRepeats
@@ -468,7 +471,9 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
     {
         // A one-time job is a daily one that the command's --only-on guard lets run on one date only
         // (the date format of /SD depends on the computer's region settings).
-        IReadOnlyList<string> arguments = job.OnLogon
+        IReadOnlyList<string> arguments = job.EveryMinutes is { } every && every < 1440
+            ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "MINUTE", "/MO", every.ToString(System.Globalization.CultureInfo.InvariantCulture), "/F"]
+            : job.OnLogon
             ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "ONLOGON", "/F"]
             : job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None
                 ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "DAILY", "/ST", job.AtTime, "/F"]
@@ -503,8 +508,13 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
         var days = job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None
             ? "*"
             : string.Join(',', (ScheduleRepeats.DaysOf(job.Repeat) ?? []).Select(d => (int)d));
+        var step = job.EveryMinutes is { } every && every < 1440
+            ? (every < 60 ? $"*/{every} * * * *" : $"0 */{Math.Max(1, every / 60)} * * *")
+            : null;
         lines.Add(job.OnLogon
             ? $"@reboot {job.Command} {Marker(job.Name)}"
+            : step is not null
+            ? $"{step} {job.Command} {Marker(job.Name)}"
             : $"{int.Parse(parts[1], System.Globalization.CultureInfo.InvariantCulture)} {int.Parse(parts[0], System.Globalization.CultureInfo.InvariantCulture)} * * {days} {job.Command} {Marker(job.Name)}");
         await WriteAsync(lines, ct).ConfigureAwait(false);
     }

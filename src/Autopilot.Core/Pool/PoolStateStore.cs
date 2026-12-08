@@ -22,6 +22,12 @@ public static class DecisionKinds
 
     /// <summary>The master closed or kept a task after the weekly check (see <see cref="WeeklyCheckReview"/>).</summary>
     public const string WeeklyCheck = "weekly-check";
+
+    /// <summary>The master added a <c>depends-on:N</c> label to a task of a group run in Autopilot mode (see <see cref="LinkPlanService"/>).</summary>
+    public const string DependsOn = "depends-on";
+
+    /// <summary>The master decided whether an agent-ready task of the GitHub intake goes into the pool (see <see cref="IntakePoolReview"/>).</summary>
+    public const string IntakeEntry = "intake-entry";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -152,6 +158,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     private const string WeeklyCheckMarker = "@weekly-check";
 
+    private const string DependsOnMarker = "@depends-on";
+
+    private const string IntakeEntryMarker = "@intake-entry";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false,
         string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null, bool outsidePool = false)
     {
@@ -162,6 +172,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             DecisionKinds.Signal => SignalMarker,
             DecisionKinds.ProcessImprovement => ProcessImprovementMarker,
             DecisionKinds.WeeklyCheck => WeeklyCheckMarker,
+            DecisionKinds.DependsOn => DependsOnMarker,
+            DecisionKinds.IntakeEntry => IntakeEntryMarker,
             _ => null,
         };
         using var connection = workspace.Open();
@@ -225,6 +237,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             SignalMarker => DecisionKinds.Signal,
             ProcessImprovementMarker => DecisionKinds.ProcessImprovement,
             WeeklyCheckMarker => DecisionKinds.WeeklyCheck,
+            DependsOnMarker => DecisionKinds.DependsOn,
+            IntakeEntryMarker => DecisionKinds.IntakeEntry,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,

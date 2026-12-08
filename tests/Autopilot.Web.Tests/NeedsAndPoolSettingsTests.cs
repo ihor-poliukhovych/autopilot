@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Local;
 using Autopilot.Core.Tasks;
 
@@ -24,11 +25,11 @@ public sealed class NeedsAndPoolSettingsTests
         return ui;
     }
 
-    private static async Task SaveTriageAsync(UiFixture ui, int number, string reason, IReadOnlyList<string>? options = null, int? recommended = null, IReadOnlyList<string>? actions = null)
+    private static async Task SaveTriageAsync(UiFixture ui, int number, string reason, IReadOnlyList<string>? options = null, int? recommended = null, IReadOnlyList<string>? actions = null, IReadOnlyList<string>? projects = null)
     {
         var item = LocalTaskWorkItemSource.ToItem(new LocalTaskService(ui.Workspace, "demo").Get(number)!);
         var store = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
-        await store.SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, reason, [], RiskLevel.Low, options, recommended, OptionActions: actions), CancellationToken.None);
+        await store.SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, reason, [], RiskLevel.Low, options, recommended, OptionActions: actions, OptionProjects: projects), CancellationToken.None);
     }
 
     [Fact]
@@ -65,6 +66,39 @@ public sealed class NeedsAndPoolSettingsTests
         Assert.Contains("person", followUp.Labels);
         Assert.Contains("Close it and let a person take the screenshots", followUp.Title + followUp.Body, StringComparison.Ordinal);
         Assert.Empty(ui.Launcher.Launched);
+    }
+
+    [Fact]
+    public async Task A_follow_up_option_that_names_a_related_project_creates_the_task_there_and_not_a_person_task_here()
+    {
+        await using var ui = await WithTasksAsync();
+        await ui.CreateProjectAsync("backend");
+        var data = ui.Workspace.ProjectFolder("demo");
+        ConfigLoader.Save(ConfigLoader.Load(ui.RepoFolder, data) with { Related = [new RelatedProjectConfig { Project = "backend", Why = "its API" }] }, ui.RepoFolder, data);
+        await SaveTriageAsync(ui, 1, "What now?", ["Add the field to OrderDto in backend", "Hide it"], 1, ["close-and-follow-up", "keep"], ["backend", ""]);
+
+        await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option A: x", option = 1 });
+
+        Assert.True(new LocalTaskService(ui.Workspace, "demo").Get(1)!.Closed);
+        Assert.DoesNotContain(new LocalTaskService(ui.Workspace, "demo").List(), t => t.Number != 1);
+        var created = Assert.Single(new LocalTaskService(ui.Workspace, "backend").List());
+        Assert.Contains("Add the field to OrderDto in backend", created.Title, StringComparison.Ordinal);
+        Assert.Contains("task #1 of project demo", created.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("person", created.Labels);
+    }
+
+    [Fact]
+    public async Task A_follow_up_option_that_names_a_project_that_is_not_related_stays_a_person_task_here()
+    {
+        await using var ui = await WithTasksAsync();
+        await ui.CreateProjectAsync("backend");
+        await SaveTriageAsync(ui, 1, "What now?", ["Change backend", "Hide it"], 1, ["close-and-follow-up", "keep"], ["backend", ""]);
+
+        await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option A: x", option = 1 });
+
+        Assert.Empty(new LocalTaskService(ui.Workspace, "backend").List());
+        var followUp = Assert.Single(new LocalTaskService(ui.Workspace, "demo").List(), t => t.Number != 1);
+        Assert.Contains("person", followUp.Labels);
     }
 
     [Fact]

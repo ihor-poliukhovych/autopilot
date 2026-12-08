@@ -39,6 +39,10 @@ public sealed record MoveBody(int Position);
 
 public sealed record LimitBody(int? Limit, bool? Resume = null);
 
+public sealed record LinkBody(string? Task, string? DependsOn, string? Reason);
+
+public sealed record LinksBody(IReadOnlyList<LinkBody>? Links);
+
 public sealed record ScheduleBody(string? At, int? Limit, bool Confirmed, string? Repeat = null, string? Until = null, bool? Unattended = null);
 
 public sealed record DecisionBody(string? Decision);
@@ -194,7 +198,7 @@ internal static class Endpoints
         project.MapGet("/notifications", (string key, ProjectScopes p, NotificationOperations n) => n.Get(p.Get(key)));
         project.MapPut("/notifications", (string key, WebhookChangeBody b, ProjectScopes p, NotificationOperations n) => n.Save(p.Get(key), b));
         project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
-        project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i) => i.Save(p.Get(key), b));
+        project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
         project.MapGet("/repo-assets",(string key, ProjectScopes p) => SetupService.RepoAssetsOf(p.Get(key).Project.RepositoryFolder));
         project.MapPost("/setup/naming-check", (string key, ProjectDraft draft, ProjectScopes p, SetupService s, CancellationToken ct) =>
@@ -379,6 +383,9 @@ internal static class Endpoints
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
         pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false) });
         pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false) });
+        pool.MapPost("/group/{id:int}/link-plan", (string key, int id, ProjectScopes p, PoolOperations o) => o.StartLinkPlan(p.Get(key), id));
+        pool.MapGet("/group/{id:int}/link-plan/{token}", (string key, int id, string token, ProjectScopes p, PoolOperations o) => o.LinkPlan(p.Get(key), id, token));
+        pool.MapPost("/group/{id:int}/links", (string key, int id, LinksBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ApplyLinksAsync(p.Get(key), id, b.Links, ct));
         pool.MapGet("/group/{id:int}/summary", (string key, int id, ProjectScopes p, PoolOperations o) => o.GroupSummary(p.Get(key), id));
         pool.MapGet("/schedule",(string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
         pool.MapPost("/schedule/plan", (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
@@ -485,6 +492,21 @@ internal static class Endpoints
         project.MapGet("/logs/files", (string key, string? dir, ProjectScopes p) =>
             LogFiles.List(Path.Combine(p.Get(key).DataFolder, "out"), dir));
         project.MapPost("/jobs/{id}/stop", (string key, string id, ProjectScopes p, RunOperations r) => new { stopped = r.Stop(p.Get(key), id) });
+
+        // ----- settings: the git history of the settings file (read only; restoring is 'autopilot workspace restore') -----
+        project.MapGet("/settings/history", (string key, int? limit, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var history = new WorkspaceHistory(scope.Workspace.Root);
+            var status = history.Status();
+            var commits = history.List(scope.Project.Key, Math.Clamp(limit ?? 20, 1, 100));
+            return new
+            {
+                versioned = status.Versioned,
+                reason = status.Reason,
+                commits = commits.Select(c => new { c.Hash, c.ShortHash, time = c.When, c.Message, diff = history.DiffOfCommit(c.Hash, scope.Project.Key) }),
+            };
+        });
 
         // ----- settings: context documents -----
         project.MapGet("/context", (string key, ProjectScopes p) => p.Get(key).Settings.ListContextFiles());

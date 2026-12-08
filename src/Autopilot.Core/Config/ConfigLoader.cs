@@ -106,8 +106,7 @@ public static class ConfigLoader
 
     public static void SaveFile(AutopilotConfig config, string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, Serialize(config) + Environment.NewLine);
+        Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(path, Serialize(config) + Environment.NewLine);
     }
 
     private static void ValidateAdrPath(string? path, List<string> problems)
@@ -121,9 +120,16 @@ public static class ConfigLoader
     }
 
     /// <summary>Returns every problem in plain English. An empty list means the config is usable.</summary>
-    public static IReadOnlyList<string> Validate(AutopilotConfig config)
+    public static IReadOnlyList<string> Validate(AutopilotConfig config) => Validate(config, null, null);
+
+    /// <summary>
+    /// Like <see cref="Validate(AutopilotConfig)"/>, and with the workspace known also checks <c>related</c>: the project
+    /// itself (<paramref name="ownKey"/>) and a key that is not in <paramref name="knownProjects"/> are refused.
+    /// </summary>
+    public static IReadOnlyList<string> Validate(AutopilotConfig config, string? ownKey, IReadOnlyCollection<string>? knownProjects)
     {
         var problems = new List<string>();
+        ValidateRelated(config, ownKey, knownProjects, problems);
 
         if (string.IsNullOrWhiteSpace(config.Remote) || config.Remote.StartsWith('-'))
         {
@@ -373,6 +379,31 @@ public static class ConfigLoader
             || normalized.StartsWith("**/" + AutopilotConfig.FolderName, StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".autopilot*", StringComparison.OrdinalIgnoreCase)
             || normalized.StartsWith(".*", StringComparison.Ordinal);
+    }
+
+    private static void ValidateRelated(AutopilotConfig config, string? ownKey, IReadOnlyCollection<string>? knownProjects, List<string> problems)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var related in config.Related ?? [])
+        {
+            var key = related?.Project?.Trim() ?? string.Empty;
+            if (key.Length == 0)
+            {
+                problems.Add("related has an entry without a \"project\". Name a project of this workspace, for example { \"project\": \"backend\", \"why\": \"its API contracts\" }.");
+            }
+            else if (ownKey is not null && string.Equals(key, ownKey, StringComparison.Ordinal))
+            {
+                problems.Add($"related names the project itself (\"{key}\"). Name another project.");
+            }
+            else if (!seen.Add(key))
+            {
+                problems.Add($"related names \"{key}\" more than once. Keep one entry per project.");
+            }
+            else if (knownProjects is not null && !knownProjects.Contains(key, StringComparer.Ordinal))
+            {
+                problems.Add($"related names \"{key}\", which is not a project of this workspace. Run 'autopilot project list' for the keys.");
+            }
+        }
     }
 
     private static void ValidateSecondOpinion(AutopilotConfig config, List<string> problems)

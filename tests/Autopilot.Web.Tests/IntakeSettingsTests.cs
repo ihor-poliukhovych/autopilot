@@ -51,22 +51,55 @@ public sealed class IntakeSettingsTests
     }
 
     [Fact]
-    public async Task Check_now_imports_into_the_inbox_once_and_shows_the_last_check()
+    public async Task Check_now_starts_the_github_intake_automation_once_in_the_background()
     {
         await using var ui = new UiFixture(issues: new Reader(Issue(41), Issue(42)));
         await ui.CreateProjectAsync();
         await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets" });
 
-        var (_, first) = await ui.SendAsync(HttpMethod.Post, Url + "/check");
-        var (_, second) = await ui.SendAsync(HttpMethod.Post, Url + "/check");
+        var (status, _) = await ui.SendAsync(HttpMethod.Post, Url + "/check");
 
-        Assert.Equal(2, first.GetProperty("imported").GetInt32());
-        Assert.Contains("2 new issues became tasks", first.GetProperty("last").GetProperty("note").GetString());
-        Assert.Contains("No new issues", second.GetProperty("last").GetProperty("note").GetString());
-        Assert.Equal(2, second.GetProperty("imported").GetInt32());
-        var tasks = new LocalTaskService(ui.Workspace, "demo");
-        Assert.Equal(2, tasks.List(includeClosed: true).Count);
-        Assert.Equal("https://github.com/acme/widgets/issues/41", tasks.FindByExternalId("github:acme/widgets#41")!.ExternalUrl);
+        Assert.Equal(HttpStatusCode.OK, status);
+        var launched = Assert.Single(ui.Launcher.Launched);
+        Assert.Contains("schedule", launched.Arguments);
+        Assert.Contains("run", launched.Arguments);
+        Assert.Contains("github-intake", launched.Arguments);
+        // The pool is not involved and nothing is imported by the web process itself.
+        Assert.Empty(new LocalTaskService(ui.Workspace, "demo").List(includeClosed: true));
+    }
+
+    [Fact]
+    public async Task Switching_the_intake_on_creates_the_automation_with_its_own_interval_and_off_removes_the_job()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets", intervalMinutes = 15 });
+
+        var schedule = new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get("github-intake")!;
+        Assert.Equal(Autopilot.Core.Scheduling.ScheduleKinds.GithubIntake, schedule.Kind);
+        Assert.Equal(15, schedule.EveryMinutes);
+        Assert.True(schedule.Enabled);
+        Assert.Equal(15, Assert.Single(ui.Scheduler.Jobs.Values).EveryMinutes);
+
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = false });
+
+        Assert.Empty(ui.Scheduler.Jobs);
+        Assert.False(new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get("github-intake")!.Enabled);
+    }
+
+    [Fact]
+    public async Task Switching_the_automation_off_on_the_automations_page_turns_the_setting_off()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets" });
+
+        await ui.PostAsync("/api/projects/demo/schedules/github-intake/off");
+
+        var (_, view) = await ui.GetAsync(Url);
+        Assert.False(view.GetProperty("enabled").GetBoolean());
+        Assert.Empty(ui.Scheduler.Jobs);
     }
 
     [Fact]
