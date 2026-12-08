@@ -61,6 +61,7 @@ internal static class Endpoints
 {
     public static void Map(WebApplication app)
     {
+        KbUpdateFlow.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Autopilot.Web.Knowledge");
         var api = app.MapGroup("/api");
 
         api.MapGet("/state", (WebUiOptions o) =>
@@ -288,7 +289,14 @@ internal static class Endpoints
         kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
 
         // ----- knowledge base: reads show what is pending in the kb/updates pull request (ADR 0030) -----
-        project.MapGet("/kb/tree", (string key, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Tree(v.Scope)));
+        // The tree also carries the proposals count, so the page draws its list from one request. refresh=true is the page's
+        // "Check the pull request again": the view is computed anew and the pull request host is asked.
+        project.MapGet("/kb/tree", async (string key, bool? refresh, ProjectScopes p, KbOperations k, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var view = await KbUpdateFlow.ViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
+            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At));
+        });
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 

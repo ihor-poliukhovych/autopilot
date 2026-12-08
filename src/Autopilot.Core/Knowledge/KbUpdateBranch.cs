@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Autopilot.Core.Config;
@@ -32,6 +32,9 @@ public sealed record KbPendingFile(string Path, string State);
 /// <summary>The changes that wait in the knowledge base pull request. Number and Url are null while none was opened.</summary>
 public sealed record KbPending(string Branch, int? Number, string? Url, IReadOnlyList<KbPendingFile> Files);
 
+/// <summary>A read of the branch: what is pending, and the base ref and commit it was compared with (null when there is no base branch).</summary>
+public sealed record KbBranchRead(KbPending Pending, string? BaseRef, string? BaseCommit);
+
 /// <summary>How a save was kept: on the branch with a pull request, or as uncommitted files in the project folder.</summary>
 public sealed record KbUpdateOutcome(string Mode, string? Branch, int? Number, string? Url, IReadOnlyList<KbPendingFile> Files, string? Commit)
 {
@@ -54,11 +57,12 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
     private static readonly SemaphoreSlim Gate = new(1, 1);
 
-    // How long an "open" answer of the publisher is kept, so a page that reads several times does not call gh each time.
-    private static readonly TimeSpan OpenAnswerLifetime = TimeSpan.FromSeconds(30);
-    private static readonly ConcurrentDictionary<string, DateTimeOffset> OpenAnswers = new(StringComparer.Ordinal);
-
     private readonly GitClient _git = new(repositoryFolder);
+
+    /// <summary>For tests only: sees each git question of the read path before it runs, in the caller's async flow.</summary>
+    internal static AsyncLocal<Action<IReadOnlyList<string>>?> GitObserver { get; } = new();
+
+    private static void Observe(params string[] arguments) => GitObserver.Value?.Invoke(arguments);
 
     /// <summary>The branch name: the project's branch template rendered for a work item "kb/updates".</summary>
     public string BranchName => NamingTemplates.Branch(config, Item);
@@ -84,6 +88,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
         try
         {
+            Observe("remote");
             return (await _git.ListRemotesAsync(ct).ConfigureAwait(false)).Contains(Remote, StringComparer.Ordinal);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -124,30 +129,77 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
         }
     }
 
-    /// <summary>The files the branch changes against the base branch, with the pull request that carries them.</summary>
-    public async Task<KbPending> PendingAsync(CancellationToken ct)
+    /// <summary>
+    /// The files the branch changes against the base branch, with the pull request that carries them. The pull request
+    /// host is asked whether the pull request was merged or closed only with <paramref name="checkRetired"/>; without it
+    /// only an answer stored earlier counts, so a read needs no network.
+    /// </summary>
+    public async Task<KbPending> PendingAsync(CancellationToken ct, bool checkRetired = false) =>
+        (await ReadAsync(checkRetired, null, ct).ConfigureAwait(false)).Pending;
+
+    /// <summary>
+    /// <see cref="PendingAsync"/> with the base ref and commit the answer was computed against.
+    /// <paramref name="timing"/> is told how long each phase took.
+    /// </summary>
+    public async Task<KbBranchRead> ReadAsync(bool checkRetired, Action<string, TimeSpan>? timing, CancellationToken ct)
     {
         var branch = BranchName;
         var state = ReadState();
-        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
-        var head = await _git.TryGetCommitAsync("refs/heads/" + branch, ct).ConfigureAwait(false);
-        if (baseRef is null || head is null || await _git.IsAncestorAsync(head, baseRef.Branch.Commit, ct).ConfigureAwait(false))
+        var watch = Stopwatch.StartNew();
+        void Done(string phase)
         {
-            return new KbPending(branch, null, null, []);
+            timing?.Invoke(phase, watch.Elapsed);
+            watch.Restart();
+        }
+
+        Observe("resolve-base", config.BaseBranch);
+        var baseRef = await _git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false);
+        Done("resolve base");
+        Observe("rev-parse", "--verify", $"refs/heads/{branch}^{{commit}}");
+        var head = await _git.TryGetCommitAsync("refs/heads/" + branch, ct).ConfigureAwait(false);
+        Done("read branch head");
+
+        KbBranchRead Result(KbPending pending) => new(pending, baseRef?.Branch.Ref, baseRef?.Branch.Commit);
+        var nothing = new KbPending(branch, null, null, []);
+        if (baseRef is null || head is null)
+        {
+            return Result(nothing);
+        }
+
+        Observe("merge-base", "--is-ancestor", head, baseRef.Branch.Commit);
+        var merged = await _git.IsAncestorAsync(head, baseRef.Branch.Commit, ct).ConfigureAwait(false);
+        Done("check ancestry");
+        if (merged)
+        {
+            return Result(nothing);
         }
 
         var files = await ChangedFilesAsync(baseRef.Branch.Commit, head, ct).ConfigureAwait(false);
+        Done("list changed files");
+        if (files.Count == 0)
+        {
+            return Result(nothing);
+        }
+
         // A merged or closed pull request ends what was pending, even when the base branch changed a file since (a squash
         // merge leaves the branch with an older copy, so the diff alone never becomes empty).
-        return files.Count == 0 || await IsRetiredAsync(state, head, fresh: false, ct).ConfigureAwait(false)
-            ? new KbPending(branch, null, null, [])
-            : new KbPending(branch, state?.Number, state?.Url, files);
+        var retired = checkRetired
+            ? await IsRetiredAsync(state, head, ct).ConfigureAwait(false)
+            : publisher is not null && string.Equals(state?.RetiredHead, head, StringComparison.Ordinal);
+        return Result(retired ? nothing : new KbPending(branch, state?.Number, state?.Url, files));
+    }
+
+    /// <summary>The commit <paramref name="reference"/> points at, or null. One cheap read, to see whether a base branch moved.</summary>
+    public static Task<string?> CommitOfAsync(string repositoryFolder, string reference, CancellationToken ct)
+    {
+        Observe("rev-parse", "--verify", reference + "^{commit}");
+        return new GitClient(repositoryFolder).TryGetCommitAsync(reference, ct);
     }
 
     /// <summary>The worktree folder when <paramref name="relativePath"/> is a pending change, else null. The page reads pending files from it.</summary>
-    public async Task<string?> FolderIfPendingAsync(string relativePath, CancellationToken ct)
+    public async Task<string?> FolderIfPendingAsync(string relativePath, CancellationToken ct, bool checkRetired = false)
     {
-        var pending = await PendingAsync(ct).ConfigureAwait(false);
+        var pending = await PendingAsync(ct, checkRetired).ConfigureAwait(false);
         var wanted = relativePath.Replace('\\', '/').Trim().Trim('/');
         return Directory.Exists(WorktreeFolder) && pending.Files.Any(f => string.Equals(f.Path, wanted, StringComparison.OrdinalIgnoreCase))
             ? WorktreeFolder
@@ -218,7 +270,7 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
         // The pull request of what is on the branch was merged or closed: the branch starts again from the base branch.
         // A merge commit that takes the base branch's files keeps the push a fast-forward and cannot conflict, where a
         // plain merge does when the base branch changed a file again after a squash merge.
-        if (await IsRetiredAsync(ReadState(), target, fresh: true, ct).ConfigureAwait(false))
+        if (await IsRetiredAsync(ReadState(), target, ct).ConfigureAwait(false))
         {
             await RestartFromBaseAsync(folder, target, baseCommit, ct).ConfigureAwait(false);
         }
@@ -240,8 +292,8 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
     // True when the pull request stored for the branch was merged or closed. The answer is stored with the branch head it
     // was given for, so later reads do not ask again; a publisher that cannot tell counts as open, so nothing is hidden.
-    // A save asks afresh (fresh), a page read may use an "open" answer of the last 30 seconds.
-    private async Task<bool> IsRetiredAsync(State? state, string head, bool fresh, CancellationToken ct)
+    // Only a save and an explicit check of the page call this: a plain read never asks the host.
+    private async Task<bool> IsRetiredAsync(State? state, string head, CancellationToken ct)
     {
         if (state is null || publisher is null)
         {
@@ -258,12 +310,6 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
             return false;
         }
 
-        var key = Path.GetFullPath(dataFolder) + "|" + number;
-        if (!fresh && OpenAnswers.TryGetValue(key, out var at) && DateTimeOffset.UtcNow - at < OpenAnswerLifetime)
-        {
-            return false;
-        }
-
         bool open;
         try
         {
@@ -276,7 +322,6 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
         if (open)
         {
-            OpenAnswers[key] = DateTimeOffset.UtcNow;
             return false;
         }
 
@@ -394,14 +439,18 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
     {
         // Files the branch touched since it left the base branch; then what really differs from the base branch now
         // (a file that was merged by squash is the same as on the base branch and is no longer a change).
-        var touched = await GitClient.RunAsync(repositoryFolder, ["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", baseCommit + "..." + head], ct).ConfigureAwait(false);
+        string[] touchedArguments = ["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames", baseCommit + "..." + head];
+        Observe(touchedArguments);
+        var touched = await GitClient.RunAsync(repositoryFolder, touchedArguments, ct).ConfigureAwait(false);
         var names = touched.Succeeded ? touched.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
         if (names.Length == 0)
         {
             return [];
         }
 
-        var diff = await GitClient.RunAsync(repositoryFolder, ["--literal-pathspecs", "-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", baseCommit, head, "--", .. names], ct).ConfigureAwait(false);
+        string[] statusArguments = ["--literal-pathspecs", "-c", "core.quotepath=false", "diff", "--name-status", "--no-renames", baseCommit, head, "--", .. names];
+        Observe(statusArguments);
+        var diff = await GitClient.RunAsync(repositoryFolder, statusArguments, ct).ConfigureAwait(false);
         if (!diff.Succeeded)
         {
             return [];
@@ -452,11 +501,6 @@ public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, A
 
     private void WriteState(State state)
     {
-        foreach (var key in OpenAnswers.Keys.Where(k => k.StartsWith(Path.GetFullPath(dataFolder) + "|", StringComparison.Ordinal)))
-        {
-            OpenAnswers.TryRemove(key, out _);
-        }
-
         Directory.CreateDirectory(dataFolder);
         File.WriteAllText(Path.Combine(dataFolder, StateFile), JsonSerializer.Serialize(state, ConfigLoader.JsonOptions));
     }
