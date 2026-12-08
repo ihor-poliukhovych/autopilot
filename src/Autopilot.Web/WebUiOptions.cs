@@ -38,6 +38,9 @@ public sealed class WebUiOptions
     /// <summary>Reads the open GitHub issues for the intake (task 625). Null means gh, then the public REST API; a test gives a fake.</summary>
     public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
 
+    /// <summary>Reads the remote branches a repository already knows, for releases found by <c>releases.branchPattern</c>. Null means the real reader; tests give a fixed list.</summary>
+    public Autopilot.Core.Git.IRemoteBranchReader? RemoteBranches { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();
@@ -49,6 +52,12 @@ public sealed class WebUiOptions
 
     /// <summary>The clock and local time zone of the Automations page (next runs, the zone shown). Tests set a fake one.</summary>
     public TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    /// <summary>
+    /// The read-only run that answers a question on the Knowledge page (task 728), made for one project. Null means the build has
+    /// none: the endpoint then says so with 503. A test gives one over a fake runner.
+    /// </summary>
+    public Func<Autopilot.Core.Workspace.ProjectRecord, Autopilot.Core.Knowledge.KbAsk?>? KbAsk { get; init; }
 
     public Func<int, bool>? IsProcessAlive { get; init; }
 

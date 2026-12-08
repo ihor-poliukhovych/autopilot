@@ -15,10 +15,9 @@ public sealed class OldButtonClassGuardTests
     private static readonly string[] Allowlist =
     [
         "claudeaccount.js", "connect.js", "dom.js", "feedback.js", "home.js", "importpanel.js",
-        "intakepanel.js", "logviewer.js", "naming.js", "notifypanel.js", "pausebanner.js", "pooleditor.js",
+        "intakepanel.js", "naming.js", "notifypanel.js", "pausebanner.js", "pooleditor.js",
         "poolintegration.js", "poolunattended.js", "projectchecklist.js", "projects.js",
-        "releasessettings.js", "settingsautopilot.js", "setupform.js", "taskcomments.js",
-        "taskedit-header.js", "taskedit-pool.js", "taskedit-spec.js", "taskedit-tabs.js", "taskedit-triage.js",
+        "releasessettings.js", "settingsautopilot.js", "setupform.js",
         "update.js", "wizard.js",
     ];
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using Autopilot.Core;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 
@@ -7,12 +8,25 @@ namespace Autopilot.Web;
 /// <summary>One stored step in the Cost block. A missing cost reads "n/a".</summary>
 public sealed record PipelineCostRow(
     string Name, string StartedAt, decimal? CostUsd, string Amount,
-    long InputTokens, long OutputTokens, long CacheReadTokens, long CacheCreationTokens, bool Running);
+    long InputTokens, long OutputTokens, long CacheReadTokens, long CacheCreationTokens, bool Running,
+    bool UsageKnown = true, string? Tokens = null, long? ContextTokens = null, string? Context = null, int? Slice = null);
 
-/// <summary>The Cost block of a task: the total, the token sums and one row per step.</summary>
+/// <summary>
+/// The token total of one slice of a slice plan (task 629). <see cref="Tokens"/> reads "unknown" when no step of the slice
+/// reported usage and says so when some did not; <see cref="Context"/> is the largest context a step reported, else "unknown".
+/// </summary>
+public sealed record PipelineSliceCost(
+    int Slice, string Label, long InputTokens, long OutputTokens, long CacheTokens, long TotalTokens, int UnknownSteps, string Tokens,
+    long? ContextTokens, string Context);
+
+/// <summary>
+/// The Cost block of a task: the total, the token sums and one row per step. <see cref="Tokens"/> is the task's token total as
+/// text, "unknown" when no agent step reported usage, and marked incomplete when some did not (<see cref="RunsWithUnknownUsage"/>).
+/// </summary>
 public sealed record PipelineCost(
     string Total, decimal CostUsd, long InputTokens, long OutputTokens, long CacheTokens, int RunsWithoutCost, string Note,
-    IReadOnlyList<PipelineCostRow> Rows);
+    IReadOnlyList<PipelineCostRow> Rows, int RunsWithUnknownUsage = 0, long TotalTokens = 0, string? Tokens = null,
+    IReadOnlyList<PipelineSliceCost>? Slices = null);
 
 /// <summary>
 /// The model one agent role used in the task's latest run, read from the <c>model</c> field of runs.jsonl.
@@ -22,7 +36,7 @@ public sealed record PipelineStageModel(string Stage, string Role, string Model)
 
 /// <summary>What the detail panel loads for the selected task: the log by stage, the cost, the live sub-steps, the models the runs used and the questions.</summary>
 public sealed record PipelineRunSteps(IReadOnlyList<PipelineLogGroup> Log, PipelineCost Cost, IReadOnlyList<PipelineStage> Stages, bool Live,
-    IReadOnlyList<PipelineStageModel>? Models = null, IReadOnlyList<TaskQuestion>? Questions = null);
+    IReadOnlyList<PipelineStageModel>? Models = null, IReadOnlyList<TaskQuestion>? Questions = null, int Regressions = 0);
 
 /// <summary>Builds the log by stage and the Cost block from the stored steps of a task's run (D-030, task 366).</summary>
 public static class PipelineRunView
@@ -80,8 +94,47 @@ public static class PipelineRunView
             totals.RunsWithoutCost,
             CostNote,
             ordered.Select(r => new PipelineCostRow(r.Name, Stamp(r.StartedAt), r.CostUsd, r.Running ? "running" : FormatCost(r.CostUsd),
-                r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.CacheReadInputTokens, r.Usage.CacheCreationInputTokens, r.Running)).ToList());
+                r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.CacheReadInputTokens, r.Usage.CacheCreationInputTokens, r.Running,
+                r.UsageKnown, StepTokens(r), r.ContextTokens, StepContext(r), r.Slice)).ToList(),
+            totals.RunsWithUnknownUsage,
+            TokenCount(totals.Usage),
+            TokensText(totals, ordered),
+            [.. AgentRunStore.SliceTotals(ordered).Select(s => SliceOf(s, ordered))]);
     }
+
+    private static long TokenCount(TokenUsage u) => u.InputTokens + u.OutputTokens + u.CacheReadInputTokens + u.CacheCreationInputTokens;
+
+    private static string Count(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
+
+    /// <summary>The tokens of one step: null for a running or harness step, "unknown" when the agent reported none, never 0 for that.</summary>
+    private static string? StepTokens(AgentRunRecord r) =>
+        r.Running || r.Skipped || AgentRunRoles.IsHarnessStep(r.Role) ? null : r.UsageKnown ? Count(TokenCount(r.Usage)) + " tokens" : "unknown";
+
+    private static string? StepContext(AgentRunRecord r) =>
+        r.Running || r.Skipped || AgentRunRoles.IsHarnessStep(r.Role) ? null : r.ContextTokens is { } c ? Count(c) : "unknown";
+
+    /// <summary>
+    /// A token total as text. "unknown" when steps ran but none reported usage; with some unknown steps the known sum says it is
+    /// incomplete, so a partial total never passes as the whole.
+    /// </summary>
+    private static string TokensText(AgentRunTotals totals, IEnumerable<AgentRunRecord> runs)
+    {
+        var agentSteps = runs.Count(r => !r.Running && !r.Skipped && !AgentRunRoles.IsHarnessStep(r.Role));
+        if (totals.RunsWithUnknownUsage > 0 && totals.RunsWithUnknownUsage == agentSteps)
+        {
+            return "unknown";
+        }
+
+        var text = Count(TokenCount(totals.Usage)) + " tokens";
+        return totals.RunsWithUnknownUsage > 0
+            ? $"{text}, incomplete: {totals.RunsWithUnknownUsage} step{(totals.RunsWithUnknownUsage == 1 ? string.Empty : "s")} unknown"
+            : text;
+    }
+
+    private static PipelineSliceCost SliceOf(AgentSliceTotals s, IReadOnlyList<AgentRunRecord> all) =>
+        new(s.Slice, $"Slice {s.Slice}", s.Totals.Usage.InputTokens, s.Totals.Usage.OutputTokens,
+            s.Totals.Usage.CacheReadInputTokens + s.Totals.Usage.CacheCreationInputTokens, TokenCount(s.Totals.Usage), s.Totals.RunsWithUnknownUsage,
+            TokensText(s.Totals, all.Where(r => r.Slice == s.Slice)), s.MaxContextTokens, s.MaxContextTokens is { } c ? Count(c) : "unknown");
 
     /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
     public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null, string? runFolder = null,
@@ -189,8 +242,7 @@ public static class PipelineRunView
 
         if (!AgentRunRoles.IsHarnessStep(run.Role) && !run.Running)
         {
-            var tokens = run.Usage.InputTokens + run.Usage.OutputTokens + run.Usage.CacheReadInputTokens + run.Usage.CacheCreationInputTokens;
-            parts.Add(tokens.ToString("N0", CultureInfo.InvariantCulture) + " tokens");
+            parts.Add(run.UsageKnown ? Count(TokenCount(run.Usage)) + " tokens" : "tokens unknown");
             parts.Add(FormatCost(run.CostUsd));
         }
 

@@ -248,11 +248,40 @@ public sealed record CommandsConfig
 
 public sealed record GateConfig
 {
-    /// <summary>Files changed outside tests; test files do not count.</summary>
-    public int MaxFilesChanged { get; init; } = 6;
+    /// <summary>
+    /// Files changed outside tests; test files do not count. The project value: <see cref="ConfiguredMaxFilesChanged"/>,
+    /// else the value of <see cref="Preset"/>, else the built-in default (see GateLimitResolver).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MaxFilesChanged
+    {
+        get => Autopilot.Core.Gate.GateLimitResolver.ProjectValue(this, Autopilot.Core.Gate.GateLimit.Files);
+        init => ConfiguredMaxFilesChanged = value;
+    }
 
-    /// <summary>Added plus removed lines in files that are not tests.</summary>
-    public int MaxSourceLinesChanged { get; init; } = 150;
+    /// <summary>Added plus removed lines in files that are not tests. Resolved like <see cref="MaxFilesChanged"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MaxSourceLinesChanged
+    {
+        get => Autopilot.Core.Gate.GateLimitResolver.ProjectValue(this, Autopilot.Core.Gate.GateLimit.SourceLines);
+        init => ConfiguredMaxSourceLinesChanged = value;
+    }
+
+    /// <summary>gate.maxFilesChanged as the project set it. Null: not set, the preset or the default applies.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("maxFilesChanged")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ConfiguredMaxFilesChanged { get; init; }
+
+    /// <summary>gate.maxSourceLinesChanged as the project set it. Null: not set.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("maxSourceLinesChanged")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ConfiguredMaxSourceLinesChanged { get; init; }
+
+    /// <summary>Name of a preset in <see cref="Presets"/>. Null: none, the built-in defaults apply.</summary>
+    public string? Preset { get; init; }
+
+    /// <summary>Named sets of the two limits. A file may add presets or change these.</summary>
+    public IReadOnlyDictionary<string, GatePreset> Presets { get; init; } = GatePreset.Builtin();
 
     /// <summary>
     /// The most a slice plan multiplies the two size limits by: a task with N slices may change N times the
@@ -293,6 +322,42 @@ public sealed record GateConfig
 
     /// <summary>The timeout of one gate command: the project's <see cref="CommandTimeoutMinutes"/> or the default.</summary>
     public TimeSpan CommandTimeout() => TimeSpan.FromMinutes(CommandTimeoutMinutes ?? DefaultCommandTimeoutMinutes);
+}
+
+/// <summary>One named set of the two gate size limits.</summary>
+public sealed record GatePreset
+{
+    /// <summary>The preset a new project gets from the setup wizard.</summary>
+    public const string DefaultName = "normal";
+
+    public int MaxFilesChanged { get; init; } = 6;
+    public int MaxSourceLinesChanged { get; init; } = 150;
+
+    /// <summary>small, normal (equal to the built-in defaults) and large.</summary>
+    public static IReadOnlyDictionary<string, GatePreset> Builtin() => new Dictionary<string, GatePreset>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["small"] = new() { MaxFilesChanged = 3, MaxSourceLinesChanged = 80 },
+        ["normal"] = new(),
+        ["large"] = new() { MaxFilesChanged = 15, MaxSourceLinesChanged = 600 },
+    };
+
+    public static GatePreset? Find(GateConfig? gate, string? name)
+    {
+        if (gate?.Presets is null || string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        foreach (var (key, value) in gate.Presets)
+        {
+            if (string.Equals(key, name.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 }
 
 public sealed record TestReportConfig

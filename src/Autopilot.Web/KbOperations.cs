@@ -38,7 +38,14 @@ public sealed class KbOperations
     {
         var store = Store(scope);
         Require(store, id);
-        return Shape(KbProposalApplier.Reject(store, id), null, store);
+        try
+        {
+            return Shape(KbProposalApplier.Reject(store, id), null, store);
+        }
+        finally
+        {
+            KbUpdateFlow.Invalidate(scope);
+        }
     }
 
     /// <summary>
@@ -94,6 +101,7 @@ public sealed class KbOperations
                 return Outcome(Shape(proposal, reason, store), "malformed", m.Reason);
             case KbRefreshResult.Conflict c:
                 store.RecordConflict(id);
+                KbUpdateFlow.Invalidate(scope);
                 return Outcome(Shape(store.Get(id)!, reason, store), "conflict", c.Reason);
             case KbRefreshResult.Merged merged:
                 var diff = KbProposalRefresher.UnifiedDiff(ours, merged.Text);
@@ -108,6 +116,7 @@ public sealed class KbOperations
                     throw new KbProposalException($"Proposal {id} was decided meanwhile.");
                 }
 
+                KbUpdateFlow.Invalidate(scope);
                 return Outcome(Shape(store.Get(id)!, null, store), "merged", null);
         }
 
@@ -159,6 +168,9 @@ public sealed class KbOperations
             return Shape(KbProposalApplier.AcceptEdited(store, s.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(DateTime.Now)), null, store);
         }, ct).ConfigureAwait(false);
     }
+
+    /// <summary>How many proposals wait: the length of <see cref="PendingAsync"/>, without checking them against the files.</summary>
+    public int PendingCount(ProjectScope scope) => Store(scope).List(KbProposalStatus.Pending).Count;
 
     private static KbProposalStore Store(ProjectScope scope) => new(scope.Workspace, scope.Project.Key);
 

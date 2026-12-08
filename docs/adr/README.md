@@ -85,6 +85,15 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0055](0055-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md) | A scheduled run may call the Autopilot CLI of its own project | accepted | 2026-12-06 |
 | [0056](0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md) | A small change after a passed gate is a delta attempt on the gated head | accepted | 2026-12-06 |
 | [0057](0057-a-scheduled-run-may-add-process-improvement-tasks-and-read-its-run-folders.md) | A scheduled run may add process-improvement tasks, move them in the pool and read its run folders | accepted | 2026-12-06 |
+| [0091](0091-built-in-paths-that-always-need-a-person.md) | Built-in paths that always need a person | accepted | 2026-12-06 |
+| [0086](0086-a-rewritten-task-starts-from-base-and-a-red-base-or-a-usage-limit-is-not-an-attempt.md) | A rewritten task starts from base, and a red base or a usage limit is not an attempt | accepted | 2026-12-06 |
+| [0087](0087-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
+| [0071](0071-slice-and-conflict-checks-follow-the-gate-affected-selection.md) | Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests | accepted | 2026-12-07 |
+| [0088](0088-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
+| [0090](0090-the-task-hours-budget-counts-active-time-only.md) | The task hours budget counts active time only | accepted | 2026-12-07 |
+| [0089](0089-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |
+| [0070](0070-windows-host-exit-codes-are-an-infrastructure-stop.md) | Windows host exit codes are an infrastructure stop, not a task failure | accepted | 2026-12-07 |
+| [0072](0072-gate-presets-and-label-only-per-task-limits.md) | Gate presets and label-only per-task limits | accepted | 2026-12-07 |
 | [0061](0061-a-task-may-limit-its-own-paths-and-the-merge-gate-enforces-them.md) | A task may limit its own paths and the merge gate enforces them | accepted | 2026-12-06 |
 | [0062](0062-triage-does-not-ask-the-pool-master-again-what-it-answered.md) | Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker | accepted | 2026-12-06 |
 | [0064](0064-adr-and-decision-numbers-come-from-a-counter-in-the-workspace-database.md) | ADR and decision numbers come from a counter in the workspace database | accepted | 2026-12-06 |
@@ -102,6 +111,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0080](0080-the-copies-of-tracker-items-follow-the-live-list.md) | The copies of tracker items follow the live list | accepted | 2026-12-07 |
 | [0078](0078-a-tracker-names-its-done-states-and-a-tracker-state-alone-proves-no-pipeline-step.md) | A tracker names its done states, and a tracker state alone proves no pipeline step | accepted | 2026-12-07 |
 | [0073](0073-task-events-are-written-back-to-the-tracker-item-through-a-built-in-connector.md) | Task events are written back to the tracker item through a built-in connector | accepted | 2026-12-07 |
+| [0085](0085-releases-can-come-from-branches-that-match-a-pattern.md) | Releases can come from branches that match a pattern | accepted | 2026-12-08 |
 | [0081](0081-inbox-question-dismissals-live-in-the-workspace-database.md) | Inbox question dismissals live in the workspace database | accepted | 2026-12-07 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

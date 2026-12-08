@@ -47,7 +47,7 @@ public sealed class PoolRobustnessTests : IDisposable
 
     private static ImplementResult Result(string id, ImplementOutcome outcome, string message = "ok") => new(id, outcome, message, "autopilot/" + id);
 
-    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null, AgentRunRecorder? agentRuns = null)
+    private PoolRunner Runner(Func<string, Task<ImplementResult>> implement, Func<int, bool>? alive = null, TimeSpan? heartbeat = null, Func<double?>? usage = null, AgentRunRecorder? agentRuns = null, Func<Task>? wait = null)
     {
         var isAlive = alive ?? (_ => false);
         return new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, isAlive, () => _pid, _clock), "demo", (id, _) => implement(id),
@@ -65,7 +65,7 @@ public sealed class PoolRobustnessTests : IDisposable
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 HeartbeatInterval = heartbeat ?? TimeSpan.FromMilliseconds(20),
                 AgentRuns = agentRuns,
-                Wait = (wait, _) => { lock (_waits) { _waits.Add(wait); } return Task.CompletedTask; },
+                Wait = (pause, _) => { lock (_waits) { _waits.Add(pause); } return wait?.Invoke() ?? Task.CompletedTask; },
                 Jitter = () => 0,
             });
     }
@@ -251,6 +251,76 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Contains("config exploded", result.StoppedBecause, StringComparison.Ordinal);
         Assert.False(result.Succeeded);
         Assert.True(File.Exists(result.ReportPath));
+    }
+
+    // ---------- Windows stopped a child process (task 819) ----------
+
+    private static Autopilot.Core.Git.BranchKeepException HostStoppedBranch(string id) => new(
+        "autopilot/" + id, $"autopilot/{id}-attempt-1", $"git branch autopilot/{id}-attempt-1 autopilot/{id} failed (exit code -1073741502): ");
+
+    [Fact]
+    public async Task A_git_branch_stopped_by_Windows_once_is_tried_again_without_using_a_retry()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HostStoppedBranch("2");
+        _tasks.FaultTimes["2"] = 1;
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Equal([TimeSpan.FromSeconds(30)], _waits);
+    }
+
+    [Fact]
+    public async Task A_git_branch_Windows_keeps_stopping_leaves_the_task_queued_and_pauses_the_pool()
+    {
+        Add("2");
+        _tasks.Faults["2"] = HostStoppedBranch("2");
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.StartsWith(HostFailures.PauseReason, _state.CurrentPause()!.Reason, StringComparison.Ordinal);
+        Assert.Equal([TimeSpan.FromSeconds(30), TimeSpan.FromMinutes(2)], _waits);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == "2");
+    }
+
+    [Fact]
+    public async Task A_run_that_failed_because_Windows_stopped_it_uses_no_retry()
+    {
+        Add("2");
+        var calls = 0;
+
+        var result = await RunAsync(id => Task.FromResult(++calls == 1
+            ? Result(id, ImplementOutcome.Failed, "Claude Code exited with code -1073741510 and no output.")
+            : Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal("2", Assert.Single(result.Done).WorkItemId);
+        Assert.Equal(0, _state.Failures("2"));
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task Two_slots_stopped_by_Windows_within_a_minute_pause_the_pool_with_a_host_failure_reason()
+    {
+        _config = _config with { Concurrency = 2 };
+        Add("1", "2");
+        _tasks.Faults["1"] = HostStoppedBranch("1");
+        _tasks.Faults["2"] = HostStoppedBranch("2");
+
+        // A free pause ends only once the pool is paused, so no task can use up its tries alone: only the second
+        // slot's failure can pause the pool.
+        await Runner(id => Task.FromResult(Result(id, ImplementOutcome.Published)), wait: () => WaitAsync(() => _state.CurrentPause() is not null))
+            .RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        var pause = _state.CurrentPause()!;
+        Assert.StartsWith("Host failure", pause.Reason, StringComparison.Ordinal);
+        Assert.Equal(_clock.GetUtcNow().AddMinutes(5), pause.RetryAt);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("1") + _state.Failures("2"));
     }
 
     // ---------- 229: the topic comes from triage and the master, a narrow safety net stays ----------
@@ -481,17 +551,17 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
-    public void LatestVersion_is_29_and_an_old_database_opens_with_the_new_stage_columns()
+    public void LatestVersion_is_31_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(29, Ws.LatestVersion);
+        Assert.Equal(31, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
         using (var connection = old.Open())
         {
             Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
-            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code;");
+            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code; ALTER TABLE pool_decisions DROP COLUMN chosen_option; ALTER TABLE pool_decisions DROP COLUMN options_json; ALTER TABLE pool_decisions DROP COLUMN carried_from;");
         }
 
         SqliteConnection.ClearAllPools();

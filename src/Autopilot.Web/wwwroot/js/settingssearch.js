@@ -19,7 +19,7 @@ export const LABELS = {
   'implementer.stallCalls': 'Implementer stall check (calls without a change)',
   'triage.timeoutMinutes': 'Triage run timeout (minutes)', 'implementer.timeoutMinutes': 'Implementer run timeout (minutes)', 'reviewer.timeoutMinutes': 'Reviewer run timeout (minutes)',
   'implementer.allowedCommands': 'Implementer allowed commands', 'reviewer.allowedCommands': 'Reviewer allowed commands',
-  maxFilesChanged: 'Most files changed', maxSourceLinesChanged: 'Most source lines changed', requireTestChange: 'Require a test change',
+  maxFilesChanged: 'Most files changed', maxSourceLinesChanged: 'Most source lines changed', gatePreset: 'Gate preset', requireTestChange: 'Require a test change',
   repoAssets: 'Repository agent files and skills',
 };
 

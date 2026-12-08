@@ -35,7 +35,7 @@ public static class PromptLibrary
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         if (gate is not null)
         {
-            text.AppendLine(SizeLimitsSection(gate));
+            text.AppendLine(SizeLimitsSection(gate, item.Labels));
         }
 
         if (branchWork is not null)
@@ -118,11 +118,12 @@ public static class PromptLibrary
     /// The size one round may change, so triage plans slices only past it (D-097): a big pull request in one round is
     /// faster than slices, which each cost an agent run and a test run.
     /// </summary>
-    public static string SizeLimitsSection(GateConfig gate)
+    public static string SizeLimitsSection(GateConfig gate, IReadOnlyList<string>? labels = null)
     {
         ArgumentNullException.ThrowIfNull(gate);
+        var limits = Autopilot.Core.Gate.GateLimitResolver.Resolve(null, gate, labels);
         return "## Size limits of one round\n\n" +
-            $"One round may change up to {gate.MaxFilesChanged} files and {gate.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
+            $"One round may change up to {limits.MaxFilesChanged} files and {limits.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
             "Leave `slices` empty when the change fits these limits, however big the pull request gets.\n";
     }
 
@@ -617,7 +618,8 @@ public static class PromptLibrary
         text.AppendLine();
     }
 
-    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")
+    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard",
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding>? earlierFindings = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Review this change.");
@@ -640,6 +642,20 @@ public static class PromptLibrary
         if (triage.TaskPaths is { Count: > 0 } taskPaths)
         {
             text.AppendLine($"This task allows changes only in: {string.Join(", ", taskPaths.Select(p => $"`{p}`"))}. A change to any other file breaks the task's own limit: add a finding for it and do not approve.");
+            text.AppendLine();
+        }
+
+        if (earlierFindings is { Count: > 0 })
+        {
+            text.AppendLine("## Findings of earlier review rounds");
+            text.AppendLine();
+            text.AppendLine("Earlier rounds raised these findings. Check each against the diff below. In `earlierFindings` give one entry per id with `status`: `fixed`, `still-open` or `withdrawn` (you now think it was not a defect). Do not leave an id out: a missing or unknown status counts as `still-open`. Refer to a finding by its id, and do not list it again as a new finding unless it is still open and you have new evidence for it.");
+            text.AppendLine();
+            foreach (var earlier in earlierFindings)
+            {
+                text.AppendLine($"- {earlier.Id}: {earlier.Text}");
+            }
+
             text.AppendLine();
         }
 

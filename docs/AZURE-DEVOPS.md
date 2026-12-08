@@ -172,6 +172,13 @@ WHERE [System.TeamProject] = @project
 ORDER BY [System.CreatedDate] DESC
 ```
 
+An import can be limited to one release: `autopilot ado import --release <name>`, or the
+field `release` in `POST /api/projects/{key}/azure-devops/import`. When the release has an
+`iteration`, the query keeps its condition in parentheses and adds
+`AND [System.IterationPath] UNDER '<iteration>'`. Write the iteration as the full path
+(for example `Shop\2026\7.14`). A release without an iteration changes nothing; an unknown
+name is an error and imports nothing.
+
 So a person decides which items the agent may look at by adding the tag `autopilot`.
 The name is chosen so that it does not start with the triage tag prefix `autopilot:`.
 

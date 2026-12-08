@@ -62,6 +62,8 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
 
         ClaudeEnvironment.ApplyForRun(startInfo.Environment, Options.PassEnvironment, request.Environment);
 
+        Options.ConfigureProcess?.Invoke(startInfo);
+
         using var process = new Process { StartInfo = startInfo };
         try
         {
@@ -82,6 +84,8 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         using var timeout = new CancellationTokenSource(limit);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
+        bool expectAnswer = !string.IsNullOrWhiteSpace(request.OutputJsonSchema);
+        (System.Text.Json.JsonElement Answer, string Text)? answered = null;
         bool killed = false;
         try
         {
@@ -99,7 +103,28 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
                 process.StandardInput.Close();
             }
 
-            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            Task exit = process.WaitForExitAsync(linked.Token);
+            if (expectAnswer)
+            {
+                TimeSpan poll = TimeSpan.FromMilliseconds(Math.Clamp(Options.AnswerGrace.TotalMilliseconds / 4, 50, 5000));
+                while (answered is null && !exit.IsCompleted)
+                {
+                    await Task.WhenAny(exit, Task.Delay(poll, linked.Token)).ConfigureAwait(false);
+                    if (!exit.IsCompleted && !linked.IsCancellationRequested)
+                    {
+                        answered = FinalAnswerFile.TryRead(files.RunDirectory, Options.AnswerGrace);
+                    }
+                }
+            }
+
+            if (answered is null)
+            {
+                await exit.ConfigureAwait(false);
+            }
+            else
+            {
+                Kill(process);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -117,6 +142,19 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         if (killed)
         {
             ct.ThrowIfCancellationRequested();
+
+            // The time limit came during the grace period: the answer is there, so the run is finished.
+            answered = expectAnswer ? FinalAnswerFile.TryRead(files.RunDirectory, TimeSpan.Zero) : null;
+        }
+
+        if (answered is { } final)
+        {
+            // Claude Code printed no result, so turns, tokens and cost are unknown.
+            return new AgentRunResult(true, final.Text, final.Answer, 0, TokenUsage.Zero, clock.Elapsed, null, null);
+        }
+
+        if (killed)
+        {
             return ClaudeResultParser.Failure(
                 Autopilot.Core.Pool.AgentTimeout.Message(limit),
                 clock.Elapsed,

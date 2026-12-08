@@ -83,7 +83,7 @@ public sealed class GateScopeSelectorTests
     [InlineData("src/Directory.Packages.props")]
     [InlineData("build/common.targets")]
     [InlineData("global.json")]
-    [InlineData("README.md")]
+    [InlineData("NOTICE.txt")] // a Markdown file is a doc now and no longer falls back (ADR 0071)
     [InlineData("shared/helper.cs")]
     public void Shared_or_unowned_files_fall_back_to_full(string path)
     {
@@ -127,6 +127,35 @@ public sealed class GateScopeSelectorTests
         var plan = GateScopeSelector.Select("affected", [Change("src/Tool/a.cs")], graph);
         Assert.False(plan.IsAffected);
         Assert.Contains("no test project", plan.Description);
+    }
+
+    [Fact]
+    public void Docs_only_change_selects_a_build_only_plan_that_runs_no_test_project()
+    {
+        var plan = Select("affected", Change("docs/GATE.md"), Change("README.md"), Change("docs/img/a.png"), Change("src/Util/notes.md"));
+        Assert.True(plan.BuildOnly);
+        Assert.Empty(plan.TestProjects);
+        Assert.Contains("tests skipped", plan.Description, StringComparison.Ordinal);
+        Assert.Contains("only documentation changed", plan.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Docs_files_beside_a_code_file_neither_add_projects_nor_cause_a_full_fallback()
+    {
+        var plan = Select("affected", Change("docs/GATE.md"), Change("README.md"), Change("src/Util/A.cs"));
+        Assert.True(plan.IsAffected);
+        Assert.False(plan.BuildOnly);
+        Assert.Equal(["tests/Util.Tests/Util.Tests.csproj"], plan.TestProjects);
+    }
+
+    [Theory]
+    [InlineData("full")]
+    [InlineData(null)]
+    public void Docs_only_change_with_scope_full_or_unset_still_runs_the_full_suite(string? scope)
+    {
+        var plan = GateScopeSelector.Select(scope, [Change("docs/GATE.md")], Graph());
+        Assert.False(plan.IsAffected);
+        Assert.False(plan.BuildOnly);
     }
 
     [Fact]

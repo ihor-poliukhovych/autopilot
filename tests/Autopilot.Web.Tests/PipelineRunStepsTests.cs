@@ -87,6 +87,73 @@ public sealed class PipelineRunStepsTests
         Assert.Empty(none.Rows);
     }
 
+    private static AgentRunRecord Slice(long id, int slice, int minute, TokenUsage? usage, long? context = null) =>
+        new(id, "7", "pool-1", AgentRunRoles.Implementer, slice, 1, T0.AddMinutes(minute), T0.AddMinutes(minute + 1), true,
+            usage ?? TokenUsage.Zero, 0.01m, null, null, UsageKnown: usage is not null, ContextTokens: context, Slice: slice);
+
+    [Fact]
+    public void The_cost_has_a_token_total_per_slice_and_for_the_task_and_an_unknown_step_adds_nothing_and_is_named()
+    {
+        var cost = PipelineRunView.CostOf([
+            Slice(1, 1, 0, new TokenUsage(100, 20, 1000, 10), context: 50_000),
+            Slice(2, 2, 2, null),
+            Slice(3, 3, 4, new TokenUsage(10, 5, 0, 0)),
+            Run(4, AgentRunRoles.Gate, 6),
+        ]);
+
+        Assert.Equal(1130 + 15, cost.TotalTokens);
+        Assert.Equal(1, cost.RunsWithUnknownUsage);
+        Assert.Equal("1,145 tokens, incomplete: 1 step unknown", cost.Tokens);
+        var slices = cost.Slices!;
+        Assert.Equal(["Slice 1", "Slice 2", "Slice 3"], slices.Select(s => s.Label));
+        Assert.Equal("1,130 tokens", slices[0].Tokens);
+        Assert.Equal("50,000", slices[0].Context);
+        Assert.Equal("unknown", slices[1].Tokens); // not "0 tokens"
+        Assert.Equal(0, slices[1].TotalTokens);
+        Assert.Equal("unknown", slices[1].Context);
+        Assert.Equal("15 tokens", slices[2].Tokens);
+        Assert.Equal("unknown", slices[2].Context);
+        var rows = cost.Rows;
+        Assert.Equal(["1,130 tokens", "unknown", "15 tokens", null], rows.Select(r => r.Tokens));
+        Assert.Equal(["50,000", "unknown", "unknown", null], rows.Select(r => r.Context));
+        Assert.Equal([1, 2, 3, null], rows.Select(r => r.Slice));
+
+        var none = PipelineRunView.CostOf([Run(1, AgentRunRoles.Triage, 0) with { UsageKnown = false, Usage = TokenUsage.Zero }]);
+        Assert.Equal("unknown", none.Tokens);
+        Assert.Equal(0, none.TotalTokens);
+        Assert.Empty(none.Slices!);
+        var line = Assert.Single(Assert.Single(PipelineRunView.LogOf([Slice(1, 1, 0, null)])).Lines);
+        Assert.Contains("tokens unknown", line.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(" 0 tokens", line.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_steps_endpoint_returns_a_token_total_per_slice_next_to_the_task_total()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var store = new AgentRunStore(ui.Workspace, "demo");
+        var a = store.Start("7", AgentRunRoles.Implementer, 1, null, null, T0, slice: 1);
+        store.Finish(a, T0.AddMinutes(1), true, new TokenUsage(10, 5, 0, 0), 0.5m, "m", null, usageKnown: true, contextTokens: 7_000);
+        var b = store.Start("7", AgentRunRoles.Implementer, 2, null, null, T0.AddMinutes(2), slice: 2);
+        store.Finish(b, T0.AddMinutes(3), true, TokenUsage.Zero, null, "m", null, usageKnown: false);
+
+        var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/7/steps");
+
+        var cost = body.GetProperty("cost");
+        Assert.Equal("15 tokens, incomplete: 1 step unknown", cost.GetProperty("tokens").GetString());
+        Assert.Equal(1, cost.GetProperty("runsWithUnknownUsage").GetInt32());
+        var slices = cost.GetProperty("slices").EnumerateArray().ToList();
+        Assert.Equal(2, slices.Count);
+        Assert.Equal("15 tokens", slices[0].GetProperty("tokens").GetString());
+        Assert.Equal("7,000", slices[0].GetProperty("context").GetString());
+        Assert.Equal("unknown", slices[1].GetProperty("tokens").GetString());
+        Assert.Equal("unknown", slices[1].GetProperty("context").GetString());
+        var rows = cost.GetProperty("rows").EnumerateArray().ToList();
+        Assert.Equal("unknown", rows[1].GetProperty("tokens").GetString());
+        Assert.Equal(2, rows[1].GetProperty("slice").GetInt32());
+    }
+
     [Fact]
     public async Task The_steps_endpoint_returns_the_log_and_cost_of_one_task()
     {
@@ -241,6 +308,38 @@ public sealed class PipelineRunStepsTests
         Assert.Contains("n/a", rows[1]);
         Assert.True(v.GetProperty("note").GetBoolean());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
+    }
+
+    [Fact]
+    public void The_cost_block_shows_the_slice_totals_and_the_task_total_and_unknown_for_a_step_without_usage()
+    {
+        var r = Eval("""
+            const { costBlock } = await import('./pipeline.js');
+            const row = (name, slice, tokens, context) => ({ name, startedAt: 't', amount: '$0.01', inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheCreationTokens: 0, slice, tokens, context });
+            const withUsage = costBlock({ total: '$0.02', inputTokens: 2, outputTokens: 2, cacheTokens: 0, note: 'n', tokens: '3,000 tokens',
+              slices: [{ label: 'Slice 1', tokens: '1,000 tokens', context: '50,000' }, { label: 'Slice 2', tokens: '2,000 tokens', context: 'unknown' }],
+              rows: [row('implementer round 1', 1, '1,000 tokens', '50,000'), row('implementer round 2', 2, '2,000 tokens', 'unknown')] });
+            const without = costBlock({ total: 'n/a', inputTokens: 0, outputTokens: 0, cacheTokens: 0, note: 'n', tokens: 'unknown',
+              slices: [{ label: 'Slice 1', tokens: 'unknown', context: 'unknown' }],
+              rows: [row('implementer round 1', 1, 'unknown', 'unknown')] });
+            const partial = costBlock({ total: '$0.02', inputTokens: 1, outputTokens: 1, cacheTokens: 0, note: 'n', tokens: '1,000 tokens, incomplete: 1 step unknown',
+              slices: [], rows: [row('implementer round 1', null, '1,000 tokens', 'unknown')] });
+            const t = (b, sel) => find(b, e => e.attrs['data-row'] === sel).map(text);
+            console.log(JSON.stringify({
+              total: t(withUsage, 'tokens-total'), slices: t(withUsage, 'tokens-slice'), steps: t(withUsage, 'tokens-step'),
+              noneTotal: t(without, 'tokens-total'), noneSlices: t(without, 'tokens-slice'), noneSteps: t(without, 'tokens-step'),
+              partial: t(partial, 'tokens-total'),
+            }));
+            """);
+        if (r is not { } v) return;
+        string[] Strings(string name) => [.. v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!)];
+        Assert.Equal(["Tokens (task total): 3,000 tokens"], Strings("total"));
+        Assert.Equal(["Slice 1: 1,000 tokens · context 50,000", "Slice 2: 2,000 tokens · context unknown"], Strings("slices"));
+        Assert.Equal(["implementer round 1 (slice 1): 1,000 tokens · context 50,000", "implementer round 2 (slice 2): 2,000 tokens · context unknown"], Strings("steps"));
+        Assert.Equal(["Tokens (task total): unknown"], Strings("noneTotal"));
+        Assert.Equal(["Slice 1: unknown · context unknown"], Strings("noneSlices"));
+        Assert.Equal(["implementer round 1 (slice 1): unknown · context unknown"], Strings("noneSteps"));
+        Assert.Equal(["Tokens (task total): 1,000 tokens, incomplete: 1 step unknown"], Strings("partial"));
     }
 
     [Fact]

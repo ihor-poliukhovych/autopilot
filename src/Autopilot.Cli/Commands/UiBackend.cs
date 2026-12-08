@@ -74,12 +74,12 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         }
     }
 
-    public async Task<TrackerImportReport> ImportAsync(ModuleConfig module, string repositoryFolder, LocalTaskService tasks, int? limit, bool dryRun, CancellationToken ct)
+    public async Task<TrackerImportReport> ImportAsync(ModuleConfig module, string repositoryFolder, LocalTaskService tasks, int? limit, bool dryRun, string? iteration, CancellationToken ct)
     {
         try
         {
             using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false);
-            return await new TrackerImportService(tasks).ImportAsync(ado.WorkItems, limit, dryRun, ct, ado.Settings.DoneStates).ConfigureAwait(false);
+            return await new TrackerImportService(tasks).ImportAsync(ado.WorkItemsIn(iteration), limit, dryRun, ct, ado.Settings.DoneStates).ConfigureAwait(false);
         }
         catch (AzureDevOpsSettingsException ex)
         {

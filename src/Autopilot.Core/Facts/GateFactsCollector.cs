@@ -79,6 +79,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
         }
 
+        var newTestsOnBase = await RunNewTestsOnBaseAsync(workItemId, baseCommit, headCommit, changes, log, ct).ConfigureAwait(false);
+
         var tests = new TestFacts(
             BuildSucceeded: after.BuildSucceeded,
             TestsSucceeded: after.BuildSucceeded && after.TestsSucceeded,
@@ -91,8 +93,168 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             TestsCutOff = cutOff,
             Waited = before.Waited,
             WaitStarted = before.WaitStarted,
+            TestNamesBefore = before.TestNames,
+            TestNamesAfter = after.TestNames,
+            // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.
+            AddedTests = cutOff ? null : Without(after.TestNames, before.TestNames),
+            RemovedTests = cutOff ? null : Without(before.TestNames, after.TestNames),
+            NewTestsOnBase = newTestsOnBase,
+            FlakyTests = after.FlakyTests ?? [],
         };
         return new GateInput(changes, tests, evidence);
+    }
+
+    /// <summary>The names in <paramref name="names"/> and not in <paramref name="other"/>, sorted; null when either side is unknown.</summary>
+    private static IReadOnlyList<string>? Without(IReadOnlyList<string>? names, IReadOnlyList<string>? other) =>
+        names is null || other is null ? null : [.. names.Except(other, StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Runs the test classes the branch added or changed on the base commit, in a worktree of its own
+    /// (<c>@gate-basetests-&lt;id&gt;</c>): only those test files are copied in from the head, built, and run with a filter
+    /// limited to their classes. Advice only. Returns null when there is no such file or the step could not start;
+    /// an error or a timeout after the worktree exists is recorded as DoesNotBuildOnBase. Never throws except for a
+    /// cancellation the caller asked for.
+    /// </summary>
+    private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
+        IReadOnlyList<FileChange> changes, StringBuilder log, CancellationToken ct)
+    {
+        IReadOnlyList<ChangedTestFile> files;
+        var contents = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            foreach (var change in changes.Where(c => c.Kind != FileChangeKind.Deleted && ChangedTests.IsTestFile(c.Path)))
+            {
+                try
+                {
+                    contents[change.Path] = await git.ReadFileAtAsync(headCommit, change.Path, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A file that cannot be read is left out, as ChangedTests does for null content.
+                }
+            }
+
+            files = ChangedTests.Find(changes, p => contents.GetValueOrDefault(p));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.AppendLine($"== gate-basetests: skipped, the new test files could not be read: {ex.Message}");
+            return null;
+        }
+
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        var classes = files.SelectMany(f => f.ClassNames.Select(c => (File: f.Path, Class: c))).ToList();
+        IReadOnlyList<BaseTestResult> All(BaseTestOutcome outcome) => classes.Select(c => new BaseTestResult(c.Class, c.File, outcome)).ToList();
+
+        var path = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests"));
+        var created = false;
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                await git.RemoveWorktreeAsync(path, ct).ConfigureAwait(false);
+            }
+
+            await git.AddDetachedWorktreeAsync(path, baseCommit, ct).ConfigureAwait(false);
+            created = true;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.AppendLine($"== gate-basetests: skipped, the base worktree could not be made: {ex.Message}");
+            return null;
+        }
+
+        string? results = null;
+        try
+        {
+            foreach (var file in files)
+            {
+                var target = Path.GetFullPath(Path.Combine(path, file.Path));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.WriteAllText(target, contents[file.Path]);
+            }
+
+            log.AppendLine($"== gate-basetests ({Short(baseCommit)}): {files.Count} new or changed test file(s) from {Short(headCommit)} copied onto the base: {string.Join(", ", files.Select(f => f.Path))}");
+            if (!string.IsNullOrWhiteSpace(config.Commands.Setup))
+            {
+                var setup = await SetupStep.RunAsync(config.Commands.Setup, path, SetupCacheFolder, CommandTimeout, CommandEnvironment, config.PassEnvironment, ct).ConfigureAwait(false);
+                if (!setup.Skipped)
+                {
+                    log.AppendLine($"== gate-basetests setup: {config.Commands.Setup}");
+                    AppendLog(log, setup.Result!);
+                    if (!setup.Ok)
+                    {
+                        return All(BaseTestOutcome.DoesNotBuildOnBase);
+                    }
+                }
+            }
+
+            log.AppendLine($"== gate-basetests: {config.Commands.Build}");
+            var build = await ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            AppendLog(log, build);
+            if (!build.Succeeded)
+            {
+                return All(BaseTestOutcome.DoesNotBuildOnBase);
+            }
+
+            results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
+            DeleteFolder(results);
+            Directory.CreateDirectory(results);
+            var filter = string.Join('|', classes.Select(c => c.Class).Distinct(StringComparer.Ordinal).Select(c => "FullyQualifiedName~" + c));
+            var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
+            var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{filter}\"", results)!;
+            log.AppendLine($"== gate-basetests: {command}");
+            var started = DateTime.UtcNow.AddSeconds(-2);
+            var test = await ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+            AppendLog(log, test);
+            if (test.TimedOut)
+            {
+                return All(BaseTestOutcome.DoesNotBuildOnBase);
+            }
+
+            var counts = ReadCounts(results, started, log);
+            var failed = TrxTestCounts.FailedTests(results, started);
+            if (failed.Count == 0 && (!counts.Found || !test.Succeeded))
+            {
+                // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
+                return All(BaseTestOutcome.DoesNotBuildOnBase);
+            }
+
+            return classes
+                .Select(c => new BaseTestResult(c.Class, c.File,
+                    failed.Any(n => n.StartsWith(c.Class + ".", StringComparison.Ordinal) || n.Contains("." + c.Class + ".", StringComparison.Ordinal))
+                        ? BaseTestOutcome.FailsOnBase
+                        : BaseTestOutcome.PassesOnBase))
+                .ToList();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.AppendLine($"== gate-basetests: the step failed, so the classes are recorded as not building on the base: {ex.Message}");
+            return All(BaseTestOutcome.DoesNotBuildOnBase);
+        }
+        finally
+        {
+            if (results is not null)
+            {
+                DeleteFolder(results);
+            }
+
+            if (created)
+            {
+                try
+                {
+                    await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.AppendLine($"== gate-basetests: the worktree could not be removed: {ex.Message}");
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -156,13 +318,14 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// </summary>
     public static string BaseCacheKey(string tree, string buildCommand, string testCommand, string toolVersion)
     {
-        var text = string.Join("\n", "gate-base/v2", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
+        var text = string.Join("\n", "gate-base/v3", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
     // An affected run counts only some projects, so the projects are part of the key.
     private string TestKey(TestPlan? plan) =>
-        plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
+        plan is { BuildOnly: true } ? config.Commands.Test + " #build-only"
+        : plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
 
     /// <summary>The base commit's facts: from the cache when a matching entry exists, otherwise built and tested.</summary>
     private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
@@ -264,7 +427,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             return null;
         }
 
-        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed);
+        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames };
         log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
         return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
@@ -296,8 +459,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         }
 
         var file = CacheFile(tree, testKey);
-        var entry = new BaseCacheEntry(2, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
-            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow);
+        var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
+            run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
+        { TestNames = run.Counts.Names };
         if (WriteCache(file, entry))
         {
             log.AppendLine($"-> {what} result cached in {file}");
@@ -359,7 +523,11 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         int Total,
         int Skipped,
         int Failed,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt)
+    {
+        /// <summary>The names of the tests that ran (ADR 0088); null when they were not readable.</summary>
+        public IReadOnlyList<string>? TestNames { get; init; }
+    }
 
     /// <summary>
     /// Builds and tests one commit in a fresh detached worktree of its own, the way the gate does: the
@@ -415,6 +583,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             try
             {
                 var plan = fixedPlan ?? planner?.Invoke(path);
+                if (plan is { BuildOnly: true })
+                {
+                    // Docs only: the build ran, no test runs. Zero tests on both sides, counted, so no count or pass finding.
+                    log.AppendLine($"== {label}: {plan.Description}");
+                    return new CheckoutRun(true, true, new TrxCounts(1, 0, 0, 0), build, null, config.Commands.Test, Plan: plan);
+                }
+
                 if (plan is { IsAffected: true } && !IsDotnetTest(config.Commands.Test))
                 {
                     plan = TestPlan.FullByFallback("the test command is not dotnet test");
@@ -558,6 +733,37 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     private Func<string, CancellationToken, Task<ProcessResult>> InCheckout(string path) =>
         (command, ct) => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment);
 
+    /// <summary>
+    /// The plan for the checks after a slice or a resolved conflict (ADR 0071): the gate's selection, with the same fallbacks to the
+    /// full command when it is not plain <c>dotnet test</c> or <c>gate.testReport</c> is set. <paramref name="changes"/> null (no merge base)
+    /// falls back to full. Scope full gives <see cref="TestPlan.Full"/>.
+    /// </summary>
+    public TestPlan PlanForCheck(string root, IReadOnlyList<FileChange>? changes)
+    {
+        if (!string.Equals(config.Gate.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        {
+            return TestPlan.Full;
+        }
+
+        if (changes is null)
+        {
+            return TestPlan.FullByFallback("the merge base of the branch could not be found");
+        }
+
+        var plan = PlanFor(root, changes);
+        if (plan.BuildOnly || !plan.IsAffected)
+        {
+            return plan;
+        }
+
+        if (!IsDotnetTest(config.Commands.Test))
+        {
+            return TestPlan.FullByFallback("the test command is not dotnet test");
+        }
+
+        return UsesHarnessTrx() ? plan : TestPlan.FullByFallback("gate.testReport is set, so the configured report is read from a full run");
+    }
+
     private TestPlan PlanFor(string root, IReadOnlyList<FileChange> changes)
     {
         try
@@ -596,6 +802,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     private async Task<CheckoutRun> RunAffectedAsync(string path, string label, TestPlan plan, string results, ProcessResult build, StringBuilder log, CancellationToken ct)
     {
         int files = 0, total = 0, skipped = 0, failed = 0;
+        var names = new SortedSet<string>(StringComparer.Ordinal);
+        var namesComplete = true;
         var succeeded = true;
         ProcessResult? last = null;
         var ran = 0;
@@ -623,6 +831,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
             succeeded &= test.Succeeded;
             var counts = ReadCounts(folder, started, log);
+            TrxCounts.Collect(names, ref namesComplete, counts);
             files += counts.Files;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -637,7 +846,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         // No project to run here (the base of a brand new test project): zero tests, counted.
         var found = ran == 0 || files > 0;
-        return new CheckoutRun(true, succeeded, ran == 0 ? new TrxCounts(1, 0, 0, 0) : new TrxCounts(found ? files : 0, total, skipped, failed),
+        var summed = ran == 0 ? new TrxCounts(1, 0, 0, 0) { Names = [] }
+            : new TrxCounts(found ? files : 0, total, skipped, failed) { Names = namesComplete && found ? [.. names] : null };
+        return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan);
     }
 
@@ -750,4 +961,7 @@ public sealed record CheckoutRun(
 
     /// <summary>When that waiting began; null when there was none.</summary>
     public DateTimeOffset? WaitStarted { get; init; }
+
+    /// <summary>The names of the tests this run counted (<see cref="TrxCounts.Names"/>); null when unknown.</summary>
+    public IReadOnlyList<string>? TestNames => Counts.Names;
 }

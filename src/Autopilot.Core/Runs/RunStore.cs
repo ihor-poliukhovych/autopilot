@@ -55,8 +55,9 @@ public sealed record RunRecord(
 /// Counts for trust levels. <see cref="Agreed"/> of <see cref="Decided"/>: how often the person did what the
 /// gate would have done. <see cref="GateTooLenient"/> counts drafts the gate passed and the person rejected;
 /// <see cref="GateTooStrict"/> counts drafts the gate rejected and the person merged anyway.
+/// <see cref="Regressions"/> counts the regression links of the project (task 681); it changes no trust level.
 /// </summary>
-public sealed record RunStats(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict)
+public sealed record RunStats(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, int Regressions = 0)
 {
     /// <summary>Agreed divided by decided, or null before any decision.</summary>
     public double? AgreementRate => Decided == 0 ? null : (double)Agreed / Decided;
@@ -130,7 +131,8 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
             decided.Count,
             decided.Count(r => r.WouldMerge == (r.HumanDecision == Runs.HumanDecision.Merged)),
             decided.Count(r => r.WouldMerge && r.HumanDecision == Runs.HumanDecision.Rejected),
-            decided.Count(r => !r.WouldMerge && r.HumanDecision == Runs.HumanDecision.Merged));
+            decided.Count(r => !r.WouldMerge && r.HumanDecision == Runs.HumanDecision.Merged),
+            new RegressionStore(workspace, projectKey).Total());
     }
 
     private static RunRecord Read(SqliteDataReader r) => new(

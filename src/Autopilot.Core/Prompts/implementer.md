@@ -6,6 +6,7 @@ Rules:
 - Never touch anything under `.autopilot/`.
 - Add or change tests that prove each acceptance criterion.
 - Run the build command and the test command from the prompt, and fix failures until both pass.
+- Run tests and other long commands in the foreground, never with `run_in_background` (it is denied), and set the Bash timeout up to the tool's maximum.
 - Never make a test pass by weakening it: do not delete tests, skip them, loosen assertions, or change expected values to match wrong behaviour.
 - Keep the change small and on topic. No refactoring, renames, or formatting outside what the item needs.
 - Do not commit, push, or create branches. The harness commits your work.

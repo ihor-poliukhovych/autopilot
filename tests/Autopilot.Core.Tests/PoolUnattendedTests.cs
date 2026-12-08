@@ -132,8 +132,16 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>How many times the fault of a task is thrown before it is gone; without an entry, every time.</summary>
     public Dictionary<string, int> FaultTimes { get; } = [];
 
+    /// <summary>A real clean-up in place of the scripted one.</summary>
+    public Func<string, CancellationToken, Task<string?>>? Release { get; set; }
+
     public Task<string?> ReleaseLeftoversAsync(string id, CancellationToken ct)
     {
+        if (Release is { } release)
+        {
+            return release(id, ct);
+        }
+
         if (Faults.TryGetValue(id, out var fault))
         {
             if (FaultTimes.TryGetValue(id, out var left))
@@ -759,6 +767,109 @@ public sealed class PoolUnattendedTests : IDisposable
         var other = new PoolDecision(1, "2", DecisionKinds.Answer, "Who creates the automation after the merge?", "a", "r", null, at, null);
         var undone = new PoolDecision(2, "1", DecisionKinds.Answer, "Who creates the automation after the merge?", "a", "r", null, at, at);
         Assert.Equal(0, TriageRepeat.Answered("1", "Who creates the automation after the merge?", [other, undone]));
+    }
+
+    private const string SelectionQuestion = "What should happen to the selection when the list reloads?";
+
+    private PoolDecision Earlier(string option, string[] options, bool self = false, string question = SelectionQuestion, string task = "1") =>
+        _state.AddDecision(task, DecisionKinds.Answer, question, "option 2", "Easy to change.", PoolCategories.Other, DateTimeOffset.UtcNow, self, option, options);
+
+    private async Task<PoolRunResult> RunAskedAgainAsync(string[] options)
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, SelectionQuestion) { Options = options, Recommended = 1 };
+        _tasks.Retriage = id => _tasks.Answers.Any(a => a.Id == id)
+            ? new PoolTriage(PoolTriageState.AgentReady, "Clear now.")
+            : new PoolTriage(PoolTriageState.NeedsHuman, "Not answered.");
+        return await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+    }
+
+    [Fact]
+    public async Task A_decision_is_carried_over_when_triage_puts_the_options_in_another_order()
+    {
+        var first = Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+
+        var result = await RunAskedAgainAsync(["Keep the selection", "Clear the selection"]);
+
+        Assert.Empty(_master.Asked);
+        Assert.Single(result.Done);
+        var written = Assert.Single(_tasks.Answers).Text;
+        Assert.Contains("Answer: option 1 (pool master)", written, StringComparison.Ordinal);
+        Assert.Contains("Decided (pool master): option 1 — Keep the selection", written, StringComparison.Ordinal);
+        var carried = Assert.Single(_state.Decisions(), d => d.CarriedFrom is not null);
+        Assert.Equal(first.Id, carried.CarriedFrom);
+        Assert.Equal("Keep the selection", carried.ChosenOption);
+    }
+
+    [Fact]
+    public async Task A_decision_is_carried_over_when_the_option_is_reworded()
+    {
+        Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+
+        await RunAskedAgainAsync(["Drop everything that was selected", "Keep the current selection"]);
+
+        Assert.Empty(_master.Asked);
+        Assert.Contains("option 2 — Keep the current selection", Assert.Single(_tasks.Answers).Text, StringComparison.Ordinal);
+        Assert.NotNull(Assert.Single(_state.Decisions(), d => d.CarriedFrom is not null));
+    }
+
+    [Fact]
+    public async Task A_self_answered_decision_is_carried_over_as_well()
+    {
+        Earlier("Keep the selection", ["Clear the selection", "Keep the selection"], self: true);
+
+        await RunAskedAgainAsync(["Keep the selection", "Clear the selection"]);
+
+        Assert.Empty(_master.Asked);
+        var carried = Assert.Single(_state.Decisions(), d => d.CarriedFrom is not null);
+        Assert.True(carried.SelfAnsweredForHuman);
+    }
+
+    [Fact]
+    public async Task A_question_with_no_option_like_the_chosen_one_is_not_carried_over_and_goes_the_old_way()
+    {
+        Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+
+        await RunAskedAgainAsync(["Reload the page", "Show a dialog"]);
+
+        // No guess: the repeat guard of ADR 0062 parks it for a person, as before.
+        Assert.Empty(_tasks.Answers);
+        Assert.DoesNotContain(_state.Decisions(), d => d.CarriedFrom is not null);
+        Assert.Single(_state.Parked());
+    }
+
+    [Fact]
+    public async Task An_undone_decision_is_never_carried_over()
+    {
+        var first = Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+        _state.Revert(first.Id, DateTimeOffset.UtcNow);
+        _master.Answer = _ => new MasterAnswer(true, 1, string.Empty, "Easy to change.", PoolCategories.Other, true);
+
+        await RunAskedAgainAsync(["Keep the selection", "Clear the selection"]);
+
+        Assert.Equal(["1"], _master.Asked);
+        Assert.DoesNotContain(_state.Decisions(), d => d.CarriedFrom is not null);
+    }
+
+    [Fact]
+    public void A_carried_decision_stops_counting_when_the_decision_it_came_from_is_undone()
+    {
+        var at = DateTimeOffset.UtcNow;
+        var options = new[] { "Clear the selection", "Keep the selection" };
+        var origin = new PoolDecision(1, "1", DecisionKinds.Answer, SelectionQuestion, "option 2", "r", null, at, at, false, "Keep the selection", options);
+        var carried = new PoolDecision(2, "1", DecisionKinds.Answer, SelectionQuestion, "option 2", "r", null, at, null, false, "Keep the selection", options, 1);
+
+        Assert.Null(TriageRepeat.Match("1", SelectionQuestion, options, [origin, carried]));
+        Assert.NotNull(TriageRepeat.Match("1", SelectionQuestion, options, [carried with { CarriedFrom = null }]));
+    }
+
+    [Fact]
+    public void Two_options_that_both_fit_the_chosen_one_are_not_guessed()
+    {
+        var options = new[] { "Keep the selection", "Keep the selection when it reloads" };
+        var d = new PoolDecision(1, "1", DecisionKinds.Answer, SelectionQuestion, "option 1", "r", null, DateTimeOffset.UtcNow, null, false, "Keep the selection", options);
+
+        Assert.Null(TriageRepeat.Match("1", SelectionQuestion, ["Keep the selection", "Keep the selection always"], [d]));
     }
 
     [Fact]
@@ -1613,6 +1724,28 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.Equal(["2"], result.Done.Select(d => d.WorkItemId));
         Assert.Contains("Build failed", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_check_after_the_merge_records_a_verify_failed_link_and_an_undone_merge_a_merge_undone_link()
+    {
+        Add("1", "2", "3");
+        _tasks.Integrate = r => r.WorkItemId switch
+        {
+            "1" => new IntegrationResult(false, $"{IntegrationService.VerifyFailedPrefix} 1 into integration/x; the merge was undone. Failed Foo.Bar"),
+            "2" => new IntegrationResult(false, "Task 2 conflicts with the integration branch; the merge was undone."),
+            "3" => new IntegrationResult(false, $"{IntegrationService.VerifyFailedPrefix} 3 into integration/x; the merge was undone. The worktree is locked."),
+            _ => new IntegrationResult(true, "Merged."),
+        };
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        using var connection = _workspace.Open();
+        var links = Db.Query(connection, r => (r.GetString(0), r.GetString(1)), "SELECT work_item_id, kind FROM regression_links ORDER BY work_item_id");
+        Assert.Contains(("1", "verify-failed"), links);
+        Assert.Contains(("2", "merge-undone"), links);
+        Assert.Contains(("3", "verify-failed"), links);
+        Assert.Equal(3, links.Count);
     }
 
     // ---------- budget and stop time ----------

@@ -191,6 +191,9 @@ public static class ClaudeRunFileWriter
             File.Delete(stallFile);
         }
 
+        // An answer left by an earlier run in this folder must not end this one.
+        File.Delete(FinalAnswerFile.PathIn(files.RunDirectory));
+
         return files;
     }
 }

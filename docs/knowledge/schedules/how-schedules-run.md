@@ -29,8 +29,10 @@ an event of the project. The decision is D-073.
 
 ## Needs a look
 
-A run needs a look when it failed, or when its final text matches `\b(stopped|halted|blocked)\b|остановлен|остановил`
-(ignore case). The tab lists such rows first.
+A run needs a look when it failed or was stopped at the time limit. A done run needs one only when the first non-empty
+line of its final text starts with `blocked`, `stopped`, `halted`, `остановлен` or `остановил` (ignore case; leading
+markdown such as `**`, `-` or `#` is skipped). The same words later in the report do not count. A prompt that wants a
+person must therefore tell the agent to start its answer with `blocked`. The tab lists such rows first.
 
 Such a run also reaches the Inbox: one item per schedule ("Schedule <name> stopped: <first line>", kind `schedule`, linked to
 the schedule). `ScheduleInbox.Entries` reads the latest finished run, so a second failure adds no second item and the next
@@ -84,6 +86,34 @@ writes tasks with the label `process-improvement`. Its prompt is `docs/schedules
 - How to turn it on: on the Automations tab of dev-autopilot, create or open `process-review`, paste the text below the line
   of `docs/schedules/process-review.md` as the prompt, set model Opus 5.5, repeat every day, at 07:00, time limit 30 minutes,
   and switch it on (`autopilot schedule on process-review --project dev-autopilot`). Check with Run now.
+
+## The pool run report (task 764)
+
+The automation "Pool run report" writes a short report when a pool run finishes: tasks merged, parked and failed (number
+and title), the cost of the run, and what waits for a person. It reads only `pool status`, `runs` and `task list` of its
+own project, which the tool policy already allows. Its prompt is `docs/schedules/pool-run-report.md`, and the same text is
+the template "Pool run report" on the Automations page (`TEMPLATES`; `templateFill` also returns its event, model and time
+limit).
+
+- When something waits for a person the first line starts with `blocked`. That matches the existing needs-a-look rule, so
+  `ScheduleInbox` shows one Inbox item; no Inbox code was added.
+- How to turn it on: on the Automations tab of dev-autopilot, pick the template "Pool run report" (or create
+  "Pool run report") with trigger "On an event", the event "a pool run finishes", model Sonnet 5.5 and 15 minutes. Save,
+  switch it on and check it with Run now.
+- Expected cost: $0.2-0.4 a run.
+
+## GitHub intake (task 766)
+
+The automation "GitHub intake" runs `autopilot intake github --project dev-autopilot` on weekdays at 08:00, so issues
+become tasks even while no pool run is going (`intake.github` is otherwise checked only inside an unattended pool run). It
+reports each new task by number and title, or that nothing was new; if the command fails the answer starts with `blocked`.
+Its prompt is `docs/schedules/github-intake.md`, and the same text is the template "GitHub intake" (`TEMPLATES`).
+
+- The command is on the allowed list of scheduled runs (`intake github`). Running it twice imports no issue twice
+  (`IntakeCommandTests.Imports_once_and_a_second_run_creates_none`).
+- How to turn it on: on the Automations tab of dev-autopilot, pick the template "GitHub intake", repeat weekdays, at 08:00,
+  model Sonnet 5.5, time limit 10 minutes. Save, switch it on and check it with Run now.
+- Expected cost: about $0.05 a run.
 
 ## Why imports start off
 
