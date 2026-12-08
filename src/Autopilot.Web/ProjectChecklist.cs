@@ -234,15 +234,14 @@ public static class ProjectChecklist
         : d.Outcome == AutoSetupOutcomes.NeedsPerson ? (false, $"Auto setup could not decide: {d.Reason}")
         : (true, $"Set up automatically. {d.Summary} {d.Reason}");
 
-    private static (bool, string) ConventionsState(AutopilotConfig? config)
+    internal static (bool, string) ConventionsState(AutopilotConfig? config)
     {
         var set = config is not null
-            && (!string.IsNullOrWhiteSpace(config.BranchTemplate)
-                || !string.IsNullOrWhiteSpace(config.CommitTemplate)
+            && (!string.IsNullOrWhiteSpace(config.CommitTemplate)
                 || !string.IsNullOrWhiteSpace(config.PrTitleTemplate));
         return set
-            ? (true, "Branch, commit or pull request naming is set in the project settings.")
-            : (false, "No naming convention is set. Confirm the branch, commit and pull request naming in Settings, or skip if the defaults are fine.");
+            ? (true, "Commit or pull request title naming is set in the project settings.")
+            : (false, "No naming convention is set. Confirm the commit and pull request title naming in Settings (the branch template is a preview only), or skip if the defaults are fine.");
     }
 
     private static (bool, string, long?) StyleRuleState(ProjectScope scope, bool analysisAvailable)

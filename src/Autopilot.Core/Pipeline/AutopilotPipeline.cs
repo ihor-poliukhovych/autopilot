@@ -1568,7 +1568,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (fix.Succeeded && await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct).ConfigureAwait(false) is null)
         {
-            var sliceFix = await _git.CommitAllAsync(worktree, CommitMessages.Build(_config.CommitStyle, item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            var sliceFix = await _git.CommitAllAsync(worktree, NamingTemplates.Commit(_config, item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
             await DiffScopes.RecordAsync(runFolder, DiffScopes.SelfReview, sliceFix, ct).ConfigureAwait(false);
             await SaveSliceReviewAsync(runFolder, null, ct).ConfigureAwait(false);
             return new SliceReviewDone(OutputParser.TryParseSelfReview(fix, out var fixReview, out _) ? fixReview : null);
@@ -1779,7 +1779,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private string SliceCommitMessage(WorkItem item, PromptLibrary.SliceStep step, bool done, SliceAlreadyDone? alreadyDone = null)
     {
-        var message = CommitMessages.Build(_config.CommitStyle, item, 1);
+        var message = NamingTemplates.Commit(_config, item, 1);
         var split = message.IndexOf("\n\n", StringComparison.Ordinal);
         var header = split >= 0 ? message[..split] : message;
         var footer = split >= 0 ? message[(split + 2)..] + "\n" : string.Empty;

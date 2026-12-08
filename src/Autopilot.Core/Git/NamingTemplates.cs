@@ -48,6 +48,19 @@ public static class NamingTemplates
         return Render(EffectivePrTitleTemplate(config), item, null);
     }
 
+    /// <summary>
+    /// The pull request title the pipeline passes to the publisher: the rendered <c>prTitleTemplate</c> when one is set,
+    /// else what <c>commitStyle</c> gives (null for the plain style, so the publisher uses its default title).
+    /// </summary>
+    public static string? PullRequestTitleOverride(AutopilotConfig config, WorkItem item)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(item);
+        return string.IsNullOrWhiteSpace(config.PrTitleTemplate)
+            ? CommitMessages.PullRequestTitle(config.CommitStyle, item)
+            : Render(config.PrTitleTemplate, item, null);
+    }
+
     /// <summary>Replaces the placeholders. {subject} falls back to the title when none is given.</summary>
     public static string Render(string template, WorkItem item, string? subject)
     {

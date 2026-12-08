@@ -521,16 +521,26 @@ public static partial class DoctorCommand
     {
         var sample = new Autopilot.Core.WorkItem("42", "Add retry to the upload client", string.Empty, ["bug"]);
         var commit = Autopilot.Core.Git.NamingTemplates.Commit(config, sample, 1).Split('\n')[0];
-        var detail = $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\", commit \"{commit}\", pull request title \"{Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample)}\"";
+        var prTitle = Autopilot.Core.Git.NamingTemplates.PullRequestTitleOverride(config, sample)
+            ?? Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample);
+        var detail = $"sample task 42: branch \"{config.BranchPrefix}42\", commit \"{commit}\", pull request title \"{prTitle}\"";
         var defaults = new List<string>();
-        if (string.IsNullOrWhiteSpace(config.BranchTemplate)) { defaults.Add("branchTemplate"); }
         if (string.IsNullOrWhiteSpace(config.CommitTemplate)) { defaults.Add("commitTemplate"); }
         if (string.IsNullOrWhiteSpace(config.PrTitleTemplate)) { defaults.Add("prTitleTemplate"); }
+        var previewOnly = string.IsNullOrWhiteSpace(config.BranchTemplate)
+            ? null
+            : $"branchTemplate \"{config.BranchTemplate}\" is a preview only (it would give \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\"); task branches are always branchPrefix + id";
+        if (previewOnly is not null) { detail += "; " + previewOnly; }
         // A default was not checked against the repository's history, so it must not read as "ok".
-        return defaults.Count == 0
-            ? new CheckResult(CheckStatus.Ok, "naming", detail)
-            : new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
+        if (defaults.Count > 0)
+        {
+            return new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
                 "Set the templates to match your history (the add-project review page proposes them), or accept the defaults.");
+        }
+
+        return previewOnly is null
+            ? new CheckResult(CheckStatus.Ok, "naming", detail)
+            : new CheckResult(CheckStatus.Warn, "naming", detail, "Clear branchTemplate, or change branchPrefix to set the task branch names.");
     }
 
     /// <summary>Name of the doctor line about raw API commands in the roles' allowedCommands.</summary>
