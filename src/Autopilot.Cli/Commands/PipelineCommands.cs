@@ -306,13 +306,13 @@ public static class PipelineCommands
             return null; // creating the pipeline reports the settings problem
         }
 
-        if (config.Releases.Items.Count == 0)
+        if (config.Releases.Items.Count == 0 && string.IsNullOrWhiteSpace(config.Releases.BranchPattern))
         {
             return null;
         }
 
         var item = await ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems.GetAsync(itemId, ct).ConfigureAwait(false);
-        return item is null ? null : new ReleaseCatalog(config.Releases).BranchOf(item.Labels, item.Iteration);
+        return item is null ? null : ReleaseCatalog.For(config.Releases, target.RepoRoot).BranchOf(item.Labels, item.Iteration);
     }
 
     internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null)

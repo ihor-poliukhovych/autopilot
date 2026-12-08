@@ -102,6 +102,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0080](0080-the-copies-of-tracker-items-follow-the-live-list.md) | The copies of tracker items follow the live list | accepted | 2026-12-07 |
 | [0078](0078-a-tracker-names-its-done-states-and-a-tracker-state-alone-proves-no-pipeline-step.md) | A tracker names its done states, and a tracker state alone proves no pipeline step | accepted | 2026-12-07 |
 | [0073](0073-task-events-are-written-back-to-the-tracker-item-through-a-built-in-connector.md) | Task events are written back to the tracker item through a built-in connector | accepted | 2026-12-07 |
+| [0085](0085-releases-can-come-from-branches-that-match-a-pattern.md) | Releases can come from branches that match a pattern | accepted | 2026-12-08 |
 | [0081](0081-inbox-question-dismissals-live-in-the-workspace-database.md) | Inbox question dismissals live in the workspace database | accepted | 2026-12-07 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

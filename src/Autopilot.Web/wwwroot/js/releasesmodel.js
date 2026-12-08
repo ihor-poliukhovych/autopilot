@@ -8,9 +8,22 @@ export const blankRelease = () => ({ name: '', branch: '', iteration: '', start:
 /** The editable draft from what GET /releases returned. */
 export function draftOf(view) {
   return {
-    items: (view?.releases ?? []).map(r => ({ name: r.name, branch: r.branch, iteration: r.iteration ?? '', start: r.start ?? '', end: r.end ?? '', state: r.state })),
+    items: (view?.releases ?? []).filter(r => !r.fromBranch).map(r => ({ name: r.name, branch: r.branch, iteration: r.iteration ?? '', start: r.start ?? '', end: r.end ?? '', state: r.state })),
     defaultForNewTasks: view?.defaultForNewTasks ?? '',
+    branchPattern: view?.branchPattern ?? '',
   };
+}
+
+/** The releases found from branches that match the pattern: shown read only, never saved. */
+export const discoveredOf = view => (view?.releases ?? []).filter(r => r.fromBranch);
+
+/** What is wrong with a branch pattern (mirrors ReleaseCatalog.ValidatePattern); null when it is fine or unset. */
+export function patternProblem(pattern) {
+  const p = (pattern ?? '').trim();
+  if (!p) return null; // empty in the field means: no pattern
+  if (/[\s\x00-\x1f~^:?[\\,]/.test(p) || p.includes('..') || p.includes('//') || p.startsWith('/') || p.endsWith('/') || p.startsWith('-') || p.endsWith('.') || p.includes('@{'))
+    return `The branch pattern "${p}" is not a valid git branch pattern. Use letters, digits, "/", "-", "_" and "." with one "*", for example release/*.`;
+  return p.split('*').length - 1 !== 1 ? `The branch pattern "${p}" needs exactly one * (it stands for the release name), for example release/*.` : null;
 }
 
 /** Every problem with the draft, in plain words. The server checks again when the settings are saved. */
@@ -28,6 +41,8 @@ export function problemsOf(draft) {
     if (r.start && r.end && r.end < r.start) out.push(`${at}: the end date is before the start date.`);
   });
   if (draft.items.filter(r => r.state === 'current').length > 1) out.push('Only one release can be current.');
+  const pat = patternProblem(draft.branchPattern);
+  if (pat) out.push(pat);
   const dflt = (draft.defaultForNewTasks ?? '').trim();
   if (dflt && !seen.has(dflt.toLowerCase())) out.push(`The default for new tasks, "${dflt}", is not a defined release.`);
   return out;
@@ -38,6 +53,7 @@ export function payloadOf(draft) {
   return {
     items: draft.items.map(r => ({ name: r.name.trim(), branch: r.branch.trim(), iteration: r.iteration.trim() || null, start: r.start || null, end: r.end || null, state: r.state })),
     defaultForNewTasks: (draft.defaultForNewTasks ?? '').trim() || null,
+    branchPattern: (draft.branchPattern ?? '').trim() || null,
   };
 }
 

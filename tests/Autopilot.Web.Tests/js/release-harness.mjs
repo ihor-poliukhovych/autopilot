@@ -64,6 +64,22 @@ if (scenario === 'counts') {
     url: m.withRelease('/api/projects/a/counts', m.countsRelease(store, 'a')) }));
 }
 
+if (scenario === 'pattern') {
+  const s = await import(pathToFileURL(join(jsDir, 'releasesmodel.js')).href);
+  const view = { releases: [
+    { name: '7.14', branch: 'release/7.14', state: 'current' },
+    { name: '2026.2', branch: 'release/2026.2', state: 'upcoming', fromBranch: true }], defaultForNewTasks: null, branchPattern: 'release/*' };
+  const draft = s.draftOf(view);
+  const shown = draft.branchPattern;
+  const payload = s.payloadOf(draft);
+  draft.branchPattern = '  ';
+  const cleared = s.payloadOf(draft);
+  draft.branchPattern = 'release';
+  const noStar = s.problemsOf(draft);
+  draft.branchPattern = 'a b/*';
+  console.log(JSON.stringify({ shown, saved: draft.items.map(r => r.name), discovered: s.discoveredOf(view).map(r => r.name), payload, cleared, noStar, spaced: s.problemsOf(draft), emptyView: s.draftOf(null).branchPattern }));
+}
+
 if (scenario === 'settings') {
   const s = await import(pathToFileURL(join(jsDir, 'releasesmodel.js')).href);
   const view = { releases: [{ name: '7.14', branch: 'release/7.14', iteration: null, start: '2026-04-01', end: '2026-04-30', state: 'current' }], defaultForNewTasks: null };

@@ -41,4 +41,11 @@ public sealed record ReleasesConfig
     /// <summary>The release a new local task gets when none is given. Unset: new tasks have no release.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? DefaultForNewTasks { get; init; }
+
+    /// <summary>
+    /// A git ref glob with one <c>*</c>, for example <c>release/*</c>. Every branch of <c>origin</c> that matches becomes an
+    /// upcoming release named by the part the <c>*</c> matched. Unset (the default): releases are only the ones defined by hand.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? BranchPattern { get; init; }
 }
