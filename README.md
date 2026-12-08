@@ -94,8 +94,8 @@ dotnet tool update --global Autopilot --add-source artifacts
 ```
 
 The workspace database is upgraded by the newest Autopilot that opens it, and an older one refuses to
-touch it. If a command stops with *"The workspace database is version N, newer than this Autopilot
-understands. Update Autopilot."*, an old global tool is running against a database that a newer build
+touch it. If a command stops with *"The workspace database <path> has migration N ('name'), which this build of Autopilot
+does not have."*, an old global tool is running against a database that a newer build
 (for example the web UI or the pool from your clone) already upgraded. Update the global tool as above and
 run the command again; nothing in the database needs repairing. Pause the pool and wait before an update
 (see [Restarting the pool or the site](docs/POOL.md#restarting-the-pool-or-the-site)).
@@ -318,6 +318,12 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot workspace`: The workspace folder keeps a local git history of the project settings
   - `autopilot workspace history`: List the commits of the settings history
   - `autopilot workspace restore`: Show how a project's autopilot.json of an older commit differs from the current file; with --yes write the old version back as a new commit
+  - `autopilot workspace research-folder`: The private folders outside the repository that research runs may read, approved by a person (ADR 0117)
+    - `autopilot workspace research-folder list`: List the private folders a person approved for the research runs of the project.
+    - `autopilot workspace research-folder add`: Approve a private folder for the research runs of the project. A person types 'yes' at a terminal; a shell without a terminal is refused.
+    - `autopilot workspace research-folder remove`: Withdraw the approval of a folder.
+- `autopilot agent-user`: Plan the access rules of a separate local Windows user for agents.
+  - `autopilot agent-user plan`: Print the access rules the agent user would need, one per line as <Allow|Deny> <Right> <path>. Dry run: it reads no access list and changes no access list, user or firewall rule.
 - `autopilot sign-in`: The Claude Code sign-ins of the workspace: each has a name and its own config folder. With none added, the default sign-in is used.
   - `autopilot sign-in list`: List the sign-ins: name and config folder. Does not call Claude Code; 'autopilot doctor' checks each one.
   - `autopilot sign-in add`: Add a sign-in with its own config folder. Then sign in there: set CLAUDE_CONFIG_DIR to the folder and run 'claude auth login'.
