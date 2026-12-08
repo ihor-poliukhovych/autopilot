@@ -343,6 +343,7 @@ export async function render({ view, key, refreshState }) {
     body.append(h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, 'The repository\'s own agent files that were found, and which of them the agent may see. Nothing changes until you press Save.'),
       repoAssetsBlock(draft, { projectKey: key })));
+    body.append(kbStorageCard(draft));
     await contextEditor(body, key, draft);
   }
 
@@ -431,6 +432,19 @@ export async function render({ view, key, refreshState }) {
   right.addEventListener('input', onEdit);
   right.addEventListener('change', onEdit);
   await open(current);
+}
+
+/** Where the project's knowledge entries are kept (kb.storage, ADR 0116). Saved with the section. */
+function kbStorageCard(draft) {
+  const select = h('select', { 'aria-label': 'Where knowledge is kept', 'data-field': 'kb.storage' },
+    h('option', { value: 'repository' }, 'In the repository: a branch and a pull request'),
+    h('option', { value: 'workspace' }, 'In the Autopilot workspace: saved at once, nothing pushed'));
+  select.value = draft.kb?.storage === 'workspace' ? 'workspace' : 'repository';
+  select.addEventListener('change', () => { if (!draft.kb || typeof draft.kb !== 'object') draft.kb = {}; draft.kb.storage = select.value; });
+  return h('section', { class: 'card stack', 'data-part': 'kb-storage' },
+    h('h3', {}, 'Where knowledge is kept'),
+    h('div', { class: 'purpose' }, 'Entries kept in the workspace are given to the agents next to the repository's entries; one at the same path wins. Changing this does not move existing entries.'),
+    select);
 }
 
 async function contextEditor(view, key, draft) {

@@ -27,6 +27,44 @@ public static class KnowledgeScanner
         return new KbTree { Root = kbRoot, AdrRoot = adr, Entries = entries };
     }
 
+    /// <summary>
+    /// The knowledge folder of the repository with the workspace store laid over it (ADR 0116): both are scanned, and where both
+    /// have an entry at the same path the workspace one wins. The decision records come from the repository only. Without a
+    /// <paramref name="workspaceRoot"/> this is <see cref="Scan"/>.
+    /// </summary>
+    public static KbTree ScanWithWorkspace(string projectRoot, string? workspaceRoot, string? kbPath = null)
+    {
+        var repo = Scan(projectRoot, kbPath);
+        if (string.IsNullOrWhiteSpace(workspaceRoot) || !Directory.Exists(workspaceRoot))
+        {
+            return repo;
+        }
+
+        var overlay = Scan(workspaceRoot, kbPath);
+        var wins = overlay.Entries.Where(e => !e.Path.StartsWith(AdrPath + "/", StringComparison.OrdinalIgnoreCase)).ToList();
+        var paths = wins.Select(e => e.Path).ToHashSet(StringComparer.Ordinal);
+        var entries = repo.Entries.Where(e => !paths.Contains(e.Path)).Concat(wins).ToList();
+        return new KbTree { Root = MergeNodes(repo.Root, overlay.Root), AdrRoot = repo.AdrRoot, Entries = entries };
+    }
+
+    // Folders of the same path become one folder; an entry of the second tree replaces the entry of the first at its path.
+    private static KbNode MergeNodes(KbNode first, KbNode second)
+    {
+        var merged = new KbNode { Name = first.Name, Path = first.Path, Entry = first.Entry };
+        var byPath = new Dictionary<string, KbNode>(StringComparer.Ordinal);
+        foreach (var child in first.Children) byPath[child.Path] = child;
+        foreach (var child in second.Children)
+        {
+            byPath[child.Path] = byPath.TryGetValue(child.Path, out var existing) && existing.IsFolder && child.IsFolder
+                ? MergeNodes(existing, child)
+                : child;
+        }
+
+        // Folders before entries, each by name, like a scan.
+        merged.Children.AddRange(byPath.Values.OrderBy(n => n.IsFolder ? 0 : 1).ThenBy(n => n.Name, StringComparer.OrdinalIgnoreCase));
+        return merged;
+    }
+
     internal static string Normalize(string path) => path.Replace('\\', '/').Trim().Trim('/');
 
     /// <summary>Resolves a relative path under root; null when it escapes root or is absolute.</summary>

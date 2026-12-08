@@ -118,6 +118,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0095](0095-pipeline-steps-take-software-factory-names.md) | The pipeline steps take software factory names | accepted | 2026-12-08 |
 | [0099](0099-related-projects-are-read-only-copies-at-the-base-branch.md) | Related projects are read-only copies at the base branch | accepted | 2026-12-08 |
 | [0115](0115-without-done-states-a-tracker-uses-the-built-in-list-to-leave-finished-items-out.md) | Without doneStates a tracker uses the built-in list to leave finished items out | accepted | 2026-12-08 |
+| [0116](0116-a-project-can-keep-its-knowledge-in-the-workspace-instead-of-the-repository.md) | A project can keep its knowledge in the workspace instead of the repository | accepted | 2026-12-08 |
 | [0100](0100-tests-and-foreign-migrations-cannot-touch-the-live-workspace-database.md) | Tests and foreign migrations cannot touch the live workspace database | accepted | 2026-12-08 |
 | [0094](0094-tracker-work-items-are-grouped-under-their-parents.md) | Tracker work items are grouped under their parents | accepted | 2026-12-08 |
 | [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |

@@ -7,6 +7,7 @@ import { h, badge } from './dom.js';
  */
 export function savedText(text, update) {
   if (update?.mode === 'pull-request') return update.number ? `${text} Pending in PR #${update.number}.` : `${text} Committed on ${update.branch}.`;
+  if (update?.mode === 'workspace') return `${text} Kept in the workspace: nothing was committed or pushed.`;
   return `${text} Not committed: this project has no remote, so the files stay as uncommitted changes.`;
 }
 

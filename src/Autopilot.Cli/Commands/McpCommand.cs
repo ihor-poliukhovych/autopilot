@@ -52,8 +52,12 @@ public static class McpCommand
             var index = Path.Combine(Path.GetTempPath(), "autopilot-kb-ask", $"index-{Guid.NewGuid():N}.db");
             try
             {
+                string? storeRoot = null;
+                try { storeRoot = KbStorage.RootFor(ConfigLoader.Load(target.RepoRoot, target.DataFolder), target.DataFolder); }
+                catch (ConfigException) { /* no readable settings: the repository's entries only */ }
                 var connector = new Autopilot.Core.Tools.KbToolConnector(target.RepoRoot, null, index,
-                    new Autopilot.Core.Knowledge.KbProposalStore(workspace, target.Project?.Key ?? "ask"), "ask");
+                    new Autopilot.Core.Knowledge.KbProposalStore(workspace, target.Project?.Key ?? "ask"), "ask",
+                    Autopilot.Core.Tools.KbToolConnector.DefaultMaxReadChars, Autopilot.Core.Config.RepoAssets.None, storeRoot);
                 await KbMcpServer.RunStdioAsync(connector, ct).ConfigureAwait(false);
             }
             finally

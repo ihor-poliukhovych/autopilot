@@ -30,7 +30,7 @@ export const SECTIONS = [
       'implementer.stallCalls', 'triage.timeoutMinutes', 'implementer.timeoutMinutes', 'reviewer.timeoutMinutes',
       'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'gatePreset', 'requireTestChange'] },
   { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
-    steps: [], fields: ['repoAssets'], required: [] },
+    steps: [], fields: ['repoAssets', 'kb.storage'], required: [] },
   { id: 'advanced', title: 'Advanced', sentence: 'Everything rare: naming, notifications, account and updates. Collapsed until you open it.',
     steps: [], fields: [], required: [], rest: true },
 ];

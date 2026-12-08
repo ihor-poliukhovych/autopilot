@@ -2378,7 +2378,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         IReadOnlyList<Knowledge.KbEntry> knowledge = [];
         try
         {
-            knowledge = await KbPromptSection.LoadAsync(_git, baseCommit, _projectRoot, _config.RepoAssets, ct).ConfigureAwait(false);
+            knowledge = await KbPromptSection.LoadAsync(_git, baseCommit, _projectRoot, _config.RepoAssets, ct, KbStorage.RootFor(_config, options.DataFolder)).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
