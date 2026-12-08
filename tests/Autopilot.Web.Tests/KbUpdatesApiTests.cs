@@ -15,7 +15,7 @@ public sealed class KbUpdatesApiTests
     private const string Branch = "autopilot/kb/updates";
     private const string Path1 = "docs/knowledge/rules/a.md";
 
-    private sealed class FakePullRequests : IKbPullRequests
+    internal sealed class FakePullRequests : IKbPullRequests
     {
         public List<KbPullRequestRequest> Requests { get; } = [];
 
@@ -50,10 +50,10 @@ public sealed class KbUpdatesApiTests
         }
     }
 
-    private sealed record Repo(string Folder, string Remote);
+    internal sealed record Repo(string Folder, string Remote);
 
     // Git writes its object files read-only, which a plain recursive delete cannot remove on Windows.
-    private sealed class GitCleanup(UiFixture ui) : IAsyncDisposable
+    internal sealed class GitCleanup(UiFixture ui) : IAsyncDisposable
     {
         public async ValueTask DisposeAsync()
         {
@@ -70,7 +70,7 @@ public sealed class KbUpdatesApiTests
         }
     }
 
-    private static string Git(string folder, params string[] args)
+    internal static string Git(string folder, params string[] args)
     {
         var info = new ProcessStartInfo("git") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var a in args) info.ArgumentList.Add(a);
@@ -83,10 +83,10 @@ public sealed class KbUpdatesApiTests
     }
 
     // Replaces the fake .git of the fixture with a real repository on main that has a bare remote called origin.
-    private static async Task<(UiFixture Ui, Repo Repo, FakePullRequests Prs)> StartAsync(bool withRemote = true)
+    internal static async Task<(UiFixture Ui, Repo Repo, FakePullRequests Prs)> StartAsync(bool withRemote = true, TimeProvider? clock = null)
     {
         var prs = new FakePullRequests();
-        var ui = new UiFixture(kbPullRequests: prs);
+        var ui = new UiFixture(kbPullRequests: prs, clock: clock);
         await ui.CreateProjectAsync();
         var folder = ui.RepoFolder;
         Directory.Delete(Path.Combine(folder, ".git"), recursive: true);
@@ -248,7 +248,8 @@ public sealed class KbUpdatesApiTests
         Git(repo.Folder, "push", "-q", "origin", "main");
         prs.Closed.Add(42);
 
-        var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree");
+        // A plain read never asks the pull request host, so this one is the page's "Check the pull request again".
+        var (_, tree) = await ui.GetAsync("/api/projects/demo/kb/tree?refresh=true");
         var (_, again) = await ui.GetAsync("/api/projects/demo/kb/tree");
         var (status, body) = await ui.SendAsync(HttpMethod.Post, Entry, Body("docs/knowledge/rules/b.md", "Beta"));
 

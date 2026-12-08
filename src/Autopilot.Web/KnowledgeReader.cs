@@ -5,7 +5,8 @@ namespace Autopilot.Web;
 /// <summary>Read-only view of the knowledge base for the Knowledge page: the tree and one entry.</summary>
 public static class KnowledgeReader
 {
-    public static object Tree(ProjectScope scope)
+    /// <summary>The tree, with how many proposals wait and when the view it was read from was computed (UTC).</summary>
+    public static object Tree(ProjectScope scope, int proposals, DateTimeOffset viewAt)
     {
         var tree = KnowledgeScanner.Scan(scope.Project.RepositoryFolder);
         var roots = new List<object> { Node(tree.Root) };
@@ -14,7 +15,8 @@ public static class KnowledgeReader
             roots.Add(Node(tree.AdrRoot));
         }
 
-        return new { roots, system = KnowledgeSystemPages.TreeEntries() };
+        var computed = viewAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        return new { roots, system = KnowledgeSystemPages.TreeEntries(), proposals, viewAt = computed };
     }
 
     public static object Entry(ProjectScope scope, string? path)
