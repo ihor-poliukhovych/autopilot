@@ -212,6 +212,11 @@ public static class ConfigLoader
             problems.Add($"repoAssets is \"{config.RepoAssets}\". Use one of: {string.Join(", ", Config.RepoAssets.All)}.");
         }
 
+        if (!KbStorage.All.Contains(config.Kb?.Storage ?? string.Empty, StringComparer.Ordinal))
+        {
+            problems.Add($"kb.storage is \"{config.Kb?.Storage}\". Use one of: {string.Join(", ", KbStorage.All)}.");
+        }
+
         if (!CommitStyles.All.Contains(config.CommitStyle ?? string.Empty, StringComparer.Ordinal))
         {
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");

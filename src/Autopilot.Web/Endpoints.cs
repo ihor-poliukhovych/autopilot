@@ -356,25 +356,25 @@ internal static class Endpoints
         project.MapGet("/kb/tree", async (string key, bool? refresh, ProjectScopes p, KbOperations k, CancellationToken ct) =>
         {
             var scope = p.Get(key);
-            var view = await KbUpdateFlow.ViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
-            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At));
+            var view = await KbUpdateFlow.KnowledgeViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
+            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At, KbWorkspaceStore.Describe(scope, view.PullRequestMode)));
         });
-        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
-        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
+        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
+        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
         // Ask: one read-only Sonnet run (kb_search and kb_read only). Saves nothing; the browser's abort cancels it.
         project.MapPost("/kb/ask", (string key, KbAskBody? b, ProjectScopes p, WebUiOptions o, CancellationToken ct) => KbAskEndpoint.HandleAsync(key, b, p, o, ct));
 
         // ----- knowledge base: writes go to the kb/updates branch and its draft pull request, or stay uncommitted without a remote -----
         // Starter entries: written once per project, never over a file that exists (see KnowledgeStarters).
-        project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KnowledgeStarters.EnsureCreated(p.Get(key)) });
+        project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KbWorkspaceStore.IsActive(p.Get(key)) ? (IReadOnlyList<string>)[] : KnowledgeStarters.EnsureCreated(p.Get(key)) });
         project.MapPost("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
             Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}",
-                await KbUpdateFlow.SaveAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
+                await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
         project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
-            KbUpdateFlow.SaveAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
+            KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
         project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p, CancellationToken ct) =>
-            KbUpdateFlow.SaveAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
+            KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
 
         // ----- decisions: ADR files in adr.path; changes go to the kb/updates branch and its draft pull request -----
         var decisions = project.MapGroup("/decisions");

@@ -279,7 +279,28 @@ public static class KbCommand
         {
             var target = projectOption.Resolve(parse);
             var id = parse.GetValue(acceptId);
-            var done = KbProposalApplier.Accept(Store(target), target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now));
+            var store = Store(target);
+            string? storeRoot = null;
+            try { storeRoot = Autopilot.Core.Config.KbStorage.RootFor(Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder), target.DataFolder); }
+            catch (Autopilot.Core.Config.ConfigException) { /* no readable settings: the repository */ }
+            var pending = store.Get(id);
+            if (storeRoot is not null && pending is not null && !KbProposalApplier.IsAdrPath(pending.TargetPath))
+            {
+                // The project keeps its knowledge in the workspace (ADR 0118): a copy of a repository-only entry is changed there.
+                var inStore = KbProposalApplier.ResolveTarget(storeRoot, pending.TargetPath);
+                var inRepo = KbProposalApplier.ResolveTarget(target.RepoRoot, pending.TargetPath);
+                if (!File.Exists(inStore) && File.Exists(inRepo))
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(inStore)!);
+                    File.Copy(inRepo, inStore);
+                }
+
+                var saved = KbProposalApplier.Accept(store, storeRoot, id, DateOnly.FromDateTime(DateTime.Now));
+                await context.Out.WriteLineAsync($"Accepted proposal {id}: {saved.TargetPath} saved in the workspace.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            var done = KbProposalApplier.Accept(store, target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now));
             await context.Out.WriteLineAsync($"Accepted proposal {id}: {done.TargetPath} changed (not committed).").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

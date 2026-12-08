@@ -34,7 +34,7 @@ export function toBody(values, version) {
  * onSaved(savedEntry) after a save, onClose() after Discard, onDirty(bool) when the unsaved state flips.
  * The element has isDirty().
  */
-export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError, preset = null }) {
+export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError, preset = null, saveLabel = null }) {
   const isNew = !entry;
   const start = {
     path: entry?.path ?? '', title: entry?.title ?? '', kind: entry?.kind ?? preset?.kind ?? 'note', tags: (entry?.tags ?? []).join(', '),
@@ -94,7 +94,7 @@ export function renderEditor({ entry, key, onSaved, onClose, onDirty, onError, p
     saved = JSON.stringify(start);
   }
 
-  const save = h('button', { type: 'submit', class: 'bt p', 'data-part': 'kb-save' }, isNew ? 'Create entry' : 'Save');
+  const save = h('button', { type: 'submit', class: 'bt p', 'data-part': 'kb-save' }, saveLabel || (isNew ? 'Create entry' : 'Save'));
   const discard = h('button', { type: 'button', class: 'bt', 'data-part': 'kb-discard', onclick: () => close() }, 'Discard');
 
   async function close() {
