@@ -233,7 +233,7 @@ public sealed class UndoToastAndLogFoldTests
         Assert.Contains("pauseUndo('The pool is pausing.')", pool, StringComparison.Ordinal);
 
         // No delete of a task, a decision or a knowledge entry is given an Undo.
-        foreach (var file in new[] { "js/knowledge.js", "js/decisions.js" })
+        foreach (var file in new[] { "js/knowledge.js", "js/decisions-panel.js", "js/decisions-model.js" })
             Assert.DoesNotContain("undoToast", WwwrootFiles.Read(file), StringComparison.Ordinal);
     }
 
