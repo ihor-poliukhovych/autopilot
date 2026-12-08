@@ -94,6 +94,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Reads the open GitHub issues for the intake. Null: gh, then the public REST API. A test gives a fake.</summary>
     public Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
 
+    /// <summary>Writes to GitHub issues for the write-back (comment, close). Null: gh. A test gives a fake, so no test calls GitHub.</summary>
+    public Core.Intake.IGitHubIssueCloser? IssueCloser { get; init; }
+
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }
 

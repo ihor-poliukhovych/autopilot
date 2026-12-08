@@ -4,6 +4,13 @@ import { get, put, post } from './api.js';
 import { h, clear, toast, busy, badge } from './dom.js';
 import { formatSyncTime } from './taskedit-lock.js';
 
+function writeBackLast(wb) {
+  const rows = [];
+  if (wb.lastRun) rows.push(h('div', {}, `${formatSyncTime(wb.lastRun.at)} · ${wb.lastRun.state} · ${wb.lastRun.summary.split('\n')[0]}`));
+  for (const e of wb.recent) rows.push(h('div', { class: 'muted small' }, `${e.event} #${e.taskNumber} ${e.externalId} · ${e.result}${e.error ? ': ' + e.error : ''}`));
+  return rows.length ? h('div', {}, ...rows) : h('div', { class: 'muted' }, 'Nothing written yet.');
+}
+
 export function intakePanel({ url }) {
   const holder = h('section', { class: 'card stack intake-panel', 'data-part': 'intake-github' });
 
@@ -14,7 +21,9 @@ export function intakePanel({ url }) {
     const chips = h('span', { class: 'row', 'data-part': 'intake-labels' });
     const addLabel = h('input', { type: 'text', placeholder: '+ label', 'aria-label': 'Add a label', size: 10 });
     let interval = view.intervalMinutes;
-    const closeOnMerge = h('input', { type: 'checkbox', name: 'closeOnMerge', checked: view.closeOnMerge });
+    const wb = view.writeBack;
+    const writeBackMode = h('select', { name: 'writeBack', 'aria-label': 'Write back to the source when a task reaches main' },
+      ...wb.modeChoices.map(c => h('option', { value: c, selected: c === wb.mode }, c)));
     const autoQueue = h('select', { name: 'autoQueue', 'aria-label': 'Put triaged tasks into the pool' },
       ...view.autoQueueChoices.map(c => h('option', { value: c, selected: c === view.autoQueue }, c)));
     const choices = h('span', { class: 'row', 'data-part': 'intake-interval' });
@@ -48,7 +57,7 @@ export function intakePanel({ url }) {
     save.addEventListener('click', () => busy(save, async () => {
       const pending = addLabel.value.trim();
       if (pending && !labels.includes(pending)) labels.push(pending);
-      try { draw(await put(url, { enabled: enabled.checked, repository: repo.value, labels, intervalMinutes: interval, closeOnMerge: closeOnMerge.checked, autoQueue: autoQueue.value })); toast('Saved.'); }
+      try { draw(await put(url, { enabled: enabled.checked, repository: repo.value, labels, intervalMinutes: interval, autoQueue: autoQueue.value, writeBack: writeBackMode.value })); toast('Saved.'); }
       catch (e) { toast((e.problems || [e.message]).join(' '), true); }
     }));
     check.addEventListener('click', () => busy(check, async () => {
@@ -70,8 +79,10 @@ export function intakePanel({ url }) {
       h('div', { class: 'muted small' }, 'off: triaged tasks wait in the Inbox. agent-ready: a task triage finds agent-ready joins the end of the pool (with Undo) when the project-level autoQueue is enabled and its risk is within maxRisk. master: the pool master decides, in Autopilot mode only. The run summary names the queued tasks and why others were not.'),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Last check'), last, view.imported ? h('div', { class: 'muted small', 'data-part': 'intake-count' }, `${view.imported} imported in all`) : null),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Reads with'), h('div', { class: 'muted' }, view.readsWith)),
-      h('label', { class: 'check' }, closeOnMerge, ' Comment on and close the GitHub issue when its task reaches main'),
-      h('div', { class: 'muted small' }, 'Not active yet: the choice is saved, nothing is written to GitHub.'),
+      h('label', { class: 'model-field', 'data-part': 'intake-writeback' }, h('span', {}, 'Write back to the source'), writeBackMode),
+      h('div', { class: 'muted small' }, 'off: nothing is written. preview: the exact comment is stored on the task and nothing is sent. on: when a task reaches main, the GitHub issue gets one comment with the pull request link and is closed (with the gh sign-in); a failed write is tried again on the next run, three times at most.'
+        + (wb.fromCloseOnMerge ? ' Your old closeOnMerge setting counts as on; saving moves it to these settings.' : '')),
+      h('div', { class: 'model-field stack', 'data-part': 'intake-writeback-last' }, h('div', {}, 'Last write-back'), writeBackLast(wb)),
       h('div', { class: 'row' }, save, check));
   }
 

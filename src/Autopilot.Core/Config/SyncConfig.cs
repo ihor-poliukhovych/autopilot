@@ -25,6 +25,29 @@ public sealed record SyncWriteBackConfig
 
     public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The comment of the default GitHub rule, which is also what <c>intake.github.closeOnMerge</c> wrote (ADR 0089).</summary>
+    public const string LegacyReleasedComment = "Done in {pullRequest}, merged to main.";
+
+    /// <summary>
+    /// ADR 0110, section 6: <c>intake.github.closeOnMerge: true</c> is read as write-back <c>on</c> for GitHub sources with the rule
+    /// <c>released</c> = comment <see cref="LegacyReleasedComment"/> and <c>close: completed</c>, unless the project has its own
+    /// <c>released</c> rule. When write-back is off the one legacy rule is all that is on, so rules of other events stay dormant.
+    /// </summary>
+    public SyncWriteBackConfig WithCloseOnMerge(bool closeOnMerge)
+    {
+        if (!closeOnMerge || Events.Keys.Any(k => string.Equals(k, SyncEvents.Released, StringComparison.OrdinalIgnoreCase)))
+        {
+            return this;
+        }
+
+        var legacy = new WriteBackRule { Comment = LegacyReleasedComment, Close = WriteBackCloseReasons.Completed, Source = "github" };
+        var off = string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase);
+        var events = off
+            ? new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase) { [SyncEvents.Released] = legacy }
+            : new Dictionary<string, WriteBackRule>(Events, StringComparer.OrdinalIgnoreCase) { [SyncEvents.Released] = legacy };
+        return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
+    }
+
     /// <summary>The rule of an event, or null when write-back is off or the event has no rule with something to write.</summary>
     public WriteBackRule? RuleFor(string syncEvent)
     {
@@ -53,8 +76,37 @@ public sealed record WriteBackRule
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? State { get; init; }
 
+    /// <summary>Close the item, with one of <see cref="WriteBackCloseReasons.All"/> (ADR 0110). For GitHub; a tracker without a generic close uses <see cref="State"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Close { get; init; }
+
+    /// <summary>Filter: only a task of this source (<c>github</c>, <c>azure-devops</c>) gets the write. Null or blank matches all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Source { get; init; }
+
+    /// <summary>Filter on the event's reason (for <c>closed</c>, <c>parked</c>, <c>failed</c>, <c>needs-human</c>). Null or blank matches all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Reason { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
-    public bool IsEmpty => string.IsNullOrWhiteSpace(Comment) && string.IsNullOrWhiteSpace(Tag) && string.IsNullOrWhiteSpace(State);
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Comment) && string.IsNullOrWhiteSpace(Tag) && string.IsNullOrWhiteSpace(State) && string.IsNullOrWhiteSpace(Close);
+
+    /// <summary>True when the rule's reason filter accepts the event's reason.</summary>
+    public bool MatchesReason(string? reason) => Matches(Source, reason);
+
+    /// <summary>True when the rule's filters accept an event of this source and reason.</summary>
+    public bool Matches(string? source, string? reason) =>
+        (string.IsNullOrWhiteSpace(Source) || string.Equals(Source.Trim(), source, StringComparison.OrdinalIgnoreCase))
+        && (string.IsNullOrWhiteSpace(Reason) || string.Equals(Reason.Trim(), reason, StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>The values of <c>sync.writeBack.events.&lt;event&gt;.close</c>.</summary>
+public static class WriteBackCloseReasons
+{
+    public const string Completed = "completed";
+    public const string NotPlanned = "not-planned";
+
+    public static IReadOnlyList<string> All { get; } = [Completed, NotPlanned];
 }
 
 public static class WriteBackModes
@@ -69,7 +121,7 @@ public static class WriteBackModes
 /// <summary>The placeholders a write-back comment may use, written in braces: <c>{pullRequest}</c>.</summary>
 public static class WriteBackPlaceholders
 {
-    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason"];
+    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason", "commit", "baseBranch", "integrationBranch"];
 }
 
 /// <summary>
@@ -103,4 +155,14 @@ public static class SyncEvents
     public const string Failed = "failed";
 
     public static IReadOnlyList<string> All { get; } = [Queued, Started, PullRequest, NeedsHuman, Merged, Done, Failed];
+
+    // The events of ADR 0110 that only the event log records; a write-back rule may name them.
+    public const string Imported = "imported";
+    public const string Triaged = "triaged";
+    public const string Parked = "parked";
+    public const string Released = "released";
+    public const string Closed = "closed";
+
+    /// <summary>The events a <c>sync.writeBack</c> rule may name: the seven of <see cref="All"/> and the five that only the event log holds.</summary>
+    public static IReadOnlyList<string> WriteBack { get; } = [.. All, Imported, Triaged, Parked, Released, Closed];
 }

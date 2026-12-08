@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Scheduling;
 using Autopilot.Core.Workspace;
 
@@ -190,9 +191,64 @@ public sealed class ScheduleOperations(WebUiOptions options)
             scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["intake"] = new System.Text.Json.Nodes.JsonObject { ["github"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = enabled } } });
         }
 
+        if (schedule.Kind == ScheduleKinds.SourceWriteBack)
+        {
+            // The automation exists while sync.writeBack is on or in preview: its switch and the setting are one. Off by default;
+            // switching it on starts with preview, which stores the exact text and sends nothing (ADR 0110).
+            var current = scope.Settings.Read().Config.Sync.WriteBack;
+            var mode = !enabled ? WriteBackModes.Off : current.Mode == WriteBackModes.Off ? WriteBackModes.Preview : current.Mode;
+            scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["sync"] = new System.Text.Json.Nodes.JsonObject { ["writeBack"] = new System.Text.Json.Nodes.JsonObject { ["mode"] = mode } } });
+        }
+
         await Jobs(scope).SetEnabledAsync(id, enabled, ct).ConfigureAwait(false);
         return Get(scope, id);
     }
+
+    /// <summary>The newest run of a schedule, or null when it never ran.</summary>
+    public PromptRun? LastRun(ProjectScope scope, string id) => Store(scope).Runs(id, 1).FirstOrDefault();
+
+    /// <summary>
+    /// Keeps the built-in write-back automation in step with <c>sync.writeBack</c> and the old <c>intake.github.closeOnMerge</c>
+    /// (ADR 0110): with write-back on or in preview it is created and its job installed; with it off its job is removed and the
+    /// row stays off in the list.
+    /// </summary>
+    public async Task SyncSourceWriteBackAsync(ProjectScope scope, bool enabled, CancellationToken ct)
+    {
+        var current = Store(scope).Get(ScheduleKinds.SourceWriteBackId);
+        if (current is not null && current.Kind != ScheduleKinds.SourceWriteBack)
+        {
+            return; // a schedule of the person's own that uses the id
+        }
+
+        if (current is null)
+        {
+            if (enabled)
+            {
+                await Jobs(scope).AddAsync(new PromptSchedule(ScheduleKinds.SourceWriteBackId, "Write back to the source", SourceWriteBackText, ScheduleRepeats.Daily, "00:00")
+                {
+                    Kind = ScheduleKinds.SourceWriteBack,
+                    EveryMinutes = SourceWriteBackEveryMinutes,
+                    TimeLimitMinutes = 10,
+                    Enabled = true,
+                }, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (enabled && !current.Enabled)
+        {
+            await Jobs(scope).UpdateAsync(current with { EveryMinutes = SourceWriteBackEveryMinutes, Enabled = true }, ct).ConfigureAwait(false);
+        }
+        else if (!enabled && current.Enabled)
+        {
+            await Jobs(scope).SetEnabledAsync(current.Id, false, ct).ConfigureAwait(false);
+        }
+    }
+
+    public const int SourceWriteBackEveryMinutes = 15;
+
+    private const string SourceWriteBackText = "Built-in automation, no agent run. Each run reads the task events of the last days (released, closed, parked, ...) and, for each event that a rule of sync.writeBack.events wants, comments on and closes the task's GitHub issue or comments on and moves its Azure DevOps item. In preview mode it stores the exact text and sends nothing. A failed write is tried again on the next run, three times at most. Its rules are set in the project settings; this row only shows them and the last result.";
 
     /// <summary>
     /// Keeps the built-in GitHub intake automation in step with <c>intake.github</c> (ADR 0101): switched on, it is created (or
