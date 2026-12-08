@@ -171,6 +171,9 @@ public sealed record NeedsHumanItem(
 {
     /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-069); the card shows the earlier answer.</summary>
     public AskedAgainView? AskedAgain { get; init; }
+
+    /// <summary>The page of the item in its tracker, set only when the question cannot be answered here (<see cref="CanAnswer"/> is false) and the tracker gave a link.</summary>
+    public string? TrackerUrl { get; init; }
 }
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
@@ -1096,6 +1099,7 @@ public sealed class TaskOperations(WebUiOptions options)
         return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions)
         {
             AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
+            TrackerUrl = scope.LocalTasks is null && !string.IsNullOrEmpty(i.Url) ? i.Url : null,
         };
     }
 

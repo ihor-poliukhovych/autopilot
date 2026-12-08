@@ -708,6 +708,41 @@ public sealed class InboxPageTests
         Assert.Equal(["41"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["/projects/k/inbox/question/40/dismiss", "/projects/k/tasks/41/triage"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()));
     }
+    private const string TrackerLinkApi = """
+        export const calls = [];
+        const q = (id, canAnswer, trackerUrl, at) => ({ kind: 'question', id, title: 'Task ' + id, createdAt: at, parkReason: null,
+          question: { id, title: 'Task ' + id, question: 'Is it done?', stale: false, canAnswer, trackerUrl, options: ['Yes', 'No'], recommended: 0, inPool: false } });
+        const items = [q('51', false, 'https://tracker.example/items/51', '2026-12-01T04:00:00Z'), q('52', false, 'https://tracker.example/items/52', '2026-12-01T05:00:00Z'),
+          q('53', false, null, '2026-12-01T06:00:00Z'), q('54', true, null, '2026-12-01T07:00:00Z')];
+        export const get = async url => (url.includes('/inbox/answered') ? [] : url.endsWith('/inbox') ? items : {});
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_tracker_question_says_Answer_in_tracker_with_a_link_on_the_collapsed_row_and_when_opened()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const links = id => find(row(id), e => e.tag === 'a' && e.attrs['data-action'] === 'open-tracker').map(e => ({ text: text(e), href: e.attrs.href }));
+            const buttons = id => find(row(id), e => e.tag === 'button').map(text);
+            const out = { opened: links('51'), collapsed: links('52'), collapsedButtons: buttons('52'), noUrl: links('53'), noUrlButtons: buttons('53'), local: buttons('54') };
+            stop();
+            console.log(JSON.stringify(out));
+            """, TrackerLinkApi);
+        if (r is not { } v) return;
+        foreach (var (part, id) in new[] { ("opened", "51"), ("collapsed", "52") })
+        {
+            var link = v.GetProperty(part).EnumerateArray().Single();
+            Assert.Equal("Answer in tracker ↗", link.GetProperty("text").GetString());
+            Assert.Equal($"https://tracker.example/items/{id}", link.GetProperty("href").GetString());
+        }
+        Assert.DoesNotContain("Answer", v.GetProperty("collapsedButtons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(v.GetProperty("noUrl").EnumerateArray());
+        Assert.DoesNotContain("Answer", v.GetProperty("noUrlButtons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("Answer", v.GetProperty("local").EnumerateArray().Select(x => x.GetString()));
+    }
+
     [Fact]
     public void The_counters_filter_the_list_and_Answered_shows_only_the_masters_answers()
     {
