@@ -11,7 +11,8 @@ public class DoneStatesTests
 
     private static FakeHandler Handler(params (int Id, string State)[] items) => new FakeHandler()
         .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson([.. items.Select(i => i.Id)]))
-        .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/workitemsbatch", Batch(items));
+        .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/workitemsbatch", Batch(items))
+        .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/wit/workItems/", "{\"count\":0,\"comments\":[]}");
 
     /// <summary>Requests that change something in the tracker: everything except the two read endpoints.</summary>
     private static List<RecordedRequest> Writes(FakeHandler handler) => handler.Requests
@@ -153,6 +154,6 @@ public class DoneStatesTests
         Assert.Equal("1", Assert.Single(open).Id);
         Assert.NotEmpty(handler.Requests);
         Assert.Empty(Writes(handler));
-        Assert.All(handler.Requests, r => Assert.Equal(HttpMethod.Post, r.Method));
+        Assert.All(handler.Requests.Where(r => r.Method != HttpMethod.Get), r => Assert.Equal(HttpMethod.Post, r.Method));
     }
 }

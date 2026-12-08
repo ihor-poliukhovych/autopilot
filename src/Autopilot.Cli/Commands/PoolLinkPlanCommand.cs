@@ -63,7 +63,7 @@ internal static class PoolLinkPlanCommand
     private static ClaudePoolMaster CreateMaster(ProjectTarget target, Autopilot.Core.Workspace.ProjectRecord project, Autopilot.Core.Workspace.Workspace workspace, CliContext context, AutopilotConfig config)
     {
         var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), TimeProvider.System);
-        return new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder), config.Pool.Master, target.RepoRoot,
+        return new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, target.RepoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"),
             PoolUnattendedCommands.ReadRules(new ProjectSettingsService(target.RepoRoot, target.DataFolder)), null, null, null, agentRuns);
     }

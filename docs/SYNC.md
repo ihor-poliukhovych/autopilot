@@ -118,7 +118,7 @@ and a replay (restart, second tick, second `task close-merged`) records nothing 
 | `triaged` (`task-triaged`) | triage stores a verdict; again for a changed text | `verdict`, `risk` |
 | `queued`, `started`, `pull-request`, `needs-human`, `merged`, `done`, `failed` | the pool raises the 0033 event | `branch`, `pullRequest`, `reason` (needs-human, failed) |
 | `parked` (`task-parked`) | the pool parks the task | `reason` |
-| `released` (`task-released`) | the task's work is in the base branch (`MergedTaskCloser`) | `commit`, `baseBranch`, `branch`, `pullRequest` (final pull request, when known) |
+| `released` (`task-released`) | the task's work is in the base branch (`MergedTaskCloser`) | `commit`, `baseBranch`, `branch`, `pullRequest` (final pull request, when known), `mergedPullRequest` (optional: the merged pull request that was the evidence, ADR 0121) |
 | `closed` (`task-closed`) | the task is closed | `reason`: `released`, `by-person` |
 | `labelled` (`task-labelled`) | a label was added | `label` |
 | `run-failed` (`task-run-failed`) | an implementer step ended without success | `result` |
@@ -141,6 +141,12 @@ right after `autopilot pool integration merge`. It fetches the base branch (at m
 calls `MergedTaskCloser` and closes each task it finds. The rule is the one of `task close-merged`: the task's branch tip is in
 `origin/<base>`, the gate passed, and the task is not parked, queued or running. The schedule `close-merged` that ran the CLI through an
 agent is no longer created; `autopilot doctor` warns about an existing one and prints the command that removes it.
+
+Since ADR 0121 a task is also released when a pull request titled `#<task number> ` (number, one space) was merged into the base
+and none with such a title is still open; the pull request address goes into `mergedPullRequest` of the `released` event, into the
+history and into the close comment, and `commit` is its merge commit when known. The lookup is one `gh pr list --state all --base
+<base>` call per fetch, and only for a project with a GitHub remote. If `gh` or the network fails, the check uses the git rule alone
+and prints one line saying so. `task close-merged --dry-run` prints the pull request it found for each task.
 
 ## Write-back of lifecycle events to the source (ADR 0110, section 3)
 

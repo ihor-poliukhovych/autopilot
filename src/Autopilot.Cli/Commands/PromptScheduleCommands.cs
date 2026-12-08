@@ -268,8 +268,8 @@ internal static class PromptScheduleCommands
     private static ScheduledPromptRunner CreateRunner(CliContext context, ProjectTarget target, string projectKey, Autopilot.Core.Workspace.Workspace workspace, PromptScheduleStore store, TimeSpan limit)
     {
         var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
-        var agent = ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder,
-            ProjectServices.RunnerOptions(context, config) with { Timeout = limit + TimeSpan.FromMinutes(2) });
+        var agent = ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace,
+            ProjectServices.RunnerOptions(context, config, workspace) with { Timeout = limit + TimeSpan.FromMinutes(2) });
         return new ScheduledPromptRunner(store, agent, target.RepoRoot, Path.Combine(workspace.ProjectFolder(projectKey), "schedule-runs"), config.Roles.Implementer.AllowedCommands,
             buildFolder: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), projectKey: projectKey, workspaceRoot: workspace.Root,
             readOnlyFolders: [Path.GetFullPath(Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder))],

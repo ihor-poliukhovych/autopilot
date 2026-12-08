@@ -80,7 +80,7 @@ public class ReadOnlyTriageTests
         Assert.NotEmpty(handler.Requests);
         Assert.Empty(Writes(handler));
         Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Patch);
-        Assert.DoesNotContain(handler.Requests, r => r.Uri.AbsolutePath.Contains("/comments", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.Requests, r => r.Method != HttpMethod.Get && r.Uri.AbsolutePath.Contains("/comments", StringComparison.Ordinal));
     }
 
     [Fact]

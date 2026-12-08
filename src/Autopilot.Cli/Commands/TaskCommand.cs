@@ -596,7 +596,7 @@ public static class TaskCommand
     {
         var dryRun = new Option<bool>("--dry-run") { Description = "List the tasks that would be closed and change nothing." };
         var yes = new Option<bool>("--yes") { Description = "Close them." };
-        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task).") { dryRun, yes };
+        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed) or whose pull request titled \"#<number> \" was merged into it (and none is open); never a parked, queued or running task.") { dryRun, yes };
         command.SetAction(async (parse, ct) =>
         {
             if (parse.GetValue(dryRun) == parse.GetValue(yes))
@@ -614,11 +614,19 @@ public static class TaskCommand
                 new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch, null,
                 new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
                 () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
-                    Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl);
+                    Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
+                await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false));
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
+            if (closer.PullRequestNote is { } note)
+            {
+                await Print(context, note).ConfigureAwait(false);
+            }
+
             foreach (var task in found)
             {
-                await Print(context, $"#{task.Number} {task.Title} ({task.Branch})").ConfigureAwait(false);
+                await Print(context, task.PullRequestUrl is { } pr
+                    ? $"#{task.Number} {task.Title} (merged pull request {pr})"
+                    : $"#{task.Number} {task.Title} ({task.Branch})").ConfigureAwait(false);
             }
 
             if (parse.GetValue(dryRun))

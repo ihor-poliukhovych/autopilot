@@ -184,7 +184,9 @@ public sealed record AgentRunRequest(
     /// <summary>See <see cref="Policy.ToolPolicy.GateOnlyTestCommand"/>.</summary>
     string? GateOnlyTestCommand = null,
     /// <summary>See <see cref="Policy.ToolPolicy.GuardedTestCommand"/>.</summary>
-    string? GuardedTestCommand = null);
+    string? GuardedTestCommand = null,
+    /// <summary>The name of the Claude Code sign-in this run must use (ADR 0074): a resumed session keeps the sign-in that started it. Null: the runner takes the next one in turn.</summary>
+    string? SignIn = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
@@ -219,7 +221,9 @@ public sealed record AgentRunResult(
     /// <summary>Why a run failed, when the runner knows. Null: only <see cref="Error"/> says, and the text checks apply.</summary>
     AgentFailureKind? Kind = null,
     /// <summary>The size of the context the agent CLI reported for the run, in tokens. Null: not reported (never read it as 0).</summary>
-    long? ContextTokens = null)
+    long? ContextTokens = null,
+    /// <summary>The name of the Claude Code sign-in that ran it (ADR 0074). Null: the runner has no sign-ins.</summary>
+    string? SignIn = null)
 {
     /// <summary>
     /// True when the agent output carried token numbers. A result with all four counts at zero and no context size

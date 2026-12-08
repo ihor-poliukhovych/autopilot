@@ -126,7 +126,7 @@ public sealed class RestartContinuationTests : IDisposable
         Func<AgentRunRequest, AgentRunResult> implement, Func<AgentRunRequest, AgentRunResult>? review = null,
         AutopilotConfig? config = null, object[]? slices = null, Func<GateInput, AutopilotConfig, GateDecision>? gate = null,
         bool reviewEachSlice = false, Func<string, SliceCommandResult>? check = null, TextWriter? log = null,
-        AgentCapabilities capabilities = AgentCapabilities.Resume, IGateFactsCollector? facts = null)
+        AgentCapabilities capabilities = AgentCapabilities.Resume, IGateFactsCollector? facts = null, Autopilot.Core.Workspace.ClaudeSignInRotation? signIns = null)
     {
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -152,6 +152,7 @@ public sealed class RestartContinuationTests : IDisposable
             EvaluateGate = gate ?? ((_, _) => new GateDecision(GateOutcome.Passed, [])),
             RunSliceCommand = (command, _, _) => Task.FromResult(check?.Invoke(command) ?? new SliceCommandResult(true, "ok")),
             Log = log ?? TextWriter.Null,
+            SignIns = signIns,
         });
         if (_requests.Count == 0)
         {
@@ -166,13 +167,13 @@ public sealed class RestartContinuationTests : IDisposable
 
     private IReadOnlyList<AgentRole> Roles() => [.. _requests.Select(r => r.Role)];
 
-    private async Task InterruptDuringImplementerAsync()
+    private async Task InterruptDuringImplementerAsync(Autopilot.Core.Workspace.ClaudeSignInRotation? signIns = null)
     {
         var pipeline = await PipelineAsync(r =>
         {
             Edit(r.WorkingDirectory);
             throw new OperationCanceledException();
-        });
+        }, signIns: signIns);
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pipeline.ImplementAsync("001", CancellationToken.None));
     }
 
@@ -217,6 +218,30 @@ public sealed class RestartContinuationTests : IDisposable
         Assert.Contains("was interrupted before it finished", resumed.Prompt, StringComparison.Ordinal);
         Assert.DoesNotContain("was not accepted", resumed.Prompt, StringComparison.Ordinal);
         Assert.Null(_requests.Single(r => r.Role == AgentRole.Reviewer).SessionId);
+    }
+
+    [Fact]
+    public async Task A_resumed_session_keeps_the_sign_in_that_started_it()
+    {
+        await InitAsync();
+        var workspace = new Ws(Path.Combine(_dir, "ws"));
+        var signIns = new Autopilot.Core.Workspace.ClaudeSignIns(new Autopilot.Core.Workspace.WorkspaceSettings(workspace));
+        signIns.Add("one", Path.Combine(_dir, "one"));
+        signIns.Add("two", Path.Combine(_dir, "two"));
+        var rotation = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace);
+
+        await InterruptDuringImplementerAsync(rotation);
+        var first = Assert.Single(_requests);
+        Assert.Equal("one", first.SignIn);
+        await ReleaseAsync();
+
+        // The turn has moved on to "two", but the interrupted session lives in the folder of "one".
+        var next = await PipelineAsync(_ => Implemented(), signIns: rotation);
+        await next.ImplementAsync("001", CancellationToken.None);
+
+        var resumed = _requests.Single(r => r.ResumeSession);
+        Assert.Equal("one", resumed.SignIn);
+        Assert.Equal(first.SessionId, resumed.SessionId);
     }
 
     [Fact]
