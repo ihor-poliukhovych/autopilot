@@ -36,6 +36,9 @@ public static class JobKinds
 {
     public const string Implement = "implement";
     public const string Triage = "triage";
+
+    /// <summary>The automatic re-triage of stale needs-human items after a new triage prompt version (task 842).</summary>
+    public const string RetriageStale = "retriage-stale";
 }
 
 /// <summary>Starts a program that outlives the caller and returns its process id. Tests use a fake.</summary>

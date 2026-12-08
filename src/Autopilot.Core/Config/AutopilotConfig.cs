@@ -129,6 +129,9 @@ public sealed record AutopilotConfig
     /// <summary>Unattended mode, the pool master, budget, concurrency and the integration branch.</summary>
     public PoolConfig Pool { get; init; } = new();
 
+    /// <summary>Triage settings: the automatic re-triage after the triage rules change.</summary>
+    public TriageConfig Triage { get; init; } = new();
+
     /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
     public NotificationsConfig Notifications { get; init; } = new();
 
