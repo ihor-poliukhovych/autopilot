@@ -138,4 +138,49 @@ public sealed class TrackerTaskByIdTests
         Assert.Contains("commentsSection(detail.comments, locked ? null : ", js);
         Assert.Contains("editing && !locked", js);
     }
+
+    [Fact]
+    public async Task A_local_project_still_opens_a_task_by_its_number_and_has_no_tracker_note()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("One");
+        tasks.Add("Two");
+        tasks.Add("Three");
+
+        var (found, body) = await ui.GetAsync("/api/projects/demo/tasks/3");
+        var (missing, error) = await ui.GetAsync("/api/projects/demo/tasks/99");
+
+        Assert.Equal(HttpStatusCode.OK, found);
+        Assert.Equal("Three", body.GetProperty("task").GetProperty("title").GetString());
+        Assert.Equal(HttpStatusCode.NotFound, missing);
+        Assert.Equal("There is no task 99.", error.GetProperty("error").GetString());
+        Assert.False(error.TryGetProperty("url", out var _u));
+    }
+
+    [Fact]
+    public async Task A_not_imported_work_item_without_a_known_page_answers_without_a_url()
+    {
+        var (ui, _) = await TrackerProjectAsync();
+        await using var _ = ui;
+
+        var (status, body) = await ui.GetAsync("/api/projects/shop/tasks/777");
+
+        Assert.Equal(HttpStatusCode.NotFound, status);
+        Assert.Equal("Work item 777 is not imported yet. The tasks of this project live in its tracker.", body.GetProperty("error").GetString());
+        Assert.False(body.TryGetProperty("url", out var _u));
+    }
+
+    [Fact]
+    public void The_not_imported_card_links_to_the_tracker_and_other_errors_stay_a_banner()
+    {
+        var js = File.ReadAllText(WwwrootFiles.FullPath("js/tasks.js"));
+        var api = File.ReadAllText(WwwrootFiles.FullPath("js/api.js"));
+        Assert.Contains("this.url = url ?? null;", api);
+        Assert.Contains("class: 'bt p', href: e.url, target: '_blank', rel: 'noopener noreferrer', 'data-part': 'tracker-open'", js);
+        Assert.Contains("e.url ? h('a'", js);
+        Assert.Contains("'data-part': 'tracker-empty'", js);
+        Assert.Contains("class: 'banner bad'", js);
+    }
 }

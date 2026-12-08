@@ -188,7 +188,14 @@ public static class WebUi
             }
 
             context.Response.StatusCode = status;
-            await context.Response.WriteAsJsonAsync(new { error = problems[0], problems }).ConfigureAwait(false);
+            if (ex is NotFoundException { Url: { } url })
+            {
+                await context.Response.WriteAsJsonAsync(new { error = problems[0], problems, url }).ConfigureAwait(false);
+            }
+            else
+            {
+                await context.Response.WriteAsJsonAsync(new { error = problems[0], problems }).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {

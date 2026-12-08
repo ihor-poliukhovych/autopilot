@@ -304,10 +304,14 @@ public sealed class TaskOperations(WebUiOptions options)
         // A tracker project's tasks are the ones imported into the workspace; they are read here, not changed.
         var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
         var source = tracker ? new LocalTaskService(scope.Workspace, scope.Project.Key) : Local(scope);
-        var detail = (tracker ? source.Show(ImportedNumber(source, number)) : source.Show(number))
-            ?? throw new NotFoundException(tracker
-                ? $"Work item {number} is not imported into the workspace. The tasks of this project live in its tracker; open it there, or triage it, start it or add it to the pool from the task list."
-                : $"There is no task {number}.");
+        var detail = tracker ? source.Show(ImportedNumber(source, number)) : source.Show(number);
+        if (detail is null)
+        {
+            throw new NotFoundException(tracker
+                ? $"Work item {number} is not imported yet. The tasks of this project live in its tracker."
+                : $"There is no task {number}.", tracker ? await TrackerUrlAsync(scope, number, ct).ConfigureAwait(false) : null);
+        }
+
         // Triage, jobs, the pool and runs of a tracker project know the item by its tracker id, not by the copy's number.
         var workItemId = tracker ? detail.Task.ExternalId ?? detail.Task.Id : detail.Task.Id;
         var triage = await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(detail.Task) with { Id = workItemId }, ct).ConfigureAwait(false);
@@ -317,6 +321,20 @@ public sealed class TaskOperations(WebUiOptions options)
         // The Spec tab: the kind of task and the parts of its Spec section, read with the project's own UI rule.
         var spec = Autopilot.Core.Spec.SpecSummary.Of(SpecRule(scope), LocalTaskWorkItemSource.ToItem(detail.Task));
         return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) { WorkItemId = workItemId, ReadOnly = tracker };
+    }
+
+    // The page of a work item that is not imported, from the list the Tasks page shows; a failed read gives no link.
+    private static async Task<string?> TrackerUrlAsync(ProjectScope scope, int id, CancellationToken ct)
+    {
+        try
+        {
+            var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+            return entries.FirstOrDefault(e => e.Id == id.ToString(System.Globalization.CultureInfo.InvariantCulture))?.Url;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     /// <summary>
