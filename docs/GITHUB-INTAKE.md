@@ -41,11 +41,15 @@ autopilot intake github --project <key> --once
 
 ## Closing the issue after the merge
 
-`GitHubIssueCloseOnMerge` takes a task and its pull request link. Nothing calls it yet, so no issue is written to
-until the merge step is connected to it.
+`closeOnMerge` is off by default. When it is on, the issue of a task is closed as soon as the task is closed because its
+work reached main: the pool's release check, `autopilot task close-merged --yes` and the "Close tasks that are already
+merged" button of the Tasks page all do it, through `MergedTaskCloser`. The pull request link is the final pull request
+of the current integration branch (`pool integration`); a task closed without that link leaves its issue open and
+the task history says so. The task is closed either way: a GitHub failure never stops it.
 
 - Only with `closeOnMerge: true`, and only for a task whose external id is `github:<repository>#N` of the configured repository.
 - It reads the state first (`gh issue view`). A closed issue is left alone.
+- It is idempotent: a second run, or a second path closing the same task, writes nothing more.
 - Otherwise it posts `Done in <PR link>, merged to main.` and closes the issue as completed, with your `gh` sign-in. No token is read or stored.
 - The task history gets "GitHub issue #N commented and closed"; after that it never writes again.
 - If `gh` is missing, fails or times out, the task history gets one line and the work goes on. When the comment was
@@ -65,5 +69,4 @@ Anyone can write an issue. Its text is kept as data and is never run or followed
 ## Not built yet
 
 - Adding a task to the pool by itself when its author is the owner or a collaborator of the repository. It needs a person's decision on the trust rules first.
-- Calling the issue close when a task reaches main (see above), and a Settings page switch for `closeOnMerge`.
 - The task 589 source (`issues.github`, a label that means "implement this", a trusted-author list, labels set while work runs, a token) is a different design and is not replaced by this intake.

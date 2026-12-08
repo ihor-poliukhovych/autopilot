@@ -598,7 +598,10 @@ public static class TaskCommand
             var repoRoot = await Autopilot.Core.Git.GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false)
                 ?? throw new UsageException($"{target.RepoRoot} is not in a git repository.");
             var closer = new MergedTaskCloser(tasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key),
-                new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch);
+                new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch, null,
+                new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
+                () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
+                    Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl);
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
             foreach (var task in found)
             {
@@ -611,7 +614,7 @@ public static class TaskCommand
             }
             else
             {
-                await Print(context, $"Closed {closer.Close(found)} task(s).").ConfigureAwait(false);
+                await Print(context, $"Closed {await closer.CloseAsync(found, ct).ConfigureAwait(false)} task(s).").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;
