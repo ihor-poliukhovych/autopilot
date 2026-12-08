@@ -42,6 +42,31 @@ public sealed class TaskSignalInboxTests
     }
 
     [Fact]
+    public void Migration_28_creates_the_table_on_open_without_raising_the_schema_version()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-dismiss-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var workspace = new Autopilot.Core.Workspace.Workspace(root);
+            using (var first = workspace.Open())
+            {
+                Db.Execute(first, "DROP TABLE inbox_signal_dismissals"); // a workspace from before this build
+            }
+
+            using var connection = workspace.Open();
+            var sql = Assert.Single(Db.Query(connection, r => r.GetString(0), "SELECT sql FROM sqlite_master WHERE name = 'inbox_signal_dismissals'"));
+            Assert.Contains("UNIQUE (project_key, work_item_id, kind, head)", sql, StringComparison.Ordinal);
+            Assert.Empty(Db.Query(connection, r => r.GetString(0), "SELECT name FROM schema_version WHERE name LIKE '028-%'"));
+            Assert.NotNull(typeof(InboxSignalDismissals).Assembly.GetManifestResourceInfo("Autopilot.Core.Migrations.028-inbox-signal-dismissals.sql"));
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            try { Directory.Delete(root, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public void A_dismissal_is_stored_once_per_project_task_kind_and_head()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-dismiss-" + Guid.NewGuid().ToString("N"));

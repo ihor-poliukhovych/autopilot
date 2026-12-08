@@ -150,10 +150,13 @@ public sealed class Workspace
         return connection;
     }
 
-    /// <summary>The highest migration number this build knows.</summary>
+    /// <summary>The highest migration number this build records in <c>schema_version</c>.</summary>
     public static int LatestVersion => Migrations().Max(m => m.Version);
 
-    /// <summary>Applies numbered scripts (<c>001-name.sql</c>) not applied yet, each in one transaction.</summary>
+    /// <summary>
+    /// Applies numbered scripts (<c>001-name.sql</c>) not applied yet, each in one transaction. A script whose first
+    /// line is <c>-- additive</c> runs every time instead and does not raise the schema version.
+    /// </summary>
     public static void Migrate(SqliteConnection connection)
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -198,12 +201,21 @@ public sealed class Workspace
 
             transaction.Commit();
         }
+
+        foreach (var script in Scripts.Value.Where(IsAdditive))
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = script.Sql;
+            command.ExecuteNonQuery();
+        }
     }
 
     // Read once: every database open asks for the list, and the pool and its tests open the database many times a second.
-    private static readonly Lazy<List<(int Version, string Name, string Sql)>> KnownMigrations = new(ReadMigrations);
+    private static readonly Lazy<List<(int Version, string Name, string Sql)>> Scripts = new(ReadMigrations);
 
-    private static List<(int Version, string Name, string Sql)> Migrations() => KnownMigrations.Value;
+    private static bool IsAdditive((int Version, string Name, string Sql) script) => script.Sql.StartsWith("-- additive", StringComparison.Ordinal);
+
+    private static List<(int Version, string Name, string Sql)> Migrations() => Scripts.Value.Where(s => !IsAdditive(s)).ToList();
 
     private static List<(int Version, string Name, string Sql)> ReadMigrations()
     {
