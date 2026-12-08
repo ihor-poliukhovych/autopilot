@@ -738,6 +738,7 @@ public sealed class KnowledgePageTests
         Assert.Equal("Ask a question", before.GetProperty("label").GetString());
         Assert.Equal("kb-nav", before.GetProperty("cls").GetString());
         Assert.True(before.GetProperty("icon").GetBoolean());
+        Assert.Equal(["14", "14", "none", "currentColor", "none", "currentColor"], before.GetProperty("iconShape").EnumerateArray().Select(x => x.GetString()!).ToArray()); // #894: small and outlined
         Assert.False(before.GetProperty("pane").GetBoolean());
         Assert.True(r.GetProperty("proposalsView").GetBoolean(), "the queue is the default right pane");
         var after = r.GetProperty("after");

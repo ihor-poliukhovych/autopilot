@@ -1063,7 +1063,8 @@ switch (scenario) {
       const left = part(view, 'kb-left').querySelector('.kb-tree-card');
       const kids = left.children.map(c => c.getAttribute?.('data-part') ?? null);
       const row = part(view, 'kb-ask-btn');
-      const before = { pressed: row.getAttribute('aria-pressed'), label: row.textContent, cls: row.className, pane: part(view, 'kb-ask') !== null, icon: row.querySelector('svg') !== null };
+      const before = { pressed: row.getAttribute('aria-pressed'), label: row.textContent, cls: row.className, pane: part(view, 'kb-ask') !== null, icon: row.querySelector('svg') !== null,
+        iconShape: (() => { const s = row.querySelector('svg'); const c = s.querySelector('circle'); const d = s.querySelector('path'); return [s.getAttribute('width'), s.getAttribute('height'), c.getAttribute('fill'), c.getAttribute('stroke'), d.getAttribute('fill'), d.getAttribute('stroke')]; })() };
       const proposalsView = part(view, 'kb-proposals-view') !== null;
       row.click();
       await tick();
