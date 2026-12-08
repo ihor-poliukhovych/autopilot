@@ -76,6 +76,9 @@ public sealed record DoctorOptions
     /// <summary>The workspace sign-ins to check, one line each (ADR 0074). Null skips the check (the web UI shows its own account card).</summary>
     public IReadOnlyList<ClaudeSignIn>? SignIns { get; init; }
 
+    /// <summary>Called with the name of a sign-in the check found signed in: a lost login of it is over and it takes runs again (ADR 0074).</summary>
+    public Action<string>? SignInSeen { get; init; }
+
     /// <summary>Checks one sign-in with a real Claude Code call. Null uses <see cref="Autopilot.ClaudeCode.ClaudeAuth.StatusAsync"/>.</summary>
     public Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? SignInChecker { get; init; }
 }
@@ -113,6 +116,9 @@ public static partial class DoctorCommand
                 DataFolder = target.DataFolder,
                 AppContainerDetector = context.AppContainerDetector,
                 SignIns = context.DoctorChecksTools ? new ClaudeSignIns(new WorkspaceSettings(target.Workspace ?? projectOption.OpenWorkspace(parse))).List() : null,
+                SignInSeen = context.DoctorChecksTools
+                    ? name => new ClaudeSignInRotation(target.Workspace ?? projectOption.OpenWorkspace(parse)).ClearLostLogin(name)
+                    : null,
                 IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
@@ -213,7 +219,13 @@ public static partial class DoctorCommand
 
         foreach (var signIn in options.SignIns ?? [])
         {
-            await Report(await SignInCheckAsync(signIn, options.SignInChecker, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            var checkedSignIn = await SignInCheckAsync(signIn, options.SignInChecker, ct).ConfigureAwait(false);
+            if (checkedSignIn.Status == CheckStatus.Ok)
+            {
+                options.SignInSeen?.Invoke(signIn.Name);
+            }
+
+            await Report(checkedSignIn).ConfigureAwait(false);
         }
 
         // Git repository.

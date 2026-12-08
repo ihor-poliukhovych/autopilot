@@ -112,6 +112,12 @@ public sealed class PoolRunOptions
     /// </summary>
     public Func<DateTimeOffset, int?, CancellationToken, Task<string?>>? ScheduleRestart { get; init; }
 
+    /// <summary>
+    /// The workspace sign-ins (ADR 0074). A usage limit or a lost login takes one sign-in out of the rotation, and the pool
+    /// pauses only when every sign-in is out, until the earliest reset. Null or no sign-in added: one login, as before.
+    /// </summary>
+    public Autopilot.Core.Workspace.ClaudeSignInRotation? SignIns { get; init; }
+
     /// <summary>Reads the load of the machine before one more agent starts (<c>pool.resources</c>). Null: no check.</summary>
     public IMachineLoad? MachineLoad { get; init; }
 
@@ -215,6 +221,7 @@ public sealed class PoolRunner(
     // ADR 0070: when each task last met a host failure, and how often the pool paused for one task alone.
     private readonly Dictionary<string, DateTimeOffset> _hostFailures = new(StringComparer.Ordinal);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _hostPauses = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _signInRetries = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Writes the stage of a running task's slot (see <see cref="PoolStages"/>) with the task's current attempt.
@@ -2077,7 +2084,14 @@ public sealed class PoolRunner(
         {
             try
             {
-                return await WorkOnceAsync(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, ct).ConfigureAwait(false);
+                var worked = await WorkOnceAsync(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, ct).ConfigureAwait(false);
+                _signInRetries.TryRemove(id, out _);
+                return worked;
+            }
+            catch (SignInRetryException)
+            {
+                // ADR 0074: the sign-in is out and another one can take the task: the same task starts again at once, no failure and no retry counted.
+                retry--;
             }
             catch (Exception ex) when (ex is not OperationCanceledException && HostFailures.Is(ex))
             {
@@ -2103,6 +2117,21 @@ public sealed class PoolRunner(
                 await WaitAsync(wait, ct).ConfigureAwait(false);
             }
         }
+    }
+
+    // ADR 0074: true when the failure is a usage limit or a lost login and a sign-in that is not out can take the task. The
+    // runner has taken the failed sign-in out of the rotation. Each task may move on at most once per sign-in, so a failure that
+    // took no sign-in out cannot loop. False with no sign-in added: the pool pauses as it always did.
+    private bool RetryOnAnotherSignIn(string id, string? message, AgentFailureKind? kind)
+    {
+        if (_options.SignIns is not { HasConfigured: true } rotation
+            || !InfrastructureErrors.IsAccountProblem(InfrastructureErrors.ClassifyKind(kind, message))
+            || !rotation.AnyAvailable())
+        {
+            return false;
+        }
+
+        return _signInRetries.AddOrUpdate(id, 1, (_, n) => n + 1) <= rotation.List().Count;
     }
 
     private static readonly TimeSpan HostFailureWindow = TimeSpan.FromSeconds(60);
@@ -2355,6 +2384,23 @@ public sealed class PoolRunner(
                     throw new HostFailureException(result.Message);
                 }
 
+                // ADR 0074: a usage limit or a lost login of one sign-in. Another sign-in is usable, so the pool goes on: the reserved
+                // run is given back, the attempt is set aside and the task starts again on the next sign-in. No failure is counted.
+                if (result.Outcome is ImplementOutcome.Failed or ImplementOutcome.NotReady && RetryOnAnotherSignIn(id, result.Message, result.Kind))
+                {
+                    if (reservedKind is { } given)
+                    {
+                        _options.State?.ReleaseAgentRun(id, given);
+                    }
+
+                    if (_options.Tasks is { } setAsideForSignIn)
+                    {
+                        await setAsideForSignIn.PrepareRetryAsync(id, ct).ConfigureAwait(false);
+                    }
+
+                    throw new SignInRetryException(result.Message);
+                }
+
                 // A NotReady whose message is an infrastructure error is the agent failing (triage inside the run), not a question for a person.
                 if (result.Outcome == ImplementOutcome.Failed
                     || (result.Outcome == ImplementOutcome.NotReady && InfrastructureErrors.Classify(result.Message) is not null))
@@ -2555,7 +2601,7 @@ public sealed class PoolRunner(
             var reason = $"Infrastructure problem: {ex.Message}";
             return Parked(new ImplementResult(id, ImplementOutcome.Failed, reason), null, reason, ParkCode.TransientLock);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException && !TransientLocks.Is(ex) && !HostFailures.Is(ex))
+        catch (Exception ex) when (ex is not (OperationCanceledException or SignInRetryException) && !TransientLocks.Is(ex) && !HostFailures.Is(ex))
         {
             // Any other error of one task never ends the pool: the task is parked as interrupted and the pool goes on with
             // the next one. A held file or git lock goes to WorkAsync, which tries the task again after a pause.
@@ -2981,10 +3027,28 @@ public sealed class PoolRunner(
         // it: the task stays queued, no retry is used, and the pool pauses until the reset time in the message (or
         // the configured minutes). Null when the message is not an infrastructure error.
         // The kind of the failing run, when it reached here, decides first; a null kind falls back to the text check.
-        Processed? InfrastructurePause(string? message, PoolConfig config, AgentFailureKind? kind = null) =>
-            InfrastructureErrors.ClassifyKind(kind, message) is { } reason
-                ? Pause(id, reason, config, kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null)
-                : null;
+        Processed? InfrastructurePause(string? message, PoolConfig config, AgentFailureKind? kind = null)
+        {
+            if (InfrastructureErrors.ClassifyKind(kind, message) is not { } reason)
+            {
+                return null;
+            }
+
+            // ADR 0074: with sign-ins, the pool pauses only when every one is out. Another usable one takes the task.
+            if (RetryOnAnotherSignIn(id, message, kind))
+            {
+                throw new SignInRetryException(message ?? reason);
+            }
+
+            var resetAt = kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(message) ? UsageLimit.ParseResetTime(message, _options.Clock) : null;
+            if (InfrastructureErrors.IsAccountProblem(reason) && _options.SignIns is { HasConfigured: true } rotation && rotation.EarliestReset() is { } earliest)
+            {
+                // Every sign-in is out and at least one comes back at a reset time: the pause and the scheduled restart go to the earliest.
+                return Pause(id, UsageLimit.Reason, config, earliest);
+            }
+
+            return Pause(id, reason, config, resetAt);
+        }
 
         // Task 745: the pool master gave no answer on any try. Not the task's fault: the pool pauses as for infrastructure
         // (helperFailure's waitMinutes), at most maxHelperPauses times in a row for this task; one more parks the task with

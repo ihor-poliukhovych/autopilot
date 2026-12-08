@@ -1,4 +1,5 @@
 using Autopilot.Core;
+using Autopilot.Core.Evals;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
 
@@ -23,7 +24,16 @@ public sealed class SignInTurnTests : IDisposable
         }
     }
 
-    private ClaudeCodeRunner Runner(params string[] signIns)
+    private ClaudeCodeRunner Runner(params string[] signIns) => FailingWith(null, UsageLimitJson, signIns);
+
+    /// <summary>A fake claude; with <paramref name="failingFolder"/> the run in that config folder prints a usage limit (or a lost login), the others succeed.</summary>
+    private ClaudeCodeRunner Failing(string failingFolder, params string[] signIns) => FailingWith(failingFolder, UsageLimitJson, signIns);
+
+    private const string UsageLimitJson = """{"type":"result","subtype":"success","is_error":true,"result":"You've hit your 5-hour limit · resets 7pm (UTC)"}""";
+    private const string LostLoginJson = """{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}""";
+    private const string GoodJson = """{"type":"result","subtype":"success","is_error":false,"result":"OK","num_turns":1}""";
+
+    private ClaudeCodeRunner FailingWith(string? failingFolder, string failingJson, params string[] signIns)
     {
         var ws = new Autopilot.Core.Workspace.Workspace(Path.Combine(_dir, "ws"));
         var list = new ClaudeSignIns(new WorkspaceSettings(ws));
@@ -34,9 +44,14 @@ public sealed class SignInTurnTests : IDisposable
 
         bool windows = OperatingSystem.IsWindows();
         string script = Path.Combine(_dir, windows ? "fake.cmd" : "fake.sh");
+        string bad = Path.Combine(_dir, "bad.json");
+        string good = Path.Combine(_dir, "good.json");
+        File.WriteAllText(bad, failingJson);
+        File.WriteAllText(good, GoodJson);
+        string failing = failingFolder is null ? "?" : Path.Combine(_dir, failingFolder);
         File.WriteAllText(script, windows
-            ? $"@echo [%CLAUDE_CONFIG_DIR%]>>\"{Seen}\"\r\n"
-            : $"echo \"[$CLAUDE_CONFIG_DIR]\" >> \"{Seen}\"\n");
+            ? $"@echo [%CLAUDE_CONFIG_DIR%]>>\"{Seen}\"\r\n@if \"%CLAUDE_CONFIG_DIR%\"==\"{failing}\" (type \"{bad}\") else (type \"{good}\")\r\n"
+            : $"echo \"[$CLAUDE_CONFIG_DIR]\" >> \"{Seen}\"\nif [ \"$CLAUDE_CONFIG_DIR\" = \"{failing}\" ]; then cat \"{bad}\"; else cat \"{good}\"; fi\n");
         return new ClaudeCodeRunner(TestData.Options() with
         {
             ClaudeExecutable = Environment.ProcessPath!,
@@ -113,5 +128,69 @@ public sealed class SignInTurnTests : IDisposable
 
         Assert.Equal("default", result.SignIn);
         Assert.DoesNotContain(Path.Combine(_dir, "one"), File.ReadAllText(Seen), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_usage_limit_takes_only_that_sign_in_out_and_the_run_starts_again_on_the_other()
+    {
+        var runner = Failing("one", "one", "two");
+
+        var result = await RunAsync(runner);
+        var next = await RunAsync(runner);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal("two", result.SignIn);
+        Assert.Equal("two", next.SignIn);
+        Assert.Equal([Path.Combine(_dir, "one"), Path.Combine(_dir, "two"), Path.Combine(_dir, "two")], Folders());
+        var rotation = runner.Options.SignIns!;
+        Assert.True(rotation.Out().ContainsKey("one"));
+        Assert.False(rotation.Out()["one"].LostLogin);
+        Assert.True(rotation.AnyAvailable());
+    }
+
+    [Fact]
+    public async Task A_lost_login_takes_that_sign_in_out_until_a_person_signs_in_again()
+    {
+        var runner = FailingWith("one", LostLoginJson, "one", "two");
+
+        var result = await RunAsync(runner);
+        await RunAsync(runner);
+
+        Assert.Equal("two", result.SignIn);
+        var rotation = runner.Options.SignIns!;
+        Assert.True(rotation.Out()["one"].LostLogin);
+        Assert.Equal(2, Folders().Count(f => f.EndsWith("two", StringComparison.Ordinal)));
+        rotation.ClearLostLogin("one");
+        Assert.Empty(rotation.Out());
+    }
+
+    [Fact]
+    public async Task A_resumed_run_that_hits_the_limit_stays_on_its_sign_in_and_is_not_moved()
+    {
+        var runner = Failing("one", "one", "two");
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        var request = TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run")) with { SignIn = "one", SessionId = Guid.NewGuid().ToString(), ResumeSession = true };
+
+        var result = await runner.RunAsync(request, CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.True(result.SignIn == "one", result.Error);
+        Assert.Single(Folders());
+        Assert.True(runner.Options.SignIns!.Out().ContainsKey("one"));
+    }
+
+    [Fact]
+    public async Task When_every_sign_in_is_at_its_limit_the_failure_is_returned_and_the_earliest_reset_is_known()
+    {
+        var runner = Failing("one", "one", "two");
+        var rotation = runner.Options.SignIns!;
+        rotation.MarkLimited("two", DateTimeOffset.UtcNow.AddHours(30), UsageLimit.Reason);
+
+        var result = await RunAsync(runner);
+
+        Assert.False(result.Succeeded);
+        Assert.False(rotation.AnyAvailable());
+        Assert.NotNull(rotation.EarliestReset());
+        Assert.True(rotation.EarliestReset() < DateTimeOffset.UtcNow.AddHours(30));
     }
 }

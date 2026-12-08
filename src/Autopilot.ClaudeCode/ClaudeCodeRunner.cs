@@ -24,6 +24,46 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
     public async Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
+        var result = await RunOnceAsync(request, ct).ConfigureAwait(false);
+
+        // ADR 0074: a usage limit or a lost login takes that sign-in out of the rotation, not the pool. A run that was
+        // not resuming a stored session starts again at once on another sign-in (a new session there); a resumed run
+        // cannot read its session on another sign-in, so its caller starts a new session. With no sign-in added nothing changes.
+        for (var tries = 0; Options.SignIns is { HasConfigured: true } rotation && result.SignIn is { } used; tries++)
+        {
+            if (result.Succeeded)
+            {
+                rotation.MarkWorking(used);
+                break;
+            }
+
+            var reason = InfrastructureErrors.ClassifyRun(result);
+            if (reason == UsageLimit.Reason)
+            {
+                rotation.MarkLimited(used, UsageLimit.ParseResetTime(result.Error, TimeProvider.System), reason);
+            }
+            else if (InfrastructureErrors.IsAccountProblem(reason))
+            {
+                rotation.MarkLost(used, reason!);
+            }
+            else
+            {
+                break;
+            }
+
+            if (request.ResumeSession || tries >= rotation.List().Count || !rotation.AnyAvailable() || ct.IsCancellationRequested)
+            {
+                break;
+            }
+
+            result = await RunOnceAsync(request with { SignIn = null }, ct).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    private async Task<AgentRunResult> RunOnceAsync(AgentRunRequest request, CancellationToken ct)
+    {
         var clock = Stopwatch.StartNew();
 
         string? problem = Validate(request);

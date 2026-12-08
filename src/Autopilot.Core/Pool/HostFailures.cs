@@ -47,3 +47,6 @@ public static class HostFailures
 
 /// <summary>A run or a helper ended in a result, not an exception, that names a host failure.</summary>
 internal sealed class HostFailureException(string message) : Exception(message);
+
+/// <summary>A usage limit or a lost login took one sign-in out and another one can run the task: the pool starts the same task again (ADR 0074).</summary>
+internal sealed class SignInRetryException(string message) : Exception(message);

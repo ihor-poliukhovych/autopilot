@@ -433,7 +433,7 @@ export async function render({ view, key }) {
   function makeRow(item, open) {
     const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
     const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
-    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'self-update' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'self-update' || item.kind === 'sign-in' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
 
@@ -447,6 +447,14 @@ export async function render({ view, key }) {
           ? `A start is scheduled after ${new Date(pause.retryAt).toLocaleString()}. The tasks stay in the queue.`
           : `It can start again after ${new Date(pause.retryAt).toLocaleString()}. If no pool run is working then, start it with Run pool. The tasks stay in the queue.`) : null,
         h('div', { class: 'w-acts' }, pauseStep(pause)));
+      return { el: li, age };
+    }
+
+    if (item.kind === 'sign-in') {
+      // A lost login of one sign-in (ADR 0074): the pool runs on the others; the item ends when a person signs in there again.
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Sign-in'), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-why wrap' }, item.parkReason || ''));
       return { el: li, age };
     }
 

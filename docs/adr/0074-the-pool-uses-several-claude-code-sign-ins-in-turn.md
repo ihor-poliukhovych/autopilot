@@ -97,3 +97,10 @@ Part 2 (task 848): every agent run takes the next sign-in in turn. The turn is o
 fixes its sign-in before it starts and stores the name in the run checkpoint, so a resumed session runs on the sign-in that
 started it. The run record (`agent_runs.sign_in`, added in place like the other result columns, D-030) names the sign-in, and
 the run log of the task page shows it. The limit handling per sign-in and the "Add a sign-in" page are still to come.
+
+Part 3 (task 849): the runner takes a sign-in out of the rotation on a usage limit (until the reset time it parses, one hour
+when none is given) or a lost login (until a person signs in again: Resume of the pool, or a doctor check that finds it signed
+in, clears it). The state is the additive table `claude_sign_in_out`. A run that was not resuming starts again at once on
+another sign-in; a resumed run starts a new session on another sign-in (pipeline), as this decision says. The pool pauses only
+when every sign-in is out, until the earliest reset. The Inbox shows one item per signed-out sign-in. No file `ClaudeAuth.cs`
+was changed: both cases come from the existing failure classification.
