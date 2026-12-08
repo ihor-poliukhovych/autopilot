@@ -473,6 +473,21 @@ internal static class Endpoints
             LogFiles.List(Path.Combine(p.Get(key).DataFolder, "out"), dir));
         project.MapPost("/jobs/{id}/stop", (string key, string id, ProjectScopes p, RunOperations r) => new { stopped = r.Stop(p.Get(key), id) });
 
+        // ----- settings: the git history of the settings file (read only; restoring is 'autopilot workspace restore') -----
+        project.MapGet("/settings/history", (string key, int? limit, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var history = new WorkspaceHistory(scope.Workspace.Root);
+            var status = history.Status();
+            var commits = history.List(scope.Project.Key, Math.Clamp(limit ?? 20, 1, 100));
+            return new
+            {
+                versioned = status.Versioned,
+                reason = status.Reason,
+                commits = commits.Select(c => new { c.Hash, c.ShortHash, time = c.When, c.Message, diff = history.DiffOfCommit(c.Hash, scope.Project.Key) }),
+            };
+        });
+
         // ----- settings: context documents -----
         project.MapGet("/context", (string key, ProjectScopes p) => p.Get(key).Settings.ListContextFiles());
         project.MapGet("/context/file", (string key, string path, ProjectScopes p) =>

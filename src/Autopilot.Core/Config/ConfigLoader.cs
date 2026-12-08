@@ -106,8 +106,7 @@ public static class ConfigLoader
 
     public static void SaveFile(AutopilotConfig config, string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, Serialize(config) + Environment.NewLine);
+        Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(path, Serialize(config) + Environment.NewLine);
     }
 
     private static void ValidateAdrPath(string? path, List<string> problems)

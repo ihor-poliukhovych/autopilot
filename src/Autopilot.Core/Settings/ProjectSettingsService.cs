@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Autopilot.Core.Config;
+using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Settings;
 
@@ -71,8 +72,33 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         }
 
         var merged = Merge(change);
-        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-        File.WriteAllText(Path, merged.ToJsonString(Indented) + Environment.NewLine);
+        WorkspaceHistory.WriteSettings(Path, merged.ToJsonString(Indented) + Environment.NewLine);
+        return Read();
+    }
+
+    /// <summary>
+    /// Replaces the whole file (restoring an older version). Checked like <see cref="Save"/>: the text must be valid
+    /// settings and hold no secret. The commit gets <paramref name="commitMessage"/>.
+    /// </summary>
+    public ProjectSettingsView Replace(JsonObject whole, string commitMessage)
+    {
+        ArgumentNullException.ThrowIfNull(whole);
+        IReadOnlyList<string> problems;
+        try
+        {
+            problems = ConfigLoader.Validate(ConfigLoader.Parse(whole.ToJsonString(), Path));
+        }
+        catch (ConfigException ex)
+        {
+            problems = [ex.Message];
+        }
+
+        if (problems.Count > 0)
+        {
+            throw new SettingsInvalidException(problems);
+        }
+
+        WorkspaceHistory.WriteSettings(Path, whole.ToJsonString(Indented) + Environment.NewLine, commitMessage);
         return Read();
     }
 
@@ -83,7 +109,7 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         var current = ParseObject(File.ReadAllText(Path), Path);
         if (current.Remove(key))
         {
-            File.WriteAllText(Path, current.ToJsonString(Indented) + Environment.NewLine);
+            WorkspaceHistory.WriteSettings(Path, current.ToJsonString(Indented) + Environment.NewLine);
         }
     }
 

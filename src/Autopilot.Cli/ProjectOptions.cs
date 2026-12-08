@@ -71,8 +71,12 @@ public sealed class ProjectOptions
         command.Options.Add(Workspace);
     }
 
-    public Autopilot.Core.Workspace.Workspace OpenWorkspace(ParseResult parse) =>
-        Autopilot.Core.Workspace.Workspace.Resolve(parse.GetValue(Workspace), notice: Console.Error.WriteLine);
+    public Autopilot.Core.Workspace.Workspace OpenWorkspace(ParseResult parse)
+    {
+        var workspace = Autopilot.Core.Workspace.Workspace.Resolve(parse.GetValue(Workspace), notice: Console.Error.WriteLine);
+        new WorkspaceHistory(workspace.Root).EnsureAtStart(); // first start on an existing workspace: git init and the initial import
+        return workspace;
+    }
 
     /// <summary>
     /// A value that is a registered key selects the workspace project. Otherwise it is a repository folder, as

@@ -9,6 +9,7 @@ using Autopilot.Core.Git;
 using Autopilot.Core.Local;
 using Autopilot.Core.Process;
 using Autopilot.Core.Prompts;
+using Autopilot.Core.Workspace;
 using Autopilot.Diagnostics;
 
 namespace Autopilot.Cli.Commands;
@@ -231,6 +232,15 @@ public static partial class DoctorCommand
         catch (ConfigException ex)
         {
             await Report(new CheckResult(CheckStatus.Fail, "config", ex.Message, "Run 'autopilot init', or fix the JSON in .autopilot/autopilot.json.")).ConfigureAwait(false);
+        }
+
+        if (options.DataFolder is not null && WorkspaceHistory.ForSettingsFile(ConfigLoader.ConfigPath(projectRoot, options.DataFolder)) is { } versioned)
+        {
+            var status = versioned.History.Status();
+            await Report(status.Versioned
+                ? new CheckResult(CheckStatus.Ok, "settings history", "the workspace settings are versioned in " + versioned.History.Root)
+                : new CheckResult(CheckStatus.Warn, "settings history", "workspace settings are not versioned: " + status.Reason,
+                    "Fix the reason above; the next settings save tries again. 'autopilot workspace history' shows what is recorded.")).ConfigureAwait(false);
         }
 
         // Base branch: a local branch, origin/<base> when the local one is only behind it, or a remote-tracking one (accepted with a note).
