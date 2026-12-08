@@ -470,6 +470,29 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void Css_only_change_needs_no_test_change()
+    {
+        var decision = Run(Clean([Source("src/App/wwwroot/site.css"), Source("src/App/wwwroot/panel.css")]));
+
+        Assert.DoesNotContain("evidence.test-change", Rules(decision));
+    }
+
+    [Fact]
+    public void Doc_only_change_also_mixed_with_css_needs_no_test_change()
+    {
+        FileChange[] docs = [Source("README.md"), Source("docs/design/mockup.html")];
+
+        Assert.DoesNotContain("evidence.test-change", Rules(Run(Clean(docs))));
+        Assert.DoesNotContain("evidence.test-change", Rules(Run(Clean([.. docs, Source("src/App/wwwroot/site.css")]))));
+    }
+
+    [Fact]
+    public void Code_next_to_css_and_docs_still_needs_a_test_change()
+    {
+        Single(Run(Clean([Source(), Source("src/App/wwwroot/site.css"), Source("README.md")])), "evidence.test-change");
+    }
+
+    [Fact]
     public void Source_change_with_only_a_deleted_test_does_not_count_as_test_change()
     {
         var decision = Run(Clean([Source(), new("tests/App.Tests/OldTests.cs", FileChangeKind.Deleted, 0, 5)]));

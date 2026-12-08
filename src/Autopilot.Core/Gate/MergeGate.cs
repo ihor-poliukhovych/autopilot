@@ -216,7 +216,9 @@ public static class MergeGate
 
         if (gate.RequireTestChange)
         {
-            var sourceChanged = changes.Any(c => !IsTest(c.Path));
+            // CSS and docs have nothing a test could check. A rename counts by both names: code renamed to a doc is code.
+            var sourceChanged = changes.Any(c => !IsTest(c.Path)
+                && !(IsCssOrDoc(c.Path) && (c.OldPath is null || IsTest(c.OldPath) || IsCssOrDoc(c.OldPath))));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
             if (sourceChanged && !testChanged)
@@ -301,6 +303,14 @@ public static class MergeGate
             (int)Math.Min(int.MaxValue, (long)gate.MaxFilesChanged * multiplier),
             (int)Math.Min(int.MaxValue, (long)gate.MaxSourceLinesChanged * multiplier),
             multiplier);
+    }
+
+    private static bool IsCssOrDoc(string path)
+    {
+        var normalized = GlobMatcher.Normalize(path);
+        return normalized.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+            || normalized.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
+            || normalized.StartsWith("docs/", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string Names(IReadOnlyList<string> paths)
