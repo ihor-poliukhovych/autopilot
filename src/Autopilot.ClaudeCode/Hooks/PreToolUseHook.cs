@@ -33,11 +33,13 @@ public static class PreToolUseHook
     /// </summary>
     public static Task<int> RunAsync(string policyFile, TextReader stdin, TextWriter stdout, TextWriter stderr) =>
         RunAsync(policyFile, stdin, stdout, stderr, ToolPolicyEvaluator.Evaluate, ToolCallCounter.Increment,
-            (call, policy) => StallTracker.Check(call, policy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, StallTracker.FileName)));
+            (call, policy) => StallTracker.Check(call, policy, Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, StallTracker.FileName)),
+            (call, policy, allowed) => TestRunGuard.Check(call, policy,
+                Path.Combine(Path.GetDirectoryName(Path.GetFullPath(policy.CounterFile))!, TestRunGuard.FileName), DateTimeOffset.UtcNow, allowed));
 
     /// <summary>
-    /// Same as the other overload, with the evaluator, the counter and the stall check injected. The stall check returns the
-    /// reason to deny a call that is allowed otherwise, or null; null for the check means none.
+    /// Same as the other overload, with the evaluator, the counter, the stall check and the test run guard injected. Each
+    /// check returns the reason to deny a call that is allowed otherwise, or null; null for a check means none.
     /// </summary>
     public static async Task<int> RunAsync(
         string policyFile,
@@ -46,7 +48,8 @@ public static class PreToolUseHook
         TextWriter stderr,
         Func<ToolCall, ToolPolicy, int, PolicyDecision> evaluate,
         Func<string, int> incrementCounter,
-        Func<ToolCall, ToolPolicy, string?>? stallCheck = null)
+        Func<ToolCall, ToolPolicy, string?>? stallCheck = null,
+        Func<ToolCall, ToolPolicy, bool, string?>? testRunCheck = null)
     {
         ArgumentNullException.ThrowIfNull(stdin);
         ArgumentNullException.ThrowIfNull(stdout);
@@ -84,6 +87,12 @@ public static class PreToolUseHook
             if (stallCheck?.Invoke(call, policy) is { } stalled && decision.Allowed)
             {
                 decision = PolicyDecision.Deny(stalled);
+            }
+
+            // Every call ends the timing of a test run before it; an allowed unfiltered run after too many slow ones is denied.
+            if (testRunCheck?.Invoke(call, policy, decision.Allowed) is { } testLoop)
+            {
+                decision = PolicyDecision.Deny(testLoop);
             }
 
             // Only an allowed call counts toward a command's cap.

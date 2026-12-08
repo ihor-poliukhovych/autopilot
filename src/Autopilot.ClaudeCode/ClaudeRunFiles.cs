@@ -80,7 +80,9 @@ public static class ClaudeRunFileWriter
             request.RoleConfig.CanChangeFiles ? request.RoleConfig.StallCalls : 0,
             request.ExtraFolders is { Count: > 0 } extra ? extra : null,
             request.ReadOnlyFolders is { Count: > 0 } readOnly ? readOnly : null,
-            request.CommandLimits is { Count: > 0 } limits ? limits : null);
+            request.CommandLimits is { Count: > 0 } limits ? limits : null,
+            request.GateOnlyTestCommand,
+            request.GuardedTestCommand);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>
@@ -189,6 +191,8 @@ public static class ClaudeRunFileWriter
         {
             File.Delete(stallFile);
         }
+
+        File.Delete(Path.Combine(files.RunDirectory, TestRunGuard.FileName));
 
         // An answer left by an earlier run in this folder must not end this one.
         File.Delete(FinalAnswerFile.PathIn(files.RunDirectory));

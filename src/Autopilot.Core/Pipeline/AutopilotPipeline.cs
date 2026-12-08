@@ -1990,7 +1990,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         // A conversation that cannot be resumed (never written, deleted) fails before its first turn: start a new one.
         // A usage limit or a lost sign-in fails that way too, and then the conversation is kept for later.
-        if (resume && !result.Succeeded && result.Turns == 0 && Evals.InfrastructureErrors.ClassifyRun(result) is null)
+        // A timeout also reports 0 turns, but the session was resumed and worked: a second run now would only take the time again.
+        if (resume && !result.Succeeded && result.Turns == 0 && !Pool.AgentTimeout.IsTimeout(result.Error)
+            && Evals.InfrastructureErrors.ClassifyRun(result) is null)
         {
             Write($"{id}: the session could not be resumed, starting a new one: {result.Error}");
             sessionId = Guid.NewGuid().ToString();
@@ -2049,6 +2051,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             };
         }
 
+        var writesCode = overrides is null && role is AgentRole.Implementer or AgentRole.RedTest;
+        var gateOnly = overrides is null && _config.Commands is { FullTestsInGateOnly: true }
+            && role is AgentRole.Implementer or AgentRole.RedTest or AgentRole.Reviewer;
+        if (writesCode && File.Exists(Path.Combine(runFolder, TimeoutReport.TestLoopFileName)))
+        {
+            prompt = $"{prompt.TrimEnd()}\n\n{PromptLibrary.FilteredTestsNote}\n";
+        }
+
         string? model = null;
         string? effort = null;
         if (role == AgentRole.Implementer)
@@ -2086,7 +2096,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             effort,
             sessionId,
             resumeSession,
-            images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList());
+            images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList(),
+            GateOnlyTestCommand: gateOnly ? _config.Commands!.Test : null,
+            GuardedTestCommand: writesCode ? _config.Commands?.Test : null);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);
@@ -2102,6 +2114,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             step?.End(false, "Cancelled.");
             throw;
+        }
+
+        // A timeout says what the run was doing; a test loop also changes the prompt of the next run.
+        result = await TimeoutReport.DescribeAsync(result, runDirectory, workingDirectory, _config.Commands?.Test ?? string.Empty, ct).ConfigureAwait(false);
+        if (result.Kind == AgentFailureKind.TestLoop)
+        {
+            Write($"{id}: the {roleName} run was stopped by its time limit while it repeated the test suite; the next prompt asks for filtered tests only");
+            await File.WriteAllTextAsync(Path.Combine(runFolder, TimeoutReport.TestLoopFileName), result.Error, ct).ConfigureAwait(false);
         }
 
         // The harness checks what the agent did (the red-test step may only write tests); a problem fails the run.
@@ -2317,6 +2337,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             durationMs = (long)result.Duration.TotalMilliseconds,
             model = result.Model,
             error = result.Error,
+            kind = result.Kind?.ToString(),
         };
         var line = JsonSerializer.Serialize(entry, RunLogOptions) + "\n";
         await File.AppendAllTextAsync(Path.Combine(runFolder, "runs.jsonl"), line, ct).ConfigureAwait(false);
