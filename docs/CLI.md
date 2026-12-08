@@ -186,6 +186,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot kb keeper` | Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It skips when nothing was merged and stops when the pool's agent run budget is used up. It never writes knowledge base files. |
 | `autopilot kb keeper-stats` | One row per knowledge keeper prompt version (12 hex characters of the SHA-256 of its system prompt plus schema; `(none)` for a person's proposals or ones made before the version was stored): accepted, rejected, pending and the acceptance rate accepted / (accepted + rejected), `-` when both are 0. |
 | `autopilot models` | Model and effort selection. |
+| `autopilot agent-user plan` | `--sid <SID>` `[--worktrees <folder>] [--install <folder>] [--profile <folder>]`: print the access rules a separate local Windows user for agents would need, one per line as `<Allow\|Deny> <Right> <path>` (Modify on the worktrees root and on each project's run folders, Read+Execute on the install folder, Deny Read on each project's settings files). A dry run: it changes no access list, user or firewall rule (ADR 0111). |
 | `autopilot models show` | Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default. |
 | `autopilot notify` | Notifications to outside tools. |
 | `autopilot notify test` | Send a sample payload to notifications.webhook.url and print the result. The secret is never printed. |
