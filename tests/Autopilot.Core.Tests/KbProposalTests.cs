@@ -131,25 +131,25 @@ public sealed class KbProposalTests : IDisposable
     [Fact]
     public void Migration_17_applies_to_a_fresh_workspace_and_to_a_version_16_one_keeping_data()
     {
-        Assert.Equal(27, Ws.LatestVersion);
+        Assert.Equal(28, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
         using (var connection = old.Open())
         {
             Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
-            Run(connection, "DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code; DELETE FROM schema_version WHERE version >= 17;");
+            Run(connection, "DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code; ALTER TABLE pool_decisions DROP COLUMN chosen_option; ALTER TABLE pool_decisions DROP COLUMN options_json; ALTER TABLE pool_decisions DROP COLUMN carried_from; DELETE FROM schema_version WHERE version >= 17;");
         }
 
         SqliteConnection.ClearAllPools();
         using var reopened = new Ws(path).Open();
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM pool_status WHERE work_item_id = '9'"));
-        Assert.Equal(27L, Scalar(reopened, "SELECT MAX(version) FROM schema_version"));
+        Assert.Equal(28L, Scalar(reopened, "SELECT MAX(version) FROM schema_version"));
         Assert.Equal(0L, Scalar(reopened, "SELECT COUNT(*) FROM kb_proposals"));
         Assert.Equal(0L, Scalar(reopened, "SELECT COUNT(*) FROM kb_rejected_proposals"));
 
         using var fresh = _workspace.Open();
-        Assert.Equal(27L, Scalar(fresh, "SELECT MAX(version) FROM schema_version"));
+        Assert.Equal(28L, Scalar(fresh, "SELECT MAX(version) FROM schema_version"));
     }
 
     private static void Run(SqliteConnection connection, string sql)

@@ -2488,7 +2488,8 @@ public sealed class PoolRunner(
             // Triage asks again what the master already answered for this task (a put-back clears the counter above, the
             // stored decisions stay): do not ask the master in a loop, a person decides (ADR 0062).
             if (_options.State is { } known
-                && TriageRepeat.Answered(id, triage.Detail, known.Decisions()) is var earlier && earlier > 0)
+                && TriageRepeat.Answered(id, triage.Detail, known.Decisions()) is var earlier && earlier > 0
+                && !CarriesOver(id, triage))
             {
                 return NotReadyPark(null, ParkTexts.TriageAskedAgain(earlier, Excerpt(triage.Detail)), ParkCode.MasterStopped);
             }
@@ -2574,6 +2575,21 @@ public sealed class PoolRunner(
                 ? ParkTexts.MasterStopped(leftOpen, triage.Label, Excerpt(triage.Detail))
                 : $"{ParkTexts.StillNotReadyPrefix} Triage says {triage.Label}: {Excerpt(triage.Detail)}";
             return NotReadyPark(verdict.Category, stillText, stopped ? ParkCode.MasterStopped : ParkCodes.ForNotReadyText(stillText));
+        }
+
+        // Task 844: true when the question repeats an earlier decision by the meaning of its options, so AnswerAsync carries it
+        // over instead of the repeat park.
+        bool CarriesOver(string taskId, PoolTriage again)
+        {
+            try
+            {
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(again.Detail, again.Options, again.Recommended);
+                return CarryOver(taskId, again.Detail, parsed.Options) is not null;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
         }
 
         // When a live process (the web UI) holds the triage lock of this task, the pool does not triage it: it parks
@@ -2745,6 +2761,25 @@ public sealed class PoolRunner(
             selfCategory = skipped.Category;
         }
 
+        // Task 844: triage asks again what the master decided, worded or ordered differently: carry the decision over by the
+        // meaning of its option, with no master run and no place in the decision window.
+        if (CarryOver(id, question, options) is { } carry)
+        {
+            var carriedOption = options[carry.Option - 1].Trim().ReplaceLineEndings(" ");
+            var line = MasterGuard.AnswerLine(
+                new MasterAnswer(true, carry.Option, string.Empty, string.Empty, carry.Decision.Category ?? PoolCategories.Other, true),
+                $"Decided earlier (decision {carry.Decision.Id}), carried over without asking the master again: {carry.Decision.Reason}", options);
+            await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
+            lock (decisions)
+            {
+                decisions.Add(Store(id, DecisionKinds.Answer, question, $"option {carry.Option} — {carriedOption}",
+                    $"Carried over from decision {carry.Decision.Id}: {carry.Decision.Reason}", carry.Decision.Category ?? selfCategory,
+                    carry.Decision.SelfAnsweredForHuman || selfCategory is not null, carriedOption, options, carry.Decision.Id));
+            }
+
+            return new AnswerVerdict(null, carry.Decision.Category ?? selfCategory);
+        }
+
         // Task 747: at the decision limit the task is not parked; it stays queued until the window frees a place.
         if (!decisionLimit.TryReserve())
         {
@@ -2817,10 +2852,11 @@ public sealed class PoolRunner(
 
             var line = MasterGuard.AnswerLine(answer, answer.Reason, options);
             await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
+            var chosenText = answer.Option is { } picked && picked >= 1 && picked <= options.Count ? options[picked - 1].Trim().ReplaceLineEndings(" ") : null;
             lock (decisions)
             {
                 decisions.Add(Store(id, DecisionKinds.Answer, question, string.IsNullOrWhiteSpace(answer.Answer) ? $"option {answer.Option}" : answer.Answer, answer.Reason,
-                    selfCategory ?? answer.Category, selfCategory is not null));
+                    selfCategory ?? answer.Category, selfCategory is not null, chosenText, options));
             }
 
             return new AnswerVerdict(null, selfCategory ?? answer.Category);
@@ -2860,9 +2896,21 @@ public sealed class PoolRunner(
 
     private static bool IsInfrastructure(string? failure) => InfrastructureErrors.Classify(failure) is not null;
 
-    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false) =>
-        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), selfAnsweredForHuman)
-        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null, selfAnsweredForHuman);
+    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false,
+        string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null) =>
+        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), selfAnsweredForHuman, chosenOption, options, carriedFrom)
+        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null, selfAnsweredForHuman, chosenOption, options, carriedFrom);
+
+    // The earlier decision a new question repeats by the meaning of its options (task 844); the stored ones, else this run's.
+    private TriageRepeat.Carry? CarryOver(string id, string question, IReadOnlyList<string> options)
+    {
+        if (options.Count == 0)
+        {
+            return null;
+        }
+
+        return _options.State is { } known ? TriageRepeat.Match(id, question, options, known.Decisions()) : null;
+    }
 
     private static readonly TimeSpan IntakeLookEvery = TimeSpan.FromSeconds(30);
 
