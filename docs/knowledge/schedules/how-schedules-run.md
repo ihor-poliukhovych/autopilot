@@ -108,7 +108,7 @@ The GitHub issue intake is a built-in automation (`github-intake`), not a prompt
 `intake.github.intervalMinutes`, whether or not the pool runs. It exists while `intake.github.enabled` is on. It imports
 issues, triages the new and the untriaged `from-github` tasks within the daily agent-run budget, lets the pool master decide
 pool entry in Autopilot mode (with Undo), and leaves one Inbox report per run that found something. See
-`docs/GITHUB-INTAKE.md` and ADR 0100. The older prompt template "GitHub intake" (`docs/schedules/github-intake.md`) only runs
+`docs/GITHUB-INTAKE.md` and ADR 0101. The older prompt template "GitHub intake" (`docs/schedules/github-intake.md`) only runs
 the import and is not needed when the built-in one is on.
 
 ## Why imports start off

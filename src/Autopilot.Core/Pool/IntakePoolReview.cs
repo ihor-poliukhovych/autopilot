@@ -7,7 +7,7 @@ public sealed record IntakePoolItem(string Id, string Title, string Body);
 
 /// <summary>
 /// Autopilot mode: the master decides whether a task the GitHub intake imported, and triage called agent-ready, goes into
-/// the pool (ADR 0100). One master run per task, once: the answer is a <see cref="DecisionKinds.IntakeEntry"/> decision with a
+/// the pool (ADR 0101). One master run per task, once: the answer is a <see cref="DecisionKinds.IntakeEntry"/> decision with a
 /// reason, shown in the Inbox, and a person can undo it (the task leaves the pool and the master does not decide it again).
 /// It runs under the same rules as every other master decision: only with Autopilot mode answering questions, never for a task
 /// of a person, secrets or paid work, within the decision limit and the agent-run budget. Without Autopilot mode nothing is

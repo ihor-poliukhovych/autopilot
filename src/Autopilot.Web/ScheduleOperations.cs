@@ -187,7 +187,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
     }
 
     /// <summary>
-    /// Keeps the built-in GitHub intake automation in step with <c>intake.github</c> (ADR 0100): switched on, it is created (or
+    /// Keeps the built-in GitHub intake automation in step with <c>intake.github</c> (ADR 0101): switched on, it is created (or
     /// updated to the interval) and its job installed; switched off, its job is removed and it stays off in the list.
     /// </summary>
     public async Task SyncGithubIntakeAsync(ProjectScope scope, bool enabled, int intervalMinutes, CancellationToken ct)

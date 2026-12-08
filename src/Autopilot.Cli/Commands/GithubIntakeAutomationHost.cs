@@ -12,7 +12,7 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>
-/// Runs the built-in <c>github-intake</c> automation (ADR 0100) in the process of <c>schedule run github-intake</c>: it
+/// Runs the built-in <c>github-intake</c> automation (ADR 0101) in the process of <c>schedule run github-intake</c>: it
 /// builds the triage pipeline and, only when Autopilot mode and the pool master are on, the pool master, and hands them to
 /// <see cref="GithubIntakeAutomation"/>. Agent runs count against the pool's daily budget.
 /// </summary>

@@ -2,7 +2,7 @@
 
 Bugs and ideas sent through the app's "Report a bug or share an idea" end up as GitHub issues.
 The intake turns the open ones into tasks in the project's Inbox, so nobody has to copy them by hand.
-The import is safe: it only reads GitHub. Imported tasks are triaged by the intake automation; a task joins the pool only when Autopilot mode and the pool master decide it ([ADR 0100](adr/0100-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md)).
+The import is safe: it only reads GitHub. Imported tasks are triaged by the intake automation; a task joins the pool only when Autopilot mode and the pool master decide it ([ADR 0101](adr/0101-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md)).
 The one write to GitHub is [closing the issue after the merge](#closing-the-issue-after-the-merge), off by default.
 
 ## Setting

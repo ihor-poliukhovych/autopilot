@@ -1,4 +1,4 @@
-# 0100. The GitHub intake is a built-in automation, not a part of the pool loop
+# 0101. The GitHub intake is a built-in automation, not a part of the pool loop
 
 ## Status
 

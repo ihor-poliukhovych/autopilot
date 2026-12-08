@@ -87,7 +87,7 @@ public sealed record GithubIntakeAutomationReport(
 }
 
 /// <summary>
-/// The GitHub issue intake as an automation (ADR 0100): import the open issues as tasks, triage the new and the still
+/// The GitHub issue intake as an automation (ADR 0101): import the open issues as tasks, triage the new and the still
 /// untriaged <c>from-github</c> tasks within the agent-run budget, and in Autopilot mode let the pool master decide pool
 /// entry. The pool loop does not call it. Everything that needs a process (the triage, the master) is handed in.
 /// </summary>
