@@ -139,6 +139,15 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
+## Warnings
+
+A warning never rejects a change. It is written to the `warnings` list in `gate.json`.
+
+| Warning | Given when |
+|---|---|
+| `tests.count` | the test count is unknown, or it dropped on a task with the `consolidation` label (see below) |
+| `tests.budget` | more lines were added to test files than `gate.maxTestLinesAdded` (default 400; 0 or less turns it off). Extend existing tests instead of adding new ones |
+
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
