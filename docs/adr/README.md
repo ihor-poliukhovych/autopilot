@@ -120,6 +120,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |
 | [0096](0096-a-planner-proposes-depends-on-links-and-code-refuses-circles.md) | A planner proposes depends-on links and code refuses circles | accepted | 2026-12-08 |
 | [0101](0101-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md) | The GitHub intake is a built-in automation, not a part of the pool loop | accepted | 2026-12-08 |
+| [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

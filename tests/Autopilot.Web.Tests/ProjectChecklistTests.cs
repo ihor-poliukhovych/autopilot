@@ -49,7 +49,7 @@ public sealed class ProjectChecklistTests
         Assert.Equal(["conventions", "style-rule", "repo-assets", "doctor"], view.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString()));
         Assert.Equal(["Conventions confirmed", "Style rule accepted", "Repository assets reviewed", "Doctor passes"], view.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("title").GetString()));
         Assert.True(view.GetProperty("visible").GetBoolean());
-        Assert.Equal("open", StateOf(view, "conventions"));
+        Assert.Equal("done", StateOf(view, "conventions")); // ADR 0105: no history, so the auto setup keeps the defaults on purpose
         Assert.Equal("open", StateOf(view, "style-rule"));
         Assert.Equal("done", StateOf(view, "repo-assets")); // the fixture repository has no agent files
         Assert.Equal("done", StateOf(view, "doctor")); // valid config, no setup warning
@@ -131,14 +131,14 @@ public sealed class ProjectChecklistTests
     public async Task Restoring_a_skipped_item_shows_the_checklist_again()
     {
         await using var ui = await NewProjectAsync();
-        await ui.PostAsync("/api/projects/demo/checklist/conventions/skip", new { });
-        await ui.PostAsync("/api/projects/demo/checklist/style-rule/skip", new { });
+        await ui.PostAsync("/api/projects/demo/auto-setup/ok", new { });
+        var (_, hidden) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/skip", new { });
+        Assert.False(hidden.GetProperty("visible").GetBoolean());
 
         var (_, view) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/restore", new { });
 
         Assert.True(view.GetProperty("visible").GetBoolean());
         Assert.Equal("open", StateOf(view, "style-rule"));
-        Assert.Equal("skipped", StateOf(view, "conventions"));
     }
 
     [Fact]
@@ -172,5 +172,54 @@ public sealed class ProjectChecklistTests
         var (status, _) = await ui.GetAsync("/api/projects/missing/checklist");
 
         Assert.Equal(HttpStatusCode.NotFound, status);
+    }
+
+    [Fact]
+    public async Task Adding_a_project_runs_the_auto_setup_and_its_summary_shows_until_ok()
+    {
+        await using var ui = new UiFixture { BaseCommit = "c1" };
+        File.WriteAllText(Path.Combine(ui.RepoFolder, "CLAUDE.md"), "# rules");
+        await ui.PostAsync("/api/projects", Draft(ui));
+
+        var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        Assert.Equal("done", StateOf(view, "repo-assets"));
+        Assert.Equal("done", StateOf(view, "conventions")); // no history: the defaults, on purpose
+        Assert.Contains("Set up automatically", view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == "repo-assets").GetProperty("detail").GetString(), StringComparison.Ordinal);
+        Assert.Equal("rules", Core.Config.ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).RepoAssets);
+        Assert.True(view.GetProperty("autoSetup").GetProperty("decisions").GetArrayLength() >= 2);
+
+        var (_, ok) = await ui.PostAsync("/api/projects/demo/auto-setup/ok", new { });
+        Assert.True(ok.GetProperty("autoSetup").GetProperty("acknowledged").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Undo_puts_the_repository_files_off_again_and_reopens_the_item()
+    {
+        await using var ui = new UiFixture { BaseCommit = "c1" };
+        File.WriteAllText(Path.Combine(ui.RepoFolder, "CLAUDE.md"), "# rules");
+        await ui.PostAsync("/api/projects", Draft(ui));
+
+        var (status, view) = await ui.PostAsync("/api/projects/demo/auto-setup/undo", new { });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("open", StateOf(view, "repo-assets"));
+        Assert.Equal("none", Core.Config.ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).RepoAssets);
+
+        var (_, again) = await ui.PostAsync("/api/projects/demo/auto-setup", new { });
+        Assert.Equal("done", StateOf(again, "repo-assets"));
+    }
+
+    [Fact]
+    public async Task A_rule_file_with_a_secret_stays_off_and_the_item_says_why()
+    {
+        await using var ui = new UiFixture { BaseCommit = "c1" };
+        File.WriteAllText(Path.Combine(ui.RepoFolder, "CLAUDE.md"), "token ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        await ui.PostAsync("/api/projects", Draft(ui));
+
+        var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        Assert.Equal("open", StateOf(view, "repo-assets"));
+        Assert.Contains("could not decide", view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == "repo-assets").GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 }

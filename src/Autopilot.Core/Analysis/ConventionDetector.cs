@@ -121,7 +121,9 @@ public static class ConventionDetector
     }
 
     private static bool IsBaseLike(string branch, string baseName) =>
-        branch == baseName || BaseNames.Contains(branch, StringComparer.Ordinal) || branch == "HEAD";
+        branch == baseName || BaseNames.Contains(branch, StringComparer.Ordinal) || branch == "HEAD"
+        // Release branches are cut from the base, not made per task: they say nothing about task branch names.
+        || branch.StartsWith("release/", StringComparison.OrdinalIgnoreCase) || branch.StartsWith("releases/", StringComparison.OrdinalIgnoreCase);
 
     private static ConventionFinding BranchPattern(List<string> topics)
     {

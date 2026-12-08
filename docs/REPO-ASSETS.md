@@ -15,7 +15,10 @@ The project setting `repoAssets` in `.autopilot/autopilot.json` decides which of
 | `rules` | yes | no | never | never |
 | `rules+skills` | yes | yes | never | never |
 
-- **`none`** is the default. Nothing from the repository is used unless a person opts in. The run is isolated
+- **`none`** is the default of the setting. When a project is added, the auto setup (ADR 0105) turns it to
+  `rules` if the repository has rule files tracked by git, none looks like it holds a secret and together they
+  are at most 128 KB; it says so on the project checklist, where Undo puts `none` back. Skills stay off.
+  With `none`, nothing from the repository is used. The run is isolated
   from the repository's Claude Code setting sources and only gets Autopilot's own prompt and the project
   context files listed in `context`.
 - **`rules`** lets the run read the repository's rules files.

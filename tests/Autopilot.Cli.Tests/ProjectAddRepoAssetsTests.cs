@@ -162,24 +162,25 @@ public sealed class ProjectAddRepoAssetsTests : IDisposable
     }
 
     [Fact]
-    public async Task Yes_never_opts_in_with_or_without_detect()
+    public async Task With_yes_the_auto_setup_turns_the_rules_on_and_keeps_skills_off_with_or_without_detect()
     {
         using var repo = await TestRepo.CreateAsync(AllGroups);
 
         var plain = await AddAsync(repo.Root, "y\ny\n", true, "--yes");
         Assert.Equal(0, plain.Exit);
         Assert.DoesNotContain("[y/N]", plain.Out);
-        Assert.Equal(RepoAssets.None, SavedRepoAssets());
+        Assert.Contains("Undo with 'autopilot project setup demo --undo'", plain.Out);
+        Assert.Equal(RepoAssets.Rules, SavedRepoAssets()); // ADR 0105: nobody was asked, so the auto setup decides
 
         Assert.Equal(0, (await RunRemoveAsync()).Exit);
         var detected = await AddAsync(repo.Root, "y\ny\n", true, "--detect", "--yes");
         Assert.Equal(0, detected.Exit);
         Assert.DoesNotContain("[y/N]", detected.Out);
-        Assert.Equal(RepoAssets.None, SavedRepoAssets());
+        Assert.Equal(RepoAssets.Rules, SavedRepoAssets());
     }
 
     [Fact]
-    public async Task Non_interactive_input_never_opts_in()
+    public async Task Non_interactive_input_asks_nothing_and_leaves_the_rules_to_the_auto_setup()
     {
         using var repo = await TestRepo.CreateAsync(AllGroups);
 
@@ -188,7 +189,7 @@ public sealed class ProjectAddRepoAssetsTests : IDisposable
         Assert.Equal(0, result.Exit);
         Assert.DoesNotContain("[y/N]", result.Out);
         Assert.Contains("CLAUDE.md", result.Out);
-        Assert.Equal(RepoAssets.None, SavedRepoAssets());
+        Assert.Equal(RepoAssets.Rules, SavedRepoAssets());
     }
 
     [Fact]

@@ -1,0 +1,266 @@
+using System.Text.RegularExpressions;
+using Autopilot.Core.Analysis;
+using Autopilot.Core.Config;
+using Autopilot.Core.Git;
+using Autopilot.Core.Redaction;
+
+namespace Autopilot.Core.Onboarding;
+
+/// <summary>What the auto setup did with one checklist item.</summary>
+public static class AutoSetupOutcomes
+{
+    /// <summary>A setting was changed.</summary>
+    public const string Applied = "applied";
+
+    /// <summary>Nothing changed, on purpose: the current value is the right one, and the reason says why.</summary>
+    public const string Kept = "kept";
+
+    /// <summary>Not decided: a person must look. The reason says what to look at.</summary>
+    public const string NeedsPerson = "needs-person";
+}
+
+/// <summary>One decision of the auto setup: the checklist item, the outcome, what is now set and why.</summary>
+public sealed record AutoSetupDecision(string Item, string Outcome, string Summary, string Reason);
+
+/// <summary>The values the auto setup may change, as they were before it ran, so an undo can put them back.</summary>
+public sealed record AutoSetupPrevious(string? BranchTemplate, string? CommitTemplate, string? PrTitleTemplate, string RepoAssets)
+{
+    public static AutoSetupPrevious Of(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return new(config.BranchTemplate, config.CommitTemplate, config.PrTitleTemplate, config.RepoAssets ?? Config.RepoAssets.None);
+    }
+
+    public AutopilotConfig RestoreInto(AutopilotConfig config) =>
+        config with { BranchTemplate = BranchTemplate, CommitTemplate = CommitTemplate, PrTitleTemplate = PrTitleTemplate, RepoAssets = RepoAssets };
+}
+
+/// <summary>The config after the auto setup, every decision, and the values before.</summary>
+public sealed record AutoSetupResult(AutopilotConfig Config, IReadOnlyList<AutoSetupDecision> Decisions, AutoSetupPrevious Previous)
+{
+    public bool Changed => Decisions.Any(d => d.Outcome == AutoSetupOutcomes.Applied);
+}
+
+/// <summary>
+/// What the auto setup reads. <paramref name="History"/> is null when the folder has no git history;
+/// <paramref name="ReadFile"/> returns a repository file's text by its path relative to the root, or null;
+/// <paramref name="RepoAssetsChosen"/> is true when a person answered which repository files the agent sees (even "none").
+/// </summary>
+public sealed record AutoSetupInput(ConventionInput? History, IReadOnlyList<RepoAsset> Assets, Func<string, string?> ReadFile, bool RepoAssetsChosen = false);
+
+/// <summary>
+/// The auto setup of a new project (ADR 0105): the decisions a person used to make by hand on the project checklist,
+/// made from the repository itself. Naming comes from the git history and the repository's own instructions; the
+/// repository's rule files are turned on when none of them looks like it holds a secret; skills, commands, MCP config
+/// and settings stay off. Pure: it reads only <see cref="AutoSetupInput"/> and writes nothing.
+/// </summary>
+public static class ProjectAutoSetup
+{
+    public const string ConventionsItem = "conventions";
+    public const string RepoAssetsItem = "repo-assets";
+    public const string StyleRuleItem = "style-rule";
+
+    /// <summary>The confidence from which a pattern in the history is taken as the project's convention.</summary>
+    public const double Sure = ProjectProposal.SureConfidence;
+
+    /// <summary>Rule files larger than this in total go into every prompt; a person decides about them.</summary>
+    public const long MaxRulesBytes = 128 * 1024;
+
+    /// <summary>The instruction files read for a stated commit convention.</summary>
+    public static IReadOnlyList<string> InstructionFiles { get; } = ["CONTRIBUTING.md", "docs/CONTRIBUTING.md", ".github/CONTRIBUTING.md", "AGENTS.md", "CLAUDE.md"];
+
+    /// <summary>Repository paths of a code style rule the repository already has.</summary>
+    public static IReadOnlyList<string> StyleRulePaths { get; } = [".claude/rules/code-style.md", ".claude/rules/style.md", ".cursor/rules/code-style.md", ".github/instructions/code-style.instructions.md"];
+
+    private static readonly Regex MergeSubject = new(@"^(Merged PR \d+:|Merge (pull request|branch|remote-tracking branch|tag)\b|Merge '|Merge "")", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex AzureMerge = new(@"^Merged PR \d+:\s*(.+)$", RegexOptions.Compiled);
+    private static readonly Regex SquashSuffix = new(@"^(.+?)\s+\(#\d+\)$", RegexOptions.Compiled);
+    private static readonly Regex ConventionalMention = new(@"conventional\s*commits|conventionalcommits\.org", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly string[] SecretMarks = [SecretRedactor.Token, SecretRedactor.PrivateKey, SecretRedactor.Secret, SecretRedactor.ConnectionString, SecretRedactor.Credentials];
+
+    public static AutoSetupResult Decide(AutopilotConfig config, AutoSetupInput input)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(input);
+        var previous = AutoSetupPrevious.Of(config);
+        var decisions = new List<AutoSetupDecision>();
+
+        (config, var naming) = Conventions(config, input);
+        decisions.Add(naming);
+
+        var tracked = input.History is { Files.Count: > 0 } h ? h.Files.ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
+        var assets = tracked is null ? input.Assets : [.. input.Assets.Where(a => tracked.Contains(a.RelativePath))];
+        if (assets.Count > 0)
+        {
+            (config, var repo) = RepoAssetsDecision(config, assets, input.ReadFile, input.RepoAssetsChosen);
+            decisions.Add(repo);
+        }
+
+        if (StyleRule(config, assets) is { } style)
+        {
+            decisions.Add(style);
+        }
+
+        return new AutoSetupResult(config, decisions, previous);
+    }
+
+    /// <summary>
+    /// The history without merge subjects, and pull request titles read from merge subjects when the tracker gave none
+    /// ("Merged PR 12: title" of Azure DevOps, "title (#12)" of a GitHub squash merge).
+    /// </summary>
+    public static ConventionInput CleanHistory(ConventionInput history)
+    {
+        ArgumentNullException.ThrowIfNull(history);
+        var commits = history.CommitSubjects.Where(s => !MergeSubject.IsMatch(s.Trim())).ToList();
+        var titles = history.PullRequestTitles;
+        if (titles is null)
+        {
+            var found = new List<string>();
+            foreach (var s in history.CommitSubjects.Select(s => s.Trim()))
+            {
+                if (AzureMerge.Match(s) is { Success: true } a) found.Add(a.Groups[1].Value.Trim());
+                else if (SquashSuffix.Match(s) is { Success: true } q) found.Add(q.Groups[1].Value.Trim());
+            }
+
+            titles = found.Count > 0 ? found : null;
+        }
+
+        // A squash merge subject is also the commit itself: keep it as a commit, without the "(#12)".
+        commits = [.. commits.Select(s => SquashSuffix.Match(s.Trim()) is { Success: true } q ? q.Groups[1].Value.Trim() : s)];
+        return history with { CommitSubjects = commits, PullRequestTitles = titles };
+    }
+
+    private static (AutopilotConfig, AutoSetupDecision) Conventions(AutopilotConfig config, AutoSetupInput input)
+    {
+        if (!string.IsNullOrWhiteSpace(config.BranchTemplate) || !string.IsNullOrWhiteSpace(config.CommitTemplate) || !string.IsNullOrWhiteSpace(config.PrTitleTemplate))
+        {
+            return (config, new(ConventionsItem, AutoSetupOutcomes.Kept, Naming(config), "Naming was already set (by a person, or by the add step from the same history); it was left as it is."));
+        }
+
+        var stated = InstructionFiles.FirstOrDefault(f => input.ReadFile(f) is { } text && ConventionalMention.IsMatch(text));
+        if (input.History is null || input.History.CommitSubjects.Count == 0)
+        {
+            if (stated is null)
+            {
+                return (config, new(ConventionsItem, AutoSetupOutcomes.Kept, Naming(config), "The repository has no git history to learn naming from, so Autopilot's defaults are used."));
+            }
+        }
+
+        var detected = input.History is null ? null : ConventionDetector.Detect(CleanHistory(input.History));
+        var reasons = new List<string>();
+        string? branch = null, commit = null, prTitle = null;
+
+        if (detected is { HasHistory: true, BranchPattern: var b } && b.Confidence >= Sure)
+        {
+            var t = b.Value.Replace("<id>", "{id}", StringComparison.Ordinal).Replace("<slug>", "{slug}", StringComparison.Ordinal);
+            if (t.Contains("{id}", StringComparison.Ordinal) && NamingTemplates.Validate("branchTemplate", t, requireId: true).Count == 0)
+            {
+                branch = t;
+                reasons.Add($"branches: {Seen(b)}");
+            }
+        }
+
+        if (stated is not null)
+        {
+            commit = "{type}: {subject}";
+            reasons.Add($"commits: {stated} asks for Conventional Commits");
+        }
+        else if (detected is { HasHistory: true } && Template(detected.CommitPattern, "{subject}") is { } c)
+        {
+            commit = c;
+            reasons.Add($"commits: {Seen(detected.CommitPattern)}");
+        }
+
+        if (detected is { HasHistory: true } && Template(detected.PullRequestTitlePattern, "{title}") is { } p)
+        {
+            prTitle = p;
+            reasons.Add($"pull request titles: {Seen(detected.PullRequestTitlePattern)}");
+        }
+
+        if (branch is null && commit is null && prTitle is null)
+        {
+            var why = detected is null
+                ? "The repository has no git history to learn naming from"
+                : $"No pattern reaches {Sure:P0} of the history (most common: branches {Seen(detected.BranchPattern)}; commits {Seen(detected.CommitPattern)})";
+            return (config, new(ConventionsItem, AutoSetupOutcomes.Kept, Naming(config), $"{why}, so Autopilot's defaults are used. A separate branch prefix for agent branches is a safe default."));
+        }
+
+        config = config with { BranchTemplate = branch, CommitTemplate = commit, PrTitleTemplate = prTitle };
+        return (config, new(ConventionsItem, AutoSetupOutcomes.Applied, Naming(config), "Taken from the repository: " + string.Join("; ", reasons) + ". The rest keeps Autopilot's defaults."));
+    }
+
+    private static string? Template(ConventionFinding f, string text)
+    {
+        if (f.Confidence < Sure) return null;
+        return f.Value switch
+        {
+            ConventionDetector.CommitIdSubject => "#{id} " + text,
+            ConventionDetector.CommitConventional => "{type}: " + text,
+            _ => null,
+        };
+    }
+
+    private static string Seen(ConventionFinding f) =>
+        f.Matched is { } m && f.Total is { } t
+            ? $"\"{f.Value}\" in {m} of {t}" + (f.Examples.Count > 0 ? $" (e.g. \"{f.Examples[0]}\")" : string.Empty)
+            : $"\"{f.Value}\"";
+
+    private static string Naming(AutopilotConfig config) =>
+        $"Branch {NamingTemplates.EffectiveBranchTemplate(config)}; commit {(string.IsNullOrWhiteSpace(config.CommitTemplate) ? "plain subject" : config.CommitTemplate)}; pull request title {NamingTemplates.EffectivePrTitleTemplate(config)}.";
+
+    private static (AutopilotConfig, AutoSetupDecision) RepoAssetsDecision(AutopilotConfig config, IReadOnlyList<RepoAsset> assets, Func<string, string?> read, bool chosen)
+    {
+        var current = config.RepoAssets ?? Config.RepoAssets.None;
+        var rules = assets.Where(a => a.Group == RepoAssetGroup.RulesAndInstructions).ToList();
+        var skills = assets.Count(a => a.Group == RepoAssetGroup.SkillsAndCommands);
+        var settings = assets.Count(a => a.Group == RepoAssetGroup.McpConfigAndSettings);
+        var off = OffText(skills, settings);
+        if (chosen || current != Config.RepoAssets.None)
+        {
+            return (config, new(RepoAssetsItem, AutoSetupOutcomes.Kept, $"repoAssets is \"{current}\".", "A person already chose which repository files the agent sees; it was left as it is."));
+        }
+
+        if (rules.Count == 0)
+        {
+            return (config, new(RepoAssetsItem, AutoSetupOutcomes.Kept, "repoAssets stays \"none\".", $"The repository has no rule files. {off}".Trim()));
+        }
+
+        var secrets = rules.Where(r => read(r.RelativePath) is { } text && SecretMarks.Any(SecretRedactor.Redact(text).Contains)).Select(r => r.RelativePath).ToList();
+        if (secrets.Count > 0)
+        {
+            return (config, new(RepoAssetsItem, AutoSetupOutcomes.NeedsPerson, "repoAssets stays \"none\".",
+                $"{string.Join(", ", secrets)} looks like it holds a secret (a token, key or password). Rule files go into every prompt, so they stay off until a person checks them in Settings."));
+        }
+
+        var total = rules.Sum(r => r.SizeBytes);
+        if (total > MaxRulesBytes)
+        {
+            return (config, new(RepoAssetsItem, AutoSetupOutcomes.NeedsPerson, "repoAssets stays \"none\".",
+                $"The {rules.Count} rule files are {total / 1024} KB together, more than {MaxRulesBytes / 1024} KB; they would go into every prompt. Choose in Settings, or list the files you want under \"context\"."));
+        }
+
+        config = config with { RepoAssets = Config.RepoAssets.Rules };
+        var names = string.Join(", ", rules.Take(5).Select(r => r.RelativePath)) + (rules.Count > 5 ? $" and {rules.Count - 5} more" : string.Empty);
+        return (config, new(RepoAssetsItem, AutoSetupOutcomes.Applied, $"repoAssets is \"{Config.RepoAssets.Rules}\": the agent reads {names}.",
+            $"These are the repository's own instructions ({total / 1024} KB) and none looks like it holds a secret. {off} Review changes to these files like code: they steer the agent.".Replace("  ", " ")));
+    }
+
+    private static string OffText(int skills, int settings)
+    {
+        var parts = new List<string>();
+        if (skills > 0) parts.Add($"{skills} skill, command or agent files stay off: they can run scripts.");
+        if (settings > 0) parts.Add($"{settings} MCP config or settings files are never applied: they can run commands and hooks.");
+        return string.Join(" ", parts);
+    }
+
+    private static AutoSetupDecision? StyleRule(AutopilotConfig config, IReadOnlyList<RepoAsset> assets)
+    {
+        if (config.RepoAssets == Config.RepoAssets.None) return null;
+        var own = assets.FirstOrDefault(a => a.Group == RepoAssetGroup.RulesAndInstructions
+            && StyleRulePaths.Contains(a.RelativePath, StringComparer.OrdinalIgnoreCase));
+        return own is null
+            ? null
+            : new(StyleRuleItem, AutoSetupOutcomes.Kept, $"The repository's own code style rule {own.RelativePath} is on for the agent.",
+                "A generated Code style rule would repeat or contradict it, so none is proposed for acceptance.");
+    }
+}
