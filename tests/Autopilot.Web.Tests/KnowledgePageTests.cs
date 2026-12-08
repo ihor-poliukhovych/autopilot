@@ -230,6 +230,34 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void Every_proposal_opens_on_click_with_Changes_and_Result_and_a_broken_one_shows_its_readable_lines()
+    {
+        if (Run("proposal-preview") is not { } r) return;
+        Assert.Equal(["true", "false", "false", "false", "false"], Strings(r.GetProperty("onLoad")));
+        Assert.All(r.GetProperty("opened").EnumerateArray(), o => Assert.Equal("true", o.GetProperty("open").GetString()));
+        Assert.Contains("+new item", r.GetProperty("first").GetString());
+        var html = r.GetProperty("resultHtml").GetString()!;
+        Assert.Contains("<h1>Style</h1>", html);
+        Assert.Contains("<li>new item</li>", html);
+        Assert.DoesNotContain("title: A", html);
+        Assert.False(r.GetProperty("hasPre").GetBoolean());
+        Assert.True(r.GetProperty("back").GetBoolean());
+        var broken = r.GetProperty("broken3");
+        Assert.Contains("does not apply as it is", broken.GetProperty("note").GetString());
+        Assert.False(broken.GetProperty("tabs").GetBoolean());
+        Assert.True(broken.GetProperty("reject").GetBoolean());
+        Assert.False(broken.GetProperty("accept").GetBoolean());
+        var opened = r.GetProperty("opened").EnumerateArray().ToArray();
+        Assert.Equal("@@ -9,2 +9,3 @@+kept line", opened[1].GetProperty("text").GetString());
+        Assert.Equal("+only added", opened[2].GetProperty("text").GetString());
+        Assert.Contains("does not apply as it is", r.GetProperty("malformed").GetProperty("note").GetString());
+        Assert.True(r.GetProperty("malformed").GetProperty("reject").GetBoolean());
+        var fresh = r.GetProperty("fresh");
+        Assert.False(fresh.GetProperty("tabs").GetBoolean(), "a new entry has only its Result");
+        Assert.Contains("<h1>Fresh</h1>", fresh.GetProperty("html").GetString());
+    }
+
+    [Fact]
     public void Each_proposal_is_one_bar_named_by_its_entry_the_first_is_open_and_after_a_decision_the_next_opens()
     {
         if (Run("proposals") is not { } r) return;

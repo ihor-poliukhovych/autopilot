@@ -175,6 +175,40 @@ switch (scenario) {
     result = { none, three };
     break;
   }
+  case 'proposal-preview': {
+    const diff = ['@@ -1,2 +1,3 @@', ' # Style', '-old', '+new item', '+second item'].join('\n');
+    const broken = ['@@ -9,2 +9,3 @@', ' ctx', '-gone', '+kept line'].join('\n');
+    const items = [
+      { id: 1, kind: 'ChangeEntry', targetPath: 'docs/knowledge/a.md', diff, content: diff, result: '---\ntitle: A\n---\n# Style\n\n- new item\n- second item\n', reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 2, kind: 'ChangeEntry', targetPath: 'docs/knowledge/b.md', diff, content: diff, result: '# B\n\n- one\n', reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 3, kind: 'ChangeEntry', targetPath: 'docs/knowledge/c.md', diff: broken, content: broken, cannotApply: 'Hunk 1 does not apply.', malformed: false, result: null, reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 4, kind: 'ChangeEntry', targetPath: 'docs/knowledge/d.md', diff: 'garbage\n+only added', content: 'garbage\n+only added', needsRewrite: true, malformed: true, rewriteReason: 'The diff is malformed.', result: null, reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 5, kind: 'NewEntry', targetPath: 'docs/knowledge/e.md', content: '---\ntitle: E\n---\n# Fresh\n\n- a\n', reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+    ];
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, items] };
+    const view = await page();
+    const cards = () => part(view, 'kb-proposals').querySelectorAll('section');
+    const toggle = i => cards()[i].querySelector('[data-part="kb-prop-toggle"]');
+    const state = () => cards().map(c => c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded'));
+    const onLoad = state();
+    const opened = [];
+    for (const i of [1, 2, 3, 4]) { toggle(i).click(); opened.push({ open: state()[i], lines: cards()[i].querySelectorAll('.ln').length, text: cards()[i].querySelector('pre')?.textContent ?? null }); }
+    toggle(0).click();
+    const first = cards()[0].querySelector('pre').textContent;
+    cards()[0].querySelector('[data-part="kb-view-result"]').click();
+    const resultHtml = cards()[0].querySelector('[data-part="kb-result"]').innerHTML;
+    const hasPre = cards()[0].querySelector('pre') !== null;
+    cards()[0].querySelector('[data-part="kb-view-changes"]').click();
+    const back = cards()[0].querySelector('pre') !== null;
+    toggle(2).click();
+    const broken3 = { note: cards()[2].querySelector('[data-part="kb-broken-note"]')?.textContent ?? null, tabs: cards()[2].querySelector('[data-part="kb-view-result"]') !== null, reject: cards()[2].querySelector('[data-part="kb-reject"]') !== null, accept: cards()[2].querySelector('[data-part="kb-accept"]') !== null };
+    toggle(3).click();
+    const malformed = { note: cards()[3].querySelector('[data-part="kb-broken-note"]')?.textContent ?? null, reject: cards()[3].querySelector('[data-part="kb-reject"]') !== null };
+    toggle(4).click();
+    const fresh = { tabs: cards()[4].querySelector('[data-part="kb-view-changes"]') !== null, html: cards()[4].querySelector('[data-part="kb-result"]').innerHTML };
+    result = { onLoad, opened, first, resultHtml, hasPre, back, broken3, malformed, fresh };
+    break;
+  }
   case 'proposals': {
     let finishSave = null;
     const long = ['@@ -1,3 +1,20 @@', ' keep', '-old line', ...Array.from({ length: 17 }, (_, i) => `+new ${i}`)].join('\n');

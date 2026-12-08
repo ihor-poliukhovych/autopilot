@@ -3,6 +3,7 @@ import { h, clear, toast, emptyState, ago } from './dom.js';
 import { btn } from './buttons.js';
 import { savedText } from './kb-updates.js';
 import { renderEditAccept } from './knowledge-editor.js';
+import { renderMarkdown } from './taskedit-editor.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/kb/proposals`;
 
@@ -21,6 +22,16 @@ export function diffLines(proposal) {
     else if (line.startsWith('-') && !line.startsWith('---')) kind = 'del';
     return h('span', { class: 'ln ' + kind }, (added ? '+' : '') + line);
   });
+}
+
+/** The lines of a stored diff that can still be read when it does not apply: hunk headers and added lines. */
+export function readableLines(diff) {
+  return diffLines({ kind: 'ChangeEntry', diff }).filter(l => l.className === 'ln hunk' || l.className === 'ln add');
+}
+
+/** Markdown text without its front matter block, for the rendered Result view. */
+export function bodyOf(text) {
+  return String(text ?? '').replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
 }
 
 /** The title of a new entry's text: its front matter title, else its first heading, else null. */
@@ -57,6 +68,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
   const list = h('div', { class: 'kb-props', 'data-part': 'kb-proposals' });
   let open = null;
   let items = [];
+  const views = new Map(); // proposal id to 'changes' or 'result'
 
   // Accepting commits and pushes to the knowledge pull request, which can take many seconds: the item says so at once,
   // and every Accept and Reject waits until it is done, so two saves never race on the branch.
@@ -176,13 +188,35 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
       actions);
     let diff = null;
     if (isOpen) {
-      const long = lines.length > DIFF_PREVIEW;
-      const pre = h('pre', { class: 'kb-diff', id: diffId }, ...(long ? lines.slice(0, DIFF_PREVIEW) : lines));
-      const all = long ? btn({
-        label: `Show all ${lines.length} lines`, kind: 'text', attrs: { 'data-part': 'kb-show-all' },
-        onclick: ev => { clear(pre); pre.append(...lines); ev.currentTarget.remove(); },
-      }) : null;
-      diff = h('div', { class: 'kb-prop-diff' }, pre, all ? h('div', { class: 'kb-prop-more' }, all) : null);
+      const isNew = p.kind === 'NewEntry';
+      const broken = blocked && isChange;
+      const resultText = isNew ? p.content : (!blocked && typeof p.result === 'string' ? p.result : null);
+      const view = resultText === null ? 'changes' : isNew ? 'result' : (views.get(p.id) || 'changes');
+      const shown = broken ? readableLines(p.diff ?? p.content) : lines;
+      const tab = (name, label) => h('button', {
+        type: 'button', class: 'kb-prop-tab' + (view === name ? ' on' : ''), 'data-part': `kb-view-${name}`, 'aria-pressed': String(view === name),
+        onclick: () => { views.set(p.id, name); draw(); list.querySelector(`section[data-id="${p.id}"] [data-part="kb-view-${name}"]`)?.focus(); },
+      }, label);
+      const tabs = !isNew && resultText !== null
+        ? h('div', { class: 'kb-prop-tabs', role: 'group', 'aria-label': 'View of the proposal' }, tab('changes', 'Changes'), tab('result', 'Result')) : null;
+      let body;
+      let more = null;
+      if (view === 'result') {
+        body = h('div', { class: 'kb-prop-result md', id: diffId, 'data-part': 'kb-result' });
+        body.innerHTML = renderMarkdown(bodyOf(resultText));
+      } else {
+        const long = shown.length > DIFF_PREVIEW;
+        const pre = h('pre', { class: 'kb-diff', id: diffId }, ...(long ? shown.slice(0, DIFF_PREVIEW) : shown));
+        body = pre;
+        more = long ? btn({
+          label: `Show all ${shown.length} lines`, kind: 'text', attrs: { 'data-part': 'kb-show-all' },
+          onclick: ev => { clear(pre); pre.append(...shown); ev.currentTarget.remove(); },
+        }) : null;
+      }
+      const note = broken
+        ? h('p', { class: 'muted small kb-prop-note', 'data-part': 'kb-broken-note' }, 'This change does not apply as it is. Only its hunk headers and added lines are shown.')
+        : blocked && isNew ? h('p', { class: 'muted small kb-prop-note', 'data-part': 'kb-broken-note' }, 'This entry cannot be accepted as it is. Its proposed text is shown.') : null;
+      diff = h('div', { class: 'kb-prop-diff' }, tabs, note, body, more ? h('div', { class: 'kb-prop-more' }, more) : null);
     }
     return h('section', { class: 'kb-prop' + (isOpen ? ' open' : ''), 'data-id': p.id, 'data-part': 'kb-proposal', 'aria-busy': mine ? 'true' : null }, bar, diff);
   }
