@@ -152,6 +152,29 @@ public sealed class ScheduleApiTests
         Assert.Equal(1, after.GetProperty("importable").GetInt32());
     }
 
+    [Fact]
+    public async Task The_list_mirrors_the_claude_app_tasks_read_only_and_writes_nothing()
+    {
+        await using var ui = await WithProjectAsync();
+        var runs = Path.Combine(ui.RepoFolder, ".claude", "autopilot-runs");
+        Directory.CreateDirectory(runs);
+        var file = Path.Combine(runs, "automations.json");
+        File.WriteAllText(file, """{"exportedAt":"2026-11-20T10:00:00Z","tasks":[{"taskId":"one-task","title":"One task","schedule":"At 07:00 AM","enabled":true,"runs":[{"status":"succeeded","startedAt":"2026-11-20T07:00:00Z","summary":"Done."}]},{"taskId":"two-task","title":"Two task","enabled":true},{"taskId":"three-task","title":"Three task","enabled":false}]}""");
+        var before = File.ReadAllBytes(file);
+
+        var (_, list) = await ui.GetAsync(Api);
+
+        var app = list.GetProperty("claudeApp");
+        Assert.True(app.GetProperty("stale").GetBoolean());
+        var tasks = app.GetProperty("tasks").EnumerateArray().ToList();
+        Assert.Equal(3, tasks.Count);
+        Assert.Equal("At 07:00 AM", tasks[0].GetProperty("schedule").GetString());
+        Assert.Equal("Done.", tasks[0].GetProperty("lastSummary").GetString());
+        Assert.Equal(0, tasks[1].GetProperty("runs").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, tasks[1].GetProperty("nextRunAt").ValueKind);
+        Assert.Equal(before, File.ReadAllBytes(file));
+    }
+
     [Theory]
     [InlineData("weekdays", "08:30", "weekdays 08:30")]
     [InlineData("daily", "03:00", "every day 03:00")]

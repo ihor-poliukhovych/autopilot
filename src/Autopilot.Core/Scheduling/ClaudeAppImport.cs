@@ -130,6 +130,23 @@ public sealed record SkillFile(string? Name, string? Description, string Prompt)
     }
 }
 
+/// <summary>One past run of a Claude app task as its export lists it. Every field may be missing.</summary>
+public sealed record MirrorRun(string? Status, DateTimeOffset? StartedAt, string? Summary, string? Error)
+{
+    /// <summary>"succeeded" and "running" are fine; any other status, or an error text, needs a look.</summary>
+    public bool NeedsLook => !string.IsNullOrWhiteSpace(Error)
+        || (Status is not null && !Status.Equals("succeeded", StringComparison.OrdinalIgnoreCase) && !Status.Equals("running", StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>One Claude app task for the read-only list on the Automations tab. A field the export lacks is null.</summary>
+public sealed record MirrorTask(string TaskId, string Name, string? Schedule, string? Cron, bool Enabled, DateTimeOffset? NextRunAt, DateTimeOffset? LastRunAt, int? TotalRuns, IReadOnlyList<MirrorRun> Runs, string? LastSummary);
+
+/// <summary>The read-only mirror: the tasks of the export, when it was made, and whether it is old.</summary>
+public sealed record ClaudeAppMirror(DateTimeOffset? ExportedAt, bool ExportedAtFromFile, bool Stale, IReadOnlyList<MirrorTask> Tasks)
+{
+    public static ClaudeAppMirror Empty { get; } = new(null, false, false, []);
+}
+
 /// <summary>One Claude app task as the import checklist shows it.</summary>
 public sealed record ImportCandidate(string TaskId, string Name, string? Repeat, string? At, string? CannotImport, bool Ticked, bool Imported, IReadOnlyList<string> ExtraWriteFolders, string Prompt)
 {
@@ -195,6 +212,113 @@ public sealed partial class ClaudeAppImporter(string tasksFolder, string reposit
 
     private static string? Text(JsonElement item, string name) =>
         item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+
+    /// <summary>An export older than this is shown with a note.</summary>
+    public static readonly TimeSpan StaleAfter = TimeSpan.FromDays(2);
+
+    /// <summary>How many past runs of a task the mirror keeps.</summary>
+    public const int MirrorRuns = 10;
+
+    private static readonly string[] ExportedAtNames = ["exportedAt", "exported_at", "generatedAt", "generated_at", "exportedOn", "updatedAt"];
+    private static readonly string[] RunsNames = ["runs", "recentRuns", "history"];
+    private static readonly string[] SummaryNames = ["summary", "lastSummary", "result"];
+    private static readonly string[] StartedNames = ["startedAt", "started", "startTime", "time", "lastActivityAt"];
+
+    /// <summary>
+    /// The Claude app tasks of automations.json for the read-only list, without the ones imported already. Reads only: the file is never written.
+    /// Field names are read tolerantly and every one is optional; without an <c>exportedAt</c> the file's modified time stands in for it.
+    /// </summary>
+    public ClaudeAppMirror Mirror(PromptScheduleStore store, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        try
+        {
+            if (!File.Exists(AutomationsFile))
+            {
+                return ClaudeAppMirror.Empty;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(AutomationsFile));
+            var root = doc.RootElement;
+            var exported = root.ValueKind == JsonValueKind.Object ? FirstTime(root, ExportedAtNames) : null;
+            var fromFile = exported is null;
+            exported ??= new DateTimeOffset(File.GetLastWriteTimeUtc(AutomationsFile), TimeSpan.Zero);
+            var existing = store.List();
+            var tasks = new List<MirrorTask>();
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("tasks", out var array) && array.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in array.EnumerateArray().Where(i => i.ValueKind == JsonValueKind.Object))
+                {
+                    var id = Text(item, "taskId");
+                    if (id is null || existing.Any(s => s.ImportedFrom == id || s.Id == id))
+                    {
+                        continue;
+                    }
+
+                    var runs = MirrorRunsOf(item);
+                    tasks.Add(new MirrorTask(id, Text(item, "title") ?? id, Text(item, "schedule"), Text(item, "cronExpression"),
+                        item.TryGetProperty("enabled", out var on) && on.ValueKind == JsonValueKind.True,
+                        FirstTime(item, ["nextRunAt", "nextRun"]), FirstTime(item, ["lastRunAt", "lastRun"]) ?? runs.FirstOrDefault()?.StartedAt,
+                        item.TryGetProperty("totalRuns", out var total) && total.ValueKind == JsonValueKind.Number && total.TryGetInt32(out var n) ? n : null,
+                        runs, FirstText(item, SummaryNames) ?? runs.Select(r => r.Summary).FirstOrDefault(t => t is not null)));
+                }
+            }
+
+            return new ClaudeAppMirror(exported, fromFile, now - exported.Value > StaleAfter, tasks);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return ClaudeAppMirror.Empty;
+        }
+    }
+
+    /// <summary>The last runs, newest first (by start time when it is there, else the export's own order, which is newest first).</summary>
+    private static List<MirrorRun> MirrorRunsOf(JsonElement task)
+    {
+        foreach (var name in RunsNames)
+        {
+            if (!task.TryGetProperty(name, out var array) || array.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            var runs = array.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object)
+                .Select(r => new MirrorRun(Text(r, "status") ?? Text(r, "state"), FirstTime(r, StartedNames), FirstText(r, SummaryNames), Text(r, "error")))
+                .ToList();
+            return [.. (runs.All(r => r.StartedAt is not null) ? runs.OrderByDescending(r => r.StartedAt) : runs.AsEnumerable()).Take(MirrorRuns)];
+        }
+
+        return [];
+    }
+
+    private static string? FirstText(JsonElement item, string[] names) =>
+        names.Select(n => Text(item, n)).FirstOrDefault(t => !string.IsNullOrWhiteSpace(t));
+
+    /// <summary>The first of the names that holds a time: an ISO text, or a number of Unix seconds or milliseconds.</summary>
+    private static DateTimeOffset? FirstTime(JsonElement item, string[] names)
+    {
+        foreach (var name in names)
+        {
+            if (!item.TryGetProperty(name, out var value))
+            {
+                continue;
+            }
+
+            if (value.ValueKind == JsonValueKind.String
+                && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed))
+            {
+                return parsed;
+            }
+
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) && number > 0)
+            {
+                return number > 100_000_000_000 ? DateTimeOffset.FromUnixTimeMilliseconds(number) : DateTimeOffset.FromUnixTimeSeconds(number);
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>True when the task is still on in the Claude app, as automations.json says.</summary>
     public bool StillOn(string taskId) => ReadTasks().Any(t => t.TaskId == taskId && t.Enabled);

@@ -93,10 +93,32 @@ public sealed class ScheduleOperations(WebUiOptions options)
             needsLook = rows.Count(r => r.NeedsLook),
             mcpServers = McpServerNames(scope),
             importable = importer.Pending(store).Count,
+            claudeApp = ClaudeAppView(importer.Mirror(store, at)),
             pool = pool is null ? null : new { name = "Pool run", when = pool.Plan.When, installed = pool.InstalledInOs, nextRun = pool.Next, lastStartedAt = pool.LastStartedAt, href = $"#/p/{scope.Project.Key}/pool" },
             schedules = ordered.Select(r => r.View(false)).ToList(),
         };
     }
+
+    /// <summary>The read-only list of Claude app tasks: no button changes them; a missing field is null and the page says "not in the export".</summary>
+    private static object ClaudeAppView(ClaudeAppMirror mirror) => new
+    {
+        exportedAt = mirror.ExportedAt,
+        exportedAtFromFile = mirror.ExportedAtFromFile,
+        stale = mirror.Stale,
+        tasks = mirror.Tasks.Select(t => new
+        {
+            taskId = t.TaskId,
+            name = t.Name,
+            schedule = t.Schedule,
+            cron = t.Cron,
+            enabled = t.Enabled,
+            nextRunAt = t.NextRunAt,
+            lastRunAt = t.LastRunAt,
+            totalRuns = t.TotalRuns,
+            lastSummary = t.LastSummary,
+            runs = t.Runs.Select(r => new { status = r.Status, startedAt = r.StartedAt, summary = r.Summary, error = r.Error, needsLook = r.NeedsLook }).ToList(),
+        }).ToList(),
+    };
 
     public object Get(ProjectScope scope, string id, DateTimeOffset? now = null)
     {
