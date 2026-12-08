@@ -38,6 +38,10 @@ public sealed record MoveBody(int Position);
 
 public sealed record LimitBody(int? Limit, bool? Resume = null);
 
+public sealed record LinkBody(string? Task, string? DependsOn, string? Reason);
+
+public sealed record LinksBody(IReadOnlyList<LinkBody>? Links);
+
 public sealed record ScheduleBody(string? At, int? Limit, bool Confirmed, string? Repeat = null, string? Until = null, bool? Unattended = null);
 
 public sealed record DecisionBody(string? Decision);
@@ -359,6 +363,9 @@ internal static class Endpoints
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
         pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false) });
         pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false) });
+        pool.MapPost("/group/{id:int}/link-plan", (string key, int id, ProjectScopes p, PoolOperations o) => o.StartLinkPlan(p.Get(key), id));
+        pool.MapGet("/group/{id:int}/link-plan/{token}", (string key, int id, string token, ProjectScopes p, PoolOperations o) => o.LinkPlan(p.Get(key), id, token));
+        pool.MapPost("/group/{id:int}/links", (string key, int id, LinksBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ApplyLinksAsync(p.Get(key), id, b.Links, ct));
         pool.MapGet("/group/{id:int}/summary", (string key, int id, ProjectScopes p, PoolOperations o) => o.GroupSummary(p.Get(key), id));
         pool.MapGet("/schedule",(string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
         pool.MapPost("/schedule/plan", (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>

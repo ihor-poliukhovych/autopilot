@@ -176,6 +176,36 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
     try { s = await get(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/summary`); }
     catch (e) { toast(e.message, true); return; }
     const st = s.settings;
+    // "Propose links" (#823): one read-only planner run; each proposal is a checkbox, and only the checked ones are added on Confirm.
+    proposals = [];
+    const proposalBox = h('div', { class: 'stack', 'data-part': 'link-proposals' });
+    const proposeLinks = async button => {
+      await busy(button, async () => {
+        clear(proposalBox);
+        proposals = [];
+        const url = `${base(key)}/pool/group/${encodeURIComponent(group.id)}/link-plan`;
+        let r;
+        try {
+          const { token } = await post(url, {});
+          r = await get(`${url}/${encodeURIComponent(token)}`);
+          while (r.state === 'running') {
+            await new Promise(done => setTimeout(done, 1500));
+            r = await get(`${url}/${encodeURIComponent(token)}`);
+          }
+        } catch (e) { toast(e.message, true); return; }
+        if (r.state === 'failed') { proposalBox.append(h('p', { class: 'muted', 'data-part': 'link-error' }, `The planner gave no answer: ${r.error}`)); return; }
+        if (!r.links.length && !r.refused.length) proposalBox.append(h('p', { class: 'muted', 'data-part': 'link-none' }, "No task needs another one's code. Nothing to link."));
+        for (const link of r.links) {
+          const box = h('input', { type: 'checkbox', checked: true, 'data-link': `${link.task}>${link.dependsOn}`, 'aria-label': `Task ${link.task} depends on task ${link.dependsOn}` });
+          proposals.push({ link, box });
+          proposalBox.append(h('label', { class: 'row link-proposal' }, box,
+            h('span', {}, h('strong', {}, `#${link.task} depends on #${link.dependsOn}`), ' ', h('span', { class: 'muted' }, link.reason))));
+        }
+        for (const link of r.refused) {
+          proposalBox.append(h('p', { class: 'muted link-refused', 'data-part': 'link-refused' }, `Refused: #${link.task} depends on #${link.dependsOn}. ${link.why}`));
+        }
+      });
+    };
     const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
     form.append(h('section', { class: 'card stack', 'data-part': 'group-run-summary' },
       h('h3', {}, `Run pool for group #${s.groupId}`),
@@ -187,14 +217,23 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       row('Stops at usage', `${st.stopAtUsagePercent}%`),
       row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
       s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
+      group.readOnly || s.openCount < 2 ? null : h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'bt', 'data-action': 'propose-links', onclick: ev => proposeLinks(ev.currentTarget) }, 'Propose links')),
+      proposalBox,
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'bt p', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
         h('button', { type: 'button', class: 'bt', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
   };
 
   // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
+  let proposals = [];
   const confirmRun = async () => {
     try {
+      const checked = proposals.filter(p => p.box.checked).map(p => p.link);
+      if (checked.length) {
+        const r = await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/links`, { links: checked });
+        for (const x of r.refused || []) toast(`Link #${x.task} to #${x.dependsOn} was refused: ${x.why}`, true);
+      }
       await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, {});
       toast('Pool started for this group.');
       clear(form);

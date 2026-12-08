@@ -1617,10 +1617,65 @@ public sealed class PoolOperations(WebUiOptions options)
             throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
         }
 
-        return Start(scope, limit, resume, open, GroupBranch(scope, groupId));
+        // Autopilot mode: the run first lets the master propose and add depends-on links between these tasks (#823).
+        var link = scope.LocalTasks is not null && open.Count > 1 && new PoolStateStore(scope.Workspace, scope.Project.Key).AutopilotMode() == true ? open : null;
+        return Start(scope, limit, resume, open, GroupBranch(scope, groupId), link);
     }
 
-    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null)
+    /// <summary>The open tasks of a group, by their pool ids, for the link planner. Local projects only: the labels are written into the task.</summary>
+    private IReadOnlyList<string> OpenGroupIds(ProjectScope scope, int groupId)
+    {
+        if (scope.LocalTasks is null)
+        {
+            throw new ConflictException("Links can be proposed for a project's own task list only; the tasks of this project live in a tracker.");
+        }
+
+        var (roots, poolId) = GroupTree(scope);
+        var group = FindGroup(roots, groupId, poolId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+        return [.. GroupSelection.OpenLeaves(group).Select(poolId)];
+    }
+
+    /// <summary>
+    /// "Propose links" of the group summary (#823): starts one read-only planner run over the open tasks of the group in the
+    /// background and returns the token the result is read under. Changes no task.
+    /// </summary>
+    public object StartLinkPlan(ProjectScope scope, int groupId)
+    {
+        var ids = OpenGroupIds(scope, groupId);
+        if (ids.Count < 2)
+        {
+            throw new ConflictException("A group needs at least two open tasks to have links between them.");
+        }
+
+        var token = LinkPlanStore.NewToken();
+        new LinkPlanStore(scope.Workspace, scope.Project.Key).Begin(token);
+        List<string> args = [.. options.Program.Arguments, "pool", "link-plan", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root,
+            "--ids", string.Join(',', ids), "--token", token];
+        options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
+        return new { token };
+    }
+
+    /// <summary>The state of a planner run: running, done with proposals and refusals, or failed.</summary>
+    public LinkPlanResult LinkPlan(ProjectScope scope, int groupId, string token)
+    {
+        _ = OpenGroupIds(scope, groupId);
+        return LinkPlanStore.IsToken(token) ? new LinkPlanStore(scope.Workspace, scope.Project.Key).Read(token) ?? throw new NotFoundException("There is no such planner run.")
+            : throw new ArgumentException("Not a link plan token.");
+    }
+
+    /// <summary>
+    /// Confirm of the proposed links: adds each checked link as a <c>depends-on:N</c> label. The code check runs again against the
+    /// labels the tasks have now, so a link that would close a circle is refused and not added.
+    /// </summary>
+    public async Task<object> ApplyLinksAsync(ProjectScope scope, int groupId, IReadOnlyList<LinkBody>? links, CancellationToken ct)
+    {
+        var ids = OpenGroupIds(scope, groupId);
+        var plan = await new LinkPlanService(scope.LocalTasks!, scope.Triage)
+            .Apply((links ?? []).Select(l => new ProposedLink(l.Task ?? string.Empty, l.DependsOn ?? string.Empty, l.Reason ?? string.Empty)), ids, ct).ConfigureAwait(false);
+        return new { added = plan.Links, refused = plan.Refused };
+    }
+
+    private int Start(ProjectScope scope, int? limit, bool resume, IReadOnlyList<string>? add, string? integrationBranch = null, IReadOnlyList<string>? linkTasks = null)
     {
         if (limit is <= 0)
         {
@@ -1665,6 +1720,11 @@ public sealed class PoolOperations(WebUiOptions options)
         if (integrationBranch is not null)
         {
             args.AddRange(["--integration-branch", integrationBranch]);
+        }
+
+        if (linkTasks is { Count: > 0 })
+        {
+            args.AddRange(["--link-tasks", string.Join(',', linkTasks)]);
         }
 
         return options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder);
