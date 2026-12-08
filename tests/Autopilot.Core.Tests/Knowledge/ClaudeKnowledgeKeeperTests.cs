@@ -123,7 +123,7 @@ public sealed class ClaudeKnowledgeKeeperTests : IDisposable
         using (var connection = ws.Open())
         using (var command = connection.CreateCommand())
         {
-            command.CommandText = "ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; ALTER TABLE pool_parked DROP COLUMN code; ALTER TABLE pool_decisions DROP COLUMN chosen_option; ALTER TABLE pool_decisions DROP COLUMN options_json; ALTER TABLE pool_decisions DROP COLUMN carried_from; DELETE FROM schema_version WHERE version >= 24;";
+            command.CommandText = "ALTER TABLE kb_proposals DROP COLUMN base_commit; ALTER TABLE kb_proposals DROP COLUMN revision; ALTER TABLE kb_proposals DROP COLUMN edited; ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; ALTER TABLE pool_parked DROP COLUMN code; ALTER TABLE pool_decisions DROP COLUMN chosen_option; ALTER TABLE pool_decisions DROP COLUMN options_json; ALTER TABLE pool_decisions DROP COLUMN carried_from; DELETE FROM schema_version WHERE version >= 24;";
             command.ExecuteNonQuery();
         }
 

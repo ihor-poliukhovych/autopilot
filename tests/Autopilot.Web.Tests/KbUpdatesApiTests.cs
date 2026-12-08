@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Text.Json;
 using Autopilot.Core.Knowledge;
 
 namespace Autopilot.Web.Tests;
@@ -351,5 +352,164 @@ public sealed class KbUpdatesApiTests
         Assert.Equal(HttpStatusCode.Created, status);
         Assert.Equal("working-tree", body.GetProperty("update").GetProperty("mode").GetString());
         Assert.True(File.Exists(Path.Combine(ui.RepoFolder, Path1)));
+    }
+
+    // ----- #835: refresh an out-of-date proposal, Edit and accept -----
+
+    private const string Original = "# A\n\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\n";
+    private const string StaleDiff = "@@ -3,2 +3,2 @@\n-one\n+ONE\n two\n";
+    private const string Props = "/api/projects/demo/kb/proposals";
+
+    private static void Commit(Repo repo, string text)
+    {
+        var full = Path.Combine(repo.Folder, Path1);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, text);
+        Git(repo.Folder, "add", "--all");
+        Git(repo.Folder, "commit", "-q", "-m", "docs: change a");
+    }
+
+    // A file at its base version, a proposal written against it, then the file changed on main.
+    private static async Task<(UiFixture Ui, Repo Repo, FakePullRequests Prs, KbProposal Proposal)> StaleAsync(string current, string diff = StaleDiff, string reason = "Task 5 changed it.")
+    {
+        var (ui, repo, prs) = await StartAsync();
+        Commit(repo, Original);
+        var proposal = new KbProposalStore(ui.Workspace, "demo").Add(new KbProposal(KbProposalKind.ChangeEntry, Path1, diff, ["5"], reason))!;
+        Commit(repo, current);
+        return (ui, repo, prs, proposal);
+    }
+
+    [Fact]
+    public async Task A_stale_change_that_merges_cleanly_becomes_acceptable_after_Refresh_and_Accept_writes_the_merged_text_to_the_branch()
+    {
+        var (ui, repo, _, proposal) = await StaleAsync(Original.Replace("two", "TWO", StringComparison.Ordinal).Replace("ten", "TEN", StringComparison.Ordinal).Replace("# A", "# Alpha", StringComparison.Ordinal));
+        await using var _ = new GitCleanup(ui);
+        var (_, before) = await ui.GetAsync(Props);
+        Assert.Equal(JsonValueKind.String, before[0].GetProperty("cannotApply").ValueKind);
+
+        var (status, refreshed) = await ui.PostAsync($"{Props}/{proposal.Id}/refresh");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("merged", refreshed.GetProperty("refresh").GetString());
+        Assert.Equal(JsonValueKind.Null, refreshed.GetProperty("cannotApply").ValueKind);
+        Assert.Equal(2, refreshed.GetProperty("revision").GetInt32());
+        Assert.NotEqual(JsonValueKind.Null, refreshed.GetProperty("refreshedAt").ValueKind);
+        var (_, list) = await ui.GetAsync(Props);
+        Assert.Equal(JsonValueKind.Null, list[0].GetProperty("cannotApply").ValueKind);
+        // Refresh wrote no knowledge file.
+        Assert.DoesNotContain("ONE", File.ReadAllText(Path.Combine(repo.Folder, Path1)));
+
+        var (accepted, _) = await ui.PostAsync($"{Props}/{proposal.Id}/accept");
+
+        Assert.Equal(HttpStatusCode.OK, accepted);
+        var written = Git(repo.Remote, "show", $"{Branch}:{Path1}");
+        Assert.Contains("# Alpha", written);
+        Assert.Contains("ONE", written);
+        Assert.Contains("TEN", written);
+        Assert.Contains("TWO", written);
+    }
+
+    [Fact]
+    public async Task A_conflicting_change_stays_unchanged_on_Refresh_and_Edit_and_accept_commits_the_edited_text()
+    {
+        var (ui, repo, _, proposal) = await StaleAsync(Original.Replace("one", "uno", StringComparison.Ordinal));
+        await using var _ = new GitCleanup(ui);
+
+        var (status, outcome) = await ui.PostAsync($"{Props}/{proposal.Id}/refresh");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("conflict", outcome.GetProperty("refresh").GetString());
+        Assert.Equal(StaleDiff, new KbProposalStore(ui.Workspace, "demo").Get(proposal.Id)!.Content);
+        var (_, list) = await ui.GetAsync(Props);
+        Assert.True(list[0].GetProperty("conflict").GetBoolean());
+
+        var (_, edit) = await ui.GetAsync($"{Props}/{proposal.Id}/edit");
+        Assert.Contains("uno", edit.GetProperty("text").GetString());
+        Assert.Equal(["ONE"], edit.GetProperty("addedLines").EnumerateArray().Select(e => e.GetString()));
+        var edited = edit.GetProperty("text").GetString()!.Replace("uno", "UNO!", StringComparison.Ordinal);
+
+        var (saved, body) = await ui.PostAsync($"{Props}/{proposal.Id}/edit-accept", new { text = edited, version = edit.GetProperty("version").GetString() });
+
+        Assert.Equal(HttpStatusCode.OK, saved);
+        Assert.Equal("accepted", body.GetProperty("status").GetString());
+        Assert.Contains("UNO!", Git(repo.Remote, "show", $"{Branch}:{Path1}"));
+        var done = new KbProposalStore(ui.Workspace, "demo").Get(proposal.Id)!;
+        Assert.True(done.Edited);
+        Assert.Equal(KbProposalStatus.Accepted, done.Status);
+    }
+
+    [Fact]
+    public async Task A_malformed_diff_lists_its_added_lines_and_Refresh_reports_malformed()
+    {
+        var (ui, _, _, proposal) = await StaleAsync(Original.Replace("ten", "TEN", StringComparison.Ordinal), "@@ -3,1 +3,1 @@\n?oops\n+added line\n");
+        await using var _ = new GitCleanup(ui);
+
+        var (_, list) = await ui.GetAsync(Props);
+        Assert.True(list[0].GetProperty("malformed").GetBoolean());
+        Assert.Equal(["added line"], list[0].GetProperty("addedLines").EnumerateArray().Select(e => e.GetString()));
+
+        var (status, outcome) = await ui.PostAsync($"{Props}/{proposal.Id}/refresh");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("malformed", outcome.GetProperty("refresh").GetString());
+    }
+
+    [Fact]
+    public async Task Edit_and_accept_with_a_stale_version_is_a_409_and_empty_text_is_a_400_and_nothing_is_written()
+    {
+        var (ui, repo, _, proposal) = await StaleAsync(Original.Replace("one", "uno", StringComparison.Ordinal));
+        await using var _ = new GitCleanup(ui);
+
+        var (stale, _) = await ui.PostAsync($"{Props}/{proposal.Id}/edit-accept", new { text = "x\n", version = "old" });
+        var (empty, _) = await ui.PostAsync($"{Props}/{proposal.Id}/edit-accept", new { text = " ", version = "old" });
+
+        Assert.Equal(HttpStatusCode.Conflict, stale);
+        Assert.Equal(HttpStatusCode.BadRequest, empty);
+        Assert.Equal(KbProposalStatus.Pending, new KbProposalStore(ui.Workspace, "demo").Get(proposal.Id)!.Status);
+        Assert.DoesNotContain(Branch, Git(repo.Remote, "for-each-ref", "refs/heads"));
+    }
+
+    [Fact]
+    public async Task Refresh_of_a_new_entry_is_a_400_and_one_with_no_earlier_version_is_a_409_that_changes_nothing()
+    {
+        var (ui, repo, _) = await StartAsync();
+        await using var _ = new GitCleanup(ui);
+        var store = new KbProposalStore(ui.Workspace, "demo");
+        var fresh = store.Add(new KbProposal(KbProposalKind.NewEntry, Path1, "# N\n", ["1"]))!;
+        Commit(repo, Original);
+        // Written long before any commit of the file, so no earlier version exists.
+        var old = new KbProposalStore(ui.Workspace, "demo", () => new DateTimeOffset(2000, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var orphan = old.Add(new KbProposal(KbProposalKind.ChangeEntry, Path1, "@@ -3,1 +3,1 @@\n-was here\n+zzz\n", ["1"]), null, "")!;
+
+        var (newEntry, _) = await ui.PostAsync($"{Props}/{fresh.Id}/refresh");
+        var (missing, _) = await ui.PostAsync($"{Props}/999/refresh");
+
+        Assert.Equal(HttpStatusCode.BadRequest, newEntry);
+        Assert.Equal(HttpStatusCode.NotFound, missing);
+        Assert.Equal(HttpStatusCode.Conflict, (await ui.PostAsync($"{Props}/{orphan.Id}/refresh")).Status);
+        Assert.Equal(orphan.Content, store.Get(orphan.Id)!.Content);
+    }
+
+    [Fact]
+    public async Task Reject_works_on_out_of_date_conflict_malformed_and_refreshed_proposals()
+    {
+        var (ui, repo, _, stale) = await StaleAsync(Original.Replace("one", "uno", StringComparison.Ordinal));
+        await using var _ = new GitCleanup(ui);
+        var store = new KbProposalStore(ui.Workspace, "demo");
+        var conflict = stale;
+        await ui.PostAsync($"{Props}/{conflict.Id}/refresh");
+        var malformed = store.Add(new KbProposal(KbProposalKind.ChangeEntry, Path1, "@@ -3,1 +3,1 @@\n?oops\n", ["5"]))!;
+        Commit(repo, Original.Replace("one", "uno", StringComparison.Ordinal).Replace("ten", "TEN", StringComparison.Ordinal));
+        var refreshable = store.Add(new KbProposal(KbProposalKind.ChangeEntry, Path1, "@@ -6,1 +6,1 @@\n-four\n+FOUR\n", ["5"]))!;
+        store.Refresh(refreshable.Id, "@@ -6,1 +6,1 @@\n-four\n+FOUR\n", "abc");
+
+        foreach (var p in new[] { conflict, malformed, refreshable })
+        {
+            var (status, body) = await ui.PostAsync($"{Props}/{p.Id}/reject");
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.Equal("rejected", body.GetProperty("status").GetString());
+        }
+
+        Assert.Empty((await ui.GetAsync(Props)).Body.EnumerateArray());
     }
 }

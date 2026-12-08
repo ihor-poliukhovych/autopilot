@@ -559,6 +559,11 @@ public static class ConfigLoader
             problems.Add($"pool.selfCheckMinutes is {pool.SelfCheckMinutes}. Use a number of {PoolConfig.MinSelfCheckMinutes} or more.");
         }
 
+        if (config.Triage is { AutoRetriageMax: < 0 } triage)
+        {
+            problems.Add($"triage.autoRetriageMax is {triage.AutoRetriageMax}. Use 0 (none) or a positive number.");
+        }
+
         if (pool.MaxWaitingForYou < 0)
         {
             problems.Add($"pool.maxWaitingForYou is {pool.MaxWaitingForYou}. Use 0 (off) or a positive number.");

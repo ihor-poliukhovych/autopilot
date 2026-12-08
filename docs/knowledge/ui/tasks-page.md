@@ -3,8 +3,8 @@ title: The Tasks page (table, filters, Task tab)
 kind: feature
 tags: [ui, tasks, table, groups, panel, filters]
 status: current
-updated: 2026-12-05
-sources: [436, 399, 567, 572, 'D-068', 'D-086']
+updated: 2026-12-08
+sources: [436, 399, 567, 572, 842, 'D-068', 'D-086']
 roles: [implementer, reviewer]
 ---
 # The Tasks page
@@ -126,6 +126,15 @@ A verdict stores the triage prompt version (`PromptVersion` in `TriageRecord`, a
 `TriagePromptVersion`). When the version differs (or the record has none) the task is **Stale triage**: the row shows the chip,
 `triage.stale` is true and `triage.rulesChanged` says why, and the stats strip / Triage chip filter "Stale triage" finds them.
 `autopilot triage <id>` goes through the same pipeline and saves its verdict with the current version.
+
+**Automatic re-triage (task 842).** Staleness keeps this meaning: only a changed triage prompt version makes a triage stale;
+saving settings or rules files does not. The last version a project saw is kept in the workspace settings
+(`triage.seenPromptVersion.<project>`). The first time the site starts (`AutoRetriageWatcher`) or the pool starts
+(`InboxCommand.QueueAutoRetriageAsync`) with another version, and the project has stale needs-human items, one job of kind
+`retriage-stale` runs `autopilot inbox retriage-stale`. It triages the items one at a time (`StaleTriageRetrier`), at most
+`triage.autoRetriageMax` (default 20), each costing one agent run of the daily `pool.budget.maxAgentRuns`; when that is used up
+it stops and the rest stay stale for the manual Re-triage. Agent-ready items and fresh triages are never touched.
+`triage.autoRetriageOnRulesChange: false` turns it off (the version still counts as seen). The job shows in the job list.
 
 **New task** (`showAddForm`): after Add task succeeds the form is cleared and closed (a second press while it posts is ignored)
 and the toast stays. A task with no verdict shows a **Run triage** button in its Triage cell.
