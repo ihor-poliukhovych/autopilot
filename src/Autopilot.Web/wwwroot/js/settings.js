@@ -296,7 +296,7 @@ export async function render({ view, key, refreshState }) {
 
   /** Adds defaults and badges to the wizard fields of a section and moves the rare ones under "More options". */
   function decorate(sectionId, root) {
-    const grid = root.querySelector('.form-grid');
+    const grid = root.matches('.form-grid') ? root : root.querySelector('.form-grid');
     const more = h('details', { class: 'set-more' }, h('summary', {}, 'More options'));
     for (const rule of rulesOf(sectionId)) {
       const f = [...root.querySelectorAll('label.field')].find(l => { const s = l.querySelector('.lbl'); return s && s.textContent === rule.label; });
