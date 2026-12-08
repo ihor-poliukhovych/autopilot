@@ -99,6 +99,22 @@ public sealed class TasksButtonRulesTests
     }
 
     [Fact]
+    public void A_tracker_group_offers_no_write_action_only_the_run_of_its_open_tasks()
+    {
+        var r = Run("""
+            const g = { id: 10, counts: { done: 0, inProgress: 0, needsYou: 0, notStarted: 1 }, closed: false, readOnly: true, children: [{ id: 1, counts: null, closed: false, children: [] }] };
+            const items = [{ id: '1', triage: { label: 'agent-ready' }, inPool: false }];
+            const x = m.groupModel(g, items, { readOnly: true });
+            const y = m.groupModel({ ...g, closed: true }, items, { readOnly: true });
+            console.log(JSON.stringify({ menu: x.menu.map(i => i.action), primary: x.primary && x.primary.action, closed: y.menu.map(i => i.action) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["run-pool-group"], Strings(v.GetProperty("menu")));
+        Assert.Equal("add-ready", v.GetProperty("primary").GetString());
+        Assert.Empty(Strings(v.GetProperty("closed")));
+    }
+
+    [Fact]
     public void The_Select_bar_is_blue_only_when_Add_to_the_pool_fits_every_row_and_Triage_again_is_always_in_the_menu()
     {
         var r = Run("""

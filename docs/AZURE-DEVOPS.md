@@ -182,6 +182,17 @@ name is an error and imports nothing.
 So a person decides which items the agent may look at by adding the tag `autopilot`.
 The name is chosen so that it does not start with the triage tag prefix `autopilot:`.
 
+### Groups: epic and feature (read only)
+
+The Tasks page of a tracker project groups the work items under their parents (ADR 0094). Autopilot reads one link type
+for this: `System.LinkTypes.Hierarchy-Reverse` (the parent of an item), through the field `System.Parent`. It reads the
+parent of each item the query returns, then the parent of that parent, up to six levels, even when the query itself does not
+return them. Those parents are imported as read-only group rows (epic, feature) and never run as tasks. Other link types
+(related, pull request, commit) do not affect the tree. When an item moves to another feature in Azure DevOps, the next
+read moves it in the tree. An item without a known parent stays under "Ungrouped". Autopilot writes nothing to the tracker
+for this, and the groups cannot be changed in Autopilot (no Move, no New sub-group); "Run N open" for a group takes its
+open items.
+
 ### Done states
 
 A team's process often has states that mean "the work is finished" which the query does not exclude: a

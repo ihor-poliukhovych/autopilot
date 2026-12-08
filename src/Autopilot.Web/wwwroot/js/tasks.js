@@ -206,7 +206,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
     const status = await get(`${base(key)}/pool/status`).catch(() => null);
     if (status && status.settings && status.settings.integrationEnabled === false) integration = false;
   }
-  const model = groupModel(group, list, { integration, canMove: targets.length > 0 });
+  const model = groupModel(group, list, { integration, canMove: targets.length > 0, readOnly: !!group.readOnly });
   const act = async (action, button) => {
     switch (action) {
       case 'new-task': return openForm('New task in this group', true, createIn);
@@ -265,7 +265,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
           h('span', { class: 'tree-title' }, ch.title),
           h('span', { class: `group-state ${cls}`, 'data-part': 'group-child-state' }, word));
       }),
-      h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
+      group.readOnly ? null : h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
 }
 
 // The segmented triage filter (task 646): plain words; a verdict from older rules is the small refresh mark of the row, not a segment.
@@ -432,7 +432,7 @@ async function renderList(ctx, sel, select) {
     }
     // One blue action that fits every ticked row, the rest in ⋯, a quiet Clear (#860, selectModel).
     const byId = new Map(((data && data.items) || []).map(i => [String(i.id), i]));
-    const model = selectModel([...selected].map(id => byId.get(String(id)) || null), { groups: groups.length > 0 });
+    const model = selectModel([...selected].map(id => byId.get(String(id)) || null), { groups: groups.length > 0 && !!data.localTasks });
     const picker = h('select', { 'aria-label': 'Move to group', hidden: true },
       h('option', { value: '' }, 'Pick a group'),
       groups.map(g => h('option', { value: String(g.id) }, `#${g.id} ${g.title}`)));
