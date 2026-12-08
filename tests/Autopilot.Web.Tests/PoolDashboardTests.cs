@@ -35,48 +35,149 @@ public sealed class PoolDashboardTests
     private static (string Id, int Position)[] Moves(JsonElement r) =>
         r.GetProperty("posts").EnumerateArray().Select(p => (p.GetProperty("id").GetString()!, p.GetProperty("position").GetInt32())).ToArray();
 
-    // ----- #664: Resume now in a paused sub-status -----
+    // ----- #858: the state line next to the chip, with one step; one Resume for every pause -----
 
     [Theory]
-    [InlineData("resumeSub")]
-    [InlineData("resumeSubBudget")]
-    public void A_paused_sub_status_without_a_pause_record_offers_Resume_now_that_posts_to_resume(string scenario)
+    [InlineData("resumeSub", "infrastructure", "a tool or the network failed", "Resume (blue)")]
+    [InlineData("resumeSubBudget", "infrastructure", "the usage limit was reached", "Resume (blue)")]
+    [InlineData("resumeRecord", "infrastructure", "a tool failed", "Resume (blue)")]
+    [InlineData("resumeSubUsage", "usage-limit", "usage limit", "Resume now (blue)")]
+    [InlineData("pauseNow", "paused", "Paused by you at", "Resume (blue)")]
+    [InlineData("pausing", "pausing", "1 task finishes, no new ones start", "Resume (blue)")]
+    public void Every_pause_shows_one_sentence_and_one_Resume_that_posts_to_resume(string scenario, string state, string words, string step)
     {
         var r = Run(scenario);
-        Assert.True(r.GetProperty("sub").GetBoolean());
-        Assert.Equal(1, r.GetProperty("buttons").GetInt32());
-        Assert.EndsWith("/pool/resume", r.GetProperty("posts")[0].GetProperty("resume").GetString());
-    }
-
-    [Theory]
-    [InlineData("resumeWorking")]
-    [InlineData("resumeAccount")]
-    public void Working_or_an_account_pause_shows_no_sub_status_block(string scenario)
-    {
-        var r = Run(scenario);
-        Assert.False(r.GetProperty("sub").GetBoolean());
-        Assert.Equal(0, r.GetProperty("buttons").GetInt32());
+        Assert.Equal(state, r.GetProperty("state").GetString());
+        Assert.Contains(words, r.GetProperty("say").GetString(), StringComparison.Ordinal);
+        Assert.Equal([step], Strings(r.GetProperty("actions")));
+        Assert.Equal(1, r.GetProperty("resumes").GetInt32());
+        Assert.Equal(1, r.GetProperty("blue").GetInt32());
+        // Resume lifts the pause and starts the pool (POST /pool/resume), never the refused "Run pool".
+        Assert.Equal(["resume"], Strings(r.GetProperty("calls")));
+        Assert.Contains("pool run started", r.GetProperty("toast").GetString(), StringComparison.Ordinal);
     }
 
     [Fact]
-    public void A_pause_record_shows_only_its_own_block()
+    public void After_Pause_now_the_page_offers_Resume_and_no_Run_pool()
     {
-        var r = Run("resumeRecord");
-        Assert.False(r.GetProperty("sub").GetBoolean());
-        Assert.Equal(1, r.GetProperty("buttons").GetInt32());
+        var r = Run("pauseNow");
+        Assert.DoesNotContain("Run pool", string.Join(" ", Strings(r.GetProperty("actions"))));
+        Assert.Contains("started work is saved", r.GetProperty("say").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Pausing_keeps_Pause_now_in_the_menu()
+    {
+        Assert.Equal(["Pause now"], Strings(Run("pausing").GetProperty("menu")));
+        Assert.Empty(Strings(Run("pauseNow").GetProperty("menu")));
+    }
+
+    [Fact]
+    public void A_working_run_has_nothing_blue_Pause_outlined_and_Pause_now_in_the_menu_after_a_confirm()
+    {
+        var r = Run("running");
+        Assert.Equal("running", r.GetProperty("state").GetString());
+        Assert.StartsWith("Nothing to press", r.GetProperty("say").GetString(), StringComparison.Ordinal);
+        Assert.Equal(["Pause (outlined)"], Strings(r.GetProperty("actions")));
+        Assert.Equal(0, r.GetProperty("blue").GetInt32());
+        Assert.Equal(["Pause now"], Strings(r.GetProperty("menu")));
+        Assert.True(r.GetProperty("asked").GetBoolean());
+        Assert.Equal(["pause {}", "pause {\"now\":true}"], Strings(r.GetProperty("calls")));
+    }
+
+    [Fact]
+    public void A_signed_out_pause_has_exactly_one_Sign_in_and_the_account_link()
+    {
+        var r = Run("resumeAccount");
+        Assert.Equal("signed-out", r.GetProperty("state").GetString());
+        Assert.Equal(["Settings → account", "Sign in (blue)"], Strings(r.GetProperty("actions")));
+        Assert.Equal(1, r.GetProperty("signIns").GetInt32());
+        Assert.Equal(0, r.GetProperty("resumes").GetInt32());
+    }
+
+    [Fact]
+    public void An_empty_queue_has_one_Pick_tasks_the_blue_step()
+    {
+        var r = Run("empty");
+        Assert.Equal("empty", r.GetProperty("state").GetString());
+        Assert.Equal(["Pick tasks (blue)"], Strings(r.GetProperty("actions")));
+        Assert.Equal(1, r.GetProperty("pickTasks").GetInt32());
+    }
+
+    [Fact]
+    public void A_running_row_is_stopped_from_its_menu_after_a_confirm()
+    {
+        var r = Run("slotStop");
+        Assert.Equal(["Open in Pipeline", "Live log", "Stop this task"], Strings(r.GetProperty("items")));
+        Assert.True(r.GetProperty("asked").GetBoolean());
+        Assert.Empty(Strings(r.GetProperty("callsBefore")));
+        Assert.Equal(["stop 11"], Strings(r.GetProperty("calls")));
+    }
+
+    [Fact]
+    public void A_queued_row_is_removed_with_Undo_that_puts_it_back_in_its_place()
+    {
+        var r = Run("remove");
+        Assert.Equal(["Move to the top", "Open in Pipeline", "Remove from the pool"], Strings(r.GetProperty("items")));
+        Assert.Equal(["11", "13", "14"], Strings(r.GetProperty("idsAfterRemove")));
+        Assert.True(r.GetProperty("undo").GetBoolean());
+        Assert.Equal(["remove 12", "add 12"], Strings(r.GetProperty("calls")));
+        Assert.Equal([("12", 2)], Moves(r));
+        Assert.Equal(["11", "12", "13", "14"], Strings(r.GetProperty("ids")));
+    }
+
+    [Fact]
+    public void A_queued_row_moves_to_the_top_and_the_first_row_has_no_Move_to_the_top()
+    {
+        var r = Run("top");
+        Assert.Equal([("13", 1)], Moves(r));
+        Assert.Equal(["13", "11", "12", "14"], Strings(r.GetProperty("ids")));
+        Assert.Equal(["Open in Pipeline", "Remove from the pool"], Strings(r.GetProperty("firstItems")));
+    }
+
+    [Fact]
+    public void A_row_that_needs_a_person_has_Answer_to_the_Inbox()
+    {
+        Assert.Equal("Answer ↗ -> #/p/demo/inbox", Run("needsAnswer").GetProperty("answer").GetString());
+    }
+
+    [Fact]
+    public void Task_signals_are_a_mark_after_the_title_with_a_count_and_no_orange_list()
+    {
+        var r = Run("signals");
+        Assert.Equal("⚠", r.GetProperty("slot").GetProperty("text").GetString());
+        Assert.Equal("BUTTON", r.GetProperty("slot").GetProperty("tag").GetString());
+        Assert.Equal("no new commit for hours · 30 min ago", r.GetProperty("slot").GetProperty("title").GetString());
+        // #12 has four signals of three kinds: the repeated one counts once, with its newest time; newest first.
+        Assert.Equal("⚠ 3", r.GetProperty("queue").GetProperty("text").GetString());
+        Assert.Equal("the same finding is open again on an unchanged head · 10 min ago\n"
+            + "more than half of the budget is used and no gate passed · 60 min ago\n"
+            + "the gate started without an approve of the reviewer · 5 h ago",
+            r.GetProperty("queue").GetProperty("title").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("none").ValueKind);
+        // Hover shows the title; a click lists the signals under the mark and a second click closes them.
+        Assert.True(r.GetProperty("listHidden").GetBoolean());
+        Assert.True(r.GetProperty("listOpen").GetBoolean());
+        Assert.Equal(["no new commit for hours · 30 min ago"], Strings(r.GetProperty("listItems")));
+        Assert.True(r.GetProperty("listClosed").GetBoolean());
+        Assert.Equal(0, r.GetProperty("list").GetInt32());
+        Assert.Equal("2 warnings for tasks not in the pool Events ↓", r.GetProperty("other").GetString());
+        Assert.Equal("TaskSignal ×", r.GetProperty("filter").GetString());
+        Assert.Equal(["TaskSignal"], Strings(r.GetProperty("events")));
     }
 
     // ----- the dashboard card -----
 
     [Fact]
-    public void The_header_has_only_the_name_the_state_and_the_action()
+    public void The_header_has_the_name_the_state_one_sentence_and_one_step()
     {
-        var header = Run("dash").GetProperty("header").GetString()!;
+        var r = Run("dash");
+        var header = r.GetProperty("header").GetString()!;
         Assert.StartsWith("Pool", header);
         Assert.DoesNotContain("Updated", header); // the live indicator moved into the page header (task 654)
-        Assert.Contains("Run pool", header);
-        // started, slots, branch, final PR and merged count moved into the dashboard
-        foreach (var gone in new[] { "started", "slot", "integration/", "Final PR", "merged" }) Assert.DoesNotContain(gone, header);
+        Assert.Equal(["Run pool (blue)"], Strings(r.GetProperty("actions")));
+        // started, branch, final PR and merged count stay in the dashboard
+        foreach (var gone in new[] { "started", "integration/", "Final PR", "merged" }) Assert.DoesNotContain(gone, header);
     }
 
     [Fact]

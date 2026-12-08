@@ -569,6 +569,9 @@ public sealed class PipelineGateFixTests
         File.WriteAllText(Path.Combine(wt, "src", "Broken.cs"), "this does not compile\n");
         await repo.GitAsync("-C", wt, "add", "-A");
         await repo.GitAsync("-C", wt, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-m", "broken after green");
+        // A check failed on that commit (ADR 0058): only then does the next attempt go back to the green commit.
+        var broken = (await repo.GitAsync("rev-parse", branch + "-attempt-1")).Trim();
+        await File.WriteAllTextAsync(Path.Combine(runFolder, AutopilotPipeline.RedCommitFileName), broken);
         await repo.GitAsync("worktree", "remove", "--force", wt);
         world.SizeFails = false;
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
@@ -26,7 +27,7 @@ public static class QualityInsights
             var mine = agentRuns.Where(r => r.TaskId == id).ToList();
             var myRuns = runs.Where(r => r.WorkItemId == id).ToList();
             var merged = myRuns.Where(r => r.HumanDecision == HumanDecision.Merged).OrderByDescending(r => r.HumanDecidedAt).FirstOrDefault();
-            var facts = merged is null ? null : ReadFacts(ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), gate);
+            var facts = merged is null ? null : ReadFacts(ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), GateLimitResolver.Resolve(null, gate, LabelsOf(scope, id)));
             var costs = mine.Where(r => r.CostUsd is not null).ToList();
             tasks.Add(new QualityTask(
                 id,
@@ -65,6 +66,9 @@ public static class QualityInsights
         return QualityMetrics.Build(new QualityInput(tasks, waits, decisions, now));
     }
 
+    private static IReadOnlyList<string>? LabelsOf(ProjectScope scope, string id) =>
+        scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var number) ? local.Get(number)?.Labels : null;
+
     /// <summary>
     /// The task ids of the release selection, or null when it shows everything. Closed local tasks count too. A task
     /// whose release cannot be read (a tracker item that is not open any more) belongs to no selection.
@@ -91,25 +95,22 @@ public static class QualityInsights
         return ids.Contains;
     }
 
-    private static GateLimits LoadGate(ProjectScope scope)
+    private static GateConfig LoadGate(ProjectScope scope)
     {
         try
         {
-            var g = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Gate;
-            return new GateLimits(g.MaxFilesChanged, g.MaxSourceLinesChanged);
+            return ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Gate;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return new GateLimits(6, 150);
+            return new GateConfig();
         }
     }
-
-    private sealed record GateLimits(int MaxFiles, int MaxSourceLines);
 
     private sealed record Facts(int Lines, int Files, bool NearCap);
 
     /// <summary>Changed lines and files from the <c>gate.json</c> of the task's run folder; null when it is missing or unreadable.</summary>
-    private static Facts? ReadFacts(string folder, GateLimits limits)
+    private static Facts? ReadFacts(string folder, EffectiveGateLimits limits)
     {
         try
         {
@@ -123,7 +124,7 @@ public static class QualityInsights
             var sourceFiles = root.TryGetProperty("files", out var list) && list.ValueKind == JsonValueKind.Array
                 ? list.EnumerateArray().Count(f => !(f.TryGetProperty("test", out var t) && t.ValueKind == JsonValueKind.True))
                 : files;
-            var near = source >= limits.MaxSourceLines * NearCapShare || sourceFiles >= limits.MaxFiles * NearCapShare;
+            var near = source >= limits.MaxSourceLinesChanged * NearCapShare || sourceFiles >= limits.MaxFilesChanged * NearCapShare;
             return new Facts(source + Get("testLinesChanged"), files, near);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)

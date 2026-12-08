@@ -83,6 +83,34 @@ public sealed class PoolSelfCheckWebTests
     }
 
     [Fact]
+    public async Task The_pool_settings_view_shows_max_waiting_for_you_with_default_zero()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (ok, saved) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/pool/settings", new { selfCheckMinutes = 30 });
+
+        Assert.Equal(HttpStatusCode.OK, ok);
+        Assert.Equal(0, saved.GetProperty("maxWaitingForYou").GetInt32());
+        Assert.Equal(0, (await ui.GetAsync(Status)).Body.GetProperty("settings").GetProperty("maxWaitingForYou").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_pool_settings_view_shows_the_configured_max_waiting_for_you()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var path = Path.Combine(ui.Workspace.ProjectFolder("demo"), "autopilot.json");
+        var config = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var pool = config["pool"] as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+        pool["maxWaitingForYou"] = 3;
+        config["pool"] = pool;
+        File.WriteAllText(path, config.ToJsonString());
+
+        Assert.Equal(3, (await ui.GetAsync(Status)).Body.GetProperty("settings").GetProperty("maxWaitingForYou").GetInt32());
+    }
+
+    [Fact]
     public void A_problem_shows_once_the_line_is_left_out_while_the_banner_shows()
     {
         var pool = WwwrootFiles.Read("js/pool.js");
@@ -136,6 +164,10 @@ public sealed class PoolSelfCheckWebTests
           stored: (() => { const m = new Map(); const store = { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v) };
             s.hideCheck(store, 'demo', '2026-11-29T11:55:00Z'); return [s.hiddenCheckAt(store, 'demo'), s.hiddenCheckAt(store, 'other')]; })(),
           signalLinks: [s.signalLinkText({ inboxSignals: 2 }), s.signalLinkText({ inboxSignals: 1 }), s.signalLinkText({ inboxSignals: 0 }), s.signalLinkText({})],
+          signals: s.taskSignalMarks({ taskSignals: [
+            { taskId: '762', kind: 'same-finding', verdict: 'problem', at: '2026-11-29T11:40:00Z', facts: ['The reviewer named docs/adr/0047.md in 2 rounds'], evidence: ['runs/762/review-rounds.json'] },
+            { taskId: '700', kind: 'no-commit', verdict: 'warning', at: '2026-11-29T08:00:00Z', facts: [], evidence: [] }] }, now),
+          signalsNone: s.taskSignalMarks(st(null), now),
           storageOff: s.hiddenCheckAt({ getItem: () => { throw new Error('off'); } }, 'demo'),
         }));
         """;
@@ -208,12 +240,28 @@ public sealed class PoolSelfCheckWebTests
     [Fact]
     public void The_pool_card_counts_the_signals_of_the_Inbox_and_says_nothing_when_there_are_none()
     {
+        // #830: the Pool card links to the task signals of the Inbox.
         if (RunHarness() is not { } r) return;
         var links = r.GetProperty("signalLinks");
         Assert.Equal("2 signals in the Inbox", links[0].GetString());
         Assert.Equal("1 signal in the Inbox", links[1].GetString());
         Assert.Equal(JsonValueKind.Null, links[2].ValueKind);
         Assert.Equal(JsonValueKind.Null, links[3].ValueKind);
+    }
+
+    [Fact]
+    public void A_task_signal_is_a_mark_per_task_with_what_was_seen_and_when_in_the_title()
+    {
+        // #858: the signals are ⚠ marks on the Pool rows, keyed by task; the title says what was seen and how long ago.
+        if (RunHarness() is not { } r) return;
+        Assert.Empty(r.GetProperty("signalsNone").EnumerateObject());
+        var signals = r.GetProperty("signals");
+        Assert.Equal(1, signals.GetProperty("762").GetProperty("count").GetInt32());
+        // The harness reads Node's output in the console code page, so only the words around the "·" are compared.
+        Assert.StartsWith("the same finding is open again on an unchanged head ", signals.GetProperty("762").GetProperty("title").GetString());
+        Assert.EndsWith(" 20 min ago", signals.GetProperty("762").GetProperty("title").GetString());
+        Assert.StartsWith("no new commit for hours ", signals.GetProperty("700").GetProperty("title").GetString());
+        Assert.EndsWith(" 4 h ago", signals.GetProperty("700").GetProperty("title").GetString());
     }
 
     [Fact]
@@ -242,6 +290,7 @@ public sealed class PoolSelfCheckWebTests
         Assert.Empty(state.Parked());
         Assert.Contains("signalLinkText(status", WwwrootFiles.Read("js/pool.js"));
         Assert.DoesNotContain("pool-task-signals", WwwrootFiles.Read("js/pool.js"));
+        Assert.Contains("taskSignalMarks(status", WwwrootFiles.Read("js/pool.js"));
     }
 
     [Fact]

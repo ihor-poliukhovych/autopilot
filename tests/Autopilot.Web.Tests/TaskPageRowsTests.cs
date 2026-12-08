@@ -126,25 +126,24 @@ public sealed class TaskPageRowsTests
     }
 
     [Fact]
-    public void The_result_is_a_chip_and_the_next_action_is_a_button()
+    public void The_result_is_a_chip_and_the_note_is_text_and_the_rows_have_no_Next_button()
     {
+        // Task 853: the "Next" row went to the next-step bar; the rows only say what happened.
         var r = PipelineLiveStepsTests.RunNode("""
             const { resultRows } = await import('./taskquestions.js');
-            let clicked = 0;
-            const rows = resultRows({ result: 'Rejected by the gate', note: 'reviewer asked for changes', next: { label: 'Retry', onclick: () => { clicked++; } } });
+            const rows = resultRows({ result: 'Rejected by the gate', note: 'reviewer asked for changes', next: { label: 'Retry', onclick: () => {} } });
             const chip = find(rows, e => has(e, 'chip'))[0];
-            find(rows, e => e.attrs['data-action'] === 'result-next')[0].listeners.click();
-            const empty = resultRows({ result: '–', note: '–', next: null });
+            const empty = resultRows({ result: '–', note: '–' });
             console.log(JSON.stringify({ chip: [...chip.set].join(' '), note: text(find(rows, e => e.attrs['data-row'] === 'note')[0]),
-              button: text(find(rows, e => e.tag === 'button')[0]), clicked, emptyChips: find(empty, e => has(e, 'chip')).length, emptyButtons: find(empty, e => e.tag === 'button').length }));
+              buttons: find(rows, e => e.tag === 'button').length, next: find(rows, e => e.attrs['data-row'] === 'next').length,
+              emptyChips: find(empty, e => has(e, 'chip')).length }));
             """);
         if (r is not { } v) return;
         Assert.Equal("chip bad", v.GetProperty("chip").GetString());
         Assert.Equal("reviewer asked for changes", v.GetProperty("note").GetString());
-        Assert.Equal("Retry", v.GetProperty("button").GetString());
-        Assert.Equal(1, v.GetProperty("clicked").GetInt32());
+        Assert.Equal(0, v.GetProperty("buttons").GetInt32());
+        Assert.Equal(0, v.GetProperty("next").GetInt32());
         Assert.Equal(0, v.GetProperty("emptyChips").GetInt32());
-        Assert.Equal(0, v.GetProperty("emptyButtons").GetInt32());
     }
 
     [Fact]

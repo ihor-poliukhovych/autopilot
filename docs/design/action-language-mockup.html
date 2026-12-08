@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Action language: Settings, Pool and the task panel</title>
+<style>
+/* Tokens and .bt classes copied from src/Autopilot.Web/wwwroot/app.css. No external files: this page opens offline. */
+.light {
+  --page:#faf9f8; --surface:#ffffff; --raised:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9;
+  --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --link:#0062ad;
+  --green:#107c10; --amber:#c87d0a; --amber-text:#8a5300; --red:#c4314b; --unlit:#c8c6c4;
+  --sel:rgba(0,120,212,.08); --shadow:0 1px 2px rgba(0,0,0,.06); --pop:0 8px 24px rgba(0,0,0,.14);
+}
+.dark {
+  --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --line:#3b3a39; --line-soft:#323130;
+  --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --link:#4fa3e3;
+  --green:#54b054; --amber:#f1a940; --amber-text:#f1a940; --red:#e05a52; --unlit:#605e5c;
+  --sel:rgba(79,163,227,.10); --shadow:0 1px 2px rgba(0,0,0,.4); --pop:0 8px 24px rgba(0,0,0,.5);
+}
+.light, .dark { --h-control:28px; --h-touch:44px; --sans:Overpass, "Segoe UI", system-ui, sans-serif; background:var(--page); color:var(--text); font:14px/1.45 var(--sans); }
+.phone { width:375px; --h-control:var(--h-touch); }
+* { box-sizing:border-box; }
+body { margin:0; background:#8a8886; font-family:"Segoe UI", system-ui, sans-serif; }
+.doc { max-width:1360px; margin:0 auto; padding:24px; display:grid; gap:28px; }
+.note { background:#fff; color:#201f1e; border-radius:8px; padding:16px 20px; font-size:13px; }
+.note h1, .note h2 { margin:0 0 6px; font-size:18px; }
+.row { display:flex; gap:20px; align-items:flex-start; flex-wrap:wrap; }
+.cap { font:600 11px/1 "Segoe UI", system-ui, sans-serif; text-transform:uppercase; color:#fff; margin:0 0 6px; }
+.frame { position:relative; border-radius:10px; box-shadow:0 2px 10px rgba(0,0,0,.25); padding-bottom:14px; }
+.desk { width:640px; }
+
+.topbar { padding:14px 16px 0; display:flex; align-items:center; gap:12px; }
+.topbar .end { margin-left:auto; }
+.tabs { display:flex; gap:4px; align-items:center; margin:10px 16px 0; border-bottom:2px solid var(--line); flex-wrap:wrap; }
+.tabs a, .tabs [role="tab"] { display:inline-flex; align-items:center; min-height:34px; padding:8px 10px; border:0; border-bottom:3px solid transparent; background:transparent; color:var(--muted); font:600 13px var(--sans); text-decoration:none; }
+.tabs [aria-current="page"], .tabs [aria-selected="true"] { color:var(--text); border-bottom-color:var(--blue); }
+.phone .tabs a, .phone .tabs [role="tab"] { min-height:44px; }
+.stage { padding:14px 16px 0; display:grid; gap:10px; }
+.card, .panel { background:var(--surface); border:1px solid var(--line); border-radius:8px; box-shadow:var(--shadow); }
+.card { padding:14px 16px; }
+.card h3 { margin:0 0 8px; font-size:14px; }
+.bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:13px; color:var(--muted); }
+.bar b { color:var(--text); }
+.acts { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+a { color:var(--link); text-decoration:none; }
+a:hover { text-decoration:underline; }
+.phone .acts a, .phone .rows a, .phone .empty a { min-height:44px; display:inline-flex; align-items:center; }
+
+.bt { font:600 12px/1 var(--sans); height:var(--h-control); padding:0 10px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; gap:6px; cursor:pointer; border:1px solid var(--line); background:var(--surface); color:var(--text); white-space:nowrap; }
+.bt:focus-visible, .bt.focus { outline:2px solid var(--blue); outline-offset:2px; }
+.bt.p { background:var(--blue); border-color:var(--blue); color:var(--surface); }
+.bt.g { border-color:transparent; background:transparent; color:var(--link); padding:0 6px; }
+.bt.dz { color:var(--red); border-color:color-mix(in srgb, var(--red) 55%, var(--line)); }
+.bt.i { width:var(--h-control); padding:0; }
+.bt:disabled { opacity:.45; cursor:not-allowed; }
+.phone .wide { width:100%; }
+
+.menu-wrap { position:relative; display:inline-block; }
+.menu { position:absolute; top:calc(var(--h-control) + 6px); right:0; min-width:220px; z-index:5; background:var(--surface); border:1px solid var(--line); border-radius:6px; padding:4px; box-shadow:var(--pop); }
+.menu .mi { display:flex; align-items:center; width:100%; min-height:var(--h-control); padding:6px 12px; border:0; border-radius:6px; background:transparent; color:var(--text); font:13px var(--sans); text-align:left; }
+.menu .mi.dz { color:var(--red); }
+.menu hr { border:0; border-top:1px solid var(--line); margin:4px 0; }
+.room { min-height:200px; }
+
+.why { font-size:12px; color:var(--muted); margin:0; }
+.rows { list-style:none; margin:0; padding:0; }
+.rows li { display:flex; align-items:center; gap:10px; padding:9px 14px; border-top:1px solid var(--line-soft); font-size:13px; }
+.rows li:first-child { border-top:0; }
+.rows .ttl { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.empty { text-align:center; padding:22px 16px; color:var(--muted); display:grid; gap:10px; justify-items:center; }
+.empty h4 { margin:0; color:var(--text); font-size:14px; }
+.empty p { margin:0; font-size:13px; }
+.field { display:grid; gap:4px; margin:0 0 10px; font-size:13px; }
+.field input { height:var(--h-control); border:1px solid var(--line); border-radius:6px; background:var(--surface); color:var(--text); padding:0 10px; font:13px var(--sans); }
+.meta { display:flex; gap:6px; align-items:center; flex-wrap:wrap; font-size:12px; color:var(--muted); }
+.foot { display:flex; justify-content:flex-end; align-items:center; gap:10px; flex-wrap:wrap; border-top:1px solid var(--line-soft); padding-top:10px; margin-top:8px; }
+.foot .why { margin-right:auto; }
+.nb { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:0 14px; padding:10px 12px; background:var(--raised); border-radius:8px; font-size:13px; }
+.nb .txt { flex:1; min-width:160px; display:grid; }
+.nb .txt span { color:var(--muted); font-size:12px; }
+.head { display:flex; align-items:center; gap:8px; padding:10px 14px; }
+.head b { flex:1; min-width:0; }
+.body { padding:12px 14px; font-size:13px; }
+.line { font-family:Consolas, monospace; font-size:12px; background:var(--raised); padding:4px 8px; border-radius:4px; }
+.chip { display:inline-flex; align-items:center; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; background:var(--raised); color:var(--muted); }
+.veil { position:absolute; inset:0; background:rgba(0,0,0,.45); display:grid; place-items:center; border-radius:10px; padding:16px; }
+.dialog { width:100%; max-width:340px; background:var(--surface); border:1px solid var(--line); border-radius:8px; box-shadow:var(--pop); padding:16px; display:grid; gap:10px; }
+.dialog h4 { margin:0; font-size:15px; }
+.dialog p { margin:0; font-size:13px; color:var(--muted); }
+.dialog .acts { justify-content:flex-end; }
+</style>
+</head>
+<body>
+<div class="doc">
+
+<header class="note">
+  <h1>One action language</h1>
+  <p>The three worst pages of <code>docs/design/action-audit.md</code> redrawn by <code>docs/knowledge/ui/actions.md</code>:
+  Settings, Pool and the task panel. A drawing with made-up data. Each page has the normal, empty and disabled states, the
+  ⋯ menu open once, a danger button with its confirm, light and dark, and a 375px phone frame.</p>
+</header>
+
+<!-- ============ SETTINGS ============ -->
+<section class="note">
+  <h2>1. Settings</h2>
+  <p>One Save per section. Rare actions sit under ⋯. Reset to default is a ghost button. A disabled Save says why.</p>
+</section>
+<section class="row">
+  <div>
+    <p class="cap">Settings · light · nothing changed, ⋯ open</p>
+    <div class="frame light desk">
+      <div class="topbar"><b>Sample project</b></div>
+      <nav class="tabs"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#pool">Pool</a><a href="#settings" aria-current="page">Settings</a></nav>
+      <div class="stage room">
+        <div class="card">
+          <div class="bar"><b>Notifications</b>
+            <span class="acts">
+              <span class="menu-wrap">
+                <button class="bt i" type="button" aria-label="More settings actions" title="More settings actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
+                <span class="menu" role="menu">
+                  <button class="mi" role="menuitem" type="button">Check</button>
+                  <button class="mi" role="menuitem" type="button">Send a test message</button>
+                  <hr>
+                  <button class="mi dz" role="menuitem" type="button">Remove stored secret…</button>
+                </span>
+              </span>
+            </span>
+          </div>
+          <label class="field">Webhook address<input value="https://example.com/hook"></label>
+          <label class="field">Retries<input value="5"></label>
+          <div class="meta">Changed from the default (3). <button class="bt g" type="button">Reset to default</button></div>
+          <div class="foot"><p class="why" id="set-why">No changes to save.</p><button class="bt p" type="button" disabled aria-describedby="set-why">Save</button></div>
+        </div>
+        <div class="card">
+          <h3>Stored secret</h3>
+          <p class="why">A secret is set. Its value is not shown.</p>
+          <p><button class="bt dz" type="button">Remove stored secret…</button></p>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Settings · dark · empty releases</p>
+    <div class="frame dark desk">
+      <div class="topbar"><b>Sample project</b></div>
+      <nav class="tabs"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#pool">Pool</a><a href="#settings" aria-current="page">Settings</a></nav>
+      <div class="stage">
+        <div class="card">
+          <h3>Releases</h3>
+          <div class="empty">
+            <h4>No release yet</h4>
+            <p>No release is defined, so every task is shown and runs build on the base branch.</p>
+            <button class="bt" type="button">Add a release</button>
+          </div>
+          <div class="foot"><p class="why" id="rel-why">No changes to save.</p><button class="bt p" type="button" disabled aria-describedby="rel-why">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Settings · dark · edited, confirm open</p>
+    <div class="frame dark desk">
+      <div class="topbar"><b>Sample project</b></div>
+      <div class="stage room">
+        <div class="card">
+          <h3>Notifications</h3>
+          <label class="field">Retries<input value="4"></label>
+          <div class="foot"><button class="bt g" type="button">Undo</button><button class="bt p" type="button">Save</button></div>
+        </div>
+      </div>
+      <div class="veil">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-secret">
+          <h4 id="dlg-secret">Remove the secret of Sample project?</h4>
+          <p>The stored value is lost and later messages are not signed.</p>
+          <div class="acts"><button class="bt focus" type="button">Cancel</button><button class="bt dz" type="button">Remove stored secret</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Settings · 375px · light</p>
+    <div class="frame light phone">
+      <div class="topbar"><b>Sample project</b></div>
+      <nav class="tabs"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#settings" aria-current="page">Settings</a><button class="bt i" type="button" aria-label="More pages" title="More pages">⋯</button></nav>
+      <div class="stage">
+        <div class="card">
+          <h3>Notifications</h3>
+          <label class="field">Retries<input value="5"></label>
+          <div class="meta">Changed from the default (3). <button class="bt g" type="button">Reset to default</button></div>
+          <div class="foot"><p class="why" id="set-ph-why">No changes to save.</p><button class="bt p wide" type="button" disabled aria-describedby="set-ph-why">Save</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ POOL ============ -->
+<section class="note">
+  <h2>2. Pool</h2>
+  <p>One primary in the toolbar. While the pool runs it is Stop, a danger button with a confirm. Settings, schedule and the
+  final pull request sit under ⋯.</p>
+</section>
+<section class="row">
+  <div>
+    <p class="cap">Pool · light · stopped, 3 queued, ⋯ open</p>
+    <div class="frame light desk">
+      <div class="topbar"><b>Sample project</b><span class="end chip">Pool stopped</span></div>
+      <nav class="tabs"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#pool" aria-current="page">Pool</a><a href="#settings">Settings</a></nav>
+      <div class="stage room">
+        <div class="bar">
+          <span><b>3 tasks queued</b> · up to 2 at a time</span>
+          <span class="acts">
+            <button class="bt p focus" type="button">Run pool</button>
+            <span class="menu-wrap">
+              <button class="bt i" type="button" aria-label="More pool actions" title="More pool actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
+              <span class="menu" role="menu">
+                <button class="mi" role="menuitem" type="button">Change pool settings…</button>
+                <button class="mi" role="menuitem" type="button">Schedule a run…</button>
+                <button class="mi" role="menuitem" type="button">Create the final PR (draft)…</button>
+                <hr>
+                <button class="mi dz" role="menuitem" type="button">Cancel the scheduled run…</button>
+              </span>
+            </span>
+            <a href="#tasks">Open Tasks</a>
+          </span>
+        </div>
+        <div class="panel">
+          <ul class="rows">
+            <li><a href="#t101">#101</a><span class="ttl">Add export to CSV</span><span class="chip">ready</span></li>
+            <li><a href="#t102">#102</a><span class="ttl">Show the date in the list header</span><span class="chip">ready</span></li>
+            <li><a href="#t103">#103</a><span class="ttl">Sort tags by name</span><button class="bt" type="button">Re-triage</button></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Pool · dark · empty queue</p>
+    <div class="frame dark desk">
+      <div class="topbar"><b>Sample project</b><span class="end chip">Pool stopped</span></div>
+      <nav class="tabs"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#pool" aria-current="page">Pool</a><a href="#settings">Settings</a></nav>
+      <div class="stage">
+        <div class="bar">
+          <span><b>0 tasks queued</b></span>
+          <span class="acts">
+            <span class="why" id="pool-why">Run pool is off because the queue is empty.</span>
+            <button class="bt p" type="button" disabled aria-describedby="pool-why">Run pool</button>
+            <button class="bt i" type="button" aria-label="More pool actions" title="More pool actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+          </span>
+        </div>
+        <div class="panel">
+          <div class="empty">
+            <h4>The queue is empty</h4>
+            <p>No task was queued yet; queue a ready one on the Tasks page.</p>
+            <a href="#tasks">Open Tasks</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Pool · light · running, Stop asks first</p>
+    <div class="frame light desk">
+      <div class="topbar"><b>Sample project</b><span class="end chip">Running</span></div>
+      <div class="stage room">
+        <div class="bar"><span><b>2 running</b> · 1 queued</span><span class="acts"><button class="bt dz" type="button">Stop</button></span></div>
+      </div>
+      <div class="veil">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-stop">
+          <h4 id="dlg-stop">Stop the pool of Sample project?</h4>
+          <p>The 2 running agents end now; saved work stays, but the step each was in is lost.</p>
+          <div class="acts"><button class="bt focus" type="button">Cancel</button><button class="bt dz" type="button">Stop</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Pool · 375px · dark · running</p>
+    <div class="frame dark phone">
+      <div class="topbar"><b>Sample project</b><span class="end chip">Running</span></div>
+      <nav class="tabs"><a href="#inbox">Inbox</a><a href="#tasks">Tasks</a><a href="#pool" aria-current="page">Pool</a><button class="bt i" type="button" aria-label="More pages" title="More pages">⋯</button></nav>
+      <div class="stage">
+        <div class="bar">
+          <span><b>2 running</b> · 1 queued</span>
+          <span class="acts">
+            <button class="bt dz" type="button">Stop</button>
+            <button class="bt i" type="button" aria-label="More pool actions" title="More pool actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+          </span>
+        </div>
+        <div class="panel">
+          <ul class="rows">
+            <li><a href="#t101">#101</a><span class="ttl">Add export to CSV</span></li>
+            <li><a href="#t102">#102</a><span class="ttl">Show the date in the list header</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ TASK PANEL ============ -->
+<section class="note">
+  <h2>3. Task panel</h2>
+  <p>The next-step bar holds the only primary of the panel. Run pool is a button, not a link. Decisions and rework under the bar
+  are secondary buttons. Deleting a line comment asks first.</p>
+</section>
+<section class="row">
+  <div>
+    <p class="cap">Task panel · light · triage is stale, ⋯ open</p>
+    <div class="frame light desk">
+      <div class="stage room">
+        <div class="panel">
+          <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true">Task</button><button type="button" role="tab" aria-selected="false">Pipeline</button></div>
+          <div class="head"><a href="#t101">#101</a><b>Add export to CSV</b><button class="bt i" type="button" aria-label="Edit" title="Edit">✎</button></div>
+          <div class="nb">
+            <span class="txt"><b>The text changed after triage</b><span>Re-triage before an agent takes it.</span></span>
+            <span class="acts">
+              <button class="bt p" type="button">Re-triage</button>
+              <span class="menu-wrap">
+                <button class="bt i" type="button" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded="true">⋯</button>
+                <span class="menu" role="menu">
+                  <button class="mi" role="menuitem" type="button">Start</button>
+                  <button class="mi" role="menuitem" type="button">Queue</button>
+                  <hr>
+                  <button class="mi dz" role="menuitem" type="button">Close task…</button>
+                </span>
+              </span>
+              <a href="#t101p">Open in Pipeline</a>
+            </span>
+          </div>
+          <div class="body">The list page gets an export button that saves the visible rows.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Task panel · dark · Start is off, no run yet</p>
+    <div class="frame dark desk">
+      <div class="stage">
+        <div class="panel">
+          <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="false">Task</button><button type="button" role="tab" aria-selected="true">Pipeline</button></div>
+          <div class="head"><a href="#t102">#102</a><b>Show the date in the list header</b><button class="bt i" type="button" aria-label="Edit" title="Edit">✎</button></div>
+          <div class="nb">
+            <span class="txt"><b>Ready for an agent</b><span id="start-why">Start is off because both agent slots are busy.</span></span>
+            <span class="acts">
+              <button class="bt p" type="button" disabled aria-describedby="start-why">Start</button>
+              <button class="bt" type="button">Queue</button>
+              <button class="bt i" type="button" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+            </span>
+          </div>
+          <div class="empty">
+            <h4>No run yet</h4>
+            <p>No agent has taken this task, so there are no steps, log or cost to show.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Task panel · light · queued, with a line comment</p>
+    <div class="frame light desk">
+      <div class="stage">
+        <div class="panel">
+          <div class="head"><a href="#t103">#103</a><b>Sort tags by name</b><button class="bt i" type="button" aria-label="Edit" title="Edit">✎</button></div>
+          <div class="nb">
+            <span class="txt"><b>Queued, the pool is stopped</b><span>The task starts when the pool runs.</span></span>
+            <span class="acts"><button class="bt p" type="button">Run pool</button><button class="bt i" type="button" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded="false">⋯</button></span>
+          </div>
+          <div class="body">
+            <div class="line">+ tags.sort(byName)</div>
+            <p>Please ignore upper and lower case.</p>
+            <div class="acts">
+              <button class="bt" type="button">Start rework…</button>
+              <button class="bt g" type="button">Edit comment</button>
+              <button class="bt dz" type="button">Delete…</button>
+              <a href="#diff103">Open the diff</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Task panel · dark · delete asks first</p>
+    <div class="frame dark desk">
+      <div class="stage room">
+        <div class="panel"><div class="body"><div class="line">+ tags.sort(byName)</div><p>Please ignore upper and lower case.</p></div></div>
+      </div>
+      <div class="veil">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-del">
+          <h4 id="dlg-del">Delete the comment on line 12 of tags.js?</h4>
+          <p>Its text is lost and the next rework does not see it.</p>
+          <div class="acts"><button class="bt focus" type="button">Cancel</button><button class="bt dz" type="button">Delete</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div>
+    <p class="cap">Task panel · 375px · light · merged</p>
+    <div class="frame light phone">
+      <div class="stage">
+        <div class="panel">
+          <div class="tabs" role="tablist"><button type="button" role="tab" aria-selected="true">Task</button><button type="button" role="tab" aria-selected="false">Pipeline</button></div>
+          <div class="head"><a href="#t104">#104</a><b>Add a search box</b><button class="bt i" type="button" aria-label="Edit" title="Edit">✎</button></div>
+          <div class="nb">
+            <span class="txt"><b>Merged in PR #12</b><span>Close the task when you have checked it.</span></span>
+            <span class="acts">
+              <button class="bt p" type="button">Close task</button>
+              <button class="bt i" type="button" aria-label="More actions" title="More actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+              <a href="#t104p">Open in Pipeline</a>
+            </span>
+          </div>
+          <div class="body">The search box filters the list while you type.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

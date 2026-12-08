@@ -77,13 +77,14 @@ globalThis.fetch = async (url, options) => {
   }
   if (method === 'POST' && path.endsWith('/rework')) {
     server.state = { ...server.state, comments: server.state.comments.map(c => body.commentIds.includes(c.id) ? { ...c, reworkJobId: 'j1' } : c),
-      active: { jobId: 'j1', kind: 'implement', step: 'Implement' }, busy: true };
+      active: { jobId: 'j1', kind: 'implement', step: 'Build' }, busy: true };
     return reply({ id: 'j1' }, 202);
   }
   return reply({ error: 'unexpected ' + method + ' ' + path }, 500);
 };
 
 const m = await import(pathToFileURL(join(jsDir, 'linecomments.js')).href);
+const nb = await import(pathToFileURL(join(jsDir, 'nextbar.js')).href);
 const wait = () => new Promise(r => setTimeout(r, 15));
 const mount = async () => {
   const root = m.changedLines('demo', { id: 7, workItemId: '5' });
@@ -103,7 +104,7 @@ if (scenario === 'empty') {
     title: root.querySelector('h4').textContent,
     empty: q(root, 'lc-empty')?.textContent,
     count: root.querySelector('.lc-count').textContent,
-    reworkDisabled: action(root, 'lc-rework').disabled,
+    reworkButton: !!action(root, 'lc-rework'),
     localNote: q(root, 'lc-local-note')?.textContent,
     plusLabels: all(root, '[data-action="lc-add"]').map(b => b.getAttribute('aria-label')),
   }));
@@ -127,12 +128,14 @@ if (scenario === 'flow') {
   const posted = server.calls.find(c => c.method === 'POST' && c.path.endsWith('/line-comments'));
   const card = q(root, 'lc-comment');
   const focusOnPlus = document.activeElement === plusOf(root, 'old', 2);
-  const reworkBtn = action(root, 'lc-rework');
-  const enabledAfterSave = !reworkBtn.disabled;
+  // "Start rework" is the next-step bar's (task 853): the section tells it the pending comments, the bar opens this dialog.
+  const pendingSeen = nb.knownPending('5').map(c => c.text);
+  const trigger = new FakeElement('button');
+  document.body.append(trigger);
   const countAfterSave = root.querySelector('.lc-count').textContent;
   const reworkCallsBeforeConfirm = server.calls.filter(c => c.path.endsWith('/rework')).length;
 
-  reworkBtn.click();
+  const cancelled = m.reworkDialog({ key: 'demo', taskId: '5', list: nb.knownPending('5'), trigger });
   await wait();
   const dialog = askDialog;
   const cancel = dialog.querySelector('[data-action="lc-confirm-cancel"]');
@@ -141,27 +144,30 @@ if (scenario === 'flow') {
     title: dialog.querySelector('h2').textContent, items: dialog.querySelectorAll('li').map(li => li.textContent),
     focusOnCancel: document.activeElement === cancel,
   };
-  // Escape (the dialog's cancel event) starts nothing, keeps the comment and puts the focus back on 'Start rework…'.
+  // Escape (the dialog's cancel event) starts nothing, keeps the comment and puts the focus back on the bar's button.
   dialog.fire('cancel', {});
   await wait();
   const afterEscape = {
     open: dialog.open, reworkCalls: server.calls.filter(c => c.path.endsWith('/rework')).length,
-    commentKept: server.state.comments.length, focusBack: document.activeElement === action(root, 'lc-rework'),
+    commentKept: server.state.comments.length, focusBack: document.activeElement === trigger, result: await cancelled,
   };
 
-  action(root, 'lc-rework').click();
+  const started = m.reworkDialog({ key: 'demo', taskId: '5', list: nb.knownPending('5'), trigger });
   await wait();
   askDialog.querySelector('[data-action="lc-confirm-start"]').click();
-  await wait();
+  const job = await started;
   const rework = server.calls.find(c => c.path.endsWith('/rework'));
+  // The section's 10 s read shows the run and locks the comment.
+  for (const f of intervals) f();
+  await wait();
   console.log(JSON.stringify({
     saveDisabledEmpty, saveDisabledBlank, saveEnabled,
-    posted: posted && posted.body, cardText: card.textContent, focusOnPlus, enabledAfterSave, countAfterSave, reworkCallsBeforeConfirm,
-    dialogInfo, afterEscape,
+    posted: posted && posted.body, cardText: card.textContent, focusOnPlus, pendingSeen, countAfterSave, reworkCallsBeforeConfirm,
+    dialogInfo, afterEscape, job,
     rework: rework && rework.body, reworkCalls: server.calls.filter(c => c.path.endsWith('/rework')).length,
     dialogOpenAfterStart: askDialog.open,
     barAfter: q(root, 'lc-bar').textContent,
-    reworkDisabledAfter: action(root, 'lc-rework').disabled,
+    pendingAfter: nb.knownPending('5').length,
     lockedBadge: q(root, 'lc-comment').textContent,
     lockedActions: all(q(root, 'lc-comment'), 'button').length,
   }));
@@ -187,7 +193,7 @@ if (scenario === 'mirror') {
 if (scenario === 'busy') {
   server.state = { ...server.state, busy: true, active: { jobId: 'j9', kind: 'implement', step: 'Gate' }, comments: [comment()] };
   const root = await mount();
-  console.log(JSON.stringify({ disabled: action(root, 'lc-rework').disabled, bar: q(root, 'lc-bar').textContent }));
+  console.log(JSON.stringify({ button: !!action(root, 'lc-rework'), pending: nb.knownPending('5').length, bar: q(root, 'lc-bar').textContent }));
 }
 
 if (scenario === 'locked') {

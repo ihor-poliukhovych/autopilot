@@ -3,8 +3,8 @@ title: The new look, shared base (tokens, fonts, buttons, chips, header)
 kind: feature
 tags: [ui, design, tokens, css, components, header]
 status: current
-updated: 2026-12-05
-sources: [570, 344]
+updated: 2026-12-06
+sources: [570, 344, 770, 771]
 roles: [implementer, reviewer]
 ---
 # The new look: the shared base
@@ -23,7 +23,7 @@ the reference dashboard the owner likes. Use these classes and helpers; do not a
 - Tints: `--blue-soft --green-soft --amber-soft --red-soft` are `color-mix` of the colour, so they follow the theme.
 - Blue text uses `--link`, a blue fill or border `--blue`. Text on a blue or violet fill is `var(--surface)`.
 - Fonts: `var(--sans)` = `Sep, Overpass, "Segoe UI", system-ui, sans-serif`, `var(--mono)` = `"Overpass Mono", ...`.
-  `Sep` is a small face for U+0060, U+00A8, U+00B4 and U+00B7: Overpass draws the backtick, diaeresis, acute and middle dot with zero width ("Implement ·Gate", "`init`" shown as "ìnit").
+  `Sep` is a small face for U+0060, U+00A8, U+00B4 and U+00B7: Overpass draws the backtick, diaeresis, acute and middle dot with zero width ("Approve ·Gate", "`init`" shown as "ìnit").
   Never write a proportional stack by hand; use `var(--sans)`. Body is 14px/1.5 with tabular numbers.
 - Overpass and Overpass Mono are served by the app from `wwwroot/fonts` (latin subset, one variable-weight woff2
   per family, licence `fonts/OFL.txt`); an installed copy is used first. The content policy (`default-src 'self'`)
@@ -93,7 +93,10 @@ primary (`.bt.p`, one per view), secondary (`.bt`), toggle (`aria-pressed`, the 
 danger (`.bt.dz`, always asks to confirm), icon only (`.bt.i`, needs a tooltip and `aria-label`), disabled (45% opacity, the
 reason in `title`). `segmented({ items, onPick })` / `.bt-seg` with `.bt-seg-item` and a muted count in `.bt-c` is the
 segmented filter. Used on the Tasks and Pipeline toolbars, the bulk bar, the Automations page (D-088) and the Knowledge page
-(D-092); other pages may follow.
+(D-092), the Inbox page (task 770) and the Pool page (task 771); other pages may follow. On the Inbox and Pool pages a
+source test fails when an old class (`primary`, `outline`, `link`, `lnk`, `btn`, `sm`) comes back. On the Pool page the
+header Run pool is `.bt` while a Resume now is shown, so Resume now stays the only `.bt.p`; queue rows have one `.bt`
+(Put back, Triage or Re-triage). The old classes in the Buttons section above remain only on pages not moved yet.
 
 ## Step dots (task 646)
 

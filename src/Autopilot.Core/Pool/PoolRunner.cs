@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using AnswerVerdict = Autopilot.Core.Pool.MasterAnswering.AnswerVerdict;
 using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
 using Autopilot.Core.Pipeline;
@@ -169,12 +170,6 @@ public sealed class PoolRunOptions
     /// pool event) and null when it worked or is switched off. Null fetches nothing.
     /// </summary>
     public Func<CancellationToken, Task<string?>>? FetchBase { get; init; }
-
-    /// <summary>
-    /// The GitHub issue intake: called now and then while the pool runs (it decides itself whether a check is due) and never
-    /// while it does not. It runs beside the tasks and a failure is ignored. Null checks nothing.
-    /// </summary>
-    public Func<CancellationToken, Task>? Intake { get; init; }
 
     /// <summary>Tells an outside tool when a task reaches a final state (the project webhook). Null sends nothing.</summary>
     public Notifications.ITaskNotifier? Notifier { get; init; }
@@ -364,6 +359,27 @@ public sealed class PoolRunner(
             return kept;
         }
 
+        // The parked records of closed or missing tasks are stale (written before a close cleared them): drop them.
+        async Task DropGoneParkedAsync(CancellationToken cancel)
+        {
+            if (_options.Tasks is not { } gate || _options.State is not { } store)
+            {
+                return;
+            }
+
+            foreach (var row in store.Parked())
+            {
+                if (await gate.IsGoneAsync(row.WorkItemId, cancel).ConfigureAwait(false) && store.Unpark(row.WorkItemId))
+                {
+                    Record(PoolRunEvent.TaskDropped, row.WorkItemId, "Removed from the parked list: the task is closed or missing.");
+                }
+            }
+        }
+
+        // The tasks that a dependency check looks at and that are closed or missing: a closed task counts as completed,
+        // like a merged one, even when a stale parked record of it is still there.
+        var closedDeps = new HashSet<string>(StringComparer.Ordinal);
+
         void Record(PoolRunEvent runEvent, string? taskId = null, string? detail = null)
         {
             if (runEvent == PoolRunEvent.AgentFailed && taskId is not null)
@@ -487,6 +503,7 @@ public sealed class PoolRunner(
 
         Record(PoolRunEvent.Enqueue);
         Record(PoolRunEvent.Start, null, _options.Release); // task 804: the release this run covers
+        await DropGoneParkedAsync(ct).ConfigureAwait(false);
         var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
         foreach (var queuedId in queue)
         {
@@ -533,8 +550,6 @@ public sealed class PoolRunner(
 
         using var beat = new Heartbeat(state, pid, clock);
         // Autopilot mode watches the pool on a timer (read-only, one pool event per check).
-        Task? intakeTask = null;
-        DateTimeOffset? intakeAt = null;
         var selfCheck = state is not null && _options.Events is { } checkEvents
             ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent, _options.RunFolder)
             : null;
@@ -644,7 +659,8 @@ public sealed class PoolRunner(
         }
 
         var infos = new Dictionary<string, PoolTaskInfo>(StringComparer.Ordinal);
-        var pending = new List<string>(queue);
+        // ADR 0075: tasks whose pipeline has started go before the others; each group keeps the pool-list order.
+        var pending = PoolOrder.StartedFirst(queue, state?.StartedTasks() ?? new HashSet<string>());
         var handled = new HashSet<string>(StringComparer.Ordinal);
         // Handled tasks that were seen out of the pool; one that shows up in the pool again was put back by a person.
         var handledGone = new HashSet<string>(StringComparer.Ordinal);
@@ -790,6 +806,7 @@ public sealed class PoolRunner(
 
             // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
             // removed while it waits is never started. Tasks this run already started or parked are not added again.
+            await DropGoneParkedAsync(ct).ConfigureAwait(false);
             var inPool = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct, id => running.Values.Any(r => r.Id == id)).ConfigureAwait(false)).ToList();
             // A task this run handled and removed from the pool that is in the pool again (unparked, retried from the
             // site, added again) was put back by a person: it is a new task for this run and gets a slot like any other.
@@ -826,9 +843,9 @@ public sealed class PoolRunner(
                 lastWait.Remove(gone);
             }
 
-            pending = current;
+            pending = PoolOrder.StartedFirst(current, state?.StartedTasks() ?? new HashSet<string>());
 
-            // Fill the free slots, in queue order, with tasks that may start now.
+            // Fill the free slots, in run order (started tasks first, ADR 0075), with tasks that may start now.
             if (stopped is null)
             {
                 var slots = Math.Clamp(_options.Config().Concurrency, 1, PoolConfig.MaxConcurrency);
@@ -888,6 +905,7 @@ public sealed class PoolRunner(
                     }
 
                     var info = await InfoAsync(id).ConfigureAwait(false);
+                    await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                     var wait = WaitReason(id, info, out var heldBy);
                     rootWaits.Remove(id);
                     if (wait is not null)
@@ -970,6 +988,7 @@ public sealed class PoolRunner(
                     Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                     SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
                     signalParked.TryRemove(id, out _);
+                    ClearPersonStop(id);
                     var taskStop = CancellationTokenSource.CreateLinkedTokenSource(stopNow.Token);
                     taskStops[id] = taskStop;
                     running[Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, taskStop.Token)] = (id, started, slot);
@@ -1053,16 +1072,6 @@ public sealed class PoolRunner(
             // While tasks wait for a slot, look again now and then: a person may have raised the concurrency.
             // The pool also beats now and then, so a run that dies is noticed.
             beat.Touch();
-            if (_options.Intake is { } intake && (intakeTask is null || intakeTask.IsCompleted)
-                && (intakeAt is null || clock.GetUtcNow() - intakeAt >= IntakeLookEvery))
-            {
-                intakeAt = clock.GetUtcNow();
-                intakeTask = Task.Run(async () =>
-                {
-                    try { await intake(ct).ConfigureAwait(false); }
-                    catch (Exception ex) when (ex is not OperationCanceledException) { /* the intake reports its own errors; the pool goes on */ }
-                }, CancellationToken.None);
-            }
 
             if (selfCheck?.Tick(runId) is not null)
             {
@@ -1075,6 +1084,7 @@ public sealed class PoolRunner(
             }
 
             ActOnSignals();
+            await StopByPersonAsync().ConfigureAwait(false);
 
             var waiting = new List<Task>(running.Keys);
             waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
@@ -1359,6 +1369,67 @@ public sealed class PoolRunner(
 
         return result;
 
+        // Task 852: a person stopped one slot from the task panel. The park is stored first; stopping the run makes the
+        // task leave its slot as parked (interrupted), the way a park after a task signal does. The other slots go on.
+        async Task StopByPersonAsync()
+        {
+            if (state is null)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> asked;
+            try
+            {
+                asked = state.TakeSlotStops();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A failing read never stops the pool: the person can ask again.
+                return;
+            }
+
+            foreach (var id in asked)
+            {
+                if (!taskStops.TryGetValue(id, out var stop) || signalParked.ContainsKey(id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    state.Park(id, null, PoolStateStore.PersonSlotStopReason, clock.GetUtcNow(), ParkCode.Interrupted);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Without its park stored the task is not stopped: it keeps running and the person can ask again.
+                    continue;
+                }
+
+                signalParked[id] = PoolStateStore.PersonSlotStopReason;
+                try
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The task ended at this moment; the loop sorts its outcome out.
+                }
+            }
+        }
+
+        void ClearPersonStop(string id)
+        {
+            try
+            {
+                state?.ClearSlotStop(id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // An old request that stays is dropped at the next turn, when the task is not running.
+            }
+        }
+
         // Starts a re-check of the parked tasks (rules in PoolParkedRecheck) when Autopilot mode may put tasks back.
         // Only one runs at a time; a call while one runs makes it look once more when it is done.
         // Hands the open task signals to the master, one background pass at a time. Nothing happens while the run is
@@ -1487,6 +1558,17 @@ public sealed class PoolRunner(
                             lock (decisions) { decisions.Add(decision); }
                             putBack.Enqueue((decision.WorkItemId, Interlocked.Increment(ref seq)));
                         }).ConfigureAwait(false);
+
+                    // Autopilot mode: the master also decides the process-improvement questions of the Inbox (ADR 0059).
+                    if (_options.Master is { } inboxMaster && state is not null && _options.Tasks is { } inboxTasks)
+                    {
+                        var made = await new ProcessImprovementReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
+                            .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
+                        lock (decisions) { decisions.AddRange(made); }
+                        var checks = await new WeeklyCheckReview(state, pool, inboxTasks, _options.Config, clock, inboxMaster)
+                            .RunAsync((w, k) => Reserve(w, k, pause: false), decisionLimit, token).ConfigureAwait(false);
+                        lock (decisions) { decisions.AddRange(checks); }
+                    }
                 }
                 catch (Exception)
                 {
@@ -1738,6 +1820,30 @@ public sealed class PoolRunner(
             return held;
         }
 
+        // Looks up the dependencies of a task (and the roots its parked dependents wait behind) that have a parked record
+        // and tells which of them are closed. A dependency without a record holds nothing back, so it needs no look.
+        async Task RefreshClosedDependenciesAsync(PoolTaskInfo info, CancellationToken cancel)
+        {
+            closedDeps.Clear();
+            if (_options.Tasks is not { } gate || state is null)
+            {
+                return;
+            }
+
+            var rows = state.Parked().ToDictionary(p => p.WorkItemId, StringComparer.Ordinal);
+            var candidates = new HashSet<string>(info.DependsOn, StringComparer.Ordinal);
+            candidates.UnionWith(parkedBehind.Values);
+            candidates.UnionWith(rows.Values.Where(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked)
+                .Select(p => ParkCodes.DependencyOf(p.Reason)).OfType<string>());
+            foreach (var candidate in candidates.Where(c => rows.ContainsKey(c) || parkedBehind.ContainsKey(c)))
+            {
+                if (await gate.IsGoneAsync(candidate, cancel).ConfigureAwait(false))
+                {
+                    closedDeps.Add(candidate);
+                }
+            }
+        }
+
         string? WaitReason(string id, PoolTaskInfo info, out DependencyHold? heldBy)
         {
             heldBy = null;
@@ -1869,6 +1975,12 @@ public sealed class PoolRunner(
         // behind the same root.
         DependencyHold? HoldOf(string dependency)
         {
+            // A closed dependency is completed, as a merged one is (its parked record, if any, is stale).
+            if (closedDeps.Contains(dependency))
+            {
+                return null;
+            }
+
             bool Queued(string task) => pending.Contains(task) || running.Values.Any(r => r.Id == task);
             if (Queued(dependency))
             {
@@ -1898,6 +2010,12 @@ public sealed class PoolRunner(
             }
 
             var via = root == dependency ? null : dependency;
+            if (via is not null && closedDeps.Contains(root))
+            {
+                // The root is closed: the re-check puts the task parked behind it back.
+                return new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false);
+            }
+
             if (via is not null && Queued(root))
             {
                 return new($"waits for task {dependency} (depends-on): it is parked until task {root}, which is queued again, has merged", null, false);
@@ -2028,16 +2146,9 @@ public sealed class PoolRunner(
     }
 
     // The pause before free try number retry + 1 of a kind, with up to a fifth more as jitter, so tries do not line up.
-    private TimeSpan FreeWait(StepFailureKind kind, int retry)
-    {
-        var waits = PoolFailureConfig.FreeRetryWaits(kind);
-        var wait = waits[Math.Min(retry, waits.Count - 1)];
-        var jitter = Math.Clamp(_options.Jitter?.Invoke() ?? Random.Shared.NextDouble(), 0, 1);
-        return wait + TimeSpan.FromTicks((long)(wait.Ticks * 0.2 * jitter));
-    }
+    private TimeSpan FreeWait(StepFailureKind kind, int retry) => Answering.FreeWait(kind, retry);
 
-    private Task WaitAsync(TimeSpan wait, CancellationToken ct) =>
-        _options.Wait is { } custom ? custom(wait, ct) : Task.Delay(wait, _options.Clock, ct);
+    private Task WaitAsync(TimeSpan wait, CancellationToken ct) => Answering.WaitAsync(wait, ct);
 
     private static string Seconds(TimeSpan wait) => ((int)wait.TotalSeconds).ToString(CultureInfo.InvariantCulture);
 
@@ -2247,7 +2358,7 @@ public sealed class PoolRunner(
                     if (failure.Environment)
                     {
                         // Not signed in, claude missing, usage limit: every task would fail the same way, so the run stops once.
-                        // ADR 0059: a usage limit also gives back the run it had reserved; the agent never worked.
+                        // ADR 0086: a usage limit also gives back the run it had reserved; the agent never worked.
                         if (reservedKind is { } held && (result.Kind == AgentFailureKind.UsageLimit || UsageLimit.IsUsageLimit(result.Message)))
                         {
                             _options.State?.ReleaseAgentRun(id, held);
@@ -2333,7 +2444,7 @@ public sealed class PoolRunner(
                         return Parked(result, null, stands, ParkCode.FindingStands);
 
                     case ImplementOutcome.Failed when unattended && result.BaseRedReason is { } baseRed:
-                        // ADR 0059: the same tests fail on a clean base worktree. No retry, no master run: the base must be fixed.
+                        // ADR 0086: the same tests fail on a clean base worktree. No retry, no master run: the base must be fixed.
                         return Parked(result, null, baseRed, ParkCode.BaseRed);
 
                     case ImplementOutcome.Rejected or ImplementOutcome.Failed when unattended && _options.Tasks is { } tasks:
@@ -2612,6 +2723,15 @@ public sealed class PoolRunner(
                 return NotReadyPark(null, ParkTexts.MasterStopped(answered, triage.Label, Excerpt(triage.Detail)), ParkCode.MasterStopped);
             }
 
+            // Triage asks again what the master already answered for this task (a put-back clears the counter above, the
+            // stored decisions stay): do not ask the master in a loop, a person decides (ADR 0062).
+            if (_options.State is { } known
+                && TriageRepeat.Answered(id, triage.Detail, known.Decisions()) is var earlier && earlier > 0
+                && !CarriesOver(id, triage))
+            {
+                return NotReadyPark(null, ParkTexts.TriageAskedAgain(earlier, Excerpt(triage.Detail)), ParkCode.MasterStopped);
+            }
+
             var info = await tasks.DescribeAsync(id, ct).ConfigureAwait(false);
             AnswerVerdict verdict;
             IReadOnlyList<string> askedOptions;
@@ -2693,6 +2813,21 @@ public sealed class PoolRunner(
                 ? ParkTexts.MasterStopped(leftOpen, triage.Label, Excerpt(triage.Detail))
                 : $"{ParkTexts.StillNotReadyPrefix} Triage says {triage.Label}: {Excerpt(triage.Detail)}";
             return NotReadyPark(verdict.Category, stillText, stopped ? ParkCode.MasterStopped : ParkCodes.ForNotReadyText(stillText));
+        }
+
+        // Task 844: true when the question repeats an earlier decision by the meaning of its options, so AnswerAsync carries it
+        // over instead of the repeat park.
+        bool CarriesOver(string taskId, PoolTriage again)
+        {
+            try
+            {
+                var parsed = Autopilot.Core.Tasks.TriageQuestion.Resolve(again.Detail, again.Options, again.Recommended);
+                return CarryOver(taskId, again.Detail, parsed.Options) is not null;
+            }
+            catch (InvalidOperationException)
+            {
+                return false;
+            }
         }
 
         // When a live process (the web UI) holds the triage lock of this task, the pool does not triage it: it parks
@@ -2828,131 +2963,15 @@ public sealed class PoolRunner(
         return new Processed(BucketParked, result, null, false, merged.Message);
     }
 
-    /// <summary><c>Park</c>: leave the task for a person. <c>Stop</c>: the budget is used up, the task stays queued and the pool stops.</summary>
-    /// <summary><c>HelperDown</c>: the master gave no answer on any try (task 745), so the pool pauses instead of parking.</summary>
-    /// <summary><c>Held</c>: the master's decision limit is reached (task 747), so the task stays queued and waits; the text says until when.</summary>
-    private sealed record AnswerVerdict(string? Park, string? Category, string? Stop = null, string? Down = null, ParkCode? Code = null, string? HelperDown = null, string? Held = null);
+    // The rules of answering a question are in MasterAnswering, which the review of Inbox questions outside the pool uses too.
+    private MasterAnswering? _answering;
 
-    private async Task<AnswerVerdict> AnswerAsync(
+    private MasterAnswering Answering => _answering ??= new MasterAnswering(_options);
+
+    private Task<AnswerVerdict> AnswerAsync(
         string id, PoolTaskInfo? info, string question, IReadOnlyList<string> options, int? recommended, IPoolMaster master, PoolConfig config,
-        Func<string?, string, string?> reserve, List<PoolDecision> decisions, PoolDecisionLimit decisionLimit, IPoolTasks tasks, CancellationToken ct)
-    {
-        // Autopilot mode (off by default): the categories in stayHuman stay parked, the other always-ask ones may be answered.
-        var settings = PoolSettingsResolver.Resolve(config, _options.State?.Override(), _options.State?.AutopilotMode());
-        var selfAnswer = settings.AnswerHumanQuestions?.Value == true;
-        IReadOnlyList<string> alwaysAsk = selfAnswer
-            ? [.. config.AlwaysAsk.Where(c => (settings.StayHuman?.Value ?? config.Master.StayHuman).Contains(c, StringComparer.OrdinalIgnoreCase))]
-            : config.AlwaysAsk;
-        string? selfCategory = null;
-
-        // What the question is about comes from triage (and, below, from the master) as a structured field.
-        if (info?.Topic is { } topic)
-        {
-            if (alwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
-            {
-                return new AnswerVerdict($"Triage says the question is about {topic}, which is always left to a person.", topic, Code: ParkCode.AlwaysHuman);
-            }
-
-            if (selfAnswer && config.AlwaysAsk.Contains(topic, StringComparer.OrdinalIgnoreCase))
-            {
-                selfCategory = topic;
-            }
-        }
-
-        // Only a real signal stops the task without asking: a secret value in the text, or a sensitive file to change.
-        var text = $"{info?.Title}\n{info?.Body}\n{question}";
-        var writePaths = info is { PathSource: not PathSource.Project } ? info.Paths : [];
-        if (MasterGuard.SafetyNet(text, writePaths, alwaysAsk) is { } hit)
-        {
-            return new AnswerVerdict(hit.Reason, hit.Category, Code: ParkCode.AlwaysHuman);
-        }
-
-        if (selfAnswer && selfCategory is null && MasterGuard.SafetyNet(text, writePaths, config.AlwaysAsk) is { } skipped)
-        {
-            selfCategory = skipped.Category;
-        }
-
-        // Task 747: at the decision limit the task is not parked; it stays queued until the window frees a place.
-        if (!decisionLimit.TryReserve())
-        {
-            return new AnswerVerdict(null, null, Held: decisionLimit.WaitText());
-        }
-
-        var decided = false;
-        try
-        {
-            return await DecideAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            // Only a decision the master really made counts against the window.
-            if (decided)
-            {
-                decisionLimit.Made(id);
-            }
-            else
-            {
-                decisionLimit.Unused();
-            }
-        }
-
-        async Task<AnswerVerdict> DecideAsync()
-        {
-            if (reserve(id, "master") is { } problem)
-            {
-                return new AnswerVerdict(null, null, problem);
-            }
-
-            var asked = new MasterQuestion(id, info?.Title ?? id, info?.Body ?? string.Empty, question, options, recommended);
-            var answer = await master.DecideAsync(asked, ct).ConfigureAwait(false);
-
-            // Task 745: a master run that gave no answer is asked again after a pause; the task's retries are not touched.
-            for (var retry = 0; answer.NoAnswer && !IsInfrastructure(answer.Failure) && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
-            {
-                await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
-                if (reserve(id, "master") is { } again)
-                {
-                    return new AnswerVerdict(null, null, again);
-                }
-
-                answer = await master.DecideAsync(asked, ct).ConfigureAwait(false);
-            }
-
-            if (answer.Failure is { } failure && IsInfrastructure(failure))
-            {
-                // The master could not run (usage limit, sign-in): the question was not answered, so nothing is parked.
-                return new AnswerVerdict(null, null, Down: failure);
-            }
-
-            if (answer.NoAnswer)
-            {
-                return new AnswerVerdict(null, null, HelperDown: string.IsNullOrWhiteSpace(answer.Failure) ? answer.Reason : $"{answer.Reason} {answer.Failure}");
-            }
-
-            _options.State?.ClearHelperPauses(id);
-            decided = true;
-
-            if (MasterGuard.ParkReason(answer, alwaysAsk, options) is { } park)
-            {
-                return new AnswerVerdict(park, answer.Category, Code: ParkCode.AlwaysHuman);
-            }
-
-            if (selfAnswer && selfCategory is null && config.AlwaysAsk.Contains(answer.Category, StringComparer.OrdinalIgnoreCase))
-            {
-                selfCategory = answer.Category;
-            }
-
-            var line = MasterGuard.AnswerLine(answer, answer.Reason, options);
-            await tasks.AnswerAsync(id, line, ct).ConfigureAwait(false);
-            lock (decisions)
-            {
-                decisions.Add(Store(id, DecisionKinds.Answer, question, string.IsNullOrWhiteSpace(answer.Answer) ? $"option {answer.Option}" : answer.Answer, answer.Reason,
-                    selfCategory ?? answer.Category, selfCategory is not null));
-            }
-
-            return new AnswerVerdict(null, selfCategory ?? answer.Category);
-        }
-    }
+        Func<string?, string, string?> reserve, List<PoolDecision> decisions, PoolDecisionLimit decisionLimit, IPoolTasks tasks, CancellationToken ct) =>
+        Answering.AnswerAsync(id, info, question, options, recommended, master, config, reserve, decisions, decisionLimit, tasks, ct);
 
     private async Task<FailureVerdict> ClassifyAsync(string id, ImplementResult result, IPoolMaster master, PoolConfig config, Func<string?, string, string?> reserve, CancellationToken ct)
     {
@@ -2985,13 +3004,14 @@ public sealed class PoolRunner(
         return verdict;
     }
 
-    private static bool IsInfrastructure(string? failure) => InfrastructureErrors.Classify(failure) is not null;
+    private static bool IsInfrastructure(string? failure) => MasterAnswering.IsInfrastructure(failure);
 
-    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false) =>
-        _options.State?.AddDecision(id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), selfAnsweredForHuman)
-        ?? new PoolDecision(0, id, kind, question, answer, reason, category, _options.Clock.GetUtcNow(), null, selfAnsweredForHuman);
+    private PoolDecision Store(string id, string kind, string question, string answer, string reason, string? category, bool selfAnsweredForHuman = false,
+        string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null) =>
+        Answering.Store(id, kind, question, answer, reason, category, selfAnsweredForHuman, chosenOption, options, carriedFrom);
 
-    private static readonly TimeSpan IntakeLookEvery = TimeSpan.FromSeconds(30);
+    // The earlier decision a new question repeats by the meaning of its options (task 844); the stored ones, else this run's.
+    private TriageRepeat.Carry? CarryOver(string id, string question, IReadOnlyList<string> options) => Answering.CarryOver(id, question, options);
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 

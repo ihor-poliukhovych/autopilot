@@ -4,7 +4,7 @@ namespace Autopilot.Core.Pipeline;
 
 /// <summary>
 /// The marker the pool leaves in the run folder when the pool master rewrote a task as a simpler one and gave it a fresh
-/// budget (ADR 0059). The next attempt then starts from the base branch, not from the kept <c>-attempt-N</c> branch of the
+/// budget (ADR 0086). The next attempt then starts from the base branch, not from the kept <c>-attempt-N</c> branch of the
 /// old text; that branch stays unchanged as a reference. The marker is used once.
 /// </summary>
 public static class FreshStart
@@ -44,7 +44,7 @@ public static class FreshStart
 }
 
 /// <summary>
-/// Failed tests in the output of a test run, and whether one of them is in a file the task touched (ADR 0059). The
+/// Failed tests in the output of a test run, and whether one of them is in a file the task touched (ADR 0086). The
 /// mapping from a test name to a file is by name: a test belongs to a touched file when its name contains the file's name
 /// without the extension. It is a heuristic; a test that matches no touched file counts as untouched.
 /// </summary>

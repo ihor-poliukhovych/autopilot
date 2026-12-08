@@ -520,6 +520,41 @@ public sealed partial class PipelineSliceTests
         Assert.Contains("src/Slice4.cs", files, StringComparison.Ordinal);
     }
 
+    // ADR 0058: the failed check is recorded as red; a kept head with no failed check after the green commit is continued as it is.
+    [Theory]
+    [InlineData(true, false, true)]   // red recorded after green: start from green (as before)
+    [InlineData(false, false, false)] // no red recorded: continue from the kept head
+    [InlineData(false, true, false)]  // no green file either: the kept branch, unchanged
+    public async Task A_retry_starts_from_green_only_when_a_check_failed_after_it(bool keepRed, bool dropGreen, bool fromGreen)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { FailTestsAtSlice = 3 };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+        Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+        var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
+        Assert.True(File.Exists(Path.Combine(runFolder, AutopilotPipeline.RedCommitFileName)));
+        if (!keepRed)
+        {
+            File.Delete(Path.Combine(runFolder, AutopilotPipeline.RedCommitFileName));
+        }
+
+        if (dropGreen)
+        {
+            File.Delete(Path.Combine(runFolder, AutopilotPipeline.GreenCommitFileName));
+        }
+
+        await repo.GitAsync("branch", "-m", "autopilot/001", "autopilot/001-attempt-1");
+        world.FailTestsAtSlice = 0;
+        var log = new StringWriter();
+        var retried = await Pipeline(repo, world, log).ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, retried.Outcome);
+        Assert.Equal(fromGreen, !await repo.Git.IsAncestorAsync("autopilot/001-attempt-1", "autopilot/001"));
+        Assert.Equal(fromGreen, log.ToString().Contains("starting from the last green commit", StringComparison.Ordinal));
+        Assert.Equal(!fromGreen && !dropGreen, log.ToString().Contains("no check failed after the green commit", StringComparison.Ordinal));
+    }
+
     // Task 628: the pool runs the build and the tests when a slice ends; a failure gives the agent its output and one more round.
     [Theory]
     [InlineData(true, "error CS1002: ; expected")]

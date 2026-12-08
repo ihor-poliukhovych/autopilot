@@ -5,7 +5,7 @@ using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Intake;
 
-/// <summary>The three things Autopilot does with one GitHub issue after its task was merged (ADR 0062).</summary>
+/// <summary>The three things Autopilot does with one GitHub issue after its task was merged (ADR 0089).</summary>
 public interface IGitHubIssueCloser
 {
     Task<bool> IsClosedAsync(string repository, int number, CancellationToken ct);

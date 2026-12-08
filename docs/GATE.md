@@ -62,7 +62,7 @@ by a person, because agents never change `.autopilot/`: in `.autopilot/autopilot
 
 The implementer and the reviewer are then denied the configured test command and a `dotnet test` without `--filter`;
 `dotnet test --filter FullyQualifiedName~<TestClass>` is allowed. The gate still runs the tests, in the scope of
-`gate.scope`. Off by default (ADR 0093).
+`gate.scope`. Off by default (ADR 0068, ADR 0093).
 
 Also without the setting: after three unfiltered test runs of about 10 minutes in one implementer run, further ones are
 denied. A run stopped by `roles.<role>.timeoutMinutes` keeps its last tool calls and the worktree's diff stat in its
@@ -120,9 +120,10 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | Rule | Fails when | High risk |
 |---|---|---|
 | `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files do not count | |
-| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit | |
+| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit. `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
+| `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
@@ -135,7 +136,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
-| `evidence.test-change` | non-test code changed but no test file gained a line (`gate.requireTestChange`). Exempt: a CSS-only change (every non-test file ends in `.css`), a doc-only change (every non-test file ends in `.md` or is under `docs/`), or a mix of the two; a rename counts by its old name too | |
+| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
@@ -157,7 +158,7 @@ The gate facts table also has the rows "Tests added" and "Tests removed": the fu
 with the count and the first 20 names (`gate.json` lists all, as `addedTests` and `removedTests`). When the names of
 either side cannot be read, or the branch run was cut off, the rows say "unknown". A theory's cases count as one name.
 
-## A labelled drop in the test count (ADR 0061)
+## A labelled drop in the test count (ADR 0088)
 
 A person may set the label `consolidation` on a task that merges duplicate tests (letter case is ignored). With it, a
 lower test count is not a finding: `gate.json`, the gate log and `PULL_REQUEST.md` show a `tests.count` warning that

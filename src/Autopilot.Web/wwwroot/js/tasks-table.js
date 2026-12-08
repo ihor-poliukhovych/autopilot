@@ -1,5 +1,5 @@
 import { h, clear, append } from './dom.js';
-import { canMoveTo } from './tree.js';
+import { canMoveTo, isUngrouped, foldKey } from './tree.js';
 import { sortHeader } from './ui.js';
 import { chevronEl, needChipEl, taskCard, groupNode, kidsEl, ageText, shortWhen, lastOf } from './task-row.js';
 import { stepDots } from './stepdots.js';
@@ -45,13 +45,15 @@ export function stepsOf(card, job) {
       : job ? 'now'
       : cur.state === 'paused' ? 'hold'
         : card.actionDue ? 'wait'
-          : cur.step === 'Start' ? 'idle' : 'cur';
+          : cur.id === 'intake' ? 'idle' : 'cur';
   const cls = d => d.state === 'done' ? 'ok' : (d === cur ? tone : '');
+  const allDone = dots.length > 0 && dots.every(d => d.state === 'done');
+  const doneName = (dots.find(d => d.id === 'done') || {}).step || 'Done';
   let stage = 'Not started';
-  if (job) stage = `${cur ? cur.step : 'Implement'} · ${job.step || job.status || 'running'}`;
-  else if (cur && cur.step !== 'Start') stage = card.actionLabel ? `${cur.step} · ${card.actionLabel}` : cur.step;
-  else if (dots.length && dots.every(d => d.state === 'done')) stage = 'Done';
-  return { dots: dots.map(d => ({ step: d.step, state: d.state, cls: cls(d) })), stage, tone: stage === 'Done' ? 'ok' : tone };
+  if (job) stage = `${cur ? cur.step : (dots.find(d => d.id === 'build') || {}).step || 'Build'} · ${job.step || job.status || 'running'}`;
+  else if (cur && cur.id !== 'intake') stage = card.actionLabel ? `${cur.step} · ${card.actionLabel}` : cur.step;
+  else if (allDone) stage = doneName;
+  return { dots: dots.map(d => ({ step: d.step, id: d.id, state: d.state, cls: cls(d) })), stage, tone: allDone ? 'ok' : tone };
 }
 
 export const labelClass = l => /^P1$/i.test(l) ? 'p1' : /^P2$/i.test(l) ? 'p2' : '';
@@ -103,23 +105,60 @@ export function waitReason(node) {
   return deps.length ? `Waits for ${list}` : null;
 }
 
-/** The "26 of 29" bar of a group row. */
+/**
+ * The progress bar of a group row. It fills the Autopilot steps cell, as wide as the step dots of a task row (task 838);
+ * "26 of 29 done" is its tooltip and aria-valuetext, not text beside it.
+ */
 function groupSum(c) {
   const total = c.done + c.inProgress + c.needsYou + c.notStarted;
+  const words = `${c.done} of ${total} done`;
   return h('div', { class: 'tt-gsum', 'data-part': 'group-sum' },
-    h('span', { class: 'tt-prog', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
-      h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))), `${c.done} of ${total}`);
+    h('span', { class: 'tt-prog', role: 'progressbar', title: words, 'aria-valuetext': words, 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
+      h('s', {}, h('span', { style: `width:${total ? Math.round(100 * c.done / total) : 0}%` }))));
+}
+
+const UNGROUPED_TIP = 'Tasks without a group. Drag one onto a group to move it.';
+
+/**
+ * The "Ungrouped" row, in both layouts: a group row without a number, progress or "needs you". It only folds and unfolds
+ * (it is not a task, so it is never selected and has no checkbox).
+ */
+function ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle }) {
+  const count = (node.children || []).length;
+  const text = `${count} ${count === 1 ? 'task' : 'tasks'}`;
+  const twist = chevronEl('', { open, onToggle });
+  twist.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} Ungrouped`);
+  const attrs = {
+    role: 'row', tabindex: '0', 'aria-expanded': String(open), title: UNGROUPED_TIP, 'data-part': 'ungrouped',
+    style: 'border-top:1px dashed var(--line)', onclick: onToggle,
+    // A key on the chevron is the button's own click; only a key on the row folds from here.
+    onkeydown: ev => { if (ev.target && ev.target !== ev.currentTarget) return; if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onToggle(); } },
+  };
+  const name = cls => h('span', { class: `${cls} muted`, style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, 'Ungrouped');
+  if (narrow) {
+    return h('div', { class: `cg tt-item cg-ungrouped${open ? '' : ' closed'}`, ...attrs },
+      twist, name('cg-name'), h('span', { class: 'cg-sum' }, text));
+  }
+  const row = h('div', { class: 'tt-row tt-item tt-group tt-ungrouped', ...attrs });
+  append(row, [
+    selectMode ? h('span', { class: 'tt-lead' }) : null,
+    h('div', { class: 'tt-col tt-c0 tt-task' }, h('div', { class: 'tt-title' }, twist, name('tt-ttl'), h('span', { class: 'tt-count' }, `· ${text}`))),
+    h('div', { class: 'tt-col tt-c1' }),
+    h('div', { class: 'tt-col tt-c2' }),
+    showLabels ? h('div', { class: 'tt-col tt-c3' }) : null,
+    h('div', { class: 'tt-col tt-c4' })]);
+  return row;
 }
 
 /**
  * Draws the table into `box` (task 646). Rows are { node, item, depth } where node is a tree node (or null in a filtered list)
  * and item the list item. The wide list has the columns Task, Triage, Autopilot steps and Updated (Labels when `showLabels`);
- * a checkbox column exists only while `selectMode` is on. `opts`: onTriage, cards, jobs, expanded, onSelect(id), onMove(id, parentId),
+ * a checkbox column exists only while `selectMode` is on. `opts`: cards, jobs, expanded, onSelect(id), onMove(id, parentId),
  * check(node), nodes, narrow (the compact tree of cards beside the panel), selectMode, showLabels.
  */
 export function renderTable(box, rows, opts) {
   clear(box);
-  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, onTriage, check, nodes = [], sort, onSort, selectMode = false, showLabels = false } = opts;
+  const { narrow = false, cards = {}, jobs = {}, triageJobs = {}, expanded, onSelect, onMove, check, nodes = [], sort, onSort, selectMode = false, showLabels = false } = opts;
   box.classList.toggle('tt-compact', !!narrow);
   box.classList.toggle('tt-select', !!selectMode && !narrow);
   box.classList.toggle('tt-labels-on', !!showLabels && !narrow);
@@ -165,6 +204,24 @@ export function renderTable(box, rows, opts) {
 
   const kids = [box]; // the container of each depth in the compact tree
   for (const { node, item, depth } of rows) {
+    if (isUngrouped(node)) {
+      const open = expanded ? expanded.get(foldKey(node)) : true;
+      const onToggle = () => { expanded?.set(foldKey(node), !open); opts.onRepaint?.(); };
+      const row = ungroupedRow(node, { narrow, open, selectMode, showLabels, onToggle });
+      box.append(row);
+      if (onMove) {
+        // A task dropped here leaves its group; a group stays where it is.
+        row.addEventListener('dragover', ev => { ev.preventDefault(); row.classList.add('drop'); });
+        row.addEventListener('dragleave', () => row.classList.remove('drop'));
+        row.addEventListener('drop', ev => {
+          ev.preventDefault(); row.classList.remove('drop');
+          const moved = ev.dataTransfer?.getData('text/plain');
+          if (moved && canMoveTo(nodes, moved, node.id)) onMove(moved, null);
+        });
+      }
+      if (narrow && open) { const k = kidsEl(); box.append(k); kids[depth + 1] = k; } else kids[depth + 1] = null;
+      continue;
+    }
     const id = String(node ? node.id : item.id);
     const isGroup = !!(node && node.counts);
     const open = isGroup && expanded ? expanded.get(node.id) : true;
@@ -216,10 +273,8 @@ export function renderTable(box, rows, opts) {
         h('div', { class: 'tt-title' }, chevronEl(id, group), h('span', { class: 'tt-id' }, `#${id}`),
           h('span', { class: 'tt-ttl', title: meta ? `${title}\n${meta}` : title }, title),
           isGroup ? h('span', { class: 'tt-count' }, `· ${total} ${total === 1 ? 'task' : 'tasks'}`) : null, needChipEl(group))),
-      h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip),
-        // The refresh mark is the existing "Triage again" call (task 597, 639), as a small icon button with the tooltip.
-        view.mark ? h('button', { type: 'button', class: 'tt-refresh', 'data-part': 'tri-refresh', 'data-action': 'triage-again', 'aria-label': view.mark, title: view.mark,
-          onclick: ev => { ev.stopPropagation(); if (onTriage) onTriage(ev.currentTarget, id); } }, '↻') : null) : null),
+      // Only the pill: a row has no button (#860). An old verdict says so in the tooltip; Triage again is in the task's ⋯ and the Select bar.
+      h('div', { class: 'tt-col tt-c1' }, view ? h('span', { class: 'tt-tri-wrap', title: view.title }, h('span', { class: `tt-tri ${view.cls}`, 'data-part': 'tri-chip' }, h('i', { 'aria-hidden': 'true' }), view.chip)) : null),
       h('div', { class: 'tt-col tt-c2' }, steps),
       showLabels ? h('div', { class: 'tt-col tt-c3 tt-labels' }, labels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : null,
       h('div', { class: 'tt-col tt-c4 tt-last', title: when || null }, isGroup ? '' : jobs[id] ? 'running' : shortWhen(when))]);
@@ -233,7 +288,7 @@ export function renderTable(box, rows, opts) {
 export function treeRows(nodes, byId, expanded, depth = 0, out = []) {
   for (const n of nodes) {
     out.push({ node: n, item: byId[String(n.id)] || null, depth });
-    if (n.counts && (!expanded || expanded.get(n.id))) treeRows(n.children || [], byId, expanded, depth + 1, out);
+    if (n.counts && (!expanded || expanded.get(foldKey(n)))) treeRows(n.children || [], byId, expanded, depth + 1, out);
   }
   return out;
 }

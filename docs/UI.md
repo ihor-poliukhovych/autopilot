@@ -96,6 +96,12 @@ A running card opens the live job (steps, latest output, *Stop*); a finished car
 
 **Projects.** The projects of the workspace, and *Add a project* (the wizard below).
 
+**Knowledge.** The knowledge base and the architecture decision records on one page (see
+[knowledge/ui/knowledge-page.md](knowledge/ui/knowledge-page.md)). The records are the *Decisions* group of the tree:
+*New decision* sits on the group row, a row of status chips (All, Accepted, Proposed, Superseded, Other) shows only while
+the group is open, and an open record has *Edit*, *Supersede* and *Delete*. There is no Decisions tab; the old
+addresses `#/p/<key>/decisions` and `#/p/<key>/decisions/<file>` open the Knowledge page with that group or record open.
+
 **Tasks.** One table, at most 1440px wide: Task (number, title, pool place, what it depends on),
 Triage (agent-ready, needs a person or not triaged, with a *stale* mark when the text changed after
 triage), Autopilot steps (the seven pipeline dots and the current step, for example "Merge · Review
@@ -134,8 +140,19 @@ that are read from the "(A) ... (B) ... I recommend B" wording.
   them. They must be listed under "Context documents" in the Paths section, and they are read from
   the base branch, so commit them there.
 
-## Version and updates
+## Releases
 
+A project that defines releases (Settings, "Releases") gets a release selector at the end of the tab row. Releases are
+defined by hand (`releases.items`, name, branch, state, optional iteration and dates) or found from branches. Set
+`releases.branchPattern` (autopilot.json, or the "Branch pattern" field of the section) to a git branch glob with one `*`,
+for example `release/*`. Every branch of `origin` that matches, as the repository already knows it (nothing is fetched), is
+listed as an upcoming release named by the part the `*` matched: `release/2026.1` is release `2026.1`. Settings marks these
+"from branch" and shows them read only. A release defined by hand with the same name or branch wins. A release found from a
+branch is never the current release and never the default for new tasks; only a person sets those. Without a pattern the list
+is exactly the hand-defined one. An empty pattern, one without a `*`, or one with more than one is a settings problem.
+See [ADR 0085](adr/0085-releases-can-come-from-branches-that-match-a-pattern.md).
+
+## Version and updates
 The footer shows the running version and commit (`Autopilot 0.9.3 (abc1234)`). Settings has a group
 **Autopilot version** with the same, a *Check for updates* button, the switch for the daily check, and
 the **Update** button. When `main` is ahead of the installed commit, a quiet strip under the tabs offers the same button.
@@ -193,6 +210,8 @@ risk paths, rule documents, the task source from the remote). A folder inside a 
 whole repository. A folder that is not a git repository is analyzed too, and the checks ask you to
 run `git init` and make a first commit. The command line has the same analysis: `autopilot project
 analyze <folder>` and `autopilot project add <key> --repo <folder> --detect`.
+
+**History.** The Advanced section of the Settings page starts with a History block (`GET /projects/{key}/settings/history`, ADR 0098): the line "Last changed <time>: <message>" and the last 20 commits of the project's `autopilot.json`, each with a *Show diff* button. It is read only; going back is `autopilot workspace restore <commit> --project <key>`. When the workspace settings could not be versioned, the block says so with the reason.
 
 **Advanced.** *Go through the settings step by step* opens the older six step view of the same
 settings. Each step explains what it is for, shows the detected evidence, checks the value live and,

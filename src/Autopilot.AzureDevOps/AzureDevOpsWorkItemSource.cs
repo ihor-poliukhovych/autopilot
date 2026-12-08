@@ -9,8 +9,9 @@ namespace Autopilot.AzureDevOps;
 /// Work items from an Azure DevOps project. The list comes from the configured WIQL query; the id is
 /// the work item number. Triage results are written back as one tag (<c>&lt;prefix&gt;agent-ready</c> or
 /// <c>&lt;prefix&gt;needs-human</c>) and one comment, unless <c>recordTriage</c> is <c>local</c>.
+/// An item whose state is one of <c>doneStates</c> is not in the list; asked for by id it comes back marked finished.
 /// </summary>
-public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDevOpsSettings settings) : IWorkItemSource
+public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDevOpsSettings settings) : IWorkItemSource, IWorkItemGroups
 {
     public const string AgentReadyTag = "agent-ready";
     public const string NeedsHumanTag = "needs-human";
@@ -27,7 +28,33 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
         }
 
         var items = await client.GetWorkItemsAsync(ids, ct).ConfigureAwait(false);
-        return items.Select(i => ToWorkItem(i, settings)).ToList();
+        // Finished items (the doneStates setting) are not open, whatever the query lets through. Read only: nothing is written.
+        return items.Select(i => ToWorkItem(i, settings)).Where(i => !i.Finished).ToList();
+    }
+
+    /// <summary>Most levels of parents read above the query's items (epic, feature and a few more).</summary>
+    internal const int MaxAncestorLevels = 6;
+
+    public async Task<IReadOnlyList<WorkItem>> ListAncestorsAsync(IReadOnlyList<WorkItem> items, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var known = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        var found = new List<WorkItem>();
+        var level = items;
+        for (var depth = 0; depth < MaxAncestorLevels; depth++)
+        {
+            var wanted = level.Select(i => i.ParentId).Where(p => p is not null && TryParseId(p, out _) && known.Add(p)).Select(p => int.Parse(p!, CultureInfo.InvariantCulture)).ToList();
+            if (wanted.Count == 0)
+            {
+                break;
+            }
+
+            var read = await client.GetWorkItemsAsync(wanted, ct).ConfigureAwait(false);
+            level = [.. read.Select(i => ToWorkItem(i, settings))];
+            found.AddRange(level);
+        }
+
+        return found;
     }
 
     public async Task<WorkItem?> GetAsync(string id, CancellationToken ct)
@@ -82,7 +109,12 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
             settings is null ? null : WebUrl(settings, item.Id),
             item.GetString(WorkItemFields.State),
             item.GetIdentityName(WorkItemFields.AssignedTo),
-            item.GetString(WorkItemFields.IterationPath));
+            item.GetString(WorkItemFields.IterationPath))
+        {
+            Finished = settings?.IsDoneState(item.GetString(WorkItemFields.State)) ?? false,
+            ParentId = item.GetInt(WorkItemFields.Parent)?.ToString(CultureInfo.InvariantCulture),
+            ItemType = item.GetString(WorkItemFields.WorkItemType)?.Trim().ToLowerInvariant(),
+        };
     }
 
     public static string WebUrl(AzureDevOpsSettings settings, int id) =>
@@ -143,6 +175,6 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
         return items.FirstOrDefault();
     }
 
-    private static bool TryParseId(string? id, out int number) =>
+    internal static bool TryParseId(string? id, out int number) =>
         int.TryParse(id?.Trim().TrimStart('#'), NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0;
 }

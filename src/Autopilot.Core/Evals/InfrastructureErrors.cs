@@ -24,6 +24,8 @@ public static class InfrastructureErrors
         ("rate_limit", "Claude Code was rate limited. Wait a while, then try again."),
         ("overloaded", "The Claude service is overloaded. Try again later."),
         ("could not start", "A program could not be started (is Claude Code or git installed and on PATH?)."),
+        (Git.LockedFolderException.Marker, "A task folder is held by a leftover build server or test host and could not be removed. Wait, end the process that holds it, then try again."),
+        ("because it is being used by another process", "A file or folder of a task worktree is held by another process (a leftover build server or test host). Wait, end that process, then try again."),
         (SetupFailedMarker, "The setup command (commands.setup) failed in the task's worktree. Fix it or the environment, then try again."),
         ("the policy hook did not run", "The policy hook did not run, so agent runs cannot be trusted. Run 'autopilot doctor'."),
     ];

@@ -1,14 +1,16 @@
+import * as api from './api.js';
 import { get, post, put } from './api.js';
 import { releaseUrl, runReleaseControl, releaseBranch } from './release.js';
+import { ensureStepRegistry } from './stepnames.js';
 import { h, clear, append, toast, badge, ago, field, emptyState, busy, ask, liveIndicator, mountLive, svgIcon } from './dom.js';
 import { filterChip } from './ui.js';
-import { btn, icon as btnIcon } from './buttons.js';
+import { btn } from './buttons.js';
 import { modelPanel } from './modelpanel.js';
 import { defaultFilter, isChanged, isFiltered, taskEntries, keptIds, chipOptions, pruneTree, sortNodes, plainLabels, dependsOn } from './tasks-filter.js';
-import { expandedStore, findNode } from './tree.js';
+import { expandedStore, findNode, isUngrouped } from './tree.js';
 import { parseEditRoute, renderShell, shellOptions } from './taskedit.js';
 import { taskActions } from './taskedit-actions.js';
-import { detailPanel, editButton, hasPipeline, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
+import { detailPanel, hasPipeline, needsAnswer, questionBlock, replaceHash, revealPanel, runningOf, poolStateOf, phoneWidth } from './pipeline.js';
 import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
@@ -18,15 +20,20 @@ import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-
 import { writableHint } from './writablehint.js';
 import { githubIssue } from './taskedit-lock.js';
 import { takeNewTask } from './newtaskrequest.js';
+import { queuePlace, takeEditRequest, moreMenu, undoToast } from './nextbar.js';
+import { groupModel, selectModel } from './tasks-actions.js';
 
 const TRACKER_NOTE = /live in its tracker/i;
+// A namespace call: the tests' small api.js fakes do not all have del.
+const del = (...a) => api.del(...a);
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
 /**
  * The task table takes the whole page (up to 1440px, centred). Opening a task (#/p/key/tasks/ID or a click on a row)
- * narrows the table to a list on the left and shows the shared panel on the right; Close goes back to the table.
+ * narrows the table to a list on the left and shows the shared panel on the right; its ✕ goes back to the table.
  */
 export async function render(ctx) {
+  ensureStepRegistry(get); // the step names and aliases come from the server (Core registry)
   const right = h('div', { class: 'app-right open', 'data-part': 'task-detail' });
   const left = h('div', { class: 'app-left stack', 'data-part': 'task-list' });
   const sel = { id: ctx.rest[0] ? String(ctx.rest[0]) : null, paintList: () => {}, loadDetail: async () => {} };
@@ -53,8 +60,6 @@ export async function render(ctx) {
   sel.loadDetail = async () => {
     clear(right);
     if (!sel.id) return;
-    right.append(h('div', { class: 'tt-close-row' },
-      h('button', { type: 'button', class: 'bt g tt-close', 'data-action': 'close-task', 'aria-label': 'Close the task and show the whole table', onclick: () => select(null) }, 'Close')));
     if (editing && String(sel.id) === String(parseEditRoute(ctx.rest).id)) {
       const opts = await shellOptions(ctx.key, sel.id, get, { actions: taskActions(ctx.key), imageProject: ctx.key, onBack: () => select(null) });
       right.append(renderShell(sel.id, opts));
@@ -76,7 +81,7 @@ function descendantIds(node, out = new Set()) {
 }
 
 function allGroups(nodes, out = []) {
-  for (const n of nodes) if (n.counts) { out.push(n); allGroups(n.children, out); }
+  for (const n of nodes) if (n.counts && !isUngrouped(n)) { out.push(n); allGroups(n.children, out); }
   return out;
 }
 
@@ -85,21 +90,28 @@ function allGroups(nodes, out = []) {
  * tasks inside it; any other task shows its detail. `tree` is read when the page has none (the Pipeline page);
  * `open(id)` opens a linked task or a task of the group in the same panel.
  */
-export async function renderTaskTab(ctx, id, changed, { tree = null, open = null } = {}) {
+export async function renderTaskTab(ctx, id, changed, { tree = null, open = null, items = null } = {}) {
   const t = tree || await get(`${base(ctx.key)}/tasks/tree`).catch(() => []);
   const group = findNode(t || [], id);
   // After a change inside the group (a new task or sub-group, a move) the tab is drawn again from a fresh tree.
   const again = async () => { await changed?.(); clear(ctx.view); await renderTaskTab(ctx, id, changed, { open }); };
-  if (group && group.counts) return renderGroupPanel(ctx, group, t, open || (() => {}), again);
+  if (group && group.counts && !isUngrouped(group)) return renderGroupPanel(ctx, group, t, open || (() => {}), again, items);
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
 
-/** Closes the open ⋯ menu of the group panel; a click anywhere else on the page calls it. */
-let closeGroupMenu = null;
-globalThis.document?.addEventListener?.('click', () => closeGroupMenu?.());
+/** The word and class of a group's child row: its state on the right of the row (task 787). */
+const groupChildState = ch => (ch.closed || ch.status === 'done') ? ['merged', 'is-merged']
+  : ch.ready ? ['ready', 'is-ready']
+  : ch.status === 'needs you' ? ['waits on you', 'is-waits']
+  : ch.status === 'in progress' ? ['running', 'is-running']
+  : ['not triaged', 'is-idle'];
 
-/** A group's Task tab: description, progress, direct children and the group buttons (the panel shows number and title). */
-async function renderGroupPanel(ctx, group, tree, select, changed) {
+/**
+ * A group's Task tab: description, progress, direct children and the group's row (the panel shows number and title). The row
+ * has one blue next step for the group and ⋯ with the rest (#860, groupModel). `items` are the list items of the page; the
+ * Pipeline page has none, so the panel reads the list once.
+ */
+async function renderGroupPanel(ctx, group, tree, select, changed, items = null) {
   const { view, key } = ctx;
   const holder = h('div', { class: 'stack group-panel', 'data-part': 'group-detail' });
   view.append(holder);
@@ -108,6 +120,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
   let description = '';
   try { description = (await get(`${base(key)}/tasks/${group.id}`)).task.body || ''; }
   catch (e) { toast(e.message, true); }
+  const list = items || ((await get(`${base(key)}/tasks`).catch(() => null)) || {}).items || [];
 
   const reload = async () => { if (changed) await changed(); };
   const attach = async number => {
@@ -164,6 +177,36 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
     try { s = await get(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/summary`); }
     catch (e) { toast(e.message, true); return; }
     const st = s.settings;
+    // "Propose links" (#823): one read-only planner run; each proposal is a checkbox, and only the checked ones are added on Confirm.
+    proposals = [];
+    const proposalBox = h('div', { class: 'stack', 'data-part': 'link-proposals' });
+    const proposeLinks = async button => {
+      await busy(button, async () => {
+        clear(proposalBox);
+        proposals = [];
+        const url = `${base(key)}/pool/group/${encodeURIComponent(group.id)}/link-plan`;
+        let r;
+        try {
+          const { token } = await post(url, {});
+          r = await get(`${url}/${encodeURIComponent(token)}`);
+          while (r.state === 'running') {
+            await new Promise(done => setTimeout(done, 1500));
+            r = await get(`${url}/${encodeURIComponent(token)}`);
+          }
+        } catch (e) { toast(e.message, true); return; }
+        if (r.state === 'failed') { proposalBox.append(h('p', { class: 'muted', 'data-part': 'link-error' }, `The planner gave no answer: ${r.error}`)); return; }
+        if (!r.links.length && !r.refused.length) proposalBox.append(h('p', { class: 'muted', 'data-part': 'link-none' }, "No task needs another one's code. Nothing to link."));
+        for (const link of r.links) {
+          const box = h('input', { type: 'checkbox', checked: true, 'data-link': `${link.task}>${link.dependsOn}`, 'aria-label': `Task ${link.task} depends on task ${link.dependsOn}` });
+          proposals.push({ link, box });
+          proposalBox.append(h('label', { class: 'row link-proposal' }, box,
+            h('span', {}, h('strong', {}, `#${link.task} depends on #${link.dependsOn}`), ' ', h('span', { class: 'muted' }, link.reason))));
+        }
+        for (const link of r.refused) {
+          proposalBox.append(h('p', { class: 'muted link-refused', 'data-part': 'link-refused' }, `Refused: #${link.task} depends on #${link.dependsOn}. ${link.why}`));
+        }
+      });
+    };
     const row = (label, value) => h('div', { class: 'row' }, h('span', { class: 'muted' }, label), h('span', { 'data-field': label }, String(value)));
     // Task 804: a run of a named release has its own integration branch, so the group branch is not the one it uses.
     const branchCell = h('span', { 'data-field': 'Integration branch' });
@@ -185,72 +228,96 @@ async function renderGroupPanel(ctx, group, tree, select, changed) {
       row('Stops at usage', `${st.stopAtUsagePercent}%`),
       row('Daily agent runs', st.maxAgentRuns ?? 'no limit'),
       s.message ? h('p', { class: 'muted', 'data-part': 'group-run-message' }, s.message) : null,
+      group.readOnly || s.openCount < 2 ? null : h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'bt', 'data-action': 'propose-links', onclick: ev => proposeLinks(ev.currentTarget) }, 'Propose links')),
+      proposalBox,
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'bt p', 'data-action': 'confirm-group-run', onclick: confirmRun }, 'Confirm'),
         h('button', { type: 'button', class: 'bt', 'data-action': 'cancel-group-run', onclick: () => clear(form) }, 'Cancel'))));
   };
 
   // Only this click adds the open tasks to the pool and starts it; the server checks idle and pause like Run pool.
+  let proposals = [];
   const confirmRun = async () => {
     try {
+      const checked = proposals.filter(p => p.box.checked).map(p => p.link);
+      if (checked.length) {
+        const r = await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/links`, { links: checked });
+        for (const x of r.refused || []) toast(`Link #${x.task} to #${x.dependsOn} was refused: ${x.why}`, true);
+      }
       await post(`${base(key)}/pool/group/${encodeURIComponent(group.id)}/run`, runRelease ? { release: runRelease.value() } : {});
       toast('Pool started for this group.');
       clear(form);
     } catch (e) { toast(e.message, true); }
   };
 
-  // D-087: the bar says the progress and offers one next step; the rest of the actions sit under ⋯ (docs/knowledge/ui/panel-actions.md).
-  const ready = c.ready ?? 0;
-  const open = c.open ?? 0;
-  const parts = [`${ready} of ${total} ready`];
-  if (c.done > 0) parts.push(`${c.done} merged`);
-  if (c.needsYou > 0) parts.push(`${c.needsYou} waits on you`);
-  const pct = n => `${total ? (100 * n / total).toFixed(1) : 0}%`;
-  const seg = (n, name) => h('i', { class: `group-seg ${name}`, style: `width:${pct(n)}` });
-  const progressBar = h('div', { class: 'group-bar', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done + ready + c.needsYou) },
-    seg(c.done, 'is-merged'), seg(ready, 'is-ready'), seg(c.needsYou, 'is-waits'));
-
-  const menuItems = [];
-  const menuBox = h('div', { class: 'group-menu', role: 'menu', 'aria-label': 'More actions for this group', hidden: true });
-  menuBox.hidden = true;
-  const moreButton = h('button', { type: 'button', class: 'bt i', 'data-action': 'group-more', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'More actions', 'aria-label': 'More actions' }, '⋯');
-  const setMenu = on => { menuBox.hidden = !on; moreButton.setAttribute('aria-expanded', String(on)); closeGroupMenu = on ? () => setMenu(false) : null; };
-  moreButton.addEventListener('click', ev => { ev?.stopPropagation?.(); setMenu(menuBox.hidden); });
-  for (const [label, action, run] of [
-    ['New sub-group', 'new-sub-group', () => openForm('New sub-group', false, (t) => createIn(t, ''))],
-    ['Move group…', 'move-group', openMove]]) {
-    const item = h('button', { type: 'button', role: 'menuitem', class: 'bt g group-menu-item', 'data-action': action, onclick: () => { setMenu(false); run(); } }, label);
-    menuItems.push(item);
-    menuBox.append(item);
+  // "Open the final PR" exists only when the pool merges into an integration branch; the pool settings say so.
+  const total0 = c.done + c.inProgress + c.needsYou + c.notStarted;
+  let integration = true;
+  if (total0 > 0 && c.done === total0) {
+    const status = await get(`${base(key)}/pool/status`).catch(() => null);
+    if (status && status.settings && status.settings.integrationEnabled === false) integration = false;
   }
-
-  const stateOf = ch => (ch.closed || ch.status === 'done') ? ['merged', 'is-merged']
-    : ch.ready ? ['ready', 'is-ready']
-    : ch.status === 'needs you' ? ['waits on you', 'is-waits']
-    : ch.status === 'in progress' ? ['running', 'is-running']
-    : ['not triaged', 'is-idle'];
+  const model = groupModel(group, list, { integration, canMove: targets.length > 0, readOnly: !!group.readOnly });
+  const act = async (action, button) => {
+    switch (action) {
+      case 'new-task': return openForm('New task in this group', true, createIn);
+      case 'new-subgroup': return openForm('New sub-group', false, t => createIn(t, ''));
+      case 'run-pool-group': return openRunSummary();
+      case 'move-group': return openMove();
+      case 'add-ready': return busy(button, async () => {
+        const ids = model.ready;
+        try {
+          for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
+          toast(ids.length === 1 ? `Task ${ids[0]} is in the pool.` : `${ids.length} tasks added to the pool.`);
+        } catch (e) { toast(e.message, true); }
+        await reload();
+      });
+      case 'final-pr': return busy(button, async () => {
+        try {
+          const r = await post(`${base(key)}/pool/integration/pr`);
+          toast(`Draft PR opened: ${r.url}`);
+          if (r.url && globalThis.open) globalThis.open(r.url, '_blank', 'noopener');
+        } catch (e) { toast(e.message, true); }
+      });
+      case 'close-group': {
+        try { await post(`${base(key)}/tasks/${encodeURIComponent(group.id)}/close`); } catch (e) { toast(e.message, true); return undefined; }
+        await reload();
+        return undoToast(`Group #${group.id} closed.`, async () => {
+          try { await post(`${base(key)}/tasks/${encodeURIComponent(group.id)}/reopen`); toast('Group reopened.'); await reload(); } catch (e) { toast(e.message, true); }
+        });
+      }
+      case 'reopen-group':
+        try { await post(`${base(key)}/tasks/${encodeURIComponent(group.id)}/reopen`); toast('Group reopened.'); await reload(); } catch (e) { toast(e.message, true); }
+        return undefined;
+      default: return undefined;
+    }
+  };
 
   holder.append(
     h('div', { class: 'row' }, h('span', { class: 'chip tree-kind' }, group.kind || 'group')),
     h('div', { class: 'card stack' },
-      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.')),
-    h('div', { class: 'nb group-bar-row', 'data-part': 'group-bar' },
-      h('div', { class: 'group-bar-text' }, h('b', { 'data-part': 'group-progress-line' }, parts.join(' · ')), progressBar),
-      h('div', { class: 'group-bar-acts group-actions' },
-        h('button', { type: 'button', class: 'bt p', 'data-action': 'run-pool-group', disabled: open === 0, title: 'Add every open task of this group to the pool and run it', onclick: openRunSummary }, `Run ${open} open`),
-        h('span', { class: 'group-more' }, moreButton, menuBox))),
+      h('p', { class: 'prewrap group-description' }, description ? descriptionNodes(description, key) : 'No description.'),
+      h('div', { class: 'row' },
+        h('span', { class: 'tree-progress group-progress', role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': String(total), 'aria-valuenow': String(c.done) },
+          h('span', { class: 'tree-progress-fill', style: `width:${total ? Math.round(100 * c.done / total) : 0}%` })),
+        h('span', { class: 'muted small' }, `${c.done} of ${total}`))),
+    h('div', { class: 'row group-actions', 'data-part': 'group-actions' },
+      model.primary ? h('button', { type: 'button', class: 'bt p', 'data-action': model.primary.action, onclick: ev => act(model.primary.action, ev.currentTarget) }, model.primary.label) : null,
+      moreMenu(model.menu, act, { part: 'group-menu', title: 'More group actions' }),
+      h('span', { class: 'muted small group-line', 'data-part': 'group-line' }, model.line)),
     form,
     h('section', { class: 'card stack', 'data-part': 'group-children' },
       h('h2', {}, 'Inside this group'),
       group.children.length ? null : h('p', { class: 'muted' }, 'Nothing in this group yet.'),
       group.children.map(ch => {
-        const [word, cls] = stateOf(ch);
+        const [word, cls] = groupChildState(ch);
         return h('button', { type: 'button', class: 'group-child', 'data-id': String(ch.id), onclick: () => select(ch.id) },
           h('span', { class: 'inbox-id' }, `#${ch.id}`),
           h('span', { class: 'tree-title' }, ch.title),
           h('span', { class: `group-state ${cls}`, 'data-part': 'group-child-state' }, word));
       }),
-      h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
+      group.readOnly ? null : h('button', { type: 'button', class: 'bt g group-child group-add', 'data-action': 'add-task-to-group', onclick: () => openForm('New task in this group', true, createIn) }, '+ Add a task to this group')));
 }
 
 // The segmented triage filter (task 646): plain words; a verdict from older rules is the small refresh mark of the row, not a segment.
@@ -260,9 +327,9 @@ const PLUS = 'M6 1v10M1 6h10';
 const LOUPE = 'M5.5 9.5a4 4 0 1 1 0-8 4 4 0 0 1 0 8zM8.5 8.5l3 3';
 
 /**
- * The task list (#572, the new look). The head is built once: the stats strip (each count is also the triage filter), the
- * live indicator, Group and "+ New task"; under it one row of the shared filter chips, the Flat list toggle, Clear, the
- * search and "N of M". A load reads every open task and the tree; the chips, the search and the sort work on that copy,
+ * The task list (#572, the new look; buttons #860). The head is built once: the triage filter (each count is also a filter,
+ * "In the pool" too), then quiet Select and View ▾ and an outlined "+ New task" (blue only while the list is empty); under it
+ * one row of the shared filter chips, Clear, the search and "N of M". View ▾ holds Flat list, the Labels column and grouping. A load reads every open task and the tree; the chips, the search and the sort work on that copy,
  * so they send no request. Without a filter the table is the group tree; a filter keeps the groups of matching tasks.
  */
 async function renderList(ctx, sel, select) {
@@ -298,14 +365,12 @@ async function renderList(ctx, sel, select) {
   const chips = Object.fromEntries(CHIPS.map(([k, label]) => [k, filterChip({ key: k, label, selected: filter[k], onChange: values => { filter[k] = values; paint(); } })]));
   const stats = h('div', { class: 'tb-stats', 'data-part': 'task-filters', role: 'group', 'aria-label': 'Filter tasks by triage' });
   const controls = h('div', { class: 'tb-controls' });
-  const viewToggle = h('button', { type: 'button', class: 'bt tb-view', 'aria-pressed': String(flat), title: 'Show the tasks without their groups',
-    onclick: () => { flat = !flat; viewToggle.setAttribute('aria-pressed', String(flat)); try { localStorage.setItem(viewKey, flat ? 'flat' : 'tree'); } catch { /* ignore */ } paint(); } }, 'Flat list');
   const clearBtn = h('button', { type: 'button', class: 'bt g tb-btn tb-clear', hidden: true, onclick: () => clearFilter() }, 'Clear');
   const shown = h('span', { class: 'muted tb-shown' });
   const head = h('div', { class: 'tasks-head', 'data-part': 'tasks-head' },
     h('div', { class: 'tasks-toolbar', 'data-part': 'tasks-toolbar' }, stats, controls),
     h('div', { class: 'filters tb-filters', 'data-part': 'task-search' },
-      CHIPS.map(([k]) => chips[k]), viewToggle, clearBtn,
+      CHIPS.map(([k]) => chips[k]), clearBtn,
       h('label', { class: 'tb-searchbox' }, svgIcon(LOUPE, 13, 13), search), shown));
   const notes = h('div', { class: 'stack' });
   const bar = h('div', { class: 'card row between bulk-bar', 'data-part': 'selection-bar', hidden: true });
@@ -320,7 +385,13 @@ async function renderList(ctx, sel, select) {
     for (const [k] of CHIPS) chips[k].choose(filter[k]);
     paint();
   }
-  const pickTriage = value => { filter.triage = value ? [value] : []; chips.triage.choose(filter.triage); paint(); };
+  // One tab of the triage filter at a time: a triage value, or "In the pool" (the tasks in the pool queue, #860).
+  const pickTriage = value => {
+    filter.pool = value === 'pool';
+    filter.triage = value && value !== 'pool' ? [value] : [];
+    chips.triage.choose(filter.triage);
+    paint();
+  };
 
   function paintHead() {
     const hasTasks = data.counts.all > 0;
@@ -328,38 +399,54 @@ async function renderList(ctx, sel, select) {
     if (hasTasks) {
       const seg = h('div', { class: 'bt-seg', 'data-part': 'triage-segments' });
       for (const [value, label, count] of STATES) {
-        const on = value ? filter.triage.length === 1 && filter.triage[0] === value : !filter.triage.length;
+        const on = !filter.pool && (value ? filter.triage.length === 1 && filter.triage[0] === value : !filter.triage.length);
         seg.append(h('button', {
           type: 'button', class: `bt-seg-item tb-stat${on ? ' active' : ''}${value === 'needs-human' && data.counts[count] > 0 ? ' hot' : ''}`,
           'aria-pressed': String(on), onclick: () => pickTriage(value),
         }, label, h('span', { class: 'bt-c tb-stat-count' }, String(data.counts[count]))));
       }
-      stats.append(seg);
       const pooled = data.items.filter(i => i.inPool).length;
-      stats.append(h('span', { class: 'tb-stat-plain muted' }, 'In the pool ', h('b', { class: 'tb-stat-count' }, String(pooled))));
+      seg.append(h('button', {
+        type: 'button', class: `bt-seg-item tb-stat tb-pool${filter.pool ? ' active' : ''}`, 'data-value': 'pool',
+        'aria-pressed': String(!!filter.pool), title: 'Show only the tasks in the pool queue', onclick: () => pickTriage('pool'),
+      }, 'In the pool', h('span', { class: 'bt-c tb-stat-count' }, String(pooled))));
+      stats.append(seg);
     }
     clear(controls);
-    if (hasTasks) controls.append(selectButton(), columnsMenu());
-    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), groupMenu(ctx, go), btn({ label: 'New task', kind: 'primary', icon: 'plus', attrs: { class: 'tb-btn tb-new', 'aria-label': '+ New task' }, onclick: () => showAddForm(ctx, holder, load) }));
+    if (hasTasks) controls.append(selectButton(), viewMenu());
+    // "+ New task" is outlined; blue only while the list is empty, when adding a task is the one next step.
+    if (data.localTasks) controls.append(closeMergedButton(ctx.key, load), btn({ label: 'New task', kind: hasTasks ? 'secondary' : 'primary', icon: 'plus', attrs: { class: 'tb-btn tb-new', 'aria-label': '+ New task' }, onclick: () => showAddForm(ctx, holder, load) }));
   }
 
-  // The Select toggle: the same label whether on or off, only the pressed state changes; turning it off hides the checkboxes and the bar.
+  // The Select toggle (quiet): the same label whether on or off, only the pressed state changes; turning it off hides the checkboxes and the bar.
   function selectButton() {
-    return btn({ label: 'Select', icon: 'select', pressed: selectMode, attrs: { class: 'tb-btn tb-select', 'data-action': 'select-mode' }, title: 'Tick tasks to act on several at once',
+    return btn({ label: 'Select', kind: 'text', icon: 'select', pressed: selectMode, attrs: { class: 'tb-btn tb-quiet tb-select', 'data-action': 'select-mode' }, title: 'Tick tasks to act on several at once',
       onclick: () => { selectMode = !selectMode; if (!selectMode) selected.clear(); paint(); } });
   }
-  // Columns menu: Labels is off by default; the choice is remembered.
-  function columnsMenu() {
-    const menu = h('details', { class: 'tb-menu', 'data-part': 'columns-menu' });
-    const box = h('input', { type: 'checkbox', 'aria-label': 'Labels' });
-    box.checked = showLabels;
-    box.addEventListener('change', () => {
-      showLabels = box.checked;
-      try { localStorage.setItem(columnsKey, JSON.stringify({ labels: showLabels })); } catch { /* not remembered */ }
-      paint();
-    });
-    menu.append(h('summary', { class: 'bt tb-btn', 'aria-label': 'Columns' }, btnIcon('columns'), 'Columns ▾'),
-      h('div', { class: 'tb-menu-list card stack' }, h('label', { class: 'row' }, box, 'Labels')));
+  // View ▾ (quiet, #860): how the list looks (Flat list, the Labels column; both remembered), then the grouping of local tasks.
+  function viewMenu() {
+    const menu = h('details', { class: 'tb-menu', 'data-part': 'view-menu' });
+    const close = () => { menu.open = false; };
+    const toggle = (label, on, cls, title, flip) => h('button', { type: 'button', role: 'menuitemcheckbox', class: `bt g tb-mi ${cls}`, 'aria-checked': String(on), 'aria-pressed': String(on), title,
+      onclick: () => { close(); flip(); paint(); } }, h('span', { class: 'tb-tick', 'aria-hidden': 'true' }, on ? '✓' : ''), label);
+    menu.append(h('summary', { class: 'bt g tb-btn tb-quiet', 'aria-label': 'View' }, 'View ▾'),
+      h('div', { class: 'tb-menu-list card stack', role: 'menu' },
+        toggle('Flat list', flat, 'tb-view', 'Show the tasks without their groups', () => {
+          flat = !flat;
+          try { localStorage.setItem(viewKey, flat ? 'flat' : 'tree'); } catch { /* ignore */ }
+        }),
+        toggle('Labels column', showLabels, 'tb-labels', 'Show the labels of each task', () => {
+          showLabels = !showLabels;
+          try { localStorage.setItem(columnsKey, JSON.stringify({ labels: showLabels })); } catch { /* not remembered */ }
+        }),
+        data.localTasks ? [
+          h('div', { class: 'nb-sep', role: 'separator' }),
+          h('button', { type: 'button', role: 'menuitem', class: 'bt g tb-mi', 'data-action': 'group-automatically', onclick: async () => { close(); await groupAutomatically(key, go); } }, 'Group automatically'),
+          h('button', { type: 'button', role: 'menuitem', class: 'bt g tb-mi', 'data-action': 'undo-grouping', onclick: async () => {
+            close();
+            try { const r = await post(`${base(key)}/tasks/grouping/undo`); toast(`Grouping undone: ${r.restored} tasks restored.`); await go(); }
+            catch (e) { toast(e.message, true); }
+          } }, 'Undo last grouping')] : null));
     return menu;
   }
 
@@ -395,24 +482,34 @@ async function renderList(ctx, sel, select) {
           h('span', { class: 'tree-progress-fill', style: `width:${Math.round(100 * queue.done / queue.total)}%` }))));
       return;
     }
+    // One blue action that fits every ticked row, the rest in ⋯, a quiet Clear (#860, selectModel).
+    const byId = new Map(((data && data.items) || []).map(i => [String(i.id), i]));
+    const model = selectModel([...selected].map(id => byId.get(String(id)) || null), { groups: groups.length > 0 && !!data.localTasks });
     const picker = h('select', { 'aria-label': 'Move to group', hidden: true },
       h('option', { value: '' }, 'Pick a group'),
       groups.map(g => h('option', { value: String(g.id) }, `#${g.id} ${g.title}`)));
     picker.addEventListener('change', () => { if (picker.value) moveTo([...selected], Number(picker.value)); });
+    const each = async (ids, call, done) => {
+      try { for (const id of ids) await call(id); toast(done(ids.length)); } catch (e) { toast(e.message, true); }
+      await load().catch(() => {});
+    };
+    const act = (action, button) => {
+      const ids = [...selected];
+      switch (action) {
+        case 'add-to-pool': return busy(button, () => each(ids, id => post(`${base(key)}/pool`, { id: String(id) }), n => (n === 1 ? 'Added to the pool.' : `${n} tasks added to the pool.`)));
+        case 'remove-from-pool': return each(ids, id => del(`${base(key)}/pool/${encodeURIComponent(id)}`), n => (n === 1 ? 'Removed from the pool.' : `${n} tasks removed from the pool.`));
+        case 'triage-again': return triageAgain(ids);
+        case 'move': picker.hidden = false; picker.focus(); return undefined;
+        default: return undefined;
+      }
+    };
     bar.append(
-      h('span', {}, `${selected.size} selected`),
+      h('span', { 'data-part': 'selection-count' }, model.say),
       h('div', { class: 'row' },
-        groups.length ? h('button', { type: 'button', class: 'bt', onclick: () => { picker.hidden = !picker.hidden; } }, 'Move') : null,
         picker,
-        h('button', { type: 'button', class: 'bt', onclick: async () => {
-          const ids = [...selected];
-          try {
-            for (const id of ids) await post(`${base(key)}/pool`, { id: String(id) });
-            toast(ids.length === 1 ? 'Added to the pool.' : `${ids.length} tasks added to the pool.`);
-          } catch (e) { toast(e.message, true); }
-        } }, 'Add to the pool'),
-        h('button', { type: 'button', class: 'bt', 'data-action': 'triage-again', onclick: () => triageAgain([...selected]) }, 'Triage again'),
-        h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-selection', onclick: () => { selected.clear(); paint(); } }, 'Clear selection')));
+        model.primary ? h('button', { type: 'button', class: 'bt p', 'data-action': model.primary.action, onclick: ev => act(model.primary.action, ev.currentTarget) }, model.primary.label) : null,
+        moreMenu(model.menu, act, { part: 'selection-menu', title: 'More actions for the selected tasks' }),
+        h('button', { type: 'button', class: 'bt g tb-quiet', 'data-action': 'clear-selection', onclick: () => { selected.clear(); paint(); } }, 'Clear')));
   }
 
   const moveTo = async (ids, parentId) => {
@@ -441,7 +538,7 @@ async function renderList(ctx, sel, select) {
     const jobs = data.activeJobs || {};
     const byId = Object.fromEntries(data.items.map(i => [String(i.id), i]));
     const groups = [];
-    const collect = ns => { for (const n of ns) if (n.counts) { groups.push(n); collect(n.children); } };
+    const collect = ns => { for (const n of ns) if (n.counts && !isUngrouped(n)) { groups.push(n); collect(n.children); } };
     collect(tree || []);
     sel.groups = groups;
     const entries = taskEntries(tree || [], data.items);
@@ -454,7 +551,7 @@ async function renderList(ctx, sel, select) {
     box.hidden = false;
     if (!entries.length) {
       box.hidden = true;
-      empty.append(h('div', { class: 'card' }, emptyState(data.localTasks ? 'Write down one thing you want done. It does not need to be perfect: triage tells you what is missing.' : 'No open work items were found in the tracker.', data.localTasks ? { label: 'Add a task', onclick: () => showAddForm(ctx, holder, load) } : { label: 'Check the task source', href: `#/p/${encodeURIComponent(key)}/settings` }, data.localTasks ? 'No tasks yet' : 'Nothing to show')));
+      empty.append(h('div', { class: 'card' }, emptyState(data.localTasks ? 'Write down one thing you want done with "+ New task". It does not need to be perfect: triage tells you what is missing.' : 'No open work items were found in the tracker.', data.localTasks ? null : { label: 'Check the task source', href: `#/p/${encodeURIComponent(key)}/settings` }, data.localTasks ? 'No tasks yet' : 'Nothing to show')));
       paintBar(groups);
       return;
     }
@@ -473,7 +570,6 @@ async function renderList(ctx, sel, select) {
     renderTable(box, rows, {
       narrow: !!sel.id || phoneWidth(), cards, jobs, triageJobs: data.triageJobs || {}, expanded, nodes: tree || [], selectMode, showLabels,
       onSelect: select, onRepaint: paint, check, sort,
-      onTriage: (button, id) => startTriage(button, key, id, () => load().catch(() => {})),
       onSort: next => { sort = next; paint(); },
       onMove: tree && data.localTasks ? (id, parentId) => moveTo([id], parentId) : null,
     });
@@ -528,22 +624,6 @@ async function renderList(ctx, sel, select) {
   if (wanted && data?.localTasks) showAddForm(ctx, holder, load, wanted.title);
   mountLive(live);
   return () => { stopped = true; if (phoneQuery && phoneQuery.removeEventListener) phoneQuery.removeEventListener('change', onPhone); if (timer) clearInterval(timer); timer = null; clearTimeout(debounce); live.stop(); };
-}
-
-/** The "Group" menu of the toolbar: group the ungrouped tasks by title scope (with a preview) and undo the last grouping. */
-function groupMenu(ctx, reload) {
-  const { key } = ctx;
-  const menu = h('details', { class: 'tb-menu', 'data-part': 'group-menu' });
-  const close = () => { menu.open = false; };
-  menu.append(h('summary', { class: 'bt tb-btn' }, 'Group ▾'),
-    h('div', { class: 'tb-menu-list card stack' },
-      h('button', { type: 'button', onclick: async () => { close(); await groupAutomatically(key, reload); } }, 'Group automatically'),
-      h('button', { type: 'button', onclick: async () => {
-        close();
-        try { const r = await post(`${base(key)}/tasks/grouping/undo`); toast(`Grouping undone: ${r.restored} tasks restored.`); await reload(); }
-        catch (e) { toast(e.message, true); }
-      } }, 'Undo last grouping')));
-  return menu;
 }
 
 /** Shows the proposal (nothing is changed yet); applies the groups with their edited names only after the person confirms. */
@@ -688,34 +768,28 @@ async function renderTaskPanel(ctx, sel, changed) {
     const listed = ((sel.data && sel.data.items) || []).find(i => String(i.id) === id);
     if (listed) { item = listed; card = (sel.data.cards && sel.data.cards[id]) || card; }
     const running = runningOf(sel.data, jobs).get(id) || null;
-    if (state.tab === 'progress' && !question && needsAnswer(item, card)) {
+    // The question card sits under the next-step bar on every tab (#853), so it is read for any tab.
+    if (!question && needsAnswer(item, card)) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element,
-      { from: 'tasks', pool, running, taskTab: taskBody, hash: null, tracker: !!sel.data && sel.data.localTasks === false }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   refresh().then(paint).catch(() => {});
-  await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open });
+  await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
   try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
   // Repaint only when the steps show: on another tab, or when they fill the empty Pipeline tab. The Task tab keeps its form.
   if (steps && ((state.tab && state.tab !== 'task') || hasPipeline(item, card, steps, jobs) !== hasPipeline(item, card, null, jobs))) paint();
 }
 
-/** The triage notes under the facts: running, failed, or the reason (the question for a person), with the risk. */
+/** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence (#853). */
 function triageNotes(detail) {
   const tr = detail.triage;
-  const job = detail.triageJob;
-  const failed = job && job.status === 'failed' && (!tr || new Date(job.createdAt) > new Date(tr.triagedAt));
-  const parts = [
-    job?.isActive ? h('p', { class: 'task-note' }, badge('triage running', 'info'), ' The result shows here when it ends.') : null,
-    failed ? h('div', { class: 'banner bad' }, `The last triage failed: ${job.message || 'see the job log'}`) : null,
-    tr && tr.reason ? h('div', { class: 'task-triage', 'data-part': 'task-triage' },
-      h('h5', {}, tr.label === 'agent-ready' ? 'Triage' : 'Triage: a person decides', h('span', { class: 'task-when' }, ` · ${tr.risk} risk · ${ago(tr.triagedAt)}`)),
-      h('p', { class: 'prewrap' }, tr.reason)) : null,
-  ].filter(Boolean);
-  return parts.length ? h('div', { class: 'stack task-notes' }, parts) : null;
+  if (!tr || !tr.reason) return null;
+  return h('div', { class: 'stack task-notes' }, h('div', { class: 'task-triage', 'data-part': 'task-triage' },
+    h('h5', {}, tr.label === 'agent-ready' ? 'Triage' : 'Triage: a person decides', h('span', { class: 'task-when' }, ` · ${tr.risk} risk · ${ago(tr.triagedAt)}`)),
+    h('p', { class: 'prewrap' }, tr.reason)));
 }
 
 /** A task number as a link that opens it here (Tasks page) or by address (Pipeline page), with its title when known. */
@@ -743,11 +817,19 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
   const at = acceptanceField(parsed.items);
   const labels = h('input', { type: 'text', value: task.labels.join(', ') });
   const images = imageInput(body, { key });
+  const save = h('button', { class: 'bt p', type: 'submit', 'data-action': 'save-task', hidden: true }, 'Save changes');
   const form = h('form', { class: 'stack task-edit', 'data-part': 'task-edit-form' },
     field('Title', title), field('Description', body), images, at.label, field('Labels', labels, 'Comma separated. depends-on:N makes the task wait for task N.'),
-    h('div', { class: 'row' }, h('button', { class: 'bt p', type: 'submit' }, 'Save changes'), h('button', { type: 'button', class: 'bt', onclick: onCancel }, 'Cancel')));
+    h('div', { class: 'row' }, save, h('button', { type: 'button', class: 'bt', onclick: onCancel }, 'Cancel')));
+  // Save changes shows, blue, only once a field differs from the task (#854).
+  const now = () => JSON.stringify([title.value, body.value, at.input.value, labels.value]);
+  const was = now();
+  const dirty = () => { save.hidden = now() === was; };
+  form.addEventListener('input', dirty);
+  form.addEventListener('change', dirty);
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
+    if (now() === was) return;
     await images.settled();
     try {
       await put(`${base(key)}/tasks/${task.number}`, { title: title.value, body: composeBody(body.value, at.input.value), labels: labels.value.split(',').map(s => s.trim()).filter(Boolean) });
@@ -759,7 +841,8 @@ export function editTaskForm({ key, task, onSaved, onCancel }) {
 }
 
 /**
- * The Task tab of the shared panel (#572): the facts (state and triage, labels, parent, depends on, created and updated), the triage notes, the description, the
+ * The Task tab of the shared panel (#572): Edit (the run actions are on the panel's next-step bar, #853), the
+ * facts (state and triage, labels, parent, depends on, created and updated), the triage notes, the description, the
  * comments and the history. Used by the Tasks page and, through the same panel, the Pipeline page.
  * opts: inPanel (the panel shows number and title), titles (Map id -> title), open(id) to open a linked task here.
  */
@@ -770,7 +853,10 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
   const number = Number(id);
   let editing = false;
 
+  // Edit from the next-step bar ("Change the task text instead", "Edit" in the head) opens the form here.
+  holder.openEdit = () => { takeEditRequest(id); editing = true; load(); };
   async function load() {
+    if (takeEditRequest(id)) editing = true;
     let detail;
     try { detail = await get(`${base(key)}/tasks/${number}`); }
     catch (e) {
@@ -779,41 +865,45 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         // Tracker task: the workspace has no copy of it. This is information, not an error.
         holder.append(h('div', { class: 'card stack', 'data-part': 'tracker-empty' },
           h('p', { class: 'task-note muted', role: 'note' }, e.message),
-          emptyState(`Task #${number} lives in the tracker, so its text and history are not shown here. Open it in the tracker to read or edit it, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
+          emptyState(`Task #${number} is not imported from the tracker yet, so its text and history are not shown here. Open it in the tracker to read or edit it, import the work items in Settings to read it here, or triage it or add it to the pool from the task list.`, null, 'No detail here'),
+          e.url ? h('a', { class: 'bt p', href: e.url, target: '_blank', rel: 'noopener noreferrer', 'data-part': 'tracker-open' }, 'Open in the tracker ↗') : null));
       } else holder.append(h('div', { class: 'banner bad' }, e.message));
       return;
     }
     const t = detail.task;
+    // The imported copy of a tracker's work item is read only; its actions go by the tracker id (detail.workItemId).
+    const wid = detail.workItemId ?? t.id;
+    const locked = !!detail.readOnly;
     const tr = detail.triage;
     const pill = triagePill({ triage: tr });
     const deps = dependsOn(t.labels);
     const shownLabels = plainLabels(t.labels);
     const comment = h('textarea', { rows: 3, placeholder: 'Write a comment', 'aria-label': 'Comment' });
+    // Add comment is outlined and only enabled once there is text (#854).
+    const addComment = h('button', { type: 'button', class: 'bt', 'data-action': 'add-comment', disabled: true, onclick: async ev => {
+      if (!comment.value.trim()) return;
+      await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });
+    } }, 'Add comment');
+    comment.addEventListener('input', () => { addComment.disabled = !comment.value.trim(); });
     const fact = (label, ...value) => [h('dt', {}, label), h('dd', {}, ...value)];
     const { story, items: atItems } = parseAcceptance(t.body);
     clear(holder);
     append(holder, [
-      inPanel ? null : h('h1', {}, `#${t.number} ${t.title}`),
+      inPanel ? null : h('h1', {}, `#${wid} ${t.title}`),
       h('dl', { class: 'tfacts', 'data-part': 'task-facts' },
-        fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text),
-          tr && tr.stale ? h('span', { class: 'tt-stale-inline' }, tr.rulesChanged ? ' stale: the triage rules changed since triage' : ' stale: the text changed since triage') : null),
+        fact('State', t.state, ' · ', h('span', { class: `tt-tri ${pill.cls}` }, h('i', { 'aria-hidden': 'true' }), pill.text)),
         fact('Labels', shownLabels.length ? h('span', { class: 'tt-labels' }, shownLabels.map(l => h('span', { class: `tt-label ${labelClass(l)}` }, l))) : h('span', { class: 'muted' }, 'none')),
         fact('Parent', t.parentNumber ? taskRef(key, t.parentNumber, titles, open) : h('span', { class: 'muted' }, 'none')),
         fact('Depends on', deps.length ? deps.map((d, i) => [i ? ', ' : null, taskRef(key, d, titles, open)]) : h('span', { class: 'muted' }, 'nothing')),
         githubIssue(t) ? fact('Source', h('a', { class: 'chip', 'data-part': 'task-github', href: githubIssue(t).url, target: '_blank', rel: 'noopener noreferrer' }, githubIssue(t).text + ' ↗')) : null,
         fact('Created', `${t.author} · ${dayTime(t.createdAt)}`, t.updatedAt && t.updatedAt !== t.createdAt ? ` · updated ${dayTime(t.updatedAt)}` : null)),
       triageNotes(detail),
-      modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
-      // Edit sits where the text is (D-087 rule 4): a pencil on the Description section, never among the run actions.
-      h('div', { class: 'task-sec-row', 'data-part': 'description-head' }, h('span', { class: 'task-sec' }, 'Description'),
-        editButton({ attrs: { 'data-part': 'description-edit', 'aria-expanded': String(editing) }, onclick: () => { editing = !editing; load(); } })),
-      editing
+      locked ? null : modelPanel({ url: `${base(key)}/tasks/${t.number}/models`, level: 'task', settingsHref: `#/p/${encodeURIComponent(key)}/settings` }),
+      editing && !locked
         ? editTaskForm({ key, task: t, onSaved: async () => { editing = false; await load(); }, onCancel: () => { editing = false; load(); } })
         : (story ? h('div', { class: 'task-body prewrap', 'data-part': 'task-body' }, descriptionNodes(story, key)) : h('p', { class: 'muted task-nobody' }, 'No description.')),
-      editing ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, { onEdit: () => { editing = true; load(); } }),
-      commentsSection(detail.comments, h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, h('button', { type: 'button', class: 'bt', onclick: async ev => {
-          await busy(ev.currentTarget, async () => { try { await post(`${base(key)}/tasks/${t.number}/comments`, { text: comment.value }); await load(); } catch (e) { toast(e.message, true); } });
-        } }, 'Add comment'))), { you: t.author, when: dayTime }),
+      editing && !locked ? null : acceptanceBlock(atItems, tr && tr.acceptanceCriteria, locked ? {} : { onEdit: () => { editing = true; load(); } }),
+      commentsSection(detail.comments, locked ? null : h('div', { class: 'stack task-comment-form' }, comment, h('div', {}, addComment)), { you: t.author, when: dayTime }),
       h('details', { class: 'task-history', 'data-part': 'task-history' },
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
         detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);

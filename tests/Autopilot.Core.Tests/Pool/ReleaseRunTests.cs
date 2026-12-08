@@ -13,7 +13,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 namespace Autopilot.Core.Tests;
 
 /// <summary>
-/// Task 804 (ADR 0072): a pool run covers one release, fixed when it starts. Releases A and B: a run for B takes only the
+/// Task 804 (ADR 0102): a pool run covers one release, fixed when it starts. Releases A and B: a run for B takes only the
 /// tasks of B and builds on B's own integration branch, cut from B's branch. Tasks without a release are the group "none".
 /// </summary>
 public sealed class ReleaseRunTests : IDisposable

@@ -66,7 +66,7 @@ public sealed class KnowledgePageTests
         if (Run("tree") is not { } r) return;
         Assert.Equal("app-layout kb-layout", r.GetProperty("layout").GetString());
         Assert.Equal("5 entries", r.GetProperty("count").GetString());
-        Assert.Equal(["G:Rules", "E:Build steps", "E:Coding style", "G:Glossary", "E:Words we use", "G:Decisions (ADR)", "E:Store tasks as files", "G:Notes", "E:Scratch"],
+        Assert.Equal(["G:Rules", "E:Build steps", "E:Coding style", "G:Glossary", "E:Words we use", "G:Decisions", "E:Store tasks as files", "G:Notes", "E:Scratch"],
             Strings(r.GetProperty("rows")));
         Assert.Equal(["2", "1", "1", "1"], Strings(r.GetProperty("groupCounts")));
         Assert.Empty(Strings(r.GetProperty("tags")));
@@ -92,11 +92,11 @@ public sealed class KnowledgePageTests
         Assert.Equal([false, false, true], [.. r.GetProperty("recentEnd").EnumerateArray().Select(x => x.GetBoolean())]);
         Assert.Equal(2, r.GetProperty("todayRowsTotal").GetInt32());
         Assert.Equal("8 entries", r.GetProperty("count").GetString());
-        Assert.Equal(["2", "6"], Strings(r.GetProperty("kindGroupCounts")));
+        Assert.Equal(["2", "0", "6"], Strings(r.GetProperty("kindGroupCounts"))); // the empty Decisions group is always there (task 832)
         var closed = Strings(r.GetProperty("closed"));
         Assert.Equal(["G:Changed this week", "G:Rules"], closed.Take(2));
         Assert.Contains("recent", r.GetProperty("stored").GetString());
-        Assert.Equal(["G:Rules", "E:Old", "G:Notes", "E:None"], Strings(r.GetProperty("noneRows")));
+        Assert.Equal(["G:Rules", "E:Old", "G:Decisions", "G:Notes", "E:None"], Strings(r.GetProperty("noneRows")));
         Assert.Equal(0, r.GetProperty("noneDates").GetInt32());
         Assert.Equal(["a", "b"], Strings(r.GetProperty("weekHelper")));
         Assert.Equal(["2026-12-01", "(null)"], [.. r.GetProperty("flat").EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Null ? "(null)" : x.GetString()!)]);
@@ -158,6 +158,106 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
+    public void The_page_draws_the_list_and_the_counts_from_one_request_and_asks_for_no_proposals_before_the_tree_is_drawn()
+    {
+        if (Run("one-request") is not { } r) return;
+        var loading = r.GetProperty("loading");
+        Assert.Equal("Loading the knowledge base…", loading.GetProperty("text").GetString());
+        Assert.Equal("muted", loading.GetProperty("cls").GetString());
+        Assert.Equal("true", loading.GetProperty("busy").GetString());
+        Assert.True(loading.GetProperty("skeletons").GetInt32() > 0);
+        Assert.Equal(0, loading.GetProperty("proposalCalls").GetInt32());
+        Assert.True(loading.GetProperty("barHidden").GetBoolean());
+        Assert.True(loading.GetProperty("countHidden").GetBoolean());
+        Assert.Equal(["/projects/demo/kb/tree", "/projects/demo/kb/proposals"], Strings(r.GetProperty("order")));
+        Assert.Equal("5 entries", r.GetProperty("drawn").GetProperty("text").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("drawn").GetProperty("busy").ValueKind);
+
+        var withEntry = r.GetProperty("withEntry");
+        Assert.Equal(["/projects/demo/kb/tree", "/projects/demo/kb/entry?path=docs%2Fknowledge%2Fcoding-style.md"], Strings(withEntry.GetProperty("requests")));
+        Assert.Equal("3", withEntry.GetProperty("count").GetString());
+        Assert.Equal("3 proposals wait for you", withEntry.GetProperty("bar").GetString());
+        Assert.True(r.GetProperty("failed").GetProperty("barHidden").GetBoolean());
+        Assert.True(r.GetProperty("failed").GetProperty("countHidden").GetBoolean());
+        Assert.Equal("0 entries", r.GetProperty("failed").GetProperty("text").GetString());
+    }
+
+    [Fact]
+    public void The_pending_list_checks_the_pull_request_again_on_request()
+    {
+        if (Run("pending-check") is not { } r) return;
+        var before = r.GetProperty("before");
+        Assert.Equal("BUTTON", before.GetProperty("tag").GetString());
+        Assert.Equal("button", before.GetProperty("type").GetString());
+        Assert.Equal("bt", before.GetProperty("cls").GetString());
+        Assert.Equal("Check the pull request again", before.GetProperty("label").GetString());
+        Assert.Equal("Read from git at 09:05. Merged or closed pull requests show after a save or a check.", before.GetProperty("line").GetString());
+        Assert.True(before.GetProperty("dots").GetInt32() > 0);
+
+        var busy = r.GetProperty("busy");
+        Assert.Equal("Checking the pull request…", busy.GetProperty("label").GetString());
+        Assert.Equal("true", busy.GetProperty("disabled").GetString());
+        Assert.Equal("true", busy.GetProperty("busy").GetString());
+        Assert.True(busy.GetProperty("spinner").GetBoolean());
+        Assert.True(busy.GetProperty("focus").GetBoolean());
+        Assert.Equal(1, busy.GetProperty("calls").GetInt32());
+        Assert.False(busy.GetProperty("others").GetBoolean(), "other buttons stay usable");
+
+        var open = r.GetProperty("open");
+        Assert.Equal("Checked just now", open.GetProperty("line").GetString());
+        Assert.Equal("Check the pull request again", open.GetProperty("label").GetString());
+        Assert.Equal(JsonValueKind.Null, open.GetProperty("disabled").ValueKind);
+        Assert.True(open.GetProperty("focus").GetBoolean());
+        Assert.True(open.GetProperty("shown").GetBoolean());
+
+        var failed = r.GetProperty("failed");
+        Assert.Equal("git could not be read.", failed.GetProperty("toast").GetString());
+        Assert.True(failed.GetProperty("shown").GetBoolean());
+        Assert.False(failed.GetProperty("button").GetBoolean());
+        Assert.Equal("Check the pull request again", failed.GetProperty("label").GetString());
+
+        var merged = r.GetProperty("merged");
+        Assert.True(merged.GetProperty("button").GetBoolean());
+        Assert.True(merged.GetProperty("list").GetBoolean());
+        Assert.Equal(0, merged.GetProperty("dots").GetInt32());
+        Assert.Equal("PR #175 is merged or closed; nothing is pending", merged.GetProperty("announce").GetString());
+        Assert.True(merged.GetProperty("focus").GetBoolean(), "focus moves to the proposals row");
+
+        var phone = r.GetProperty("phone");
+        Assert.Equal("Read from git at 09:05.", phone.GetProperty("line").GetString());
+        Assert.Contains("flex: 1 1 100%", phone.GetProperty("button").GetString());
+        Assert.Contains("min-height: var(--h-touch)", phone.GetProperty("toggle").GetString());
+    }
+
+    [Fact]
+    public void Every_proposal_opens_on_click_with_Changes_and_Result_and_a_broken_one_shows_its_readable_lines()
+    {
+        if (Run("proposal-preview") is not { } r) return;
+        Assert.Equal(["true", "false", "false", "false", "false"], Strings(r.GetProperty("onLoad")));
+        Assert.All(r.GetProperty("opened").EnumerateArray(), o => Assert.Equal("true", o.GetProperty("open").GetString()));
+        Assert.Contains("+new item", r.GetProperty("first").GetString());
+        var html = r.GetProperty("resultHtml").GetString()!;
+        Assert.Contains("<h1>Style</h1>", html);
+        Assert.Contains("<li>new item</li>", html);
+        Assert.DoesNotContain("title: A", html);
+        Assert.False(r.GetProperty("hasPre").GetBoolean());
+        Assert.True(r.GetProperty("back").GetBoolean());
+        var broken = r.GetProperty("broken3");
+        Assert.Contains("does not apply as it is", broken.GetProperty("note").GetString());
+        Assert.False(broken.GetProperty("tabs").GetBoolean());
+        Assert.True(broken.GetProperty("reject").GetBoolean());
+        Assert.False(broken.GetProperty("accept").GetBoolean());
+        var opened = r.GetProperty("opened").EnumerateArray().ToArray();
+        Assert.Equal("@@ -9,2 +9,3 @@+kept line", opened[1].GetProperty("text").GetString());
+        Assert.Equal("+only added", opened[2].GetProperty("text").GetString());
+        Assert.Contains("does not apply as it is", r.GetProperty("malformed").GetProperty("note").GetString());
+        Assert.True(r.GetProperty("malformed").GetProperty("reject").GetBoolean());
+        var fresh = r.GetProperty("fresh");
+        Assert.False(fresh.GetProperty("tabs").GetBoolean(), "a new entry has only its Result");
+        Assert.Contains("<h1>Fresh</h1>", fresh.GetProperty("html").GetString());
+    }
+
+    [Fact]
     public void Each_proposal_is_one_bar_named_by_its_entry_the_first_is_open_and_after_a_decision_the_next_opens()
     {
         if (Run("proposals") is not { } r) return;
@@ -170,6 +270,7 @@ public sealed class KnowledgePageTests
         Assert.Equal(0, first[1].GetProperty("diffLines").GetInt32());
         Assert.Equal("bt p", first[0].GetProperty("acceptClass").GetString());
         Assert.Equal("bt", first[0].GetProperty("rejectClass").GetString());
+        Assert.Equal("bt", first[2].GetProperty("rejectClass").GetString()); // closed, so its Reject stays plain (#859)
         Assert.False(first[2].GetProperty("accept").GetBoolean(), "a proposal that needs a rewrite cannot be accepted");
         Assert.Equal("It names files the branch does not have.", first[2].GetProperty("why").GetString());
         Assert.Contains("from #10 #11", first[1].GetProperty("meta").GetString());
@@ -191,7 +292,7 @@ public sealed class KnowledgePageTests
     }
 
     [Fact]
-    public void A_proposal_that_no_longer_fits_its_file_says_why_and_offers_Reject_only()
+    public void A_proposal_that_no_longer_fits_its_file_says_why_and_offers_Reject_and_Refresh()
     {
         if (Run("stale") is not { } r) return;
         Assert.Equal("Out of date: change “Coding style”", r.GetProperty("title").GetString());
@@ -199,6 +300,79 @@ public sealed class KnowledgePageTests
         Assert.Contains("hunk 1 does not match the file", r.GetProperty("why").GetString());
         Assert.False(r.GetProperty("accept").GetBoolean(), "a proposal that cannot apply has no Accept");
         Assert.True(r.GetProperty("reject").GetBoolean());
+        Assert.Equal("bt", r.GetProperty("rejectClass").GetString()); // #859: Refresh is the open proposal's blue step
+    }
+
+    [Fact]
+    public void Refresh_shows_a_spinner_then_turns_the_item_into_a_normal_change_with_Accept_and_keeps_it_unchanged_on_an_error()
+    {
+        if (Run("refresh") is not { } r) return;
+        var before = r.GetProperty("before");
+        Assert.Contains("Refresh rebuilds the change on the current file.", before.GetProperty("why").GetString());
+        Assert.Equal(["Reject", "Refresh"], Strings(before.GetProperty("buttons")));
+        Assert.Equal("bt p", before.GetProperty("refreshClass").GetString());
+        Assert.False(before.GetProperty("accept").GetBoolean());
+        var failed = r.GetProperty("failed");
+        Assert.Equal("Cannot refresh: No earlier version was found.", failed.GetProperty("toast").GetString());
+        Assert.Equal(["Reject", "Refresh"], Strings(failed.GetProperty("buttons")));
+        var refreshing = r.GetProperty("refreshing");
+        Assert.Equal("Refreshing on the current file", refreshing.GetProperty("status").GetString());
+        Assert.Equal("true", refreshing.GetProperty("busy").GetString());
+        var after = r.GetProperty("after");
+        Assert.Equal("Change “Coding style”", after.GetProperty("title").GetString());
+        Assert.Equal(["Reject", "Accept"], Strings(after.GetProperty("buttons")));
+        Assert.True(after.GetProperty("rev").GetBoolean());
+        Assert.Contains("refreshed", after.GetProperty("meta").GetString());
+        Assert.True(after.GetProperty("focusOnAccept").GetBoolean());
+        Assert.EndsWith("Refreshed docs/knowledge/coding-style.md. You can accept it now.", after.GetProperty("toast").GetString());
+        Assert.Equal(0, after.GetProperty("noAcceptCallYet").GetInt32()); // no proposal changes without a click
+    }
+
+    [Theory]
+    [InlineData("conflict", "Conflicts with the file: change “Coding style”", "The same lines changed in the file since this was written.", "The diff does not apply")]
+    [InlineData("malformed", "Needs a rewrite: change “Coding style”", "Edit and accept shows its added lines next to the file.", "+new line")]
+    public void A_conflicting_or_malformed_proposal_offers_Edit_and_accept_with_the_proposed_lines_and_saves_the_edited_text(string scenario, string title, string why, string side)
+    {
+        if (Run(scenario) is not { } r) return;
+        var bar = r.GetProperty("bar");
+        Assert.Equal(title, bar.GetProperty("title").GetString());
+        Assert.Contains(why, bar.GetProperty("why").GetString());
+        Assert.Equal(["Reject", "Edit and accept"], Strings(bar.GetProperty("buttons")));
+        Assert.False(bar.GetProperty("refresh").GetBoolean());
+        Assert.False(bar.GetProperty("accept").GetBoolean());
+        Assert.Equal("bt p", bar.GetProperty("editClass").GetString());
+        var opened = r.GetProperty("opened");
+        Assert.Equal("Edit and accept", opened.GetProperty("heading").GetString());
+        Assert.Equal("No changes", opened.GetProperty("state").GetString());
+        Assert.Equal("Text of docs/knowledge/coding-style.md", opened.GetProperty("label").GetString());
+        Assert.Equal("current file\n", opened.GetProperty("value").GetString());
+        Assert.Contains(scenario == "malformed" ? side : "-a", opened.GetProperty("side").GetString());
+        Assert.Equal("0", opened.GetProperty("sideTab").GetString());
+        Assert.True(opened.GetProperty("focus").GetBoolean());
+        Assert.True(opened.GetProperty("queueHidden").GetBoolean());
+        Assert.Equal("Unsaved changes", r.GetProperty("dirty").GetString());
+        Assert.Equal("edited file\n", r.GetProperty("body").GetProperty("text").GetString());
+        Assert.Equal("v1", r.GetProperty("body").GetProperty("version").GetString());
+        Assert.True(r.GetProperty("editorGone").GetBoolean());
+        Assert.Contains("Applied docs/knowledge/coding-style.md (edited).", r.GetProperty("toast").GetString());
+    }
+
+    [Fact]
+    public void Reject_is_offered_and_works_on_out_of_date_rewrite_refreshed_conflict_malformed_and_new_entry_proposals()
+    {
+        if (Run("reject-all") is not { } r) return;
+        Assert.All(r.GetProperty("shown").EnumerateArray(), c => Assert.Contains("Reject", Strings(c.GetProperty("buttons"))));
+        Assert.Equal(["1", "2", "3", "4", "5", "6"], Strings(r.GetProperty("rejected")));
+        Assert.Equal(6, r.GetProperty("rejectCalls").GetArrayLength());
+        Assert.Equal(0, r.GetProperty("left").GetInt32());
+    }
+
+    [Fact]
+    public void No_create_button_is_blue_New_entry_is_outlined_and_Add_skill_quiet()
+    {
+        if (Run("stale") is not { } r) return;
+        Assert.Equal("bt", r.GetProperty("newClass").GetString());
+        Assert.Equal("bt g", r.GetProperty("skillClass").GetString());
     }
 
     [Fact]
@@ -387,7 +561,7 @@ public sealed class KnowledgePageTests
         Assert.Equal(["release", "ops"], Strings(post.GetProperty("tags")));
         Assert.Equal("Release checklist", r.GetProperty("afterCreate").GetProperty("reader").GetString());
         Assert.Equal("#/p/demo/knowledge/docs%2Fknowledge%2Frelease-checklist.md", r.GetProperty("afterCreate").GetProperty("address").GetString());
-        Assert.True(r.GetProperty("adrEditDisabled").GetBoolean(), "decision records outside docs/knowledge are read only");
+        Assert.True(r.GetProperty("adrEditDisabled").GetBoolean(), "a decision record opens in the Decisions reader, which has its own Edit");
         Assert.Equal(["docs/knowledge/hello-world-2.md", "docs/knowledge/new-entry.md", "true", "false"], Strings(r.GetProperty("slugs")));
     }
 
@@ -722,5 +896,106 @@ public sealed class KnowledgePageTests
         var css = WwwrootFiles.Read("app.css");
         Assert.Contains(".kb-layout { --left-col: 340px;", css);
         Assert.Matches(@"@media \(max-width: 900px\) \{\s*\.kb-layout \{ grid-template-columns: minmax\(0, 1fr\);", css);
+    }
+
+    [Fact]
+    public void The_not_reviewed_rule_uses_the_newer_date_and_day_60_is_fine_and_day_61_is_not()
+    {
+        if (Run("staledays") is not { } r) return;
+        string? Since(string name) => r.GetProperty(name).ValueKind == JsonValueKind.Null ? "(fresh)" : r.GetProperty(name).GetProperty("since").GetString();
+        Assert.Equal(60, r.GetProperty("constant").GetInt32());
+        Assert.Equal(r.GetProperty("ago90").GetString(), Since("reviewed90"));
+        Assert.Equal("(fresh)", Since("reviewed10"));
+        Assert.Equal("(fresh)", Since("reviewed60"));
+        Assert.Equal(r.GetProperty("ago61").GetString(), Since("reviewed61"));
+        Assert.Equal("(fresh)", Since("updatedNewer"));
+        Assert.Equal("(fresh)", Since("reviewedNewer"));
+        Assert.NotNull(r.GetProperty("onlyUpdatedOld").GetProperty("since").GetString());
+        Assert.Null(r.GetProperty("neither").GetProperty("since").GetString());
+        Assert.Null(r.GetProperty("missingFields").GetProperty("since").GetString());
+        Assert.Null(r.GetProperty("bad").GetProperty("since").GetString());
+        Assert.Equal(r.GetProperty("onlyUpdatedOld").GetProperty("since").GetString(), Since("badWithGood"));
+        Assert.Null(r.GetProperty("impossible").GetProperty("since").GetString());
+        Assert.Equal("2026-10-06", Since("byText"));
+        Assert.Equal("(fresh)", Since("byTextEdge"));
+    }
+
+    [Fact]
+    public void A_not_reviewed_entry_shows_the_amber_dot_and_the_bar_and_mark_reviewed_saves_today_and_clears_both()
+    {
+        if (Run("notreviewed") is not { } r) return;
+        var before = r.GetProperty("before");
+        var dots = before.GetProperty("dots");
+        var style = dots.GetProperty("docs/knowledge/coding-style.md");
+        var old = DateTime.Now.AddDays(-90).ToString("yyyy-MM-dd");
+        Assert.Equal($"Not reviewed since {old}", style.GetProperty("title").GetString());
+        Assert.Equal($"Not reviewed since {old}", style.GetProperty("label").GetString());
+        Assert.Equal("img", style.GetProperty("role").GetString());
+        Assert.Equal("kb-sdot", style.GetProperty("cls").GetString());
+        Assert.Equal("docs/knowledge/coding-style.md", style.GetProperty("rowTitle").GetString());
+        Assert.Equal(JsonValueKind.Null, dots.GetProperty("docs/knowledge/glossary.md").ValueKind);
+        Assert.Equal("Not reviewed yet", dots.GetProperty("docs/knowledge/scratch.md").GetProperty("title").GetString());
+        Assert.Equal(JsonValueKind.Null, dots.GetProperty("docs/adr/0001-storage.md").ValueKind);
+        Assert.Equal(JsonValueKind.Null, dots.GetProperty("system/pipeline").ValueKind);
+        Assert.Contains($"Not reviewed since {old}", before.GetProperty("bar").GetString());
+        Assert.Equal("Older than 60 days. Read it, fix what is wrong, then mark it reviewed.", before.GetProperty("why").GetString());
+        Assert.Contains("kb-nb wait", before.GetProperty("state").GetString());
+        Assert.Equal("bt p", before.GetProperty("button").GetString());
+        Assert.Equal("Mark reviewed", before.GetProperty("buttonText").GetString());
+
+        // a failed save keeps both and gives the button back
+        var failed = r.GetProperty("failed");
+        Assert.True(failed.GetProperty("bar").GetBoolean());
+        Assert.True(failed.GetProperty("button").GetBoolean());
+        Assert.True(failed.GetProperty("busyGone").GetBoolean());
+        Assert.True(failed.GetProperty("dot").GetBoolean());
+        Assert.True(failed.GetProperty("focused").GetBoolean());
+        Assert.Equal("Mark reviewed failed: The entry changed since it was loaded.", failed.GetProperty("announce").GetString());
+        Assert.Equal("Mark reviewed failed: The entry changed since it was loaded.", failed.GetProperty("toast").GetProperty("text").GetString());
+        Assert.True(failed.GetProperty("toast").GetProperty("bad").GetBoolean());
+
+        // while it saves: busy bar, no button, one PUT more
+        var busy = r.GetProperty("busy");
+        Assert.Equal("true", busy.GetProperty("aria").GetString());
+        Assert.Equal("Saving to the pull request…", busy.GetProperty("status").GetString());
+        Assert.Equal("status", busy.GetProperty("role").GetString());
+        Assert.True(busy.GetProperty("buttonGone").GetBoolean());
+        Assert.Equal(2, busy.GetProperty("puts").GetInt32());
+
+        // the PUT carries today's reviewed date and every other field as it was
+        var today = r.GetProperty("after").GetProperty("today").GetString();
+        var put = r.GetProperty("put");
+        Assert.Equal(today, put.GetProperty("reviewed").GetString());
+        Assert.Equal("2026-08-01", put.GetProperty("updated").GetString());
+        Assert.Equal("docs/knowledge/coding-style.md", put.GetProperty("path").GetString());
+        Assert.Equal("Coding style", put.GetProperty("title").GetString());
+        Assert.Equal("rule", put.GetProperty("kind").GetString());
+        Assert.Equal(["code", "style"], Strings(put.GetProperty("tags")));
+        Assert.Equal("active", put.GetProperty("status").GetString());
+        Assert.Equal(["12"], Strings(put.GetProperty("sources")));
+        Assert.True(put.GetProperty("always").GetBoolean());
+        Assert.Equal(["implementer"], Strings(put.GetProperty("roles")));
+        Assert.Equal("Keep it short.", put.GetProperty("markdown").GetString());
+        Assert.Equal("v1", put.GetProperty("version").GetString());
+
+        var after = r.GetProperty("after");
+        Assert.False(after.GetProperty("bar").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, after.GetProperty("dots").GetProperty("docs/knowledge/coding-style.md").ValueKind);
+        Assert.Contains($"reviewed {today}", after.GetProperty("facts").GetString());
+        Assert.Equal("Saved docs/knowledge/coding-style.md.", after.GetProperty("toast").GetProperty("text").GetString()![..37]);
+
+        // decision records get neither; an entry with no dates has its own wording; a fresh one has no bar
+        Assert.False(r.GetProperty("adr").GetProperty("bar").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("adr").GetProperty("dot").ValueKind);
+        Assert.Contains("Not reviewed yet", r.GetProperty("none").GetProperty("bar").GetString());
+        Assert.StartsWith("This entry has no reviewed or updated date.", r.GetProperty("none").GetProperty("why").GetString());
+        Assert.False(r.GetProperty("fresh").GetProperty("bar").GetBoolean());
+    }
+
+    [Fact]
+    public void The_amber_dot_is_a_seven_pixel_circle_filled_with_the_amber_token()
+    {
+        var css = WwwrootFiles.Read("app.css");
+        Assert.Matches(@"\.kb-sdot \{[^}]*width: 7px; height: 7px;[^}]*background: var\(--amber\);", css);
     }
 }

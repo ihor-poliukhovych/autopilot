@@ -322,6 +322,59 @@ public sealed class ProjectAndWizardTests
     }
 
     [Fact]
+    public async Task Changing_only_the_gate_preset_moves_the_limits_and_an_unknown_preset_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var folder = ui.Workspace.ProjectFolder("demo");
+        var draft = await LoadDraftAsync(ui);
+        draft["gatePreset"] = "large";
+        var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.True(status == HttpStatusCode.OK, body.ToString());
+        var saved = ConfigLoader.Load(ui.RepoFolder, folder);
+        Assert.Equal("large", saved.Gate.Preset);
+        Assert.Equal((15, 600), (saved.Gate.MaxFilesChanged, saved.Gate.MaxSourceLinesChanged));
+        Assert.Null(saved.Gate.ConfiguredMaxFilesChanged);
+        Assert.Null(saved.Gate.ConfiguredMaxSourceLinesChanged);
+
+        draft = await LoadDraftAsync(ui);
+        draft["gatePreset"] = "huge";
+        (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("gate.preset", body.ToString());
+        Assert.Equal("large", ConfigLoader.Load(ui.RepoFolder, folder).Gate.Preset);
+    }
+
+    [Fact]
+    public async Task A_wizard_project_saves_only_the_preset_and_its_limits_name_it_as_the_source()
+    {
+        await using var ui = new UiFixture();
+        var folder = ui.Workspace.ProjectFolder("demo");
+        var (_, analyzed) = await ui.PostAsync("/api/wizard/analyze", new { folder = ui.RepoFolder });
+        var wizard = System.Text.Json.Nodes.JsonNode.Parse(analyzed.GetProperty("draft").GetRawText())!;
+        Assert.Equal("normal", wizard["gatePreset"]!.GetValue<string>());
+
+        // The wizard posts the analyzed draft back, with what the person filled in.
+        wizard["key"] = "demo";
+        wizard["buildCommand"] = "dotnet build";
+        wizard["testCommand"] = "dotnet test";
+        wizard["writablePaths"] = new System.Text.Json.Nodes.JsonArray("src/**");
+        var (status, body) = await ui.PostAsync("/api/projects", wizard);
+        Assert.True(status == HttpStatusCode.Created, body.ToString());
+
+        // Outside gate.presets the file holds no limit numbers.
+        var file = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(ConfigLoader.ConfigPath(ui.RepoFolder, folder)))!["gate"]!.AsObject();
+        Assert.Equal("normal", file["preset"]!.GetValue<string>());
+        Assert.False(file.ContainsKey("maxFilesChanged"));
+        Assert.False(file.ContainsKey("maxSourceLinesChanged"));
+        var gate = ConfigLoader.Load(ui.RepoFolder, folder).Gate;
+        Assert.Null(gate.ConfiguredMaxFilesChanged);
+        Assert.Null(gate.ConfiguredMaxSourceLinesChanged);
+        var limits = Autopilot.Core.Gate.GateLimitResolver.Resolve(null, gate);
+        Assert.Equal(("preset normal", "preset normal"), (limits.FilesSource, limits.SourceLinesSource));
+    }
+
+    [Fact]
     public async Task A_save_that_changes_no_limit_writes_no_history_and_an_untouched_out_of_range_limit_still_saves()
     {
         await using var ui = new UiFixture();

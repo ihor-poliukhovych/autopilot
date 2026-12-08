@@ -13,7 +13,7 @@ public sealed class CompactTasksPageTests
 
     private const string Setup = """
         const { renderTable, treeRows, stepsOf, triagePill, lastOf, COLUMNS } = await import('./tasks-table.js');
-        const dots = (...states) => ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'].map((step, i) => ({ step, state: states[i] || 'pending' }));
+        const dots = (...states) => ['Intake', 'Triage', 'Spec', 'Build', 'Review', 'Approve', 'Merge', 'Verify', 'Done'].map((step, i) => ({ step, id: step.toLowerCase(), state: states[i] || 'pending' }));
 
         """;
 
@@ -21,9 +21,9 @@ public sealed class CompactTasksPageTests
     public void The_steps_line_names_the_current_step_and_what_waits_there()
     {
         var r = Run(Setup + """
-            const due = stepsOf({ dots: dots('done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft' }, null);
-            const running = stepsOf({ dots: dots('done', 'done', 'current') }, { step: 'Gate' });
-            const failed = stepsOf({ dots: dots('done', 'done', 'problem') }, null);
+            const due = stepsOf({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft' }, null);
+            const running = stepsOf({ dots: dots('done', 'done', 'done', 'current') }, { step: 'Gate' });
+            const failed = stepsOf({ dots: dots('done', 'done', 'done', 'problem') }, null);
             const fresh = stepsOf({ dots: dots('current') }, null);
             const none = stepsOf(undefined, null);
             console.log(JSON.stringify({ due, running, failed, fresh, none }));
@@ -31,8 +31,8 @@ public sealed class CompactTasksPageTests
         if (r is not { } v) return;
         Assert.Equal("Merge · Review draft", v.GetProperty("due").GetProperty("stage").GetString());
         Assert.Equal("wait", v.GetProperty("due").GetProperty("tone").GetString());
-        Assert.Equal(["ok", "ok", "ok", "wait", "", "", ""], v.GetProperty("due").GetProperty("dots").EnumerateArray().Select(d => d.GetProperty("cls").GetString()));
-        Assert.Equal("Implement · Gate", v.GetProperty("running").GetProperty("stage").GetString());
+        Assert.Equal(["ok", "ok", "ok", "ok", "ok", "ok", "wait", "", ""], v.GetProperty("due").GetProperty("dots").EnumerateArray().Select(d => d.GetProperty("cls").GetString()));
+        Assert.Equal("Build · Gate", v.GetProperty("running").GetProperty("stage").GetString());
         Assert.Equal("now", v.GetProperty("running").GetProperty("tone").GetString());
         Assert.Equal("bad", v.GetProperty("failed").GetProperty("tone").GetString());
         Assert.Equal("Not started", v.GetProperty("fresh").GetProperty("stage").GetString());
@@ -88,7 +88,7 @@ public sealed class CompactTasksPageTests
               progress: find(rows[0], e => e.attrs.role === 'progressbar').map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']),
               openTip: find(rows[1], e => has(e, 'tt-ttl'))[0].attrs.title,
               openTriage: chip(rows[1]),
-              openRefresh: find(rows[1], e => has(e, 'tt-refresh')).length,
+              openRefresh: find(rows[1], e => e.attrs['data-action'] === 'triage-again' || e.attrs['data-action'] === 'more' || has(e, 'tt-refresh')).length,
               openStage: find(rows[1], e => e.attrs['data-step']).map(e => e.attrs['data-step'] + ':' + e.attrs['data-state']).slice(0, 2).join(),
               labelsShown: find(rows[1], e => has(e, 'tt-label')).length,
               closedStage: text(find(rows[2], e => e.attrs['data-part'] === 'stage')[0]),
@@ -101,14 +101,14 @@ public sealed class CompactTasksPageTests
         Assert.Equal(["10", "11", "12", "13"], v.GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([false, true, true, false], v.GetProperty("kids").EnumerateArray().Select(x => x.GetBoolean()));
         Assert.Equal(["Task", "Triage", "Autopilot steps", "Updated"], v.GetProperty("head").EnumerateArray().Select(x => x.GetString()).Where(x => x != ""));
-        Assert.Equal("1 of 2", v.GetProperty("groupSum").GetString());
+        Assert.Equal("", v.GetProperty("groupSum").GetString()); // task 838: "1 of 2 done" is the bar's tooltip, not text
         Assert.Equal("· 2 tasks", v.GetProperty("groupCount").GetString());
         Assert.Equal(["1/2"], v.GetProperty("progress").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("queue #3 \u00b7 depends on #12", v.GetProperty("openTip").GetString());
         Assert.Equal("Ready", v.GetProperty("openTriage").GetString());
-        Assert.Equal(1, v.GetProperty("openRefresh").GetInt32()); // a stale verdict keeps its chip and gets the refresh mark
-        Assert.Equal("Start:done,Qualify:wait", v.GetProperty("openStage").GetString());
-        Assert.Equal(0, v.GetProperty("labelsShown").GetInt32()); // Labels are off until the Columns menu turns them on
+        Assert.Equal(0, v.GetProperty("openRefresh").GetInt32()); // a stale verdict keeps its chip; the row has no button (#860)
+        Assert.Equal("Intake:done,Triage:wait", v.GetProperty("openStage").GetString());
+        Assert.Equal(0, v.GetProperty("labelsShown").GetInt32()); // Labels are off until the View menu turns them on
         Assert.Equal("Done \u00b7 closed", v.GetProperty("closedStage").GetString());
         Assert.True(v.GetProperty("closedRow").GetBoolean());
         Assert.Equal("Not triaged", v.GetProperty("looseTriage").GetString());
@@ -127,6 +127,7 @@ public sealed class CompactTasksPageTests
         Assert.Equal("1", r.GetProperty("selected").GetString());
         Assert.False(r.GetProperty("closedDetail").GetBoolean());
         Assert.Equal(0, r.GetProperty("closedPanels").GetInt32());
+        Assert.Equal(0, r.GetProperty("closeLinks").GetInt32());
         Assert.Equal(1, r.GetProperty("lists").GetInt32());
     }
 

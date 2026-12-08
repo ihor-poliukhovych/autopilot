@@ -28,10 +28,32 @@ let failMoves = false;
 const pausedStatus = {
   resumeSub: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: null },
   resumeSubBudget: { busy: true, status: 'Running', subStatus: 'PausedBudget', pause: null },
+  resumeSubUsage: { busy: false, status: 'Running', subStatus: 'PausedInfrastructure', pause: null,
+    timeline: [{ time: new Date().toISOString(), event: 'PauseInfrastructure', detail: "The Claude subscription's usage limit is reached. Wait until it resets, then try again. Paused 2 hours." }] },
   resumeWorking: { busy: true, status: 'Running', subStatus: 'Working', pause: null },
   resumeAccount: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'Signed out', accountProblem: true, retryAt: null } },
   resumeRecord: { busy: true, status: 'Running', subStatus: 'PausedInfrastructure', pause: { reason: 'A tool failed.', accountProblem: false, retryAt: null } },
+  // #858: "Pause now" with nothing running any more, "Pause pool" while a task still finishes, and a working run.
+  pauseNow: { busy: false, status: 'Paused', subStatus: 'None', pause: { reason: 'Paused by a person, running tasks stopped', stopsRunning: true, accountProblem: false, retryAt: null, createdAt: '2026-12-07T14:02:00Z' } },
+  pausing: { busy: true, status: 'Paused', subStatus: 'finishing current tasks', pause: { reason: 'Paused by a person', stopsRunning: false, accountProblem: false, retryAt: null, createdAt: '2026-12-07T14:02:00Z' },
+    slots: [{ id: '11', state: 'running', title: 'First', stage: 'implement', since: new Date().toISOString() }] },
+  running: { busy: true, status: 'Running', subStatus: 'Working', slots: [{ id: '11', state: 'running', title: 'First', stage: 'implement', since: new Date().toISOString() }] },
+  slotStop: { busy: true, status: 'Running', subStatus: 'Working', slots: [{ id: '11', state: 'running', title: 'First', stage: 'implement', since: new Date().toISOString() }] },
+  // #858: task signals become ⚠ marks on the rows; #99 is in neither table.
+  signals: { busy: true, status: 'Running', subStatus: 'Working', slots: [{ id: '11', state: 'running', title: 'First', stage: 'implement', since: new Date().toISOString() }],
+    taskSignals: [
+      { taskId: '11', kind: 'no-commit', verdict: 'warning', at: new Date(Date.now() - 30 * 60000).toISOString() },
+      { taskId: '12', kind: 'budget-half', verdict: 'warning', at: new Date(Date.now() - 120 * 60000).toISOString() },
+      { taskId: '12', kind: 'budget-half', verdict: 'warning', at: new Date(Date.now() - 60 * 60000).toISOString() },
+      { taskId: '12', kind: 'same-finding', verdict: 'warning', at: new Date(Date.now() - 10 * 60000).toISOString() },
+      { taskId: '12', kind: 'gate-without-approve', verdict: 'warning', at: new Date(Date.now() - 300 * 60000).toISOString() },
+      { taskId: '99', kind: 'no-commit', verdict: 'warning', at: new Date().toISOString() },
+      { taskId: '99', kind: 'budget-half', verdict: 'warning', at: new Date().toISOString() }],
+    timeline: [{ time: new Date().toISOString(), event: 'Enqueue' }, { time: new Date().toISOString(), event: 'TaskSignal', taskId: '99', detail: 'budget' }] },
+  needsAnswer: { waiting: [{ id: '12', group: 'you', code: 'owner-only', waitsFor: null, text: 'the owner decides' }] },
 }[scenarioName] ?? {};
+if (scenarioName === 'empty') order = [];
+const calls = []; // #858: pause, resume, stop, remove and add, in the order they were sent
 const statusBody = () => ({
   status: 'Idle', subStatus: '', busy: false, pause: null, queue: order.map(([id, title]) => ({ id, title, readiness: 'ready' })), slots: [], parked: [], settings,
   integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [] }, agentRunsToday: 0, waitCounts: { slot: 4, you: 0, other: 0, pool: 0 }, progress: { done: 0, total: 4, inRun: 0 },
@@ -63,7 +85,22 @@ globalThis.fetch = async (url, options = {}) => {
     order.splice(body.position - 1, 0, row);
     return json({});
   }
-  if (options.method === 'POST' && path.endsWith('/pool/resume')) { posts.push({ resume: path }); return json({ resumed: false }); }
+  if (options.method === 'POST' && path.endsWith('/pool/pause')) { calls.push('pause ' + (options.body ?? '')); return json(statusBody()); }
+  if (options.method === 'POST' && /\/pool\/slots\/[^/]+\/stop$/.test(path)) { calls.push('stop ' + /slots\/([^/]+)\/stop/.exec(path)[1]); return json({ stopped: true }); }
+  if (options.method === 'POST' && path.endsWith('/pool/run')) { calls.push('run'); return json({ pid: 1 }); }
+  if (options.method === 'DELETE' && /\/pool\/[^/]+$/.test(path)) {
+    const id = /\/pool\/([^/]+)$/.exec(path)[1];
+    calls.push('remove ' + id);
+    order = order.filter(r => r[0] !== id);
+    return json({ removed: true });
+  }
+  if (options.method === 'POST' && path.endsWith('/pool')) {
+    const { id } = JSON.parse(options.body);
+    calls.push('add ' + id);
+    order.push([id, 'Back']);
+    return json({ added: true });
+  }
+  if (options.method === 'POST' && path.endsWith('/pool/resume')) { calls.push('resume'); posts.push({ resume: path }); return json({ resumed: false, started: true, message: 'Pause lifted and pool run started. Follow it on the Pipeline page.' }); }
   if (path.endsWith('/pool/status')) return json(statusBody());
   if (path.endsWith('/pool/tasks')) return json({ counts: null });
   if (path.endsWith('/pool/models')) return json({ model: '', effort: '', knownModels: [], efforts: [], roles: [], problems: [] });
@@ -169,12 +206,89 @@ if (scenario === 'error') {
   await key('12', 'ArrowDown');
   out.idsAfterKey = ids(); out.toastAfterKey = toasts.textContent;
 }
-if (scenario.startsWith('resume')) {
-  const sub = view.querySelector('[data-part="pool-resume-sub"]');
-  out.sub = !!sub;
-  out.buttons = view.querySelectorAll('button').map(b => b.textContent).filter(t => t === 'Resume now').length;
-  if (sub) { sub.querySelector('button').click(); await tick(); }
-  out.posts = posts;
+// #858: the state line next to the chip: its sentence, its step and the ⋯; one Resume for every pause.
+const top = () => view.querySelector('[data-part="pool-status"]');
+const say = () => view.querySelector('[data-part="pool-say"]');
+const actions = () => {
+  const box = view.querySelector('[data-part="pool-actions"]');
+  return box.children.filter(c => c.className !== 'nb-more-wrap').map(c => c.textContent + (c.className === 'bt p' ? ' (blue)' : c.className === 'bt' ? ' (outlined)' : ''));
+};
+const confirmAsk = async () => { const buttons = askDialog.querySelectorAll('button'); buttons[buttons.length - 1].click(); await tick(); };
+const menuItem = (root, action) => root.querySelector(`[data-action="${action}"]`);
+const allText = t => view.querySelectorAll('button').concat(view.querySelectorAll('a')).filter(b => b.textContent === t).length;
+if (scenario.startsWith('resume') || ['pauseNow', 'pausing', 'running', 'empty', 'dash', 'dashOk'].includes(scenario)) {
+  out.state = say().getAttribute('data-state');
+  out.say = say().textContent;
+  out.actions = actions();
+  out.blue = top().querySelectorAll('.bt').filter(b => b.className.split(' ').includes('p')).length;
+  out.menu = (view.querySelector('[data-part="pool-head-menu"]')?.querySelectorAll('[role="menuitem"]') ?? []).map(b => b.querySelector('.nb-mi-label').textContent);
+  out.resumes = view.querySelectorAll('button').filter(b => b.textContent === 'Resume' || b.textContent === 'Resume now').length;
+  out.signIns = allText('Sign in') + allText('Sign in with another account') + allText('Sign in again');
+  out.pickTasks = allText('Pick tasks');
+  const resume = menuItem(top(), 'resume');
+  if (resume) { resume.click(); await tick(); }
+  out.calls = calls;
+  out.toast = toasts.textContent;
+}
+if (scenario === 'running') {
+  menuItem(top(), 'pause').click(); await tick();
+  menuItem(top(), 'more').click();
+  menuItem(view.querySelector('[data-part="pool-head-menu"]'), 'pause-now').click(); await tick();
+  out.asked = askDialog.open === true;
+  await confirmAsk();
+  out.calls = calls;
+}
+if (scenario === 'slotStop') {
+  const slot = view.querySelector('.pool-slot[data-id="11"]');
+  out.items = slot.querySelectorAll('[role="menuitem"]').map(b => b.querySelector('.nb-mi-label').textContent);
+  menuItem(slot, 'more').click();
+  menuItem(slot, 'stop').click(); await tick();
+  out.asked = askDialog.open === true;
+  out.callsBefore = [...calls];
+  await confirmAsk();
+  out.calls = calls;
+  out.toast = toasts.textContent;
+}
+if (scenario === 'remove') {
+  const r = row('12');
+  out.items = r.querySelectorAll('[role="menuitem"]').map(b => b.querySelector('.nb-mi-label').textContent);
+  menuItem(r, 'more').click();
+  menuItem(r, 'remove').click(); await tick();
+  out.idsAfterRemove = ids();
+  const undo = toasts.querySelector('[data-action="undo"]');
+  out.undo = !!undo;
+  undo.click(); await tick();
+  out.calls = calls; out.posts = posts; out.ids = ids();
+}
+if (scenario === 'top') {
+  menuItem(row('13'), 'top').click(); await tick();
+  out.posts = posts; out.ids = ids();
+  out.firstItems = row('13').querySelectorAll('[role="menuitem"]').map(b => b.querySelector('.nb-mi-label').textContent);
+}
+if (scenario === 'signals') {
+  const mark = el => { const m = el.querySelector('[data-part="pool-task-warn"]'); return m ? { text: m.textContent, title: m.getAttribute('title'), tag: m.tagName } : null; };
+  out.slot = mark(view.querySelector('.pool-slot[data-id="11"]'));
+  out.queue = mark(row('12'));
+  out.none = mark(row('13'));
+  // A click lists the signals under the mark, a second click closes them.
+  const slotEl = view.querySelector('.pool-slot[data-id="11"]');
+  const listOf = () => slotEl.querySelector('[data-part="pool-task-warn-list"]');
+  out.listHidden = listOf().getAttribute('hidden') !== null;
+  slotEl.querySelector('[data-part="pool-task-warn"]').click();
+  out.listOpen = listOf().getAttribute('hidden') === null;
+  out.listItems = listOf().querySelectorAll('li').map(li => li.textContent);
+  slotEl.querySelector('[data-part="pool-task-warn"]').click();
+  out.listClosed = listOf().getAttribute('hidden') !== null;
+  out.list = view.querySelectorAll('[data-part="pool-task-signals"]').length + view.querySelectorAll('.pool-signals').length;
+  const other = view.querySelector('[data-part="pool-signals-other"]');
+  out.other = other ? other.textContent : null;
+  other.querySelector('[data-action="signal-events"]').click(); await tick();
+  out.filter = view.querySelector('[data-part="pool-ev-filter"]')?.textContent ?? null;
+  out.events = view.querySelectorAll('.pool-ev').map(e => e.querySelector('b').textContent);
+}
+if (scenario === 'needsAnswer') {
+  const a = row('12').querySelector('[data-part="pool-q-action"]');
+  out.answer = a ? `${a.textContent} -> ${a.getAttribute('href')}` : null;
 }
 console.log(JSON.stringify(out));
 stop();

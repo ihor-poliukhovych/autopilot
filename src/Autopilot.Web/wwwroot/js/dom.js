@@ -69,7 +69,7 @@ export function undoToast(message, undo, { ms = 10000, done = 'Undone.', after }
     toast(done);
     if (after) { try { await after(); } catch { /* the undo itself worked; the next refresh shows the state */ } }
   } }, 'Undo');
-  const item = h('div', { class: 'toast undo',
+  const item = h('div', { class: 'toast undo', 'data-part': 'undo-toast',
     onmouseenter: () => hold('hover', true), onmouseleave: () => hold('hover', false),
     onfocusin: () => hold('focus', true), onfocusout: () => hold('focus', false),
     onkeydown: ev => { if (ev.key === 'Escape' && !started) dismiss(); } },
@@ -124,11 +124,12 @@ export function field(label, input, hint) {
 }
 
 /** A newcomer-friendly empty state. `action` is { label, href } or { label, onclick }: the next step as a button. */
-export function emptyState(text, action, title) {
+export function emptyState(text, action, title, { icon = true } = {}) {
   const button = action && (action.href
     ? h('a', { class: 'btn primary', href: action.href }, action.label)
     : h('button', { type: 'button', class: 'primary', onclick: action.onclick }, action.label));
-  return h('div', { class: 'empty' }, h('div', { class: 'icon', 'aria-hidden': 'true' }, '+'), title ? h('h2', {}, title) : null, h('p', {}, text), button);
+  // icon: false drops the "+" circle, which looks like a button but does nothing (#859).
+  return h('div', { class: 'empty' }, icon ? h('div', { class: 'icon', 'aria-hidden': 'true' }, '+') : null, title ? h('h2', {}, title) : null, h('p', {}, text), button);
 }
 
 /** A small stroke icon (one SVG path, currentColor), hidden from screen readers. Without SVG support (tests): a plain span. */

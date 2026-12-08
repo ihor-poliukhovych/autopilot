@@ -96,10 +96,11 @@ public sealed class ClaudeAccountApiTests
     [Fact]
     public void An_account_pause_offers_the_sign_in_on_the_pool_page_and_in_the_inbox()
     {
-        // The Pool page shows it in the banner under the site header (PauseBannerTests); its own box is for other pauses.
+        // Other pages show it in the banner under the site header (PauseBannerTests); the Pool page in its state line (#858).
         Assert.Contains("signInButton('sm primary', 'Sign in with another account'", WwwrootFiles.Read("js/pausebanner.js"));
-        Assert.Contains("status?.pause && !status.pause.accountProblem", WwwrootFiles.Read("js/pool.js"));
-        Assert.Contains("pause.accountProblem ? signInButton('bt p', 'Sign in again')", WwwrootFiles.Read("js/inbox.js"));
+        Assert.Contains("(pause && pause.accountProblem)", WwwrootFiles.Read("js/poolstatus.js"));
+        Assert.Contains("if (x.action === 'sign-in') return signInButton(cls, x.label", WwwrootFiles.Read("js/pool.js"));
+        Assert.Contains("if (pause.accountProblem) return signInButton('bt p', 'Sign in');", WwwrootFiles.Read("js/inbox.js"));
     }
 
     [Fact]
@@ -174,10 +175,10 @@ public sealed class ClaudeAccountApiTests
               await slot.ready;
               return { text: text(slot), buttons: find(slot, e => e.tag === 'button').map(text) };
             };
-            out.failed = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in - Please run /login', true)] }], '');
-            out.unrelated = await banner([{ stage: 'Qualify', lines: [line('failed', 'tests failed', true)] }], 'tests failed');
-            out.healed = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in', true), line('done', 'triage ok', false)] }], '');
-            out.later = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in', true), line('failed', 'tests failed', true)] }], '');
+            out.failed = await banner([{ stage: 'Triage', lines: [line('failed', 'Not logged in - Please run /login', true)] }], '');
+            out.unrelated = await banner([{ stage: 'Triage', lines: [line('failed', 'tests failed', true)] }], 'tests failed');
+            out.healed = await banner([{ stage: 'Triage', lines: [line('failed', 'Not logged in', true), line('done', 'triage ok', false)] }], '');
+            out.later = await banner([{ stage: 'Triage', lines: [line('failed', 'Not logged in', true), line('failed', 'tests failed', true)] }], '');
             out.noteOnly = await banner([], 'Not logged in - Please run /login');
             console.log(JSON.stringify(out));
             """);

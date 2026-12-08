@@ -37,7 +37,9 @@ public static class ProjectServices
             throw new ProjectSetupException(ex.Message);
         }
 
-        var problems = ConfigLoader.Validate(config);
+        var problems = tasks is null
+            ? ConfigLoader.Validate(config)
+            : ConfigLoader.Validate(config, tasks.ProjectKey, new Autopilot.Core.Workspace.ProjectRegistry(tasks.Workspace).List().Select(p => p.Key).ToList());
         if (problems.Count > 0)
         {
             throw new ProjectSetupException(
@@ -80,10 +82,14 @@ public static class ProjectServices
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
+            AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),
             AcquireTriageLock = acquireTriageLock,
             GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
             LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
+            PrepareRelated = tasks is not null && config.Related.Count > 0
+                ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
+                : null,
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
         });
     }
@@ -176,6 +182,42 @@ public static class ProjectServices
         }
 
         return (workItems, publisher);
+    }
+
+    /// <summary>
+    /// The tracker write-back of a pool run (<c>sync.writeBack</c>, ADR 0073). The settings are read again for every
+    /// event. The connector is the project's Azure DevOps module (the publisher's block wins over the work items'
+    /// block, as everywhere), built on the first write and kept for the run; it signs in as that block's <c>auth</c> says.
+    /// </summary>
+    public static Autopilot.Core.Sync.TrackerWriteBackService CreateWriteBack(
+        string projectKey, ProjectTarget target, CliContext context, Func<AutopilotConfig> config, TimeProvider clock)
+    {
+        AzureDevOpsModule? module = null;
+        var gate = new object();
+        Autopilot.Core.Sync.ITrackerWriteBackConnector? Connector()
+        {
+            var current = config();
+            var block = AzureDevOpsModule.IsSelected(current.Modules.Publisher) ? current.Modules.Publisher
+                : AzureDevOpsModule.IsSelected(current.Modules.WorkItems) ? current.Modules.WorkItems
+                : null;
+            if (block is null)
+            {
+                return null;
+            }
+
+            lock (gate)
+            {
+                module ??= AzureDevOpsModule.Create(block, target.RepoRoot, current.BaseBranch, current.BranchPrefix,
+                    requireRepository: false, context.AzureDevOps, current.Remote);
+                return new AzureDevOpsWriteBackConnector(module.Writeback);
+            }
+        }
+
+        return new Autopilot.Core.Sync.TrackerWriteBackService(projectKey, () => config().Sync.WriteBack,
+            number => target.LocalTasks?.Get(number), Connector,
+            new Autopilot.Core.Sync.SyncOutbox(ProjectPaths.WriteBackOutboxFolder(target.RepoRoot, target.DataFolder)),
+            clock,
+            audit: (number, summary, detail) => target.LocalTasks?.AppendHistory(number, LocalTaskService.HistoryKind.WriteBack, summary, detail));
     }
 
     /// <summary>

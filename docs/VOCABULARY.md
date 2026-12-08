@@ -14,7 +14,7 @@ alias of anything, even when something today sounds close.
 | park | Set a task aside to wait for a person. | — | Planned |
 | approve | Record that a person accepts a change. | — | Planned |
 | observe | Watch what would happen without changing anything. | — | Planned |
-| inbox | List what waits for you. | — | Planned |
+| inbox list | List what waits for you. | — | Planned |
 | policy explain | Say which rules apply to an action and why. | — | Planned |
 | init | Create `.autopilot/` in a project. | `autopilot init` | Available |
 | doctor | Check the tools, the project and the settings. | `autopilot doctor` | Available |
@@ -23,6 +23,9 @@ alias of anything, even when something today sounds close.
 | run | Triage every open item, then implement the agent-ready ones. | `autopilot run` | Available |
 | eval | Run the eval cases and write a report. | `autopilot eval` | Available |
 | project | Register and manage projects in the workspace. | `autopilot project` | Available |
+| workspace | Look at the local git history of the project settings and restore an older version. | `autopilot workspace` | Available |
+| inbox | Act on Inbox questions: dismiss, restore, retriage. | `autopilot inbox` | Available |
+| adr | Hand out the next number for an ADR or a decision. | `autopilot adr` | Available |
 | ado | Work with Azure DevOps. | `autopilot ado` | Available |
 | task | Write and manage a project's tasks. | `autopilot task` | Available |
 | intake | Take in work from outside, reading only. | `autopilot intake` | Available |
@@ -93,7 +96,7 @@ alias of anything, even when something today sounds close.
 | Releases | Where a project's releases and their branches are set. | UI section Releases in Settings | Available |
 | Tasks | Where you write and manage tasks. | UI tab | Available |
 | Knowledge | Where you read the knowledge base and its proposals. | UI tab | Available |
-| Decisions | Where you read the architecture decision records. | UI tab | Available |
+| Decisions | The group of the Knowledge page where you read, write, supersede and delete the architecture decision records. | UI group | Available |
 | Settings | Where you change a project's settings. | UI tab | Available |
 
 ## States
@@ -117,6 +120,9 @@ Each current name and the glossary word it belongs to.
 | run | The command keeps its name and is not the same as `ship`. | `autopilot run` | Available |
 | eval | The command keeps its name. | `autopilot eval` | Available |
 | project | The command keeps its name. | `autopilot project` | Available |
+| workspace | The command keeps its name. | `autopilot workspace` | Available |
+| inbox | The command keeps its name. | `autopilot inbox` | Available |
+| adr | The command keeps its name. | `autopilot adr` | Available |
 | ado | The command keeps its name. | `autopilot ado` | Available |
 | task | The command keeps its name. | `autopilot task` | Available |
 | intake | The command keeps its name. | `autopilot intake` | Available |
@@ -143,7 +149,7 @@ Each current name and the glossary word it belongs to.
 | Pool | The tab keeps its name. | UI tab Pool | Available |
 | Automations | The tab keeps its name. | UI tab Automations | Available |
 | Knowledge | The tab keeps its name. | UI tab Knowledge | Available |
-| Decisions | The tab keeps its name. | UI tab Decisions | Available |
+| Decisions | The tab became a group of the Knowledge page. | UI group Decisions | Available |
 | Settings | The tab keeps its name. | UI tab Settings | Available |
 | Triager | The role is called triage today. | `triage` role | Available |
 | Builder | The role is called implementer today. | `implementer` role | Available |

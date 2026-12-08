@@ -16,7 +16,7 @@ public sealed class ReadmeLandingPageTests
         Assert.True(agents > 0);
         var top = readme[..agents];
 
-        foreach (var step in PipelineSteps.Steps.Where(s => s != "Start" && s != "Done"))
+        foreach (var step in PipelineSteps.Steps.Where(s => s != "Done"))
         {
             Assert.Contains($"**{step}**", top);
         }

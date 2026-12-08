@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Autopilot.Core.Config;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
@@ -77,6 +78,12 @@ public enum ImportOutcome
 /// </summary>
 public sealed class LocalTaskService(Workspace.Workspace workspace, string projectKey)
 {
+    /// <summary>The workspace this service reads and writes.</summary>
+    public Workspace.Workspace Workspace => workspace;
+
+    /// <summary>The key of the project whose tasks this service keeps.</summary>
+    public string ProjectKey => projectKey;
+
     public const string OpenState = "open";
     public const string ClosedState = "closed";
     public const int MaxTitleLength = 300;
@@ -96,6 +103,7 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         public const string Split = "split";
         public const string Webhook = "webhook";
         public const string Pool = "pool";
+        public const string WriteBack = "write-back";
     }
 
     /// <summary>The images of this project's task descriptions.</summary>
@@ -104,8 +112,39 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// <summary>The goal checks of this project's tasks (D-071).</summary>
     public GoalCheckStore GoalChecks => new(workspace, projectKey);
 
+    /// <summary>
+    /// Creates a task. In a local project with <c>tasks.autoGroup</c> on, a title with a Conventional Commits scope puts
+    /// it in the group of that name (<see cref="TaskGrouping.PlaceNew"/>). Use <see cref="AddChild"/> to give a parent.
+    /// </summary>
     public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
-        Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created.");
+        AutoGroup(Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created."));
+
+    internal const string GroupCreatedSummary = "Group created.";
+
+    /// <summary>Creates a task that is to hold others. It is never put inside another group.</summary>
+    internal LocalTask AddGroup(string title) =>
+        Create(RequireTitle(title), string.Empty, [], DefaultAuthor(), null, null, false, HistoryKind.Created, GroupCreatedSummary);
+
+    private LocalTask AutoGroup(LocalTask task) => AutoGroupIsOn() ? TaskGrouping.PlaceNew(this, task) : task;
+
+    // Only a registered project that keeps its tasks here is grouped. Settings that cannot be read place nothing:
+    // creating the task must not fail because of them.
+    private bool AutoGroupIsOn()
+    {
+        if (new ProjectRegistry(workspace).Get(projectKey) is not { TaskSource: ProjectRegistry.LocalSource } project)
+        {
+            return false;
+        }
+
+        try
+        {
+            return ConfigLoader.Load(project.RepositoryFolder, workspace.ProjectFolder(project.Key)).Tasks?.AutoGroup ?? true;
+        }
+        catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>
     /// Changes the title and body of a task. A null part is left as it is. Returns false when nothing changed.
@@ -422,6 +461,31 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             "SELECT COUNT(*) FROM tasks WHERE project_key = $k AND external_id IS NOT NULL AND substr(external_id, 1, length($p)) = $p", ("$k", projectKey), ("$p", prefix)).FirstOrDefault();
     }
 
+    /// <summary>
+    /// Closes the open copies of tracker items whose external id is not in <paramref name="listed"/>: the tracker's
+    /// query no longer returns them. Only for a tracker project, where every task with an external id is such a
+    /// copy. The pool is not touched: it knows a tracker item by its tracker id, not by the copy's number.
+    /// Returns how many copies were closed.
+    /// </summary>
+    public int CloseTrackerCopiesExcept(IReadOnlySet<string> listed)
+    {
+        ArgumentNullException.ThrowIfNull(listed);
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        var gone = Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND external_id IS NOT NULL AND state = $s", ("$k", projectKey), ("$s", OpenState))
+            .Where(t => !listed.Contains(t.ExternalId!)).ToList();
+        var now = DateTimeOffset.UtcNow;
+        foreach (var task in gone)
+        {
+            Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $c, updated_at = $c WHERE project_key = $k AND number = $n",
+                ("$s", ClosedState), ("$c", Db.Stamp(now)), ("$k", projectKey), ("$n", task.Number));
+            AddHistory(connection, task.Number, HistoryKind.Closed, $"Closed: the tracker's query no longer returns {task.ExternalId}.", null, now, synced: true);
+        }
+
+        transaction.Commit();
+        return gone.Count;
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();
@@ -520,7 +584,8 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         if (existing is null)
         {
             var created = Create(title, item.Body, labels, "import", item.ExternalId, item.Url, item.Closed, HistoryKind.Imported, $"Imported from {item.ExternalId}.");
-            return (created, ImportOutcome.Created);
+            // Only the GitHub intake is grouped on create; a tracker's items get their groups from the tracker.
+            return (item.ExternalId.StartsWith("github:", StringComparison.Ordinal) ? AutoGroup(created) : created, ImportOutcome.Created);
         }
 
         var same = existing.Title == title && existing.Body == item.Body && existing.Closed == item.Closed && existing.ExternalUrl == item.Url
@@ -544,6 +609,11 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         transaction.Commit();
+        if (item.Closed)
+        {
+            LeaveParkedList(existing.Number);
+        }
+
         return (Get(existing.Number)!, ImportOutcome.Updated);
     }
 
@@ -652,18 +722,19 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         Db.Query(connection, ReadTask, $"{Select} WHERE project_key = $k AND parent_number = $p ORDER BY number", ("$k", projectKey), ("$p", parentNumber));
 
     /// <summary>Closes the parent when the child that was just closed was the last open one.</summary>
-    private void CloseParentWhenDone(SqliteConnection connection, int parentNumber, int closedChild, DateTimeOffset now)
+    private bool CloseParentWhenDone(SqliteConnection connection, int parentNumber, int closedChild, DateTimeOffset now)
     {
         var parent = GetCore(connection, parentNumber);
         if (parent is null || parent.Closed || ChildrenCore(connection, parentNumber).Any(c => !c.Closed && c.Number != closedChild))
         {
-            return;
+            return false;
         }
 
         Db.Execute(connection, "UPDATE tasks SET state = $s, closed_at = $t, updated_at = $t WHERE project_key = $k AND number = $n",
             ("$s", ClosedState), ("$t", Db.Stamp(now)), ("$k", projectKey), ("$n", parentNumber));
         AddHistory(connection, parentNumber, HistoryKind.Closed, "Closed automatically: all child tasks are closed.", null, now);
         LeavePool(connection, parentNumber, now);
+        return true;
     }
 
     /// <summary>A closed task leaves the pool queue in the same step; the history says so.</summary>
@@ -695,9 +766,10 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             new Autopilot.Core.Runs.RegressionStore(workspace, projectKey).RecordReopenedIn(connection, number.ToString(CultureInfo.InvariantCulture), now);
         }
 
-        if (close && task.ParentNumber is { } parentNumber)
+        int? closedParent = null;
+        if (close && task.ParentNumber is { } parentNumber && CloseParentWhenDone(connection, parentNumber, number, now))
         {
-            CloseParentWhenDone(connection, parentNumber, number, now);
+            closedParent = parentNumber;
         }
 
         if (close)
@@ -706,7 +778,28 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         }
 
         transaction.Commit();
+        if (close)
+        {
+            LeaveParkedList(number);
+            if (closedParent is { } parent)
+            {
+                LeaveParkedList(parent);
+            }
+        }
+
         return true;
+    }
+
+    /// <summary>
+    /// A closed task leaves the parked list too, with what the re-check remembers about it, so a task that depends on it
+    /// does not see a parked dependency. A running task is not touched here: its slot belongs to the run.
+    /// </summary>
+    private void LeaveParkedList(int number)
+    {
+        if (new PoolStateStore(workspace, projectKey).Unpark(number.ToString(CultureInfo.InvariantCulture)))
+        {
+            AppendHistory(number, HistoryKind.Pool, "Removed from the parked list: closed.");
+        }
     }
 
     private void AddHistory(SqliteConnection connection, int number, string kind, string summary, string? detail, DateTimeOffset now, bool synced = false) =>

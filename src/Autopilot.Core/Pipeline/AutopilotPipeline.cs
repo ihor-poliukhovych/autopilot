@@ -60,6 +60,12 @@ public sealed record AutopilotPipelineOptions
     public McpServerSpec? DiagnosticsServer { get; init; }
 
     /// <summary>
+    /// How an implementer calls <c>autopilot adr next</c> for its own project to get an ADR or decision number. Null: it cannot,
+    /// and takes the next free number it sees.
+    /// </summary>
+    public AdrNumberCli? AdrNumbers { get; init; }
+
+    /// <summary>
     /// Takes the per-task triage lock (the id of the work item is the argument) and returns the handle that releases it.
     /// Throws <see cref="Pool.TaskLockHeldException"/> when a live process already triages that task. Null means no lock.
     /// </summary>
@@ -83,6 +89,12 @@ public sealed record AutopilotPipelineOptions
     /// source that keeps no answers.
     /// </summary>
     public Func<string, IReadOnlyList<TaskQuestion>>? EarlierQuestions { get; init; }
+
+    /// <summary>
+    /// Prepares the read-only copies of the related projects (<c>related</c> in the config; the argument reports a warning for
+    /// the run log). Triage and implementer runs read them and their prompts name them. Null: no related projects.
+    /// </summary>
+    public Func<Action<string>, CancellationToken, Task<IReadOnlyList<RelatedRepository>>>? PrepareRelated { get; init; }
 
     /// <summary>
     /// Runs one configured command line (the build, then the tests) in the task's worktree after a slice of a slice
@@ -125,6 +137,7 @@ public sealed record AutopilotPipelineOptions
 public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 {
     private readonly AutopilotConfig _config = options.Config;
+    private IReadOnlyList<RelatedRepository>? _relatedRepositories;
     private readonly GitClient _git = options.Git;
     private readonly TriageStore _triageStore = new(options.ProjectRoot, options.DataFolder);
     private readonly string _projectRoot = Path.GetFullPath(options.ProjectRoot);
@@ -168,6 +181,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             if (item is null)
             {
                 return [new TriageItemResult(workItemId, string.Empty, null, $"Work item {workItemId} was not found.")];
+            }
+
+            // The list of open items leaves a finished item out; asking for it by id gets the same answer (ADR 0078).
+            if (item.Finished)
+            {
+                return [new TriageItemResult(item.Id, item.Title, null, $"Work item {item.Id} is finished in the tracker (state {item.State}); it is not triaged.")];
             }
 
             items = [item];
@@ -365,7 +384,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             saved = null;
         }
 
-        // ADR 0059: the pool master rewrote the task as a simpler one with a fresh budget, and the text differs from the one
+        // ADR 0086: the pool master rewrote the task as a simpler one with a fresh budget, and the text differs from the one
         // the last attempt worked on (or no checkpoint is left): the new attempt starts from the base branch.
         var freshStart = FreshStart.IsMarked(runFolder) && stored?.TextHash != textHash;
         if (!freshStart)
@@ -373,6 +392,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             FreshStart.Clear(runFolder);
         }
 
+        // The text the kept attempt was made for (ADR 0060); unknown for runs from before it.
+        var attemptTextHash = ReadAttemptTextHash(runFolder);
         var previousFindings = ReadPreviousFindings(Path.Combine(runFolder, "REJECTED.md"));
         if (previousFindings.Count == 0 && saved is not null)
         {
@@ -414,7 +435,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         else
         {
             // A delta attempt (ADR 0056) keeps its kept branch: the gated head is on it.
-            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta, freshStart && delta is null).ConfigureAwait(false);
+            created = await CreateWorktreeAsync(run, branch, baseCommit, worktree, runFolder, context, previousFindings, saved, ct, delta, freshStart && delta is null, attemptTextHash is not null && attemptTextHash != textHash).ConfigureAwait(false);
             if (created.Failure is null)
             {
                 FreshStart.Clear(runFolder);
@@ -462,6 +483,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         await checkpoint.SaveAsync(runFolder, ct).ConfigureAwait(false);
+        await File.WriteAllTextAsync(Path.Combine(runFolder, AttemptTextFileName), textHash, ct).ConfigureAwait(false);
         run.Branch = branch;
         run.BaseCommit = baseCommit;
         run.Worktree = worktree;
@@ -565,6 +587,16 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
     }
 
+    public const string AttemptTextFileName = "attempt-text.txt";
+
+    private static string? ReadAttemptTextHash(string runFolder)
+    {
+        var path = Path.Combine(runFolder, AttemptTextFileName);
+        return File.Exists(path) ? File.ReadAllText(path).Trim() is { Length: > 0 } hash ? hash : null : null;
+    }
+
+    private Task<bool> KeptAttemptExistsAsync(string branch, CancellationToken ct) => _git.BranchExistsAsync($"{branch}-attempt-1", ct);
+
     private static string? ReadGreenCommit(string runFolder)
     {
         var path = Path.Combine(runFolder, GreenCommitFileName);
@@ -577,6 +609,64 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             return null;
         }
+    }
+
+    /// <summary>File in the run folder with the last head a check failed on (the gate, the green test, the check after a merge).</summary>
+    public const string RedCommitFileName = "red-commit.txt";
+
+    private async Task SaveRedCommitAsync(string runFolder, string commit, CancellationToken ct)
+    {
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, RedCommitFileName), commit, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without it the next attempt continues from the kept head.
+        }
+    }
+
+    private static string? ReadRedCommit(string runFolder)
+    {
+        var path = Path.Combine(runFolder, RedCommitFileName);
+        try
+        {
+            var text = File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            return string.IsNullOrEmpty(text) ? null : text;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The commit a continued attempt starts from. The last green commit only when a check failed on a commit after it
+    /// (the red commit is a descendant of green and an ancestor of the kept head, or the head itself); else the kept head,
+    /// which may hold a resolved merge of the base branch and saved unfinished work that no check has judged bad.
+    /// </summary>
+    private async Task<(string Start, bool FromGreen)> ChooseContinueStartAsync(string id, string kept, string runFolder, CancellationToken ct)
+    {
+        if (ReadGreenCommit(runFolder) is not { } green
+            || await _git.TryGetCommitAsync(kept, ct).ConfigureAwait(false) is not { } keptHead
+            || string.Equals(keptHead, green, StringComparison.OrdinalIgnoreCase)
+            || !await _git.IsAncestorAsync(green, kept, ct).ConfigureAwait(false))
+        {
+            return (kept, false);
+        }
+
+        if (ReadRedCommit(runFolder) is { } red
+            && !string.Equals(red, green, StringComparison.OrdinalIgnoreCase)
+            && await _git.TryGetCommitAsync(red, ct).ConfigureAwait(false) is not null
+            && await _git.IsAncestorAsync(green, red, ct).ConfigureAwait(false)
+            && await _git.IsAncestorAsync(red, kept, ct).ConfigureAwait(false))
+        {
+            Write($"{id}: starting from the last green commit {Short(green)} of {kept}; a check failed on {Short(red)} after it, and the later commits stay on {kept}");
+            return (green, true);
+        }
+
+        Write($"{id}: continuing from {kept} at {Short(keptHead)}: no check failed after the green commit {Short(green)}");
+        return (kept, false);
     }
 
     private static string Short(string commit) => commit[..Math.Min(12, commit.Length)];
@@ -675,7 +765,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     // Retry: what the prompt needs when the run continued a kept branch. Saved: the checkpoint of the unfinished run.
-    // Resolved: an agent resolved a conflict with the base; CheckFailed: build or tests failed after that.
+    // Resolved: an agent resolved a conflict with the base; CheckFailed: the build failed after that.
     // Failure: the agent could not run, so the run ends and the kept branch waits for the next one.
     private sealed record CreatedWorktree(
         PromptLibrary.RetryContinuation? Retry, RunCheckpoint? Saved, bool Resolved = false, bool CheckFailed = false, string? Failure = null, bool FromGreen = false, bool BaseRed = false);
@@ -683,12 +773,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>
     /// Creates the worktree and the attempt branch. A retry (pool.retry.continue, a kept attempt branch)
     /// starts from the latest kept branch merged with the base. When that merge conflicts, an implementer run resolves
-    /// it, and build and tests check the result; what then fails goes to the next implementer round as a finding. Only
+    /// it, and a build checks the result; what then fails goes to the next implementer round as a finding. Only
     /// a conflict that stays unresolved falls back to a clean start, which drops the checkpoint and keeps the kept branch.
     /// </summary>
     private async Task<CreatedWorktree> CreateWorktreeAsync(
         StepRun run, string branch, string baseCommit, string worktree, string runFolder, ProjectContext context,
-        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool freshStart = false)
+        IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool freshStart = false, bool textChanged = false)
     {
         var id = run.Id;
         if (saved is { RedTestUnfinished: true })
@@ -698,7 +788,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         else if (freshStart)
         {
-            // ADR 0059: the task was rewritten with a fresh budget. The kept attempt branches belong to the old text; they stay
+            // ADR 0086: the task was rewritten with a fresh budget. The kept attempt branches belong to the old text; they stay
             // unchanged as a reference and the new attempt starts from the base branch.
             saved = null;
             DeleteIfExists(Path.Combine(runFolder, GreenCommitFileName));
@@ -712,7 +802,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 ? $"{id}: the task was rewritten as a simpler one with a fresh budget: the attempt starts from {_config.BaseBranch}, not from {branch}-attempt-{latest}; the attempt branches of the old text stay unchanged as a reference"
                 : $"{id}: the task was rewritten as a simpler one with a fresh budget: the attempt starts from {_config.BaseBranch}");
         }
-        else if (_config.Pool.Retry.Continue || delta is not null)
+        else if ((_config.Pool.Retry.Continue || delta is not null) && !(textChanged && delta is null && await KeptAttemptExistsAsync(branch, ct).ConfigureAwait(false)))
         {
             // A delta attempt always continues the kept branch: the gated head is on it (ADR 0056).
             var attempt = 0;
@@ -725,18 +815,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             {
                 var kept = $"{branch}-attempt-{attempt}";
                 // The new attempt starts from the last green commit of the kept branch (not from its broken head, and not from base).
-                var start = kept;
-                var fromGreen = false;
-                if (ReadGreenCommit(runFolder) is { } green
-                    && await _git.GetCommitAsync(kept, ct).ConfigureAwait(false) is { } keptHead && keptHead != green
-                    && await _git.IsAncestorAsync(green, kept, ct).ConfigureAwait(false))
-                {
-                    start = green;
-                    fromGreen = true;
-                    Write($"{id}: starting from the last green commit {green[..Math.Min(12, green.Length)]} of {kept}; the later commits stay on {kept}");
-                }
+                var (start, fromGreen) = await ChooseContinueStartAsync(id, kept, runFolder, ct).ConfigureAwait(false);
 
-                // ADR 0059: a kept branch that changed files outside the task's paths is not merged with the base: it is rebuilt.
+                // ADR 0086: a kept branch that changed files outside the task's paths is not merged with the base: it is rebuilt.
                 if (delta is null
                     && await RebuildWithoutOutsideFilesAsync(run, branch, kept, start, attempt, baseCommit, worktree, runFolder, findings, ct).ConfigureAwait(false) is { } rebuilt)
                 {
@@ -779,16 +860,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                         return new CreatedWorktree(null, saved, Failure: setupFailure);
                     }
 
-                    var mergeCheck = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, branch, baseCommit, ct).ConfigureAwait(false) : new MergeCheck(null);
-                    if (mergeCheck.BaseRed is { } baseRed)
+                    var failed = resolved ? await CheckAfterMergeAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
+                    if (failed is not null)
                     {
-                        // No attempt is used: the kept branch stays as it was, and the new branch is dropped.
-                        await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
-                        await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
-                        return new CreatedWorktree(null, saved, Failure: baseRed, BaseRed: true);
+                        await SaveRedCommitAsync(runFolder, await _git.GetCommitAsync(branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
                     }
-
-                    var failed = mergeCheck.Finding;
                     IReadOnlyList<string> open = failed is null ? findings : [.. findings, failed];
                     return new CreatedWorktree(new PromptLibrary.RetryContinuation(attempt, open, Interrupted: saved is not null), saved, resolved, failed is not null, FromGreen: fromGreen);
                 }
@@ -799,6 +875,19 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
                 saved = null;
             }
+        }
+
+        if (textChanged && delta is null && _config.Pool.Retry.Continue && await KeptAttemptExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            // The kept work was made for another text: it can hold what the new text rules out (ADR 0060).
+            var number = 0;
+            while (await _git.BranchExistsAsync($"{branch}-attempt-{number + 1}", ct).ConfigureAwait(false))
+            {
+                number++;
+            }
+
+            Write($"{id}: the task text changed since attempt {number}; starting clean from {_config.BaseBranch}; {branch}-attempt-{number} keeps the earlier work.");
+            saved = null;
         }
 
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
@@ -822,7 +911,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     /// <summary>
-    /// ADR 0059. When the kept branch's diff against its merge base with the base touches files outside the task's paths,
+    /// ADR 0086. When the kept branch's diff against its merge base with the base touches files outside the task's paths,
     /// the base is not merged into it (the old code of the 13-file attempt kept conflicting, task 685). The branch is
     /// rebuilt: a worktree from the base commit with only the changes to allowed files taken over from the kept branch.
     /// Null when nothing is outside the paths, the paths are unknown, or the rebuild could not be done (the normal merge then runs).
@@ -839,7 +928,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var changes = await _git.GetChangesAsync(mergeBase, start, ct).ConfigureAwait(false);
-        bool Allowed(string path) => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, allowed);
+        // The mockup the Spec step committed for this task is the harness's own file and is always kept (task 856). It is
+        // compared as an exact path, never as a glob, so another task's mockup is still dropped.
+        var ownMockup = Spec.SpecSection.MockupPath(id);
+        bool Allowed(string path) =>
+            Autopilot.Core.Paths.GlobMatcher.IsMatch(path, allowed)
+            || string.Equals(Autopilot.Core.Paths.GlobMatcher.Normalize(path), ownMockup, StringComparison.OrdinalIgnoreCase);
         var dropped = changes
             .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path])
             .Where(p => !Allowed(p)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -967,102 +1061,28 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
-    // Build and tests after a resolved conflict. Null when they pass, else the finding for the next implementer round:
-    // the work may have been unfinished before the merge, so a red result is no reason to throw it away.
-    // ADR 0059: when the tests fail only in files the task did not touch, the same tests are run once on a clean base worktree.
-    // BaseRed is set when base fails the same way: no attempt is used and the task is parked.
-    private sealed record MergeCheck(string? Finding, string? BaseRed = null);
-
-    private async Task<MergeCheck> CheckAfterMergeAsync(string id, string worktree, string runFolder, string branch, string baseCommit, CancellationToken ct)
+    // The build after a resolved conflict. Null when it passes, else the finding for the next implementer round: the work
+    // may have been unfinished before the merge, so a red result is no reason to throw it away. The tests are left to the
+    // gate, which runs them on this tree anyway and sends a failure back to the implementer (ADR 0069).
+    private async Task<string?> CheckAfterMergeAsync(string id, string worktree, string runFolder, CancellationToken ct)
     {
-        foreach (var (name, command) in new[] { ("build", _config.Commands?.Build), ("test", _config.Commands?.Test) })
-        {
-            if (string.IsNullOrWhiteSpace(command))
-            {
-                continue;
-            }
-
-            Write($"{id}: after the merge: {name} ({command.Trim()})");
-            var outputBase = Path.Combine(runFolder, $"merge-{name}");
-            var result = name == "test"
-                ? await RunScopedTestAsync(id, "after the merge", command.Trim(), worktree, baseCommit, outputBase, ct).ConfigureAwait(false)
-                : await RunCheckAsync(id, "after the merge", name, command.Trim(), worktree, outputBase, ct).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                var file = Path.Combine(runFolder, $"merge-{name}.txt");
-                await File.WriteAllTextAsync(file, result.Output, ct).ConfigureAwait(false);
-                if (name == "test" && await BaseFailsTheSameAsync(id, branch, baseCommit, command.Trim(), result.Output, runFolder, ct).ConfigureAwait(false) is { } red)
-                {
-                    return new MergeCheck(null, red);
-                }
-
-                var finding = $"After a merge conflict with {_config.BaseBranch} was resolved, the {name} command failed. Fix it (output in {file}).";
-                Write($"{id}: {finding}");
-                return new MergeCheck(finding);
-            }
-        }
-
-        return new MergeCheck(null);
-    }
-
-    // The tests of a failed run after the merge are all in files the task did not touch: run them once on a clean base
-    // worktree. Returns the park reason when base fails the same way, else null (the failure counts as before).
-    private async Task<string?> BaseFailsTheSameAsync(string id, string branch, string baseCommit, string testCommand, string output, string runFolder, CancellationToken ct)
-    {
-        var failed = FailedTestNames.Parse(output);
-        if (failed.Count == 0)
+        if (_config.Commands?.Build?.Trim() is not { Length: > 0 } command)
         {
             return null;
         }
 
-        var touched = (await _git.GetChangesAsync(baseCommit, branch, ct).ConfigureAwait(false))
-            .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path]).ToList();
-        if (failed.Any(t => FailedTestNames.InTouchedFile(t, touched)))
+        Write($"{id}: after the merge: build ({command})");
+        var result = await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+        if (result.Succeeded)
         {
             return null;
         }
 
-        Write($"{id}: the failed tests are in files the task did not touch ({string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? ", ..." : string.Empty)}); running them once on a clean {_config.BaseBranch} worktree. This uses no attempt");
-        var baseTree = Path.Combine(options.WorktreeRoot, id + "-base-check");
-        await RemoveWorktreeIfPresentAsync(baseTree).ConfigureAwait(false);
-        try
-        {
-            await _git.AddDetachedWorktreeAsync(baseTree, baseCommit, ct).ConfigureAwait(false);
-            if (await RunWorktreeSetupAsync(id, baseTree, runFolder, ct).ConfigureAwait(false) is not null)
-            {
-                return null;
-            }
-
-            var command = _config.Commands?.Build is { Length: > 0 } build && !string.IsNullOrWhiteSpace(build) ? build.Trim() : null;
-            if (command is not null && !(await RunCommandAsync(command, baseTree, ct).ConfigureAwait(false)).Succeeded)
-            {
-                // Base does not even build: that is red as well, but not "the same way".
-                return null;
-            }
-
-            var rerun = (Facts.TrxTestCounts.RetryCommand(testCommand, failed) is { } filtered
-                ? await RunCommandAsync(filtered, baseTree, ct).ConfigureAwait(false)
-                : null) ?? await RunCommandAsync(testCommand, baseTree, ct).ConfigureAwait(false);
-            var baseFailed = FailedTestNames.Parse(rerun.Output);
-            if (rerun.Succeeded || !failed.All(t => baseFailed.Contains(t, StringComparer.Ordinal)))
-            {
-                Write($"{id}: {_config.BaseBranch} does not fail the same way, so the failure counts as before");
-                return null;
-            }
-
-            var reason = $"The base is red: after {_config.BaseBranch} was merged, {failed.Count} test(s) failed in files this task did not touch ({string.Join(", ", failed.Take(5))}{(failed.Count > 5 ? ", ..." : string.Empty)}), and they fail the same way on a clean {_config.BaseBranch} worktree. No attempt was used. Fix {_config.BaseBranch}, then put the task back.";
-            Write($"{id}: {reason}");
-            return reason;
-        }
-        catch (Exception ex) when (ex is GitException or IOException)
-        {
-            Write($"{id}: the clean {_config.BaseBranch} worktree could not be checked ({ex.Message}); the failure counts as before");
-            return null;
-        }
-        finally
-        {
-            await RemoveWorktreeIfPresentAsync(baseTree).ConfigureAwait(false);
-        }
+        var file = Path.Combine(runFolder, "merge-build.txt");
+        await File.WriteAllTextAsync(file, result.Output, ct).ConfigureAwait(false);
+        var finding = $"After a merge conflict with {_config.BaseBranch} was resolved, the build command failed. Fix it (output in {file}).";
+        Write($"{id}: {finding}");
+        return finding;
     }
 
     // The bullet lines under "## Findings" and "## Reviewer findings" of a rejected run's REJECTED.md.
@@ -1389,6 +1409,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 if (checks is not null)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
+                    await SaveRedCommitAsync(runFolder, await _git.GetCommitAsync(branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
                     return new SlicedRun(await RejectSliceAsync(item, branch, runFolder, step, ImplementOutcome.Rejected, checks.Summary + " (also after one more round)" + (claim is null ? string.Empty : $"; the implementer had said the slice was already done: {noChangeReason}"), carried).ConfigureAwait(false), null, 0);
                 }
             }
@@ -1840,9 +1861,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// the gated head, unless that part touches a risk path or a protected path; what it read is left in
     /// <see cref="DeltaRun.Read"/>. With nothing new since the gated head no reviewer runs and the earlier approval is the verdict.
     /// </summary>
-    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null)
+    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null, string? runFolder = null)
     {
         ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
+        // From the second round on the reviewer sees the findings still open from earlier rounds, with their ids, and gives each a status.
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding> earlier = runFolder is null
+            ? []
+            : Autopilot.Core.Review.ReviewRoundHistory.OpenFindings(await Autopilot.Core.Review.ReviewRoundHistory.ReadAsync(runFolder, ct).ConfigureAwait(false));
+        var earlierIds = earlier.Select(f => f.Id).ToList();
         string? prompt = null;
         if (delta is not null)
         {
@@ -1870,7 +1896,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             Write($"{item.Id}: reviewer");
             var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth);
+            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier);
         }
 
         var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));
@@ -1879,7 +1905,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         ReviewResult? Whole(ReviewResult? given) => partOnly && given is not null
             ? given with { AcceptanceTestResults = MergeAcceptance(delta!.Record.Approved[^1].Review.AcceptanceTestResults, given.AcceptanceTestResults) }
             : given;
-        if (OutputParser.TryParseReview(run, out var review, out var error, seen))
+        if (OutputParser.TryParseReview(run, out var review, out var error, seen, earlierIds))
         {
             return Whole(review);
         }
@@ -1895,7 +1921,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var again = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree,
             $"{prompt}\n\nYour previous answer was rejected: {error}. Answer again with the JSON object the schema asks for, every finding with severity, file, line, text, scenario or ruleId, and fix.",
             [], ct, round: round, images: item.Images).ConfigureAwait(false);
-        return OutputParser.TryParseReview(again, out review, out _, seen) ? Whole(review) : null;
+        return OutputParser.TryParseReview(again, out review, out _, seen, earlierIds) ? Whole(review) : null;
     }
 
     // Keys of the findings kept in earlier review rounds of a task, so a finding that comes again is merged (ReviewFindingFilter).
@@ -2059,6 +2085,28 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             prompt = $"{prompt.TrimEnd()}\n\n{PromptLibrary.FilteredTestsNote}\n";
         }
 
+        // The implementer gets its ADR and decision numbers from the workspace counter, never by guessing (ADR 0064).
+        AgentEnvironment? environment = null;
+        if (overrides is null && role == AgentRole.Implementer && options.AdrNumbers is { } numbers && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
+        {
+            roleConfig = roleConfig with { AllowedCommands = roleConfig.AllowedCommands.Concat(numbers.Commands).Distinct(StringComparer.Ordinal).ToList() };
+            environment = numbers.Environment;
+            prompt += numbers.PromptNote;
+        }
+
+        // Triage and the implementer may read the related projects (their prompts name the folders); the reviewer and the rest never do.
+        IReadOnlyList<string>? readOnlyFolders = null;
+        if (overrides is null && role is AgentRole.Triage or AgentRole.Implementer && options.PrepareRelated is { } prepareRelated)
+        {
+            // Fetched and moved once per pipeline: a run of several steps does not fetch before each one.
+            var related = _relatedRepositories ??= await prepareRelated(line => Write($"{id}: {line}"), ct).ConfigureAwait(false);
+            if (related.Count > 0)
+            {
+                readOnlyFolders = related.Select(r => r.Folder).ToList();
+                prompt += RelatedRepositories.Section(related);
+            }
+        }
+
         string? model = null;
         string? effort = null;
         if (role == AgentRole.Implementer)
@@ -2097,6 +2145,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             sessionId,
             resumeSession,
             images?.Select(i => i.Path).Distinct(StringComparer.Ordinal).ToList(),
+            Environment: environment,
+            ReadOnlyFolders: readOnlyFolders,
             GateOnlyTestCommand: gateOnly ? _config.Commands!.Test : null,
             GuardedTestCommand: writesCode ? _config.Commands?.Test : null);
 

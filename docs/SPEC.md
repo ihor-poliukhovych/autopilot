@@ -1,6 +1,6 @@
 # The Spec step
 
-The Spec step sits between Qualify (triage) and Implement. It writes a task out so that the implementer does not guess, and for a UI task it makes the mockup. Autopilot answers its own open questions here; nothing waits for the owner.
+The Spec step sits between Triage and Build. It writes a task out so that the implementer does not guess, and for a UI task it makes the mockup. Autopilot answers its own open questions here; nothing waits for the owner.
 
 ## What it does
 
@@ -28,7 +28,7 @@ A UI task is found by one rule in the project settings, never by the text of a t
 
 A task is a UI task when its `Paths:` line touches `uiPaths`, or its title or labels hold one of `uiWords` as a whole word. A project with no UI sets `enabled` to false. The step also runs for any task with the label `spec`.
 
-A UI task counts as having a mockup when it has an image in the description, a link to an `.html` file under `docs/` inside a `## Spec` or `## Mockup` section, or the label `mockup:none-needed`. A claim anywhere else in the text counts for nothing. **The pool never runs Implement on a UI task without one**: the Spec step runs first, and a UI task still without a mockup after it stops with an error instead of being built blind.
+A UI task counts as having a mockup when it has an image in the description, a link to an `.html` file under `docs/` inside a `## Spec` or `## Mockup` section, or the label `mockup:none-needed`. A claim anywhere else in the text counts for nothing. **The pool never runs Build on a UI task without one**: the Spec step runs first, and a UI task still without a mockup after it stops with an error instead of being built blind.
 
 ## Not done here
 

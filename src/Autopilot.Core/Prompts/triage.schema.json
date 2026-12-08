@@ -7,9 +7,11 @@
     "risk": { "type": "string", "enum": ["low", "medium", "high"] },
     "options": { "type": "array", "items": { "type": "string" } },
     "optionActions": { "type": "array", "items": { "type": "string", "enum": ["close", "close-and-follow-up", "retry", "keep"] } },
+    "optionProjects": { "type": "array", "items": { "type": "string" } },
     "recommended": { "type": "integer" },
     "topic": { "type": "string", "enum": ["secrets", "stored-data", "contracts", "paid", "settings", "rules", "other"] },
     "writePaths": { "type": "array", "items": { "type": "string" } },
+    "taskPaths": { "type": "array", "items": { "type": "string" } },
     "slices": {
       "type": "array",
       "items": {
@@ -26,6 +28,6 @@
     "alreadyDone": { "type": "boolean" },
     "sameScope": { "type": "boolean" }
   },
-  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
+  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "taskPaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
   "additionalProperties": false
 }

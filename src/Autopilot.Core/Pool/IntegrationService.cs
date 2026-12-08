@@ -37,7 +37,7 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
 
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
-/// <summary>The stored integration branch of one release (ADR 0072).</summary>
+/// <summary>The stored integration branch of one release (ADR 0102).</summary>
 public sealed record StoredReleaseBranch(string Release, string Branch, string BaseBranch);
 
 /// <summary>
@@ -70,7 +70,7 @@ public sealed class IntegrationService(
     public bool Enabled => config.Pool.Integration.Enabled;
 
     /// <summary>
-    /// Task 804 (ADR 0072): true when this service keeps the integration branch of one release, cut from that release's
+    /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
     /// branch. Its row lives in <c>pool_integration_release</c>; the project-level row of <c>pool_integration</c> is never touched.
     /// </summary>
     public bool IsReleaseScoped => !string.IsNullOrWhiteSpace(release) && !string.IsNullOrWhiteSpace(releaseBranch);
@@ -282,7 +282,7 @@ public sealed class IntegrationService(
         List<(string Id, string TaskBranch, string Commit)> rows;
         using (var connection = workspace.Open())
         {
-            // ADR 0072: what was merged into a release's branch targets that release and never moves to the project's branch.
+            // ADR 0102: what was merged into a release's branch targets that release and never moves to the project's branch.
             rows = [.. Db.Query(connection, r => (Id: r.GetString(0), TaskBranch: r.GetString(1), Commit: r.GetString(2), Into: r.GetString(3)),
                     "SELECT work_item_id, task_branch, commit_sha, branch FROM pool_integration_merges WHERE project_key = $k AND branch <> $b ORDER BY id",
                     ("$k", projectKey), ("$b", newBranch))

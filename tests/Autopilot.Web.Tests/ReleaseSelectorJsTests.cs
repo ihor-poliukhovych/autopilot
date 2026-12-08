@@ -91,6 +91,20 @@ public sealed class ReleaseSelectorJsTests
     }
 
     [Fact]
+    public void The_settings_form_shows_and_sends_the_branch_pattern_and_keeps_discovered_releases_out_of_the_saved_list()
+    {
+        if (Run("pattern") is not { } r) return;
+        Assert.Equal("release/*", r.GetProperty("shown").GetString());
+        Assert.Equal(["7.14"], r.GetProperty("saved").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal(["2026.2"], r.GetProperty("discovered").EnumerateArray().Select(x => x.GetString()!).ToArray());
+        Assert.Equal("release/*", r.GetProperty("payload").GetProperty("branchPattern").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("cleared").GetProperty("branchPattern").ValueKind);
+        Assert.Contains("exactly one", string.Join('\n', r.GetProperty("noStar").EnumerateArray().Select(x => x.GetString())), StringComparison.Ordinal);
+        Assert.Contains("not a valid", string.Join('\n', r.GetProperty("spaced").EnumerateArray().Select(x => x.GetString())), StringComparison.Ordinal);
+        Assert.Equal("", r.GetProperty("emptyView").GetString());
+    }
+
+    [Fact]
     public void All_releases_adds_nothing_to_an_address_so_a_project_without_releases_sends_the_same_requests()
     {
         if (Run("url") is not { } r) return;

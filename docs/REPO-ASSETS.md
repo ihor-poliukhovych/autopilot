@@ -36,6 +36,20 @@ request, can try to steer the agent. The UI and the CLI show `RepoAssets.PromptI
 person can turn the setting on. Turn it on only for repositories you trust, and review changes to these files
 like code.
 
+## Related projects are another kind of outside folder
+
+`repoAssets` is about the project's own repository. A different setting, `related`, lets triage and the implementer read the
+repositories of other projects of the workspace, read-only at their base branch:
+
+```json
+{ "related": [ { "project": "backend", "why": "the API contracts the client calls" } ] }
+```
+
+Their rules files are not applied to the run: the prompt only names the folder and tells the agent to read its `AGENTS.md` or
+`CLAUDE.md` first, as it would read any file. The folders are read-only folders of the tool policy (Read, Grep and Glob; Write,
+Edit and Bash are denied). The same prompt-injection warning applies: a related repository is text written by someone else.
+Details are in [POOL.md](POOL.md#related-projects-adr-0099).
+
 ## Status
 
 This part adds the setting, its check, this document and the warning text. The runner does not read the

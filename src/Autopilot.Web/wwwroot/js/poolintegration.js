@@ -2,21 +2,28 @@ import { h, clear, put, ago, ask, toast } from './dom.js';
 import { post } from './api.js';
 
 /**
- * The final PR in the Pool header (it was in the Integration branch card). While the PR is open: a link to it.
- * Otherwise, when the integration branch holds merged tasks: the button that opens it as a draft. Null when there
- * is nothing to open yet or integration is off.
+ * The final PR in the Pool meta line: a link to it while it is open, null otherwise (#858). Opening the draft is not here:
+ * it is the blue step of the "ready for you" state line, or an item of the header's ⋯ menu (openFinalPr).
  */
-export function finalPrControl(key, i, reload, release = null) {
-  if (!i || !i.enabled || !i.branch) return null;
-  if (i.finalPrUrl) return h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Final PR (draft) ↗');
-  if (!(i.merges || []).length) return null;
-  return h('button', { type: 'button', class: 'sm pool-final-pr', 'data-part': 'final-pr', onclick: async () => {
-    const ok = await ask({ title: 'Open the final PR?', confirm: 'Open as draft', body: [
-      h('p', {}, `Pushes ${i.branch} and opens a draft PR into ${i.baseBranch} with the gh program.`),
-      h('p', { class: 'muted small' }, 'It stays a draft. You mark it ready and merge it yourself.')] });
-    if (!ok) return;
-    try { const r = await post(`/projects/${encodeURIComponent(key)}/pool/integration/pr${release ? `?release=${encodeURIComponent(release)}` : ''}`); toast('Draft PR opened: ' + r.url); await reload(); } catch (e) { toast(e.message, true); }
-  } }, 'Open the final PR (draft)…');
+export function finalPrControl(key, i) {
+  if (!i || !i.enabled || !i.branch || !i.finalPrUrl) return null;
+  return h('a', { class: 'pool-final-pr', 'data-part': 'final-pr', href: i.finalPrUrl, target: '_blank', rel: 'noopener noreferrer' }, 'Final PR (draft) ↗');
+}
+
+/** The final PR of a release branch (task 804): the link while it is open, else a button that opens it when something was merged. */
+export function releaseFinalPrControl(key, i, reload, release) {
+  const link = finalPrControl(key, i);
+  if (link || !i || !i.enabled || !i.branch || !(i.merges || []).length) return link;
+  return h('button', { type: 'button', class: 'bt g pool-final-pr', 'data-part': 'final-pr', onclick: () => openFinalPr(key, i, reload, release) }, 'Open the final PR (draft)…');
+}
+
+/** Asks first, then pushes the integration branch and opens the final PR as a draft. True when it opened. */
+export async function openFinalPr(key, i, reload, release = null) {
+  const ok = await ask({ title: 'Open the final PR?', confirm: 'Open as draft', body: [
+    h('p', {}, `Pushes ${i.branch} and opens a draft PR into ${i.baseBranch} with the gh program.`),
+    h('p', { class: 'muted small' }, 'It stays a draft. You mark it ready and merge it yourself.')] });
+  if (!ok) return false;
+  try { const r = await post(`/projects/${encodeURIComponent(key)}/pool/integration/pr${release ? `?release=${encodeURIComponent(release)}` : ''}`); toast('Draft PR opened: ' + r.url); await reload(); return true; } catch (e) { toast(e.message, true); return false; }
 }
 
 /** The merged tasks of the integration branch behind a "N merged" disclosure in the Pool header. Null when none. */

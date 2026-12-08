@@ -62,7 +62,7 @@ public sealed class TaskTreeApiTests
         var (status, tree) = await ui.GetAsync(Tasks + "/tree");
 
         Assert.Equal(HttpStatusCode.OK, status);
-        Assert.Equal([1, 7], tree.EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
+        Assert.Equal([1, 0], tree.EnumerateArray().Select(n => n.GetProperty("id").GetInt32())); // 7 is loose: under Ungrouped
         var root = Node(tree, 1);
         Assert.Equal([2, 3], root.GetProperty("children").EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
         Assert.Equal([1, 1, 1, 1], Counts(root));
@@ -93,7 +93,7 @@ public sealed class TaskTreeApiTests
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("/tasks/tree", js);
         Assert.Contains("class: 'tt-twist', 'aria-expanded': String(group.open)", js); // the group chevron, shared by both layouts (task 586)
-        Assert.Contains("`${c.done} of ${total}`", js);
+        Assert.Contains("`${c.done} of ${total} done`", js);
         Assert.Contains("expanded.set(node.id", js);
                 Assert.Matches(@"\.tasks-layout\s*\{\s*--left-col:\s*420px", css);
         Assert.Matches(@"\.tree-progress-fill\s*\{[^}]*var\(--green\)", css);
@@ -107,14 +107,15 @@ public sealed class TaskTreeApiTests
         // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
         var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
         var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
-            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"));
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-table.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-actions.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("type: 'checkbox', class: 'tree-check'", js); // only while Select is on (task 646)
         Assert.Contains("ev.stopPropagation(); if (ev.currentTarget.checked) selected.add(String(node.id))", js);
-        Assert.Contains("`${selected.size} selected`", js);
-        Assert.Contains("'Move'", js);
+        Assert.Contains("`${list.length} selected`", js);
+        Assert.Contains("'Move to a group…'", js); // in the Select bar's ⋯ (#860)
         Assert.Contains("'Add to the pool'", js);
-        Assert.Contains("'Clear selection'", js);
+        Assert.Contains("'Clear')", js);
         Assert.Contains("bar.hidden = !queue && !(selectMode && selected.size > 0)", js);
         Assert.Contains("/parent`, { parentId }", js);
         Assert.Contains("/pool`, { id: String(id) }", js);
@@ -127,23 +128,23 @@ public sealed class TaskTreeApiTests
     }
 
     [Fact]
-    public void Tasks_tab_shows_a_group_panel_with_children_and_three_buttons()
+    public void Tasks_tab_shows_a_group_panel_with_children_and_its_actions()
     {
         // The folder that holds src: found by walking up, because the clone's own path may contain "tests".
         var root = Path.GetDirectoryName(KnowledgePageTests.Find("src"))!;
-        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"));
+        var js = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks.js"))
+            + File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "js", "tasks-actions.js"));
         var css = File.ReadAllText(Path.Combine(root, "src", "Autopilot.Web", "wwwroot", "app.css"));
         Assert.Contains("group && group.counts", js);
         Assert.Contains("renderGroupPanel(", js);
         Assert.Contains("data-part': 'group-detail'", js);
         Assert.Contains("get(`${base(key)}/tasks/${group.id}`)", js);
-        Assert.Contains("`${ready} of ${total} ready`", js);
         Assert.Contains("data-part': 'group-children'", js);
         Assert.Contains("group.children.length", js);
         Assert.Contains("onclick: () => select(ch.id)", js);
-        Assert.Contains("'+ Add a task to this group'", js);
-        Assert.Contains("['New sub-group', 'new-sub-group'", js);
-        Assert.Contains("['Move group…', 'move-group'", js);
+        Assert.Contains("'+ New task in this group'", js);
+        Assert.Contains("'+ New sub-group'", js);
+        Assert.Contains("'Move group…'", js); // in the group's ⋯ (#860)
         Assert.Contains("post(`${base(key)}/tasks`, { title, body, labels: [] })", js);
         Assert.Contains("/parent`, { parentId: group.id }", js);
         Assert.Contains("g.id !== group.id && !excluded.has(g.id)", js);
@@ -171,7 +172,7 @@ public sealed class TaskTreeApiTests
 
         await ui.PostAsync(Tasks + "/3/parent", new { parentId = (int?)null });
         (_, tree) = await ui.GetAsync(Tasks + "/tree");
-        Assert.Equal([1, 2, 3], tree.EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
+        Assert.Equal([1, 2, 3], Node(tree, 0).GetProperty("children").EnumerateArray().Select(n => n.GetProperty("id").GetInt32()));
     }
 
     [Fact]

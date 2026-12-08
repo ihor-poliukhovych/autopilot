@@ -9,6 +9,13 @@ export const EMPTY_POOL_HINT_ID = 'pool-run-hint';
 export const RESUME_AND_RUN_LABEL = 'Resume and run';
 export const PERSON_PAUSE_REASON = 'Paused by a person';
 
+/**
+ * A pause a person asked for: "Pause pool" ("Paused by a person") and "Pause now" ("Paused by a person, running tasks
+ * stopped") alike (#858: matching only the first left "Run pool" after "Pause now", and the server refused it).
+ */
+export const isPersonPause = pause => !!pause && !pause.retryAt
+  && (pause.stopsRunning === true || String(pause.reason ?? '').startsWith(PERSON_PAUSE_REASON));
+
 const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 
 /**
@@ -18,14 +25,14 @@ const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinute
  */
 export function runPoolButton(count, pause = null, now = new Date()) {
   const empty = !count;
-  const person = !!pause && !pause.retryAt && pause.reason === PERSON_PAUSE_REASON;
+  const person = isPersonPause(pause);
   const until = pause && pause.retryAt ? new Date(pause.retryAt) : null;
   const waiting = !!until && until > now;
   const hint = empty ? { id: EMPTY_POOL_HINT_ID, text: EMPTY_POOL_HINT }
     : waiting ? { id: EMPTY_POOL_HINT_ID, text: `Paused until ${hhmm(until)}: ${pause.reason}` }
       : null;
   return {
-    attrs: { type: 'button', class: 'primary', disabled: empty || waiting, 'aria-describedby': hint ? EMPTY_POOL_HINT_ID : null },
+    attrs: { type: 'button', class: 'bt p', disabled: empty || waiting, 'aria-describedby': hint ? EMPTY_POOL_HINT_ID : null },
     label: person && !empty ? RESUME_AND_RUN_LABEL : RUN_POOL_LABEL,
     resume: person && !empty,
     hint,

@@ -128,6 +128,9 @@ public enum PoolRunEvent
     /// (ADR 0056). The detail names the files. The task text is not changed.
     /// </summary>
     DeltaAttempt,
+
+    /// <summary>The pool moved to a newer build by the self-update (ADR 0067); the detail says from which build to which. No state change.</summary>
+    SelfUpdate,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

@@ -73,6 +73,13 @@ public interface IPoolMaster
     /// </summary>
     Task<SignalAnswer> DecideSignalAsync(SignalQuestion question, CancellationToken ct) =>
         Task.FromResult(new SignalAnswer(SignalOutcomes.Leave, "The pool master cannot decide about task signals."));
+
+    /// <summary>
+    /// Reads the open tasks of a group and proposes <c>depends-on</c> links between them (#823). Read only: no worktree, no writes.
+    /// <see cref="DependencyLinks.Check"/> checks the answer. A master that cannot do this proposes nothing.
+    /// </summary>
+    Task<LinkProposal> ProposeLinksAsync(IReadOnlyList<LinkPlanTask> tasks, CancellationToken ct) =>
+        Task.FromResult(new LinkProposal([], "The pool master cannot propose links."));
 }
 
 /// <summary>Code that checks the master's answer. The model suggests, the code decides what is allowed.</summary>
@@ -352,15 +359,21 @@ public sealed class ClaudePoolMaster(
            "title":{"type":["string","null"],"description":"for rewrite: the new, simpler title"},
            "body":{"type":["string","null"],"description":"for rewrite: the whole new task text, smaller than before"},
            "subtasks":{"type":["array","null"],"description":"for split: 2 to 5 smaller tasks that together do the task",
-             "items":{"type":"object","additionalProperties":false,"required":["title","body"],
-               "properties":{"title":{"type":"string"},"body":{"type":"string"}}}}}}
+             "items":{"type":"object","additionalProperties":false,"required":["title","body","files","after"],
+               "properties":{"title":{"type":"string"},"body":{"type":"string"},
+                 "files":{"type":"array","items":{"type":"string"},"description":"project-relative paths of the files this subtask is expected to change"},
+                 "after":{"type":"array","items":{"type":"integer"},"description":"numbers (1 is the first) of earlier subtasks that must be done before this one; empty when none"}}}}}}
         """;
 
-    private const string BudgetEndPrompt = """
+    internal const string BudgetEndPrompt = """
         You are the pool master of Autopilot. Nobody is watching. A task used up its whole budget of agent runs or time
         and did not finish; trying it again as it is would only spend more. Choose its final outcome, once:
         - split: the task is too large. Give 2 to 5 smaller tasks that together do it, each with a title and a text
-          that an agent can finish alone.
+          that an agent can finish alone, in the order they should be done. For each one list the files you expect it
+          to change: subtasks that share a file run one after the other, the others run at the same time. When a
+          subtask should change only some files, end its text with one line "Paths: " followed by
+          comma-separated globs only, such as "Paths: src/Autopilot.Core/Config/**, tests/**", with
+          no notes, parentheses or free text on that line.
         - rewrite: the task text is unclear or asks for too much. Give a simpler, smaller title and text.
         - close: the task should not be done (it is done already, obsolete, or contradicts the project). Say why.
         - person: anything else, and whenever the task needs a secret, money, a step that cannot be undone, or a
@@ -480,10 +493,15 @@ public sealed class ClaudePoolMaster(
         }
 
         IReadOnlyList<BudgetSubtask>? subtasks = json.TryGetProperty("subtasks", out var list) && list.ValueKind == JsonValueKind.Array
-            ? [.. list.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object).Select(t => new BudgetSubtask(Text(t, "title"), Text(t, "body")))]
+            ? [.. list.EnumerateArray().Where(t => t.ValueKind == JsonValueKind.Object).Select(t => new BudgetSubtask(Text(t, "title"), Text(t, "body"),
+                [.. Items(t, "files").Where(f => f.ValueKind == JsonValueKind.String).Select(f => f.GetString()!)],
+                [.. Items(t, "after").Where(n => n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out _)).Select(n => n.GetInt32())]))]
             : null;
         return new BudgetEndAnswer(Text(json, "outcome"), Text(json, "reason"), NullIfEmpty(Text(json, "title")), NullIfEmpty(Text(json, "body")), subtasks);
     }
+
+    private static IEnumerable<JsonElement> Items(JsonElement json, string name) =>
+        json.TryGetProperty(name, out var list) && list.ValueKind == JsonValueKind.Array ? list.EnumerateArray() : [];
 
     private const string SignalSchema = """
         {"type":"object","additionalProperties":false,
@@ -532,6 +550,20 @@ public sealed class ClaudePoolMaster(
         return result is { } json
             ? new SignalAnswer(Text(json, "outcome"), Text(json, "reason"), NullIfEmpty(Text(json, "note")))
             : new SignalAnswer(SignalOutcomes.Leave, NoAnswerReason, Failure: error ?? NoAnswerReason);
+    }
+
+    public async Task<LinkProposal> ProposeLinksAsync(IReadOnlyList<LinkPlanTask> tasks, CancellationToken ct)
+    {
+        var prompt = Prompts.PromptLibrary.LinkPlannerPrompt(tasks, DependencyLinks.OverlappingPairs(tasks), rules);
+        var (result, error) = await RunAsync(Prompts.PromptLibrary.LinkPlannerSystemPrompt(), prompt, Prompts.PromptLibrary.LinkPlannerSchema(),
+            "links", tasks.Count > 0 ? tasks[0].Id : "links", ct, maxToolCalls: 20, noWorktree: true).ConfigureAwait(false);
+        if (result is not { } json || !json.TryGetProperty("links", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return new LinkProposal([], error ?? NoAnswerReason);
+        }
+
+        return new LinkProposal([.. list.EnumerateArray().Where(l => l.ValueKind == JsonValueKind.Object)
+            .Select(l => new ProposedLink(Text(l, "task"), Text(l, "dependsOn"), Text(l, "reason")))]);
     }
 
     private static string? NullIfEmpty(string text) => text.Length == 0 ? null : text;
@@ -642,7 +674,7 @@ public sealed class ClaudePoolMaster(
         return new FailureVerdict(kind, Text(json, "notes"), Text(json, "reason"), json.TryGetProperty("bugTitle", out var title) && title.ValueKind == JsonValueKind.String ? title.GetString() : null);
     }
 
-    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12)
+    private async Task<(JsonElement? Output, string? Error)> RunAsync(string system, string prompt, string schema, string name, string taskId, CancellationToken ct, int maxToolCalls = 12, bool noWorktree = false)
     {
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..6]}-{name}");
         Directory.CreateDirectory(folder);
@@ -651,7 +683,7 @@ public sealed class ClaudePoolMaster(
         // With an integration branch the master reads that branch (the code earlier pool tasks added), in its own
         // worktree outside the project. Without one it reads the project folder as before.
         string? worktree = null;
-        if (git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
+        if (!noWorktree && git is not null && worktreeRoot is not null && integrationBranch?.Invoke() is { } branch
             && await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is { } resolved)
         {
             worktree = Path.Combine(worktreeRoot, WorktreeNamePrefix + Guid.NewGuid().ToString("N")[..8]);

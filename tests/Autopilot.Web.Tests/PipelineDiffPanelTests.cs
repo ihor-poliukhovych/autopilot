@@ -51,7 +51,7 @@ public sealed class PipelineDiffPanelTests
           diff: `diff of ${scope || 'whole'}`, truncated: false });
         globalThis.fakeGet = async url => { asked.push(url); return scoped(new URL(url, 'http://x').searchParams.get('scope')); };
 
-        const dots = merge => [{ step: 'Implement', state: 'done' }, { step: 'Merge', state: merge }];
+        const dots = merge => [{ step: 'Build', id: 'build', state: 'done' }, { step: 'Merge', id: 'merge', state: merge }];
         const mk = (hasSystemDiff, merge, run = { id: 'r9' }) => ({
           item: { id: 7, title: 't', lastRun: run },
           card: { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: dots(merge), hasSystemDiff },
@@ -80,7 +80,7 @@ public sealed class PipelineDiffPanelTests
         await tick0();
         const scopeButtons = () => find(scopePanel, e => e.attrs['data-scope']);
         const rawText = () => text(find(scopePanel, e => e.attrs['data-part'] === 'raw-diff')[0]);
-        const firstScopes = { ids: scopeButtons().map(b => b.attrs['data-scope']), labels: scopeButtons().map(text), text: rawText(), pressed: scopeButtons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['data-scope']) };
+        const firstScopes = { ids: scopeButtons().map(b => b.attrs['data-scope']), labels: scopeButtons().map(text), classes: scopeButtons().map(b => [...b.set].join(' ')), group: [...find(scopePanel, e => e.attrs['data-part'] === 'diff-scopes')[0].set].join(' '), text: rawText(), pressed: scopeButtons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['data-scope']) };
         scopeButtons().find(b => b.attrs['data-scope'] === 'redtest').listeners.click();
         await tick0();
         const afterScopeClick = { text: rawText(), pressed: scopeButtons().filter(b => b.attrs['aria-pressed'] === 'true').map(b => b.attrs['data-scope']), urls: asked.slice(-2) };
@@ -171,7 +171,7 @@ public sealed class PipelineDiffPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "stepnames.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -229,6 +229,9 @@ public sealed class PipelineDiffPanelTests
         Assert.Equal(["Whole branch", "Red Test", "Self-review"], Strings(first.GetProperty("labels")));
         Assert.Equal("diff of whole", first.GetProperty("text").GetString());
         Assert.Equal(["whole"], Strings(first.GetProperty("pressed")));
+        // #854: one segmented filter, not separate small buttons.
+        Assert.Equal("bt-seg", first.GetProperty("group").GetString());
+        Assert.All(Strings(first.GetProperty("classes")), c => Assert.Equal("bt-seg-item", c));
 
         var after = r.GetProperty("afterScopeClick");
         Assert.Equal("diff of redtest", after.GetProperty("text").GetString());

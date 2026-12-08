@@ -306,13 +306,13 @@ public static class PipelineCommands
             return null; // creating the pipeline reports the settings problem
         }
 
-        if (config.Releases.Items.Count == 0)
+        if (config.Releases.Items.Count == 0 && string.IsNullOrWhiteSpace(config.Releases.BranchPattern))
         {
             return null;
         }
 
         var item = await ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems.GetAsync(itemId, ct).ConfigureAwait(false);
-        return item is null ? null : new ReleaseCatalog(config.Releases).BranchOf(item.Labels, item.Iteration);
+        return item is null ? null : ReleaseCatalog.For(config.Releases, target.RepoRoot).BranchOf(item.Labels, item.Iteration);
     }
 
     internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null)
@@ -342,7 +342,7 @@ public static class PipelineCommands
         return await body(pipeline).ConfigureAwait(false);
     }
 
-    private static async Task PrintTriageAsync(TextWriter output, IReadOnlyList<TriageItemResult> results)
+    internal static async Task PrintTriageAsync(TextWriter output, IReadOnlyList<TriageItemResult> results)
     {
         if (results.Count == 0)
         {
@@ -388,6 +388,14 @@ public static class PipelineCommands
             foreach (var finding in decision.Findings)
             {
                 await output.WriteLineAsync($"  - [{finding.RuleId}] {finding.Message}{(finding.HighRisk ? " (high risk)" : string.Empty)}").ConfigureAwait(false);
+            }
+        }
+
+        if (result.Decision is { Limits.Count: > 0 } limited)
+        {
+            foreach (var limit in limited.Limits)
+            {
+                await output.WriteLineAsync($"  Limit: {limit.Text}").ConfigureAwait(false);
             }
         }
 

@@ -12,7 +12,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>ADR 0059: where an attempt starts after a rewrite, which files a kept branch may carry, and a red base.</summary>
+/// <summary>ADR 0086: where an attempt starts after a rewrite, which files a kept branch may carry, and a red base.</summary>
 public sealed class AttemptStartTests : IDisposable
 {
     private const string Branch = "autopilot/001";
@@ -283,127 +283,23 @@ public sealed class AttemptStartTests : IDisposable
         Assert.DoesNotContain("merged with main", log, StringComparison.Ordinal);
     }
 
-    // The kept branch changed src/shared.txt, main changed it too: the conflict is resolved, then the tests run.
-    private async Task<(AutopilotPipeline Pipeline, List<string> Folders)> ConflictPipelineAsync(bool baseFails)
-    {
-        await InitAsync();
-        await KeepAttemptAsync(("src/shared.txt", "task\n"));
-        await LandOnMainAsync("src/shared.txt", "other\n");
-        var folders = new List<string>();
-        var pipeline = Pipeline(
-            r =>
-            {
-                if (r.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal))
-                {
-                    Write(r.WorkingDirectory, "src/shared.txt", "other and task\n");
-                }
-
-                return Implemented();
-            },
-            (command, folder) =>
-            {
-                if (!command.StartsWith("test", StringComparison.Ordinal))
-                {
-                    return new SliceCommandResult(true, "ok");
-                }
-
-                lock (folders) { folders.Add(folder); }
-                var onBase = folder.EndsWith("-base-check", StringComparison.Ordinal);
-                return onBase && !baseFails ? new SliceCommandResult(true, "ok") : new SliceCommandResult(false, "  Failed Some.Web.WidgetFormTests.Loads_the_form [2 ms]\n");
-            });
-        return (pipeline, folders);
-    }
-
     [Fact]
-    public async Task Failures_only_in_untouched_tests_that_fail_the_same_on_base_park_the_task_as_base_red()
+    public async Task The_rebuild_keeps_the_tasks_own_spec_mockup_and_drops_another_tasks()
     {
-        var (pipeline, folders) = await ConflictPipelineAsync(baseFails: true);
+        // Task 856: the Spec step commits docs/design/task-001-mockup.html; Paths names only src/**.
+        await InitAsync("# A\nDo A.\nPaths: src/**\n");
+        await KeepAttemptAsync(
+            ("src/a.txt", "a\n"),
+            ("docs/design/task-001-mockup.html", "<p>mockup</p>\n"),
+            ("docs/design/task-002-mockup.html", "<p>other</p>\n"));
+        await LandOnMainAsync("src/other.txt", "other\n");
 
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+        var result = await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
 
-        Assert.True(result.Outcome == ImplementOutcome.Failed, _log.ToString());
-        Assert.NotNull(result.BaseRedReason);
-        Assert.Contains("The base is red", result.BaseRedReason, StringComparison.Ordinal);
-        Assert.Contains("WidgetFormTests", result.BaseRedReason, StringComparison.Ordinal);
-        Assert.Contains(folders, f => f.EndsWith("-base-check", StringComparison.Ordinal));
-        // No attempt was used: the kept branch stays, and no new branch is left behind.
-        Assert.True(await _git.BranchExistsAsync(Attempt1));
-        Assert.False(await _git.BranchExistsAsync(Branch));
-        Assert.False(Directory.Exists(Path.Combine(Worktrees, "001-base-check")));
-    }
-
-    [Fact]
-    public async Task Failures_in_untouched_tests_that_pass_on_base_count_as_before()
-    {
-        var (pipeline, folders) = await ConflictPipelineAsync(baseFails: false);
-
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
-
-        Assert.Null(result.BaseRedReason);
-        Assert.Contains(folders, f => f.EndsWith("-base-check", StringComparison.Ordinal));
-        Assert.Contains("After a merge conflict with main was resolved, the test command failed", _log.ToString(), StringComparison.Ordinal);
-    }
-
-    // A conflict in `path` between the kept branch and main is resolved, then the checks run with gate.scope "affected" (ADR 0071).
-    private async Task<List<string>> CommandsAfterConflictAsync(string path, string scope)
-    {
-        await InitAsync(withProjects: true);
-        await KeepAttemptAsync((path, "task\n"));
-        await LandOnMainAsync(path, "other\n");
-        var commands = new List<string>();
-        var config = Config("dotnet test") with { Gate = new GateConfig { Scope = scope } };
-        var pipeline = Pipeline(
-            r =>
-            {
-                if (r.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal))
-                {
-                    Write(r.WorkingDirectory, path, "other and task\n");
-                }
-
-                return Implemented();
-            },
-            (command, _) =>
-            {
-                lock (commands) { commands.Add(command); }
-                return new SliceCommandResult(true, "ok");
-            },
-            config);
-
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
-
-        Assert.True(result.Outcome == ImplementOutcome.Published, _log.ToString());
-        return commands;
-    }
-
-    [Fact]
-    public async Task With_scope_affected_the_test_step_after_a_resolved_conflict_runs_only_the_picked_test_project()
-    {
-        var commands = await CommandsAfterConflictAsync("src/shared.txt", "affected");
-
-        var tests = commands.Where(c => c.StartsWith("dotnet test", StringComparison.Ordinal)).ToList();
-        Assert.Contains(tests, c => c.Contains("\"tests/App.Tests/App.Tests.csproj\"", StringComparison.Ordinal) && c.Contains("--no-build", StringComparison.Ordinal));
-        Assert.DoesNotContain(tests, c => c.Contains("Other.Tests", StringComparison.Ordinal));
-        Assert.Contains("after the merge: gate scope: affected (1 of 2 test projects", _log.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task With_scope_affected_a_docs_only_conflict_runs_the_build_and_skips_the_test_command()
-    {
-        var commands = await CommandsAfterConflictAsync("docs/shared.md", "affected");
-
-        Assert.Contains("build", commands);
-        Assert.DoesNotContain(commands, c => c.StartsWith("dotnet test", StringComparison.Ordinal));
-        Assert.Contains("tests skipped: only documentation changed", _log.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task With_scope_full_the_test_step_after_a_resolved_conflict_runs_the_configured_command_unchanged()
-    {
-        var commands = await CommandsAfterConflictAsync("docs/shared.md", "full");
-
-        var tests = commands.Where(c => c.StartsWith("dotnet test", StringComparison.Ordinal)).ToList();
-        Assert.NotEmpty(tests);
-        Assert.All(tests, c => Assert.DoesNotContain(".csproj", c, StringComparison.Ordinal));
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        var changed = await GitAsync("diff", "--name-only", "main", Branch);
+        Assert.Equal(["docs/design/task-001-mockup.html", "src/a.txt"], changed.Split('\n',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        Assert.Contains("Dropped: docs/design/task-002-mockup.html", _log.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

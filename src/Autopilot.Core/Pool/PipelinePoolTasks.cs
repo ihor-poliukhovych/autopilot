@@ -30,7 +30,7 @@ public sealed class PipelinePoolTasks(
     public async Task<bool> IsGoneAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
-        return item is null || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
+        return item is null || item.Finished || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
     }
 
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
@@ -122,6 +122,116 @@ public sealed class PipelinePoolTasks(
 
     private ParkEvidenceCollector Evidence() =>
         new(git, config, () => integration?.CurrentBranch() ?? config.BaseBranch, worktreeRoot ?? GitClient.DefaultWorktreeRoot(git.RepositoryPath));
+
+    public Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct)
+    {
+        if (tasks is null || items is not LocalTaskWorkItemSource)
+        {
+            return Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([]);
+        }
+
+        IReadOnlyList<ProcessImprovementItem> open =
+        [
+            .. tasks.List(label: Scheduling.ScheduledPromptRunner.ProcessImprovementLabel)
+                .Where(t => !t.Closed && !t.Body.Contains(PersonAnswerHeading, StringComparison.Ordinal) && !ProcessImprovementReview.IsPersonLed(t.Labels, t.Body))
+                .Select(t => new ProcessImprovementItem(t.Id, t.Title, t.Body,
+                    t.Body.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.EndsWith('?')) ?? "Should this process improvement go into the pool?")),
+        ];
+        return Task.FromResult(open);
+    }
+
+    public async Task<IReadOnlyList<WeeklyCheckItem>> WeeklyChecksAsync(CancellationToken ct)
+    {
+        if (tasks is null || items is not LocalTaskWorkItemSource)
+        {
+            return [];
+        }
+
+        var found = new List<WeeklyCheckItem>();
+        foreach (var task in tasks.List())
+        {
+            var comment = tasks.Show(task.Number)?.Comments.LastOrDefault(c => WeeklyCheckReview.GroupOf(c.Body) is not null)?.Body;
+            if (comment is null || WeeklyCheckReview.GroupOf(comment) is not { } group)
+            {
+                continue;
+            }
+
+            var (evidence, missing) = await EvidenceAsync(task, group, comment, ct).ConfigureAwait(false);
+            found.Add(new WeeklyCheckItem(task.Id, task.Title, group, comment, task.Labels, evidence, missing));
+        }
+
+        return found;
+    }
+
+    private async Task<(string? Evidence, string? Missing)> EvidenceAsync(LocalTask task, string group, string comment, CancellationToken ct)
+    {
+        // A task branch that is not merged may have an open pull request: the task is kept.
+        if (await git.BranchExistsAsync("autopilot/" + task.Id, ct).ConfigureAwait(false) && !await InMainAsync("autopilot/" + task.Id, ct).ConfigureAwait(false))
+        {
+            return (null, "the task has a branch that is not merged yet, so a pull request may be open.");
+        }
+
+        switch (group)
+        {
+            case "split":
+                var children = tasks!.Children(task.Number);
+                return children.Count > 0
+                    ? ($"the task has {children.Count} child task(s): {string.Join(", ", children.Select(c => c.Id))}.", null)
+                    : (null, "no child task of it exists.");
+            case "done":
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(comment, @"\b[0-9a-f]{7,40}\b"))
+                {
+                    if (await InMainAsync(m.Value, ct).ConfigureAwait(false))
+                    {
+                        return ($"commit {m.Value} is in main.", null);
+                    }
+                }
+
+                return (null, "no commit named in the check is in main.");
+            default:
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(comment, @"(?:task\s+|#)(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                {
+                    if (m.Groups[1].Value != task.Id && tasks!.Get(int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)) is { Closed: false } other)
+                    {
+                        return ($"task {other.Id} (\"{other.Title}\") is open.", null);
+                    }
+                }
+
+                return (null, "the other task the check names is not open.");
+        }
+    }
+
+    private async Task<bool> InMainAsync(string revision, CancellationToken ct)
+    {
+        foreach (var main in new[] { "origin/main", "main" })
+        {
+            try
+            {
+                if (await git.IsAncestorAsync(revision, main, ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+            }
+        }
+
+        return false;
+    }
+
+    public Task CommentAsync(string workItemId, string comment, CancellationToken ct)
+    {
+        if (tasks is not null && items is LocalTaskWorkItemSource && LocalTaskService.TryParseNumber(workItemId, out var number))
+        {
+            tasks.Comment(number, comment, "pool master");
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>The heading of a person's answer in a task text (the Inbox writes it).</summary>
+    private const string PersonAnswerHeading = "## Answer from a person";
 
     public Task AnswerAsync(string workItemId, string text, CancellationToken ct)
     {
@@ -223,7 +333,16 @@ public sealed class PipelinePoolTasks(
             return Task.FromResult<IReadOnlyList<string>?>(null);
         }
 
-        IReadOnlyList<string> ids = [.. subtasks.Select(t => tasks!.AddChild(parent.Number, t.Title, t.Body, ["from-pool"], "pool master").Id)];
+        // The expected files only order the subtasks: a Paths: line would also limit what each one may change (ADR 0061).
+        // Task 821: a Paths line in a subtask text is rewritten as real globs, so the gate can match the files it allows.
+        var order = SplitOrder.Dependencies(subtasks);
+        var ids = new List<string>();
+        for (var i = 0; i < subtasks.Count; i++)
+        {
+            string[] labels = ["from-pool", .. order[i].Select(earlier => "depends-on:" + ids[earlier])];
+            ids.Add(tasks!.AddChild(parent.Number, subtasks[i].Title, TaskPaths.Normalize(subtasks[i].Body), labels, "pool master").Id);
+        }
+
         return Task.FromResult<IReadOnlyList<string>?>(ids);
     }
 
@@ -232,7 +351,7 @@ public sealed class PipelinePoolTasks(
         var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master");
         if (rewritten)
         {
-            // ADR 0059: the new text starts from the base branch; the kept attempts of the old text stay as a reference.
+            // ADR 0086: the new text starts from the base branch; the kept attempts of the old text stay as a reference.
             FreshStart.Mark(RunFolder(workItemId), "The pool master rewrote the task as a simpler one (budget end).");
         }
 

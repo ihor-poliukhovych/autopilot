@@ -10,11 +10,18 @@ Thanks for helping. This page is short on purpose.
 4. Run `dotnet build` and `dotnet test` before you push. While you work, `dotnet test --filter "Category!=E2E"`
    leaves out the slow end-to-end classes; run everything before you push, because CI only builds (D-028). Tests
    follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
+   Every test project gets a temporary `AUTOPILOT_WORKSPACE` (`tests/Shared/TestWorkspaceIsolation.cs`), so tests never open
+   the workspace in your user profile (ADR 0100). When you run the CLI from a branch by hand, set `AUTOPILOT_WORKSPACE` to a
+   temporary folder too.
 5. Open a pull request; the template asks for what changed, why, and how you checked it.
 
 Pull requests are squash-merged, so the **pull request title** becomes the commit on `main`
 and must follow the commit format below. A title may start with the Autopilot task id, as the pool's own
 commits and pull requests do in the `id-conventional` style: `#784 fix(gate): keep the last green run`.
+
+## UI changes
+
+UI changes follow the action rules in [docs/knowledge/ui/actions.md](docs/knowledge/ui/actions.md).
 
 ## Integration and pool branches
 
@@ -32,7 +39,8 @@ git push . HEAD:<branch>
 ## Architecture decision records
 
 A change that alters the architecture, a public setting contract, a security rule or an integration needs an
-ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), take the next free number and add
+ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), get the number from `autopilot adr next --project <key>` (for a `D-` entry in
+`DECISIONS.md`: `--kind decision`; never guess one) and add
 the record to the index in [docs/adr/README.md](docs/adr/README.md). An ADR is never edited after it is accepted,
 except its status; to change a decision, write a new ADR that supersedes it. In the pool, two tasks can pick the
 same number; the pool then gives the later record the next free number itself (ADR 0053). Outside the pool, take

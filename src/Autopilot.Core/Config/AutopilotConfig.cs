@@ -129,14 +129,26 @@ public sealed record AutopilotConfig
     /// <summary>Unattended mode, the pool master, budget, concurrency and the integration branch.</summary>
     public PoolConfig Pool { get; init; } = new();
 
+    /// <summary>Triage settings: the automatic re-triage after the triage rules change.</summary>
+    public TriageConfig Triage { get; init; } = new();
+
     /// <summary>Outgoing notifications. Off until <c>notifications.webhook.url</c> is set.</summary>
     public NotificationsConfig Notifications { get; init; } = new();
+
+    /// <summary>Local tasks: whether a new task is put in the group of its title scope.</summary>
+    public TasksConfig Tasks { get; init; } = new();
 
     /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
     public IntakeConfig Intake { get; init; } = new();
 
     /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
     public SyncConfig Sync { get; init; } = new();
+
+    /// <summary>
+    /// Other projects of the same workspace whose repositories triage and the implementer may read (read-only, at the
+    /// base branch). Each entry names the project and says in one line why it matters. Empty: none.
+    /// </summary>
+    public IReadOnlyList<RelatedProjectConfig> Related { get; init; } = [];
 
     public GateConfig Gate { get; init; } = new();
 
@@ -240,19 +252,48 @@ public sealed record CommandsConfig
     public string Test { get; init; } = "dotnet test";
 
     /// <summary>
-    /// True: agents may not run the whole test suite, only the tests of their change; the merge gate runs everything.
-    /// For a project whose suite takes longer than the time limit of one shell command. Off by default.
+    /// True: agents may not run the whole test suite, only the tests of their change; the merge gate runs everything
+    /// (ADR 0068). For a project whose suite takes longer than the time limit of one shell command. Off by default.
     /// </summary>
     public bool FullTestsInGateOnly { get; init; }
 }
 
 public sealed record GateConfig
 {
-    /// <summary>Files changed outside tests; test files do not count.</summary>
-    public int MaxFilesChanged { get; init; } = 6;
+    /// <summary>
+    /// Files changed outside tests; test files do not count. The project value: <see cref="ConfiguredMaxFilesChanged"/>,
+    /// else the value of <see cref="Preset"/>, else the built-in default (see GateLimitResolver).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MaxFilesChanged
+    {
+        get => Autopilot.Core.Gate.GateLimitResolver.ProjectValue(this, Autopilot.Core.Gate.GateLimit.Files);
+        init => ConfiguredMaxFilesChanged = value;
+    }
 
-    /// <summary>Added plus removed lines in files that are not tests.</summary>
-    public int MaxSourceLinesChanged { get; init; } = 150;
+    /// <summary>Added plus removed lines in files that are not tests. Resolved like <see cref="MaxFilesChanged"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int MaxSourceLinesChanged
+    {
+        get => Autopilot.Core.Gate.GateLimitResolver.ProjectValue(this, Autopilot.Core.Gate.GateLimit.SourceLines);
+        init => ConfiguredMaxSourceLinesChanged = value;
+    }
+
+    /// <summary>gate.maxFilesChanged as the project set it. Null: not set, the preset or the default applies.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("maxFilesChanged")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ConfiguredMaxFilesChanged { get; init; }
+
+    /// <summary>gate.maxSourceLinesChanged as the project set it. Null: not set.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("maxSourceLinesChanged")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? ConfiguredMaxSourceLinesChanged { get; init; }
+
+    /// <summary>Name of a preset in <see cref="Presets"/>. Null: none, the built-in defaults apply.</summary>
+    public string? Preset { get; init; }
+
+    /// <summary>Named sets of the two limits. A file may add presets or change these.</summary>
+    public IReadOnlyDictionary<string, GatePreset> Presets { get; init; } = GatePreset.Builtin();
 
     /// <summary>
     /// The most a slice plan multiplies the two size limits by: a task with N slices may change N times the
@@ -265,6 +306,12 @@ public sealed record GateConfig
 
     /// <summary>Glob patterns that mark a file as a test file.</summary>
     public IReadOnlyList<string> TestPaths { get; init; } = ["tests/**", "**/*Tests/**", "**/*Tests.cs", "**/*Test.cs"];
+
+    /// <summary>
+    /// Glob patterns that mark a file as documentation. A change that touches only tests and documentation does not
+    /// need a new test line (<see cref="RequireTestChange"/>); size limits and path rules still count these files.
+    /// </summary>
+    public IReadOnlyList<string> DocPaths { get; init; } = ["docs/**", "**/*.md", "*.md"];
 
     /// <summary>When non-test code changed, at least one test file must change too.</summary>
     public bool RequireTestChange { get; init; } = true;
@@ -290,6 +337,42 @@ public sealed record GateConfig
 
     /// <summary>The timeout of one gate command: the project's <see cref="CommandTimeoutMinutes"/> or the default.</summary>
     public TimeSpan CommandTimeout() => TimeSpan.FromMinutes(CommandTimeoutMinutes ?? DefaultCommandTimeoutMinutes);
+}
+
+/// <summary>One named set of the two gate size limits.</summary>
+public sealed record GatePreset
+{
+    /// <summary>The preset a new project gets from the setup wizard.</summary>
+    public const string DefaultName = "normal";
+
+    public int MaxFilesChanged { get; init; } = 6;
+    public int MaxSourceLinesChanged { get; init; } = 150;
+
+    /// <summary>small, normal (equal to the built-in defaults) and large.</summary>
+    public static IReadOnlyDictionary<string, GatePreset> Builtin() => new Dictionary<string, GatePreset>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["small"] = new() { MaxFilesChanged = 3, MaxSourceLinesChanged = 80 },
+        ["normal"] = new(),
+        ["large"] = new() { MaxFilesChanged = 15, MaxSourceLinesChanged = 600 },
+    };
+
+    public static GatePreset? Find(GateConfig? gate, string? name)
+    {
+        if (gate?.Presets is null || string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        foreach (var (key, value) in gate.Presets)
+        {
+            if (string.Equals(key, name.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                return value;
+            }
+        }
+
+        return null;
+    }
 }
 
 public sealed record TestReportConfig
@@ -496,5 +579,16 @@ public sealed record ModulesConfig
 public sealed record ModuleConfig
 {
     public string Type { get; init; } = "none";
+
+    /// <summary>Each value is a string; a list in the file is kept as its JSON text (<see cref="ModuleSettingsConverter"/>).</summary>
+    [System.Text.Json.Serialization.JsonConverter(typeof(ModuleSettingsConverter))]
     public IReadOnlyDictionary<string, string> Settings { get; init; } = new Dictionary<string, string>();
+}
+
+/// <summary>A related project: its key in the workspace and one line on why the work of this project needs it.</summary>
+public sealed record RelatedProjectConfig
+{
+    public string Project { get; init; } = string.Empty;
+
+    public string Why { get; init; } = string.Empty;
 }

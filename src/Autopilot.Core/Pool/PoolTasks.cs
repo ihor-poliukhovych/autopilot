@@ -135,6 +135,15 @@ public interface IPoolTasks
     /// <summary>Checks the master's proof that the work is done, running the tests it names. Null when nothing can check it.</summary>
     Task<DoneProof?> ProveDoneAsync(string workItemId, IReadOnlyList<string> criteria, DoneCheck check, CancellationToken ct) => Task.FromResult<DoneProof?>(null);
 
+    /// <summary>The open process-improvement tasks a person has not answered, for <see cref="ProcessImprovementReview"/>. Empty when the source has none.</summary>
+    Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([]);
+
+    /// <summary>The open tasks whose latest comment is a <c>Weekly check:</c>, with the evidence code found, for <see cref="WeeklyCheckReview"/>.</summary>
+    Task<IReadOnlyList<WeeklyCheckItem>> WeeklyChecksAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WeeklyCheckItem>>([]);
+
+    /// <summary>Adds a comment to a task. Does nothing when the source cannot.</summary>
+    Task CommentAsync(string workItemId, string comment, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>Creates a bug task and returns its id.</summary>
     Task<string> CreateBugAsync(string title, string body, CancellationToken ct);
 
@@ -162,18 +171,93 @@ public interface IPoolTasks
 /// <summary>Reads the scheduling hints of a task: <c>Paths:</c> lines in its text and <c>depends-on:N</c> labels.</summary>
 public static partial class PoolTaskHints
 {
-    /// <summary>Glob patterns from a line such as <c>Paths: src/Billing/**, tests/Billing.Tests/**</c>. Empty when there is none.</summary>
+    /// <summary>
+    /// Glob patterns from a line such as <c>Paths: src/Billing/**, tests/Billing.Tests/**</c>. Empty when there is none.
+    /// Task 821: a part may carry a note in parentheses, such as <c>src/X (a.cs, b.cs)</c>. Commas inside the note do not
+    /// split the line, and <see cref="GlobsFrom"/> reads each part as real globs, so no pattern holds a space or a parenthesis.
+    /// </summary>
     public static IReadOnlyList<string> PathsFrom(string body)
     {
         var paths = new List<string>();
         foreach (Match match in PathsLine().Matches(body ?? string.Empty))
         {
-            paths.AddRange(match.Groups[1].Value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Select(p => p.Trim('`', ' ').Replace('\\', '/')).Where(p => p.Length > 0));
+            foreach (var part in TopLevelParts(match.Groups[1].Value))
+            {
+                paths.AddRange(GlobsFrom(part).Where(p => !paths.Contains(p, StringComparer.Ordinal)));
+            }
         }
 
         return paths;
     }
+
+    /// <summary>
+    /// The globs that one written path stands for. A plain glob stays as it is. A path followed by a note in parentheses
+    /// becomes the files the note names under it when the note is a list of file names (<c>src/X (a.cs, b.cs)</c> gives
+    /// <c>src/X/a.cs</c> and <c>src/X/b.cs</c>), else the path and everything under it (<c>src/X (Settings page)</c> gives
+    /// <c>src/X</c> and <c>src/X/**</c>). Other free text after the path is dropped. Empty when no path is there.
+    /// </summary>
+    public static IReadOnlyList<string> GlobsFrom(string part)
+    {
+        var text = (part ?? string.Empty).Replace('\\', '/').Trim();
+        string? note = null;
+        var open = text.IndexOf('(', StringComparison.Ordinal);
+        if (open >= 0)
+        {
+            var close = text.LastIndexOf(')');
+            note = close > open ? text[(open + 1)..close] : text[(open + 1)..];
+            text = text[..open];
+        }
+
+        var path = FirstWord(text);
+        if (path.Length == 0)
+        {
+            return [];
+        }
+
+        if (note is null)
+        {
+            return [path];
+        }
+
+        var names = note.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(n => n.Trim('`', '"', '\'')).Where(n => n.Length > 0).ToList();
+        var folder = path.TrimEnd('/');
+        if (names.Count > 0 && names.All(n => FileName().IsMatch(n)))
+        {
+            return [.. names.Select(n => folder + "/" + n.TrimStart('/'))];
+        }
+
+        return folder.IndexOfAny(['*', '?']) >= 0 ? [folder] : [folder, folder + "/**"];
+    }
+
+    // Splits a Paths line on the commas and semicolons that are not inside (), [] or {}.
+    private static IEnumerable<string> TopLevelParts(string line)
+    {
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < line.Length; i++)
+        {
+            switch (line[i])
+            {
+                case '(' or '[' or '{':
+                    depth++;
+                    break;
+                case ')' or ']' or '}':
+                    depth = Math.Max(0, depth - 1);
+                    break;
+                case ',' or ';' when depth == 0:
+                    yield return line[start..i];
+                    start = i + 1;
+                    break;
+            }
+        }
+
+        yield return line[start..];
+    }
+
+    // The first word of a part, without quotes or backticks: "tests/** for the new tests" gives "tests/**".
+    private static string FirstWord(string text) =>
+        (text.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? string.Empty).Trim('`', '"', '\'');
 
     /// <summary>Task ids from labels such as <c>depends-on:12</c> or <c>depends-on-12</c>.</summary>
     public static IReadOnlyList<string> DependenciesFrom(IEnumerable<string> labels) =>
@@ -184,6 +268,10 @@ public static partial class PoolTaskHints
 
     [GeneratedRegex(@"^depends-on[:\-](\S+)$", RegexOptions.IgnoreCase)]
     private static partial Regex DependsLabel();
+
+    // A file name or a glob below a folder, such as "a.cs", "js/panel.js" or "*.cs": no spaces, and a dot or a wildcard.
+    [GeneratedRegex(@"^[\w\-./*?\[\]{}]*[.*?][\w\-./*?\[\]{}]*$")]
+    private static partial Regex FileName();
 }
 
 /// <summary>Decides whether two sets of write paths can touch the same file.</summary>

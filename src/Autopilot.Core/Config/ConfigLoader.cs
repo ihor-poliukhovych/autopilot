@@ -58,8 +58,9 @@ public static class ConfigLoader
 
             var merged = JsonSerializer.SerializeToNode(new AutopilotConfig(), JsonOptions)!.AsObject();
             MergeInto(merged, user);
-            return merged.Deserialize<AutopilotConfig>(JsonOptions)
+            var config = merged.Deserialize<AutopilotConfig>(JsonOptions)
                 ?? throw new ConfigException($"{source} is empty.");
+            return ApplyGatePreset(config);
         }
         catch (JsonException ex)
         {
@@ -67,6 +68,14 @@ public static class ConfigLoader
             throw new ConfigException($"{source} is not valid JSON{where}: {ex.Message}");
         }
     }
+
+    /// <summary>
+    /// The preset step: a limit counts as the project's own setting only when the file sets it and it differs from
+    /// what applies without it (the preset's value, or the built-in default). Anything else is dropped here, so the
+    /// preset or the default is its source and a later change of gate.preset moves it.
+    /// </summary>
+    private static AutopilotConfig ApplyGatePreset(AutopilotConfig config) =>
+        config.Gate is null ? config : config with { Gate = Autopilot.Core.Gate.GateLimitResolver.DropRedundant(config.Gate) };
 
     /// <summary>Copies <paramref name="overlay"/> onto <paramref name="target"/>: objects merge, everything else replaces. Keys match ignoring case.</summary>
     public static void MergeInto(JsonObject target, JsonObject overlay)
@@ -97,8 +106,7 @@ public static class ConfigLoader
 
     public static void SaveFile(AutopilotConfig config, string path)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        File.WriteAllText(path, Serialize(config) + Environment.NewLine);
+        Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(path, Serialize(config) + Environment.NewLine);
     }
 
     private static void ValidateAdrPath(string? path, List<string> problems)
@@ -112,9 +120,16 @@ public static class ConfigLoader
     }
 
     /// <summary>Returns every problem in plain English. An empty list means the config is usable.</summary>
-    public static IReadOnlyList<string> Validate(AutopilotConfig config)
+    public static IReadOnlyList<string> Validate(AutopilotConfig config) => Validate(config, null, null);
+
+    /// <summary>
+    /// Like <see cref="Validate(AutopilotConfig)"/>, and with the workspace known also checks <c>related</c>: the project
+    /// itself (<paramref name="ownKey"/>) and a key that is not in <paramref name="knownProjects"/> are refused.
+    /// </summary>
+    public static IReadOnlyList<string> Validate(AutopilotConfig config, string? ownKey, IReadOnlyCollection<string>? knownProjects)
     {
         var problems = new List<string>();
+        ValidateRelated(config, ownKey, knownProjects, problems);
 
         if (string.IsNullOrWhiteSpace(config.Remote) || config.Remote.StartsWith('-'))
         {
@@ -223,6 +238,7 @@ public static class ConfigLoader
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
         ValidateSync(config.Sync?.OnChange, problems);
+        ValidateWriteBack(config.Sync?.WriteBack, problems);
         ValidatePool(config, problems);
         ValidateModelSettings("", config.Model, config.Effort, problems);
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
@@ -236,6 +252,29 @@ public static class ConfigLoader
             AddIfNotPositive(problems, "gate.maxFilesChanged", config.Gate.MaxFilesChanged);
             AddIfNotPositive(problems, "gate.maxSourceLinesChanged", config.Gate.MaxSourceLinesChanged);
             AddIfNotPositive(problems, "gate.maxSliceMultiplier", config.Gate.MaxSliceMultiplier);
+            foreach (var (name, preset) in config.Gate.Presets ?? new Dictionary<string, GatePreset>())
+            {
+                if (preset is null)
+                {
+                    problems.Add($"gate.presets.{name} is empty. Give it maxFilesChanged and maxSourceLinesChanged.");
+                    continue;
+                }
+
+                AddIfNotPositive(problems, $"gate.presets.{name}.maxFilesChanged", preset.MaxFilesChanged);
+                AddIfNotPositive(problems, $"gate.presets.{name}.maxSourceLinesChanged", preset.MaxSourceLinesChanged);
+            }
+
+            if (!string.IsNullOrWhiteSpace(config.Gate.Preset) && GatePreset.Find(config.Gate, config.Gate.Preset) is null)
+            {
+                var names = string.Join(", ", (config.Gate.Presets ?? new Dictionary<string, GatePreset>()).Keys);
+                problems.Add($"gate.preset is \"{config.Gate.Preset}\". Use one of: {names}, or remove it.");
+            }
+
+            if ((config.Gate.DocPaths ?? []).Any(string.IsNullOrWhiteSpace))
+            {
+                problems.Add("gate.docPaths has an empty entry. Remove it, or list glob patterns such as \"docs/**\".");
+            }
+
             if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
             {
                 problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");
@@ -342,6 +381,31 @@ public static class ConfigLoader
             || normalized.StartsWith(".*", StringComparison.Ordinal);
     }
 
+    private static void ValidateRelated(AutopilotConfig config, string? ownKey, IReadOnlyCollection<string>? knownProjects, List<string> problems)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var related in config.Related ?? [])
+        {
+            var key = related?.Project?.Trim() ?? string.Empty;
+            if (key.Length == 0)
+            {
+                problems.Add("related has an entry without a \"project\". Name a project of this workspace, for example { \"project\": \"backend\", \"why\": \"its API contracts\" }.");
+            }
+            else if (ownKey is not null && string.Equals(key, ownKey, StringComparison.Ordinal))
+            {
+                problems.Add($"related names the project itself (\"{key}\"). Name another project.");
+            }
+            else if (!seen.Add(key))
+            {
+                problems.Add($"related names \"{key}\" more than once. Keep one entry per project.");
+            }
+            else if (knownProjects is not null && !knownProjects.Contains(key, StringComparer.Ordinal))
+            {
+                problems.Add($"related names \"{key}\", which is not a project of this workspace. Run 'autopilot project list' for the keys.");
+            }
+        }
+    }
+
     private static void ValidateSecondOpinion(AutopilotConfig config, List<string> problems)
     {
         var second = config.SecondOpinion;
@@ -409,6 +473,44 @@ public static class ConfigLoader
         else if (!hasCommand && events.Count > 0)
         {
             problems.Add("sync.onChange.events is set but sync.onChange.command is empty. Set the command, or remove the events.");
+        }
+    }
+
+    private static void ValidateWriteBack(SyncWriteBackConfig? writeBack, List<string> problems)
+    {
+        if (writeBack is null)
+        {
+            return;
+        }
+
+        if (!WriteBackModes.All.Contains(writeBack.Mode ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"sync.writeBack.mode is \"{writeBack.Mode}\". Use one of: {string.Join(", ", WriteBackModes.All)}.");
+        }
+
+        foreach (var (name, rule) in writeBack.Events ?? new Dictionary<string, WriteBackRule>())
+        {
+            if (!SyncEvents.All.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.writeBack.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.All)}.");
+                continue;
+            }
+
+            if (rule is null || rule.IsEmpty)
+            {
+                problems.Add($"sync.writeBack.events.{name} writes nothing. Set comment, tag or state, or remove the event.");
+                continue;
+            }
+
+            foreach (var unknown in Autopilot.Core.Sync.WriteBackTemplate.UnknownPlaceholders(rule.Comment))
+            {
+                problems.Add($"sync.writeBack.events.{name}.comment uses {{{unknown}}}. The placeholders are: {string.Join(", ", WriteBackPlaceholders.All.Select(p => "{" + p + "}"))}.");
+            }
+
+            if (rule.Tag is { } tag && (tag.Contains(';', StringComparison.Ordinal) || tag.Contains(',', StringComparison.Ordinal)))
+            {
+                problems.Add($"sync.writeBack.events.{name}.tag must be one tag without ';' or ','; got \"{tag}\".");
+            }
         }
     }
 
@@ -486,6 +588,11 @@ public static class ConfigLoader
         if (pool.SelfCheckMinutes < PoolConfig.MinSelfCheckMinutes)
         {
             problems.Add($"pool.selfCheckMinutes is {pool.SelfCheckMinutes}. Use a number of {PoolConfig.MinSelfCheckMinutes} or more.");
+        }
+
+        if (config.Triage is { AutoRetriageMax: < 0 } triage)
+        {
+            problems.Add($"triage.autoRetriageMax is {triage.AutoRetriageMax}. Use 0 (none) or a positive number.");
         }
 
         if (pool.MaxWaitingForYou < 0)

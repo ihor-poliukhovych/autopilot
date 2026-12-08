@@ -59,6 +59,11 @@ public static class OutputParser
             .Where(p => p.Length > 0 && !p.Split('/').Contains(".."))
             .Take(30)
             .ToList();
+        var taskPaths = ReadList(json, "taskPaths")
+            .Select(p => p.Replace('\\', '/').Trim('`', ' ', '/'))
+            .Where(p => p.Length > 0 && !p.Split('/').Contains(".."))
+            .Take(30)
+            .ToList();
         IReadOnlyList<TriageSlice>? slices = null;
         if (parsedLabel == TriageLabel.AgentReady)
         {
@@ -76,7 +81,8 @@ public static class OutputParser
         // "Already done" is only a claim about a needs-human item: an agent-ready one has work left.
         var alreadyDone = parsedLabel == TriageLabel.NeedsHuman && TryGetProperty(json, "alreadyDone", out var done) && done.ValueKind == JsonValueKind.True;
         result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach, hasTests ? acceptanceTests : null, alreadyDone,
-            ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList());
+            ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList(), parsedLabel == TriageLabel.AgentReady && taskPaths.Count > 0 ? taskPaths : null,
+            ReadOptionProjects(json, options.Count));
         return true;
     }
 
@@ -313,7 +319,7 @@ public static class OutputParser
     /// finding without evidence is not an error: <see cref="ReviewFindingFilter"/> drops it and the reason is kept in <see cref="ReviewResult.Dropped"/>.
     /// <paramref name="seen"/> carries the keys of findings kept in earlier rounds so a repeat is merged.
     /// </summary>
-    public static bool TryParseReview(AgentRunResult run, [NotNullWhen(true)] out ReviewResult? result, out string error, ISet<string>? seen = null)
+    public static bool TryParseReview(AgentRunResult run, [NotNullWhen(true)] out ReviewResult? result, out string error, ISet<string>? seen = null, IReadOnlyList<string>? earlierIds = null)
     {
         result = null;
         if (!TryGetObject(run, out var json, out error))
@@ -369,8 +375,30 @@ public static class OutputParser
         }
 
         result = new ReviewResult(parsed.Value, findings, ReadAtResults(json), notes.Count > 0 ? notes : null, filtered.Dropped.Count > 0 ? filtered.Dropped : null,
-            preExisting.Count > 0 ? preExisting : null);
+            preExisting.Count > 0 ? preExisting : null, earlierIds is { Count: > 0 } ? ReadEarlierStatuses(json, earlierIds) : null);
         return true;
+    }
+
+    /// <summary>
+    /// Reads <c>earlierFindings</c> (<c>id</c> and <c>status</c> per entry) for the findings the reviewer was shown. Every shown id gets a status,
+    /// in the order shown: one the reviewer left out, or gave an unknown status, is <c>still-open</c>. An id that was not shown is ignored.
+    /// </summary>
+    public static IReadOnlyList<Autopilot.Core.Review.EarlierFindingStatus> ReadEarlierStatuses(JsonElement json, IReadOnlyList<string> earlierIds)
+    {
+        var given = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (TryGetProperty(json, "earlierFindings", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var id = ReadString(entry, "id")?.Trim();
+                if (!string.IsNullOrEmpty(id))
+                {
+                    given[id] = Autopilot.Core.Review.ReviewRoundHistory.NormalizeStatus(ReadString(entry, "status"));
+                }
+            }
+        }
+
+        return [.. earlierIds.Select(id => new Autopilot.Core.Review.EarlierFindingStatus(id, given.TryGetValue(id, out var status) ? status : Autopilot.Core.Review.ReviewRoundHistory.StillOpen))];
     }
 
     private static bool TryReadReviewFindings(JsonElement json, out List<ReviewFinding> findings, out string error)
@@ -516,6 +544,21 @@ public static class OutputParser
 
     private static string? ReadString(JsonElement json, string name) =>
         TryGetProperty(json, name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    /// <summary>The <c>optionProjects</c> entries in option order, an empty string where an option names no project; null when none does.</summary>
+    private static IReadOnlyList<string>? ReadOptionProjects(JsonElement json, int optionCount)
+    {
+        if (optionCount == 0 || !TryGetProperty(json, "optionProjects", out var value) || value.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var projects = value.EnumerateArray()
+            .Take(optionCount)
+            .Select(e => e.ValueKind == JsonValueKind.String ? e.GetString()!.Trim() : string.Empty)
+            .ToList();
+        return projects.Any(p => p.Length > 0) ? projects : null;
+    }
 
     private static IReadOnlyList<string> ReadList(JsonElement json, string name)
     {

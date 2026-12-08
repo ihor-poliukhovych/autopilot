@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Cli.Tests;
 
-/// <summary>Task 640 (ADR 0060): <c>autopilot project rename</c> in a temp workspace; the real workspace is never opened.</summary>
+/// <summary>Task 640 (ADR 0087): <c>autopilot project rename</c> in a temp workspace; the real workspace is never opened.</summary>
 public sealed class ProjectRenameCommandTests : IDisposable
 {
     private readonly TempFolder _temp = new();

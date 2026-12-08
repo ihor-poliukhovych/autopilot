@@ -1,0 +1,66 @@
+using System.Text.Json;
+
+namespace Autopilot.Web.Tests;
+
+/// <summary>
+/// #858: the Pool state line (poolStatus.poolStateLine) says in one sentence whether to press anything and gives at most
+/// one step, for every state of docs/design/button-design/page-pool.html.
+/// </summary>
+public sealed class PoolStateLineTests
+{
+    private const string Now = "new Date('2026-12-07T14:00:00')";
+    private const string Integration = "integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '1' }, { workItemId: '2' }] }";
+
+    // The pool holds 3 tasks unless the status lists its queue.
+    private static JsonElement? Line(string status) =>
+        PoolPageLookTests.EvalPublic($"(() => {{ const s = {status}; return m.poolStateLine(s, {{ queued: s.queue ? s.queue.length : 3, now: {Now} }}); }})()");
+
+    private static string? Step(JsonElement v) =>
+        v.GetProperty("step").ValueKind == JsonValueKind.Null ? null : v.GetProperty("step").GetProperty("label").GetString() + " (" + v.GetProperty("step").GetProperty("kind").GetString() + ")";
+
+    [Theory]
+    [InlineData("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '1', state: 'running' }] }", "running", "Nothing to press", null)]
+    [InlineData("{ status: 'Planned', busy: false, queue: [{ id: '1' }, { id: '2' }, { id: '3' }] }", "idle", "Not running · 3 tasks queued", "Run pool (p)")]
+    [InlineData("{ status: 'Planned', busy: false, queue: [] }", "empty", "Nothing", "Pick tasks (p)")]
+    [InlineData("{ status: 'NeedsPerson', busy: false, waitCounts: { you: 2, otherTask: 0, slot: 0, pool: 0 } }", "needs", "The run waits: 2 tasks need you", "Open the Inbox (2) (p)")]
+    [InlineData("{ status: 'ReadyForPerson', busy: false, " + Integration + " }", "ready", "the final PR waits for you", "Open the final PR (draft) (p)")]
+    [InlineData("{ status: 'Done', busy: false, timeline: [{ event: 'RunFinished', time: '2026-12-07T05:44:00Z' }] }", "done", "Run finished at", "Run pool (bt)")]
+    [InlineData("{ status: 'Paused', busy: false, pause: { reason: 'Paused by a person', retryAt: null, createdAt: '2026-12-07T13:02:00Z' } }", "paused", "Paused by you at", "Resume (p)")]
+    [InlineData("{ status: 'Paused', busy: false, pause: { reason: 'Paused by a person, running tasks stopped', stopsRunning: true, retryAt: null } }", "paused", "Paused by you", "Resume (p)")]
+    [InlineData("{ status: 'Running', subStatus: 'PausedInfrastructure', busy: true, pause: { reason: 'The build server did not answer.', retryAt: null } }", "infrastructure", "Paused · the build server did not answer · check it, then resume", "Resume (p)")]
+    [InlineData("{ status: 'Running', busy: false, pause: { reason: 'Claude Code is not signed in.', accountProblem: true, retryAt: null } }", "signed-out", "Claude is signed out", "Sign in (p)")]
+    [InlineData("{ status: 'Running', busy: false, pause: { reason: 'usage', isUsageLimit: true, accountProblem: true, restartScheduled: true, retryAt: '2026-12-07T14:38:00' } }", "usage-limit", "nothing to press · it resumes by itself in 38 min", "Resume now (bt)")]
+    [InlineData("{ status: 'Running', busy: false, pause: { reason: 'usage', isUsageLimit: true, accountProblem: true, restartScheduled: false, retryAt: '2026-12-07T14:38:00' } }", "usage-limit", "no start is scheduled", "Resume now (p)")]
+    public void Each_state_has_its_sentence_and_at_most_one_step(string status, string state, string words, string? step)
+    {
+        if (Line(status) is not { } v) return;
+        Assert.Equal(state, v.GetProperty("state").GetString());
+        Assert.Contains(words, v.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal(step, Step(v));
+    }
+
+    [Fact]
+    public void A_working_run_shows_Pause_and_has_Pause_now_and_opening_the_draft_in_the_menu()
+    {
+        if (Line("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '1', state: 'running' }], " + Integration + " }") is not { } v) return;
+        Assert.True(v.GetProperty("pause").GetBoolean());
+        Assert.Equal(["pause-now", "open-final-pr"], v.GetProperty("menu").EnumerateArray().Select(x => x.GetProperty("action").GetString()!));
+        Assert.True(v.GetProperty("menu")[0].GetProperty("red").GetBoolean());
+    }
+
+    [Fact]
+    public void An_open_final_PR_is_a_link_with_nothing_else_to_press()
+    {
+        if (Line("{ status: 'ReadyForPerson', busy: false, integration: { enabled: true, branch: 'integration/x', finalPrUrl: 'https://example.test/pr/9', merges: [{}] } }") is not { } v) return;
+        Assert.Null(Step(v));
+        Assert.Contains("nothing else to press here", v.GetProperty("text").GetString(), StringComparison.Ordinal);
+        Assert.Equal("https://example.test/pr/9", v.GetProperty("links")[0].GetProperty("href").GetString());
+    }
+
+    [Fact]
+    public void A_sign_in_failure_of_the_agent_shows_the_signed_out_line_while_nothing_runs()
+    {
+        if (PoolPageLookTests.EvalPublic("m.poolStateLine({ status: 'Failed', busy: false }, { queued: 2, signInFailure: true }).state") is not { } v) return;
+        Assert.Equal("signed-out", v.GetString());
+    }
+}

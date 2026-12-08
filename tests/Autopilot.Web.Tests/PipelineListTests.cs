@@ -5,11 +5,11 @@ namespace Autopilot.Web.Tests;
 /// <summary>The Pipeline table of the GoOps look (#571, D-055): rows, the compact list, the mini stepper and its label, stats, filters and sorting.</summary>
 public sealed class PipelineListTests
 {
-    private const string Fixture = """
+    private const string Body = """
         const pl = await import('./pipeline-list.js');
-        const names = ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
-        const dots = (...states) => names.map((step, i) => ({ step, state: states[i] || 'pending' }));
-        const card = (extra = {}) => ({ dots: dots('done', 'done', 'current'), outsideAutopilot: false, actionDue: false, actionLabel: null, labels: [], cost: null, byPool: true, ...extra });
+        const { stepRegistry } = await import('./stepnames.js');
+        const dots = (...states) => stepRegistry().steps.map((s, i) => ({ step: s.name, id: s.id, state: states[i] || 'pending' }));
+        const card = (extra = {}) => ({ dots: dots('done', 'done', 'done', 'current'), outsideAutopilot: false, actionDue: false, actionLabel: null, labels: [], cost: null, byPool: true, ...extra });
         const now = new Date('2026-11-29T12:00:00Z');
         const items = [
           { id: 338, title: 'Task source step is confusing', state: 'open', assignedTo: 'Ihor', labels: ['P2', 'ui'], inPool: true, lastRun: null, triage: { label: 'agent-ready', triagedAt: '2026-11-29T10:59:00Z' } },
@@ -21,8 +21,8 @@ public sealed class PipelineListTests
         const cards = {
           338: card({ cost: '$3.84' }),
           527: card({ dots: dots('done', 'problem'), actionDue: true, actionLabel: 'Answer', cost: '$0.21' }),
-          330: card({ dots: dots('done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft', hasSystemDiff: true, cost: '$4.47', byPool: false }),
-          12: card({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'done'), byPool: false }),
+          330: card({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft', hasSystemDiff: true, cost: '$4.47', byPool: false }),
+          12: card({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'), byPool: false }),
           9: card({ dots: dots('current'), outsideAutopilot: true, byPool: false }),
         };
         const running = new Map([['338', { stage: 'gate', slot: 'slot 2', since: '2026-11-29T11:59:00Z' }]]);
@@ -30,7 +30,8 @@ public sealed class PipelineListTests
 
         """;
 
-    private static JsonElement? Run(string body) => PipelineLiveStepsTests.RunNode(Fixture + body);
+    private static JsonElement? Run(string body) => PipelineLiveStepsTests.RunNode(
+        $"const {{ setStepRegistry }} = await import('./stepnames.js');\nsetStepRegistry({WwwrootFiles.StepRegistryJson});\n" + Body + body);
 
     [Fact]
     public void The_label_under_the_dots_names_the_stage_and_what_happens_there()
@@ -39,12 +40,12 @@ public sealed class PipelineListTests
             console.log(JSON.stringify(items.map(i => pl.stepLabel(cards[i.id], running.get(String(i.id))))));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Implement · Gate|now", "Qualify · Answer the question|wait", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
+        Assert.Equal(["Approve · Gate|now", "Triage · Answer the question|wait", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
             v.EnumerateArray().Select(x => $"{x.GetProperty("text").GetString()}|{x.GetProperty("cls").GetString()}"));
     }
 
     [Fact]
-    public void The_mini_stepper_has_seven_dots_joined_by_lines_and_only_running_work_pulses()
+    public void The_mini_stepper_has_nine_dots_joined_by_lines_and_only_running_work_pulses()
     {
         var r = Run("""
             const states = el => find(el, e => has(e, 'dot')).map(e => e.dataset.state);
@@ -59,12 +60,12 @@ public sealed class PipelineListTests
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["ok", "ok", "now", "", "", "", ""], v.GetProperty("running").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "now", "", "", "", "", ""], v.GetProperty("rerun").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "ok", "", "", "", "", ""], v.GetProperty("queued").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "wait", "", "", "", "", ""], v.GetProperty("waits").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "ok", "ok", "human", "", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["ok", "ok", "", "", "", ""], v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "ok", "ok", "now", "", "", "", "", ""], v.GetProperty("running").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "now", "", "", "", "", "", "", ""], v.GetProperty("rerun").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "ok", "ok", "", "", "", "", "", ""], v.GetProperty("queued").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "wait", "", "", "", "", "", "", ""], v.GetProperty("waits").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "ok", "ok", "ok", "ok", "ok", "human", "", ""], v.GetProperty("draft").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["ok", "ok", "ok", "", "", "", "", ""], v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
@@ -89,8 +90,8 @@ public sealed class PipelineListTests
         Assert.Contains("#330", text);
         Assert.Contains("The add-project flow ignores the rules", text);
         Assert.DoesNotContain("$4.47", text);
-        Assert.Equal(7, v.GetProperty("dots").GetInt32());
-        Assert.Equal(6, v.GetProperty("lines").GetInt32());
+        Assert.Equal(9, v.GetProperty("dots").GetInt32());
+        Assert.Equal(8, v.GetProperty("lines").GetInt32());
         Assert.Equal("running", v.GetProperty("runText").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
         // The compact item is the shared task card (task-row.js): #id and age, title, dots, next action.
@@ -139,7 +140,7 @@ public sealed class PipelineListTests
             console.log(JSON.stringify({
               step: opt(o.step), next: opt(o.next), owner: opt(o.owner), label: opt(o.label).slice(0, 3),
               all: ids(none),
-              qualify: ids({ ...none, step: ['Qualify'] }),
+              triage: ids({ ...none, step: ['Triage'] }),
               ui: ids({ ...none, label: ['ui'] }),
               uiAna: ids({ ...none, label: ['ui'], owner: ['Ana'] }),
               running: ids({ ...none, running: true }),
@@ -149,11 +150,11 @@ public sealed class PipelineListTests
         if (r is not { } v) return;
         string[] S(string name) => v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!).ToArray();
         int[] I(JsonElement e) => e.EnumerateArray().Select(x => x.GetInt32()).ToArray();
-        Assert.Equal(["Start:1", "Qualify:1", "Implement:1", "Merge:1", "Verify dev:0", "Verify prod:0", "Done:1"], S("step"));
+        Assert.Equal(["Intake:1", "Triage:1", "Spec:0", "Build:1", "Review:0", "Approve:0", "Merge:1", "Verify:0", "Done:1"], S("step"));
         Assert.Equal(["Running:1", "Answer:1", "Review draft:1", "None:2"], S("next"));
         Assert.Equal(["Ihor:2", "Ana:1", "Nobody:2"], S("owner"));
         Assert.Equal([338, 527, 330, 12, 9], I(v.GetProperty("all")));
-        Assert.Equal([527], I(v.GetProperty("qualify")));
+        Assert.Equal([527], I(v.GetProperty("triage")));
         Assert.Equal([338, 330], I(v.GetProperty("ui")));
         Assert.Equal([330], I(v.GetProperty("uiAna")));
         Assert.Equal([338], I(v.GetProperty("running")));

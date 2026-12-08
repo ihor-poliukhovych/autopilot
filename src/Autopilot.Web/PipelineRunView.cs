@@ -1,5 +1,6 @@
 using System.Globalization;
 using Autopilot.Core;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 
@@ -44,15 +45,7 @@ public static class PipelineRunView
     public const string CostNote = "API-price equivalent from the agent CLI, not a bill (the project runs on a subscription).";
 
     /// <summary>The log stage of a role. The master has none of its own: it joins the stage before it.</summary>
-    public static string? StageOf(string role) => role switch
-    {
-        AgentRunRoles.Triage => "Qualify",
-        AgentRunRoles.Implementer or AgentRunRoles.Conflicts or AgentRunRoles.GoalCheck => "Implement",
-        AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion => "Review",
-        AgentRunRoles.Gate or AgentRunRoles.Publish => "Gate",
-        AgentRunRoles.Merge => "Merge",
-        _ => null,
-    };
+    public static string? StageOf(string role) => PipelineDisplaySteps.NameFor(role);
 
     /// <summary>
     /// Steps in time order; consecutive steps of one stage make one group, so a second attempt starts new groups and the
@@ -64,7 +57,7 @@ public static class PipelineRunView
         var groups = new List<(string Stage, List<AgentRunRecord> Runs)>();
         foreach (var run in runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id))
         {
-            var stage = StageOf(run.Role) ?? (groups.Count > 0 ? groups[^1].Stage : "Qualify");
+            var stage = StageOf(run.Role) ?? (groups.Count > 0 ? groups[^1].Stage : PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Triage)!);
             if (groups.Count == 0 || groups[^1].Stage != stage)
             {
                 groups.Add((stage, []));
@@ -150,7 +143,7 @@ public static class PipelineRunView
 
     /// <summary>
     /// The model of each agent role in a runs.jsonl file, the last line of a role winning, in stepper stages (triage in
-    /// Qualify, implementer and reviewer in Implement). A missing or empty <c>model</c> reads "default"; a file that does
+    /// Triage, implementer in Build, reviewer in Review). A missing or empty <c>model</c> reads "default"; a file that does
     /// not exist and lines that cannot be read give nothing.
     /// </summary>
     public static IReadOnlyList<PipelineStageModel> ModelsOf(string runsLog)
@@ -198,7 +191,7 @@ public static class PipelineRunView
             }
         }
 
-        return [.. order.Select(role => new PipelineStageModel(PipelineLiveSteps.StageOfRole(role) ?? "Implement", role, byRole[role]))];
+        return [.. order.Select(role => new PipelineStageModel(PipelineDisplaySteps.NameFor(role) ?? PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Build)!, role, byRole[role]))];
     }
 
     /// <summary>The chips of the stepper; see <see cref="PipelineLiveSteps.StagesOf"/>.</summary>

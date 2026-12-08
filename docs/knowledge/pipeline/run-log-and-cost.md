@@ -41,7 +41,7 @@ task's attempt.
 
 The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the selected task (D-031):
 
-- **Log**: one collapsible block per stage (Qualify, Implement, Review, Gate, Merge) with its time range. A
+- **Log**: one collapsible block per step (Triage, Spec, Build, Review, Approve, Merge) with its time range. A
   second attempt starts new blocks; the newest block is open, and so is a block with a failed line (marked red).
   Long logs scroll inside the block.
 - **Cost**: the total at the top, the token sums (in, out, cache), one row per step (name, start, amount,
@@ -51,11 +51,11 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
 
 ## Live sub-steps in the stepper
 
-The steps read also returns `stages` and `live` (D-032). Chips per stage: Qualify: Triage; Implement:
-Implementer N, Review N, Conflicts, Gate, Publish; Merge: Waiting to merge, Merge into pool branch. A stored
+The steps read also returns `stages` and `live` (D-032). Chips per step: Triage: Triage; Spec: Spec; Build:
+Implementer N, Conflicts; Review: Review N; Approve: Gate, Publish; Merge: Waiting to merge, Merge into pool branch. A stored
 step sets done, problem or current (while it runs) and the time; "(attempt N)" marks a retry. Without stored
-steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify dev and
-prod read "Not run by the pool" for pool tasks. The current chip pulses; while one is current the panel
+steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify has the
+chips dev and prod, which follow the `verified:dev` and `verified:prod` labels. The current chip pulses; while one is current the panel
 refreshes every 4 seconds.
 
 ## Answering a question in the panel

@@ -85,17 +85,44 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0055](0055-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md) | A scheduled run may call the Autopilot CLI of its own project | accepted | 2026-12-06 |
 | [0056](0056-a-small-change-after-a-passed-gate-is-a-delta-attempt-on-the-gated-head.md) | A small change after a passed gate is a delta attempt on the gated head | accepted | 2026-12-06 |
 | [0057](0057-a-scheduled-run-may-add-process-improvement-tasks-and-read-its-run-folders.md) | A scheduled run may add process-improvement tasks, move them in the pool and read its run folders | accepted | 2026-12-06 |
-| [0058](0058-built-in-paths-that-always-need-a-person.md) | Built-in paths that always need a person | accepted | 2026-12-06 |
-| [0059](0059-a-rewritten-task-starts-from-base-and-a-red-base-or-a-usage-limit-is-not-an-attempt.md) | A rewritten task starts from base, and a red base or a usage limit is not an attempt | accepted | 2026-12-06 |
-| [0060](0060-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
+| [0091](0091-built-in-paths-that-always-need-a-person.md) | Built-in paths that always need a person | accepted | 2026-12-06 |
+| [0086](0086-a-rewritten-task-starts-from-base-and-a-red-base-or-a-usage-limit-is-not-an-attempt.md) | A rewritten task starts from base, and a red base or a usage limit is not an attempt | accepted | 2026-12-06 |
+| [0087](0087-a-project-key-can-be-renamed-and-the-old-key-stays-as-an-alias.md) | A project key can be renamed and the old key stays as an alias | accepted | 2026-12-06 |
 | [0071](0071-slice-and-conflict-checks-follow-the-gate-affected-selection.md) | Slice and conflict checks follow the gate's affected selection, and docs-only changes run the build with no tests | accepted | 2026-12-07 |
-| [0061](0061-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
-| [0072](0072-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
-| [0063](0063-the-task-hours-budget-counts-active-time-only.md) | The task hours budget counts active time only | accepted | 2026-12-07 |
-| [0062](0062-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |
 | [0070](0070-windows-host-exit-codes-are-an-infrastructure-stop.md) | Windows host exit codes are an infrastructure stop, not a task failure | accepted | 2026-12-07 |
 | [0093](0093-agents-do-not-loop-on-a-test-suite-longer-than-the-shell-limit.md) | Agents do not loop on a test suite longer than the shell limit | accepted | 2026-12-08 |
 | [0092](0092-tests-are-extended-not-multiplied-and-the-gate-warns-over-a-test-line-budget.md) | Tests are extended, not multiplied, and the gate warns over a test-line budget | accepted | 2026-12-08 |
+| [0088](0088-a-person-labelled-consolidation-task-may-lower-the-test-count.md) | A task labelled consolidation by a person may lower the test count | accepted | 2026-12-07 |
+| [0090](0090-the-task-hours-budget-counts-active-time-only.md) | The task hours budget counts active time only | accepted | 2026-12-07 |
+| [0089](0089-the-github-issue-of-a-merged-task-is-commented-and-closed-when-switched-on.md) | The GitHub issue of a merged task is commented and closed when switched on | accepted | 2026-12-07 |
+| [0072](0072-gate-presets-and-label-only-per-task-limits.md) | Gate presets and label-only per-task limits | accepted | 2026-12-07 |
+| [0061](0061-a-task-may-limit-its-own-paths-and-the-merge-gate-enforces-them.md) | A task may limit its own paths and the merge gate enforces them | accepted | 2026-12-06 |
+| [0062](0062-triage-does-not-ask-the-pool-master-again-what-it-answered.md) | Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker | accepted | 2026-12-06 |
+| [0064](0064-adr-and-decision-numbers-come-from-a-counter-in-the-workspace-database.md) | ADR and decision numbers come from a counter in the workspace database | accepted | 2026-12-06 |
+| [0060](0060-a-changed-task-text-starts-the-next-attempt-clean.md) | A changed task text starts the next attempt clean from the base | accepted | 2026-12-06 |
+| [0058](0058-a-continued-attempt-starts-from-green-only-when-a-check-failed-after-it.md) | A continued attempt starts from the green commit only when a check failed after it | accepted | 2026-12-06 |
+| [0059](0059-in-autopilot-mode-the-master-decides-the-process-improvement-inbox-question.md) | In Autopilot mode the master decides the process-improvement Inbox question | accepted | 2026-12-06 |
+| [0063](0063-in-autopilot-mode-the-master-closes-the-junk-the-weekly-check-finds.md) | In Autopilot mode the master closes the junk the weekly check finds | accepted | 2026-12-06 |
+| [0065](0065-tasks-merged-into-an-unfinished-integration-branch-are-carried-into-the-next-one.md) | Tasks merged into an unfinished integration branch are carried into the next one | proposed | 2026-12-06 |
+| [0067](0067-the-pool-can-move-itself-to-a-newer-green-build-of-main.md) | The pool can move itself to a newer green build of main | proposed | 2026-12-06 |
+| [0066](0066-documentation-does-not-count-as-code-in-the-test-change-rule.md) | Documentation does not count as code in the test-change rule | accepted | 2026-12-06 |
+| [0068](0068-a-slow-test-suite-can-be-left-to-the-merge-gate.md) | A slow test suite can be left to the merge gate | accepted | 2026-12-07 |
+| [0069](0069-after-a-resolved-conflict-only-the-build-runs-and-the-gate-runs-the-tests.md) | After a resolved conflict only the build runs; the gate runs the tests | accepted | 2026-12-07 |
+| [0074](0074-the-pool-uses-several-claude-code-sign-ins-in-turn.md) | The pool uses several Claude Code sign-ins in turn | proposed | 2026-12-07 |
+| [0075](0075-the-pool-finishes-started-tasks-before-it-starts-new-ones.md) | The pool finishes started tasks before it starts new ones | accepted | 2026-12-07 |
+| [0080](0080-the-copies-of-tracker-items-follow-the-live-list.md) | The copies of tracker items follow the live list | accepted | 2026-12-07 |
+| [0078](0078-a-tracker-names-its-done-states-and-a-tracker-state-alone-proves-no-pipeline-step.md) | A tracker names its done states, and a tracker state alone proves no pipeline step | accepted | 2026-12-07 |
+| [0073](0073-task-events-are-written-back-to-the-tracker-item-through-a-built-in-connector.md) | Task events are written back to the tracker item through a built-in connector | accepted | 2026-12-07 |
+| [0085](0085-releases-can-come-from-branches-that-match-a-pattern.md) | Releases can come from branches that match a pattern | accepted | 2026-12-08 |
+| [0081](0081-inbox-question-dismissals-live-in-the-workspace-database.md) | Inbox question dismissals live in the workspace database | accepted | 2026-12-07 |
+| [0095](0095-pipeline-steps-take-software-factory-names.md) | The pipeline steps take software factory names | accepted | 2026-12-08 |
+| [0099](0099-related-projects-are-read-only-copies-at-the-base-branch.md) | Related projects are read-only copies at the base branch | accepted | 2026-12-08 |
+| [0100](0100-tests-and-foreign-migrations-cannot-touch-the-live-workspace-database.md) | Tests and foreign migrations cannot touch the live workspace database | accepted | 2026-12-08 |
+| [0094](0094-tracker-work-items-are-grouped-under-their-parents.md) | Tracker work items are grouped under their parents | accepted | 2026-12-08 |
+| [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |
+| [0096](0096-a-planner-proposes-depends-on-links-and-code-refuses-circles.md) | A planner proposes depends-on links and code refuses circles | accepted | 2026-12-08 |
+| [0101](0101-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md) | The GitHub intake is a built-in automation, not a part of the pool loop | accepted | 2026-12-08 |
+| [0102](0102-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

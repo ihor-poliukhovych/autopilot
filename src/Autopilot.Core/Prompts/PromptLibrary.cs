@@ -35,7 +35,7 @@ public static class PromptLibrary
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         if (gate is not null)
         {
-            text.AppendLine(SizeLimitsSection(gate));
+            text.AppendLine(SizeLimitsSection(gate, item.Labels));
         }
 
         if (branchWork is not null)
@@ -118,11 +118,12 @@ public static class PromptLibrary
     /// The size one round may change, so triage plans slices only past it (D-097): a big pull request in one round is
     /// faster than slices, which each cost an agent run and a test run.
     /// </summary>
-    public static string SizeLimitsSection(GateConfig gate)
+    public static string SizeLimitsSection(GateConfig gate, IReadOnlyList<string>? labels = null)
     {
         ArgumentNullException.ThrowIfNull(gate);
+        var limits = Autopilot.Core.Gate.GateLimitResolver.Resolve(null, gate, labels);
         return "## Size limits of one round\n\n" +
-            $"One round may change up to {gate.MaxFilesChanged} files and {gate.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
+            $"One round may change up to {limits.MaxFilesChanged} files and {limits.MaxSourceLinesChanged} lines outside tests; tests do not count. " +
             "Leave `slices` empty when the change fits these limits, however big the pull request gets.\n";
     }
 
@@ -492,6 +493,20 @@ public static class PromptLibrary
         }
 
         text.AppendLine();
+        if (triage.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            text.AppendLine("## Paths this task allows");
+            text.AppendLine();
+            text.AppendLine("The task text limits the change. Change files only where one of these glob patterns matches; the merge gate rejects any change outside them, even inside the writable paths above.");
+            text.AppendLine();
+            foreach (var path in taskPaths)
+            {
+                text.AppendLine($"- `{path}`");
+            }
+
+            text.AppendLine();
+        }
+
         var blocked = (blockedPaths ?? Autopilot.Core.Gate.MergeGate.ProtectedPaths).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
         text.AppendLine("The tool policy blocks only these paths for this run (glob patterns):");
         text.AppendLine();
@@ -610,7 +625,8 @@ public static class PromptLibrary
         text.AppendLine();
     }
 
-    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard")
+    public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard",
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding>? earlierFindings = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Review this change.");
@@ -627,6 +643,26 @@ public static class PromptLibrary
             text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
             text.AppendLine();
             text.AppendLine("Also confirm or correct the status of each acceptance test from the diff and the test run. In `acceptanceTestResults` give one entry per acceptance test, with `acceptanceTest` (its text), `status` (`passed`, `failed`, `manual` or `not-covered`) and `detail` (the test name for passed and failed, the reason for manual). The implementer's statuses may be wrong: a `passed` needs a test that exists in the diff or the repo and that passed; if the named test does not exist, correct it to `not-covered`. A `manual` needs a real reason why it cannot be automated.");
+            text.AppendLine();
+        }
+
+        if (triage.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            text.AppendLine($"This task allows changes only in: {string.Join(", ", taskPaths.Select(p => $"`{p}`"))}. A change to any other file breaks the task's own limit: add a finding for it and do not approve.");
+            text.AppendLine();
+        }
+
+        if (earlierFindings is { Count: > 0 })
+        {
+            text.AppendLine("## Findings of earlier review rounds");
+            text.AppendLine();
+            text.AppendLine("Earlier rounds raised these findings. Check each against the diff below. In `earlierFindings` give one entry per id with `status`: `fixed`, `still-open` or `withdrawn` (you now think it was not a defect). Do not leave an id out: a missing or unknown status counts as `still-open`. Refer to a finding by its id, and do not list it again as a new finding unless it is still open and you have new evidence for it.");
+            text.AppendLine();
+            foreach (var earlier in earlierFindings)
+            {
+                text.AppendLine($"- {earlier.Id}: {earlier.Text}");
+            }
+
             text.AppendLine();
         }
 
@@ -693,6 +729,46 @@ public static class PromptLibrary
         {
             text.AppendLine();
             text.Append(rules);
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>The system prompt of the link planner (#823).</summary>
+    public static string LinkPlannerSystemPrompt() => ReadResource("link-planner.md");
+
+    public static string LinkPlannerSchema() => ReadResource("link-planner.schema.json");
+
+    /// <summary>
+    /// The prompt of the link planner: every open task of the group (id, title, text, declared and triage write paths, the
+    /// <c>depends-on</c> ids it has) and the pairs whose paths overlap, which the pool already runs one after the other.
+    /// </summary>
+    public static string LinkPlannerPrompt(IReadOnlyList<Pool.LinkPlanTask> tasks, IReadOnlyList<(string First, string Second)> overlapping, string? rules = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Propose depends-on links between these open tasks of one group.");
+        text.AppendLine();
+        foreach (var task in tasks)
+        {
+            text.AppendLine($"## Task {task.Id}: {task.Title}");
+            text.AppendLine();
+            text.AppendLine(string.IsNullOrWhiteSpace(task.Body) ? "(no text)" : task.Body.Trim());
+            text.AppendLine();
+            text.AppendLine("Paths declared in the text: " + (task.DeclaredPaths.Count == 0 ? "(none)" : string.Join(", ", task.DeclaredPaths)));
+            text.AppendLine("Write paths from triage: " + (task.TriagePaths.Count == 0 ? "(none)" : string.Join(", ", task.TriagePaths)));
+            text.AppendLine("Already depends on: " + (task.DependsOn.Count == 0 ? "(none)" : string.Join(", ", task.DependsOn)));
+            text.AppendLine();
+        }
+
+        text.AppendLine("## Pairs the pool already runs one after the other (their write paths overlap)");
+        text.AppendLine();
+        text.AppendLine(overlapping.Count == 0 ? "(none)" : string.Join(Environment.NewLine, overlapping.Select(p => $"- {p.First} and {p.Second}")));
+        if (!string.IsNullOrWhiteSpace(rules))
+        {
+            text.AppendLine();
+            text.AppendLine("## Project rules");
+            text.AppendLine();
+            text.AppendLine(rules);
         }
 
         return text.ToString();

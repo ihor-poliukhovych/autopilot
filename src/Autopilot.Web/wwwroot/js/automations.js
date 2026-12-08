@@ -2,10 +2,10 @@
 // The look is the shared base (look-base.md, D-088): Pool-style header, .panel list with the sort-head column row, .bt buttons.
 import { get, post, put as putApi, del } from './api.js';
 import { h, clear, put, toast, ask, emptyState, liveIndicator } from './dom.js';
-import { btn } from './buttons.js';
+import { btn, segmented } from './buttons.js';
 import {
   COLUMNS, DAYS, DAY_LABELS, barClass, chipKind, costText, whenShort, durationText, lastRunText, chips, anyRunning,
-  repeatValue, repeatMode, firstLine, folderList, TRIGGERS, EVENT_KINDS, TEMPLATES, templateFill, triggerOf,
+  repeatValue, repeatMode, firstLine, folderList, TRIGGERS, EVENT_KINDS, TEMPLATES, templateFill, triggerOf, FILTERS, filterRows, mirrorBarClass, mirrorNote,
 } from './automations-model.js';
 
 const NEW = '+new';
@@ -22,6 +22,7 @@ export async function render({ view, key }) {
   let importList = [];
   let ticks = new Set();
   let draft = null; // a template's fields for the form of a new schedule
+  let filter = 'all'; // the head's segmented filter (#859): all, on, off or look
 
   const useTemplate = key => { draft = templateFill(key); open(NEW); };
   const templateButtons = () => h('div', { class: 'auto-templates', role: 'group', 'aria-label': 'Start from a template' },
@@ -56,31 +57,36 @@ export async function render({ view, key }) {
 
   function draw() {
     const count = chips(list);
+    const counts = { all: list.schedules.length, on: count.on, off: count.off, look: count.needsLook };
+    // The counts are a filter (#859): a click shows only those rows. "Need a look" is red while it has rows.
+    const seg = segmented({
+      label: 'Show automations', attrs: { 'data-part': 'auto-filter' },
+      items: FILTERS.map(([value, text]) => ({ value, label: text, count: counts[value], hot: value === 'look' && counts.look > 0, on: value === filter })),
+      onPick: value => { filter = value; draw(); },
+    });
     const head = h('div', { class: 'auto-head' },
-      h('div', { class: 'pool-state' },
-        h('h1', {}, 'Automations'),
-        h('span', { class: 'chip ok' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), `${count.on} on`),
-        h('span', { class: 'chip' }, `${count.off} off`),
-        count.needsLook ? h('span', { class: 'chip bad' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), `${count.needsLook} ${count.needsLook === 1 ? 'needs' : 'need'} a look`) : null),
+      h('div', { class: 'pool-state' }, h('h1', {}, 'Automations'), seg),
       h('div', { class: 'acts' },
         h('span', { class: 'hint' }, `${list.scheduler} · times are local (${list.timeZone})`),
         live,
         btn({ label: 'New schedule', icon: 'plus', onclick: () => open(NEW) })));
 
-    const rows = list.schedules;
+    const rows = filterRows(list.schedules, filter);
+    const showPool = list.pool && filter === 'all';
     const empty = () => {
       const box = emptyState('An automation is a prompt that Autopilot runs by itself: at a time you choose, once, or when an event happens, as one headless Claude Code run in the repository folder.',
         null, 'No automations yet');
       put(box, btn({ label: 'New schedule', kind: 'primary', onclick: () => open(NEW) }));
       return h('section', { class: 'panel auto-empty' }, box, templateButtons());
     };
-    const table = rows.length === 0 && !list.pool
+    const table = list.schedules.length === 0 && !list.pool
       ? empty()
       : h('section', { class: 'panel auto-table' },
         h('div', { class: 'auto-ph' }, h('h2', {}, 'All automations'), h('span', { class: 'hint' }, 'needing a look first, then by next run')),
         h('table', {},
           h('thead', {}, h('tr', {}, COLUMNS.map(c => h('th', { scope: 'col' }, c)))),
-          h('tbody', {}, rows.map(row), list.pool ? poolRow(list.pool) : null)));
+          h('tbody', {}, rows.map(row), showPool ? poolRow(list.pool) : null,
+            rows.length === 0 && !showPool ? h('tr', { class: 'auto-none' }, h('td', { colspan: String(COLUMNS.length) }, h('span', { class: 'hint' }, 'No automation matches this filter.'))) : null)));
 
     const banner = list.importable > 0 && selected !== IMPORT
       ? h('div', { class: 'auto-banner', role: 'status' },
@@ -89,7 +95,7 @@ export async function render({ view, key }) {
       : null;
     const side = selected === IMPORT ? importPanel() : selected ? panel() : null;
     // put, not append: a missing banner or panel must not print "null" (NoNullTextInPagesTests).
-    put(clear(root), head, banner, h('div', { class: side ? 'auto-main with-panel' : 'auto-main' }, table, side));
+    put(clear(root), head, banner, h('div', { class: side ? 'auto-main with-panel' : 'auto-main' }, h('div', { class: 'auto-left' }, table, claudeAppSection(list.claudeApp)), side));
   }
 
   async function openImport() {
@@ -124,6 +130,26 @@ export async function render({ view, key }) {
             t.extraWriteFolders.length ? h('div', { class: 'sub' }, `may write to ${t.extraWriteFolders.join(', ')}`) : null)))),
         refused.length ? h('div', {}, refused.map(t => h('p', { class: 'hint' }, `cannot import: ${t.taskId}: ${t.cannotImport}`))) : null,
         h('div', { class: 'auto-actions' }, offered.length ? go : null)));
+  }
+
+  // The Claude app tasks that run in the Claude app: a read-only mirror of its export (no switch, no button; Import above copies one).
+  function claudeAppSection(app) {
+    if (!app || app.tasks.length === 0) return null;
+    const note = mirrorNote(app);
+    return h('section', { class: 'panel auto-table auto-app', 'aria-label': 'Claude app tasks' },
+      h('div', { class: 'auto-ph' }, h('h2', {}, 'Claude app tasks'), h('span', { class: 'hint' }, 'run by the Claude app, shown here read only')),
+      note ? h('p', { class: 'hint auto-app-note' + (app.stale ? ' stale' : ''), role: 'status' }, note) : null,
+      h('ul', { class: 'auto-app-list' }, app.tasks.map(t => h('li', { class: t.enabled ? '' : 'off' },
+        h('div', { class: 'name' }, t.name, ' ', h('span', { class: 'chip' }, t.enabled ? 'on' : 'off')),
+        h('div', { class: 'sub' }, t.schedule || t.cron || 'schedule not in the export',
+          t.enabled ? ` · next ${t.nextRunAt ? whenShort(t.nextRunAt) : 'not in the export'}` : ''),
+        t.runs.length === 0
+          ? h('div', { class: 'sub' }, 'no runs in the export')
+          : h('div', {},
+            h('span', { class: 'auto-runs', role: 'img', 'aria-label': `last runs: ${t.runs.map(r => r.status || 'unknown').join(', ')}` },
+              [...t.runs].reverse().map(r => h('i', { class: mirrorBarClass(r), title: r.status || 'unknown' }))),
+            ' ', h('span', { class: 'sub' }, `last run ${t.lastRunAt ? whenShort(t.lastRunAt) : 'not in the export'}${t.totalRuns === null ? '' : ` · ${t.totalRuns} runs in all`}`)),
+        t.lastSummary ? h('div', { class: 'sub auto-summary' }, `Last summary: ${firstLine(t.lastSummary, 240)}`) : null))));
   }
 
   // The pool's own night schedule: read-only, no switch; its name links to the Pool page where it is changed.
@@ -272,6 +298,19 @@ export async function render({ view, key }) {
         await act(() => del(`${base}/${encodeURIComponent(s.id)}`), 'Deleted.');
         selected = null; detail = null; draw();
       } }));
+
+    // A built-in automation runs Autopilot's own code: its settings live in Settings, so the panel only shows what it does and its runs.
+    if (s.kind) {
+      return h('aside', { class: 'panel rp auto-panel', 'aria-label': s.name, 'data-kind': s.kind },
+        panelHead(s.name,
+          s.running ? h('span', { class: 'chip run' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'running') : null,
+          () => { selected = null; detail = null; draw(); }),
+        h('div', { class: 'auto-body' },
+          h('p', { class: 'hint' }, 'Built-in. ' + s.prompt),
+          h('p', {}, 'Runs ' + s.when + '. Switching it off also switches off intake.github.enabled in Settings.'),
+          actions,
+          runsList(s)));
+    }
 
     return h('aside', { class: 'panel rp auto-panel', 'aria-label': isNew ? 'New schedule' : s.name },
       panelHead(isNew ? 'New schedule' : s.name,

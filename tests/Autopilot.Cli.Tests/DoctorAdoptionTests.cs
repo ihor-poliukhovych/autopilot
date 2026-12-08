@@ -269,6 +269,7 @@ public sealed class DoctorAdoptionTests
 
         Assert.DoesNotContain(results, r => r.Name == "local tasks");
         Assert.StartsWith("remote:", Check(results, "azure devops: triage results").Detail, StringComparison.Ordinal);
+        Assert.StartsWith("not set:", Check(results, "azure devops: done states").Detail, StringComparison.Ordinal);
     }
 
     [Fact]

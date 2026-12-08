@@ -77,9 +77,9 @@ public sealed class KnowledgeSystemApiTests
         var text = await PageAsync(ui, "system/pipeline");
 
         Assert.Contains("**Simple**", text);
-        Assert.Contains("| Implement | Implementer run | Files in the writable paths: src/**. |", text);
-        Assert.Contains("| Gate | Gate: build and tests |", text);
-        Assert.Contains("| Publish | Publish |", text);
+        Assert.Contains("| Build | Implementer run | Files in the writable paths: src/**. |", text);
+        Assert.Contains("| Approve | Gate: build and tests |", text);
+        Assert.Contains("| Approve | Publish |", text);
     }
 
     [Fact]

@@ -1,3 +1,7 @@
+---
+title: How schedules run (the Automations tab)
+sources: [762, 788]
+---
 # How schedules run (the Automations tab)
 
 An automation is a prompt with a trigger: a time (`repeat` daily, weekdays or days), a single date (`repeat` none) or
@@ -98,20 +102,24 @@ limit).
   switch it on and check it with Run now.
 - Expected cost: $0.2-0.4 a run.
 
-## GitHub intake (task 766)
+## GitHub intake (built-in, #891)
 
-The automation "GitHub intake" runs `autopilot intake github --project dev-autopilot` on weekdays at 08:00, so issues
-become tasks even while no pool run is going (`intake.github` is otherwise checked only inside an unattended pool run). It
-reports each new task by number and title, or that nothing was new; if the command fails the answer starts with `blocked`.
-Its prompt is `docs/schedules/github-intake.md`, and the same text is the template "GitHub intake" (`TEMPLATES`).
-
-- The command is on the allowed list of scheduled runs (`intake github`). Running it twice imports no issue twice
-  (`IntakeCommandTests.Imports_once_and_a_second_run_creates_none`).
-- How to turn it on: on the Automations tab of dev-autopilot, pick the template "GitHub intake", repeat weekdays, at 08:00,
-  model Sonnet 5.5, time limit 10 minutes. Save, switch it on and check it with Run now.
-- Expected cost: about $0.05 a run.
+The GitHub issue intake is a built-in automation (`github-intake`), not a prompt: it runs Autopilot's own code every
+`intake.github.intervalMinutes`, whether or not the pool runs. It exists while `intake.github.enabled` is on. It imports
+issues, triages the new and the untriaged `from-github` tasks within the daily agent-run budget, lets the pool master decide
+pool entry in Autopilot mode (with Undo), and leaves one Inbox report per run that found something. See
+`docs/GITHUB-INTAKE.md` and ADR 0101. The older prompt template "GitHub intake" (`docs/schedules/github-intake.md`) only runs
+the import and is not needed when the built-in one is on.
 
 ## Why imports start off
 
 Importing from the Claude app is a one-time copy. The Claude app task keeps running until the person turns it
 off there, so an imported schedule starts off and nothing runs twice.
+
+## The Claude app mirror
+
+Below the table, "Claude app tasks" lists the tasks of `.claude/autopilot-runs/automations.json` that are not
+imported yet, read only: schedule, on or off, next run, the last 10 runs and the last summary. Opening the tab never
+writes to the export. Every field is optional and a few alternative names are read; a field the export lacks shows as
+"not in the export", and a task without runs says "no runs in the export". An export older than 2 days (by its
+`exportedAt`, else by the file's modified time) shows a note.

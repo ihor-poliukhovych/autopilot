@@ -79,6 +79,15 @@ public sealed record KbProposal
     /// <summary>Version of the knowledge keeper prompt that made it; empty for a person's proposal or one stored before the column existed.</summary>
     public string KeeperPromptVersion { get; init; } = "";
 
+    /// <summary>The commit of the target file the proposal was written against; empty when unknown (older proposals).</summary>
+    public string BaseCommit { get; init; } = "";
+
+    /// <summary>1 for a new proposal; goes up by one with every clean refresh.</summary>
+    public int Revision { get; init; } = 1;
+
+    /// <summary>True when the proposal was accepted through "Edit and accept".</summary>
+    public bool Edited { get; init; }
+
     /// <summary>True when the proposal was stored as "needs a rewrite": it stays pending but has no Accept.</summary>
     public bool NeedsRewrite => RewriteReason.Length > 0;
 

@@ -56,8 +56,8 @@ public sealed class TaskSignalInboxTests
             using var connection = workspace.Open();
             var sql = Assert.Single(Db.Query(connection, r => r.GetString(0), "SELECT sql FROM sqlite_master WHERE name = 'inbox_signal_dismissals'"));
             Assert.Contains("UNIQUE (project_key, work_item_id, kind, head)", sql, StringComparison.Ordinal);
-            Assert.Empty(Db.Query(connection, r => r.GetString(0), "SELECT name FROM schema_version WHERE name LIKE '028-%'"));
-            Assert.NotNull(typeof(InboxSignalDismissals).Assembly.GetManifestResourceInfo("Autopilot.Core.Migrations.028-inbox-signal-dismissals.sql"));
+            Assert.Empty(Db.Query(connection, r => r.GetString(0), "SELECT name FROM schema_version WHERE name LIKE '032-%'"));
+            Assert.NotNull(typeof(InboxSignalDismissals).Assembly.GetManifestResourceInfo("Autopilot.Core.Migrations.032-inbox-signal-dismissals.sql"));
         }
         finally
         {

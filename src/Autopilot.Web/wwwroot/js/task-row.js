@@ -9,7 +9,7 @@ import { stepDots } from './stepdots.js';
  */
 
 /** What a person does at a stage, from the card's action label ("Answer" → "Answer the question"). */
-export const ACTION_TEXT = { 'Answer': 'Answer the question', 'Review draft': 'Review the draft', 'Review': 'Review the failure', 'Verify dev': 'Verify on dev', 'Verify prod': 'Verify in production' };
+export const ACTION_TEXT = { 'Answer': 'Answer the question', 'Review draft': 'Review the draft', 'Review': 'Review the failure', 'Verify on dev': 'Verify on dev', 'Verify in prod': 'Verify in production' };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = n => String(n).padStart(2, '0');
@@ -114,9 +114,11 @@ export function groupNode(o) {
   },
     chevronEl(id, group),
     h('span', { class: 'cg-name' }, h('span', { class: 'cc-n' }, `#${id}`), ' ', title, needChipEl(group)),
+    // Task 838: the bar is as wide as the step dots of a card; "1 of 3 done" is its tooltip and aria-valuetext, not text.
     h('span', { class: 'cg-sum', 'data-part': 'group-sum' },
-      h('span', { class: 'tt-prog', role: 'progressbar', title: `${group.done} of ${group.total} closed`, 'aria-valuemin': '0', 'aria-valuemax': String(group.total), 'aria-valuenow': String(group.done) },
-        h('s', {}, h('span', { style: `width:${pct}%` }))), `${group.done}/${group.total}`));
+      h('span', { class: 'tt-prog', role: 'progressbar', title: `${group.done} of ${group.total} done`, 'aria-valuetext': `${group.done} of ${group.total} done`,
+        'aria-valuemin': '0', 'aria-valuemax': String(group.total), 'aria-valuenow': String(group.done) },
+        h('s', {}, h('span', { style: `width:${pct}%` })))));
 }
 
 /** The container of a group's children: the thin guide line and the elbows are drawn by CSS on it. */

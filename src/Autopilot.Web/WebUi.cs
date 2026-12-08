@@ -67,7 +67,7 @@ public static class WebUi
         builder.Services.AddSingleton<ScheduleOperations>();
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
-        builder.Services.AddSingleton(_ => new IntakeOperations(options.IssueReader));
+        builder.Services.AddSingleton<IntakeOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<RunOperations>();
         builder.Services.AddSingleton<KbOperations>();
@@ -83,7 +83,7 @@ public static class WebUi
         guard.Use(app);
         app.Use(ErrorsToJson);
         EmbeddedSite.Use(app);
-        // An old project key (ADR 0060) is rewritten to the new one before routing, so every handler sees the real key.
+        // An old project key (ADR 0087) is rewritten to the new one before routing, so every handler sees the real key.
         app.Use(ProjectAliasRewrite(options));
         app.UseRouting();
         Endpoints.Map(app);
@@ -94,6 +94,7 @@ public static class WebUi
     public static async Task RunAsync(WebUiOptions options, Action<UiStart> started, CancellationToken ct)
     {
         var app = Build(options);
+        new WorkspaceHistory(options.Workspace.Root).EnsureAtStart();
         try { new ProjectRegistry(options.Workspace).RenameLegacyDisplayNames(); }
         catch (Exception ex) when (ex is Autopilot.Core.Workspace.WorkspaceException or Microsoft.Data.Sqlite.SqliteException or IOException)
         {
@@ -108,6 +109,8 @@ public static class WebUi
         _ = Task.Run(() => WarmUp(app), CancellationToken.None);
         // Events that automations wait for (a label, a finished pool run, a failed task run) are looked for every minute.
         _ = Task.Run(() => new ScheduleEventWatcher(options).RunAsync(ct), CancellationToken.None);
+        // A new triage prompt version makes stored triages stale: one job triages the stale questions again (task 842).
+        _ = Task.Run(() => new AutoRetriageWatcher(options, app.Services.GetRequiredService<ProjectScopes>()).CheckAsync(ct), CancellationToken.None);
         try
         {
             await app.WaitForShutdownAsync(ct).ConfigureAwait(false);
@@ -215,7 +218,14 @@ public static class WebUi
             }
 
             context.Response.StatusCode = status;
-            await context.Response.WriteAsJsonAsync(new { error = problems[0], problems }).ConfigureAwait(false);
+            if (ex is NotFoundException { Url: { } url })
+            {
+                await context.Response.WriteAsJsonAsync(new { error = problems[0], problems, url }).ConfigureAwait(false);
+            }
+            else
+            {
+                await context.Response.WriteAsJsonAsync(new { error = problems[0], problems }).ConfigureAwait(false);
+            }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
         {

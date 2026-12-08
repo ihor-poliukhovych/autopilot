@@ -78,7 +78,8 @@ public sealed record GateReport(
     bool TestCountsKnown,
     GateReportEvidence Evidence,
     IReadOnlyList<GateFinding>? Warnings = null,
-    GateReportApproval? Approval = null)
+    GateReportApproval? Approval = null,
+    IReadOnlyList<GateLimitLine>? Limits = null)
 {
     public const string FileName = "gate.json";
 
@@ -165,7 +166,8 @@ public sealed record GateReport(
             decision.Warnings,
             GateReportApproval.From(
                 ApprovalTierClassifier.Classify(files.Select(f => f.Path).Concat(files.Where(f => f.OldPath is not null).Select(f => f.OldPath!)), config),
-                (evidence?.Review?.Findings.Count ?? 0) > 0))
+                (evidence?.Review?.Findings.Count ?? 0) > 0),
+            decision.Limits)
         {
             NotBuiltOrTested = tests?.NotRun,
             TestsCutOff = tests?.TestsCutOff ?? false,
@@ -244,6 +246,11 @@ public sealed record GateReport(
         text.AppendLine("|---|---|");
         text.AppendLine($"| Files changed | {FilesChanged}{BinaryNote()} |");
         text.AppendLine($"| Lines changed outside tests | {N(SourceLinesChanged)} |");
+        foreach (var limit in Limits ?? [])
+        {
+            text.AppendLine($"| Limit | {limit.Text} |");
+        }
+
         text.AppendLine($"| Size class | {SizeClassName} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
         text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");

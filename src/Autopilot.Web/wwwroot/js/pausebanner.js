@@ -5,6 +5,7 @@ import { signInButton, signInGuide } from './claudeaccount.js';
 // The banner under the site header while a pool is paused because of the Claude Code account (D-063): the account,
 // the reset time as HH:mm, a countdown, "Resume now" and "Sign in with another account". Hidden otherwise.
 // A usage limit ends at a known time. A sign-in error has no countdown: it waits for a person.
+// The Pool page hides it (#858): its state line already says the pause and holds the one Resume and the one Sign in.
 
 const REFRESH_MS = 15000;
 const two = n => String(n).padStart(2, '0');
@@ -88,6 +89,7 @@ export function pauseBannerView({ entry, onPage = true, now = () => new Date(), 
 export function pauseBanner({ host, api = { get, post }, now = () => new Date(), every = REFRESH_MS,
   setTimer = setInterval, clearTimer = clearInterval }) {
   let key = null;
+  let off = false;
   let view = null;
   let shown = '';
   let email = null;
@@ -108,10 +110,11 @@ export function pauseBanner({ host, api = { get, post }, now = () => new Date(),
 
   async function refresh() {
     const mine = ++latest;
+    if (off) { hide(); return; }
     let list = null;
     try { list = await api.get('/pauses'); } catch { /* signed out or the server restarts: show nothing */ }
     if (mine !== latest) return;
-    const entry = pickPause(list, key);
+    const entry = off ? null : pickPause(list, key); // the page may have changed while the read was out
     if (!entry) { hide(); return; }
     const signature = JSON.stringify([entry.key, entry.pause, key === entry.key]);
     if (signature !== shown) {
@@ -120,8 +123,8 @@ export function pauseBanner({ host, api = { get, post }, now = () => new Date(),
         entry, onPage: key === entry.key, now,
         onResume: async () => {
           try {
-            await api.post(`/projects/${encodeURIComponent(entry.key)}/pool/resume`);
-            toast('Pause lifted. If no pool run is working, start it with Run pool.');
+            const r = await api.post(`/projects/${encodeURIComponent(entry.key)}/pool/resume`);
+            toast(r?.message || 'Pause lifted.');
             await refresh();
           } catch (e) { toast(e.message, true); }
         },
@@ -144,7 +147,13 @@ export function pauseBanner({ host, api = { get, post }, now = () => new Date(),
   const tick = () => { if (view) view.update(now()); };
   return {
     refresh, tick,
-    setPage(next) { key = next; return refresh(); },
+    /** Names the open project (null on other pages); `hidden` keeps the banner away on this page (the Pool page). */
+    setPage(next, { hidden = false } = {}) {
+      key = next;
+      off = hidden;
+      if (off) { latest++; hide(); return Promise.resolve(); }
+      return refresh();
+    },
     start() { this.stop(); timers = [setTimer(tick, 1000), setTimer(refresh, every)]; },
     stop() { for (const t of timers) clearTimer(t); timers = []; },
   };

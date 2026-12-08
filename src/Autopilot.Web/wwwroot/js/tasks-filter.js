@@ -1,20 +1,23 @@
 import { stepsOf, lastOf } from './tasks-table.js';
+import { stepName as stepNameOf, stepNames, currentName } from './stepnames.js';
+import { isUngrouped } from './tree.js';
 
 /**
  * The filters of the Tasks page (#572), applied in the page to the list it already loaded (every open task and the
  * tree), so a chip or a search sends no request. Groups are kept when a task inside them matches.
- * A filter is { state: [], triage: [], step: [], label: [], parent: [], q: '' }; an empty list means "all".
+ * A filter is { state: [], triage: [], step: [], label: [], parent: [], q: '', pool: false }; an empty list means "all",
+ * and `pool` keeps only the tasks in the pool queue (the "In the pool" tab of the triage filter, #860).
  */
 export const TRIAGE = [['needs-human', 'Needs you'], ['agent-ready', 'Ready'], ['not-triaged', 'Not triaged'], ['stale', 'Triaged under older rules']];
 export const NO_GROUP = 'none';
 const DEPENDS = /^depends-on[:-](\S+)$/i;
 
-export const emptyFilter = () => ({ state: [], triage: [], step: [], label: [], parent: [], q: '' });
+export const emptyFilter = () => ({ state: [], triage: [], step: [], label: [], parent: [], q: '', pool: false });
 /** The page opens on the open tasks (the design's STATE Open chip); Clear goes back to this. */
 export const defaultFilter = () => ({ ...emptyFilter(), state: ['open'] });
-export const isFiltered = f => !!(f.q || f.state.length || f.triage.length || f.step.length || f.label.length || f.parent.length);
+export const isFiltered = f => !!(f.q || f.pool || f.state.length || f.triage.length || f.step.length || f.label.length || f.parent.length);
 /** True when the filter differs from the default, so Clear has something to clear. */
-export const isChanged = f => JSON.stringify({ ...f, q: f.q || '' }) !== JSON.stringify(defaultFilter());
+export const isChanged = f => JSON.stringify({ ...f, q: f.q || '', pool: !!f.pool }) !== JSON.stringify(defaultFilter());
 
 /** The labels shown as chips (a depends-on label is shown as "Depends on" instead) and the tasks it depends on. */
 export const plainLabels = labels => (labels || []).filter(l => !DEPENDS.test(l));
@@ -31,9 +34,10 @@ export function triageKeys(item) {
 
 /** The step a task is at, by name: the current (or failed) dot of its card, "Done", or "Not started". */
 export function stepName(entry, cards = {}, jobs = {}) {
-  if (entry.node && entry.node.closed) return 'Done';
+  const doneName = (((cards[entry.id] || {}).dots || []).find(d => d.id === 'done') || {}).step || stepNameOf('done');
+  if (entry.node && entry.node.closed) return doneName;
   const s = stepsOf(cards[entry.id], jobs[entry.id]);
-  if (s.stage === 'Done' || s.stage === 'Not started') return s.stage;
+  if (s.stage === doneName || s.stage === 'Not started') return s.stage;
   return s.stage.split(' · ')[0];
 }
 
@@ -48,6 +52,7 @@ export function taskEntries(tree, items) {
   const groups = new Set();
   const walk = (nodes, parent) => {
     for (const n of nodes || []) {
+      if (isUngrouped(n)) { walk(n.children, NO_GROUP); continue; } // not a task and not a group of the filters
       if (n.counts) { groups.add(String(n.id)); walk(n.children, String(n.id)); continue; }
       const id = String(n.id);
       seen.add(id);
@@ -85,9 +90,11 @@ export function matches(entry, f, cards, jobs) {
   const closed = !!(entry.node && entry.node.closed);
   if (!any(f.state, [closed ? 'closed' : 'open'])) return false;
   if (!any(f.triage, entry.item ? triageKeys(entry.item) : [])) return false;
-  if (!any(f.step, [stepName(entry, cards, jobs)])) return false;
+  // A saved filter that holds an old step name (Qualify, Implement...) selects the step it is now.
+  if (!any(f.step.map(currentName), [stepName(entry, cards, jobs)])) return false;
   if (!any(f.label, plainLabels(entry.item && entry.item.labels))) return false;
   if (!any(f.parent, [entry.parent])) return false;
+  if (f.pool && !(entry.item && entry.item.inPool)) return false;
   return found(entry, f);
 }
 
@@ -99,7 +106,8 @@ export function chipOptions(entries, groups, cards, jobs) {
   const steps = count(entries.map(e => stepName(e, cards, jobs)));
   const labels = count(entries.flatMap(e => plainLabels(e.item && e.item.labels)));
   const parents = count(entries.map(e => e.parent));
-  const ORDER = ['Not started', 'Start', 'Qualify', 'Plan', 'Implement', 'Gate', 'Review', 'Merge', 'Done'];
+  // The order is the server's: Not started first, then the steps as the cards' dots (the Core registry) list them.
+  const ORDER = ['Not started', ...stepNames(cards)];
   const rank = s => { const i = ORDER.indexOf(s); return i < 0 ? 50 : i; };
   return {
     state: [['open', 'Open'], ['closed', 'Closed']].map(([value, text]) => ({ value, text, count: states.get(value) || 0 })),
@@ -139,5 +147,6 @@ export function sortNodes(nodes, sort, byId, cards, jobs) {
   const dir = sort.dir === 'desc' ? -1 : 1;
   const key = n => sortKey(sort.key, String(n.id), byId[String(n.id)], cards[String(n.id)], jobs[String(n.id)]);
   return [...nodes].map(n => (n.children && n.children.length ? { ...n, children: sortNodes(n.children, sort, byId, cards, jobs) } : n))
-    .sort((a, b) => (key(a) - key(b)) * dir || (Number(a.id) - Number(b.id)));
+    // Ungrouped stays the last row whatever the column and direction.
+    .sort((a, b) => (isUngrouped(a) - isUngrouped(b)) || (key(a) - key(b)) * dir || (Number(a.id) - Number(b.id)));
 }

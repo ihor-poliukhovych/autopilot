@@ -10,6 +10,21 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
 {
     /// <summary>The stored images the description refers to (see <see cref="Tasks.TaskAttachments"/>); null or empty: none.</summary>
     public IReadOnlyList<WorkItemImage>? Images { get; init; }
+
+    /// <summary>
+    /// True when the tracker says the work is finished: the item's state is one of the done states the project configured
+    /// for its tracker (ADR 0078). Such an item can still be opened, but it is not triaged and the pool does not run it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Finished { get; init; }
+
+    /// <summary>The id of the item's parent in the tracker (an epic or a feature); null when it has none or the source does not say.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ParentId { get; init; }
+
+    /// <summary>The tracker's type of the item in lower case ("epic", "feature", "bug"); null when the source does not say.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ItemType { get; init; }
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
@@ -40,7 +55,10 @@ public enum RiskLevel
 /// for a review after every slice instead of once after the last. <paramref name="AcceptanceTests"/> are the person's
 /// own acceptance tests, passed through unchanged; <paramref name="AcceptanceCriteria"/> are always triage's own.
 /// <paramref name="OptionActions"/> says, for each option, what saving it does (see <see cref="Tasks.OptionAction"/>);
-/// null or a missing entry means keep.
+/// null or a missing entry means keep. <paramref name="OptionProjects"/> says, for each option, the related project (a key of the
+/// project's <c>related</c> list) whose task a <c>close-and-follow-up</c> option creates; an empty entry means a task for a person here.
+/// <paramref name="TaskPaths"/> are the globs this one task may change, set only when the
+/// task text clearly limits the change (ADR 0061); the merge gate rejects a change outside them. Null or empty means no limit.
 /// </summary>
 public sealed record TriageResult(
     TriageLabel Label,
@@ -55,7 +73,9 @@ public sealed record TriageResult(
     bool ReviewEachSlice = false,
     IReadOnlyList<string>? AcceptanceTests = null,
     bool AlreadyDone = false,
-    IReadOnlyList<string>? OptionActions = null)
+    IReadOnlyList<string>? OptionActions = null,
+    IReadOnlyList<string>? TaskPaths = null,
+    IReadOnlyList<string>? OptionProjects = null)
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
@@ -94,6 +114,19 @@ public interface IWorkItemSource
 
     /// <summary>Stores the triage outcome where a person can see it (a file, a tag, a comment).</summary>
     Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct);
+}
+
+/// <summary>
+/// A source that knows the parents of its items (ADR 0094). The parents are read only and never listed as open work:
+/// they only become group rows of the task tree.
+/// </summary>
+public interface IWorkItemGroups
+{
+    /// <summary>
+    /// The ancestors (parent, its parent and so on) of <paramref name="items"/> that are not among them, each with its
+    /// own <see cref="WorkItem.ParentId"/>. Reads the tracker, writes nothing.
+    /// </summary>
+    Task<IReadOnlyList<WorkItem>> ListAncestorsAsync(IReadOnlyList<WorkItem> items, CancellationToken ct);
 }
 
 // ---------- Agent runs ----------
@@ -269,7 +302,8 @@ public sealed record ReviewResult(
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Notes = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<DroppedFinding>? Dropped = null,
-    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null);
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? PreExisting = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<Autopilot.Core.Review.EarlierFindingStatus>? EarlierStatuses = null);
 
 /// <summary>The implementer's self-review. <paramref name="AcceptanceTestResults"/> is its status per acceptance test (null: none given).</summary>
 public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatProveIt, IReadOnlyList<string> Doubts, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AtResult>? AcceptanceTestResults = null)
@@ -339,7 +373,7 @@ public sealed record Evidence(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Pipeline.DeltaEvidence? Delta { get; init; }
 
-    /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0061). Null when unknown.</summary>
+    /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0088). Null when unknown.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? Labels { get; init; }
 

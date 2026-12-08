@@ -49,3 +49,7 @@ still runs the full commands (unchanged).
 - Skip tests for docs only in the gate: the slice and conflict checks would still run the full suite.
 - Treat docs as "no project" and keep the full fallback: it is the behaviour the task asked to remove.
 - Select projects from the committed diff only: an uncommitted slice would then be checked with a wrong or empty set.
+
+## Note (merge of the integration branch into main)
+
+The check after a resolved conflict runs the build only (ADR 0069), so the clause "The check after a resolved conflict uses it too" no longer applies: no test command runs there.

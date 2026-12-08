@@ -4,6 +4,9 @@ export const pipelineHref = (key, busy) => `#/p/${encodeURIComponent(key)}/pipel
 /** Pipeline with one task selected in the detail panel. */
 export const pipelineTaskHref = (key, id) => `#/p/${encodeURIComponent(key)}/pipeline/${encodeURIComponent(id)}`;
 
+/** Pipeline with one task selected and its jobs and live log in view (#858). */
+export const pipelineLogHref = (key, id) => `${pipelineTaskHref(key, id)}/log`;
+
 /** An old Runs address (#/p/<key>/runs, /runs/<id>, /run/<id>): the Runs pages are gone (D-056). */
 export const isOldRuns = tab => tab === 'runs' || tab === 'run';
 

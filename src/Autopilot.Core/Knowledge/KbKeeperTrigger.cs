@@ -55,7 +55,7 @@ public sealed class WorkspaceKbKeeperRunLog(WorkspaceSettings settings, string p
 /// The agent runs the keeper may use: the pool's budget of <c>maxAgentRuns</c> in 24 hours. A run it allows is counted
 /// in the pool's agent run table, so the pool and the keeper share one budget. Without a limit every run is allowed.
 /// </summary>
-public sealed class PoolAgentRunBudget(PoolStateStore state, int? maxAgentRuns, TimeProvider clock) : IAgentRunBudget
+public sealed class PoolAgentRunBudget(PoolStateStore state, int? maxAgentRuns, TimeProvider clock, string runKind = PoolAgentRunBudget.RunKind) : IAgentRunBudget
 {
     public const string RunKind = "keeper";
 
@@ -67,7 +67,7 @@ public sealed class PoolAgentRunBudget(PoolStateStore state, int? maxAgentRuns, 
             return false;
         }
 
-        state.CountAgentRun(null, RunKind, now);
+        state.CountAgentRun(null, runKind, now);
         return true;
     }
 }

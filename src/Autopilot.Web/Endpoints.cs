@@ -22,10 +22,16 @@ public sealed record TextBody(string? Text);
 /// <summary>Which task signal to dismiss: its kind and its head (null when it had none).</summary>
 public sealed record SignalDismissBody(string? Kind, string? Head = null);
 
+/// <summary>The optional body of a master review: the one question to review; without it, all eligible ones.</summary>
+public sealed record MasterReviewBody(string? Id);
+
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
 public sealed record AnswerBody(string? Text, int? Option = null);
 
 public sealed record IdBody(string? Id);
+
+/// <summary>The body of "verified on dev / prod" (task 852): <c>stage</c> is "dev" or "prod".</summary>
+public sealed record VerifyBody(string? Stage);
 
 public sealed record ParentBody(int? ParentId);
 
@@ -34,6 +40,10 @@ public sealed record GroupingBody(Autopilot.Core.Tasks.GroupChoice[]? Groups);
 public sealed record MoveBody(int Position);
 
 public sealed record LimitBody(int? Limit, bool? Resume = null, string? Release = null);
+
+public sealed record LinkBody(string? Task, string? DependsOn, string? Reason);
+
+public sealed record LinksBody(IReadOnlyList<LinkBody>? Links);
 
 public sealed record ScheduleBody(string? At, int? Limit, bool Confirmed, string? Repeat = null, string? Until = null, bool? Unattended = null);
 
@@ -61,6 +71,7 @@ internal static class Endpoints
 {
     public static void Map(WebApplication app)
     {
+        KbUpdateFlow.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Autopilot.Web.Knowledge");
         var api = app.MapGroup("/api");
 
         api.MapGet("/state", (WebUiOptions o) =>
@@ -111,6 +122,8 @@ internal static class Endpoints
         api.MapGet("/wizard/clone/{id}", (string id, CloneJobs c) => c.Get(id) is { } view ? Results.Ok(view) : Results.NotFound(new { error = "There is no such clone." }));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
         api.MapGet("/pipelines", () => PipelineChoices.Build(null));
+        // The step names, their order and the old names that read as them: the one list the scripts use (task 635, ADR 0095).
+        api.MapGet("/pipeline/steps", () => PipelineSteps.Registry());
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
         api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>
@@ -172,7 +185,7 @@ internal static class Endpoints
         project.MapGet("/notifications", (string key, ProjectScopes p, NotificationOperations n) => n.Get(p.Get(key)));
         project.MapPut("/notifications", (string key, WebhookChangeBody b, ProjectScopes p, NotificationOperations n) => n.Save(p.Get(key), b));
         project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
-        project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i) => i.Save(p.Get(key), b));
+        project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
         project.MapGet("/repo-assets",(string key, ProjectScopes p) => SetupService.RepoAssetsOf(p.Get(key).Project.RepositoryFolder));
         project.MapPost("/setup/naming-check", (string key, ProjectDraft draft, ProjectScopes p, SetupService s, CancellationToken ct) =>
@@ -255,6 +268,8 @@ internal static class Endpoints
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
         });
+        tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            new { labels = await t.VerifyAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false) });
         tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
@@ -286,6 +301,12 @@ internal static class Endpoints
             var inbox = await t.InboxAsync(scope, ct, selected).ConfigureAwait(false);
             return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct).ConfigureAwait(false) };
         });
+        // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
+        project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
+        project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
+        project.MapGet("/inbox/master-review", (string key, ProjectScopes p, TaskOperations t) => t.MasterReviewState(p.Get(key)));
+        project.MapPost("/inbox/master-review", (string key, MasterReviewBody? b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.StartMasterReviewAsync(p.Get(key), b?.Id, ct));
+        project.MapGet("/inbox/report/{id}", (string key, string id, ProjectScopes p) => TaskOperations.InboxReport(p.Get(key), id));
         project.MapGet("/inbox/answered", (string key, bool? all, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAnsweredAsync(p.Get(key), ct, all == true));
 
         // The last deliveries of the sync.onChange command, newest first (the project Settings page).
@@ -301,9 +322,19 @@ internal static class Endpoints
         kb.MapGet("/", (string key, ProjectScopes p, KbOperations k, CancellationToken ct) => k.PendingAsync(p.Get(key), ct));
         kb.MapPost("/{id:long}/accept", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.AcceptAsync(p.Get(key), id, ct));
         kb.MapPost("/{id:long}/reject", (string key, long id, ProjectScopes p, KbOperations k) => k.Reject(p.Get(key), id));
+        kb.MapPost("/{id:long}/refresh", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.RefreshAsync(p.Get(key), id, ct));
+        kb.MapGet("/{id:long}/edit", (string key, long id, ProjectScopes p, KbOperations k, CancellationToken ct) => k.EditAsync(p.Get(key), id, ct));
+        kb.MapPost("/{id:long}/edit-accept", (string key, long id, EditAcceptBody b, ProjectScopes p, KbOperations k, CancellationToken ct) => k.EditAcceptAsync(p.Get(key), id, b.Text, b.Version, ct));
 
         // ----- knowledge base: reads show what is pending in the kb/updates pull request (ADR 0030) -----
-        project.MapGet("/kb/tree", (string key, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Tree(v.Scope)));
+        // The tree also carries the proposals count, so the page draws its list from one request. refresh=true is the page's
+        // "Check the pull request again": the view is computed anew and the pull request host is asked.
+        project.MapGet("/kb/tree", async (string key, bool? refresh, ProjectScopes p, KbOperations k, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var view = await KbUpdateFlow.ViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
+            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At));
+        });
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
@@ -346,6 +377,9 @@ internal static class Endpoints
         pool.MapPost("/{id}/move", (string key, string id, MoveBody b, ProjectScopes p, PoolOperations o) => new { moved = o.Move(p.Get(key), id, b.Position) });
         pool.MapPost("/run", (string key, LimitBody b, ProjectScopes p, PoolOperations o) => new { pid = o.RunNow(p.Get(key), b.Limit, b.Resume ?? false, b.Release) });
         pool.MapPost("/group/{id:int}/run", (string key, int id, LimitBody? b, ProjectScopes p, PoolOperations o) => new { pid = o.RunGroup(p.Get(key), id, b?.Limit, b?.Resume ?? false, b?.Release) });
+        pool.MapPost("/group/{id:int}/link-plan", (string key, int id, ProjectScopes p, PoolOperations o) => o.StartLinkPlan(p.Get(key), id));
+        pool.MapGet("/group/{id:int}/link-plan/{token}", (string key, int id, string token, ProjectScopes p, PoolOperations o) => o.LinkPlan(p.Get(key), id, token));
+        pool.MapPost("/group/{id:int}/links", (string key, int id, LinksBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ApplyLinksAsync(p.Get(key), id, b.Links, ct));
         pool.MapGet("/group/{id:int}/summary", (string key, int id, ProjectScopes p, PoolOperations o) => o.GroupSummary(p.Get(key), id));
         pool.MapGet("/schedule",(string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ShowAsync(p.Get(key), ct));
         pool.MapPost("/schedule/plan", (string key, ScheduleBody b, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
@@ -366,9 +400,10 @@ internal static class Endpoints
         pool.MapPost("/parked/{id}/close-done", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, true) });
         pool.MapPost("/parked/{id}/close-not-needed", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, false) });
         pool.MapPost("/parked/{id}/take", (string key, string id, ProjectScopes p, PoolOperations o) => new { taken = o.TakeParked(p.Get(key), id) });
+        pool.MapPost("/slots/{taskId}/stop", (string key, string taskId, ProjectScopes p, PoolOperations o) => new { stopped = o.StopSlot(p.Get(key), taskId) });
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });
         pool.MapPost("/pause", (string key, PoolPauseBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), b?.Now is true, ct));
-        pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o) => new { resumed = o.Resume(p.Get(key)) });
+        pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
         pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false) });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
@@ -451,6 +486,21 @@ internal static class Endpoints
         project.MapGet("/logs/files", (string key, string? dir, ProjectScopes p) =>
             LogFiles.List(Path.Combine(p.Get(key).DataFolder, "out"), dir));
         project.MapPost("/jobs/{id}/stop", (string key, string id, ProjectScopes p, RunOperations r) => new { stopped = r.Stop(p.Get(key), id) });
+
+        // ----- settings: the git history of the settings file (read only; restoring is 'autopilot workspace restore') -----
+        project.MapGet("/settings/history", (string key, int? limit, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var history = new WorkspaceHistory(scope.Workspace.Root);
+            var status = history.Status();
+            var commits = history.List(scope.Project.Key, Math.Clamp(limit ?? 20, 1, 100));
+            return new
+            {
+                versioned = status.Versioned,
+                reason = status.Reason,
+                commits = commits.Select(c => new { c.Hash, c.ShortHash, time = c.When, c.Message, diff = history.DiffOfCommit(c.Hash, scope.Project.Key) }),
+            };
+        });
 
         // ----- settings: context documents -----
         project.MapGet("/context", (string key, ProjectScopes p) => p.Get(key).Settings.ListContextFiles());

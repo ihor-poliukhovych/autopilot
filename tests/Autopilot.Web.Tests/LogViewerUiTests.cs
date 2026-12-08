@@ -27,7 +27,7 @@ public sealed class LogViewerUiTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = u => globalThis.__get(u); export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js","task-row.js", "stepdots.js", "taskquestions.js", "logviewer.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "stepnames.js", "taskquestions.js", "nextbar.js", "logviewer.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), PipelineRunStepsTests.FakeDom + Setup + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -107,7 +107,7 @@ public sealed class LogViewerUiTests
     {
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
-            const block = logBlock([{ stage: 'Implement', lines: [
+            const block = logBlock([{ stage: 'Build', lines: [
               { time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', logDir: 'runs/7/1-implementer' },
               { time: 'b', actor: 'implementer round 2', state: 'failed', message: 'build failed', problem: true, logDir: 'runs/7/2-implementer' } ] }],
               { key: 'demo', taskId: '7' });
@@ -119,8 +119,9 @@ public sealed class LogViewerUiTests
         if (r is not { } v) return;
         Assert.DoesNotContain("prominent", v.GetProperty("ok").GetString(), StringComparison.Ordinal);
         Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
-        Assert.Contains("prominent", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("outline", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        // #854: the .bt family, red outline for a failed step, a quiet text button for the others.
+        Assert.Contains("bt dz", v.GetProperty("failed").GetString(), StringComparison.Ordinal);
+        Assert.Contains("bt g", v.GetProperty("ok").GetString(), StringComparison.Ordinal);
         Assert.Equal([1], v.GetProperty("inReason").EnumerateArray().Select(x => x.GetInt32()));
     }
 
@@ -132,7 +133,7 @@ public sealed class LogViewerUiTests
             const item = { id: '7', title: 't' };
             const none = { log: [], cost: { rows: [] }, live: false };
             const line = pipelineEmpty(item, none, []);
-            const withLog = pipelineEmpty(item, { ...none, log: [{ stage: 'Qualify', lines: [{ actor: 'triage' }] }] }, []);
+            const withLog = pipelineEmpty(item, { ...none, log: [{ stage: 'Triage', lines: [{ actor: 'triage' }] }] }, []);
             const withRun = pipelineEmpty({ ...item, lastRun: { id: 1 } }, none, []);
             const withJob = pipelineEmpty(item, none, [{ job: { id: 'j', workItemId: '7' } }]);
             const withCost = pipelineEmpty(item, { ...none, cost: { rows: [{}] } }, []);

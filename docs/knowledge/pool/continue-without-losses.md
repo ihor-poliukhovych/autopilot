@@ -3,7 +3,7 @@ title: Continuing after a conflict or a stopped slice review
 kind: feature
 tags: [pool, restart, merge-conflict, slices, review]
 status: current
-updated: 2026-12-06
+updated: 2026-12-07
 sources: [pool-restarts-2026-12-01]
 roles: [implementer, reviewer]
 ---
@@ -15,13 +15,13 @@ unfinished (D-065).
 
 - **Conflict.** The same resolver as before the gate runs on the kept branch. Agent that cannot run (limit,
   sign-in): the attempt fails, the branch it made is deleted, `<branch>-attempt-N` and the checkpoint stay.
-  Failed build or test after a resolved conflict: a retry finding, never a clean start, because the kept work may
-  have been unfinished.
+  Failed build after a resolved conflict: a retry finding, never a clean start, because the kept work may
+  have been unfinished. Tests are not run there: the gate runs them on the same tree (ADR 0069).
 - **Slice review.** The slice marker is committed before the review, so the open review is in the checkpoint
   (`RunCheckpoint.SliceReview`). It is cleared when the reviewer approves, the fix is kept or undone, or the next
   slice is committed.
 
-## Where an attempt starts (ADR 0059, task 793)
+## Where an attempt starts (ADR 0086, task 793)
 
 Task 685 (3 to 6 Dec 2026) kept continuing an old 13-file branch after the pool master had rewritten it as a docs-only
 task. Four rules came out of it.
@@ -34,6 +34,7 @@ task. Four rules came out of it.
   checked against the task's paths (`Paths:` line, else triage `writePaths`). A file outside them: no merge; the branch is
   rebuilt from base with only the allowed files' changes, and the log names the dropped files
   (`RebuildWithoutOutsideFilesAsync`).
+  The task's own Spec mockup, `docs/design/task-<id>-mockup.html` for this id only, is always kept (task 856).
 - **A red base is not an attempt.** A failed post-merge test run (`CheckAfterMergeAsync`) whose failed tests match no
   touched file is run once on a clean base worktree (`<id>-base-check`). The same failure there parks the task with
   `ParkCode.BaseRed`; otherwise the failure counts as before. The match is by name and only reads `Failed <name>` lines.

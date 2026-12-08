@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Workspace;
 
-/// <summary>What a rename moves: the folder and the number of rows per table (ADR 0060).</summary>
+/// <summary>What a rename moves: the folder and the number of rows per table (ADR 0087).</summary>
 public sealed record ProjectRenamePlan(
     string OldKey,
     string NewKey,
@@ -126,6 +126,11 @@ public sealed class ProjectRename(Workspace workspace, Func<int, bool>? isProces
             }
 
             throw;
+        }
+
+        if (plan.FolderExists)
+        {
+            new WorkspaceHistory(workspace.Root).RecordRename(oldKey, newKey);
         }
 
         return plan;

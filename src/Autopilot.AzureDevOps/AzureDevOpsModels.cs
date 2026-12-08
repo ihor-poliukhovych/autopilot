@@ -16,7 +16,10 @@ public static class WorkItemFields
 
     public const string IterationPath = "System.IterationPath";
 
-    public static IReadOnlyList<string> All { get; } = [Id, Title, Description, AcceptanceCriteria, Tags, State, WorkItemType, AssignedTo, IterationPath];
+    /// <summary>The id of the parent work item: the target of the link type <c>System.LinkTypes.Hierarchy-Reverse</c>.</summary>
+    public const string Parent = "System.Parent";
+
+    public static IReadOnlyList<string> All { get; } = [Id, Title, Description, AcceptanceCriteria, Tags, State, WorkItemType, AssignedTo, IterationPath, Parent];
 }
 
 /// <summary>A work item as returned by the batch endpoint: id, revision and the requested fields.</summary>
@@ -24,6 +27,10 @@ public sealed record AdoWorkItem(int Id, int Rev, IReadOnlyDictionary<string, Js
 {
     public string? GetString(string field) =>
         Fields.TryGetValue(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    /// <summary>A whole-number field such as System.Parent, or null when it is missing.</summary>
+    public int? GetInt(string field) =>
+        Fields.TryGetValue(field, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
 
     /// <summary>The display name of an identity field such as System.AssignedTo, or null.</summary>
     public string? GetIdentityName(string field) =>

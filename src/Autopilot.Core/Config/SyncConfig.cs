@@ -4,6 +4,72 @@ namespace Autopilot.Core.Config;
 public sealed record SyncConfig
 {
     public SyncOnChangeConfig OnChange { get; init; } = new();
+
+    public SyncWriteBackConfig WriteBack { get; init; } = new();
+}
+
+/// <summary>
+/// <c>sync.writeBack</c>: what Autopilot itself writes to the tracker item of a task (its external id) at each listed
+/// event: a comment from a template, a tag, a state. Off by default; <c>preview</c> records what would be written and
+/// sends nothing (ADR 0073).
+/// </summary>
+public sealed record SyncWriteBackConfig
+{
+    /// <summary>One of <see cref="WriteBackModes.All"/>.</summary>
+    public string Mode { get; init; } = WriteBackModes.Off;
+
+    /// <summary>The rule of each event; the key is one of <see cref="SyncEvents.All"/>. An event without a rule writes nothing.</summary>
+    public IReadOnlyDictionary<string, WriteBackRule> Events { get; init; } = new Dictionary<string, WriteBackRule>();
+
+    public bool Enabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && Events is { Count: > 0 };
+
+    public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The rule of an event, or null when write-back is off or the event has no rule with something to write.</summary>
+    public WriteBackRule? RuleFor(string syncEvent)
+    {
+        if (!Enabled)
+        {
+            return null;
+        }
+
+        var rule = Events.FirstOrDefault(e => string.Equals(e.Key, syncEvent, StringComparison.OrdinalIgnoreCase)).Value;
+        return rule is { IsEmpty: false } ? rule : null;
+    }
+}
+
+/// <summary>What one event writes. A part that is null or blank is left alone.</summary>
+public sealed record WriteBackRule
+{
+    /// <summary>The comment text. Placeholders in braces are listed in <see cref="WriteBackPlaceholders.All"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Comment { get; init; }
+
+    /// <summary>A tag (label) to add when the item does not have it yet.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Tag { get; init; }
+
+    /// <summary>The state to move the item to, by the tracker's exact state name.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? State { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsEmpty => string.IsNullOrWhiteSpace(Comment) && string.IsNullOrWhiteSpace(Tag) && string.IsNullOrWhiteSpace(State);
+}
+
+public static class WriteBackModes
+{
+    public const string Off = "off";
+    public const string Preview = "preview";
+    public const string On = "on";
+
+    public static IReadOnlyList<string> All { get; } = [Off, Preview, On];
+}
+
+/// <summary>The placeholders a write-back comment may use, written in braces: <c>{pullRequest}</c>.</summary>
+public static class WriteBackPlaceholders
+{
+    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason"];
 }
 
 /// <summary>

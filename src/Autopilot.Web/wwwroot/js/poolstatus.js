@@ -1,5 +1,7 @@
 // What the Pool page says about a pool run, worked out from the pool status the API sends.
 // Pure functions: no DOM, no network, no clock unless one is passed in. The page and the tests share them.
+import { isPersonPause } from './poolrun.js';
+import { stepIdOf, stepName } from './stepnames.js';
 
 /** Rows the queue shows before "Show N more". */
 export const QUEUE_CAP = 5;
@@ -35,6 +37,17 @@ const SUB_TEXT = {
 };
 
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many ?? one + 's'}`;
+
+/**
+ * True when the run is paused because the Claude subscription's usage limit was reached: the run records that as an
+ * infrastructure pause, and only the detail of its newest pause event (or the pause record) names the usage limit.
+ */
+export function usageLimitPause(status) {
+  if (/usage limit/i.test(status?.pause?.reason ?? '')) return true;
+  if (status?.subStatus !== 'PausedInfrastructure') return false;
+  const last = [...(status?.timeline ?? [])].reverse().find(e => e.event === 'PauseInfrastructure');
+  return /usage limit/i.test(last?.detail ?? '');
+}
 
 /** The queue rows (status.queue) that wait for the person, counted by readiness word. */
 export function readinessCounts(queue) {
@@ -223,7 +236,7 @@ export function subChips(status) {
     for (const c of readinessChips(counts)) chips.push(c);
   } else if (name === 'Running') {
     if (sub === 'Working' || sub === null) chip(slots.working ? `${slots.working} working` : 'working', 'run');
-    else chip(SUB_TEXT[sub] ?? sub);
+    else chip(sub === 'PausedInfrastructure' && usageLimitPause(status) ? SUB_TEXT.PausedBudget : SUB_TEXT[sub] ?? sub);
     if (slots.waiting && sub === 'Working') chip(`${slots.waiting} waiting for a slot`);
     if (status?.pause && sub !== 'PausedInfrastructure' && sub !== 'PausedBudget') chip('paused');
   } else if (name === 'Paused') {
@@ -326,8 +339,9 @@ export function estimateLines(status) {
   return { percent: `${e.percent} %`, main, range, rate, excluded, budget };
 }
 
-/** The four steps of a running task's small stepper. */
-export const SLOT_STEPS = ['Implement', 'Review', 'Gate', 'Merge'];
+/** The ids of the four steps of a running task's small stepper; their names are the server's (the Core registry). */
+const SLOT_IDS = ['build', 'review', 'approve', 'merge'];
+const slotNames = () => SLOT_IDS.map(stepName);
 
 /** The steps of a research task: the agent reads and searches, its proposals become tasks, the report is ready. */
 export const RESEARCH_STEPS = ['Research', 'Proposals', 'Report'];
@@ -342,20 +356,22 @@ export function slotSteps(stage) {
     return { at, label: RESEARCH_STEPS[at], steps: RESEARCH_STEPS, dots: dotsAt(RESEARCH_STEPS, at) };
   }
   const round = /^reviewer round (\d+)/.exec(word);
-  let at = 0;
+  // The step comes from the server's alias map (a stage such as "implementer, slice 1 of 3" reads by its first word).
+  const id = stepIdOf(word);
+  const at = Math.max(0, SLOT_IDS.indexOf(id));
   let label = 'Working';
-  if (word === 'triage') label = 'Triage';
-  else if (word.startsWith('implement')) label = 'Implement';
-  else if (round) { at = 1; label = `Review ${round[1]}`; }
-  else if (word === 'gate') { at = 2; label = 'Gate'; }
-  else if (word === 'waiting to merge') { at = 3; label = 'Waiting to merge'; }
-  else if (word === 'merging') { at = 3; label = 'Merge'; }
-  return { at, label, steps: SLOT_STEPS, dots: dotsAt(SLOT_STEPS, at) };
+  if (id === 'triage' || id === 'spec' || id === 'build') label = stepName(id);
+  else if (round) label = `Review ${round[1]}`;
+  else if (word === 'gate') label = 'Gate';
+  else if (word === 'waiting to merge') label = 'Waiting to merge';
+  else if (word === 'merging') label = stepName('merge');
+  const steps = slotNames();
+  return { at, label, steps, dots: dotsAt(steps, at) };
 }
 
 /** The stepper of a task that just ended (status.finished): every step done and how it ended. */
 export function finishedSteps(outcome) {
-  const steps = outcome === 'report' ? RESEARCH_STEPS : SLOT_STEPS;
+  const steps = outcome === 'report' ? RESEARCH_STEPS : slotNames();
   return { at: steps.length - 1, label: outcome === 'report' ? 'Report ready' : 'Merged', steps, dots: steps.map(() => 'ok') };
 }
 
@@ -431,7 +447,7 @@ const LOOSE_WORDS = { stale: 'The earlier verdict is out of date.', 'triage fail
 
 /**
  * One queue row as three things (#634): one status chip, one grey reason sentence and one action.
- * `action` is 'triage' (the existing triage call), 'putback' or null. No data beyond what rowPill and waitOf have.
+ * `action` is 'triage' (the existing triage call), 'putback', 'answer' (a person must answer it in the Inbox) or null. No data beyond what rowPill and waitOf have.
  */
 export function queueRowView(row, slot, wait = null) {
   const pill = rowPill(row, slot, wait);
@@ -446,6 +462,7 @@ export function queueRowView(row, slot, wait = null) {
     chip = wait.group === 'you' ? 'Needs a person' : wait.group === 'pool' ? 'Held' : wait.waitsFor ? `Waits for #${wait.waitsFor}` : 'Waiting';
     reason = sentence(wait.text);
     if (wait.code === 'not-triaged') { chip = 'Not triaged'; action = 'triage'; }
+    else if (wait.group === 'you') action = 'answer'; // #858: "Answer ↗" to the Inbox
   } else if (loose) { chip = 'Needs a person'; reason = loose; action = 'triage'; }
   else if (word === 'not triaged') { reason = 'The pool triages it when its turn comes.'; action = 'triage'; }
   return { chip, tone: pill.tone, reason, action, waitsFor: pill.waitsFor ?? null, again: !!loose };
@@ -532,6 +549,125 @@ export function agentFailureText(status) {
   if (!f) return null;
   const reason = String(f.reason || 'the agent ended with an error').trim().replace(/[.\s]+$/, '');
   return `The agent could not start: ${reason}. Fix it and Run pool again`;
+}
+
+const clock = iso => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : hhmm(d); };
+
+/**
+ * The state line next to the Pool chip (#858, docs/design/button-design/page-pool.html): one sentence and the one step.
+ * Pure. Returns { state, text, step, links, menu, pause }:
+ * - step: { action, label, kind: 'p' | 'bt' } or null when there is nothing to press;
+ * - links: quiet links before the step ({ action, label, href? });
+ * - menu: the ⋯ items ({ action, label, hint, red });
+ * - pause: true when the header shows the plain Pause button (a run works and nothing paused it).
+ * ctx: { queued (tasks in the pool), now, signInFailure (the agent failed because Claude is signed out) }.
+ */
+export function poolStateLine(status, ctx = {}) {
+  const now = ctx.now ?? new Date();
+  const queued = ctx.queued ?? (status?.queue?.length ?? 0);
+  const name = effectiveStatus(status);
+  const pause = status?.pause ?? null;
+  const working = workingSlots(status).length;
+  const live = statePill(status, status?.busy).tone === 'run';
+  const merged = doneCounts(status).total;
+  const i = status?.integration;
+  const prUrl = i?.enabled ? i.finalPrUrl ?? null : null;
+  const canOpenPr = !!(i?.enabled && i.branch && !prUrl && (i.merges ?? []).length);
+  const openPr = { action: 'open-final-pr', label: 'Open the final PR (draft)', hint: 'pushes the branch' };
+  const pauseNow = { action: 'pause-now', label: 'Pause now', hint: 'stops the agents', red: true };
+  const m = { state: '', text: '', step: null, links: [], menu: [], pause: false };
+  const join = (...parts) => parts.filter(Boolean).join(' · ');
+  const resume = { action: 'resume', label: 'Resume', kind: 'p' };
+  const limit = pause?.isUsageLimit === true || (!!pause && /usage limit/i.test(pause.reason ?? '')) || (!pause && usageLimitPause(status));
+
+  if (limit) {
+    const until = pause?.retryAt ? new Date(pause.retryAt) : null;
+    const left = until && until > now ? Math.ceil((until - now) / 60000) : 0;
+    const scheduled = pause?.restartScheduled === true;
+    m.state = 'usage-limit';
+    m.text = left
+      ? join(`Paused until ${hhmm(until)}`, 'usage limit', scheduled ? 'nothing to press' : null,
+        scheduled ? `it resumes by itself in ${duration(left)}` : `no start is scheduled for ${hhmm(until)}`)
+      : join('Paused', 'usage limit', 'the limit may have reset');
+    m.step = { action: 'resume', label: 'Resume now', kind: left && scheduled ? 'bt' : 'p' };
+    return m;
+  }
+  if ((pause && pause.accountProblem) || (!live && ctx.signInFailure)) {
+    m.state = 'signed-out';
+    m.text = join('Paused', 'Claude is signed out', 'sign in and the pool goes on');
+    m.links = [{ action: 'account-settings', label: 'Settings → account' }];
+    m.step = { action: 'sign-in', label: 'Sign in', kind: 'p' };
+    return m;
+  }
+  if (isPersonPause(pause)) {
+    const at = clock(pause.createdAt);
+    if (working > 0) {
+      m.state = 'pausing';
+      m.text = join(`Pausing · ${plural(working, 'task')} ${working === 1 ? 'finishes' : 'finish'}, no new ones start`, at ? `paused by you at ${at}` : 'paused by you');
+      if (!pause.stopsRunning) m.menu.push(pauseNow);
+    } else {
+      m.state = 'paused';
+      m.text = join(at ? `Paused by you at ${at}` : 'Paused by you', queued ? `${plural(queued, 'task')} queued` : null, 'started work is saved');
+    }
+    m.step = resume;
+    return m;
+  }
+  if (pause || status?.subStatus === 'PausedInfrastructure' || status?.subStatus === 'PausedBudget') {
+    const why = String(pause?.reason ?? (status?.subStatus === 'PausedBudget' ? 'the usage limit was reached' : 'a tool or the network failed')).trim().replace(/[.\s]+$/, '');
+    m.state = 'infrastructure';
+    m.text = join('Paused', why.charAt(0).toLowerCase() + why.slice(1), 'check it, then resume');
+    m.step = resume;
+    return m;
+  }
+  if (name === 'ReadyForPerson' && !live) {
+    m.state = 'ready';
+    m.text = join('The run is done', merged ? `${merged} tasks merged` : null, prUrl ? 'read and merge the final PR on GitHub; nothing else to press here' : 'the final PR waits for you');
+    if (prUrl) m.links = [{ action: 'final-pr', label: 'Final PR ↗', href: prUrl }];
+    else if (canOpenPr) m.step = { action: 'open-final-pr', label: 'Open the final PR (draft)', kind: 'p' };
+    return m;
+  }
+  if (name === 'NeedsPerson' && !live) {
+    const n = waitingCount(status);
+    m.state = 'needs';
+    m.text = join(`The run waits: ${n === 1 ? '1 task needs' : `${n} tasks need`} you`, 'answer them in the Inbox; the run goes on by itself');
+    m.step = { action: 'inbox', label: `Open the Inbox (${n})`, kind: 'p' };
+    return m;
+  }
+  if (live) {
+    const est = estimateLines(status);
+    const fromPace = minutesLeft(status, now);
+    const left = est?.main?.startsWith('about') ? est.main.replace(/, around .*$/, '') : fromPace ? `about ${duration(fromPace)} left` : null;
+    m.state = 'running';
+    m.text = join('Nothing to press', left, 'you get a notice in the Inbox when a task needs you');
+    m.pause = true;
+    m.menu.push(pauseNow);
+    if (canOpenPr) m.menu.push(openPr);
+    return m;
+  }
+  if (name === 'Done') {
+    const end = [...(status?.timeline ?? [])].reverse().find(e => e.event === 'RunFinished');
+    m.state = 'done';
+    m.text = join(end ? `Run finished at ${clock(end.time)}` : 'Run finished', merged ? `${merged} merged` : null, queued ? `${plural(queued, 'task')} queued` : null);
+    if (prUrl) m.links = [{ action: 'final-pr', label: 'Final PR ↗', href: prUrl }];
+    if (queued) m.step = { action: 'run', label: 'Run pool', kind: 'bt' };
+    if (canOpenPr) m.menu.push(openPr);
+    return m;
+  }
+  if (!queued) {
+    m.state = 'empty';
+    m.text = poolIsEmpty(status, []) ? join('Nothing has run in this project yet', 'add tasks on the Tasks page') : join('Nothing in the queue', 'add triaged tasks on the Tasks page');
+    m.step = { action: 'pick-tasks', label: 'Pick tasks', kind: 'p' };
+    if (canOpenPr) m.menu.push(openPr);
+    return m;
+  }
+  const leftOver = status?.poolAlive === false ? status?.leftOver ?? 0 : 0;
+  const slots = status?.settings?.concurrency ?? 1;
+  m.state = 'idle';
+  m.text = join('Not running', `${plural(queued, 'task')} queued`,
+    leftOver ? `${plural(leftOver, 'task')} ${leftOver === 1 ? 'was' : 'were'} interrupted; Run pool puts them back first` : `runs them in ${plural(slots, 'slot')}`);
+  m.step = { action: 'run', label: 'Run pool', kind: 'p' };
+  if (canOpenPr) m.menu.push(openPr);
+  return m;
 }
 
 /**

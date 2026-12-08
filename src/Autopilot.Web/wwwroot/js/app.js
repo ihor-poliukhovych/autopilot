@@ -9,7 +9,6 @@ import * as pool from './pool.js';
 import * as automations from './automations.js';
 import * as needs from './needs.js';
 import * as knowledge from './knowledge.js';
-import * as decisions from './decisions.js';
 import * as settings from './settings.js';
 import * as wizard from './wizard.js';
 import { isOldRuns, runRedirect } from './pipelinelink.js';
@@ -39,7 +38,7 @@ updateBanner(document.getElementById('update-host'));
 
 const TABS = [
   ['inbox', 'Inbox', inbox], ['tasks', 'Tasks', tasks], ['pipeline', 'Pipeline', pipeline], ['pool', 'Pool', pool],
-  ['automations', 'Automations', automations], ['knowledge', 'Knowledge', knowledge], ['decisions', 'Decisions', decisions], ['settings', 'Settings', settings],
+  ['automations', 'Automations', automations], ['knowledge', 'Knowledge', knowledge], ['settings', 'Settings', settings],
 ];
 // Old addresses keep working; they sit under the Inbox tab.
 const LEGACY = { needs: needs };
@@ -119,6 +118,8 @@ async function route() {
   clearLive();
   closeDialog();
   const r = parse();
+  // The old Decisions tab addresses: the bar gets the Knowledge address, the page below draws that group.
+  if (r.name === 'project' && r.redirect) { location.replace(r.redirect); return; }
   scope.enter(r.name === 'project' ? r.key : null);
   // The Runs pages are gone (D-056): a run address opens the run's task in the Pipeline panel.
   if (r.name === 'project' && isOldRuns(r.tab)) {
@@ -138,7 +139,7 @@ async function route() {
     if (r.name === 'project') {
       if (!state.projects.some(p => p.key === r.key)) await refreshState();
       if (!state.projects.some(p => p.key === r.key)) {
-        // A renamed project (ADR 0060): the server answers the old key with the project under its new key.
+        // A renamed project (ADR 0087): the server answers the old key with the project under its new key.
         const renamed = await get(`/projects/${encodeURIComponent(r.key)}`).catch(() => null);
         if (renamed && renamed.key && renamed.key !== r.key) {
           if (mine === generation) location.replace(withProjectKey(location.hash, renamed.key));
@@ -193,7 +194,8 @@ async function route() {
   }
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;
-  headerPause.setPage(r.name === 'project' ? r.key : null);
+  // The Pool page says the pause in its own state line, with the one Resume and the one Sign in (#858).
+  headerPause.setPage(r.name === 'project' ? r.key : null, { hidden: r.name === 'project' && projectPage(r.tab) === 'pool' });
   currentKey = r.name === 'project' ? r.key : null;
   if (currentKey && state.projects.some(p => p.key === currentKey)) { rememberProject(localStorage, currentKey); touchRecent(localStorage, currentKey); }
   switcher.update(state.projects, currentKey);

@@ -9,7 +9,7 @@ public static class MergeGate
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
 
     /// <summary>
-    /// Built-in paths that always need a person to review (ADR 0058). Agents may still change them;
+    /// Built-in paths that always need a person to review (ADR 0091). Agents may still change them;
     /// the gate only adds a high-risk finding. This is the one place to change the list.
     /// </summary>
     public static IReadOnlyList<string> NeedsPersonPaths { get; } =
@@ -40,20 +40,23 @@ public static class MergeGate
 
         // Test files do not count toward the size limits: more tests never make a change riskier (D-034).
         // A task with a slice plan may change as much as its slices together, up to gate.maxSliceMultiplier times.
-        var limits = SizeLimits(gate, input.Evidence?.Triage?.SliceCount ?? 1);
-        var withSlices = limits.Multiplier > 1 ? $" ({limits.Multiplier} slices)" : string.Empty;
+        // The task's gate:files=N and gate:source=N labels are read by GateLimitResolver; the task text never is.
+        var limits = GateLimitResolver.Resolve(null, gate, input.Evidence?.Labels, input.Evidence?.Triage?.SliceCount ?? 1);
+        warnings.AddRange(limits.Warnings.Select(w => new GateFinding(OverrideRule, w)));
+        string Slices(string source) =>
+            limits.Multiplier > 1 && source != GateLimitResolver.TaskSource ? $" ({limits.Multiplier} slices)" : string.Empty;
         var sourceFiles = changes.Count(c => !IsTest(c.Path));
         if (sourceFiles > limits.MaxFilesChanged)
         {
             findings.Add(new("scope.files",
-                $"{sourceFiles} files changed outside tests; the limit is {limits.MaxFilesChanged}{withSlices}. Plan the work as vertical slices, or make it smaller."));
+                $"{sourceFiles} files changed outside tests; the limit is {limits.MaxFilesChanged}{Slices(limits.FilesSource)}. Plan the work as vertical slices, or make it smaller."));
         }
 
         var sourceLines = changes.Where(c => !IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
         if (sourceLines > limits.MaxSourceLinesChanged)
         {
             findings.Add(new("scope.source-lines",
-                $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{withSlices}."));
+                $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{Slices(limits.SourceLinesSource)}."));
         }
 
         var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines);
@@ -83,6 +86,19 @@ public static class MergeGate
         {
             findings.Add(new("paths.allowed",
                 $"Changed outside the writable paths: {Names(outside)}."));
+        }
+
+        if (input.Evidence?.Triage?.TaskPaths is { Count: > 0 } taskPaths)
+        {
+            // The mockup the Spec step committed for this task is the harness's own file, never the implementer's (task 856).
+            var outsideTask = touched
+                .Where(p => !GlobMatcher.IsMatch(p, taskPaths) && !TaskScope.IsOwnMockup(p, input.Evidence.WorkItemId))
+                .ToList();
+            if (outsideTask.Count > 0)
+            {
+                findings.Add(new("scope.task-paths",
+                    $"Changed outside the paths this task allows ({string.Join(", ", taskPaths)}): {Names(outsideTask)}. Revert those changes."));
+            }
         }
 
         var protectedPatterns = ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(config.Context)).ToList();
@@ -159,7 +175,7 @@ public static class MergeGate
             {
                 if (HasConsolidationLabel(input.Evidence) && tests.TestNamesBefore is { } namesBefore && tests.TestNamesAfter is { } namesAfter)
                 {
-                    // A person labelled the task as a consolidation (ADR 0061): the drop is allowed, and every test that
+                    // A person labelled the task as a consolidation (ADR 0088): the drop is allowed, and every test that
                     // ran on the base and not on the branch is named, none cut off.
                     var after = new HashSet<string>(namesAfter, StringComparer.Ordinal);
                     var removed = namesBefore.Where(n => !after.Contains(n)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
@@ -223,9 +239,10 @@ public static class MergeGate
 
         if (gate.RequireTestChange)
         {
-            // CSS and docs have nothing a test could check. A rename counts by both names: code renamed to a doc is code.
+            // CSS and documentation (gate.docPaths) have nothing a test could check. A rename counts by both names: code renamed to a doc is code.
+            var docPaths = gate.DocPaths ?? [];
             var sourceChanged = changes.Any(c => !IsTest(c.Path)
-                && !(IsCssOrDoc(c.Path) && (c.OldPath is null || IsTest(c.OldPath) || IsCssOrDoc(c.OldPath))));
+                && !(IsCssOrDoc(c.Path, docPaths) && (c.OldPath is null || IsTest(c.OldPath) || IsCssOrDoc(c.OldPath, docPaths))));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
             if (sourceChanged && !testChanged)
@@ -241,10 +258,18 @@ public static class MergeGate
             findings.Add(new("tests.build", "No build and test facts were collected."));
         }
 
-        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings };
+        GateLimitLine[] limitLines =
+        [
+            new("files", sourceFiles, limits.MaxFilesChanged, limits.FilesSource),
+            new("source lines", sourceLines, limits.MaxSourceLinesChanged, limits.SourceLinesSource),
+        ];
+        return new GateDecision(findings.Count == 0 ? GateOutcome.Passed : GateOutcome.Rejected, findings) { Warnings = warnings, Limits = limitLines };
     }
 
-    /// <summary>The label a person sets on a task that merges duplicate tests; it lets the test count drop (ADR 0061).</summary>
+    /// <summary>The rule id of the warning about an ignored gate limit label.</summary>
+    public const string OverrideRule = "gate.override";
+
+    /// <summary>The label a person sets on a task that merges duplicate tests; it lets the test count drop (ADR 0088).</summary>
     public const string ConsolidationLabel = "consolidation";
 
     /// <summary>True when the task carries the <c>consolidation</c> label (case ignored).</summary>
@@ -305,19 +330,14 @@ public static class MergeGate
     public static TaskSizeLimits SizeLimits(GateConfig gate, int slices)
     {
         ArgumentNullException.ThrowIfNull(gate);
-        var multiplier = Math.Max(1, Math.Min(slices, Math.Max(1, gate.MaxSliceMultiplier)));
-        return new TaskSizeLimits(
-            (int)Math.Min(int.MaxValue, (long)gate.MaxFilesChanged * multiplier),
-            (int)Math.Min(int.MaxValue, (long)gate.MaxSourceLinesChanged * multiplier),
-            multiplier);
+        var limits = GateLimitResolver.Resolve(null, gate, slices: slices);
+        return new TaskSizeLimits(limits.MaxFilesChanged, limits.MaxSourceLinesChanged, limits.Multiplier);
     }
 
-    private static bool IsCssOrDoc(string path)
+    private static bool IsCssOrDoc(string path, IReadOnlyList<string> docPaths)
     {
-        var normalized = GlobMatcher.Normalize(path);
-        return normalized.EndsWith(".css", StringComparison.OrdinalIgnoreCase)
-            || normalized.EndsWith(".md", StringComparison.OrdinalIgnoreCase)
-            || normalized.StartsWith("docs/", StringComparison.OrdinalIgnoreCase);
+        return GlobMatcher.Normalize(path).EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+            || GlobMatcher.IsMatch(path, docPaths);
     }
 
     private static string Names(IReadOnlyList<string> paths)

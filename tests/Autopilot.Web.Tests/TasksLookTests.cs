@@ -40,7 +40,7 @@ public sealed class TasksLookTests
     }
 
     [Fact]
-    public void The_Task_tab_shows_actions_facts_body_and_comments_and_Edit_opens_the_form()
+    public void The_Task_tab_shows_facts_body_and_comments_and_the_head_pencil_opens_the_form()
     {
         if (TasksHarness.Run("look-tasktab") is not { } r) return;
         Assert.Equal(["State", "Labels", "Parent", "Depends on", "Created"], Strings(r.GetProperty("dts")));
@@ -52,13 +52,20 @@ public sealed class TasksLookTests
         Assert.Equal("#1 Feedback form", dds[3]);
         Assert.StartsWith("ipoli · 28 Nov", dds[4]);
         Assert.Contains("updated 29 Nov", dds[4]);
-        // D-087: the run actions are on the next-step bar of the panel, not on the Task tab.
-        Assert.DoesNotContain(Strings(r.GetProperty("buttons")), b => b is "Triage again" or "Close task" or "Start now" or "Add to pool");
-        Assert.Equal(0, r.GetProperty("editInActions").GetInt32());
+        // #854: the panel head has only icon buttons, ✎ by the title and ↗ ✕ in the tab strip; the Task tab has no Edit of its own.
+        Assert.Equal(["Edit the task"], Strings(r.GetProperty("buttons")));
+        Assert.Equal(["✎"], Strings(r.GetProperty("headText")));
+        Assert.Equal(0, r.GetProperty("taskTabEdits").GetInt32());
         Assert.Equal("Split of 178, part 3.", r.GetProperty("body").GetString());
         Assert.Contains("Comments · 1", Strings(r.GetProperty("comments")));
         Assert.Equal(0, r.GetProperty("formBefore").GetInt32());
         Assert.Contains("Save changes", r.GetProperty("formText").GetString());
+        Assert.True(r.GetProperty("save").GetProperty("before").GetBoolean());
+        Assert.False(r.GetProperty("save").GetProperty("after").GetBoolean());
+        Assert.Equal("bt p", r.GetProperty("save").GetProperty("cls").GetString());
+        Assert.True(r.GetProperty("comment").GetProperty("before").GetBoolean());
+        Assert.False(r.GetProperty("comment").GetProperty("after").GetBoolean());
+        Assert.Equal("bt", r.GetProperty("comment").GetProperty("cls").GetString());
     }
 
     [Fact]

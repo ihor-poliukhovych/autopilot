@@ -24,7 +24,7 @@ autopilot pool add 12 14            # queue tasks; also: remove, list, move, cle
 autopilot pool run --limit 3        # stops on infrastructure errors; writes POOL-REPORT.md; see POOL.md
 autopilot task add "title"          # tasks inside Autopilot, no tracker needed (TRACKERS.md)
 autopilot ado import --project shop # bring Azure DevOps work items in as local tasks (read only; --dry-run first)
-autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (this command only reads GitHub; GITHUB-INTAKE.md)
+autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (only the import; the built-in automation github-intake also triages, GITHUB-INTAKE.md)
 autopilot implement 12 --detach     # run in the background; then: job list | job show <id> --log | job cancel <id>
 autopilot schedule set --at 02:30 --yes   # night run (Task Scheduler on Windows, crontab elsewhere)
 autopilot stats                     # how often a person agreed with the gate (record it: autopilot decide <run> merged)
@@ -88,7 +88,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 7. **Watch progress.**
    - **Inbox**: what waits for you (questions, parked tasks, a pause) and what the pool
      master answered today.
-   - **Pipeline**: every task as it moves through Start, Qualify, Implement, Merge, Verify dev, Verify prod and Done;
+   - **Pipeline**: every task as it moves through Intake, Triage, Spec, Build, Review, Approve, Merge, Verify and Done;
      a click opens the task with its stepper, cost and log.
    - **Pool**: what runs now, the queue, whom each task waits for, the estimate, events and
      settings in effect.
@@ -118,6 +118,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot init` | Create .autopilot/ in the project: settings, an example task and a README. |
 | `autopilot doctor` | Check the tools, the project and the settings. Prints OK, FAIL, WARN or SKIP for each check. |
 | `autopilot triage` | Sort work items into agent-ready and needs-human. |
+| `autopilot inbox dismiss question <id>` | Hide the current question of a work item from the Inbox (tracker or local tasks). Nothing is written to the tracker; a later triage with a new question shows it again. `inbox restore question <id>` undoes it, `inbox retriage <id>` triages the item again. |
 | `autopilot implement` | Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published. |
 | `autopilot run` | Triage every open item, then implement the agent-ready ones. Exit code 1 when something broke. |
 | `autopilot eval` | Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/. Exit code 0 when the eval ran, even with failing cases; 1 when it could not run or stopped on an infrastructure error. |
@@ -129,6 +130,9 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot project remove` | Unlink a project. The repository is never touched; workspace data stays unless --delete-data --yes is given. |
 | `autopilot project rename` | Rename a project key: `autopilot project rename <old> <new> [--yes]`. Moves its workspace folder and every row keyed by it, and keeps the old key as an alias, so `--project <old>` and `#/p/<old>/...` still work and name the new key. Refused while a pool run, a job or a triage of the project is active. A dry run without --yes. |
 | `autopilot project import-local` | Register a project from an existing .autopilot/ folder: copies its settings and tasks into the workspace and leaves the source untouched. |
+| `autopilot workspace` | The workspace folder keeps a local git history of the project settings (only `autopilot.json` and `kb-starters.json`; no remote, nothing is pushed). Every settings save is one commit `settings(<key>): <changed keys>`; a value that looks like a token or password is refused and nothing is written. |
+| `autopilot workspace history` | List the settings commits: short hash, time, message. `--project <key>` lists one project (following a rename of its key), `--limit N` (default 20) caps the list. |
+| `autopilot workspace restore` | `autopilot workspace restore <commit> --project <key> [--yes]`: show how that project's `autopilot.json` of an older commit differs from the current file. With `--yes` write the old version back through the normal save path (validation and secret check) as a new commit `settings(<key>): restore <hash>`. History is never rewritten. |
 | `autopilot ado` | Azure DevOps: preview the query, check the connection, import work items as local tasks. |
 | `autopilot ado preview` | Show the work items the query would read, without changing anything. |
 | `autopilot ado check` | Check the Azure DevOps connection: sign-in, query, work item access, branch rights, branch policy. |
@@ -193,7 +197,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool` | The queue of work items for the agent. 'pool run' works through it one item at a time. |
 | `autopilot pool add` | Add work items to the end of the pool. |
 | `autopilot pool remove` | Take a work item out of the pool. |
-| `autopilot pool list` | Show the pool in run order. |
+| `autopilot pool list` | Show the pool in run order: started tasks first, then the rest in list order (ADR 0075). |
 | `autopilot pool move` | Move a work item to a position in the pool. |
 | `autopilot pool clear` | Empty the pool. |
 | `autopilot pool run` | Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes POOL-REPORT.md to the project's workspace folder. Exit code 0 when nothing was rejected or stopped. |
@@ -204,6 +208,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool decisions` | What the pool master decided, newest first. |
 | `autopilot pool decisions revert` | Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool. |
 | `autopilot pool signals` | Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours. `--hours N`, or `--since` and `--until` with a time, set the range; `--json` prints task id, kind, verdict, head, time, facts and evidence paths. |
+| `autopilot pool master-review` | Let the pool master answer the needs-human Inbox questions of tasks outside the pool, oldest first, and wait for it. The rules are the pool's: always-ask categories, stayHuman, security, risk paths and paid work stay with a person, and the decision limit and the agent-run budget apply. Each answer is a decision with Undo and the task is triaged again; no task is added to the pool. `--id N` reviews one question; `--json` prints the lines and the summary. Prints `#n answered: ...`, `#n left to you: ...` or `#n not reviewed: ...` per question, then the summary. Exit 0 when the review ran, also when some questions stay; non-zero with the reason when the master is off, the task is not eligible or a review already runs. |
 | `autopilot pool parked` | Tasks the pool left for a person, with the reason. |
 | `autopilot pool unpark` | Take a task off the parked list and put it back at the end of the pool. |
 | `autopilot pool integration` | The integration branch: where task PRs go. Shows the branch and what the pool merged into it. |
@@ -225,6 +230,23 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot decide` | Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted. |
 | `autopilot mcp` | MCP servers that Claude Code starts during an agent run. |
 | `autopilot mcp diagnostics` | Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio. |
+
+## Groups of new tasks
+
+`autopilot task add` puts a new task in a group by the scope of its title:
+
+```
+autopilot task add "fix(gate): x" --project shop            # Created task 213: fix(gate): x (in group #140 gate)
+autopilot task add "fix(gate): x" --parent 12 --project shop  # stays under task 12
+```
+
+- A title with a Conventional Commits scope goes into the top-level group named by the scope (ignoring case). The group
+  is made when it is missing.
+- A title without a scope stays without a group; the Tasks page shows it under "Ungrouped".
+- `--parent <n>` gives the parent yourself. An unknown number is refused and no task is created.
+- `"tasks": { "autoGroup": false }` in `autopilot.json` turns the rule off (default on). Tracker projects are not grouped.
+
+The same rule applies to tasks added on the Tasks page, by scheduled runs and by the GitHub intake.
 
 ## Reporting from a script
 

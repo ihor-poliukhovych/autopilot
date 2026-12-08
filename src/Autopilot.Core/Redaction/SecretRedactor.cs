@@ -34,10 +34,14 @@ public static class SecretRedactor
     private const string PathStop = @"\s""'<>|*?:,;()\[\]";
     private const string HostTlds = "com|net|org|edu|gov|mil|int|local|internal|corp|lan|intranet|localdomain|home|cloud";
 
-    private sealed record Rule(Regex Regex, MatchEvaluator Evaluator);
+    /// <param name="Personal">The rule masks a path, host, e-mail or IP address, not a secret.</param>
+    private sealed record Rule(Regex Regex, MatchEvaluator Evaluator, bool Personal = false);
 
     private static Rule Fixed(string pattern, string replacement, RegexOptions extra = RegexOptions.None) =>
         new(R(pattern, extra), m => m.Result(replacement));
+
+    private static Rule FixedPersonal(string pattern, string replacement, RegexOptions extra = RegexOptions.None) =>
+        new(R(pattern, extra), m => m.Result(replacement), Personal: true);
 
     private static readonly Rule[] Rules =
     [
@@ -74,10 +78,10 @@ public static class SecretRedactor
 
         // Local paths come before key=value so a file name such as SecretStore.cs:line 3 is not read as "secret: ...".
         // Windows user profiles first (the user name may contain a space), then any Windows / UNC / Unix path.
-        Fixed(@"(?<!\w)[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/](?:[^\s\\/:*?""<>|]+(?: [^\s\\/:*?""<>|]+){0,2}(?=[\\/])|[^\s\\/:*?""<>|]+)(?:[\\/][^" + PathStop + @"]*)?", Path),
-        Fixed(@"(?<!\w)[A-Za-z]:[\\/][^" + PathStop + @"]+", Path),
-        Fixed(@"(?<![\w\\])\\\\[\w.$-]+(?:\\[^" + PathStop + @"\\]+)+", Path),
-        Fixed(@"(?<![\w/.:\-])(?:/(?:home|Users|root|var|etc|opt|usr|tmp|mnt|srv|private|Volumes|proc|run|snap|workspace|app|build|data|github|__w)\b|~(?=/))(?:/[^" + PathStop + @"]*)?", Path),
+        FixedPersonal(@"(?<!\w)[A-Za-z]:[\\/](?:Users|Documents and Settings)[\\/](?:[^\s\\/:*?""<>|]+(?: [^\s\\/:*?""<>|]+){0,2}(?=[\\/])|[^\s\\/:*?""<>|]+)(?:[\\/][^" + PathStop + @"]*)?", Path),
+        FixedPersonal(@"(?<!\w)[A-Za-z]:[\\/][^" + PathStop + @"]+", Path),
+        FixedPersonal(@"(?<![\w\\])\\\\[\w.$-]+(?:\\[^" + PathStop + @"\\]+)+", Path),
+        FixedPersonal(@"(?<![\w/.:\-])(?:/(?:home|Users|root|var|etc|opt|usr|tmp|mnt|srv|private|Volumes|proc|run|snap|workspace|app|build|data|github|__w)\b|~(?=/))(?:/[^" + PathStop + @"]*)?", Path),
 
         // key=value / key: value / JSON "key": "value" secrets.
         new Rule(
@@ -91,18 +95,45 @@ public static class SecretRedactor
             }),
 
         // E-mail addresses.
-        Fixed(@"(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+", Email),
+        FixedPersonal(@"(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+", Email),
 
         // IP addresses and host names.
-        Fixed(@"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b", Ip),
-        Fixed(@"(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?(?![\w:])|(?<![\w:])::1(?![\w:])", Ip),
-        Fixed(@"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.]*\d)", Ip),
-        Fixed(@"\b(?:DESKTOP|LAPTOP)-[A-Z0-9]{4,}\b", Host),
+        FixedPersonal(@"\b(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}\b", Ip),
+        FixedPersonal(@"(?<![\w:])(?:[0-9A-Fa-f]{1,4}:){1,6}:(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){0,5})?(?![\w:])|(?<![\w:])::1(?![\w:])", Ip),
+        FixedPersonal(@"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.]*\d)", Ip),
+        FixedPersonal(@"\b(?:DESKTOP|LAPTOP)-[A-Z0-9]{4,}\b", Host),
         // Lower-case or upper-case TLD only, so code names such as System.IO or System.Net are left alone.
-        Fixed(@"(?<![\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:" + HostTlds + "|" + HostTlds.ToUpperInvariant() + @")\b(?![\w-])", Host),
+        FixedPersonal(@"(?<![\w.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:" + HostTlds + "|" + HostTlds.ToUpperInvariant() + @")\b(?![\w-])", Host),
         // Any host name inside a URL (single-label names such as intranet servers too).
-        Fixed(@"(?<=://)(?!\[)[^\s/:@?#""'<>\[\]]+(?=[/:?#\s""'<>)\],;]|\z)", Host),
+        FixedPersonal(@"(?<=://)(?!\[)[^\s/:@?#""'<>\[\]]+(?=[/:?#\s""'<>)\],;]|\z)", Host),
     ];
+
+    /// <summary>
+    /// True when the text holds a secret: a private key, a connection string with a password, a URL with credentials,
+    /// a well-known token format, an authorization header or a <c>password=...</c> style pair. Paths, hosts, e-mail
+    /// addresses and IP addresses do not count (a settings file holds folders and URLs on purpose). Fails closed:
+    /// a pattern that times out counts as a match.
+    /// </summary>
+    public static bool ContainsSecret(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return false;
+        try
+        {
+            var result = text;
+            foreach (var rule in Rules)
+            {
+                var next = rule.Regex.Replace(result, rule.Evaluator);
+                if (!rule.Personal && !string.Equals(next, result, StringComparison.Ordinal)) return true;
+                result = next;
+            }
+
+            return false;
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true;
+        }
+    }
 
     /// <summary>Masks secrets in free text. Null-safe: null returns an empty string.</summary>
     public static string Redact(string? text)

@@ -1,5 +1,6 @@
 import { get, post, put as putRequest, del } from './api.js';
 import { h, put, clear, badge, toast } from './dom.js';
+import { notifyPending } from './nextbar.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 
@@ -25,7 +26,7 @@ export function statusOf(comment) {
   return 'local';
 }
 
-/** Whether 'Start rework…' can be pressed: at least one comment is waiting and no run of the task is in progress. */
+/** Whether 'Start rework' can be pressed: at least one comment is waiting and no run of the task is in progress. */
 export const canStartRework = (comments, busy) => pendingOf(comments).length > 0 && !busy;
 
 /** The "file:line" a comment is shown under. */
@@ -34,7 +35,8 @@ export const whereOf = c => `${c.file}:${c.line}`;
 /**
  * The 'Changed lines' section under the explainer frame (task 213). The app draws it itself: the frame is sandboxed.
  * It reads the run's diff lines once and the comments, mirror and run state again every 10 s; an open editor or dialog is
- * never rebuilt, because a read that arrives meanwhile waits until it is closed.
+ * never rebuilt, because a read that arrives meanwhile waits until it is closed. The pending count goes to the next-step
+ * bar (notifyPending), which starts the rework.
  */
 export function changedLines(key, run) {
   const root = h('section', { class: 'lc', 'data-part': 'changed-lines', 'aria-label': 'Changed lines' });
@@ -43,7 +45,6 @@ export function changedLines(key, run) {
   let state = { comments: [], mirror: { enabled: false, pullRequestId: null }, active: null, busy: false };
   let editing = null; // { key } of the line being commented on
   let editingComment = null; // id of the saved comment being edited
-  let dialogOpen = false;
   let focusAfter = null; // the key of the '+' button that takes the focus after the next drawing
   let stale = false; // a read arrived while an editor was open
   const announce = h('p', { class: 'sr-only', role: 'status', 'data-part': 'lc-status' });
@@ -66,7 +67,7 @@ export function changedLines(key, run) {
     }
   };
 
-  const busyEditing = () => editing !== null || editingComment !== null || dialogOpen;
+  const busyEditing = () => editing !== null || editingComment !== null;
 
   // The 10 s read: it updates the comments, the mirror and the run state, but never an open editor or dialog.
   const refresh = async () => {
@@ -130,7 +131,7 @@ export function changedLines(key, run) {
     setTimeout(() => area.focus(), 0);
     return h('div', { class: 'lc-editor', 'data-part': 'lc-editor' }, area, errorLine,
       h('div', { class: 'lc-actions' },
-        h('button', { type: 'button', class: 'sm', 'data-action': 'lc-cancel', onclick: onCancel }, 'Cancel'),
+        h('button', { type: 'button', class: 'bt', 'data-action': 'lc-cancel', onclick: onCancel }, 'Cancel'),
         saveBtn));
   };
 
@@ -166,7 +167,7 @@ export function changedLines(key, run) {
       status === 'bad' && comment.mirrorError ? h('p', { class: 'lc-error', 'data-part': 'lc-reason' }, comment.mirrorError) : null,
       status === 'run' ? null : h('div', { class: 'lc-actions' },
         status === 'bad' ? h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-resend', onclick: () => sendAgain(comment) }, 'Send again') : null,
-        h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-edit', onclick: () => { editingComment = comment.id; draw(); } }, 'Edit'),
+        h('button', { type: 'button', class: 'bt i pico', 'data-action': 'lc-edit', title: 'Edit the comment', 'aria-label': 'Edit the comment', onclick: () => { editingComment = comment.id; draw(); } }, '✎'),
         h('button', { type: 'button', class: 'bt g', 'data-action': 'lc-delete', onclick: () => remove(comment) }, 'Delete')));
   };
 
@@ -193,83 +194,18 @@ export function changedLines(key, run) {
       }) : null);
   };
 
-  const confirmDialog = trigger => {
-    const dialog = document.getElementById('dialog');
-    if (!dialog) return;
-    const list = pendingOf(state.comments);
-    if (!list.length) return;
-    const ids = list.map(c => c.id);
-    let finished = false;
-    const finish = () => {
-      if (finished) return;
-      finished = true;
-      dialogOpen = false;
-      dialog.onkeydown = null;
-      try { dialog.close(); } catch { /* already closed */ }
-      dialog.removeAttribute('aria-modal');
-      dialog.removeAttribute('aria-labelledby');
-      if (stale) { stale = false; readState().then(draw).catch(draw); }
-      if (trigger && trigger.isConnected) trigger.focus();
-    };
-    const start = async () => {
-      const button = dialog.querySelector('[data-action="lc-confirm-start"]');
-      button.disabled = true;
-      try {
-        const job = await post(`${base(key)}/tasks/${encodeURIComponent(taskId)}/rework`, { confirm: true, commentIds: ids });
-        say(`Rework run ${job.id} started.`);
-        finished = true;
-        dialogOpen = false;
-        dialog.close();
-        await readState().catch(() => {});
-        draw();
-      } catch (err) {
-        button.disabled = false;
-        toast(err.message || 'The rework run did not start.', true);
-        finish();
-        refresh();
-      }
-    };
-    clear(dialog);
-    dialog.setAttribute('aria-modal', 'true');
-    dialog.setAttribute('aria-labelledby', 'lc-dialog-title');
-    dialog.append(
-      h('h2', { id: 'lc-dialog-title' }, `Start a rework run for #${taskId}?`),
-      h('p', { class: 'muted' }, 'The agent reworks the existing branch and pull request with exactly these comments.'),
-      h('ul', { class: 'lc-confirm-list', 'data-part': 'lc-confirm-list' }, list.map(c =>
-        h('li', {}, h('span', { class: 'lc-where' }, whereOf(c)), ' ', c.text,
-          statusOf(c) === 'ok' ? null : [' ', badge('Not on the PR', 'warn')]))),
-      h('div', { class: 'row end' },
-        h('button', { type: 'button', 'data-action': 'lc-confirm-cancel', onclick: finish }, 'Cancel'),
-        h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-confirm-start', onclick: start }, 'Start rework')));
-    dialog.addEventListener('cancel', finish, { once: true });
-    dialog.addEventListener('close', finish, { once: true });
-    dialog.onkeydown = ev => {
-      if (ev.key !== 'Tab') return;
-      const items = [...dialog.querySelectorAll('button')].filter(b => !b.disabled);
-      if (!items.length) return;
-      if (ev.shiftKey && document.activeElement === items[0]) { ev.preventDefault(); items[items.length - 1].focus(); }
-      else if (!ev.shiftKey && document.activeElement === items[items.length - 1]) { ev.preventDefault(); items[0].focus(); }
-    };
-    dialogOpen = true;
-    dialog.showModal();
-    const cancel = dialog.querySelector('[data-action="lc-confirm-cancel"]');
-    if (cancel) cancel.focus();
-  };
-
+  // The count and the mirror state. "Start rework" is on the next-step bar of the panel, on every tab (#853).
   const bar = () => {
     const pending = pendingOf(state.comments).length;
-    const start = h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-rework', disabled: !canStartRework(state.comments, state.busy),
-      title: state.busy ? 'A run of this task is in progress.' : pending === 0 ? 'Add a comment first.' : null,
-      onclick: () => confirmDialog(start) }, 'Start rework…');
     return h('div', { class: 'lc-bar', 'data-part': 'lc-bar' },
       h('span', { class: 'lc-count' }, h('b', {}, String(pending)), pending === 1 ? ' comment ready for rework' : ' comments ready for rework'),
       state.mirror.enabled ? badge(`Mirrored to PR !${state.mirror.pullRequestId}`, 'ok') : badge('Local only', ''),
-      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null,
-      start);
+      state.active ? badge(`Rework run #${state.active.jobId} · ${state.active.step}`, 'run') : null);
   };
 
   const draw = () => {
     const files = diff.files || [];
+    notifyPending(taskId, state.busy ? [] : pendingOf(state.comments));
     show(
       h('h4', { class: 'sec' }, 'Changed lines ', h('span', { class: 'c' }, `${files.length} files · +${diff.added} −${diff.removed}`)),
       bar(),
@@ -291,4 +227,64 @@ export function changedLines(key, run) {
 
   reload();
   return root;
+}
+
+/**
+ * The confirm of "Start rework" (the next-step bar's blue button while line comments wait, #853): the comments it sends,
+ * Cancel first. On Start it posts the rework with exactly these comments. A modal dialog: Tab stays inside, Escape cancels
+ * and the focus goes back to `trigger`. Resolves to the started job, or null when nothing started.
+ */
+export function reworkDialog({ key, taskId, list, trigger = null }) {
+  const dialog = globalThis.document && document.getElementById('dialog');
+  if (!dialog || !list || !list.length) return Promise.resolve(null);
+  const ids = list.map(c => c.id);
+  return new Promise(resolve => {
+    let finished = false;
+    const finish = job => {
+      if (finished) return;
+      finished = true;
+      dialog.onkeydown = null;
+      try { dialog.close(); } catch { /* already closed */ }
+      dialog.removeAttribute('aria-modal');
+      dialog.removeAttribute('aria-labelledby');
+      if (!job && trigger && trigger.isConnected) trigger.focus();
+      resolve(job || null);
+    };
+    const start = async () => {
+      const button = dialog.querySelector('[data-action="lc-confirm-start"]');
+      button.disabled = true;
+      try {
+        const job = await post(`${base(key)}/tasks/${encodeURIComponent(taskId)}/rework`, { confirm: true, commentIds: ids });
+        finish(job || { id: null });
+      } catch (err) {
+        button.disabled = false;
+        toast(err.message || 'The rework run did not start.', true);
+        finish(null);
+      }
+    };
+    clear(dialog);
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.setAttribute('aria-labelledby', 'lc-dialog-title');
+    dialog.append(
+      h('h2', { id: 'lc-dialog-title' }, `Start a rework run for #${taskId}?`),
+      h('p', { class: 'muted' }, 'The agent reworks the existing branch and pull request with exactly these comments.'),
+      h('ul', { class: 'lc-confirm-list', 'data-part': 'lc-confirm-list' }, list.map(c =>
+        h('li', {}, h('span', { class: 'lc-where' }, whereOf(c)), ' ', c.text,
+          statusOf(c) === 'ok' ? null : [' ', badge('Not on the PR', 'warn')]))),
+      h('div', { class: 'row end' },
+        h('button', { type: 'button', class: 'bt', 'data-action': 'lc-confirm-cancel', onclick: () => finish(null) }, 'Cancel'),
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'lc-confirm-start', onclick: start }, 'Start rework')));
+    dialog.addEventListener('cancel', () => finish(null), { once: true });
+    dialog.addEventListener('close', () => finish(null), { once: true });
+    dialog.onkeydown = ev => {
+      if (ev.key !== 'Tab') return;
+      const items = [...dialog.querySelectorAll('button')].filter(b => !b.disabled);
+      if (!items.length) return;
+      if (ev.shiftKey && document.activeElement === items[0]) { ev.preventDefault(); items[items.length - 1].focus(); }
+      else if (!ev.shiftKey && document.activeElement === items[items.length - 1]) { ev.preventDefault(); items[0].focus(); }
+    };
+    dialog.showModal();
+    const cancel = dialog.querySelector('[data-action="lc-confirm-cancel"]');
+    if (cancel) cancel.focus();
+  });
 }

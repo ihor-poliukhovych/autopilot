@@ -21,7 +21,7 @@ public static class SelfAnsweredAudit
     /// again, so the master does not answer the reopened question a second time. False for an unknown or
     /// already undone decision; nothing changes then.
     /// </summary>
-    public static bool Undo(PoolStateStore state, PoolService pool, LocalTaskService? tasks, long id, string author, DateTimeOffset at)
+    public static bool Undo(PoolStateStore state, PoolService pool, LocalTaskService? tasks, long id, string author, DateTimeOffset at, Autopilot.Core.Local.TriageStore? triage = null)
     {
         ArgumentNullException.ThrowIfNull(state);
         ArgumentNullException.ThrowIfNull(pool);
@@ -41,9 +41,34 @@ public static class SelfAnsweredAudit
             return TaskBudgetEnd.Undo(state, pool, tasks, decision, author, at);
         }
 
+        if (decision.Kind == DecisionKinds.WeeklyCheck)
+        {
+            return WeeklyCheckReview.Undo(state, tasks, decision, author, at);
+        }
+
+        if (decision.Kind == DecisionKinds.DependsOn)
+        {
+            return DependencyLinks.Undo(state, tasks, decision, at);
+        }
+
+        if (decision.Kind == DecisionKinds.ProcessImprovement)
+        {
+            return ProcessImprovementReview.Undo(state, pool, decision, at);
+        }
+
+        if (decision.Kind == DecisionKinds.IntakeEntry)
+        {
+            return IntakePoolReview.Undo(state, pool, decision, at);
+        }
+
         if (decision.Kind == DecisionKinds.Signal)
         {
             return TaskSignalActor.Undo(state, pool, decision, at);
+        }
+
+        if (decision.Kind == DecisionKinds.Answer && decision.OutsidePool)
+        {
+            return UndoOutsidePool(state, tasks, decision, author, at, triage);
         }
 
         if (decision.Kind == DecisionKinds.Answer && tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var number) && tasks.Get(number) is { } task)
@@ -59,6 +84,34 @@ public static class SelfAnsweredAudit
             state.Park(decision.WorkItemId, decision.Category, "The answer given in Autopilot mode was undone; a person answers this question.", at, ParkCode.AnswerUndone);
         }
 
+        return true;
+    }
+
+    // #843: an answer the master gave to a task outside the pool leaves the task and the saved triage verdict comes back, so
+    // the question shows in the Inbox again. No agent runs; the task is neither added to the pool nor parked.
+    private static bool UndoOutsidePool(PoolStateStore state, LocalTaskService? tasks, PoolDecision decision, string author, DateTimeOffset at, Autopilot.Core.Local.TriageStore? triage)
+    {
+        if (tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var number) && tasks.Get(number) is { } task)
+        {
+            tasks.Update(number, null, MasterGuard.RetractAnswers(task.Body), author);
+        }
+
+        if (triage is not null && state.Review().Triage(decision.Id) is { } json)
+        {
+            // The verdict is for the text as it was; the text is back, so the verdict holds for it (its hash is read again).
+            var record = System.Text.Json.JsonSerializer.Deserialize<Autopilot.Core.Local.TriageStore.TriageRecord>(json, Autopilot.Core.Config.ConfigLoader.JsonOptions);
+            if (record is not null && tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var again) && tasks.Get(again) is { } current)
+            {
+                record = record with { TextHash = Autopilot.Core.Local.TriageStore.TextHash(new WorkItem(decision.WorkItemId, current.Title, current.Body, [])) };
+                json = System.Text.Json.JsonSerializer.Serialize(record, Autopilot.Core.Config.ConfigLoader.JsonOptions);
+            }
+
+            Directory.CreateDirectory(triage.Folder);
+            File.WriteAllText(triage.JsonPath(decision.WorkItemId), json);
+        }
+
+        state.Review().ClearNote(decision.WorkItemId);
+        state.Revert(decision.Id, at);
         return true;
     }
 

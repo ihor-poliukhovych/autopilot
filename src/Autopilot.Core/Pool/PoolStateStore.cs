@@ -16,6 +16,18 @@ public static class DecisionKinds
 
     /// <summary>What the master did about a task signal of the self-check (see <see cref="TaskSignalActor"/>).</summary>
     public const string Signal = "task-signal";
+
+    /// <summary>The master's answer to "Should this process improvement go into the pool?" (see <see cref="ProcessImprovementReview"/>).</summary>
+    public const string ProcessImprovement = "process-improvement";
+
+    /// <summary>The master closed or kept a task after the weekly check (see <see cref="WeeklyCheckReview"/>).</summary>
+    public const string WeeklyCheck = "weekly-check";
+
+    /// <summary>The master added a <c>depends-on:N</c> label to a task of a group run in Autopilot mode (see <see cref="LinkPlanService"/>).</summary>
+    public const string DependsOn = "depends-on";
+
+    /// <summary>The master decided whether an agent-ready task of the GitHub intake goes into the pool (see <see cref="IntakePoolReview"/>).</summary>
+    public const string IntakeEntry = "intake-entry";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -29,7 +41,11 @@ public sealed record PoolDecision(
     string? Category,
     DateTimeOffset CreatedAt,
     DateTimeOffset? RevertedAt,
-    bool SelfAnsweredForHuman = false);
+    bool SelfAnsweredForHuman = false,
+    string? ChosenOption = null,
+    IReadOnlyList<string>? Options = null,
+    long? CarriedFrom = null,
+    bool OutsidePool = false);
 
 /// <summary>Why a task was not active (task 817). None of this time counts against its hours.</summary>
 public static class TaskWaitKinds
@@ -122,6 +138,9 @@ public sealed record PoolPause(string Reason, DateTimeOffset? RetryAt, DateTimeO
 /// </summary>
 public sealed class PoolStateStore(Workspace.Workspace workspace, string projectKey)
 {
+    /// <summary>The review of Inbox questions outside the pool (#843): its lock, progress, notes and saved verdicts.</summary>
+    public MasterReviewStore Review(Func<int, bool>? isProcessAlive = null) => new(workspace, projectKey, isProcessAlive);
+
     // ---------- decisions ----------
 
     // The table only allows the kinds 'answer' and 'failure' (migration 006), and a new migration would stop older
@@ -134,43 +153,61 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     // A decision about a task signal (ADR 0054) is stored the same way.
     private const string SignalMarker = "@task-signal";
 
-    public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false)
+    // A process-improvement decision is stored the same way.
+    private const string ProcessImprovementMarker = "@process-improvement";
+
+    private const string WeeklyCheckMarker = "@weekly-check";
+
+    private const string DependsOnMarker = "@depends-on";
+
+    private const string IntakeEntryMarker = "@intake-entry";
+
+    public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false,
+        string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null, bool outsidePool = false)
     {
         var marker = kind switch
         {
             DecisionKinds.PutBack => PutBackMarker,
             DecisionKinds.BudgetEnd => BudgetEndMarker,
             DecisionKinds.Signal => SignalMarker,
+            DecisionKinds.ProcessImprovement => ProcessImprovementMarker,
+            DecisionKinds.WeeklyCheck => WeeklyCheckMarker,
+            DecisionKinds.DependsOn => DependsOnMarker,
+            DecisionKinds.IntakeEntry => IntakeEntryMarker,
             _ => null,
         };
         using var connection = workspace.Open();
+        MasterReviewStore.EnsureDecisionColumn(connection);
         Db.Execute(connection,
-            "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s)",
+            "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s, $co, $oj, $cf, $op)",
             ("$k", projectKey), ("$i", workItemId), ("$kind", marker is not null ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
             ("$c", marker ?? category), ("$t", Db.Stamp(at)),
-            ("$s", selfAnsweredForHuman ? 1 : null));
+            ("$s", selfAnsweredForHuman ? 1 : null), ("$co", chosenOption), ("$oj", options is { Count: > 0 } ? System.Text.Json.JsonSerializer.Serialize(options) : null),
+            ("$cf", carriedFrom), ("$op", outsidePool ? 1 : null));
         if (marker is not null)
         {
             category = null;
         }
 
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
-        return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman);
+        return new PoolDecision(Convert.ToInt64(id.ExecuteScalar()), workItemId, kind, question, answer, reason, category, at, null, selfAnsweredForHuman, chosenOption, options, carriedFrom, outsidePool);
     }
 
     public IReadOnlyList<PoolDecision> Decisions(int? limit = null)
     {
         using var connection = workspace.Open();
+        MasterReviewStore.EnsureDecisionColumn(connection);
         return Db.Query(connection, ReadDecision,
-            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
+            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
             ("$k", projectKey));
     }
 
     public PoolDecision? Decision(long id)
     {
         using var connection = workspace.Open();
+        MasterReviewStore.EnsureDecisionColumn(connection);
         return Db.Query(connection, ReadDecision,
-            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human FROM pool_decisions WHERE project_key = $k AND id = $id",
+            "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool FROM pool_decisions WHERE project_key = $k AND id = $id",
             ("$k", projectKey), ("$id", id)).FirstOrDefault();
     }
 
@@ -198,10 +235,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             PutBackMarker => DecisionKinds.PutBack,
             BudgetEndMarker => DecisionKinds.BudgetEnd,
             SignalMarker => DecisionKinds.Signal,
+            ProcessImprovementMarker => DecisionKinds.ProcessImprovement,
+            WeeklyCheckMarker => DecisionKinds.WeeklyCheck,
+            DependsOnMarker => DecisionKinds.DependsOn,
+            IntakeEntryMarker => DecisionKinds.IntakeEntry,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
-            Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0);
+            Db.ParseStamp(r.GetString(7)), Db.ParseStampOrNull(r, 8), !r.IsDBNull(9) && r.GetInt64(9) != 0,
+            r.IsDBNull(10) ? null : r.GetString(10), r.IsDBNull(11) ? null : System.Text.Json.JsonSerializer.Deserialize<List<string>>(r.GetString(11)),
+            r.IsDBNull(12) ? null : r.GetInt64(12), !r.IsDBNull(13) && r.GetInt64(13) != 0);
     }
 
     // ---------- pool-level overrides of the project's settings ----------
@@ -672,6 +715,82 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT work_item_id, state, detail, since, stage, attempt, stage_since FROM pool_status WHERE project_key = $k ORDER BY since", ("$k", projectKey));
     }
 
+    /// <summary>
+    /// The tasks whose pipeline has started (ADR 0075): the pool recorded an agent run of a step after triage for them
+    /// (<see cref="PoolOrder.StartedKinds"/>: implement, retry or research), or their slot was left "interrupted" by a run
+    /// that died. The pool takes these before tasks that have not started.
+    /// </summary>
+    public IReadOnlySet<string> StartedTasks()
+    {
+        using var connection = workspace.Open();
+        var kinds = PoolOrder.StartedKinds;
+        var names = string.Join(", ", kinds.Select((_, i) => $"$kind{i}"));
+        var parameters = new List<(string, object?)> { ("$k", projectKey), ("$state", PoolOrder.InterruptedState) };
+        parameters.AddRange(kinds.Select((kind, i) => ($"$kind{i}", (object?)kind)));
+        var ids = Db.Query(connection, r => r.GetString(0),
+            $"SELECT DISTINCT work_item_id FROM pool_agent_runs WHERE project_key = $k AND work_item_id IS NOT NULL AND kind IN ({names}) "
+            + "UNION SELECT work_item_id FROM pool_status WHERE project_key = $k AND state = $state",
+            [.. parameters]);
+        return ids.ToHashSet(StringComparer.Ordinal);
+    }
+
+    // ---------- a person stops one slot (task 852) ----------
+
+    /// <summary>The park reason of a task a person stopped in its slot; the task is parked as interrupted.</summary>
+    public const string PersonSlotStopReason = "Stopped by a person";
+
+    // The store creates the table itself, like pool_master_answers: the web process asks, the pool run stops the agent.
+    private const string CreateSlotStops = """
+        CREATE TABLE IF NOT EXISTS pool_slot_stops (
+            project_key  TEXT NOT NULL,
+            work_item_id TEXT NOT NULL,
+            requested_at TEXT NOT NULL,
+            PRIMARY KEY (project_key, work_item_id)
+        );
+        """;
+
+    /// <summary>
+    /// Asks the pool run to stop the agent of one running slot. Returns false, and asks nothing, when the task does not
+    /// run in a slot. The run picks the request up at its next turn (<see cref="TakeSlotStops"/>).
+    /// </summary>
+    public bool RequestSlotStop(string workItemId, DateTimeOffset at)
+    {
+        if (!Slots().Any(s => s.State == "running" && string.Equals(s.WorkItemId, workItemId, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateSlotStops);
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_slot_stops (project_key, work_item_id, requested_at) VALUES ($k, $i, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at)));
+        return true;
+    }
+
+    /// <summary>The tasks a person asked to stop since the last call; the requests are removed.</summary>
+    public IReadOnlyList<string> TakeSlotStops()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateSlotStops);
+        // The run asks at every turn: with no request nothing is written.
+        var ids = Db.Query(connection, r => r.GetString(0),
+            "SELECT work_item_id FROM pool_slot_stops WHERE project_key = $k ORDER BY requested_at", ("$k", projectKey));
+        foreach (var id in ids)
+        {
+            Db.Execute(connection, "DELETE FROM pool_slot_stops WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", id));
+        }
+
+        return ids;
+    }
+
+    /// <summary>Forgets a stop request of a task, so an old request never stops its next start.</summary>
+    public void ClearSlotStop(string workItemId)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateSlotStops);
+        Db.Execute(connection, "DELETE FROM pool_slot_stops WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+    }
+
     // ---------- heartbeat ----------
 
     /// <summary>How long a run may stay silent before its slots and locks count as dead.</summary>
@@ -854,7 +973,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     /// <summary>
     /// Gives back the newest run of a task that <see cref="CountAgentRun"/> reserved for <paramref name="kind"/>, when the
-    /// agent never got to work (a usage limit, ADR 0059). True when a run was removed.
+    /// agent never got to work (a usage limit, ADR 0086). True when a run was removed.
     /// </summary>
     public bool ReleaseAgentRun(string workItemId, string kind)
     {

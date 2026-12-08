@@ -4,7 +4,11 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Pool;
 
-public sealed record PoolEntry(string WorkItemId, int Position, DateTimeOffset AddedAt);
+/// <summary>
+/// One task in the pool. <paramref name="Position"/> is its place in the pool list (what <c>pool move</c> changes);
+/// <paramref name="Started"/> is true when its pipeline has started, so the pool takes it before tasks that have not (ADR 0075).
+/// </summary>
+public sealed record PoolEntry(string WorkItemId, int Position, DateTimeOffset AddedAt, bool Started = false);
 
 /// <summary>The queue of work items a person picked for the agent, stored in the workspace database.</summary>
 public sealed class PoolService(Workspace.Workspace workspace, string projectKey)
@@ -55,6 +59,13 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
         return Db.Query(connection, r => new PoolEntry(r.GetString(0), r.GetInt32(1), Db.ParseStamp(r.GetString(2))),
             "SELECT work_item_id, position, added_at FROM pool_items WHERE project_key = $k ORDER BY position", ("$k", projectKey));
     }
+
+    /// <summary>
+    /// The pool in the order the pool runs it (ADR 0075): started tasks (<see cref="PoolStateStore.StartedTasks"/>) first, then
+    /// the others, each group in pool-list order. Each entry keeps its list position and says whether it has started.
+    /// </summary>
+    public IReadOnlyList<PoolEntry> RunOrder(IReadOnlySet<string> started) =>
+        PoolOrder.StartedFirst(List().Select(e => e with { Started = started.Contains(e.WorkItemId) }), e => e.WorkItemId, started);
 
     /// <summary>Moves an item to a 1-based position (clamped to the pool's size). Returns false when it is not in the pool.</summary>
     public bool Move(string workItemId, int position)

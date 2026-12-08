@@ -1705,3 +1705,109 @@ in the next-step bar (D-087). The first tab rule of D-036 is unchanged.
 
 Consequences: an address ending in `/diff` opens System diff also for a task with no run. On a phone the tab bar scrolls
 sideways when it is too narrow, one more exception to "pages scroll as one document".
+## D-116 Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker (accepted, 2026-12-06)
+
+Context: tasks 763 and 766 looped needs-human, master answer, put-back, needs-human (pool decisions 627 to 630) because
+triage asked for a person's step after the merge and the put-back cleared the answer counter. Record: ADR 0062.
+
+Decision: the triage prompt answers `agent-ready` for a step only a person can do after the merge when the text names who
+does it, and keeps it as a criterion "After the merge, a person ...". The pool parks (code `MasterStopped`, "triage asked
+again after the answer") instead of asking the master when an earlier, not undone master answer of the task was for a
+question that shares at least half of its words with the one asked now.
+
+Consequences: no third round; a word match can miss a reworded repeat, which the cap of two answers still ends.
+## D-118 ADR and decision numbers come from a counter in the workspace database (accepted, 2026-12-06)
+
+Extends D-109 (the implementer's commands). Context: parallel agents and sessions took the same ADR and `D-` number
+(ADR 0058 and D-112 twice); the after-the-fact repair (ADR 0053) covers only ADR files. Record: ADR 0064.
+
+Decision: a table `number_counters` in the workspace database; `NumberAllocator.NextAsync` raises it in one IMMEDIATE
+transaction and always returns a number above the highest one in `docs/adr` and `DECISIONS.md` on the base branch, the
+integration branches, the `autopilot/*` branches and the checkout. `autopilot adr next --project <key> [--kind
+adr|decision]` prints it (four digits for an ADR). The pool implementer may run exactly that command for its own project;
+scheduled runs may not. CONTRIBUTING.md and AGENTS.md tell Claude sessions to use it.
+
+Consequences: a number is handed out once, an abandoned record leaves a gap, and `AdrNumberRepair` stays as the safety net.
+## D-114 A changed task text starts the next attempt clean from the base (accepted, 2026-12-06)
+
+Context: task 685 (docs-only audit) looped for 7 attempts. The pool master rewrote the task narrower, but each next
+attempt still continued the kept branch `autopilot/<id>-attempt-N` with the wrong code from the old text. Record: ADR 0060.
+
+Decision: the run folder holds `attempt-text.txt`, the hash of the task text of the latest attempt. When a kept attempt
+exists, the hash differs and the run is not a delta attempt (ADR 0056), the next attempt starts from the base branch and
+the kept branch stays untouched. Same text, a delta attempt, or no recorded hash: unchanged. The checkpoint is not used,
+because a rejected attempt deletes it.
+
+Consequences: a rewritten task never inherits code the old text produced. A text edit that triage does not tie to the
+gated text loses the earlier work on the new branch.
+## D-112 A continued attempt starts from the green commit only when a check failed after it (accepted, 2026-12-06)
+
+Context: tasks 696 and 663 lost an already resolved merge with the integration branch at each pool restart, because the
+continue logic always went back to `green-commit.txt`. Record: ADR 0058.
+
+Decision: a failed check (green test, gate rejection, check after a merge, a failed slice) writes `red-commit.txt`. A
+continued attempt starts from the green commit only when the red commit lies after green and on the kept branch; else it
+continues from the kept head. No green file: unchanged.
+
+Consequences: a resolved merge survives restarts; an unchecked broken head is carried on until the next check.
+
+## D-113 In Autopilot mode the master decides the process-improvement Inbox question (accepted, 2026-12-06)
+
+Extends D-111. Context: the Inbox asked a person "Should this process improvement go into the pool?" even in Autopilot
+mode, and also for tasks a person builds. Record: ADR 0059.
+
+Decision: the rule skips a task with the label `person` or a text "do not add this task to the pool". In Autopilot mode
+the pool runs `ProcessImprovementReview` after each re-check: one master run per task (add or leave out), checked by
+`MasterGuard`, `stayHuman` and the safety net, counted in the decision window and the budget. The answer is a
+`process-improvement` decision with a reason that a person can undo; "add" puts the task in the pool, undo takes it out.
+Approvals on risk or protected paths, secrets, paid work and anything the master does not decide stay for the person.
+
+Consequences: the master may queue a task the owner would have left out. Follow-ups: closing parked tasks whose parent
+was split or whose done-proof passed, and other mechanical Inbox kinds.
+
+## D-117 In Autopilot mode the master closes the junk the weekly check finds (accepted, 2026-12-06)
+
+Extends D-113 and D-109. Context: `stale-triage` cannot close tasks. Record: ADR 0063.
+
+Decision: `WeeklyCheckReview` acts on `Weekly check:` comments of the groups `split`, `done` and `duplicate`. Code finds the
+evidence (children exist, the commit is in main, the other task is open); without it the task is kept with a comment, with
+it one master run confirms and the task is closed. Never a `person` task, a task in the pool or running, or one with an
+unmerged `autopilot/<id>` branch. One `weekly-check` decision per task; undo reopens it. Other groups get no action.
+
+Consequences: a wrong confirmation closes a task until undone; the open-PR guard is a branch check.
+
+## D-120 The pool moves itself to a newer green build of main, off by default (proposed, 2026-12-06)
+
+Context: fixes in `main` never reach the running pool without a person. Record: ADR 0067.
+
+Decision: `pool.selfUpdate` (off) enables `autopilot pool self-update`: green commit, publish into a new `app-<sha>`
+folder, stop between tasks, start from the new folder, health check, re-point schedules; roll back to the old build when
+unhealthy, unless the commit has a database migration, then stop and leave one Inbox item.
+
+Consequences: the pool is stopped while it waits for the running tasks; a migrating bad build needs a person.
+## D-119 Documentation does not count as code in the test-change rule (accepted, 2026-12-06)
+
+Context: task 685 (docs-only audit) was approved by the reviewer and rejected by `evidence.test-change`, because every
+file outside the test paths counted as code. Record: ADR 0066.
+
+Decision: `gate.docPaths` (default `docs/**`, `**/*.md`, `*.md`) marks documentation. `evidence.test-change` fires only
+when a changed file is neither a test nor documentation; code plus docs still needs a test line. Size limits, `paths.*`
+rules and the ADR and knowledge-base protections are unchanged. `ConfigLoader` refuses an empty entry.
+
+Consequences: a docs-only task passes without a made-up test; a Markdown file the program reads as code must stay out of
+`gate.docPaths`.
+
+## D-121 Resume now by hand starts the pool and cancels the scheduled start (accepted, 2026-12-07)
+
+Context: a pool that paused on the usage limit and then died kept showing "Paused" after a click on Resume now: the
+endpoint only deleted the `pool_pause` row, the paused sub-status came from the dead run's events, nothing started,
+and the scheduled start after the limit (`autopilot-<project>-resume`) still fired later.
+
+Decision: `POST /pool/resume` (`PoolOperations.ResumeAsync`) lifts the pause, removes the project's scheduled resume
+job and, when no run holds the project lock, appends `PoolRunEvent.Resume` to a latest run left in a paused sub-status
+and starts `pool run` the way "Resume and run" does (D-049). A live run only gets the lifted pause. The answer keeps
+`resumed` and adds `scheduleRemoved`, `started`, `pid` and `message`; the UI shows `message` as its toast. A usage-limit
+pause recorded as an infrastructure pause is shown as the usage limit, not as a tool failure.
+
+Consequences: Resume now also overrides a usage-limit pause before its reset time; if the limit is still reached, the
+new run pauses again and schedules a new start. With an empty pool nothing starts, but the page stops saying "Paused".

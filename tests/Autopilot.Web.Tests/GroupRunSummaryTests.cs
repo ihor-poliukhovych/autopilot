@@ -217,9 +217,9 @@ public sealed class GroupRunSummaryTests
     {
         if (TasksHarness.Run("group-run-summary") is not { } r) return;
 
-        Assert.Equal("Run 2 open", r.GetProperty("label").GetString());
+        Assert.Equal("Run pool for this group…", r.GetProperty("label").GetString()); // an item of the group's ⋯ (#860)
         Assert.Equal(0, r.GetProperty("before").GetInt32());                       // closed until the click
-        Assert.Equal(["Confirm", "Cancel"], r.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
+        Assert.Equal(["Propose links", "Confirm", "Cancel"], r.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()));
         var text = r.GetProperty("text").GetString()!;
         Assert.Contains("integration/20261201-group-10", text);
         Assert.Contains("Estimated agent runs", text);

@@ -12,7 +12,7 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     public bool Found => Files > 0;
 
     /// <summary>
-    /// The full names of the tests in the counted files, each once (ADR 0061). Null when a counted file carries no
+    /// The full names of the tests in the counted files, each once (ADR 0088). Null when a counted file carries no
     /// names (for example a Jest report) or no name could be read: the names are then unknown, never "none".
     /// </summary>
     public IReadOnlyList<string>? Names { get; init; }

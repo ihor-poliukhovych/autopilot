@@ -159,6 +159,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `tokenVariable` | no | `AUTOPILOT_ADO_PAT` | Name of the environment variable; must start with `AUTOPILOT_` |
 | `maxItems` | no | `50` | Most items the query may return for a run (1 to 500) |
 | `stateMap` | no | none | Work item state to move to at a step, for example `agent-ready=Active; needs-human=New; in-progress=Active; draft-pr=Resolved`. A step that is not listed changes no state; items already Closed, Done, Removed or Completed are never moved |
+| `doneStates` | no | none | Work item states that mean the work is finished, as a list: `["Closed", "Removed", "Resolved"]`. An item in one of them is not listed as open, whatever the query returns. See "Done states" below |
 
 Default query: open items of the project (state not Closed, Done or Removed) that have
 the tag `autopilot`, newest first, at most 50:
@@ -181,6 +182,43 @@ name is an error and imports nothing.
 So a person decides which items the agent may look at by adding the tag `autopilot`.
 The name is chosen so that it does not start with the triage tag prefix `autopilot:`.
 
+### Groups: epic and feature (read only)
+
+The Tasks page of a tracker project groups the work items under their parents (ADR 0094). Autopilot reads one link type
+for this: `System.LinkTypes.Hierarchy-Reverse` (the parent of an item), through the field `System.Parent`. It reads the
+parent of each item the query returns, then the parent of that parent, up to six levels, even when the query itself does not
+return them. Those parents are imported as read-only group rows (epic, feature) and never run as tasks. Other link types
+(related, pull request, commit) do not affect the tree. When an item moves to another feature in Azure DevOps, the next
+read moves it in the tree. An item without a known parent stays under "Ungrouped". Autopilot writes nothing to the tracker
+for this, and the groups cannot be changed in Autopilot (no Move, no New sub-group); "Run N open" for a group takes its
+open items.
+
+### Done states
+
+A team's process often has states that mean "the work is finished" which the query does not exclude: a
+custom query may list only one or two states, and the names differ from process to process. An item in
+such a state would be listed as open, triaged, offered to the pool and could raise a question for a person.
+
+`doneStates` names those states for the project:
+
+```json
+"settings": {
+  "organizationUrl": "https://dev.azure.com/contoso",
+  "project": "Shop",
+  "doneStates": ["Closed", "Removed", "Resolved", "Rejected", "Duplicate"]
+}
+```
+
+- The value is a list of state names, none of them empty. Letter case and spaces around a name do not
+  count. Any other value is reported with the other settings problems, and `autopilot doctor` prints the
+  states in use on the line `azure devops: done states`.
+- An item whose state is in the list is left out of the list of open items, so it is not triaged, the
+  pool does not pick it, and it raises no question. Asked for by its number it is still returned, marked
+  finished: triage of it by number is refused, and the pool drops it from its queue.
+- `autopilot ado import` closes the local copy of an item it reads in one of these states. With
+  `doneStates` set, the list replaces the built-in one (Closed, Done, Removed, Resolved, Completed).
+- Without the setting nothing changes: the open items are exactly what the query returns.
+- The setting only filters what Autopilot reads. Nothing is written to Azure DevOps because of it.
 Open task files in `.autopilot/tasks/` are not read while the work items come from Azure
 DevOps; `autopilot doctor` warns when there are some. `autopilot triage --source local`
 (also `implement` and `run`) uses them for one run; drafts of that run stay local.
@@ -194,6 +232,10 @@ refused.
 - **Reads** the items from the query: title, description, acceptance criteria, tags,
   state and type. The HTML of the description and the acceptance criteria is turned
   into plain text.
+- **Keeps a copy of each listed item in the workspace** (ADR 0080): the task panel reads the
+  text and history of an item from that copy. The web UI creates and updates the copies every
+  time it reads the list from Azure DevOps, and closes the copy of an item the query no longer
+  returns, so no import is needed to keep them current.
 - **Triage** replaces any tag that starts with `autopilot:` by `autopilot:agent-ready`
   or `autopilot:needs-human` (other tags stay) and adds one comment, marked
   "Written by Autopilot", with the reason, the acceptance criteria and the risk.
@@ -224,6 +266,53 @@ Every write looks at the work item first, so running the same step again changes
 
 Pull requests are always drafts. The module can create one and change its title and description;
 it has no call that marks one ready, votes, sets auto-complete or completes it. A person does that.
+
+### Comments on the work item at task events (`sync.writeBack`)
+
+Autopilot can write to the work item of a task when something happens to the task in the pool: a comment from a
+template, a tag, a state. It is off by default and has a preview mode that sends nothing (ADR 0073). The setting
+is at the top level of `autopilot.json`, not in the module block, because it is the same for every tracker:
+
+```json
+{
+  "sync": {
+    "writeBack": {
+      "mode": "preview",
+      "events": {
+        "started": { "comment": "Autopilot started task #{taskNumber}.", "state": "Active" },
+        "pull-request": { "comment": "Draft pull request: {pullRequest}\nBranch: {branch}", "tag": "has-pr" },
+        "needs-human": { "comment": "A person has to answer before the agent goes on:\n{reason}" },
+        "merged": { "comment": "Merged into the integration branch. {pullRequest}" },
+        "failed": { "comment": "The run failed: {reason}" }
+      }
+    }
+  }
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `mode` | `off` (default): nothing. `preview`: what would be written is recorded on the task's history and nothing is sent. `on`: it is written |
+| `events` | One rule per event: `queued`, `started`, `pull-request`, `needs-human`, `merged`, `done`, `failed`. An event without a rule writes nothing |
+| `comment` | Plain text, one paragraph per line; https addresses become links. Placeholders: `{taskNumber}`, `{externalId}`, `{title}`, `{event}`, `{state}`, `{branch}`, `{pullRequest}`, `{reason}` (the question for `needs-human`, the reason for `failed`) |
+| `tag` | One tag, added when the item does not have it |
+| `state` | The exact state name of the work item type. An item already Closed, Done, Removed or Completed is never moved |
+
+- **Which item**: the task's external id, which is the work item number for an imported item. A task without one is
+  not written back.
+- **Who writes**: the identity of the module's `auth` setting. The `modules.publisher` block wins over
+  `modules.workItems`, so `"auth": "service-principal"` in the publisher block makes the service principal the author
+  of the comments while the items are still read with another sign-in.
+- **Once**: one event of one task writes one comment. The comment ends with `ref:event:<key>`; when that line is
+  already on the item nothing is posted, also after a restart or a retry.
+- **Retries**: a failed write is tried again after 5 s, 30 s, 2 min and 10 min beside the pool, and again when the
+  next pool run starts. The pool never waits for it.
+- **Where to see it**: the History tab of the task lists every write, preview, refusal and failure with the comment
+  text. `autopilot sync write-back [--limit N]` lists the last ones of the project with their result (`sent`,
+  `preview`, `pending`, `failing`, `refused`).
+- A comment in which a token, key, password or connection string is found is refused and not sent.
+- Start with `"mode": "preview"`, run the pool, read the history of a task, then set `"mode": "on"`. Events seen in
+  preview are not sent afterwards.
 
 ## 7. Looking at the query and checking the connection
 
@@ -279,6 +368,7 @@ this; the adapter itself is the next step and has not been written:
 | Check | OK when |
 |---|---|
 | Triage results | Always OK; says whether `recordTriage` is `remote` (tags and a comment) or `local` (nothing written) |
+| Done states | Always OK; names the states of `doneStates`, or says the setting is not set |
 | Azure DevOps token | The environment variable is set, or `az` returns a token |
 | Azure DevOps project | The project can be read with the token |
 | Work item query | The query runs; shows how many items match and the tag used (`autopilot` for the default query, or "custom query") |

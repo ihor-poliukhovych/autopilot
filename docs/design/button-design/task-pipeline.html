@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autopilot: buttons of the task panel follow the flow</title>
+<style>
+/* tokens of src/Autopilot.Web/wwwroot/app.css (dark) */
+:root { --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --line:#3b3a39; --line-soft:#323130; --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d;
+  --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3; --green:#54b054; --amber:#f1a940; --red:#e05a52; --violet:#b4a0e5; --sel:rgba(79,163,227,.10);
+  --red-soft:color-mix(in srgb,var(--red) 12%,transparent); --amber-soft:color-mix(in srgb,var(--amber) 16%,transparent);
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, monospace; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #141414; color: var(--text); font: 14px/1.5 var(--sans); }
+.wrap { max-width: 1400px; margin: 0 auto; padding: 0 0 80px; }
+.toc { position: sticky; top: 0; z-index: 9; background: #141414; display: flex; gap: 14px; flex-wrap: wrap; padding: 10px 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.toc a { color: var(--link); text-decoration: none; font-weight: 600; }
+.intro { padding: 20px 16px 4px; max-width: 1000px; }
+.intro h1 { font-size: 22px; margin: 0 0 6px; font-weight: 800; }
+.intro p { color: var(--muted); margin: 0 0 8px; }
+h2 { font-size: 20px; margin: 56px 16px 6px; font-weight: 800; scroll-margin-top: 50px; }
+.cap { font: 700 12px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; margin: 18px 16px 8px; color: var(--faint); }
+.cap.after { color: var(--green); }
+.fig { position: relative; }
+.fig > img { width: 100%; display: block; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.mk { position: absolute; transform: translate(-50%,-50%); width: 26px; height: 26px; border-radius: 50%; background: #ff3b8d; color: #fff; font: 800 13px/26px var(--sans); text-align: center; box-shadow: 0 0 0 3px rgba(255,59,141,.35); z-index: 3; }
+.mi { display: inline-block; flex: none; width: 22px; height: 22px; border-radius: 50%; background: #ff3b8d; color: #fff; font: 800 12px/22px var(--sans); text-align: center; box-shadow: 0 0 0 3px rgba(255,59,141,.3); margin: 0 4px; vertical-align: middle; }
+.chg { margin: 14px 16px 0; display: grid; grid-template-columns: 30px minmax(0,1fr) minmax(0,1fr); gap: 6px 16px; font-size: 14px; max-width: 1300px; }
+.chg .h { font: 700 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); padding-bottom: 4px; }
+.chg .was { color: var(--muted); } .chg .now { color: var(--text); }
+.keepnote { margin: 8px 16px 0; color: var(--faint); font-size: 13px; }
+.keepnote b { color: var(--green); }
+
+/* ======== the app screen ======== */
+.screen { background: var(--page); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 0 24px 24px; font-size: 13px; overflow: hidden; }
+.hdr { display: flex; align-items: center; height: 72px; gap: 8px; }
+.logo { font: 800 22px/1 var(--sans); display: flex; align-items: center; gap: 10px; }
+.logo i { width: 20px; height: 20px; border-radius: 50%; border: 4px solid var(--blue); }
+.hdr .sp { flex: 1; }
+.hc { height: 30px; border: 1px solid var(--line); border-radius: 6px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+.hc.apm { border-color: var(--violet); }
+.ntabs { display: flex; gap: 32px; border-bottom: 1px solid var(--line); height: 38px; align-items: stretch; padding-left: 14px; margin-bottom: 16px; }
+.ntabs span { font-weight: 700; font-size: 14px; color: var(--muted); display: flex; align-items: center; border-bottom: 3px solid transparent; }
+.ntabs span.on { color: var(--text); border-color: var(--blue); }
+.ntabs b.badge { background: var(--red); color: #fff; border-radius: 50%; width: 16px; height: 16px; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; margin-left: 6px; }
+.sp { flex: 1; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mu { color: var(--muted); } .fa { color: var(--faint); }
+.a { color: var(--link); text-decoration: none; font-weight: 600; }
+.a.amb { color: var(--amber); }
+.keep { display: block; width: 100%; }
+
+/* buttons: the proposed system */
+.bt { font: 600 13px/1 var(--sans); height: 30px; padding: 0 12px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; cursor: pointer; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: #1b1b1b; padding: 0 16px; }
+.bt.q { background: transparent; border-color: transparent; color: var(--muted); font-weight: 500; }
+.bt.q:hover { background: var(--raised); color: var(--text); }
+.bt.dz { color: var(--red); border-color: color-mix(in srgb,var(--red) 55%,var(--line)); background: transparent; }
+.bt.i { width: 30px; padding: 0; }
+/* statuses: today's look, unchanged */
+.pill { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); font: 600 12px/1 var(--sans); white-space: nowrap; }
+.pill.red { color: var(--red); border-color: var(--red); } .pill.amber { color: var(--amber); border-color: var(--amber); } .pill.green { color: var(--green); border-color: color-mix(in srgb,var(--green) 60%,var(--line)); }
+.pill.green::before { content: "● "; font-size: 9px; margin-right: 4px; }
+.tag { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--raised); color: var(--muted); }
+
+/* filters */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; height: 30px; }
+.seg b { font: 600 13px/28px var(--sans); padding: 0 11px; border-right: 1px solid var(--line); white-space: nowrap; }
+.seg b:last-child { border-right: 0; } .seg b.on { background: var(--sel); color: var(--link); }
+.seg i { font-style: normal; font-weight: 400; color: var(--muted); } .seg i.r { color: var(--red); font-weight: 700; }
+.dd { font: 700 11px/28px var(--sans); letter-spacing: .06em; height: 30px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); white-space: nowrap; }
+.dd b { color: var(--text); letter-spacing: 0; font-size: 13px; }
+.srch { font-size: 13px; color: var(--faint); border: 1px solid var(--line); border-radius: 6px; height: 30px; display: inline-flex; align-items: center; padding: 0 12px; min-width: 250px; }
+
+/* layout pieces */
+.two { display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 10px; align-items: start; }
+.half { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 14px; align-items: start; }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.box.pad { padding: 14px 16px; }
+.ptabs { display: flex; gap: 6px; align-items: stretch; border-bottom: 1px solid var(--line); height: 46px; padding: 0 12px 0 22px; }
+.ptabs span { font-weight: 700; color: var(--muted); display: flex; align-items: center; padding: 0 12px; border-bottom: 2px solid transparent; }
+.ptabs span.on { color: var(--text); border-color: var(--blue); }
+.ptabs .end { margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.pbody { padding: 14px 22px 18px; }
+.num { font-size: 30px; font-weight: 800; color: var(--link); line-height: 1.1; margin: 0; }
+.ttl { font-size: 16px; font-weight: 700; margin: 4px 0 12px; }
+.hd { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.meta { font: 12px var(--mono); color: var(--muted); margin: 0 0 12px; }
+
+/* the next-step bar */
+.nb { display: flex; align-items: center; gap: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 10px 10px 16px; background: color-mix(in srgb,var(--raised) 60%,var(--surface)); }
+.nb .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--faint); }
+.nb .txt { flex: 1; min-width: 0; } .nb .txt b { display: block; font-size: 14px; } .nb .txt span { color: var(--muted); font-size: 13px; }
+.nb .acts { display: flex; gap: 6px; align-items: center; }
+.nb.amber .dot { background: var(--amber); } .nb.violet .dot { background: var(--violet); } .nb.green .dot { background: var(--green); }
+.nb.blue .dot { background: var(--blue); box-shadow: 0 0 0 4px color-mix(in srgb,var(--blue) 25%,transparent); }
+.card { border: 1px solid var(--line-soft); border-radius: 8px; padding: 12px 14px; background: var(--surface); }
+.card + .card { margin-top: 8px; }
+.card.open { border-color: color-mix(in srgb,var(--amber) 60%,var(--line)); }
+.ans { display: grid; grid-template-columns: 50px 46px minmax(0,1fr) minmax(0,1.2fr) auto; gap: 10px; align-items: center; padding: 7px 16px; border-top: 1px solid var(--line-soft); font-size: 13px; }
+.ans .x { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lh { display: flex; align-items: center; padding: 12px 16px; font-weight: 700; font-size: 15px; gap: 8px; }
+.tr { display: grid; grid-template-columns: minmax(0,1fr) 120px 200px 70px; gap: 10px; align-items: center; padding: 0 16px; height: 52px; border-top: 1px solid var(--line-soft); }
+.tr.th { height: 32px; font: 700 11px/1 var(--sans); letter-spacing: .08em; color: var(--muted); }
+.dots { display: inline-flex; align-items: center; } .dots i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--faint); }
+.dots i + i { margin-left: 18px; position: relative; } .dots i + i::before { content: ""; position: absolute; right: 10px; top: 3px; width: 18px; height: 1.5px; background: var(--faint); }
+.dots i.k { background: var(--green); border-color: var(--green); } .dots i.y { background: var(--amber); border-color: var(--amber); } .dots i.r { background: var(--red); border-color: var(--red); }
+.tile4 { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); }
+.strip { display: flex; gap: 12px; align-items: center; padding: 10px 16px; font-size: 13px; color: var(--muted); border-top: 1px solid var(--line-soft); flex-wrap: wrap; }
+.code { font: 12px var(--mono); background: var(--raised); padding: 2px 6px; border-radius: 4px; color: var(--text); }
+.savebar { display: flex; gap: 10px; align-items: center; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--raised); }
+.inp { border: 1px solid var(--line); border-radius: 6px; height: 36px; display: inline-flex; align-items: center; padding: 0 12px; font: 14px var(--mono); }
+.lbl2 { font-weight: 600; margin: 0 0 6px; }
+.toast { display: inline-flex; align-items: center; gap: 10px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 8px 8px 14px; box-shadow: 0 8px 22px rgba(0,0,0,.4); }
+.dict { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin: 10px 16px 0; }
+.dict > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.dict p { color: var(--muted); font-size: 13px; margin: 10px 0 0; }
+.dict .k { font: 700 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); margin: 0 0 10px; }
+ol.rules { margin: 12px 16px 0; padding-left: 20px; color: var(--muted); max-width: 1100px; } ol.rules li { margin: 0 0 6px; } ol.rules b { color: var(--text); }
+/* ===== task-pipeline additions ===== */
+.lead { color: var(--muted); margin: 0 16px 8px; max-width: 1000px; }
+.nb.red .dot { background: var(--red); }
+.nb .acts .a { margin-right: 6px; }
+.zone { margin: 0; }
+.zone .nb { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.zone .form { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; padding: 12px 16px 14px; background: var(--surface); }
+.opt { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; }
+.opt i { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; margin-top: 3px; }
+.opt.on { border-color: var(--blue); background: var(--sel); } .opt.on i { border: 4px solid var(--blue); }
+.opt small { display: block; color: var(--muted); font-size: 12px; }
+.rec { font: 700 10px/1 var(--sans); letter-spacing: .06em; color: var(--green); margin-left: 6px; }
+.menuwrap { position: relative; display: inline-block; }
+.menu { position: absolute; right: 0; top: 36px; z-index: 5; min-width: 250px; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.5); padding: 4px; font-size: 13px; }
+.menu div { padding: 7px 10px; border-radius: 5px; display: flex; justify-content: space-between; gap: 16px; }
+.menu div:hover { background: var(--sel); }
+.menu div small { color: var(--faint); }
+.menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+.menu .red { color: var(--red); }
+.phase { margin: 34px 16px 8px; display: flex; align-items: baseline; gap: 12px; }
+.phase b { font: 800 13px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--blue); }
+.phase span { color: var(--faint); font-size: 13px; }
+.st { display: grid; grid-template-columns: 230px minmax(0,1fr); gap: 16px; margin: 0 16px 14px; align-items: start; }
+.st .nm { font-weight: 700; padding-top: 10px; }
+.st .nm small { display: block; font-weight: 400; color: var(--faint); font-size: 12px; margin-top: 2px; }
+.more { font-size: 12px; color: var(--faint); margin: 6px 2px 0; }
+.more b { color: var(--muted); font-weight: 600; }
+.new { font: 700 10px/1 var(--sans); letter-spacing: .06em; color: var(--violet); border: 1px solid var(--violet); border-radius: 4px; padding: 2px 5px; margin-left: 6px; vertical-align: 2px; }
+/* flow map */
+.flow { margin: 14px 16px 0; background: var(--page); border: 1px solid var(--line); border-radius: 10px; padding: 22px 20px 18px; overflow-x: auto; }
+.fl { display: flex; align-items: center; flex-wrap: wrap; row-gap: 22px; }
+.node { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: var(--surface); font-weight: 700; font-size: 13px; white-space: nowrap; text-align: center; }
+.node small { display: block; font-weight: 400; color: var(--faint); font-size: 11px; }
+.node.wait { border-style: dashed; color: var(--muted); }
+.arr { flex: 1 0 auto; min-width: 130px; display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative; padding: 0 4px; }
+.arr::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px solid var(--faint); z-index: 0; }
+.arr .bt { position: relative; z-index: 1; height: 24px; font-size: 12px; padding: 0 10px; }
+.arr .w { position: relative; z-index: 1; background: var(--page); color: var(--faint); font-size: 11px; padding: 0 4px; }
+.det { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--line); font-size: 13px; color: var(--muted); align-items: center; }
+.det .x { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line-soft); border-radius: 8px; padding: 6px 8px 6px 12px; }
+.det .bt { height: 24px; font-size: 12px; padding: 0 10px; }
+.dictt { margin: 12px 16px 0; border-collapse: collapse; font-size: 13px; max-width: 1300px; }
+.dictt td, .dictt th { border-top: 1px solid var(--line-soft); padding: 7px 14px 7px 0; text-align: left; vertical-align: top; }
+.dictt th { font: 700 11px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); border-top: 0; }
+.dictt td.was { color: var(--muted); }
+s { color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="toc"><a href="index.html">← All pages</a><a href="page-task.html">Task tab</a><a href="page-pipeline.html">Pipeline tab</a><a href="page-diff.html">System diff tab</a><a href="#rules">Rules of the panel</a><a href="#flow">The flow</a><a href="#states">Every state</a><a href="#menu">The ⋯ menu</a><a href="#words">One word per action</a><a href="#fixes">What goes away</a></nav>
+
+<div class="intro">
+<h1>Task panel: every state of the next-step bar</h1>
+<p>Part two of the button design, only the task panel (Task, Pipeline, System diff tabs). Today the panel has up to 14 action buttons in 6 places,
+the same action under 2–3 names and styles, and nothing says which one is next. After: every state of the task has <b>one sentence and one next step</b>,
+in the same place on all three tabs. The screens themselves, with only the buttons changed, are on the Task, Pipeline and System diff pages.</p>
+</div>
+
+<h2 id="rules">The rules of the panel</h2>
+<ol class="rules">
+  <li><b>One next-step bar, under the title, the same on all three tabs.</b> The task has one next step whatever tab you look at. The bar says where the task is and puts the step at its right end.</li>
+  <li><b>At most one blue button in the whole panel.</b> When the step needs input (a question, line comments, the merge decision), the form opens attached under the bar and the blue button is in the form; the bar itself then has none.</li>
+  <li><b>At most one outlined button: the real alternative</b> (Implement now next to Add to the pool). Links go to places: Draft PR ↗, Open log, Gate report ↓.</li>
+  <li><b>⋯ holds every other action that is valid now</b>, in flow order, Close task last in red. An action that does not fit the state is not in the menu at all, it is not greyed out.</li>
+  <li><b>When the step is to wait, the bar says "nothing to press"</b>, and when it will move on by itself, and where you get told if it needs you.</li>
+  <li><b>The head has only ✎ (edit), ↗ (new tab), ✕ (close the panel).</b> No "Triage again" or "Edit task" in the head; they go to ⋯ and to ✎.</li>
+  <li><b>Sections below the bar lose their action buttons:</b> Stop, I merged it / I rejected it, Implement now, Retry and the "Next" row move into the bar. What stays there acts on that section only: Open log, Attempt N folding, "+" on a diff line, Add comment.</li>
+  <li><b>One word per action, everywhere</b> (the list at the end). A button that can do nothing in this state is not shown.</li>
+</ol>
+
+<h2 id="flow">The flow: what the blue button moves the task to</h2>
+<p class="lead">The main road, left to right. Each arrow is the blue button of the bar in that state, or "waits" when nothing is to be pressed. Below are the detours: each comes back to the road with one blue button.</p>
+<div class="flow">
+  <div class="fl">
+    <span class="node">Not triaged</span>
+    <span class="arr"><button class="bt p">Triage</button></span>
+    <span class="node wait">Triaging<small>waits ~2 min</small></span>
+    <span class="arr"><span class="w">agent-ready</span></span>
+    <span class="node">Ready<small>not in the pool</small></span>
+    <span class="arr"><button class="bt p">Add to the pool</button></span>
+    <span class="node wait">Queued<small>waits for a slot</small></span>
+    <span class="arr"><span class="w">a slot is free</span></span>
+    <span class="node wait">Running<small>Implement · Gate</small></span>
+    <span class="arr"><span class="w">gate passed</span></span>
+    <span class="node">Draft PR<small>or pool merge</small></span>
+    <span class="arr"><button class="bt p">I merged it</button></span>
+    <span class="node">Verify dev</span>
+    <span class="arr"><button class="bt p">Works on dev</button></span>
+    <span class="node">Verify prod</span>
+    <span class="arr"><button class="bt p">Works on prod</button></span>
+    <span class="node" style="border-color:var(--green)">Done</span>
+  </div>
+  <div class="det">Detours:
+    <span class="x">A question for you <button class="bt p">Save and continue</button></span>
+    <span class="x">Triage is out of date <button class="bt p">Triage again</button></span>
+    <span class="x">Pool is paused <button class="bt p">Run pool</button></span>
+    <span class="x">Failed or parked <button class="bt p">Retry</button></span>
+    <span class="x">Line comments written <button class="bt p">Start rework</button></span>
+    <span class="x">You rejected the draft <button class="bt p">Close task</button></span>
+  </div>
+</div>
+
+<!-- ================= EVERY STATE ================= -->
+<h2 id="states">Every state: the bar and what is in ⋯</h2>
+<p class="lead">This is the whole specification: one row per state the panel knows today (from <span class="code">nextState</span>, <span class="code">StatusOf</span>, <span class="code">ActionDue</span>).
+The dot: <b style="color:var(--amber)">amber</b> = waits for you, <b style="color:var(--blue)">blue</b> = an agent works, <b style="color:var(--violet)">violet</b> = waits for the pool or another person, <b style="color:var(--green)">green</b> = done, grey = not started.
+<span class="new">NEW</span> marks an action the panel does not offer today (the server endpoint exists, except Verify).</p>
+
+<div class="phase"><b>Qualify</b><span>is the task clear enough for an agent</span></div>
+<div class="st"><span class="nm">Not triaged<small>no triage yet</small></span><div>
+  <div class="nb"><span class="dot"></span><span class="txt"><b>Not triaged yet</b><span>Triage reads the task and decides whether an agent can do it alone. About 2 minutes.</span></span><span class="acts"><button class="bt p">Triage</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Add to the pool</b> (triage runs there first) · <b>Implement now without triage</b> · <b style="color:var(--red)">Close task</b></p></div></div>
+<div class="st"><span class="nm">Triaging<small>triage job active</small></span><div>
+  <div class="nb blue"><span class="dot"></span><span class="txt"><b>Triaging · since 15:02 · nothing to press</b><span>The bar changes when triage has decided.</span></span><span class="acts"></span></div>
+  <p class="more">No ⋯ while it runs. Today the head "Triage again" stays clickable here.</p></div></div>
+<div class="st"><span class="nm">Triage failed<small>last triage job failed</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>Triage failed: the model did not answer in time</b><span>Nothing in the task changed. Try again; if it fails twice, read the log.</span></span><span class="acts"><a class="a" href="#">Open log</a><button class="bt p">Triage again</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Implement now without triage</b> · <b style="color:var(--red)">Close task</b>. Today: a red banner and no action.</p></div></div>
+<div class="st"><span class="nm">A question for you<small>needs-human, question open</small></span><div>
+  <div class="zone">
+    <div class="nb amber"><span class="dot"></span><span class="txt"><b>The agent asks you one thing before it can go on</b><span>Pick an answer. With "Save and continue" the task goes back to triage and on by itself.</span></span><span class="acts"><button class="bt q i">⋯</button></span></div>
+    <div class="form">
+      <p style="margin:0 0 10px;font-weight:600">Should a stale question be closed by itself when the task text changes, or wait for a person?</p>
+      <div class="opt on"><i></i><span>Close it by itself and note it in the Inbox<span class="rec">RECOMMENDED</span><small>Nobody answers a question about text that is gone.</small></span></div>
+      <div class="opt"><i></i><span>Keep it open until a person dismisses it<small>Safer, but the list of open questions grows.</small></span></div>
+      <div class="row" style="margin-top:10px"><button class="bt p">Save and continue</button><button class="bt q">Only save the answer</button><span class="sp"></span><a class="a" href="#">Change the task text instead ✎</a></div>
+    </div>
+  </div>
+  <p class="more">The question card moves from the middle of the Pipeline tab into the bar, so it is on the Task tab as well as the Pipeline tab. The checkbox "after an answer, triage again" becomes the two buttons.
+  ⋯ <b>Triage again</b> · <b style="color:var(--red)">Close task</b>. Today: banner with blue "Edit task" plus a second blue "Save and continue" further down.</p></div></div>
+<div class="st"><span class="nm">Answered, not triaged again<small>needs-human, answer saved only</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>You answered · triage again to go on</b><span>Your answer: "Close it by itself". Triage reads it and decides the next step.</span></span><span class="acts"><button class="bt q">Change the answer</button><button class="bt p">Triage again</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b style="color:var(--red)">Close task</b>. Today: the banner still says "Edit task"; the only way on is the head "Triage again".</p></div></div>
+<div class="st"><span class="nm">Triage out of date<small>tr.stale: text or rules changed</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>The triage rules changed after triage</b><span>Triage again before an agent takes it. By the old rules it is agent-ready.</span></span><span class="acts"><button class="bt p">Triage again</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Add to the pool anyway</b> · <b>Implement now anyway</b> · <b style="color:var(--red)">Close task</b>. Today: orange text next to the pill, no button.</p></div></div>
+
+<div class="phase"><b>Queue</b><span>the pool takes it, or you run it alone</span></div>
+<div class="st"><span class="nm">Ready, not in the pool<small>agent-ready</small></span><div>
+  <div class="nb"><span class="dot"></span><span class="txt"><b>Ready for an agent · not in the pool</b><span>The pool runs it with the others: 37 queued, about 7 h. "Implement now" runs it alone, right now.</span></span><span class="acts"><button class="bt">Implement now</button><button class="bt p">Add to the pool</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Triage again</b> · <b style="color:var(--red)">Close task</b>. Today: blue "Implement now" + link "Add to the pool" in the banner, a third copy in Result → Next, and "Start now" / "Add to pool" links on the Task tab.</p></div></div>
+<div class="st"><span class="nm">Queued, pool runs<small>in the pool, not started</small></span><div>
+  <div class="nb violet"><span class="dot"></span><span class="txt"><b>In the pool queue · 12th of 37 · nothing to press</b><span>An agent takes it in about 2 h. You get a notice in the Inbox if it needs you.</span></span><span class="acts"><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Implement now</b> (skips the queue) · <b>Remove from the pool</b> <span class="new">NEW</span> · <b>Triage again</b> · <b style="color:var(--red)">Close task</b>. Today: no banner at all, and "Add to pool" is still offered.</p></div></div>
+<div class="st"><span class="nm">Queued, pool paused<small>pool-stopped</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>In the pool, but the pool is paused</b><span>Paused by you at 14:02. Nothing runs until the pool runs again.</span></span><span class="acts"><button class="bt p">Run pool</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Implement now</b> · <b>Remove from the pool</b> <span class="new">NEW</span> · <b style="color:var(--red)">Close task</b>. "Run pool" opens the Pool page confirm, as today.</p></div></div>
+
+<div class="phase"><b>Implement</b><span>an agent works</span></div>
+<div class="st"><span class="nm">Running<small>a job or a pool slot</small></span><div>
+  <div class="nb blue"><span class="dot"></span><span class="txt"><b>Running: gate, attempt 3 · since 15:02 · nothing to press</b><span>Attempts 1 and 2 failed the tests. You get a notice in the Inbox if it needs you.</span></span><span class="acts"><a class="a" href="#">Live log</a><button class="bt dz">Stop</button></span></div>
+  <p class="more">No ⋯ and no ✎ while it runs. Stop asks first, and works for a pool slot too <span class="new">NEW</span>. Today: Stop only in the job section, and "Start now" / "Triage again" stay clickable.</p></div></div>
+<div class="st"><span class="nm">Paused: usage limit<small>Dots Paused</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>Paused until 15:40 · usage limit · nothing to press</b><span>It goes on by itself where it stopped.</span></span><span class="acts"><button class="bt dz">Stop</button></span></div>
+  <p class="more">Today: no banner, or a wrong "Implement now" if it is out of the pool.</p></div></div>
+<div class="st"><span class="nm">Failed<small>last run failed or rejected by the gate</small></span><div>
+  <div class="nb red"><span class="dot"></span><span class="txt"><b>Failed: the gate rejected attempt 3</b><span>2 of 412 tests failed. Read the gate report, then retry, or send it back with line comments on the System diff.</span></span><span class="acts"><a class="a" href="#">Gate report ↓</a><button class="bt p">Retry</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Send back with comments</b> (opens System diff) · <b>Triage again</b> · <b>Remove from the pool</b> · <b style="color:var(--red)">Close task</b>. Today: "Retry" in the banner and also "I merged it" in the run section for the same failed run.</p></div></div>
+<div class="st"><span class="nm">Parked<small>the pool set it aside</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>Parked: the pool stopped after 3 attempts</b><span>Retry puts it back in the queue; the agent starts from where it stopped.</span></span><span class="acts"><a class="a" href="#">Why ↓</a><button class="bt p">Retry</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">Retry = the Pool page's retry-parked <span class="new">NEW here</span>. ⋯ <b>Remove from the pool</b> · <b>Triage again</b> · <b style="color:var(--red)">Close task</b>.</p></div></div>
+
+<div class="phase"><b>Merge</b><span>the change gets into the branch</span></div>
+<div class="st"><span class="nm">Draft PR waits for you<small>single task, Merge current</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>Draft PR !248 waits for your review</b><span>Read the change on System diff. Merge the PR on GitHub, then say so here. A comment on a line sends it back instead.</span></span><span class="acts"><a class="a" href="#">Draft PR ↗</a><button class="bt">Review the change</button><button class="bt p">I merged it</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">"Review the change" opens System diff (hidden when you are on it). ⋯ <b>I rejected it</b> · <b style="color:var(--red)">Close task</b>. Today: no banner; "I merged it / I rejected it" low on the page.</p></div></div>
+<div class="st"><span class="nm">Line comments written<small>System diff, pending comments</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>2 line comments not sent</b><span>They go to the agent as one rework round. The PR waits until it is done.</span></span><span class="acts"><button class="bt q">Discard</button><button class="bt p">Start rework</button></span></div>
+  <p class="more">Replaces the bar on every tab while comments are pending, so they are not forgotten. Today: "Start rework…" only on System diff.</p></div></div>
+<div class="st"><span class="nm">Waits to merge into the pool branch<small>pool task, gate passed</small></span><div>
+  <div class="nb violet"><span class="dot"></span><span class="txt"><b>Waiting to merge into the pool branch · nothing to press</b><span>Gate passed after 1 fix round. The pool merges it.</span></span><span class="acts"><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Remove from the pool</b> · <b>Implement again</b>. Today: a banner "ready, not in the pool" with "Implement now" that contradicts the steps.</p></div></div>
+<div class="st"><span class="nm">Merged into the pool branch<small>PipelineFacts merged</small></span><div>
+  <div class="nb violet"><span class="dot"></span><span class="txt"><b>In the integration branch · nothing to press</b><span>A person merges the final PR; then the task goes to Verify dev.</span></span><span class="acts"><a class="a" href="#">Final PR ↗</a></span></div>
+  <p class="more">No ⋯: nothing can be done to one task here.</p></div></div>
+<div class="st"><span class="nm">You rejected the draft<small>rejected by a person</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>You rejected the draft on 6 Dec</b><span>Close the task, or implement it again; write in the task what to change first.</span></span><span class="acts"><button class="bt">Implement again</button><button class="bt p">Close task</button><button class="bt q i">⋯</button></span></div>
+  <p class="more">⋯ <b>Triage again</b> · <b>I merged it after all</b>. Close is blue here because it is the expected step, and it has Undo.</p></div></div>
+
+<div class="phase"><b>Verify</b><span>does it work where it runs</span></div>
+<div class="st"><span class="nm">Check on dev<small>ActionDue "Verify dev"</small></span><div>
+  <div class="nb amber"><span class="dot"></span><span class="txt"><b>Merged · check it on dev</b><span>Try the acceptance tests on dev. "Found a problem" makes a follow-up task linked to this one.</span></span><span class="acts"><a class="a" href="#">Acceptance tests ↓</a><button class="bt">Found a problem</button><button class="bt p">Works on dev</button></span></div>
+  <p class="more">Both buttons <span class="new">NEW</span>: "Works on dev" sets the label <span class="code">verified:dev</span>, which today is added by hand. Verify prod is the same bar with "Works on prod".</p></div></div>
+
+<div class="phase"><b>End</b></div>
+<div class="st"><span class="nm">Done<small>verified on prod</small></span><div>
+  <div class="nb green"><span class="dot"></span><span class="txt"><b>Done · verified on prod on 7 Dec</b><span>Merged in PR !248.</span></span><span class="acts"><a class="a" href="#">PR ↗</a><button class="bt q">Reopen</button></span></div></div></div>
+<div class="st"><span class="nm">Closed<small>closed without doing</small></span><div>
+  <div class="nb"><span class="dot"></span><span class="txt"><b>Closed by you on 6 Dec</b><span>Nothing runs on a closed task.</span></span><span class="acts"><button class="bt">Reopen</button></span></div>
+  <p class="more">Today the Pipeline head still offers "Triage again" on a closed task.</p></div></div>
+
+<!-- ================= MENU ================= -->
+<h2 id="menu">The ⋯ menu: one order everywhere</h2>
+<div class="dict" style="grid-template-columns:minmax(0,1fr) minmax(0,2fr)">
+  <div><p class="k">All items, in this order</p>
+    <div style="position:relative;height:290px"><span class="menu" style="left:0;right:auto;top:0;width:280px">
+      <div>Triage again</div><div>Add to the pool <small>or Remove</small></div><div>Implement now <small>or Retry / again</small></div><div>Send back with comments</div><div>I merged it · I rejected it</div><hr><div>Change the answer</div><hr><div class="red">Close task <small>Undo</small></div></span></div></div>
+  <div><p class="k">How it is filled</p>
+    <p style="margin-top:0">Flow order: qualify → queue → implement → merge, then corrections, then Close. Each state shows only its own subset (the "⋯" lines above); the blue and the outlined step of the bar are never repeated in ⋯.</p>
+    <p>Each item has a short grey hint when its effect is not obvious ("skips the queue", "run alone").</p>
+    <p>Close task is the only red item and is always last. It has Undo instead of "Are you sure?". Stop is not in ⋯: it is on the bar while something runs, because then it is the only thing you can do.</p>
+    <p>No ⋯ while an agent runs, and none on a closed or merged task: there is nothing else to do.</p></div>
+</div>
+
+<!-- ================= WORDS ================= -->
+<h2 id="words">One word per action</h2>
+<table class="dictt">
+  <tr><th>Action</th><th>Today: names and styles</th><th>After</th><th>Endpoint</th></tr>
+  <tr><td>Triage</td><td class="was">Triage · Triage again (box) · Triage this task (blue) · Result → Next · ↻ in the list · needs card "Triage again"</td><td><b>Triage</b> the first time, <b>Triage again</b> after</td><td class="fa">POST /tasks/{id}/triage</td></tr>
+  <tr><td>Run alone</td><td class="was">Start now (link) · Implement now (blue) · Retry (blue) · Result → Next copy</td><td><b>Implement now</b>; <b>Retry</b> after a failure; <b>Implement again</b> after a draft</td><td class="fa">POST /tasks/{id}/start</td></tr>
+  <tr><td>Queue</td><td class="was">Add to pool (link) · Add to the pool (link) · Add to the pool (blue, dead shell)</td><td><b>Add to the pool</b> / <b>Remove from the pool</b></td><td class="fa">POST /pool · DELETE /pool/{id}</td></tr>
+  <tr><td>Answer</td><td class="was">Save and continue · Save answer + checkbox · Change the answer · banner "Edit task"</td><td><b>Save and continue</b> · <b>Only save the answer</b> · <b>Change the answer</b></td><td class="fa">/answer-and-continue · /answer</td></tr>
+  <tr><td>Merge decision</td><td class="was">I merged it · I rejected it (any last run)</td><td>Same words, only when a draft waits</td><td class="fa">POST /runs/{id}/decision</td></tr>
+  <tr><td>Stop</td><td class="was">Stop (job section only)</td><td><b>Stop</b> on the bar, jobs and pool slots</td><td class="fa">POST /jobs/{id}/stop</td></tr>
+  <tr><td>Edit</td><td class="was">Edit (box) · Edit task (link) · Edit task (blue)</td><td><b>✎</b> by the title</td><td class="fa">—</td></tr>
+  <tr><td>Close</td><td class="was">Close (panel) · Close task (red box) · × </td><td><b>✕</b> closes the panel · <b>Close task</b> in ⋯ · <b>Reopen</b></td><td class="fa">/close · /reopen</td></tr>
+</table>
+
+<!-- ================= FIXES ================= -->
+<h2 id="fixes">What goes away (today's conflicts)</h2>
+<ol class="rules">
+  <li><b>Implement in three copies</b> (Task tab "Start now", banner "Implement now", Result → Next) → one, on the bar, only when the task is ready and nothing runs.</li>
+  <li><b>Triage in six places</b> → the bar when it is the step, else ⋯. Never on a closed or running task.</li>
+  <li><b>Two blue buttons for needs-human</b> ("Edit task" in the banner, "Save and continue" in the card) → the card is the bar's form, one blue.</li>
+  <li><b>"I merged it" on a failed run</b> → the merge decision only in the "Draft PR waits" state.</li>
+  <li><b>Banner that contradicts the steps</b> ("ready, not in the pool" while the steps say Waiting to merge; no banner for a queued task or a waiting draft) → every state has its bar, taken from the same facts as the steps.</li>
+  <li><b>No way to take a task out of the pool, unpark it, or stop a pool slot</b> from the panel → Remove from the pool, Retry (parked), Stop.</li>
+  <li><b>"Close" next to "Close task"</b> → ✕ and ⋯.</li>
+  <li><b>The edit-page shell</b> (<span class="code">#/…/edit</span>, TriageCard, PoolCard): no link leads there; not part of this design, it can be removed separately.</li>
+</ol>
+
+<h2>Decided</h2>
+<ol class="rules">
+  <li><b>Ready, not in the pool (7 Dec):</b> "Add to the pool" is the main road, blue; "Implement now" is the outlined alternative.</li>
+  <li><b>Verify (7 Dec):</b> "Works on dev" sets the label <span class="code">verified:dev</span>, "Works on prod" sets <span class="code">verified:prod</span>, the same labels a person adds by hand today. No new state.</li>
+  <li><b>Question card (7 Dec):</b> it sits in the bar on both tabs, Task and Pipeline, so the answer is where you look first.</li>
+</ol>
+
+
+</div>
+<script>
+{
+  const tabs = ['Inbox','Tasks','Pipeline','Pool','Automations','Knowledge','Decisions','Settings'];
+  for (const s of document.querySelectorAll('.screen[data-tab]')) {
+    const on = s.dataset.tab;
+    const hdr = '<div class="hdr"><span class="logo"><i></i>Autopilot</span><span class="sp"></span><span class="hc">Autopilot ▾</span><span class="hc"><span style="color:var(--green)">●</span> Run active ↻</span><span class="hc apm">Autopilot mode</span><span class="hc">☾</span><span class="hc">▢</span></div>'
+      + '<div class="ntabs">' + tabs.map(t => '<span class="' + (t === on ? 'on' : '') + '">' + t + (t === 'Inbox' ? '<b class="badge">3</b>' : '') + '</span>').join('') + '</div>';
+    s.insertAdjacentHTML('afterbegin', hdr);
+  }
+}
+</script>
+</body>
+</html>

@@ -16,7 +16,7 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
@@ -25,10 +25,11 @@ internal static class PoolUnattendedCommands
             new Option<bool>("--scheduled") { Description = "Marks a run started by the schedule, so a missed run is not started twice.", Hidden = true },
             new Option<bool>("--resume-limit") { Description = "Marks the start scheduled for the end of a usage limit: it runs only once that pause has passed.", Hidden = true },
             new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true },
-            new Option<string?>("--release") { Description = "Cover one release: a release name, or \"none\" for the tasks without a release. The run takes only queued tasks of that release and builds on its own integration branch cut from the release branch. Fixed when the run starts." });
+            new Option<string?>("--release") { Description = "Cover one release: a release name, or \"none\" for the tasks without a release. The run takes only queued tasks of that release and builds on its own integration branch cut from the release branch. Fixed when the run starts." },
+            new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -86,7 +87,7 @@ internal static class PoolUnattendedCommands
 
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
-        // Task 804 (ADR 0072): a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
+        // Task 804 (ADR 0102): a run covers one release, fixed here. "none" is the tasks without a release (today's branch).
         var catalog = new ReleaseCatalog(config.Releases);
         if (!catalog.TryRunScope(releaseScope, out var scope))
         {
@@ -234,21 +235,9 @@ internal static class PoolUnattendedCommands
                 FetchBase = _ => Task.FromResult(baseFetchWarning),
                 ReleaseCheck = target.LocalTasks is { } releaseTasks
                     ? token => new Autopilot.Core.Tasks.MergedTaskCloser(releaseTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
-                        new PoolService(workspace, project.Key), git, config.BaseBranch).CloseReleasedAsync(token)
-                    : null,
-                Intake = target.LocalTasks is { } intakeTasks
-                    ? async token =>
-                    {
-                        // Read the settings again: a person may switch the intake on or change the interval while the pool runs.
-                        var github = settings.Read().Config.Intake.Github;
-                        var last = intakeTasks.LastIntake();
-                        if (!github.Enabled || (last is { } l && clock.GetUtcNow() - l.At < TimeSpan.FromMinutes(Math.Max(github.IntervalMinutes, GithubIntakeConfig.MinIntervalMinutes))))
-                        {
-                            return;
-                        }
-
-                        await new Autopilot.Core.Intake.GitHubIntakeService(intakeTasks, context.IssueReader ?? new Autopilot.Core.Intake.DefaultIssueReader(), clock).RunAsync(github, token).ConfigureAwait(false);
-                    }
+                        new PoolService(workspace, project.Key), git, config.BaseBranch, null,
+                        new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(releaseTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
+                        () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl).CloseReleasedAsync(token)
                     : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
@@ -268,13 +257,14 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
-                Sync = new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
+                Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
                     () => ReadSync().Sync.OnChange,
                     () => ReadSync().PassEnvironment,
                     number => target.LocalTasks?.Get(number),
                     clock,
                     outbox: new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder)),
                     warnings: new Autopilot.Core.Sync.SyncWarningStore(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder))),
+                    ProjectServices.CreateWriteBack(project.Key, target, context, () => ReadSync(), clock)),
                 Notifier = new Autopilot.Core.Notifications.WebhookNotifier(
                     new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true) { Timeout = Autopilot.Core.Notifications.WebhookNotifier.Timeout },
                     () =>
@@ -333,6 +323,7 @@ internal static class PoolUnattendedCommands
             if (stopAt is { } stopTime) { again.AddRange(["--until", stopTime.ToString("HH\\:mm",System.Globalization.CultureInfo.InvariantCulture)]); }
             if (integrationBranch is not null) { again.AddRange(["--integration-branch", integrationBranch]); }
             if (scope is not null) { again.AddRange(["--release", scope]); }
+            if (linkTasks is not null) { again.AddRange(["--link-tasks", linkTasks]); }
             PoolRunCommandStore.Save(workspace, project.Key, new PoolRunCommand(Environment.ProcessId, file, again, target.RepoRoot));
         }
         catch (Exception ex) when (ex is InvalidOperationException or IOException or Microsoft.Data.Sqlite.SqliteException)
@@ -340,6 +331,8 @@ internal static class PoolUnattendedCommands
             await context.Error.WriteLineAsync($"Could not record how this run was started, so Update cannot start it again: {ex.Message}").ConfigureAwait(false);
         }
 
+        await PoolLinkPlanCommand.LinkGroupAsync(target, config, state, master, linkTasks, context, ct).ConfigureAwait(false);
+        await InboxCommand.QueueAutoRetriageAsync(target, config, items, context, ct).ConfigureAwait(false);
         var result = await runner.RunAsync(limit, workspace.ProjectFolder(project.Key), ct).ConfigureAwait(false);
         await context.Out.WriteLineAsync(
             $"Done {result.Done.Count}, rejected {result.Rejected.Count}, needs a person {result.NeedsHuman.Count}, parked {result.Parked.Count}, not reached {result.NotReached.Count}.").ConfigureAwait(false);
@@ -366,7 +359,7 @@ internal static class PoolUnattendedCommands
         return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
     }
 
-    private static string ReadRules(ProjectSettingsService settings)
+    internal static string ReadRules(ProjectSettingsService settings)
     {
         try
         {
@@ -393,8 +386,11 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(Status(options, context));
         pool.Subcommands.Add(Pause(options, context));
         pool.Subcommands.Add(Resume(options, context));
+        pool.Subcommands.Add(PoolSelfUpdateCommand.Create(options, context));
         pool.Subcommands.Add(Decisions(options, context));
         pool.Subcommands.Add(PoolSignalsCommand.Create(options, context));
+        pool.Subcommands.Add(PoolMasterReviewCommand.Create(options, context));
+        pool.Subcommands.Add(PoolLinkPlanCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));
@@ -576,13 +572,15 @@ internal static class PoolUnattendedCommands
             }
 
             // The same undo as the web UI: a put-back parks the task again, an answer leaves the task.
-            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", DateTimeOffset.UtcNow))
+            if (!SelfAnsweredAudit.Undo(state, new PoolService(workspace, project.Key), target.LocalTasks, decision.Id, "person", DateTimeOffset.UtcNow, new TriageStore(target.RepoRoot, target.DataFolder)))
             {
                 await context.Error.WriteLineAsync($"Task {decision.WorkItemId} runs now, so its put-back cannot be undone. Pause the pool first.").ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 
-            await context.Out.WriteLineAsync(decision.Kind == DecisionKinds.PutBack
+            await context.Out.WriteLineAsync(decision.OutsidePool
+                ? $"Undone. The question of task {decision.WorkItemId} is back in the Inbox. The task is not added to the pool."
+                : decision.Kind == DecisionKinds.PutBack
                 ? $"Undone. Task {decision.WorkItemId} is parked again."
                 : decision.Kind == DecisionKinds.BudgetEnd
                     ? $"Undone. Task {decision.WorkItemId} is back in the pool with a fresh budget."

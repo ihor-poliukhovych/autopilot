@@ -62,7 +62,11 @@ public sealed class WorkspaceTests : IDisposable
         using var reader = command.ExecuteReader();
         Assert.True(reader.Read());
         Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(1));
-        Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(0));
+        // One row per migration file; numbers may skip while two branches each add one.
+        // An "-- additive" script runs on every open and has no row.
+        var assembly = typeof(Workspace.Workspace).Assembly;
+        Assert.Equal(assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)
+            && !new StreamReader(assembly.GetManifestResourceStream(n)!).ReadToEnd().StartsWith("-- additive", StringComparison.Ordinal)), reader.GetInt32(0));
         Assert.True(File.Exists(workspace.DatabasePath));
     }
 
@@ -95,7 +99,7 @@ public sealed class WorkspaceTests : IDisposable
         + "ALTER TABLE schedules DROP COLUMN unattended; ALTER TABLE schedules DROP COLUMN last_started_at; "
         + "ALTER TABLE tasks DROP COLUMN parent_number; "
         + "ALTER TABLE pool_overrides DROP COLUMN answer_human_questions; ALTER TABLE pool_overrides DROP COLUMN stay_human; "
-        + "ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; ALTER TABLE kb_proposals DROP COLUMN rewrite_reason; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; "
+        + "ALTER TABLE kb_proposals DROP COLUMN base_commit; ALTER TABLE kb_proposals DROP COLUMN revision; ALTER TABLE kb_proposals DROP COLUMN edited; ALTER TABLE kb_proposals DROP COLUMN keeper_prompt_version; ALTER TABLE kb_proposals DROP COLUMN rewrite_reason; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; "
         + "DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ";
 
     [Fact]
@@ -197,5 +201,68 @@ public sealed class WorkspaceTests : IDisposable
         Assert.Contains(registry.Validate(new NewProject("ok", FakeRepo("r5"), SettingsJson: "[1]")), p => p.Contains("JSON object", StringComparison.Ordinal));
         Assert.Empty(registry.Validate(new NewProject("fine", FakeRepo("r6"))));
         Assert.Throws<WorkspaceException>(() => registry.Add(new NewProject("taken", FakeRepo("r7"))));
+    }
+
+    [Fact]
+    public void Tests_never_resolve_the_workspace_in_the_user_profile()
+    {
+        var profileDefault = Path.GetFullPath(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Workspace.Workspace.DefaultFolderName));
+        var resolved = Workspace.Workspace.ResolveRoot(null);
+        Assert.NotEqual(profileDefault, resolved, StringComparer.OrdinalIgnoreCase);
+        Assert.False(
+            resolved.StartsWith(profileDefault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase),
+            "A test resolved the live workspace folder.");
+    }
+
+    [Fact]
+    public void Opening_refuses_a_database_with_a_migration_number_under_another_name_and_changes_nothing()
+    {
+        var workspace = NewWorkspace();
+        using (workspace.Open())
+        {
+        }
+
+        using (var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            Exec(connection, "UPDATE schema_version SET name = 'foreign-change' WHERE version = (SELECT MAX(version) FROM schema_version)");
+        }
+
+        var error = Assert.Throws<WorkspaceException>(() => workspace.Open());
+        Assert.Contains("foreign-change", error.Message, StringComparison.Ordinal);
+        Assert.Contains(workspace.DatabasePath, error.Message, StringComparison.Ordinal);
+        Assert.Contains("back up", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Opening_refuses_a_database_with_a_migration_this_build_does_not_have()
+    {
+        var workspace = NewWorkspace();
+        using (workspace.Open())
+        {
+        }
+
+        var unknown = Workspace.Workspace.LatestVersion + 5;
+        using (var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            Exec(connection, $"INSERT INTO schema_version (version, name, applied_at) VALUES ({unknown}, 'from-a-branch', 'x')");
+        }
+
+        var error = Assert.Throws<WorkspaceException>(() => workspace.Open());
+        Assert.Contains("from-a-branch", error.Message, StringComparison.Ordinal);
+
+        using var check = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False");
+        check.Open();
+        using var count = check.CreateCommand();
+        count.CommandText = "SELECT COUNT(*) FROM schema_version";
+        Assert.Equal((long)Workspace.Workspace.LatestVersion + 1, (long)count.ExecuteScalar()!);
+    }
+
+    private static void Exec(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        command.ExecuteNonQuery();
     }
 }

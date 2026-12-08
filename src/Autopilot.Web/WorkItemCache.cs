@@ -117,7 +117,46 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
 /// <summary>An <see cref="IWorkItemSource"/> whose list of open items comes through a <see cref="WorkItemCache"/>.</summary>
 public sealed class CachedWorkItemSource(IWorkItemSource inner, WorkItemCache cache, string key) : IWorkItemSource
 {
-    public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => cache.GetAsync(key, inner.ListOpenAsync, ct);
+    /// <summary>
+    /// Called with every list that was really read from the tracker (not with a kept one). The web UI uses it to
+    /// make the workspace copies follow the list. The second argument holds the ancestors of the items (epic, feature) when
+    /// the source reads them (<see cref="IWorkItemGroups"/>); null when it does not or the read failed. A failure in the
+    /// callback must not lose the list, so it is not passed on.
+    /// </summary>
+    public Action<IReadOnlyList<WorkItem>, IReadOnlyList<WorkItem>?>? Fetched { get; init; }
+
+    public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => cache.GetAsync(key, ReadListAsync, ct);
+
+    private async Task<IReadOnlyList<WorkItem>> ReadListAsync(CancellationToken ct)
+    {
+        var items = await inner.ListOpenAsync(ct).ConfigureAwait(false);
+        if (Fetched is { } fetched)
+        {
+            IReadOnlyList<WorkItem>? groups = null;
+            if (inner is IWorkItemGroups withGroups)
+            {
+                try
+                {
+                    groups = await withGroups.ListAncestorsAsync(items, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // The groups are an extra: the list is still good, and the group rows stay as the last read left them.
+                }
+            }
+
+            try
+            {
+                fetched(items, groups);
+            }
+            catch (Exception ex) when (ex is Autopilot.Core.Workspace.WorkspaceException or Microsoft.Data.Sqlite.SqliteException or IOException or ArgumentException or InvalidOperationException)
+            {
+                // The list is still good; the copies are brought up to date by the next read.
+            }
+        }
+
+        return items;
+    }
 
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);
 

@@ -41,7 +41,7 @@ public sealed class UndoToastAndLogFoldTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const put = () => {}; export const post = (u, b) => globalThis.__post(u, b); export const del = u => globalThis.__del(u);");
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js", "task-row.js", "stepdots.js", "taskquestions.js", "taskedit-pool.js", "pooldrop.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "nextbar.js", "task-row.js", "stepdots.js", "stepnames.js","taskquestions.js", "taskedit-pool.js", "pooldrop.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), PipelineRunStepsTests.FakeDom + Setup + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -150,50 +150,32 @@ public sealed class UndoToastAndLogFoldTests
     public void Close_gives_an_Undo_toast_that_calls_reopen_and_a_failed_close_gives_no_Undo()
     {
         var r = Eval("""
-            const { nextBar } = await import('./nextbar.js');
+            const { runAction } = await import('./nextbar.js');
             let reloads = 0;
-            const bar = nextBar('demo', { id: '128' }, { state: 'merged', pr: 5 }, { reload: async () => { reloads++; } });
-            click(find(bar, e => e.attrs['data-action'] === 'close')[0]); await settle();
+            const close = () => runAction('close-task', null, { key: 'demo', item: { id: '128' }, reload: async () => { reloads++; } });
+            await close(); await settle();
             const afterClose = { calls: [...calls], shown: live().map(text), undo: !!undoOf(live()[0]) };
             click(undoOf(live()[0])); await settle();
             const afterUndo = { calls: [...calls], shown: live().map(text), reloads };
 
             toasts.kids.length = 0; calls.length = 0;
             globalThis.__fail = '/close';
-            click(find(bar, e => e.attrs['data-action'] === 'close')[0]); await settle();
+            await close(); await settle();
             console.log(JSON.stringify({ afterClose, afterUndo, failed: { shown: live().map(text), cls: live().map(x => x.attrs.class), undo: live().some(t => undoOf(t)) } }));
             """);
         if (r is not { } v) return;
         var close = v.GetProperty("afterClose");
         Assert.Equal(["POST /projects/demo/tasks/128/close"], Strings(close, "calls"));
-        Assert.Equal(["Task closed.Undo"], Strings(close, "shown"));
+        Assert.Equal(["Task #128 closed.Undo"], Strings(close, "shown"));
         Assert.True(close.GetProperty("undo").GetBoolean());
         var undo = v.GetProperty("afterUndo");
         Assert.Equal(["POST /projects/demo/tasks/128/close", "POST /projects/demo/tasks/128/reopen"], Strings(undo, "calls"));
-        Assert.Equal(["#128 is open again."], Strings(undo, "shown"));
+        Assert.Equal(["Task reopened."], Strings(undo, "shown"));
         Assert.True(undo.GetProperty("reloads").GetInt32() >= 2);
         var failed = v.GetProperty("failed");
         Assert.Equal(["boom"], Strings(failed, "shown"));
         Assert.Equal(["toast bad"], Strings(failed, "cls"));
         Assert.False(failed.GetProperty("undo").GetBoolean());
-    }
-
-    [Fact]
-    public void Pause_now_of_a_pool_slot_gives_an_Undo_toast_that_calls_resume_after_the_confirm()
-    {
-        var r = Eval("""
-            const { nextBar } = await import('./nextbar.js');
-            const bar = nextBar('demo', { id: '9' }, { state: 'running', step: 'implementer' }, { reload: async () => {} });
-            click(find(bar, e => e.attrs['data-action'] === 'stop-job')[0]); await settle();
-            const paused = { calls: [...calls], shown: live().map(text) };
-            click(undoOf(live()[0])); await settle();
-            console.log(JSON.stringify({ paused, calls, shown: live().map(text) }));
-            """);
-        if (r is not { } v) return;
-        Assert.Equal(["POST /projects/demo/pool/pause {\"now\":true}"], Strings(v.GetProperty("paused"), "calls"));
-        Assert.Equal(["The pool is pausing.Undo"], Strings(v.GetProperty("paused"), "shown"));
-        Assert.Equal(["POST /projects/demo/pool/pause {\"now\":true}", "POST /projects/demo/pool/resume"], Strings(v, "calls"));
-        Assert.Equal(["Pause lifted. If no pool run is working, start it with Run pool."], Strings(v, "shown"));
     }
 
     [Fact]
@@ -237,11 +219,11 @@ public sealed class UndoToastAndLogFoldTests
         var withUndo = Directory.GetFiles(Path.GetDirectoryName(WwwrootFiles.FullPath("js/dom.js"))!, "*.js")
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"\bundoToast\("))
             .Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(["dom.js", "inbox.js", "nextbar.js", "pool.js", "pooldrop.js"], withUndo);
+        Assert.Equal(["dom.js", "inbox.js", "nextbar.js", "pool.js", "pooldrop.js", "tasks.js"], withUndo);
 
         var inbox = WwwrootFiles.Read("js/inbox.js");
         Assert.Matches(@"function reopenToast\(id, message\)\s*\{\s*undoToast\(message, \(\) => post\(`\$\{base\(key\)\}/tasks/\$\{encodeURIComponent\(id\)\}/reopen`\)", inbox);
-        Assert.Contains("reopenToast(item.id, `#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`)", inbox, StringComparison.Ordinal);
+        Assert.Contains("reopenToast(item.id, `#${item.id} is closed.`)", inbox, StringComparison.Ordinal);
         Assert.Contains("end('close-done', undefined, `#${item.id} is closed as done.`, true)", inbox, StringComparison.Ordinal);
         Assert.Contains("end('close-not-needed', undefined, `#${item.id} is closed.`, true)", inbox, StringComparison.Ordinal);
 
@@ -251,7 +233,7 @@ public sealed class UndoToastAndLogFoldTests
         Assert.Contains("pauseUndo('The pool is pausing.')", pool, StringComparison.Ordinal);
 
         // No delete of a task, a decision or a knowledge entry is given an Undo.
-        foreach (var file in new[] { "js/tasks.js", "js/knowledge.js", "js/decisions.js" })
+        foreach (var file in new[] { "js/knowledge.js", "js/decisions.js" })
             Assert.DoesNotContain("undoToast", WwwrootFiles.Read(file), StringComparison.Ordinal);
     }
 
@@ -275,7 +257,7 @@ public sealed class UndoToastAndLogFoldTests
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
             const L = (time, actor, state, extra = {}) => ({ time, actor, state, message: 'm', ...extra });
-            const block = logBlock([{ stage: 'Implement', from: 'a', to: 'b', lines: [
+            const block = logBlock([{ stage: 'Build', from: 'a', to: 'b', lines: [
               L('2026-11-29 10:00:00 UTC', 'triage', 'done'), L('2026-11-29 10:01:00 UTC', 'implementer round 1', 'passed'),
               L('2026-11-29 10:02:00 UTC', 'gate', 'failed', { problem: true, logDir: 'runs/7/1-gate' }),
               L('2026-11-29 10:03:00 UTC', 'merge', 'ok') ] }], { key: 'demo', taskId: '7' });
@@ -303,7 +285,7 @@ public sealed class UndoToastAndLogFoldTests
     {
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
-            const mk = () => logBlock([{ stage: 'Qualify', from: 'a', to: 'b', lines: [
+            const mk = () => logBlock([{ stage: 'Triage', from: 'a', to: 'b', lines: [
               { time: 'a', actor: 'triage', state: 'done', message: 'ok' }, { time: 'b', actor: 'spec', state: 'created', message: 'ok' } ] }]);
             const block = mk();
             const fold = find(block, e => has(e, 'log-fold'))[0];
@@ -319,7 +301,7 @@ public sealed class UndoToastAndLogFoldTests
               none: logBlock([]) === null, noLines: logBlock([{ stage: 'x', lines: [] }]) === null }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Qualify a – b"], Strings(v, "heading"));
+        Assert.Equal(["Triage a – b"], Strings(v, "heading"));
         Assert.Equal(1, v.GetProperty("folds").GetInt32());
         Assert.Equal("false", v.GetProperty("s0").GetProperty("expanded").GetString());
         Assert.True(v.GetProperty("s0").GetProperty("hidden").GetBoolean());

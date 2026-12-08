@@ -23,6 +23,33 @@ export function signalLinkText(status) {
   return n > 0 ? `${n} ${n === 1 ? 'signal' : 'signals'} in the Inbox` : null;
 }
 
+const SIGNAL_WORDS = {
+  'same-finding': 'the same finding is open again on an unchanged head',
+  'gate-without-approve': 'the gate started without an approve of the reviewer',
+  'no-commit': 'no new commit for hours',
+  'budget-half': 'more than half of the budget is used and no gate passed',
+};
+
+const agoText = ms => { const m = minutes(ms); return m < 90 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+
+/**
+ * The task signals as small marks on the Pool rows (#858): { [taskId]: { count, title } }. A signal that repeats for the
+ * same task counts once, with its newest time; the title lists them newest first ("no new commit for hours · 2 h ago").
+ */
+export function taskSignalMarks(status, now = new Date()) {
+  const newest = new Map();
+  for (const s of status?.taskSignals ?? []) {
+    const key = `${s.taskId}|${s.kind}`;
+    const was = newest.get(key);
+    if (!was || new Date(s.at) > new Date(was.at)) newest.set(key, s);
+  }
+  const lines = {};
+  for (const s of [...newest.values()].sort((a, b) => new Date(b.at) - new Date(a.at))) {
+    (lines[String(s.taskId)] ??= []).push(`${SIGNAL_WORDS[s.kind] ?? s.kind} · ${agoText(now - new Date(s.at))}`);
+  }
+  return Object.fromEntries(Object.entries(lines).map(([id, list]) => [id, { count: list.length, title: list.join('\n') }]));
+}
+
 /** The banner of a problem: { reason, action }. Null for ok, a warning, no check yet or the mode off. */
 export function selfCheckBanner(status) {
   const last = status?.selfCheck?.last;

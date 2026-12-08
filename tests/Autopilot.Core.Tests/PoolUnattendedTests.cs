@@ -84,6 +84,24 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Dictionary<string, string> Questions { get; } = [];
 
+    /// <summary>The open process-improvement tasks a person has not answered (ADR 0059).</summary>
+    public List<ProcessImprovementItem> ProcessImprovements { get; } = [];
+
+    /// <summary>The weekly checks of the stale-triage schedule, the tasks closed and the comments added.</summary>
+    public List<WeeklyCheckItem> WeeklyChecks { get; } = [];
+
+    public List<(string Id, string Text)> Comments { get; } = [];
+
+    public Task<IReadOnlyList<WeeklyCheckItem>> WeeklyChecksAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WeeklyCheckItem>>([.. WeeklyChecks]);
+
+    public Task CommentAsync(string id, string text, CancellationToken ct)
+    {
+        Comments.Add((id, text));
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<ProcessImprovementItem>> ProcessImprovementsAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<ProcessImprovementItem>>([.. ProcessImprovements]);
+
     /// <summary>A whole stored triage, when the question text alone is not enough.</summary>
     public Dictionary<string, PoolTriage> State { get; } = [];
 
@@ -657,7 +675,7 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
-    public async Task After_two_answers_that_leave_the_task_needs_human_the_master_does_not_answer_a_third_time()
+    public async Task After_one_answer_that_leaves_the_task_needs_human_the_master_is_not_asked_the_same_question_again()
     {
         Add("1");
         _tasks.Questions["1"] = "A person already decided. Should it stay parked?";
@@ -679,12 +697,13 @@ public sealed class PoolUnattendedTests : IDisposable
         var second = await Round();
         var third = await Round();
 
-        Assert.Equal(["1", "1"], _master.Asked);
+        Assert.Equal(["1"], _master.Asked);
         Assert.StartsWith(ParkTexts.StillNotReadyPrefix, first.Reason, StringComparison.Ordinal);
-        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", second.Reason, StringComparison.Ordinal);
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "1 time", second.Reason, StringComparison.Ordinal);
+        Assert.Contains("triage asked again after the answer", second.Reason, StringComparison.Ordinal);
         Assert.Contains("Should it stay parked?", second.Reason, StringComparison.Ordinal);
-        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "2 times", third.Reason, StringComparison.Ordinal);
-        Assert.Equal(2, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix + "1 time", third.Reason, StringComparison.Ordinal);
+        Assert.Equal(1, _state.Decisions().Count(d => d.Kind == DecisionKinds.Answer));
         // The re-check leaves this park for a person.
         Assert.Null(PoolParkedRecheck.Classify(third, [], []));
     }
@@ -709,6 +728,148 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.Equal(["1"], _master.Asked);
         Assert.Equal(1, _state.MasterAnswersLeftOpen("1"));
+    }
+
+    [Fact]
+    public async Task Triage_asking_again_what_the_master_answered_parks_the_task_without_a_new_answer()
+    {
+        Add("1");
+        const string question = "Who creates and switches on the automation in the workspace after the merge? Option 1: the agent. Option 2: a person.";
+        _tasks.Questions["1"] = question;
+        _master.Answer = _ => new MasterAnswer(true, 2, "A person does it after the merge.", "Fine.", PoolCategories.Other, true);
+        _state.AddDecision("1", DecisionKinds.Answer, "Who creates and switches on the automation in the workspace after the merge?", "option 2 — a person", "Fine.", PoolCategories.Other, DateTimeOffset.UtcNow);
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(_master.Asked);
+        var park = Assert.Single(_state.Parked());
+        Assert.StartsWith(ParkTexts.MasterStoppedPrefix, park.Reason, StringComparison.Ordinal);
+        Assert.Contains("triage asked again after the answer", park.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_different_question_after_an_answer_is_still_put_to_the_master()
+    {
+        Add("1");
+        _tasks.Questions["1"] = "Which retry limit should the scheduler use?";
+        _master.Answer = _ => new MasterAnswer(true, 1, "Three.", "Fine.", PoolCategories.Other, true);
+        _state.AddDecision("1", DecisionKinds.Answer, "Who creates and switches on the automation in the workspace after the merge?", "option 2 — a person", "Fine.", PoolCategories.Other, DateTimeOffset.UtcNow);
+
+        await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal(["1"], _master.Asked);
+    }
+
+    [Fact]
+    public void A_reverted_or_other_task_answer_does_not_count_as_an_earlier_answer()
+    {
+        var at = DateTimeOffset.UtcNow;
+        var other = new PoolDecision(1, "2", DecisionKinds.Answer, "Who creates the automation after the merge?", "a", "r", null, at, null);
+        var undone = new PoolDecision(2, "1", DecisionKinds.Answer, "Who creates the automation after the merge?", "a", "r", null, at, at);
+        Assert.Equal(0, TriageRepeat.Answered("1", "Who creates the automation after the merge?", [other, undone]));
+    }
+
+    private const string SelectionQuestion = "What should happen to the selection when the list reloads?";
+
+    private PoolDecision Earlier(string option, string[] options, bool self = false, string question = SelectionQuestion, string task = "1") =>
+        _state.AddDecision(task, DecisionKinds.Answer, question, "option 2", "Easy to change.", PoolCategories.Other, DateTimeOffset.UtcNow, self, option, options);
+
+    private async Task<PoolRunResult> RunAskedAgainAsync(string[] options)
+    {
+        Add("1");
+        _tasks.State["1"] = new PoolTriage(PoolTriageState.NeedsHuman, SelectionQuestion) { Options = options, Recommended = 1 };
+        _tasks.Retriage = id => _tasks.Answers.Any(a => a.Id == id)
+            ? new PoolTriage(PoolTriageState.AgentReady, "Clear now.")
+            : new PoolTriage(PoolTriageState.NeedsHuman, "Not answered.");
+        return await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+    }
+
+    [Fact]
+    public async Task A_decision_is_carried_over_when_triage_puts_the_options_in_another_order()
+    {
+        var first = Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+
+        var result = await RunAskedAgainAsync(["Keep the selection", "Clear the selection"]);
+
+        Assert.Empty(_master.Asked);
+        Assert.Single(result.Done);
+        var written = Assert.Single(_tasks.Answers).Text;
+        Assert.Contains("Answer: option 1 (pool master)", written, StringComparison.Ordinal);
+        Assert.Contains("Decided (pool master): option 1 — Keep the selection", written, StringComparison.Ordinal);
+        var carried = Assert.Single(_state.Decisions(), d => d.CarriedFrom is not null);
+        Assert.Equal(first.Id, carried.CarriedFrom);
+        Assert.Equal("Keep the selection", carried.ChosenOption);
+    }
+
+    [Fact]
+    public async Task A_decision_is_carried_over_when_the_option_is_reworded()
+    {
+        Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+
+        await RunAskedAgainAsync(["Drop everything that was selected", "Keep the current selection"]);
+
+        Assert.Empty(_master.Asked);
+        Assert.Contains("option 2 — Keep the current selection", Assert.Single(_tasks.Answers).Text, StringComparison.Ordinal);
+        Assert.NotNull(Assert.Single(_state.Decisions(), d => d.CarriedFrom is not null));
+    }
+
+    [Fact]
+    public async Task A_self_answered_decision_is_carried_over_as_well()
+    {
+        Earlier("Keep the selection", ["Clear the selection", "Keep the selection"], self: true);
+
+        await RunAskedAgainAsync(["Keep the selection", "Clear the selection"]);
+
+        Assert.Empty(_master.Asked);
+        var carried = Assert.Single(_state.Decisions(), d => d.CarriedFrom is not null);
+        Assert.True(carried.SelfAnsweredForHuman);
+    }
+
+    [Fact]
+    public async Task A_question_with_no_option_like_the_chosen_one_is_not_carried_over_and_goes_the_old_way()
+    {
+        Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+
+        await RunAskedAgainAsync(["Reload the page", "Show a dialog"]);
+
+        // No guess: the repeat guard of ADR 0062 parks it for a person, as before.
+        Assert.Empty(_tasks.Answers);
+        Assert.DoesNotContain(_state.Decisions(), d => d.CarriedFrom is not null);
+        Assert.Single(_state.Parked());
+    }
+
+    [Fact]
+    public async Task An_undone_decision_is_never_carried_over()
+    {
+        var first = Earlier("Keep the selection", ["Clear the selection", "Keep the selection"]);
+        _state.Revert(first.Id, DateTimeOffset.UtcNow);
+        _master.Answer = _ => new MasterAnswer(true, 1, string.Empty, "Easy to change.", PoolCategories.Other, true);
+
+        await RunAskedAgainAsync(["Keep the selection", "Clear the selection"]);
+
+        Assert.Equal(["1"], _master.Asked);
+        Assert.DoesNotContain(_state.Decisions(), d => d.CarriedFrom is not null);
+    }
+
+    [Fact]
+    public void A_carried_decision_stops_counting_when_the_decision_it_came_from_is_undone()
+    {
+        var at = DateTimeOffset.UtcNow;
+        var options = new[] { "Clear the selection", "Keep the selection" };
+        var origin = new PoolDecision(1, "1", DecisionKinds.Answer, SelectionQuestion, "option 2", "r", null, at, at, false, "Keep the selection", options);
+        var carried = new PoolDecision(2, "1", DecisionKinds.Answer, SelectionQuestion, "option 2", "r", null, at, null, false, "Keep the selection", options, 1);
+
+        Assert.Null(TriageRepeat.Match("1", SelectionQuestion, options, [origin, carried]));
+        Assert.NotNull(TriageRepeat.Match("1", SelectionQuestion, options, [carried with { CarriedFrom = null }]));
+    }
+
+    [Fact]
+    public void Two_options_that_both_fit_the_chosen_one_are_not_guessed()
+    {
+        var options = new[] { "Keep the selection", "Keep the selection when it reloads" };
+        var d = new PoolDecision(1, "1", DecisionKinds.Answer, SelectionQuestion, "option 1", "r", null, DateTimeOffset.UtcNow, null, false, "Keep the selection", options);
+
+        Assert.Null(TriageRepeat.Match("1", SelectionQuestion, ["Keep the selection", "Keep the selection always"], [d]));
     }
 
     [Fact]

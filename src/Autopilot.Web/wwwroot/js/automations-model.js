@@ -68,6 +68,20 @@ export function chips(list) {
   return { on: rows.filter(s => s.enabled).length, off: rows.filter(s => !s.enabled).length, needsLook: rows.filter(s => s.needsLook).length };
 }
 
+/** The filter of the head (#859): all, on, off, or the rows that need a look. */
+export const FILTERS = [['all', 'All'], ['on', 'On'], ['off', 'Off'], ['look', 'Need a look']];
+
+/** The rows one filter shows, in the order the server sent them. */
+export function filterRows(rows, filter) {
+  const list = rows || [];
+  switch (filter) {
+    case 'on': return list.filter(s => s.enabled);
+    case 'off': return list.filter(s => !s.enabled);
+    case 'look': return list.filter(s => s.needsLook);
+    default: return list;
+  }
+}
+
 /** The page reads itself every 10 s only while a run is running. */
 export function anyRunning(list) {
   return (list?.schedules || []).some(s => s.running);
@@ -146,4 +160,21 @@ export function firstLine(text, max = 120) {
 /** Splits a folder list typed one per line. */
 export function folderList(text) {
   return String(text || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+}
+
+/** The class of one bar of a Claude app task's runs strip: succeeded green, running blue, anything else red (needs a look). */
+export function mirrorBarClass(run) {
+  if (!run) return 'n';
+  if (run.needsLook) return 'f';
+  return String(run.status || '').toLowerCase() === 'running' ? 'r' : '';
+}
+
+/** The note above the Claude app list: when the export was made, and that it is old. Empty when there is nothing to say. */
+export function mirrorNote(claudeApp, now = new Date()) {
+  if (!claudeApp || !claudeApp.exportedAt) return '';
+  const from = claudeApp.exportedAtFromFile ? 'the export file was last changed' : 'exported';
+  const when = whenShort(claudeApp.exportedAt, now);
+  return claudeApp.stale
+    ? `This export is more than 2 days old (${from} ${when}), so what is shown may be out of date.`
+    : `${from[0].toUpperCase()}${from.slice(1)} ${when}.`;
 }

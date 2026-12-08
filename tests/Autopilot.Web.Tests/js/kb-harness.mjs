@@ -71,6 +71,8 @@ class FakeElement extends FakeNode {
 class FakeFragment extends FakeElement { constructor() { super('#fragment'); } }
 
 const toasts = new FakeElement('div');
+const toastLog = [];
+{ const original = toasts.append.bind(toasts); toasts.append = (...items) => { for (const t of items) toastLog.push(t.textContent); original(...items); }; }
 const dialog = new FakeElement('dialog');
 dialog.showModal = () => { dialog.open = true; };
 dialog.close = () => { dialog.open = false; };
@@ -129,10 +131,14 @@ const sampleTree = {
     folder('docs/adr', [entry('docs/adr/0001-storage.md', 'Store tasks as files', 'adr')]),
   ],
 };
+const adrItem = { file: '0001-storage.md', number: '0001', title: 'Store tasks as files', status: 'accepted', statusKind: 'accepted', supersededBy: null, date: '2026-11-01' };
 const baseRoutes = () => ({
   'GET /projects/demo/kb/tree': () => [200, sampleTree],
   'GET /projects/demo/kb/proposals': () => [200, []],
   'POST /projects/demo/kb/starters': () => [200, { created: [] }],
+  // The records of docs/adr are drawn by the Decisions panel (task 832), which reads the decisions endpoints.
+  'GET /projects/demo/decisions': () => [200, { path: 'docs/adr', exists: true, items: [adrItem], changed: [] }],
+  'GET /projects/demo/decisions/record': () => [200, { ...adrItem, markdown: '# 0001. Store tasks as files\n', version: 'a1', missingHeadings: [], linkedFrom: [], linksTo: [] }],
 });
 const rowsOf = box => box.querySelectorAll('.tree-row');
 const part = (el, name) => el.querySelector(`[data-part="${name}"]`);
@@ -171,6 +177,40 @@ switch (scenario) {
     const full = await page();
     const three = { count: part(full, 'kb-proposals-count').textContent, bar: part(full, 'kb-waiting').textContent, barHidden: part(full, 'kb-waiting').hidden };
     result = { none, three };
+    break;
+  }
+  case 'proposal-preview': {
+    const diff = ['@@ -1,2 +1,3 @@', ' # Style', '-old', '+new item', '+second item'].join('\n');
+    const broken = ['@@ -9,2 +9,3 @@', ' ctx', '-gone', '+kept line'].join('\n');
+    const items = [
+      { id: 1, kind: 'ChangeEntry', targetPath: 'docs/knowledge/a.md', diff, content: diff, result: '---\ntitle: A\n---\n# Style\n\n- new item\n- second item\n', reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 2, kind: 'ChangeEntry', targetPath: 'docs/knowledge/b.md', diff, content: diff, result: '# B\n\n- one\n', reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 3, kind: 'ChangeEntry', targetPath: 'docs/knowledge/c.md', diff: broken, content: broken, cannotApply: 'Hunk 1 does not apply.', malformed: false, result: null, reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 4, kind: 'ChangeEntry', targetPath: 'docs/knowledge/d.md', diff: 'garbage\n+only added', content: 'garbage\n+only added', needsRewrite: true, malformed: true, rewriteReason: 'The diff is malformed.', result: null, reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+      { id: 5, kind: 'NewEntry', targetPath: 'docs/knowledge/e.md', content: '---\ntitle: E\n---\n# Fresh\n\n- a\n', reason: 'r', sourceTaskIds: [], createdAt: '2026-12-01T00:00:00Z' },
+    ];
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, items] };
+    const view = await page();
+    const cards = () => part(view, 'kb-proposals').querySelectorAll('section');
+    const toggle = i => cards()[i].querySelector('[data-part="kb-prop-toggle"]');
+    const state = () => cards().map(c => c.querySelector('[data-part="kb-prop-toggle"]').getAttribute('aria-expanded'));
+    const onLoad = state();
+    const opened = [];
+    for (const i of [1, 2, 3, 4]) { toggle(i).click(); opened.push({ open: state()[i], lines: cards()[i].querySelectorAll('.ln').length, text: cards()[i].querySelector('pre')?.textContent ?? null }); }
+    toggle(0).click();
+    const first = cards()[0].querySelector('pre').textContent;
+    cards()[0].querySelector('[data-part="kb-view-result"]').click();
+    const resultHtml = cards()[0].querySelector('[data-part="kb-result"]').innerHTML;
+    const hasPre = cards()[0].querySelector('pre') !== null;
+    cards()[0].querySelector('[data-part="kb-view-changes"]').click();
+    const back = cards()[0].querySelector('pre') !== null;
+    toggle(2).click();
+    const broken3 = { note: cards()[2].querySelector('[data-part="kb-broken-note"]')?.textContent ?? null, tabs: cards()[2].querySelector('[data-part="kb-view-result"]') !== null, reject: cards()[2].querySelector('[data-part="kb-reject"]') !== null, accept: cards()[2].querySelector('[data-part="kb-accept"]') !== null };
+    toggle(3).click();
+    const malformed = { note: cards()[3].querySelector('[data-part="kb-broken-note"]')?.textContent ?? null, reject: cards()[3].querySelector('[data-part="kb-reject"]') !== null };
+    toggle(4).click();
+    const fresh = { tabs: cards()[4].querySelector('[data-part="kb-view-changes"]') !== null, html: cards()[4].querySelector('[data-part="kb-result"]').innerHTML };
+    result = { onLoad, opened, first, resultHtml, hasPre, back, broken3, malformed, fresh };
     break;
   }
   case 'proposals': {
@@ -233,6 +273,9 @@ switch (scenario) {
       why: c.querySelector('[data-part="kb-cannot-apply"]')?.textContent ?? null,
       accept: c.querySelector('[data-part="kb-accept"]') !== null,
       reject: c.querySelector('[data-part="kb-reject"]') !== null,
+      rejectClass: c.querySelector('[data-part="kb-reject"]').className,
+      newClass: part(view, 'kb-new').className,
+      skillClass: part(view, 'kb-add-skill').className,
     };
     break;
   }
@@ -419,7 +462,7 @@ switch (scenario) {
     // decision records in docs/adr are read only
     rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/adr/0001-storage.md').click();
     await tick();
-    const adrEditDisabled = part(view, 'kb-edit').disabled === true;
+    const adrEditDisabled = part(view, 'kb-edit') === null && part(view, 'dec-edit') !== null; // 832: a record has the Decisions reader, with its own Edit
     result = {
       loaded, dirtyState, askedOnLeave, keptEditor, conflictText, conflictKept, put, afterSave,
       newTitle, newState, slug, askedOnDiscard, post, afterCreate, adrEditDisabled,
@@ -732,6 +775,98 @@ switch (scenario) {
     result = { kinds: groups.map(g => g.kind), labels: groups.map(g => g.label), firstRule: groups[0].entries.map(e => e.title) };
     break;
   }
+  case 'staledays': {
+    const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return kbTree.isoDay(d); };
+    const today = new Date();
+    const rule = e => kbTree.staleSince(e, today);
+    result = {
+      constant: kbTree.STALE_DAYS,
+      reviewed90: rule({ reviewed: ago(90), updated: null }), reviewed10: rule({ reviewed: ago(10), updated: null }),
+      reviewed60: rule({ reviewed: ago(60), updated: null }), reviewed61: rule({ reviewed: ago(61), updated: null }),
+      updatedNewer: rule({ reviewed: ago(90), updated: ago(5) }), reviewedNewer: rule({ reviewed: ago(5), updated: ago(90) }),
+      onlyUpdatedOld: rule({ updated: ago(70) }),
+      neither: rule({ reviewed: null, updated: null }), missingFields: rule({}),
+      bad: rule({ reviewed: 'last week', updated: null }), badWithGood: rule({ reviewed: 'x', updated: ago(70) }), impossible: rule({ reviewed: '2026-02-30' }),
+      byText: kbTree.staleSince({ reviewed: '2026-10-06' }, '2026-12-06'), byTextEdge: kbTree.staleSince({ reviewed: '2026-10-07' }, '2026-12-06'),
+      ago90: ago(90), ago61: ago(61),
+    };
+    break;
+  }
+  case 'notreviewed': {
+    const ago = n => { const d = new Date(); d.setDate(d.getDate() - n); return kbTree.isoDay(d); };
+    const today = kbTree.isoDay(new Date());
+    const old = ago(90);
+    const dated = (path, title, kind, updated, reviewed) => ({ ...entry(path, title, kind), updated, reviewed });
+    let reviewedNow = false;
+    const tree = () => ({ roots: [
+      folder('docs/knowledge', [
+        dated('docs/knowledge/coding-style.md', 'Coding style', 'rule', null, reviewedNow ? today : old),
+        dated('docs/knowledge/glossary.md', 'Words we use', 'glossary', ago(5), ago(90)),
+        dated('docs/knowledge/scratch.md', 'Scratch', 'note', null, null),
+      ]),
+      folder('docs/adr', [entry('docs/adr/0001-storage.md', 'Store tasks as files', 'adr')]),
+    ], system: [{ path: 'system/pipeline', title: 'Pipeline', kind: 'system', tags: ['generated'] }] });
+    const file = () => ({
+      path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: ['code', 'style'], status: 'active', updated: '2026-08-01',
+      reviewed: reviewedNow ? today : old, sources: ['12'], always: true, roles: ['implementer'], hasFrontMatter: true, version: reviewedNow ? 'v2' : 'v1',
+      markdown: 'Keep it short.', linksTo: [], linkedFrom: [],
+    });
+    const other = p => ({ path: p, title: 'Other', kind: 'note', tags: [], sources: [], roles: [], hasFrontMatter: true, version: 'o', markdown: 'x', linksTo: [], linkedFrom: [],
+      updated: p.endsWith('glossary.md') ? ago(5) : null, reviewed: null });
+    let failPut = true; let release = null;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': () => [200, tree()],
+      'GET /projects/demo/kb/entry': p => {
+        const path = decodeURIComponent(p.split('path=')[1]);
+        return [200, path === 'docs/knowledge/coding-style.md' ? file() : other(path)];
+      },
+      'PUT /projects/demo/kb/entry': (_p, b) => (failPut
+        ? [409, { error: 'The entry changed since it was loaded.' }]
+        : new Promise(r => { release = () => { reviewedNow = true; r([200, { ...b, version: 'v2', update: { mode: 'working-tree' } }]); }; })),
+    };
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push({ text: t.textContent, bad: t.hasClass?.('bad') === true }); appendToast(...items); };
+    const view = await page(['docs/knowledge/coding-style.md']);
+    const dots = () => Object.fromEntries(rowsOf(part(view, 'kb-tree')).filter(r => r.hasClass('tree-entry')).map(r => {
+      const d = r.querySelector('[data-part="kb-stale-tag"]');
+      return [r.dataset.path, d ? { title: d.getAttribute('title'), label: d.getAttribute('aria-label'), role: d.getAttribute('role'), cls: d.className, rowTitle: r.getAttribute('title') } : null];
+    }));
+    const bar = () => part(view, 'kb-stale-bar');
+    const before = { dots: dots(), bar: bar()?.textContent ?? null, why: bar()?.querySelector('.kb-nb-why')?.textContent ?? null, state: bar()?.className ?? null,
+      button: part(view, 'kb-mark-reviewed')?.className ?? null, buttonText: part(view, 'kb-mark-reviewed')?.textContent ?? null,
+      facts: part(view, 'kb-facts').textContent };
+    // a failed save keeps the bar and the dot, says so, and gives the button back
+    part(view, 'kb-mark-reviewed').click();
+    await tick();
+    const failed = { bar: bar() !== null, button: part(view, 'kb-mark-reviewed') !== null, busyGone: bar()?.getAttribute('aria-busy') === null, dot: dots()['docs/knowledge/coding-style.md'] !== null,
+      announce: part(view, 'kb-announce').textContent, toast: shownToasts.at(-1), focused: document.activeElement === part(view, 'kb-mark-reviewed') };
+    // a good save: busy state while it runs, one PUT only
+    failPut = false;
+    part(view, 'kb-mark-reviewed').click();
+    await tick();
+    const busy = { aria: bar()?.getAttribute('aria-busy'), status: part(view, 'kb-stale-busy')?.textContent ?? null, role: part(view, 'kb-stale-busy')?.getAttribute('role'),
+      buttonGone: part(view, 'kb-mark-reviewed') === null, puts: calls.filter(c => c.method === 'PUT').length };
+    release();
+    await tick();
+    const put = calls.filter(c => c.method === 'PUT').at(-1);
+    const after = { bar: bar() !== null, dots: dots(), facts: part(view, 'kb-facts').textContent, toast: shownToasts.at(-1), today, announce: part(view, 'kb-announce').textContent };
+    // system pages and decision records never get a marker or a bar
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/adr/0001-storage.md').click();
+    await tick();
+    const adr = { bar: bar() !== null, dot: dots()['docs/adr/0001-storage.md'] };
+    // an entry with neither date says "Not reviewed yet"
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/scratch.md').click();
+    await tick();
+    const none = { bar: bar()?.textContent ?? null, why: bar()?.querySelector('.kb-nb-why')?.textContent ?? null };
+    // a fresh entry has no bar
+    rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/knowledge/glossary.md').click();
+    await tick();
+    const fresh = { bar: bar() !== null };
+    result = { before, failed, busy, put: put.body, after, adr, none, fresh };
+    break;
+  }
   case 'summary': {
     const withSummary = (path, title, kind, summary) => ({ ...entry(path, title, kind), summary });
     const tree = { roots: [folder('docs/knowledge', [
@@ -760,6 +895,97 @@ switch (scenario) {
       systemSummaries: rows.filter(r => r.hasClass('tree-entry') && !r.dataset.path.startsWith('docs/')).filter(r => r.querySelector('.kb-entry-summary')).length,
       systemRows: rows.filter(r => !r.dataset.path?.startsWith('docs/') && r.hasClass('tree-entry')).length,
     };
+    break;
+  }
+  case 'refresh': {
+    const stale = { id: 4, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,2 +1,2 @@\n-a\n+b\n c', reason: 'Task 9 changed the style.', cannotApply: 'The diff does not apply: hunk 1 does not match the file.', revision: 1, sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' };
+    let items = [stale];
+    let finish = null;
+    let fail = false;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/proposals': () => [200, items],
+      'POST /projects/demo/kb/proposals/4/refresh': () => (fail ? [409, { error: 'No earlier version was found.' }]
+        : new Promise(r => { finish = () => { items = [{ ...stale, diff: '@@ -1,2 +1,2 @@\n-a\n+b\n d', cannotApply: null, revision: 2, refreshedAt: new Date().toISOString() }]; r([200, { refresh: 'merged' }]); }; })),
+      'POST /projects/demo/kb/proposals/4/accept': () => [200, { update: { mode: 'working-tree' } }],
+    };
+    const view = await page();
+    const card = () => part(view, 'kb-proposals').querySelector('section');
+    const names = () => card().querySelectorAll('button.bt').map(b => b.textContent);
+    const before = { title: card().querySelector('.kb-prop-title').textContent, why: card().querySelector('.kb-nb-why').textContent, buttons: names(),
+      refreshClass: part(view, 'kb-refresh').className, accept: part(view, 'kb-accept') !== null };
+    fail = true;
+    part(view, 'kb-refresh').click();
+    await tick();
+    const failed = { toast: toastLog.join('|'), buttons: names(), calls: calls.filter(c => c.path.endsWith('/refresh')).length };
+    fail = false;
+    part(view, 'kb-refresh').click();
+    await tick();
+    const refreshing = { status: part(view, 'kb-prop-busy')?.textContent ?? null, busy: card().getAttribute('aria-busy'), refreshGone: part(view, 'kb-refresh') === null };
+    finish();
+    await tick();
+    const after = { title: card().querySelector('.kb-prop-title').textContent, why: card().querySelector('.kb-nb-why')?.textContent ?? null, buttons: names(),
+      meta: card().querySelector('.kb-prop-meta').textContent, rev: card().querySelector('.kb-prop-rev') !== null,
+      focusOnAccept: globalThis.document.activeElement === part(view, 'kb-accept'), toast: toastLog.join('|'), noAcceptCallYet: calls.filter(c => c.path.endsWith('/accept')).length };
+    result = { before, failed, refreshing, after };
+    break;
+  }
+  case 'conflict':
+  case 'malformed': {
+    const malformed = scenario === 'malformed';
+    const item = { id: 5, kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,1 +1,1 @@\n-a\n+new line', reason: 'r', cannotApply: malformed ? 'The diff is malformed near \'x\'.' : 'The diff does not apply.',
+      malformed, conflict: !malformed, addedLines: ['new line'], revision: 1, sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' };
+    let items = [item];
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/proposals': () => [200, items],
+      'GET /projects/demo/kb/proposals/5/edit': () => [200, { path: item.targetPath, text: 'current file\n', version: 'v1', diff: item.diff, addedLines: ['new line'], malformed }],
+      'POST /projects/demo/kb/proposals/5/edit-accept': () => { items = []; return [200, { status: 'accepted', update: { mode: 'working-tree' } }]; },
+    };
+    const view = await page();
+    const card = part(view, 'kb-proposals').querySelector('section');
+    const buttons = card.querySelectorAll('button.bt').map(b => b.textContent);
+    const bar = { title: card.querySelector('.kb-prop-title').textContent, why: card.querySelector('.kb-nb-why').textContent, buttons, refresh: part(view, 'kb-refresh') !== null, accept: part(view, 'kb-accept') !== null,
+      editClass: part(view, 'kb-edit-accept').className };
+    part(view, 'kb-edit-accept').click();
+    await tick();
+    const editor = part(view, 'kb-editor');
+    const text = editor.querySelector('textarea');
+    const side = part(view, 'kb-merge-proposed');
+    const opened = { heading: editor.querySelector('h1').textContent, state: part(editor, 'kb-unsaved').textContent, label: text.getAttribute('aria-label'), value: text.value,
+      side: side.textContent, sideTab: side.getAttribute('tabindex'), focus: globalThis.document.activeElement === text, queueHidden: part(view, 'kb-proposals-view').hidden };
+    text.value = 'edited file\n';
+    text.fire('input');
+    const dirty = part(editor, 'kb-unsaved').textContent;
+    editor.fire('submit');
+    await tick();
+    const body = calls.find(c => c.path.endsWith('/edit-accept'))?.body ?? null;
+    result = { bar, opened, dirty, body, queueAfter: part(view, 'kb-proposals-view').hidden, editorGone: part(view, 'kb-editor') === null, toast: toastLog.join('|') };
+    break;
+  }
+  case 'reject-all': {
+    const base = { kind: 'ChangeEntry', targetPath: 'docs/knowledge/coding-style.md', diff: '@@ -1,1 +1,1 @@\n-a\n+b', reason: 'r', sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z', revision: 1 };
+    let items = [
+      { ...base, id: 1, cannotApply: 'The diff does not apply.' },
+      { ...base, id: 2, needsRewrite: true, rewriteReason: 'It names files the branch does not have.' },
+      { ...base, id: 3, revision: 2, refreshedAt: '2026-12-02T00:00:00Z' },
+      { ...base, id: 4, cannotApply: 'The diff does not apply.', conflict: true },
+      { ...base, id: 5, cannotApply: 'The diff is malformed.', malformed: true },
+      { id: 6, kind: 'NewEntry', targetPath: 'docs/knowledge/n.md', content: '# N', reason: 'r', cannotApply: 'exists already.', sourceTaskIds: ['9'], createdAt: '2026-12-01T00:00:00Z' },
+    ];
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/proposals': () => [200, items] };
+    for (const p of items) routes[`POST /projects/demo/kb/proposals/${p.id}/reject`] = () => { items = items.filter(x => x.id !== p.id); return [200, { status: 'rejected' }]; };
+    const view = await page();
+    const cards = () => part(view, 'kb-proposals').querySelectorAll('section');
+    const shown = cards().map(c => ({ id: c.dataset.id, buttons: c.querySelectorAll('button.bt').map(b => b.textContent) }));
+    const rejected = [];
+    for (let i = 0; i < 6; i++) {
+      const c = cards()[0];
+      rejected.push(c.dataset.id);
+      c.querySelector('[data-part="kb-reject"]').click();
+      await tick();
+    }
+    result = { shown, rejected, rejectCalls: calls.filter(c => c.path.endsWith('/reject')).map(c => c.path), left: cards().length };
     break;
   }
   case 'recent': {
@@ -901,7 +1127,7 @@ switch (scenario) {
       // open the second source (a decision record): the reader shows it; Ask a question shows the answer again
       links[1].click();
       await tick();
-      const opened = { reader: part(view, 'kb-reader')?.getAttribute('data-path') ?? null, askGone: part(view, 'kb-ask') === null, address: addresses.at(-1), pressed: part(view, 'kb-ask-btn').getAttribute('aria-pressed') };
+      const opened = { reader: part(view, 'kb-reader')?.getAttribute('data-path') ?? (part(view, 'dec-reader') ? 'docs/adr/' + part(view, 'dec-reader').dataset.file : null), askGone: part(view, 'kb-ask') === null, address: addresses.at(-1), pressed: part(view, 'kb-ask-btn').getAttribute('aria-pressed') };
       part(view, 'kb-ask-btn').click();
       await tick();
       const back = { value: part(view, 'kb-ask-input').value, question: part(view, 'kb-ask-answer')?.querySelector('.kb-ask-q').textContent ?? null, sources: part(view, 'kb-ask').querySelectorAll('.kb-ask-src').length, calls: askCalls().length };
@@ -989,6 +1215,85 @@ switch (scenario) {
       const afterBack = { screen: layout.getAttribute('data-screen'), askKept: part(view, 'kb-ask') !== null };
       result = { first, inList, opened, answered, afterBack };
     }
+    break;
+  }
+  case 'one-request': {
+    // The tree answer is held back, so the page can be read before it is drawn.
+    let release = null;
+    const waiting = { ...sampleTree, proposals: 3, viewAt: '2026-12-08T10:15:00Z' };
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => new Promise(r => { release = () => r([200, waiting]); }) };
+    const proposalCalls = () => calls.filter(c => c.path.startsWith('/projects/demo/kb/proposals')).length;
+    const view = new FakeElement('main');
+    const rendered = kb.render({ view, key: 'demo', rest: [], project: { key: 'demo' } });
+    await tick();
+    const loading = { text: part(view, 'kb-count').textContent, cls: part(view, 'kb-count').className, busy: part(view, 'kb-tree').getAttribute('aria-busy'),
+      skeletons: part(view, 'kb-tree').querySelectorAll('.skeleton').length, proposalCalls: proposalCalls(), barHidden: part(view, 'kb-waiting').hidden,
+      countHidden: part(view, 'kb-proposals-count').hidden };
+    release();
+    await rendered;
+    await tick();
+    // The knowledge base reads only: the analysis button also reads its own state.
+    const reads = () => calls.filter(c => c.method === 'GET' && c.path.startsWith('/projects/demo/kb/')).map(c => c.path);
+    const order = reads();
+    const drawn = { text: part(view, 'kb-count').textContent, busy: part(view, 'kb-tree').getAttribute('aria-busy') };
+    // With an entry open the list of proposals is never asked for: the count comes with the tree.
+    calls.length = 0;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': () => [200, waiting],
+      'GET /projects/demo/kb/entry': () => [200, { path: 'docs/knowledge/coding-style.md', title: 'Coding style', kind: 'rule', tags: [], sources: [], roles: [], markdown: 'x', linksTo: [], linkedFrom: [], version: 'v' }],
+    };
+    const open = await page(['docs/knowledge/coding-style.md']);
+    const withEntry = { requests: reads(), count: part(open, 'kb-proposals-count').textContent, bar: part(open, 'kb-waiting').textContent };
+    // A failed tree read leaves the count hidden.
+    routes = { ...baseRoutes(), 'GET /projects/demo/kb/tree': () => [500, { error: 'No tree.' }] };
+    const broken = await page(['docs/knowledge/coding-style.md']);
+    result = { loading, order, drawn, withEntry, failed: { barHidden: part(broken, 'kb-waiting').hidden, countHidden: part(broken, 'kb-proposals-count').hidden, text: part(broken, 'kb-count').textContent } };
+    break;
+  }
+  case 'pending-check': {
+    const pending = { number: 175, url: 'https://example.com/pr/175', branch: 'kb/updates', files: [{ state: 'modified', path: 'docs/knowledge/coding-style.md' }] };
+    const at = new Date(2026, 11, 8, 9, 5).toISOString();
+    let answer = null;
+    routes = {
+      ...baseRoutes(),
+      'GET /projects/demo/kb/tree': p => (p.includes('refresh=true') ? new Promise(r => { answer = r; }) : [200, { ...sampleTree, pending, proposals: 0, viewAt: at }]),
+    };
+    const shownToasts = [];
+    const appendToast = toasts.append.bind(toasts);
+    toasts.append = (...items) => { for (const t of items) shownToasts.push(t.textContent); appendToast(...items); };
+    const view = await page();
+    part(view, 'kb-pending-btn').click();
+    const check = part(view, 'kb-pending-refresh');
+    const line = () => part(view, 'kb-pending-checked').textContent;
+    const refreshes = () => calls.filter(c => c.path === '/projects/demo/kb/tree?refresh=true').length;
+    const dots = () => view.querySelectorAll('[data-part="kb-pending-tag"]').length;
+    const before = { tag: check.tagName, type: check.getAttribute('type'), cls: check.className, label: check.textContent, line: line(), dots: dots() };
+    check.focus();
+    check.click();
+    check.click();
+    await tick();
+    const busy = { label: check.textContent, disabled: check.getAttribute('aria-disabled'), busy: check.getAttribute('aria-busy'), spinner: check.querySelector('.spinner') !== null,
+      focus: document.activeElement === check, calls: refreshes(), others: part(view, 'kb-new').disabled };
+    answer([200, { ...sampleTree, pending, proposals: 0, viewAt: at }]);
+    await tick();
+    const open = { line: line(), label: check.textContent, disabled: check.getAttribute('aria-disabled'), focus: document.activeElement === check, shown: !part(view, 'kb-pending-box').hidden };
+    check.click();
+    await tick();
+    answer([409, { error: 'git could not be read.' }]);
+    await tick();
+    const failed = { toast: shownToasts.at(-1), shown: !part(view, 'kb-pending-box').hidden, button: part(view, 'kb-pending-btn').hidden, label: check.textContent };
+    check.click();
+    await tick();
+    answer([200, { ...sampleTree, pending: null, proposals: 0, viewAt: at }]);
+    await tick();
+    const merged = { button: part(view, 'kb-pending-btn').hidden, list: part(view, 'kb-pending-box').hidden, dots: dots(), announce: part(view, 'kb-announce').textContent,
+      focus: document.activeElement === part(view, 'kb-proposals-btn') };
+    // On a phone the button fills the list and the line is the short one.
+    globalThis.matchMedia = q => ({ matches: /max-width: (640|900)px/.test(q) });
+    const small = await page();
+    const phone = { line: part(small, 'kb-pending-checked').textContent, button: part(small, 'kb-pending-refresh').style.cssText, toggle: part(small, 'kb-pending-btn').style.cssText };
+    result = { before, busy, open, failed, merged, phone };
     break;
   }
   default:

@@ -50,7 +50,7 @@ export function intakePanel({ url }) {
       catch (e) { toast((e.problems || [e.message]).join(' '), true); }
     }));
     check.addEventListener('click', () => busy(check, async () => {
-      try { draw(await post(`${url}/check`, {})); } catch (e) { toast(e.message, true); }
+      try { draw(await post(`${url}/check`, {})); toast('The GitHub intake automation started; see its report in the Inbox.'); } catch (e) { toast(e.message, true); }
     }));
 
     const last = view.last
@@ -59,11 +59,11 @@ export function intakePanel({ url }) {
     clear(holder);
     holder.append(
       h('h3', {}, 'GitHub issues ', badge(view.enabled ? 'On' : 'Off', view.enabled ? 'ok' : '')),
-      h('div', { class: 'purpose' }, 'Open issues with these labels become tasks in the Inbox. Triage looks at them first; none goes to the pool without you. GitHub is only read, never written to.'),
+      h('div', { class: 'purpose' }, 'Open issues with these labels become tasks in the Inbox. The automation also triages them; none goes to the pool unless Autopilot mode and the pool master decide it (with Undo). GitHub is only read, never written to.'),
       h('label', { class: 'check' }, enabled, ' Take in GitHub issues'),
       h('label', { class: 'model-field' }, h('span', {}, 'Repository'), repo),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Labels (an issue with any of them is taken in)'), chips),
-      h('div', { class: 'model-field stack' }, h('div', {}, 'Check every'), choices, h('div', { class: 'muted small' }, 'only while the pool runs')),
+      h('div', { class: 'model-field stack' }, h('div', {}, 'Check every'), choices, h('div', { class: 'muted small' }, 'runs as its own automation (see Automations), also while the pool is stopped')),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Last check'), last, view.imported ? h('div', { class: 'muted small', 'data-part': 'intake-count' }, `${view.imported} imported in all`) : null),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Reads with'), h('div', { class: 'muted' }, view.readsWith)),
       h('label', { class: 'check' }, closeOnMerge, ' Comment on and close the GitHub issue when its task reaches main'),

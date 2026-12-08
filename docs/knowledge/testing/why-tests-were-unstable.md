@@ -4,7 +4,7 @@ kind: feature
 tags: [testing, flaky-tests, parallel, timeouts]
 status: current
 updated: 2026-12-01
-sources: [568, 524, 714, 717]
+sources: [568, 524, 714, 717, 695]
 roles: [triage, implementer, reviewer]
 ---
 # Why tests were unstable under load

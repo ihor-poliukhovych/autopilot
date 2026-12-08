@@ -40,9 +40,9 @@ public sealed class SharedTaskPanelTests
         Assert.Equal(0, v.GetProperty("ownTask").GetInt32());
     }
 
-    // #571, D-055: the tabs sit at the very top with "Open in a new tab" and x, then the big number and the title.
+    // #571, D-055: the tabs sit at the very top with ↗ and ✕, then the big number, the title and ✎ (#854).
     [Fact]
-    public void The_tabs_come_first_then_the_head_with_no_action_buttons_of_its_own()
+    public void The_tabs_come_first_then_the_head_with_icon_buttons_only_then_the_next_step_bar()
     {
         var r = RunPanel(Setup + """
             const item = { id: 7, title: 'Seven', lastRun: { id: 'r1' } };
@@ -54,26 +54,38 @@ public sealed class SharedTaskPanelTests
             const kids = p.kids.filter(k => k && k.tag);
             find(p, e => e.attrs['data-action'] === 'close-panel')[0].listeners.click();
             const onTask = detailPanel('k', item, card(), { tab: 'task' }, () => {}, [], async () => {}, null, null, { from: 'pipeline', taskTab: taskBody() });
+            const running = detailPanel('k', item, card(), { tab: 'task' }, () => {}, [], async () => {}, null, null,
+              { from: 'pipeline', taskTab: taskBody(), onClose, running: { pool: true, stage: 'implementer', since: '2026-12-07T15:00:00Z' } });
+            const head = el => find(el, e => has(e, 'rp-head'))[0];
+            const strip = el => find(el, e => has(e, 'end'))[0];
+            const iconsOf = el => find(el, e => (e.tag === 'button' || e.tag === 'a') && has(e, 'bt')).map(e => `${[...e.set].join(' ')}|${e.attrs.title}|${text(e)}`);
             console.log(JSON.stringify({
               order: kids.map(k => [...k.set][0]), closed,
               train: text(find(p, e => has(e, 'train'))[0]),
               newTab: find(p, e => e.attrs['data-action'] === 'open-new-tab').map(e => e.attrs.target),
-              acts: find(p, e => e.attrs['data-part'] === 'head-actions' || e.attrs['data-action'] === 'triage-again' || (e.attrs['data-action'] === 'edit-task' && !has(e, 'i'))).map(e => e.attrs.title || text(e)),
-              onTaskActs: find(onTask, e => e.attrs['data-action'] === 'triage-again').length,
-              onTaskPencil: find(onTask, e => e.attrs['data-action'] === 'edit-task').length,
+              acts: find(p, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').map(text),
+              headIcons: iconsOf(head(p)), stripIcons: iconsOf(strip(p)),
+              runningHead: find(head(running), e => e.tag === 'button').length, runningStrip: iconsOf(strip(running)).length,
+              onTaskActs: find(onTask, e => e.attrs['data-action'] === 'edit-task' || e.attrs['data-action'] === 'triage-again').length,
               noClose: find(onTask, e => e.attrs['data-action'] === 'close-panel').length,
               sections: find(p, e => e.tag === 'h4').map(e => [...e.set].join(' ')),
             }));
             """);
         if (r is not { } v) return;
+        // Task 853: the next-step bar follows the head (and the meta line) on every tab.
         Assert.Equal(["tabs", "rp-head"], v.GetProperty("order").EnumerateArray().Take(2).Select(x => x.GetString()));
+        Assert.Contains("nstep", v.GetProperty("order").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(1, v.GetProperty("closed").GetInt32());
         Assert.Equal("#7", v.GetProperty("train").GetString());
         Assert.Equal(["_blank"], v.GetProperty("newTab").EnumerateArray().Select(x => x.GetString()));
-        // D-087: the head has no action buttons; the one next-step bar sits under the title on every tab.
-        Assert.Equal(0, v.GetProperty("acts").GetArrayLength());
-        Assert.Equal(0, v.GetProperty("onTaskActs").GetInt32());
-        Assert.Equal(1, v.GetProperty("onTaskPencil").GetInt32()); // D-087: the Edit pencil sits next to the title on every tab
+        // #854: the head has only ✎ ↗ ✕, all quiet .bt.i icons with a title; Triage again is on the bar or in its ⋯ (#853).
+        Assert.Equal(["✎"], v.GetProperty("acts").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["bt i pico|Edit the task|✎"], v.GetProperty("headIcons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["bt i pico|Open in a new tab|↗", "bt i pico|Close the panel|✕"], v.GetProperty("stripIcons").EnumerateArray().Select(x => x.GetString()));
+        // ✎ is on the Task tab too, and gone while the task runs (↗ and ✕ stay).
+        Assert.Equal(1, v.GetProperty("onTaskActs").GetInt32());
+        Assert.Equal(0, v.GetProperty("runningHead").GetInt32());
+        Assert.Equal(2, v.GetProperty("runningStrip").GetInt32());
         Assert.Equal(0, v.GetProperty("noClose").GetInt32());
         Assert.All(v.GetProperty("sections").EnumerateArray(), x => Assert.Equal("sec", x.GetString()));
         Assert.True(v.GetProperty("sections").GetArrayLength() >= 2);
@@ -317,7 +329,7 @@ public sealed class SharedTaskPanelTests
 
         Assert.Equal("Panel task", body.GetProperty("item").GetProperty("title").GetString());
         Assert.True(body.GetProperty("card").GetProperty("outsideAutopilot").GetBoolean());
-        Assert.Equal(7, body.GetProperty("card").GetProperty("dots").GetArrayLength());
+        Assert.Equal(9, body.GetProperty("card").GetProperty("dots").GetArrayLength());
     }
 
     [Fact]
@@ -336,7 +348,7 @@ public sealed class SharedTaskPanelTests
         if (TasksHarness.Run("panel") is not { } r) return;
         Assert.Equal(["task", "progress", "diff"], r.GetProperty("tabs").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("task", r.GetProperty("selected").GetString());
-        Assert.True(r.GetProperty("hasForm").GetBoolean());
+        Assert.True(r.GetProperty("hasEdit").GetBoolean());
         Assert.Equal(1, r.GetProperty("panels").GetInt32());
         Assert.Equal(["progress"], r.GetProperty("pipelineTabs").EnumerateArray().Select(x => x.GetString()));
     }

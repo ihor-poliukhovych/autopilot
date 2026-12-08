@@ -3,8 +3,8 @@ title: Pause now, and the start after a usage limit
 kind: feature
 tags: [pool, pause, usage-limit]
 status: current
-updated: 2026-11-30
-sources: [569]
+updated: 2026-12-06
+sources: [569, 664]
 roles: [triage, implementer, reviewer]
 ---
 # Pause now, and the start after a usage limit
@@ -15,3 +15,13 @@ roles: [triage, implementer, reviewer]
 - A usage limit: `PoolRunOptions.ScheduleRestart` is called at the end of the run; the CLI installs
   `ScheduleService.InstallResumeAsync` with `pool run --resume-limit`. `UsageLimitRestart.Decide` says whether
   that start runs, waits or removes its job. See `docs/POOL.md`.
+- An infrastructure or budget pause recorded by a running unattended pool ends inside the run (task 664): each tick,
+  when the pause's `RetryAt` has passed or the record is gone (Resume now, `pool resume`), the run removes the record,
+  records `PoolRunEvent.Resume`, goes back to Working and starts new tasks; running tasks are not touched. Only
+  unattended runs set `pauseResumable` in `PoolRunner`. A person pause that replaces it is never resumed by the run.
+  For a budget pause the budget is checked again before a start, so a used-up budget pauses again (a safe default
+  for spending that a person should confirm). The Pool page shows "Resume now" (`pool-resume-sub`) for a paused
+  sub-status even without a pause record, except when an account-problem pause already shows the global banner.
+- Resume now by hand (D-121, `PoolOperations.ResumeAsync`) also removes the scheduled resume job and, when no run
+  holds the project, ends the dead run's paused state with a `Resume` event and starts a new `pool run`. A usage-limit
+  pause recorded as `PauseInfrastructure` shows as the usage limit (`usageLimitPause` in `poolstatus.js`).

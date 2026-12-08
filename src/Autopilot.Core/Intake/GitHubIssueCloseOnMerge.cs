@@ -5,7 +5,7 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Core.Intake;
 
 /// <summary>
-/// With <c>intake.github.closeOnMerge</c>, comments on the GitHub issue of a merged task and closes it (ADR 0062).
+/// With <c>intake.github.closeOnMerge</c>, comments on the GitHub issue of a merged task and closes it (ADR 0089).
 /// The comment is fixed text with the pull request link; nothing from the issue or the task goes into it.
 /// A failure becomes one line in the task history and is never thrown.
 /// </summary>

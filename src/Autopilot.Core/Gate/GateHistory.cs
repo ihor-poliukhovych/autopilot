@@ -12,7 +12,11 @@ public sealed record ChangeSize(int SourceFiles, int SourceLines);
 /// One gate limit that the repository's history does not fit: <paramref name="Percentile90"/> of the last
 /// <paramref name="Changes"/> merged changes is above <paramref name="Limit"/>; <paramref name="Suggested"/> fits them.
 /// </summary>
-public sealed record GateLimitHint(string Field, string What, int Percentile90, int Limit, int Suggested, int Changes);
+public sealed record GateLimitHint(string Field, string What, int Percentile90, int Limit, int Suggested, int Changes)
+{
+    /// <summary>Where the limit comes from, as <see cref="GateLimitResolver"/> names it.</summary>
+    public string Source { get; init; } = GateLimitResolver.DefaultSource;
+}
 
 /// <summary>
 /// Reads the recent merged changes of the base branch (first-parent commits) and compares their size with the gate
@@ -103,17 +107,18 @@ public static class GateHistory
             return [];
         }
 
+        var limits = GateLimitResolver.Resolve(null, gate);
         var hints = new List<GateLimitHint>();
         var files = Percentile90(changes.Select(c => c.SourceFiles));
-        if (files > gate.MaxFilesChanged)
+        if (files > limits.MaxFilesChanged)
         {
-            hints.Add(new GateLimitHint("gate.maxFilesChanged", "files changed", files, gate.MaxFilesChanged, Math.Clamp(files, 1, 200), changes.Count));
+            hints.Add(new GateLimitHint("gate.maxFilesChanged", "files changed", files, limits.MaxFilesChanged, Math.Clamp(files, 1, 200), changes.Count) { Source = limits.FilesSource });
         }
 
         var lines = Percentile90(changes.Select(c => c.SourceLines));
-        if (lines > gate.MaxSourceLinesChanged)
+        if (lines > limits.MaxSourceLinesChanged)
         {
-            hints.Add(new GateLimitHint("gate.maxSourceLinesChanged", "source lines changed", lines, gate.MaxSourceLinesChanged, Math.Clamp(RoundUp(lines), 10, 5000), changes.Count));
+            hints.Add(new GateLimitHint("gate.maxSourceLinesChanged", "source lines changed", lines, limits.MaxSourceLinesChanged, Math.Clamp(RoundUp(lines), 10, 5000), changes.Count) { Source = limits.SourceLinesSource });
         }
 
         return hints;

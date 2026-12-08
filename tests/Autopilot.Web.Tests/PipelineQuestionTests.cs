@@ -64,7 +64,7 @@ public sealed class PipelineQuestionTests
             const { detailPanel, needsAnswer, questionBlock } = await import('./pipeline.js');
             const api = await import('./api.js');
             const item = { id: 7, title: 'Seven', triage: { label: 'needs-human' } };
-            const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [{ step: 'Qualify', state: 'problem' }], outsideAutopilot: false };
+            const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [{ step: 'Triage', id: 'triage', state: 'problem' }], outsideAutopilot: false };
             let changed = 0;
             const q = await questionBlock('k', item, () => { changed++; });
             const panel = detailPanel('k', item, card, { tab: 'progress' }, () => {}, [], async () => {}, null, q.element);
@@ -81,7 +81,7 @@ public sealed class PipelineQuestionTests
             q.stop();
             console.log(JSON.stringify({
               inPanel, question, postsAfterPick, picked, posts, changed,
-              needs: [needsAnswer(item, card), needsAnswer({ id: 8, triage: { label: 'agent-ready' } }, { dots: [{ step: 'Qualify', state: 'done' }] }), needsAnswer({ id: 9 }, { dots: [{ step: 'Qualify', state: 'problem' }] })],
+              needs: [needsAnswer(item, card), needsAnswer({ id: 8, triage: { label: 'agent-ready' } }, { dots: [{ step: 'Triage', id: 'triage', state: 'done' }] }), needsAnswer({ id: 9 }, { dots: [{ step: 'Triage', id: 'triage', state: 'problem' }] })],
             }));
             """);
         if (r is not { } v) return;

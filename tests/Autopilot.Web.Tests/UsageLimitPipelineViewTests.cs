@@ -54,21 +54,21 @@ public sealed class UsageLimitPipelineViewTests
     [Fact]
     public void The_chip_of_the_step_is_paused_not_a_problem()
     {
-        var implement = PipelineRunView.StagesOf([Step(AgentRunRoles.Implementer, Limit)], null).Single(s => s.Step == "Implement");
+        var build = PipelineRunView.StagesOf([Step(AgentRunRoles.Implementer, Limit)], null).Single(s => s.Step == "Build");
 
-        Assert.Equal(DotState.Paused, implement.SubSteps[0].State);
-        Assert.DoesNotContain(implement.SubSteps, s => s.State == DotState.Problem);
+        Assert.Equal(DotState.Paused, build.SubSteps[0].State);
+        Assert.DoesNotContain(build.SubSteps, s => s.State == DotState.Problem);
     }
 
     [Fact]
-    public void The_card_of_a_stopped_run_has_a_paused_implement_dot_and_asks_nobody()
+    public void The_card_of_a_stopped_run_has_a_paused_Build_dot_and_asks_nobody()
     {
         var run = new RunRecord(1, "demo", "1", null, At, At.AddMinutes(1), "failed", null, false, false, null, null, null, Limit);
         var item = new WorkItemListEntry("1", "T", null, "open", null, null, run, false, null, []);
 
         var card = PipelineSteps.CardOf(item, false);
 
-        Assert.Equal(DotState.Paused, card.Dots.Single(d => d.Step == "Implement").State);
+        Assert.Equal(DotState.Paused, card.Dots.Single(d => d.Step == "Build").State);
         Assert.DoesNotContain(card.Dots, d => d.State == DotState.Problem);
         Assert.False(card.ActionDue);
         Assert.StartsWith("Paused: usage limit, resumes at ", card.Detail!.Result, StringComparison.Ordinal);
@@ -86,8 +86,8 @@ public sealed class UsageLimitPipelineViewTests
             const { stepLabel } = await import('./pipeline-list.js');
             const { stepsOf } = await import('./tasks-table.js');
             const { eventView } = await import('./poolstatus.js');
-            const block = logBlock([{ stage: 'Implement', from: 'a', to: 'b', lines: [{ time: 'a', actor: 'implementer', state: 'paused', message: 'Paused: usage limit, resumes at 19:00', problem: false }] }]);
-            const card = { actionDue: false, dots: [{ step: 'Start', state: 'done' }, { step: 'Implement', state: 'paused' }] };
+            const block = logBlock([{ stage: 'Build',from: 'a', to: 'b', lines: [{ time: 'a', actor: 'implementer', state: 'paused', message: 'Paused: usage limit, resumes at 19:00', problem: false }] }]);
+            const card = { actionDue: false, dots: [{ step: 'Intake', id: 'intake', state: 'done' }, { step: 'Build', id: 'build', state: 'paused' }] };
             console.log(JSON.stringify({
               group: find(block, e => has(e, 'slog')).map(e => [...e.set].join(' '))[0],
               line: find(block, e => has(e, 'log-line')).map(e => [...e.set].join(' '))[0],
@@ -101,7 +101,7 @@ public sealed class UsageLimitPipelineViewTests
         if (r is not { } v) return;
         Assert.Equal("slog log-group hold", v.GetProperty("group").GetString());
         Assert.Equal("log-line paused", v.GetProperty("line").GetString());
-        Assert.Equal("Implement · paused: usage limit", v.GetProperty("list").GetProperty("text").GetString());
+        Assert.Equal("Build · paused: usage limit", v.GetProperty("list").GetProperty("text").GetString());
         Assert.Equal("hold", v.GetProperty("list").GetProperty("cls").GetString());
         Assert.Equal("hold", v.GetProperty("table").GetProperty("tone").GetString());
         Assert.Equal("Paused: usage limit, until 19:00, 158 minutes", v.GetProperty("event").GetProperty("text").GetString());

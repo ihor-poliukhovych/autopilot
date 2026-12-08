@@ -85,6 +85,16 @@ process.stdin.on('end', async () => {
 });
 ```
 
+## Built-in write-back instead of a script (`sync.writeBack`)
+
+For a tracker Autopilot has a connector for, no script is needed: `sync.writeBack` maps the same events to a comment
+template, a tag and a state on the task's tracker item. It is off by default, has a `preview` mode that records what
+would be written and sends nothing, keeps its own outbox (`write-back-outbox`) with the same retries, and puts every
+write on the task's history. `autopilot sync write-back` lists the last ones. The settings and the rules are in
+[AZURE-DEVOPS.md](AZURE-DEVOPS.md#comments-on-the-work-item-at-task-events-syncwriteback) and ADR 0073. Azure DevOps
+is the first connector; for another tracker the write stays pending with the reason until its connector exists, so use
+`sync.onChange` there. Both can be on at once.
+
 ## Security notes
 
 - The command is **trusted configuration**. It runs with the permissions of the user that runs Autopilot. Only the

@@ -10,7 +10,8 @@ public sealed class TaskRowTests
 
     private const string Setup = """
         const { renderTable, treeRows } = await import('./tasks-table.js');
-        const dots = (...states) => ['Start', 'Qualify', 'Implement', 'Gate', 'Merge', 'Verify dev', 'Verify prod', 'Done'].map((step, i) => ({ step, state: states[i] || 'pending' }));
+        const dots = (...states) => ['intake', 'triage', 'spec', 'build', 'review', 'approve', 'merge', 'verify', 'done']
+          .map((id, i) => ({ step: id[0].toUpperCase() + id.slice(1), id, state: states[i] || 'pending' }));
 
         """;
 
@@ -34,6 +35,7 @@ public sealed class TaskRowTests
               inInner: find(kids[1], e => has(e, 'cc')).map(e => e.attrs['data-id']),
               bar: find(find(box, e => has(e, 'cg'))[0], e => has(e, 'tt-prog')).map(e => e.attrs['aria-valuenow'] + '/' + e.attrs['aria-valuemax']).join(),
               sum: text(find(box, e => has(e, 'cg-sum'))[0]),
+              tip: find(find(box, e => has(e, 'cg'))[0], e => has(e, 'tt-prog')).map(e => e.attrs.title + '|' + e.attrs['aria-valuetext']).join(),
             }));
             """);
         if (r is not { } v) return;
@@ -45,7 +47,9 @@ public sealed class TaskRowTests
         Assert.Contains("2", v.GetProperty("inFirst").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["4"], v.GetProperty("inInner").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("1/3", v.GetProperty("bar").GetString());
-        Assert.Equal("1/3", v.GetProperty("sum").GetString());
+        // Task 838: no "1/3" beside the bar on the phone either; the words are its tooltip and aria-valuetext.
+        Assert.Equal("", v.GetProperty("sum").GetString());
+        Assert.Equal("1 of 3 done|1 of 3 done", v.GetProperty("tip").GetString());
     }
 
     [Fact]
@@ -108,26 +112,26 @@ public sealed class TaskRowTests
             const { dotStates } = await import('./stepdots.js');
             const states = (card, job, waits) => dotStates(card, job, waits).dots.map(d => d.cls || '-').join(',');
             console.log(JSON.stringify({
-              done: states({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'done', 'done') }),
-              running: states({ dots: dots('done', 'done', 'current') }, { id: 1 }),
-              waits: states({ dots: dots('done', 'done', 'current'), actionDue: true }),
-              failed: states({ dots: dots('done', 'done', 'problem') }),
-              turn: states({ dots: dots('done', 'done', 'current') }),
-              parked: dotStates({ dots: dots('done', 'done', 'current'), status: { text: 'Parked: waits for #568' } }, null, null),
-              dep: dotStates({ dots: dots('done', 'done', 'current') }, null, 'Waits for #9').dots[2].title,
+              done: states({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done') }),
+              running: states({ dots: dots('done', 'done', 'done', 'current') }, { id: 1 }),
+              waits: states({ dots: dots('done', 'done', 'done', 'current'), actionDue: true }),
+              failed: states({ dots: dots('done', 'done', 'done', 'problem') }),
+              turn: states({ dots: dots('done', 'done', 'done', 'current') }),
+              parked: dotStates({ dots: dots('done', 'done', 'done', 'current'), status: { text: 'Parked: waits for #568' } }, null, null),
+              dep: dotStates({ dots: dots('done', 'done', 'done', 'current') }, null, 'Waits for #9').dots[3].title,
               notStarted: states({ dots: dots('current') }),
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal("done,done,done,done,done,done,done,done", v.GetProperty("done").GetString());
-        Assert.Equal("done,done,run,-,-,-,-,-", v.GetProperty("running").GetString());
-        Assert.Equal("done,done,wait,-,-,-,-,-", v.GetProperty("waits").GetString());
-        Assert.Equal("done,done,bad,-,-,-,-,-", v.GetProperty("failed").GetString());
-        Assert.Equal("done,done,turn,-,-,-,-,-", v.GetProperty("turn").GetString());
-        Assert.Equal("wait", v.GetProperty("parked").GetProperty("dots")[2].GetProperty("cls").GetString());
+        Assert.Equal("done,done,done,done,done,done,done,done,done", v.GetProperty("done").GetString());
+        Assert.Equal("done,done,done,run,-,-,-,-,-", v.GetProperty("running").GetString());
+        Assert.Equal("done,done,done,wait,-,-,-,-,-", v.GetProperty("waits").GetString());
+        Assert.Equal("done,done,done,bad,-,-,-,-,-", v.GetProperty("failed").GetString());
+        Assert.Equal("done,done,done,turn,-,-,-,-,-", v.GetProperty("turn").GetString());
+        Assert.Equal("wait", v.GetProperty("parked").GetProperty("dots")[3].GetProperty("cls").GetString());
         Assert.Equal("Parked: waits for #568", v.GetProperty("parked").GetProperty("note").GetString());
-        Assert.Equal("Implement · Waits for #9", v.GetProperty("dep").GetString());
-        Assert.Equal("-,-,-,-,-,-,-,-", v.GetProperty("notStarted").GetString());
+        Assert.Equal("Build · Waits for #9", v.GetProperty("dep").GetString());
+        Assert.Equal("-,-,-,-,-,-,-,-,-", v.GetProperty("notStarted").GetString());
     }
 
     [Fact]
@@ -149,7 +153,7 @@ public sealed class TaskRowTests
         Assert.Equal(["cc-meta", "cc-when", "cc-title", "cc-steps", "cc-act"], v.GetProperty("parts").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("#7", v.GetProperty("id").GetString());
         Assert.Equal("needs you", v.GetProperty("tag").GetString());
-        Assert.Equal(8, v.GetProperty("dots").GetInt32());
+        Assert.Equal(9, v.GetProperty("dots").GetInt32());
         Assert.Equal("Review the draft", v.GetProperty("act").GetString());
     }
 
@@ -160,7 +164,7 @@ public sealed class TaskRowTests
             const tree = [{ id: 7, title: 'Task seven', counts: null, status: 'x', children: [] }];
             const byId = { 7: { id: '7', title: 'Task seven', labels: [], lastRun: { finishedAt: '2026-11-20T10:00:00Z' } } };
             const draw = narrow => { const box = document.createElement('div');
-              renderTable(box, treeRows(tree, byId, null), { narrow, cards: { 7: { dots: dots('done', 'done', 'problem') } }, onSelect() {}, nodes: tree });
+              renderTable(box, treeRows(tree, byId, null), { narrow, cards: { 7: { dots: dots('done', 'done', 'done', 'problem') } }, onSelect() {}, nodes: tree });
               return find(box, e => has(e, 'tt-item'))[0]; };
             const full = draw(false), narrow = draw(true);
             console.log(JSON.stringify({
@@ -173,7 +177,7 @@ public sealed class TaskRowTests
             """);
         if (r is not { } v) return;
         Assert.Equal(["tt-col tt-c0 tt-task", "tt-col tt-c1", "tt-col tt-c2", "tt-col tt-c4 tt-last"], v.GetProperty("cols").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Start · done", "Qualify · done", "Implement · failed"], v.GetProperty("dots").EnumerateArray().Select(x => x.GetString()).Take(3));
+        Assert.Equal(["Intake · passed", "Triage · passed", "Spec · passed", "Build · failed"], v.GetProperty("dots").EnumerateArray().Select(x => x.GetString()).Take(4));
         Assert.Equal("", v.GetProperty("numbers").GetString());
         Assert.NotEqual("", v.GetProperty("lastFull").GetString());
         Assert.Equal(0, v.GetProperty("lastNarrow").GetInt32());

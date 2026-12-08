@@ -147,7 +147,7 @@ public sealed class UiFixture : IAsyncDisposable
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-ui-" + Guid.NewGuid().ToString("N"));
     private readonly WebApplication _app;
 
-    public UiFixture(bool signedIn = true, bool withAdo = true, bool? requireKey = false, TimeSpan? cacheTtl = null, Workspace? workspace = null, System.Net.IPAddress? bind = null, IWorkItemSourceFactory? sources = null, Action<string>? requestLog = null, bool withClaudeAccount = true, Autopilot.Core.Updates.UpdateOptions? updates = null, Autopilot.Core.Intake.IGitHubIssueReader? issues = null, TimeProvider? clock = null, string? claudeTasksFolder = null, Autopilot.Core.Knowledge.IKbPullRequests? kbPullRequests = null, Func<Autopilot.Core.Workspace.ProjectRecord, Autopilot.Core.Knowledge.KbAsk?>? kbAsk = null)
+    public UiFixture(bool signedIn = true, bool withAdo = true, bool? requireKey = false, TimeSpan? cacheTtl = null, Workspace? workspace = null, System.Net.IPAddress? bind = null, IWorkItemSourceFactory? sources = null, Action<string>? requestLog = null, bool withClaudeAccount = true, Autopilot.Core.Updates.UpdateOptions? updates = null, Autopilot.Core.Intake.IGitHubIssueReader? issues = null, TimeProvider? clock = null, string? claudeTasksFolder = null, Autopilot.Core.Knowledge.IKbPullRequests? kbPullRequests = null, Func<Autopilot.Core.Workspace.ProjectRecord, Autopilot.Core.Knowledge.KbAsk?>? kbAsk = null, Autopilot.Core.Git.IRemoteBranchReader? remoteBranches = null)
     {
         Directory.CreateDirectory(_temp);
         RepoFolder = Path.Combine(_temp, "repo");
@@ -174,6 +174,7 @@ public sealed class UiFixture : IAsyncDisposable
             RequestLog = requestLog,
             Updates = updates,
             IssueReader = issues,
+            RemoteBranches = remoteBranches,
             Clock = clock ?? TimeProvider.System,
             ClaudeTasksFolder = claudeTasksFolder ?? Path.Combine(_temp, "claude-tasks"),
             KbPullRequests = kbPullRequests is null ? null : (_, _, _) => Task.FromResult<Autopilot.Core.Knowledge.IKbPullRequests?>(kbPullRequests),
@@ -264,10 +265,16 @@ public sealed class UiFixture : IAsyncDisposable
         ado = ado ?? new { },
     };
 
-    public async Task<JsonElement> CreateProjectAsync(string key = "demo")
+    /// <summary>
+    /// Adds a project. <c>tasks.autoGroup</c> is off unless asked for, so a test places its own tasks in the tree; the
+    /// product default is on, and the tests of that rule pass true.
+    /// </summary>
+    public async Task<JsonElement> CreateProjectAsync(string key = "demo", bool autoGroup = false)
     {
         var (status, body) = await PostAsync("/api/projects", Draft(key));
         Assert.True(status == HttpStatusCode.Created, body.ToString());
+        var data = Workspace.ProjectFolder(key);
+        ConfigLoader.Save(ConfigLoader.Load(RepoFolder, data) with { Tasks = new TasksConfig { AutoGroup = autoGroup } }, RepoFolder, data);
         return body;
     }
 

@@ -19,14 +19,17 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 
 | Step | What happens |
 |---|---|
-| **Start** | The task exists: written in the UI, with `autopilot task add`, or imported from Azure DevOps. |
-| **Qualify** | Triage says `agent-ready` (with acceptance tests and a risk level, a big task gets a plan of vertical slices) or `needs-human` with a question. The Spec step then writes the requirements and, for a UI task, a mockup. |
-| **Implement** | The implementer works in its own worktree, one slice at a time. A second agent with read-only tools reviews the change (up to two review rounds in the default pipeline), the gate builds and tests clean checkouts and counts the tests, and a draft is published. A failed gate gets one fix round on the same branch. |
+| **Intake** | The task exists: written in the UI, with `autopilot task add`, or imported from Azure DevOps. |
+| **Triage** | Triage says `agent-ready` (with acceptance tests and a risk level, a big task gets a plan of vertical slices) or `needs-human` with a question. |
+| **Spec** | The Spec step writes the requirements and, for a UI task, a mockup. |
+| **Build** | The implementer works in its own worktree, one slice at a time. |
+| **Review** | A second agent with read-only tools reviews the change (up to two review rounds in the default pipeline). |
+| **Approve** | The gate builds and tests clean checkouts and counts the tests, and a draft is published. A failed gate gets one fix round on the same branch. |
 | **Merge** | The change waits for a person, then goes into the integration branch; the final pull request into the base branch is merged by a person only (`autopilot pool integration merge` is bound to the commit they reviewed). |
-| **Verify dev** and **Verify prod** | A person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
+| **Verify** | Two sub-steps, dev and prod: a person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
 | **Done** | The task closes. |
 
-![From a task to a merged change: sources feed Qualify, Implement, Merge and Verify; a person decides at Qualify and Merge](docs/images/readme-flow.svg)
+![From a task to a merged change: sources feed Triage, Build, Merge and Verify; a person decides at Triage and Merge](docs/images/readme-flow.svg)
 
 ## The pages
 
@@ -304,6 +307,16 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot ui require-key`: Ask for a key before the UI answers (for shared machines)
 - `autopilot intake`: Take in work from outside. Reads only; nothing is written to the source.
   - `autopilot intake github`: Turn the open GitHub issues of intake.github.repository (with the configured labels) into tasks in the Inbox. Safe to repeat: an imported issue is never imported twice.
+- `autopilot adr`: Architecture decision record numbers
+  - `autopilot adr next`: Print the next free ADR number (four digits) or decision number and mark it as taken. Use it instead of guessing a number.
+- `autopilot inbox`: Act on Inbox questions: dismiss, restore, retriage
+  - `autopilot inbox dismiss`: Hide the current question of a work item from the Inbox, for a tracker or a local-task project. Nothing is written to the tracker. A later triage with a new question shows it again.
+  - `autopilot inbox restore`: Show the dismissed questions of a work item in the Inbox again.
+  - `autopilot inbox retriage`: Triage a work item again: the new result replaces its question, or the item leaves the Inbox when it becomes agent-ready. The same as autopilot triage <id>.
+  - `autopilot inbox retriage-stale`: Triage again, one at a time, the needs-human items whose triage is stale because the triage rules changed
+- `autopilot workspace`: The workspace folder keeps a local git history of the project settings
+  - `autopilot workspace history`: List the commits of the settings history
+  - `autopilot workspace restore`: Show how a project's autopilot.json of an older commit differs from the current file; with --yes write the old version back as a new commit
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
@@ -323,12 +336,13 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pipelines show`: Print the stages and steps of one pipeline, with parameters
 - `autopilot sync`: Outbound sync of task events to another system (see docs/SYNC.md)
   - `autopilot sync log`: List the last deliveries of the sync.onChange command: event, task, exit code, time and result
+  - `autopilot sync write-back`: List the last write-backs to tracker items (sync.writeBack): event, task, time and result
 - `autopilot update`: Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone)
 - `autopilot list`: List the open work items with stored triage (stale when the text changed), last run and pool membership
 - `autopilot pool`: The queue of work items for the agent
   - `autopilot pool add`: Add work items to the end of the pool
   - `autopilot pool remove`: Take a work item out of the pool
-  - `autopilot pool list`: Show the pool in run order
+  - `autopilot pool list`: Show the pool in run order: started tasks first, then the rest in list order
   - `autopilot pool move`: Move a work item to a position in the pool
   - `autopilot pool clear`: Empty the pool
   - `autopilot pool run`: Implement the pool, up to pool.concurrency agents at a time
@@ -336,9 +350,12 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool status`: Who is working on what, what waits and why, the pause, parked tasks and the master's decisions
   - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
+  - `autopilot pool link-plan`: Ask the planner which of the given open tasks must wait for another because of what the other adds (read only; no worktree, no writes)
+  - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
+  - `autopilot pool master-review`: Let the pool master answer the Inbox questions of tasks outside the pool, under the same rules and limits as in the pool
   - `autopilot pool parked`: Tasks the pool left for a person, with the reason
   - `autopilot pool unpark`: Take a task off the parked list and put it back at the end of the pool
   - `autopilot pool integration`: The integration branch: where task PRs go
