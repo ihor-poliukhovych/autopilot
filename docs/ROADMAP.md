@@ -87,7 +87,8 @@ The interface and the sync service exist (see D-014 and docs/TRACKERS.md); the A
 
 The agents run as the person, so they can reach everything the person can, including the UI port. A
 separate OS user for agents is the real boundary; hooks and sandbox rules are the interim. See the
-threat model in docs/UI.md.
+threat model in docs/UI.md. The options are compared in
+[docs/design/sandbox-options.md](design/sandbox-options.md); the proposed decision is ADR 0109.
 
 ## Gaps before a full migration
 
