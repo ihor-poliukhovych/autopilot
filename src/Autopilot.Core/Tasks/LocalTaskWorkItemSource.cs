@@ -23,6 +23,11 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
         await triage.SaveAsync(item, result, ct).ConfigureAwait(false);
         tasks.AppendHistory(int.Parse(item.Id, CultureInfo.InvariantCulture), LocalTaskService.HistoryKind.Triage,
             $"Triage: {TriageStore.Label(result.Label)} ({result.Risk.ToString().ToLowerInvariant()} risk).", result.Reason);
+        var verdict = TriageStore.Label(result.Label);
+        var risk = result.Risk.ToString().ToLowerInvariant();
+        var textHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(item.Title + '\n' + item.Body)))[..16];
+        tasks.Events.Record(Autopilot.Core.Sync.TaskEventNames.Triaged, int.Parse(item.Id, CultureInfo.InvariantCulture), $"{verdict}|{textHash}",
+            e => e with { Verdict = verdict, Risk = risk });
     }
 
     private WorkItem ToItemWithImages(LocalTask task) => ToItem(task) with { Images = tasks.Attachments.ImagesIn(task.Body) };

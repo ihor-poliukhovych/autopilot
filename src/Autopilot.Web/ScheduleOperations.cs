@@ -18,6 +18,10 @@ public sealed record PromptScheduleBody(
     public string? EventKind { get; init; }
 
     public string? EventLabel { get; init; }
+
+    public string? EventSource { get; init; }
+
+    public string? EventReason { get; init; }
 }
 
 /// <summary>The Claude app tasks the person ticked in the import checklist.</summary>
@@ -141,6 +145,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
             NextStep = body.NextStep,
             EventKind = Blank(body.EventKind),
             EventLabel = Blank(body.EventLabel),
+            EventSource = Blank(body.EventSource),
+            EventReason = Blank(body.EventReason),
         };
         var stored = await Jobs(scope).AddAsync(schedule, ct).ConfigureAwait(false);
         return Get(scope, stored.Id);
@@ -164,6 +170,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
             NextStep = body.NextStep is null ? current.NextStep : body.NextStep,
             EventKind = eventKind,
             EventLabel = eventKind is null ? null : body.EventLabel is null ? current.EventLabel : Blank(body.EventLabel),
+            EventSource = eventKind is null ? null : body.EventSource is null ? current.EventSource : Blank(body.EventSource),
+            EventReason = eventKind is null ? null : body.EventReason is null ? current.EventReason : Blank(body.EventReason),
             Model = Blank(body.Model),
             TimeLimitMinutes = body.TimeLimitMinutes ?? current.TimeLimitMinutes,
             McpServers = body.McpServers ?? current.McpServers,
@@ -330,6 +338,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
                 nextStep = s.NextStep,
                 eventKind = s.EventKind,
                 eventLabel = s.EventLabel,
+                eventSource = s.EventSource,
+                eventReason = s.EventReason,
                 ranAt = s.RanAt,
                 expiresAt = s.IsOnce && s.RanAt is { } ran ? ran + PromptScheduleStore.OnceExpiry : (DateTimeOffset?)null,
                 model = s.Model,

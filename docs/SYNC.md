@@ -105,3 +105,30 @@ is the first connector; for another tracker the write stays pending with the rea
 - The payload holds the task title, branch, pull request link and the reason or question. Do not send it to a place
   that should not see these.
 - The command's output is not stored in full: only the exit code and a short error line appear in the log.
+
+## Task lifecycle events and automations (ADR 0110)
+
+Every change of a task is written once into the project's event log, `task-events/` in the project's folder of the workspace
+(the file outbox of ADR 0033, one JSON file per idempotency key). It is written for every task, with or without an external id,
+and a replay (restart, second tick, second `task close-merged`) records nothing new. Writing never stops the change that caused it.
+
+| Event (automation kind) | Written when | Extra fields |
+|---|---|---|
+| `imported` (`task-imported`) | an intake, a tracker import or `task add` creates the task | none |
+| `triaged` (`task-triaged`) | triage stores a verdict; again for a changed text | `verdict`, `risk` |
+| `queued`, `started`, `pull-request`, `needs-human`, `merged`, `done`, `failed` | the pool raises the 0033 event | `branch`, `pullRequest`, `reason` (needs-human, failed) |
+| `parked` (`task-parked`) | the pool parks the task | `reason` |
+| `released` (`task-released`) | the task's work is in the base branch (`MergedTaskCloser`) | `commit`, `baseBranch`, `branch`, `pullRequest` (final pull request, when known) |
+| `closed` (`task-closed`) | the task is closed | `reason`: `released`, `by-person` |
+| `labelled` (`task-labelled`) | a label was added | `label` |
+| `run-failed` (`task-run-failed`) | an implementer step ended without success | `result` |
+| `pool-run-finished` | a pool run finished (no task) | `result`, `pullRequest`, `integrationBranch` |
+
+Every record has `id` (the idempotency key), `event`, `at` (UTC), `project`, and for a task event `taskNumber`, `title`,
+`source` (`github`, `azure-devops`, `local`), `externalId` and `labels`. Fields without a value are left out. `released` is written
+before `closed(released)`.
+
+A prompt automation waits for a kind with `schedule add --on-event task-released`, optionally narrowed with `--source github`,
+`--reason by-person` and `--label bug` (for events other than `task-labelled` the label must be among the task's labels). The
+run gets the facts at the top of its prompt (task, external id, commit, pull request, ...). Each automation handles an event once:
+its once-only key `event:<id>` is kept in the schedule store, so two automations never block each other and a second tick fires nothing.
