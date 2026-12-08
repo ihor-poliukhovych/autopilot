@@ -31,7 +31,7 @@ public sealed class PanelButtonSystemTests
         const { h } = await import('./dom.js');
         globalThis.window = globalThis;
         const BANNED = ['link', 'lnk', 'outline', 'primary', 'btn'];
-        const card = () => ({ detail: { meta: [], result: '-', note: '-' }, stages: [{ step: 'Qualify', state: 'pending', subSteps: [] }, { step: 'Implement', state: 'pending', subSteps: [] }], dots: [], outsideAutopilot: false, hasDiff: true });
+        const card = () => ({ detail: { meta: [], result: '-', note: '-' }, stages: [{ step: 'Triage', id: 'triage', state: 'pending', subSteps: [] }, { step: 'Build', id: 'build', state: 'pending', subSteps: [] }], dots: [], outsideAutopilot: false, hasDiff: true });
         const isButton = e => e.tag === 'button' || (e.tag === 'a' && e.set && e.set.has('bt'));
         const classes = e => [...(e.set || [])];
         const buttonsOf = root => find(root, e => e.tag === 'button' || e.tag === 'a');
@@ -78,7 +78,7 @@ public sealed class PanelButtonSystemTests
         // An active job (Stop), an answered question with its change form open (Cancel), and the pool and triage cards of the editor.
         var r = Run("""
             const view = await taskTab(7);
-            const jobs = [{ job: { id: 3, workItemId: 7, status: 'running', isActive: true, step: 'Implement', startedAt: '2026-12-06T10:00:00Z' }, logTail: 'out' }];
+            const jobs = [{ job: { id: 3, workItemId: 7, status: 'running', isActive: true, step: 'Build', startedAt: '2026-12-06T10:00:00Z' }, logTail: 'out' }];
             const steps = { questions: [{ question: 'Which database?', answer: 'Postgres', askedAt: '2026-12-05T10:00:00Z', answeredAt: '2026-12-05T11:00:00Z' }], cost: null, log: [], stages: [], models: [] };
             const p = detailPanel('k', items[0], card(), { tab: 'progress' }, () => {}, jobs, async () => {}, steps, null, { from: 'tasks', taskTab: view, hash: null, onClose: () => {} });
             const stop = find(p, e => e.attrs['data-action'] === 'stop' || e.attrs['data-action'] === 'stop-job').length;

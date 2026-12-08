@@ -33,7 +33,7 @@ under the columns), the `/* ===== Pool page */` block of `app.css`. Tests: `Pool
   owner, 30 Nov: the five-step stepper Planned to Done is gone), the chips next to Running, the bar with one segment per group, the line
   "121 done (6 in this run) · 7 waiting for you · 19 waiting for another task · 13 waiting for a slot", what the estimate
   leaves out and the budget line.
-- **Two columns**: Running now (slot, id, title, a small stepper Implement, Review, Gate, Merge with the stage name,
+- **Two columns**: Running now (slot, id, title, a small stepper Build, Review, Approve, Merge with the stage name,
   time on the task; a research task has its own steps Research, Proposals, Report (D-096); a task that merged or got
   its report in the last two minutes stays as a muted "done" row with every dot done, `status.finished`; a quiet ⋯ per
   row: Open in Pipeline, Live log (the task in Pipeline scrolled to its jobs, `#/p/<key>/pipeline/<id>/log`), Stop this task, which asks first and calls `POST /pool/slots/{taskId}/stop`) and the Queue

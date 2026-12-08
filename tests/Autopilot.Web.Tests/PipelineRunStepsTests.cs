@@ -26,11 +26,11 @@ public sealed class PipelineRunStepsTests
             Run(6, AgentRunRoles.Merge, 13, attempt: 1),
         ]);
 
-        Assert.Equal(["Qualify", "Implement", "Review", "Gate", "Merge"], log.Select(g => g.Stage));
-        var implement = log[1];
-        Assert.Equal("2026-11-29 10:02:00 UTC", implement.From);
-        Assert.Equal("2026-11-29 10:07:00 UTC", implement.To);
-        var line = Assert.Single(implement.Lines);
+        Assert.Equal(["Triage", "Build", "Review", "Approve", "Merge"], log.Select(g => g.Stage));
+        var build = log[1];
+        Assert.Equal("2026-11-29 10:02:00 UTC", build.From);
+        Assert.Equal("2026-11-29 10:07:00 UTC", build.To);
+        var line = Assert.Single(build.Lines);
         Assert.Equal("implementer round 1", line.Actor);
         Assert.Equal("attempt 1", line.Step);
         Assert.Equal("done", line.State);
@@ -49,7 +49,7 @@ public sealed class PipelineRunStepsTests
             Run(4, AgentRunRoles.Implementer, 4, 1, 2, ok: null),
         ]);
 
-        Assert.Equal(["Implement", "Gate", "Implement"], log.Select(g => g.Stage));
+        Assert.Equal(["Build", "Approve", "Build"], log.Select(g => g.Stage));
         var failed = log[1].Lines[0];
         Assert.Equal("failed", failed.State);
         Assert.True(failed.Problem);
@@ -167,7 +167,7 @@ public sealed class PipelineRunStepsTests
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/7/steps");
 
         var group = Assert.Single(body.GetProperty("log").EnumerateArray());
-        Assert.Equal("Qualify", group.GetProperty("stage").GetString());
+        Assert.Equal("Triage", group.GetProperty("stage").GetString());
         Assert.Equal("$0.50", body.GetProperty("cost").GetProperty("total").GetString());
         Assert.Single(body.GetProperty("cost").GetProperty("rows").EnumerateArray());
 
@@ -184,7 +184,7 @@ public sealed class PipelineRunStepsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), "export const get = () => {}; export const post = () => {}; export const put = () => {};");
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js", "nextbar.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "needs.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "stepnames.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(WwwrootFiles.FullPath("js/" + name), Path.Combine(work, name));
             File.WriteAllText(Path.Combine(work, "check.mjs"), FakeDom + body);
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work, StandardOutputEncoding = System.Text.Encoding.UTF8 };
@@ -244,8 +244,8 @@ public sealed class PipelineRunStepsTests
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
             const block = logBlock([
-              { stage: 'Implement', from: 'a', to: 'b', lines: [{ time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', problem: false }] },
-              { stage: 'Gate', from: 'b', to: 'c', lines: [{ time: 'b', actor: 'gate', state: 'failed', message: 'tests failed', problem: true }] },
+              { stage: 'Build', from: 'a', to: 'b', lines: [{ time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', problem: false }] },
+              { stage: 'Approve',from: 'b', to: 'c', lines: [{ time: 'b', actor: 'gate', state: 'failed', message: 'tests failed', problem: true }] },
             ]);
             const groups = find(block, e => e.tag === 'section' && has(e, 'slog'));
             console.log(JSON.stringify({
@@ -259,7 +259,7 @@ public sealed class PipelineRunStepsTests
         if (r is not { } v) return;
         Assert.Equal(2, v.GetProperty("groups").GetInt32());
         Assert.Equal(0, v.GetProperty("dropdowns").GetInt32());
-        Assert.Equal("Implement a – b", v.GetProperty("summaries")[0].GetString());
+        Assert.Equal("Build a – b", v.GetProperty("summaries")[0].GetString());
         Assert.Contains("tests failed", Assert.Single(v.GetProperty("problems").EnumerateArray()).GetString());
     }
 
@@ -269,12 +269,12 @@ public sealed class PipelineRunStepsTests
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
             const block = logBlock([
-              { stage: 'Implement', lines: [
+              { stage: 'Build', lines: [
                 { time: 'a', actor: 'implementer round 1', state: 'done', message: 'ok', logDir: 'runs/7/1-implementer' },
                 { time: 'b', actor: 'reviewer round 1', state: 'done', message: 'ok' } ] },
-              { stage: 'Gate', lines: [{ time: 'c', actor: 'gate', state: 'failed', message: 'x', problem: true }] },
+              { stage: 'Approve', lines: [{ time: 'c', actor: 'gate', state: 'failed', message: 'x', problem: true }] },
             ], { key: 'demo', taskId: '7' });
-            const noCtx = logBlock([{ stage: 'Gate', lines: [{ time: 'c', actor: 'x', logDir: 'runs/7/1-implementer' }] }]);
+            const noCtx = logBlock([{ stage: 'Approve', lines: [{ time: 'c', actor: 'x', logDir: 'runs/7/1-implementer' }] }]);
             const links = find(block, e => e.attrs['data-action'] === 'open-log');
             console.log(JSON.stringify({ links: links.map(text), noCtx: find(noCtx, e => e.attrs['data-action'] === 'open-log').length,
               rowsWithLink: find(block, e => has(e, 'log-line')).map(row => find(row, e => e.attrs['data-action'] === 'open-log').length) }));
@@ -375,8 +375,8 @@ public sealed class PipelineRunStepsTests
         var r = Eval("""
             const { logBlock } = await import('./pipeline.js');
             const block = logBlock([
-              { stage: 'Qualify', lines: [{ time: 'a', actor: 'triage', state: 'done', message: 'ok' }] },
-              { stage: 'Implement', lines: [{ time: 'b', actor: 'implementer', state: 'done', message: 'ok' }] },
+              { stage: 'Triage', lines: [{ time: 'a', actor: 'triage', state: 'done', message: 'ok' }] },
+              { stage: 'Build',lines: [{ time: 'b', actor: 'implementer', state: 'done', message: 'ok' }] },
               { stage: 'Review', lines: [{ time: 'c', actor: 'reviewer', state: 'running', message: 'x' }] },
             ]);
             console.log(JSON.stringify({ open: find(block, e => e.tag === 'section' && has(e, 'slog')).map(g => g.tag !== 'details'), dropdowns: find(block, e => e.tag === 'details').length }));
@@ -404,7 +404,7 @@ public sealed class PipelineRunStepsTests
             var models = PipelineRunView.ModelsOf(file);
 
             Assert.Equal(["triage", "implementer", "reviewer"], models.Select(m => m.Role));
-            Assert.Equal(new PipelineStageModel("Qualify", "triage", "claude-haiku-5-5"), models[0]);
+            Assert.Equal(new PipelineStageModel("Triage", "triage", "claude-haiku-5-5"), models[0]);
             Assert.Equal("claude-opus-5-5", models[1].Model);
             Assert.Equal(PipelineRunView.DefaultModel, models[2].Model);
             Assert.Equal("default", models[2].Model);
@@ -430,7 +430,7 @@ public sealed class PipelineRunStepsTests
             var model = Assert.Single(PipelineRunView.ModelsOf(file));
 
             Assert.Equal("default", model.Model);
-            Assert.Equal("Implement", model.Stage);
+            Assert.Equal("Build", model.Stage);
         }
         finally
         {

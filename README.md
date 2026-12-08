@@ -19,14 +19,17 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 
 | Step | What happens |
 |---|---|
-| **Start** | The task exists: written in the UI, with `autopilot task add`, or imported from Azure DevOps. |
-| **Qualify** | Triage says `agent-ready` (with acceptance tests and a risk level, a big task gets a plan of vertical slices) or `needs-human` with a question. The Spec step then writes the requirements and, for a UI task, a mockup. |
-| **Implement** | The implementer works in its own worktree, one slice at a time. A second agent with read-only tools reviews the change (up to two review rounds in the default pipeline), the gate builds and tests clean checkouts and counts the tests, and a draft is published. A failed gate gets one fix round on the same branch. |
+| **Intake** | The task exists: written in the UI, with `autopilot task add`, or imported from Azure DevOps. |
+| **Triage** | Triage says `agent-ready` (with acceptance tests and a risk level, a big task gets a plan of vertical slices) or `needs-human` with a question. |
+| **Spec** | The Spec step writes the requirements and, for a UI task, a mockup. |
+| **Build** | The implementer works in its own worktree, one slice at a time. |
+| **Review** | A second agent with read-only tools reviews the change (up to two review rounds in the default pipeline). |
+| **Approve** | The gate builds and tests clean checkouts and counts the tests, and a draft is published. A failed gate gets one fix round on the same branch. |
 | **Merge** | The change waits for a person, then goes into the integration branch; the final pull request into the base branch is merged by a person only (`autopilot pool integration merge` is bound to the commit they reviewed). |
-| **Verify dev** and **Verify prod** | A person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
+| **Verify** | Two sub-steps, dev and prod: a person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
 | **Done** | The task closes. |
 
-![From a task to a merged change: sources feed Qualify, Implement, Merge and Verify; a person decides at Qualify and Merge](docs/images/readme-flow.svg)
+![From a task to a merged change: sources feed Triage, Build, Merge and Verify; a person decides at Triage and Merge](docs/images/readme-flow.svg)
 
 ## The pages
 

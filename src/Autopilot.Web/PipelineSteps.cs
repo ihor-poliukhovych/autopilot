@@ -1,3 +1,4 @@
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
 
@@ -46,8 +47,14 @@ public static class StatusTone
 /// </summary>
 public sealed record PipelineStatus(string Text, string Tone, string? Pill = null);
 
-/// <summary>One dot: the stage name and its state.</summary>
-public sealed record PipelineDot(string Step, string State);
+/// <summary>One dot: the step name, its state and its id (from <see cref="PipelineDisplaySteps"/>; the scripts compare by id).</summary>
+public sealed record PipelineDot(string Step, string State, string Id);
+
+/// <summary>One step of the registry as the scripts read it.</summary>
+public sealed record PipelineStepInfo(string Id, string Name, IReadOnlyList<PipelineStepInfo> SubSteps);
+
+/// <summary>The registry the scripts read: the steps in order and the old names that read as a step id.</summary>
+public sealed record PipelineStepRegistry(IReadOnlyList<PipelineStepInfo> Steps, IReadOnlyDictionary<string, string> Aliases);
 
 /// <summary>What the Pipeline card needs: the dots, the outside-autopilot flag, the release and the action-due flag.</summary>
 public sealed record PipelineCard(IReadOnlyList<PipelineDot> Dots, bool OutsideAutopilot, string? Release, bool ActionDue, string? ActionLabel, IReadOnlyList<string> Labels, IReadOnlyList<PipelineStage>? Stages = null, PipelineDetail? Detail = null, bool HasSystemDiff = false, bool ByPool = false, string? Cost = null, PipelineStatus? Status = null);
@@ -67,31 +74,42 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// <summary>
 /// One sub-step (chip) of a stage: its state (pending, current, done, problem or off), how long it took, and when
 /// it started while it runs (the page counts the time from there). <paramref name="Seconds"/> is the length of a finished
-/// step in seconds, for the total of the collapsed Implement line.
+/// step in seconds, for the total of the collapsed Build line.
 /// </summary>
 /// <param name="Note">A short reason in plain words for a chip that did not pass on its merits, for example "gate timed out, not judged" or "fixed after review".</param>
 /// <param name="Hint">A longer explanation of the note, shown in the chip's title.</param>
-/// <param name="Attempt">For an Implement chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
+/// <param name="Attempt">For a Build, Review or Approve chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
 /// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
 public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
-public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps);
+public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps, string Id = "");
 
 public static class PipelineSteps
 {
     /// <summary>
     /// Maps the dots to the stage list of the detail stepper. A stage keeps its dot state; its chips are our own
-    /// pipeline's steps, pending here. The panel loads the live chips of the selected task (<see cref="PipelineLiveSteps"/>).
+    /// pipeline's steps, pending here (Verify's two chips follow the verified labels). The panel loads the live chips of
+    /// the selected task (<see cref="PipelineLiveSteps"/>).
     /// </summary>
-    public static IReadOnlyList<PipelineStage> Stages(IReadOnlyList<PipelineDot> dots) =>
-        Steps.Select(step => new PipelineStage(
-            step,
-            dots.FirstOrDefault(d => d.Step == step)?.State ?? DotState.Pending,
-            (PipelineLiveSteps.DefaultChips.TryGetValue(step, out var names) ? names : [])
-                .Select(n => new PipelineSubStep(n, DotState.Pending)).ToList())).ToList();
+    public static IReadOnlyList<PipelineStage> Stages(IReadOnlyList<PipelineDot> dots, IReadOnlyList<string>? labels = null) =>
+        PipelineDisplaySteps.All.Select(step =>
+        {
+            var state = dots.FirstOrDefault(d => d.Id == step.Id)?.State ?? DotState.Pending;
+            var chips = step.Id == PipelineDisplaySteps.Verify
+                ? PipelineLiveSteps.VerifyChips(labels, state == DotState.Current)
+                : (PipelineLiveSteps.DefaultChips.TryGetValue(step.Id, out var names) ? names : [])
+                    .Select(n => new PipelineSubStep(n, DotState.Pending)).ToList();
+            return new PipelineStage(step.Name, state, chips, step.Id);
+        }).ToList();
 
-    public static readonly string[] Steps = ["Start", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"];
+    /// <summary>The step names in order, read from the Core registry (<see cref="PipelineDisplaySteps"/>).</summary>
+    public static readonly string[] Steps = [.. PipelineDisplaySteps.All.Select(s => s.Name)];
+
+    /// <summary>What <c>GET /api/pipeline/steps</c> returns: the Core registry and its aliases, for the scripts that keep no copy.</summary>
+    public static PipelineStepRegistry Registry() => new(
+        PipelineDisplaySteps.All.Select(s => new PipelineStepInfo(s.Id, s.Name, s.SubSteps.Select(x => new PipelineStepInfo(x.Id, x.Name, [])).ToList())).ToList(),
+        new Dictionary<string, string>(PipelineDisplaySteps.Aliases));
 
     public const string ReleasePrefix = "release:";
     public const string VerifiedDev = "verified:dev";
@@ -107,8 +125,8 @@ public static class PipelineSteps
             run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool, run?.StoppedByUsageLimit == true,
             parkReason, mergedInto, run?.Message);
         var dots = Dots(input);
-        var (due, label) = ActionDue(dots);
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
+        var (due, label) = ActionDue(dots, item.Labels);
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots, item.Labels), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots));
     }
 
     /// <summary>
@@ -140,7 +158,7 @@ public static class PipelineSteps
     static string Stamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss") + " UTC";
 
     /// <summary>
-    /// The log by stage, built only from the last run: Implement holds the run outcome and the gate verdict, Merge
+    /// The log by stage, built only from the last run: Build holds the run outcome, Approve the gate verdict, Merge
     /// holds the person's decision. A group with no lines is left out; no run gives an empty log.
     /// </summary>
     public static IReadOnlyList<PipelineLogGroup> LogOf(WorkItemListEntry item)
@@ -148,21 +166,24 @@ public static class PipelineSteps
         var run = item.LastRun;
         if (run is null) return [];
         var groups = new List<PipelineLogGroup>();
+        var build = PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Build)!;
 
         var implement = new List<PipelineLogLine>();
         if (!string.IsNullOrWhiteSpace(run.Outcome))
             implement.Add(run.StoppedByUsageLimit
-                ? new PipelineLogLine(Stamp(run.StartedAt), "agent", "Implement", DotState.Paused, run.OutcomeText)
-                : new PipelineLogLine(Stamp(run.StartedAt), "agent", "Implement", run.Outcome,
+                ? new PipelineLogLine(Stamp(run.StartedAt), "agent", build, DotState.Paused, run.OutcomeText)
+                : new PipelineLogLine(Stamp(run.StartedAt), "agent", build, run.Outcome,
                     string.IsNullOrWhiteSpace(run.Message) ? null : run.Message));
+        if (implement.Count > 0) groups.Add(new PipelineLogGroup(build, Stamp(run.StartedAt), Stamp(run.FinishedAt), implement));
+
         if (!string.IsNullOrWhiteSpace(run.GateVerdict))
-            implement.Add(new PipelineLogLine(Stamp(run.FinishedAt), "gate", "Gate", run.GateVerdict, null));
-        if (implement.Count > 0) groups.Add(new PipelineLogGroup("Implement", Stamp(run.StartedAt), Stamp(run.FinishedAt), implement));
+            groups.Add(new PipelineLogGroup(PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Approve)!, Stamp(run.FinishedAt), Stamp(run.FinishedAt),
+                [new PipelineLogLine(Stamp(run.FinishedAt), "gate", "Gate", run.GateVerdict, null)]));
 
         if (run.HumanDecision is { } d)
         {
             var at = run.HumanDecidedAt is { } t ? Stamp(t) : null;
-            groups.Add(new PipelineLogGroup("Merge", at, at,
+            groups.Add(new PipelineLogGroup(PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Merge)!, at, at,
                 [new PipelineLogLine(at, "person", "Decision", d.ToString().ToLowerInvariant(), null)]));
         }
         return groups;
@@ -181,8 +202,9 @@ public static class PipelineSteps
             .Select(l => l[ReleasePrefix.Length..].Trim()).FirstOrDefault(n => n.Length > 0);
 
     /// <summary>
-    /// Maps an item to its seven dots (Start, Qualify, Implement, Merge, Verify dev, Verify prod, Done).
-    /// Each dot is <c>done</c>, <c>pending</c>, <c>current</c>, <c>problem</c> or <c>paused</c> (Implement only, when a
+    /// Maps an item to its nine dots, one per step of <see cref="PipelineDisplaySteps"/> (Intake, Triage, Spec, Build,
+    /// Review, Approve, Merge, Verify, Done). Each dot is <c>done</c> (passed), <c>pending</c> (waiting), <c>current</c>
+    /// (running, or needs a person when a person must act), <c>problem</c> (failed) or <c>paused</c> (Build only, when a
     /// usage limit stopped the last run; no human step is due).
     /// <para>
     /// Label convention (compared without regard to case), because the tracker has no fields for these steps:
@@ -191,18 +213,19 @@ public static class PipelineSteps
     /// implies <c>verified:dev</c>, and either implies the item was merged.
     /// </para>
     /// <para>
-    /// Rules: Start is done once the item has a triage, a run, a pool entry or a running job, otherwise current.
-    /// Qualify is done for agent-ready (or an item that already ran), problem for needs-human, otherwise pending.
-    /// Implement is current while a job runs or the item waits to be implemented, problem when the run failed or
-    /// the gate rejected it, done once a run produced a draft. Merge is current while a draft waits for a person,
-    /// problem when the person rejected it, done when merged, when the tracker state is finished and Autopilot worked on
-    /// the item, or when a verified label exists. Verify dev is current once merged and not yet labelled
-    /// <c>verified:dev</c>; Verify prod follows the same way after <c>verified:dev</c>. Done is done when the tracker state
-    /// is finished (<see cref="TrackerDoneStates.BuiltIn"/>) or <c>verified:prod</c> is set.
+    /// Rules: Intake is done once the item has a triage, a run, a pool entry or a running job, otherwise current.
+    /// Triage is done for agent-ready (or an item that already ran), problem for needs-human, otherwise pending.
+    /// Spec is done once Build has started (a run, a running job or merged). Build is current while a job runs or the
+    /// item waits to be built, problem when the run failed or the harness stopped it, done once a run produced a draft.
+    /// Review and Approve are done once a draft exists or the item is merged; a gate rejection makes Approve a problem.
+    /// Merge is current while a draft waits for a person, problem when the person rejected it, done when merged, when
+    /// the tracker state is finished and Autopilot worked on the item, or when a verified label exists. Verify is current
+    /// once merged into main (not only into the pool branch) or after <c>verified:dev</c>, done with <c>verified:prod</c>.
+    /// Done is done when the tracker state is finished (<see cref="TrackerDoneStates.BuiltIn"/>) or <c>verified:prod</c> is set.
     /// </para>
     /// <para>
     /// A finished tracker state alone proves no step of ours (ADR 0078). An item in such a state that Autopilot never
-    /// worked on (no run, no pool entry, no running job, no merge, no verified label) has only Start and Done done:
+    /// worked on (no run, no pool entry, no running job, no merge, no verified label) has only Intake and Done done:
     /// nothing in between is claimed and no step waits for a person.
     /// </para>
     /// <para>An item with no run and no triage is outside autopilot; see <see cref="IsOutsideAutopilot"/>.</para>
@@ -224,8 +247,8 @@ public static class PipelineSteps
             || (closed && (hasRun || i.JobActive || i.InPool));
         if (closed && !merged)
         {
-            // Finished outside Autopilot: only Start and Done are done, and no step waits for a person.
-            return Steps.Select((step, n) => new PipelineDot(step, n == 0 || n == Steps.Length - 1 ? DotState.Done : DotState.Pending)).ToList();
+            // Finished outside Autopilot: only Intake and Done are done, and no step waits for a person.
+            return PipelineDisplaySteps.All.Select((step, n) => new PipelineDot(step.Name, n == 0 || n == PipelineDisplaySteps.All.Count - 1 ? DotState.Done : DotState.Pending, step.Id)).ToList();
         }
 
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
@@ -237,36 +260,48 @@ public static class PipelineSteps
         var parked = !string.IsNullOrWhiteSpace(i.ParkReason) && !merged;
         // A draft exists only when the last run really published one (outcome Published and the gate passed).
         var draft = hasRun && RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict) && !paused && !merged && !rejectedByPerson && !parked;
-        // A run that ended without a draft (the harness rejected it, it published nothing): the problem is Implement,
-        // or Implement is current again when the pool will retry it.
+        // A run that ended without a draft (the harness rejected it, it published nothing): the problem is Build,
+        // or Build is current again when the pool will retry it.
         var stopped = hasRun && !draft && !RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict) && !merged && !paused && !gateRejected && !failed && !rejectedByPerson && i.RunOutcome is not null;
 
         var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
-        var start = started ? DotState.Done : DotState.Current;
-        var qualify = needsHuman && !hasRun && !merged ? DotState.Problem
+        var intake = started ? DotState.Done : DotState.Current;
+        var triage = needsHuman && !hasRun && !merged ? DotState.Problem
             : ready || hasRun || merged ? DotState.Done
             : started ? DotState.Current : DotState.Pending;
+        // Spec has no run of its own yet (tasks 627, 630): it passes once Build has started.
+        var spec = hasRun || i.JobActive || merged ? DotState.Done : DotState.Pending;
 
-        string implement;
-        if (merged) implement = DotState.Done;
-        else if (i.JobActive) implement = DotState.Current;
-        else if (gateRejected || failed || rejectedByPerson) implement = DotState.Problem;
-        else if (stopped) implement = i.InPool && !parked ? DotState.Current : DotState.Problem;
-        else if (parked) implement = DotState.Pending;
-        else if (paused) implement = DotState.Paused;
-        else if (hasRun) implement = DotState.Done;
-        else if (ready) implement = DotState.Current;
-        else implement = DotState.Pending;
+        string build;
+        if (merged) build = DotState.Done;
+        else if (i.JobActive) build = DotState.Current;
+        else if (failed) build = DotState.Problem;
+        else if (stopped) build = i.InPool && !parked ? DotState.Current : DotState.Problem;
+        else if (gateRejected || rejectedByPerson) build = DotState.Done; // the build made a draft; the gate or a person turned it down
+        else if (parked) build = DotState.Pending;
+        else if (paused) build = DotState.Paused;
+        else if (hasRun) build = DotState.Done;
+        else if (ready) build = DotState.Current;
+        else build = DotState.Pending;
+
+        // Review and Approve have no state of their own on the card: a draft means both passed. A gate rejection fails Approve.
+        var drafted = merged || draft || rejectedByPerson;
+        var review = drafted ? DotState.Done : DotState.Pending;
+        var approve = merged ? DotState.Done : gateRejected ? DotState.Problem : drafted ? DotState.Done : DotState.Pending;
 
         var merge = merged ? DotState.Done : rejectedByPerson ? DotState.Problem : draft ? DotState.Current : DotState.Pending;
         // The pool's merge into its branch is not a person's merge: nothing waits on Verify until the work reaches main and a person checks it.
         var poolOnly = !string.IsNullOrEmpty(i.MergedInto) && !closed && !dev && !string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase);
-        var verifyDev = dev ? DotState.Done : merged && !poolOnly ? DotState.Current : DotState.Pending;
-        var verifyProd = prod ? DotState.Done : dev ? DotState.Current : DotState.Pending;
+        var verify = prod ? DotState.Done : dev || (merged && !poolOnly) ? DotState.Current : DotState.Pending;
         var done = closed || prod ? DotState.Done : DotState.Pending;
 
-        string[] states = [start, qualify, implement, merge, verifyDev, verifyProd, done];
-        return Steps.Select((step, n) => new PipelineDot(step, states[n])).ToList();
+        var states = new Dictionary<string, string>
+        {
+            [PipelineDisplaySteps.Intake] = intake, [PipelineDisplaySteps.Triage] = triage, [PipelineDisplaySteps.Spec] = spec,
+            [PipelineDisplaySteps.Build] = build, [PipelineDisplaySteps.Review] = review, [PipelineDisplaySteps.Approve] = approve,
+            [PipelineDisplaySteps.Merge] = merge, [PipelineDisplaySteps.Verify] = verify, [PipelineDisplaySteps.Done] = done,
+        };
+        return PipelineDisplaySteps.All.Select(s => new PipelineDot(s.Name, states[s.Id], s.Id)).ToList();
     }
 
     /// <summary>
@@ -276,9 +311,9 @@ public static class PipelineSteps
     /// </summary>
     public static PipelineStatus? StatusOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)
     {
-        string StateOf(string step) => dots.First(d => d.Step == step).State;
-        var closed = StateOf(Steps[6]) == DotState.Done;
-        var merged = StateOf(Steps[3]) == DotState.Done;
+        string StateOf(string id) => dots.First(d => d.Id == id).State;
+        var closed = StateOf(PipelineDisplaySteps.Done) == DotState.Done;
+        var merged = StateOf(PipelineDisplaySteps.Merge) == DotState.Done;
         var message = FirstLine(i.RunMessage);
         string WithMessage(string head) => message.Length > 0 ? $"{head}: {message}" : head;
 
@@ -286,13 +321,14 @@ public static class PipelineSteps
         if (closed) return new PipelineStatus("Done", StatusTone.Ok);
         if (merged) return new PipelineStatus(string.IsNullOrWhiteSpace(i.MergedInto) ? "Merged" : FirstLine(i.MergedInto).TrimEnd('.'), StatusTone.Ok, "Merged");
         if (!string.IsNullOrWhiteSpace(i.ParkReason))
-            return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}", StateOf(Steps[2]) == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
-        if (StateOf(Steps[1]) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
-        if (StateOf(Steps[3]) == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
-        if (StateOf(Steps[3]) == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
+            return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}",
+                StateOf(PipelineDisplaySteps.Build) == DotState.Problem || StateOf(PipelineDisplaySteps.Approve) == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
+        if (StateOf(PipelineDisplaySteps.Triage) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
+        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
+        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
         if (string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase)) return new PipelineStatus(WithMessage("Rejected by the gate"), StatusTone.Bad, "Gate failed");
         if (RunOutcomes.Is(i.RunOutcome, RunOutcomes.Failed) && !i.StoppedByUsageLimit) return new PipelineStatus(WithMessage("Failed"), StatusTone.Bad);
-        if (StateOf(Steps[2]) == DotState.Paused) return new PipelineStatus("Paused: usage limit", StatusTone.Wait);
+        if (StateOf(PipelineDisplaySteps.Build) == DotState.Paused) return new PipelineStatus("Paused: usage limit", StatusTone.Wait);
         if (i.HasRun && !i.JobActive && i.RunOutcome is not null && RunOutcomes.Is(i.RunOutcome, RunOutcomes.Rejected))
             return new PipelineStatus(WithMessage("Rejected by the harness") + (i.InPool ? ". Will retry." : string.Empty), i.InPool ? StatusTone.Wait : StatusTone.Bad);
         return null;
@@ -304,15 +340,22 @@ public static class PipelineSteps
         return line.Length > 140 ? line[..140].TrimEnd() + "…" : line;
     }
 
-    /// <summary>A human step is due when a person must answer, decide, retry or verify: any problem dot, or a current Merge or Verify dot.</summary>
-    public static (bool Due, string? Label) ActionDue(IReadOnlyList<PipelineDot> dots)
+    /// <summary>The action label of a running Verify before a person checked dev, and after.</summary>
+    public const string VerifyOnDev = "Verify on dev";
+    public const string VerifyInProd = "Verify in prod";
+
+    /// <summary>
+    /// A human step is due when a person must answer, decide, retry or verify: any problem dot, or a current Merge or Verify
+    /// dot. A running Verify asks for dev until <c>verified:dev</c> is on the labels, then for prod.
+    /// </summary>
+    public static (bool Due, string? Label) ActionDue(IReadOnlyList<PipelineDot> dots, IReadOnlyList<string>? labels = null)
     {
-        string StateOf(string step) => dots.First(d => d.Step == step).State;
-        if (StateOf("Qualify") == DotState.Problem) return (true, "Answer");
-        if (StateOf("Implement") == DotState.Problem || StateOf("Merge") == DotState.Problem) return (true, "Review");
-        if (StateOf("Merge") == DotState.Current) return (true, "Review draft");
-        if (StateOf("Verify dev") == DotState.Current) return (true, "Verify dev");
-        if (StateOf("Verify prod") == DotState.Current) return (true, "Verify prod");
+        string StateOf(string id) => dots.First(d => d.Id == id).State;
+        if (StateOf(PipelineDisplaySteps.Triage) == DotState.Problem) return (true, "Answer");
+        if (new[] { PipelineDisplaySteps.Build, PipelineDisplaySteps.Review, PipelineDisplaySteps.Approve, PipelineDisplaySteps.Merge }.Any(id => StateOf(id) == DotState.Problem)) return (true, "Review");
+        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return (true, "Review draft");
+        if (StateOf(PipelineDisplaySteps.Verify) == DotState.Current)
+            return (true, (labels ?? []).Any(l => string.Equals(l.Trim(), VerifiedDev, StringComparison.OrdinalIgnoreCase)) ? VerifyInProd : VerifyOnDev);
         return (false, null);
     }
 }

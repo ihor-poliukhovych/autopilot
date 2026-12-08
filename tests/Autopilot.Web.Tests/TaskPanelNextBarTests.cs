@@ -32,13 +32,13 @@ public sealed class TaskPanelNextBarTests
           'paused': { item: { triage: tr, lastRun: run() }, card: { status: { text: 'Paused: usage limit' } } },
           'failed': { item: { triage: tr, lastRun: run({ gateVerdict: 'rejected' }) }, card: { status: { text: 'Rejected by the gate: 2 of 412 tests failed' } } },
           'parked': { item: { triage: tr, lastRun: run() }, card: { status: { text: 'Parked: the pool stopped after 3 attempts' } } },
-          'draft': { item: { triage: tr, lastRun: run({ gateVerdict: 'passed' }) }, card: { dots: [{ step: 'Merge', state: 'current' }], status: { text: 'Draft waits for you' } } },
-          'comments': { item: { triage: tr, lastRun: run({ gateVerdict: 'passed' }) }, card: { dots: [{ step: 'Merge', state: 'current' }] }, pending: 2 },
+          'draft': { item: { triage: tr, lastRun: run({ gateVerdict: 'passed' }) }, card: { dots: [{ step: 'Merge', id: 'merge', state: 'current' }], status: { text: 'Draft waits for you' } } },
+          'comments': { item: { triage: tr, lastRun: run({ gateVerdict: 'passed' }) }, card: { dots: [{ step: 'Merge', id: 'merge', state: 'current' }] }, pending: 2 },
           'pool-wait': { item: { triage: tr, inPool: true, lastRun: run({ gateVerdict: 'passed' }) }, card: { byPool: true } },
-          'pool-merged': { item: { triage: tr, lastRun: run({ gateVerdict: 'passed' }) }, card: { byPool: true, dots: [{ step: 'Merge', state: 'done' }], status: { text: 'Merged into autopilot/pool' } } },
-          'rejected': { item: { triage: tr, lastRun: run({ humanDecision: 'rejected', humanDecidedAt: '2026-12-06T10:00:00' }) }, card: { dots: [{ step: 'Merge', state: 'problem' }] } },
-          'verify-dev': { item: { triage: tr, lastRun: run({ humanDecision: 'merged' }) }, card: { dots: [{ step: 'Merge', state: 'done' }, { step: 'Verify dev', state: 'current' }], actionDue: true, actionLabel: 'Verify dev' } },
-          'verify-prod': { item: { triage: tr, lastRun: run({ humanDecision: 'merged' }), labels: ['verified:dev'] }, card: { dots: [{ step: 'Merge', state: 'done' }, { step: 'Verify prod', state: 'current' }], actionDue: true, actionLabel: 'Verify prod' } },
+          'pool-merged': { item: { triage: tr, lastRun: run({ gateVerdict: 'passed' }) }, card: { byPool: true, dots: [{ step: 'Merge', id: 'merge', state: 'done' }], status: { text: 'Merged into autopilot/pool' } } },
+          'rejected': { item: { triage: tr, lastRun: run({ humanDecision: 'rejected', humanDecidedAt: '2026-12-06T10:00:00' }) }, card: { dots: [{ step: 'Merge', id: 'merge', state: 'problem' }] } },
+          'verify-dev': { item: { triage: tr, lastRun: run({ humanDecision: 'merged' }) }, card: { dots: [{ step: 'Merge', id: 'merge', state: 'done' }, { step: 'Verify', id: 'verify', state: 'current' }], actionDue: true, actionLabel: 'Verify on dev' } },
+          'verify-prod': { item: { triage: tr, lastRun: run({ humanDecision: 'merged' }), labels: ['verified:dev'] }, card: { dots: [{ step: 'Merge', id: 'merge', state: 'done' }, { step: 'Verify', id: 'verify', state: 'current' }], actionDue: true, actionLabel: 'Verify in prod' } },
           'done': { item: { closed: true, triage: tr, lastRun: run({ humanDecision: 'merged' }), labels: ['verified:prod'] } },
           'closed': { item: { closed: true, triage: tr } },
         };
@@ -200,8 +200,8 @@ public sealed class TaskPanelNextBarTests
             const nb = await import('./nextbar.js');
             const api = await import('./api.js');
             const item = { id: '5', title: 't', triage: { label: 'agent-ready' } };
-            const slotFacts = nb.barFacts(item, {}, [], { running: { pool: true, stage: 'Implement', since: '2026-12-07T15:00:00Z' } });
-            const verifyFacts = nb.barFacts({ ...item, lastRun: { id: 3, humanDecision: 'merged' } }, { actionLabel: 'Verify dev', dots: [] }, [], {});
+            const slotFacts = nb.barFacts(item, {}, [], { running: { pool: true, stage: 'implementer', since: '2026-12-07T15:00:00Z' } });
+            const verifyFacts = nb.barFacts({ ...item, lastRun: { id: 3, humanDecision: 'merged' } }, { actionLabel: 'Verify on dev', dots: [] }, [], {});
             const before = { stop: nb.barModel(slotFacts).stop, verify: (nb.barModel(verifyFacts).primary || {}).label };
             // The call answers 404 (the server task 852 is not merged yet): the button goes, Found a problem stays.
             const ctx = { key: 'k', item, reload: async () => {}, repaint: () => {} };

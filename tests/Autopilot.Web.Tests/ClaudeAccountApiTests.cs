@@ -175,10 +175,10 @@ public sealed class ClaudeAccountApiTests
               await slot.ready;
               return { text: text(slot), buttons: find(slot, e => e.tag === 'button').map(text) };
             };
-            out.failed = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in - Please run /login', true)] }], '');
-            out.unrelated = await banner([{ stage: 'Qualify', lines: [line('failed', 'tests failed', true)] }], 'tests failed');
-            out.healed = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in', true), line('done', 'triage ok', false)] }], '');
-            out.later = await banner([{ stage: 'Qualify', lines: [line('failed', 'Not logged in', true), line('failed', 'tests failed', true)] }], '');
+            out.failed = await banner([{ stage: 'Triage', lines: [line('failed', 'Not logged in - Please run /login', true)] }], '');
+            out.unrelated = await banner([{ stage: 'Triage', lines: [line('failed', 'tests failed', true)] }], 'tests failed');
+            out.healed = await banner([{ stage: 'Triage', lines: [line('failed', 'Not logged in', true), line('done', 'triage ok', false)] }], '');
+            out.later = await banner([{ stage: 'Triage', lines: [line('failed', 'Not logged in', true), line('failed', 'tests failed', true)] }], '');
             out.noteOnly = await banner([], 'Not logged in - Please run /login');
             console.log(JSON.stringify(out));
             """);

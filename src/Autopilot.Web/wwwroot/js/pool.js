@@ -1,5 +1,6 @@
 import { get, post, put as putJson, del } from './api.js';
 import { releaseUrl } from './release.js';
+import { ensureStepRegistry } from './stepnames.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { RESUMED } from './nextbar.js';
 import { h, clear, put, toast, undoToast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
@@ -99,7 +100,7 @@ function withTaskLink(key, text, id) {
 }
 
 /**
- * The small stepper of one running task (Implement, Review, Gate, Merge; Research, Proposals, Report for research) and
+ * The small stepper of one running task (Build, Review, Approve, Merge; Research, Proposals, Report for research) and
  * the stage name. A task that just ended (status.finished) passes its finished steps: every dot done.
  */
 function slotStepper(slot, steps = null) {
@@ -111,6 +112,7 @@ function slotStepper(slot, steps = null) {
 }
 
 export async function render({ view, key, rest = [] }) {
+  ensureStepRegistry(get); // the step names of the running tasks' stepper come from the server (Core registry)
   const holder = h('div', { class: 'pool-page' });
   const top = h('div', { class: 'pool-top', 'data-part': 'pool-status' });
   const notices = h('div', { class: 'pool-notices' });

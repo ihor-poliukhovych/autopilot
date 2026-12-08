@@ -55,7 +55,7 @@ public sealed class SharedTaskPanelTests
             find(p, e => e.attrs['data-action'] === 'close-panel')[0].listeners.click();
             const onTask = detailPanel('k', item, card(), { tab: 'task' }, () => {}, [], async () => {}, null, null, { from: 'pipeline', taskTab: taskBody() });
             const running = detailPanel('k', item, card(), { tab: 'task' }, () => {}, [], async () => {}, null, null,
-              { from: 'pipeline', taskTab: taskBody(), onClose, running: { pool: true, stage: 'Implement', since: '2026-12-07T15:00:00Z' } });
+              { from: 'pipeline', taskTab: taskBody(), onClose, running: { pool: true, stage: 'implementer', since: '2026-12-07T15:00:00Z' } });
             const head = el => find(el, e => has(e, 'rp-head'))[0];
             const strip = el => find(el, e => has(e, 'end'))[0];
             const iconsOf = el => find(el, e => (e.tag === 'button' || e.tag === 'a') && has(e, 'bt')).map(e => `${[...e.set].join(' ')}|${e.attrs.title}|${text(e)}`);
@@ -146,7 +146,7 @@ public sealed class SharedTaskPanelTests
 
         Assert.Equal("Panel task", body.GetProperty("item").GetProperty("title").GetString());
         Assert.True(body.GetProperty("card").GetProperty("outsideAutopilot").GetBoolean());
-        Assert.Equal(7, body.GetProperty("card").GetProperty("dots").GetArrayLength());
+        Assert.Equal(9, body.GetProperty("card").GetProperty("dots").GetArrayLength());
     }
 
     [Fact]

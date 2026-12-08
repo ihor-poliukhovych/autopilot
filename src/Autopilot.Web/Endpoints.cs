@@ -112,6 +112,8 @@ internal static class Endpoints
         api.MapGet("/wizard/clone/{id}", (string id, CloneJobs c) => c.Get(id) is { } view ? Results.Ok(view) : Results.NotFound(new { error = "There is no such clone." }));
         api.MapPost("/wizard/models", (ProjectDraft draft, SetupService s) => s.EffectiveModels(draft));
         api.MapGet("/pipelines", () => PipelineChoices.Build(null));
+        // The step names, their order and the old names that read as them: the one list the scripts use (task 635, ADR 0095).
+        api.MapGet("/pipeline/steps", () => PipelineSteps.Registry());
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
         api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>

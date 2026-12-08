@@ -51,7 +51,7 @@ public sealed class PipelineDiffPanelTests
           diff: `diff of ${scope || 'whole'}`, truncated: false });
         globalThis.fakeGet = async url => { asked.push(url); return scoped(new URL(url, 'http://x').searchParams.get('scope')); };
 
-        const dots = merge => [{ step: 'Implement', state: 'done' }, { step: 'Merge', state: merge }];
+        const dots = merge => [{ step: 'Build', id: 'build', state: 'done' }, { step: 'Merge', id: 'merge', state: merge }];
         const mk = (hasSystemDiff, merge, run = { id: 'r9' }) => ({
           item: { id: 7, title: 't', lastRun: run },
           card: { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: dots(merge), hasSystemDiff },
@@ -171,7 +171,7 @@ public sealed class PipelineDiffPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js", "nextbar.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "stepnames.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));

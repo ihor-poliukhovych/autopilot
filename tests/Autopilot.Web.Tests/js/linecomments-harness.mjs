@@ -77,7 +77,7 @@ globalThis.fetch = async (url, options) => {
   }
   if (method === 'POST' && path.endsWith('/rework')) {
     server.state = { ...server.state, comments: server.state.comments.map(c => body.commentIds.includes(c.id) ? { ...c, reworkJobId: 'j1' } : c),
-      active: { jobId: 'j1', kind: 'implement', step: 'Implement' }, busy: true };
+      active: { jobId: 'j1', kind: 'implement', step: 'Build' }, busy: true };
     return reply({ id: 'j1' }, 202);
   }
   return reply({ error: 'unexpected ' + method + ' ' + path }, 500);

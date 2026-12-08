@@ -10,8 +10,8 @@ public sealed class TaskStepStripTests
     private const string Setup = """
         const { renderTable, treeRows } = await import('./tasks-table.js');
         const tr = await import('./task-row.js');
-        const names = ['Start', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'];
-        const dots = (...states) => names.map((step, i) => ({ step, state: states[i] || 'pending' }));
+        const names = ['Intake', 'Triage', 'Spec', 'Build', 'Review', 'Approve', 'Merge', 'Verify', 'Done'];
+        const dots = (...states) => names.map((step, i) => ({ step, id: step.toLowerCase(), state: states[i] || 'pending' }));
         const draw = (card, narrow) => {
           const tree = [{ id: 7, title: 'Task seven', counts: null, status: 'x', children: [] }];
           const byId = { 7: { id: '7', title: 'Task seven', labels: [], lastRun: null } };
@@ -26,7 +26,7 @@ public sealed class TaskStepStripTests
     public void The_wide_list_shows_step_dots_joined_by_a_line_with_no_numbers_and_the_step_name_as_a_tooltip()
     {
         var r = Run(Setup + """
-            const box = draw({ dots: dots('done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft',
+            const box = draw({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft',
               status: { text: 'Draft waits for you', tone: 'wait', pill: 'Review draft' } }, false);
             const sd = find(box, e => has(e, 'sd'))[0];
             console.log(JSON.stringify({
@@ -37,11 +37,9 @@ public sealed class TaskStepStripTests
             """);
         if (r is not { } v) return;
         var dots = v.GetProperty("dots").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(7, dots.Length);
-        Assert.Equal("Start · done|done", dots[0]);
-        Assert.Equal("Merge · waits for you|wait", dots[3]);
-        Assert.Equal("Verify dev · not reached|none", dots[4]);
-        Assert.Equal(["sd-l done", "sd-l done", "sd-l done", "sd-l", "sd-l", "sd-l"], v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Intake · passed|done", "Triage · passed|done", "Spec · passed|done", "Build · passed|done", "Review · passed|done",
+            "Approve · passed|done", "Merge · needs a person|wait", "Verify · waiting|none", "Done · waiting|none"], dots);
+        Assert.Equal(["sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l", "sd-l"],v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("", v.GetProperty("text").GetString());
         Assert.Equal(0, v.GetProperty("oldStrip").GetInt32());
     }
@@ -50,12 +48,12 @@ public sealed class TaskStepStripTests
     public void The_step_names_come_from_the_cards_own_dots_so_a_new_step_shows_up_in_the_dots()
     {
         var r = Run(Setup + """
-            const eight = ['Start', 'Spec', 'Qualify', 'Implement', 'Merge', 'Verify dev', 'Verify prod', 'Done'].map((step, i) => ({ step, state: i < 2 ? 'done' : i === 2 ? 'current' : 'pending' }));
-            const box = draw({ dots: eight }, false);
+            const more = ['Intake', 'Design', 'Triage', 'Build', 'Done'].map((step, i) => ({ step, state: i < 2 ? 'done' : i === 2 ? 'current' : 'pending' }));
+            const box = draw({ dots: more }, false);
             console.log(JSON.stringify(find(box, e => has(e, 'sd-d')).map(e => e.attrs['data-step'])));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Start", "Spec", "Qualify", "Implement", "Merge", "Verify dev", "Verify prod", "Done"], v.EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Intake", "Design", "Triage", "Build", "Done"], v.EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]

@@ -2,12 +2,13 @@ import { h } from './dom.js';
 
 /**
  * The shared step dots (task 646, frames 2, 5, 8): the steps of a task as dots joined by a line, no numbers, the same
- * component in every list. The names come from the card's own dots (PipelineSteps.Steps on the server), never from a list here.
- * Dot states: done (green), run (blue ring: the agent works or the step waits for its turn), wait (amber: a person, a dependency
- * or a usage limit), bad (red: failed), '' (hollow: not reached). Each dot's tooltip is the step name and its state.
+ * component in every list. The names and ids come from the card's own dots (the Core registry, via PipelineSteps on the server),
+ * never from a list here. Dot states: done (green, passed), run (blue ring: running), wait (amber: needs a person, a dependency
+ * or a usage limit), bad (red: failed), '' (hollow: waiting). Each dot's tooltip is "Step · status".
  */
 
-const WORDS = { done: 'done', run: 'running', turn: 'waiting for its turn', wait: 'waits', bad: 'failed', skip: 'skipped', '': 'not reached' };
+// The five status words of every step: waiting, running, passed, failed, needs a person ('paused: usage limit' and a parking reason stay as they are).
+const WORDS = { done: 'passed', run: 'running', turn: 'waiting', wait: 'needs a person', bad: 'failed', skip: 'skipped', '': 'waiting' };
 
 /**
  * The state of every step of a card. `job` is truthy while an agent works on the task. `waitsFor` (optional text) marks the
@@ -31,11 +32,11 @@ export function dotStates(card, job = null, waitsFor = null) {
       else if (d.state === 'paused') { cls = 'wait'; word = 'paused: usage limit'; }
       else if (job) cls = 'run';
       else if (reason) { cls = 'wait'; word = reason; }
-      else if (card.actionDue) { cls = 'wait'; word = 'waits for you'; }
-      else if (d.step !== dots[0].step) cls = 'turn';
+      else if (card.actionDue) { cls = 'wait'; word = 'needs a person'; }
+      else if (d.id !== dots[0].id) cls = 'turn';
     }
     const text = word || WORDS[cls];
-    return { step: d.step, cls, state: d.state, title: `${d.step} · ${text}` };
+    return { step: d.step, id: d.id, cls, state: d.state, title: `${d.step} · ${text}` };
   });
   return { dots: out, note: reason || null };
 }
@@ -47,7 +48,7 @@ export function stepDots(card, job = null, { waitsFor = null, className = '' } =
   const parts = [];
   dots.forEach((d, i) => {
     if (i) parts.push(h('b', { class: `sd-l${dots[i].cls === 'done' || (dots[i - 1].cls === 'done' && dots[i].cls) ? ' done' : ''}`, 'aria-hidden': 'true' }));
-    parts.push(h('i', { class: `sd-d${d.cls ? ' ' + d.cls : ''}`, 'data-step': d.step, 'data-state': d.cls || 'none', title: d.title }));
+    parts.push(h('i', { class: `sd-d${d.cls ? ' ' + d.cls : ''}`, 'data-step': d.step, 'data-id': d.id, 'data-state': d.cls || 'none', title: d.title }));
   });
   return h('span', { class: `sd${className ? ' ' + className : ''}`, 'data-part': 'step-dots', role: 'img', 'aria-label': label || 'No steps', title: note || null }, parts);
 }

@@ -44,7 +44,7 @@ public sealed class PipelineJobPanelTests
         const { jobSection, jobsForTask, detailPanel, stop } = await import('./pipeline.js');
         const api = await import('./api.js');
 
-        const active = { job: { id: 'job-7', workItemId: 5, isActive: true, status: 'running', step: 'Implement', startedAt: new Date().toISOString() }, logTail: 'compiling...' };
+        const active = { job: { id: 'job-7', workItemId: 5, isActive: true, status: 'running', step: 'Build', startedAt: new Date().toISOString() }, logTail: 'compiling...' };
         const section = jobSection('proj one', active, async () => {});
         const card0 = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] };
         const barStop = detailPanel('proj one', { id: 5, title: 't' }, card0, { tab: 'progress' }, () => {}, [active], async () => {});
@@ -118,7 +118,7 @@ public sealed class PipelineJobPanelTests
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "api.js"), FakeApi);
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "taskquestions.js", "nextbar.js" })
+            foreach (var name in new[] { "pipeline.js", "release.js", "releasemodel.js", "dom.js", "ui.js", "pipeline-list.js", "task-row.js", "stepdots.js", "stepnames.js", "taskquestions.js", "nextbar.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -146,7 +146,7 @@ public sealed class PipelineJobPanelTests
         if (RunNode() is not { } r) return;
         var shown = r.GetProperty("shown");
         Assert.Equal("job-7", shown.GetProperty("id").GetString());
-        Assert.Equal("Implement", shown.GetProperty("step").GetString());
+        Assert.Equal("Build", shown.GetProperty("step").GetString());
         Assert.Contains("started", shown.GetProperty("started").GetString());
         Assert.Equal("compiling...", shown.GetProperty("log").GetString());
         Assert.Equal("Stop", shown.GetProperty("stopText").GetString());

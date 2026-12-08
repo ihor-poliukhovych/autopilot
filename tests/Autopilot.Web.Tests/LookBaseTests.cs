@@ -159,7 +159,7 @@ public sealed class LookBaseTests
             const { filterChip } = await import('./ui.js');
             const changes = [];
             const chip = filterChip({ key: 'step', label: 'Step', allText: 'All steps',
-              options: [{ value: 'qualify', text: 'Qualify', count: 39 }, { value: 'implement', text: 'Implement', count: 23 }],
+              options: [{ value: 'triage', text: 'Triage', count: 39 }, { value: 'build', text: 'Build', count: 23 }],
               selected: [], onChange: v => changes.push(v) });
             const btn = find(chip, e => has(e, 'dd-btn'))[0];
             const before = { text: text(btn), set: has(btn, 'set'), expanded: btn.attrs['aria-expanded'] };
@@ -175,9 +175,9 @@ public sealed class LookBaseTests
         Assert.False(v.GetProperty("before").GetProperty("set").GetBoolean());
         Assert.Equal("false", v.GetProperty("before").GetProperty("expanded").GetString());
         Assert.Equal(["62", "39", "23"], v.GetProperty("counts").EnumerateArray().Select(x => x.GetString()!).ToArray());
-        Assert.Equal("StepImplement", v.GetProperty("after").GetProperty("text").GetString());
+        Assert.Equal("StepBuild", v.GetProperty("after").GetProperty("text").GetString());
         Assert.True(v.GetProperty("after").GetProperty("set").GetBoolean());
-        Assert.Equal("implement", v.GetProperty("after").GetProperty("value")[0].GetString());
+        Assert.Equal("build", v.GetProperty("after").GetProperty("value")[0].GetString());
         Assert.Equal(0, v.GetProperty("all").GetArrayLength());
         Assert.Equal(2, v.GetProperty("changes").GetArrayLength());
         Assert.Equal(3, v.GetProperty("boxes").GetInt32());

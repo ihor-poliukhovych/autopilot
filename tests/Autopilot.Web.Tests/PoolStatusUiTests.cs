@@ -7,6 +7,9 @@ internal static class WwwrootFiles
 {
     public static string Read(string relative) => ReadSource(Path.Combine("wwwroot", relative));
 
+    /// <summary>The step registry as <c>GET /api/pipeline/steps</c> sends it, as a JavaScript literal for <c>setStepRegistry</c>.</summary>
+    public static string StepRegistryJson => System.Text.Json.JsonSerializer.Serialize(PipelineSteps.Registry(), System.Text.Json.JsonSerializerOptions.Web);
+
     public static string ReadSource(string relative)
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
