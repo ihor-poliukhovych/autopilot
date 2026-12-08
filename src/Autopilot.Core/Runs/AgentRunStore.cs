@@ -70,7 +70,9 @@ public sealed record AgentRunRecord(
     string? Details = null,
     bool UsageKnown = true,
     long? ContextTokens = null,
-    int? Slice = null)
+    int? Slice = null,
+    /// <summary>The Claude Code sign-in that ran the step (ADR 0074). Null: not recorded.</summary>
+    string? SignIn = null)
 {
     public bool Running => EndedAt is null;
 
@@ -113,7 +115,7 @@ public sealed record AgentSliceTotals(int Slice, AgentRunTotals Totals, long? Ma
 public sealed class AgentRunStore(Workspace.Workspace workspace, string projectKey)
 {
     private const string Columns =
-        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error, outcome, details, usage_reported, context_tokens, slice";
+        "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error, outcome, details, usage_reported, context_tokens, slice, sign_in";
 
     private const string CreateTable = """
         CREATE TABLE IF NOT EXISTS agent_runs (
@@ -157,16 +159,16 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
     /// <paramref name="usageKnown"/> false the agent reported no tokens: the row says unknown instead of passing as zero.
     /// </summary>
     public void Finish(long id, DateTimeOffset at, bool succeeded, TokenUsage usage, decimal? costUsd, string? model, string? error,
-        bool usageKnown = true, long? contextTokens = null)
+        bool usageKnown = true, long? contextTokens = null, string? signIn = null)
     {
         ArgumentNullException.ThrowIfNull(usage);
         using var connection = Open();
         Db.Execute(connection,
             "UPDATE agent_runs SET ended_at = $e, succeeded = $ok, input_tokens = $in, output_tokens = $out, cache_read_tokens = $cr, "
-            + "cache_creation_tokens = $cc, cost_usd = $c, model = $m, error = $err, usage_reported = $ur, context_tokens = $ctx WHERE id = $id AND project_key = $k",
+            + "cache_creation_tokens = $cc, cost_usd = $c, model = $m, error = $err, usage_reported = $ur, context_tokens = $ctx, sign_in = $si WHERE id = $id AND project_key = $k",
             ("$e", Db.Stamp(at)), ("$ok", succeeded ? 1 : 0), ("$in", usage.InputTokens), ("$out", usage.OutputTokens),
             ("$cr", usage.CacheReadInputTokens), ("$cc", usage.CacheCreationInputTokens), ("$c", costUsd is { } cost ? (double)cost : null),
-            ("$m", model), ("$err", error), ("$ur", usageKnown ? 1 : 0), ("$ctx", contextTokens), ("$id", id), ("$k", projectKey));
+            ("$m", model), ("$err", error), ("$ur", usageKnown ? 1 : 0), ("$ctx", contextTokens), ("$si", signIn), ("$id", id), ("$k", projectKey));
         if (!succeeded)
         {
             RecordFailure(id, at, error);
@@ -307,7 +309,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             }
         }
 
-        foreach (var (column, type) in new[] { ("outcome", "TEXT"), ("details", "TEXT"), ("usage_reported", "INTEGER"), ("context_tokens", "INTEGER"), ("slice", "INTEGER") })
+        foreach (var (column, type) in new[] { ("outcome", "TEXT"), ("details", "TEXT"), ("usage_reported", "INTEGER"), ("context_tokens", "INTEGER"), ("slice", "INTEGER"), ("sign_in", "TEXT") })
         {
             if (have.Contains(column))
             {
@@ -331,7 +333,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         Db.ParseStamp(r.GetString(6)), Db.ParseStampOrNull(r, 7), r.IsDBNull(8) ? null : r.GetInt32(8) != 0,
         new TokenUsage(r.GetInt64(9), r.GetInt64(10), r.GetInt64(11), r.GetInt64(12)),
         r.IsDBNull(13) ? null : (decimal)r.GetDouble(13), Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17),
-        UsageKnownOf(r), r.IsDBNull(19) ? null : r.GetInt64(19), r.IsDBNull(20) ? null : r.GetInt32(20));
+        UsageKnownOf(r), r.IsDBNull(19) ? null : r.GetInt64(19), r.IsDBNull(20) ? null : r.GetInt32(20), Db.StringOrNull(r, 21));
 
     // A row written before the column existed: a harness step has no tokens by design, an agent step is known when it has any.
     private static bool UsageKnownOf(SqliteDataReader r) =>
@@ -366,7 +368,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
     }
 
-    private void Finish(long id, bool succeeded, TokenUsage usage, decimal? cost, string? model, string? error, bool usageKnown = true, long? contextTokens = null)
+    private void Finish(long id, bool succeeded, TokenUsage usage, decimal? cost, string? model, string? error, bool usageKnown = true, long? contextTokens = null, string? signIn = null)
     {
         if (id == 0)
         {
@@ -375,7 +377,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
 
         try
         {
-            store.Finish(id, _clock.GetUtcNow(), succeeded, usage, cost, model, error, usageKnown, contextTokens);
+            store.Finish(id, _clock.GetUtcNow(), succeeded, usage, cost, model, error, usageKnown, contextTokens, signIn);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -442,7 +444,7 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         {
             ArgumentNullException.ThrowIfNull(result);
             var id = Interlocked.Exchange(ref _id, 0);
-            _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error, result.UsageReported, result.ContextTokens);
+            _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error, result.UsageReported, result.ContextTokens, result.SignIn);
         }
 
         /// <summary>Ends a step that did not run, with the reason: no tokens, no result.</summary>

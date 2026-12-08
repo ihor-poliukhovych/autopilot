@@ -269,7 +269,7 @@ internal static class PromptScheduleCommands
     {
         var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
         var agent = context.RunnerFactory?.Invoke()
-            ?? new ClaudeCodeRunner(ProjectServices.RunnerOptions(context, config) with { Timeout = limit + TimeSpan.FromMinutes(2) });
+            ?? new ClaudeCodeRunner(ProjectServices.RunnerOptions(context, config, workspace) with { Timeout = limit + TimeSpan.FromMinutes(2) });
         return new ScheduledPromptRunner(store, agent, target.RepoRoot, Path.Combine(workspace.ProjectFolder(projectKey), "schedule-runs"), config.Roles.Implementer.AllowedCommands,
             buildFolder: AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), projectKey: projectKey, workspaceRoot: workspace.Root,
             readOnlyFolders: [Path.GetFullPath(Autopilot.Core.Local.ProjectPaths.OutFolder(target.RepoRoot, target.DataFolder))],

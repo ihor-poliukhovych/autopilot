@@ -156,7 +156,7 @@ public static class KbCommand
             }
 
             var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
-                ProjectServices.CreateRunner(context, config), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
+                ProjectServices.CreateRunner(context, config, workspace), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
             var maintenance = new KbMaintenanceRun(
                 new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace, project.Key), Describe),
                 keeper,

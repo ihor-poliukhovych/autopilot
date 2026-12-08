@@ -239,6 +239,11 @@ public static class PipelineRunView
             parts.Add(FormatCost(run.CostUsd));
         }
 
+        if (run.SignIn is { Length: > 0 } signIn)
+        {
+            parts.Add($"sign-in {signIn}");
+        }
+
         if (!paused && !string.IsNullOrWhiteSpace(run.Error))
         {
             parts.Add(run.Error!.Length > 300 ? run.Error[..300] + "…" : run.Error);

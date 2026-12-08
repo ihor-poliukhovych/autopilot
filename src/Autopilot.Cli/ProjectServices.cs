@@ -74,7 +74,8 @@ public static class ProjectServices
             Config = config,
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
-            Runner = CreateRunner(context, config),
+            Runner = CreateRunner(context, config, tasks?.Workspace),
+            SignIns = tasks is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(tasks.Workspace),
             ModelSelection = context.ModelSelection,
             Git = git,
             Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
@@ -124,14 +125,14 @@ public static class ProjectServices
             : [];
 
     /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
-    public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config) =>
-        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config));
+    public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config, Autopilot.Core.Workspace.Workspace? workspace = null) =>
+        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config, workspace));
 
     /// <summary>
     /// The runner options: the implementer's resolved model and effort (flag, pool, project or default). The runner
     /// applies them to implementer runs only; the pipeline adds the task's labels per run in the request.
     /// </summary>
-    public static ClaudeCodeRunnerOptions RunnerOptions(CliContext context, AutopilotConfig config)
+    public static ClaudeCodeRunnerOptions RunnerOptions(CliContext context, AutopilotConfig config, Autopilot.Core.Workspace.Workspace? workspace = null)
     {
         // Whatever the source (flag, pool, project or default), the resolved value is carried. A task label is per task, so it is not known here.
         var resolved = Autopilot.Core.Models.ModelResolver.Resolve(config, Autopilot.Core.Models.ModelRole.Implementer, cli: context.ModelSelection);
@@ -141,6 +142,7 @@ public static class ProjectServices
             PassEnvironment = config.PassEnvironment,
             Model = resolved.Model,
             Effort = resolved.Effort,
+            SignIns = workspace is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
         };
     }
 
