@@ -86,16 +86,20 @@ public sealed record AzureDevOpsSettings
 
     /// <summary>
     /// Work item states that mean the work is finished (<c>doneStates</c>, ADR 0078). An item in one of them is left out of
-    /// the list of open items and its imported copy is closed. Empty (the default): the list is what the query returns.
+    /// the list of open items and its imported copy is closed. Empty (the default): the built-in list
+    /// (<see cref="Autopilot.Core.Tasks.TrackerDoneStates.BuiltIn"/>) is used, ADR 0115.
     /// </summary>
     public IReadOnlyList<string> DoneStates { get; init; } = [];
 
-    /// <summary>True when <paramref name="state"/> is one of <see cref="DoneStates"/>; letter case and surrounding spaces do not count.</summary>
-    public bool IsDoneState(string? state) => DoneStates.Count > 0 && Autopilot.Core.Tasks.TrackerDoneStates.Contains(DoneStates, state);
+    /// <summary>
+    /// True when <paramref name="state"/> is one of <see cref="DoneStates"/>, or of the built-in list when none are set;
+    /// letter case and surrounding spaces do not count.
+    /// </summary>
+    public bool IsDoneState(string? state) => Autopilot.Core.Tasks.TrackerDoneStates.IsDone(state, DoneStates);
 
     /// <summary>One line for doctor: which states count as finished.</summary>
     public string DoneStatesDescription => DoneStates.Count == 0
-        ? "not set: every item the query returns is listed as open (set \"doneStates\", for example [\"Closed\", \"Removed\", \"Resolved\"], to leave finished items out)"
+        ? $"not set: the built-in states ({string.Join(", ", Autopilot.Core.Tasks.TrackerDoneStates.BuiltIn)}) are finished and are not listed as open (set \"doneStates\", for example [\"Closed\", \"Removed\", \"Resolved\", \"Rejected\"], to name your own)"
         : $"items in state {string.Join(", ", DoneStates)} are finished: they are not listed as open, not triaged and not run";
 
     public string TokenVariable { get; init; } = DefaultTokenVariable;
