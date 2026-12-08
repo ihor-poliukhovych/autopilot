@@ -210,7 +210,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             results = Path.Combine(worktreeRoot, InternalName(workItemId, "gate-basetests-trx-" + Guid.NewGuid().ToString("N")[..8]));
             DeleteFolder(results);
             Directory.CreateDirectory(results);
-            var filter = string.Join('|', classes.Select(c => c.Class).Distinct(StringComparer.Ordinal).Select(c => "FullyQualifiedName~" + c));
+            // Namespace-qualified and ending in ".", so a short helper name cannot match unrelated tests.
+            var filter = string.Join('|', files.SelectMany(f => f.QualifiedClassNames).Distinct(StringComparer.Ordinal).Select(c => "FullyQualifiedName~" + c + "."));
             var plain = IsDotnetTest(config.Commands.Test) ? config.Commands.Test.Trim() : "dotnet test";
             var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{filter}\"", results)!;
             log.AppendLine($"== gate-basetests: {command}");

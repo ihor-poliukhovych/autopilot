@@ -902,8 +902,8 @@ public sealed class GateFactsCollectorTests
         repo.Write("new.marker", "x");
         if (withTests)
         {
-            repo.Write(NewTestFile, "namespace Demo.Tests; public class NewFeatureTests { }\n");
-            repo.Write(OtherTestFile, "namespace Demo.Tests; public class OtherTests { }\n");
+            repo.Write(NewTestFile, "namespace Demo.Tests; public class NewFeatureTests { [Fact] public void Works() { } }\n");
+            repo.Write(OtherTestFile, "namespace Demo.Tests; public class OtherTests { [Fact] public void Fine() { } }\n");
         }
 
         return (baseCommit, (await repo.Git.CommitAllAsync(repo.Root, "add tests"))!);
@@ -934,7 +934,7 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(BaseTestOutcome.PassesOnBase, Assert.Single(result, r => r.ClassName == "OtherTests").Outcome);
         Assert.Equal(NewTestFile, Assert.Single(result, r => r.ClassName == "NewFeatureTests").File);
         Assert.Contains("gate-basetests", input.Tests.Log);
-        Assert.Contains("--filter \"FullyQualifiedName~NewFeatureTests|FullyQualifiedName~OtherTests\"", input.Tests.Log);
+        Assert.Contains("--filter \"FullyQualifiedName~Demo.Tests.NewFeatureTests.|FullyQualifiedName~Demo.Tests.OtherTests.\"", input.Tests.Log);
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
     }
 
