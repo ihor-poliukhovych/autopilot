@@ -64,8 +64,8 @@ public sealed class ReadmeRestartAndConfigTests
         Assert.Contains("autopilot update", upgrading);
         Assert.Contains("dotnet tool update", upgrading);
         var source = File.ReadAllText(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), "src", "Autopilot.Core", "Workspace", "Workspace.cs"));
-        Assert.Contains("The workspace database is version {current}, newer than this Autopilot understands. Update Autopilot.", source);
-        Assert.Contains("The workspace database is version N, newer than this Autopilot understands. Update Autopilot.", Regex.Replace(upgrading, @"\s+", " "));
+        Assert.Contains("has migration {version} ('{name}'), which this build of Autopilot does not have.", source);
+        Assert.Contains("The workspace database <path> has migration N ('name'), which this build of Autopilot does not have.", Regex.Replace(upgrading, @"\s+", " "));
     }
 
     [Fact]
