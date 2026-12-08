@@ -689,27 +689,39 @@ public sealed class TaskOperations(WebUiOptions options)
             .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
         // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes (#857).
         var dismissed = InboxDismissals.For(scope).All();
+        // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
+        var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
         return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
-            .Where(i => !InboxDismissals.Hides(i, dismissed))];
+            .Where(i => !InboxDismissals.Hides(i, dismissed))
+            .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }
 
     /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
     public async Task<object> DismissInboxItemAsync(ProjectScope scope, string kind, string id, CancellationToken ct)
     {
-        if (!InboxDismissals.CanDismiss(kind))
+        if (!InboxDismissals.CanDismiss(kind) && kind != InboxKinds.Question)
         {
-            throw new ArgumentException($"A {kind} item cannot be dismissed; only {string.Join(", ", InboxDismissals.Kinds)} items can.");
+            throw new ArgumentException($"A {kind} item cannot be dismissed; only {InboxKinds.Question}, {string.Join(", ", InboxDismissals.Kinds)} items can.");
         }
 
         var item = (await InboxAsync(scope, ct).ConfigureAwait(false)).FirstOrDefault(i => i.Kind == kind && i.Id == id)
             ?? throw new NotFoundException($"The Inbox has no {kind} item {id}.");
-        InboxDismissals.For(scope).Dismiss(item);
+        if (kind == InboxKinds.Question)
+        {
+            // #826: the row says who and when, for a tracker item too; a local task also gets a history entry.
+            new QuestionDismissals(scope.Workspace, scope.Project.Key).Dismiss(item.Id, item.CreatedAt, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow, scope.LocalTasks);
+        }
+        else
+        {
+            InboxDismissals.For(scope).Dismiss(item);
+        }
+
         return new { dismissed = true };
     }
 
     /// <summary>Shows a dismissed Inbox item again (the Undo of Dismiss).</summary>
     public static object RestoreInboxItem(ProjectScope scope, string kind, string id) =>
-        new { restored = InboxDismissals.For(scope).Restore(kind, id) };
+        new { restored = kind == InboxKinds.Question ? new QuestionDismissals(scope.Workspace, scope.Project.Key).Restore(id) : InboxDismissals.For(scope).Restore(kind, id) };
 
     /// <summary>The text of a research report of the Inbox (#857: "Read the report").</summary>
     public static object InboxReport(ProjectScope scope, string id)

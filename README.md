@@ -305,6 +305,10 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot intake github`: Turn the open GitHub issues of intake.github.repository (with the configured labels) into tasks in the Inbox. Safe to repeat: an imported issue is never imported twice.
 - `autopilot adr`: Architecture decision record numbers
   - `autopilot adr next`: Print the next free ADR number (four digits) or decision number and mark it as taken. Use it instead of guessing a number.
+- `autopilot inbox`: Act on Inbox questions: dismiss, restore, retriage
+  - `autopilot inbox dismiss`: Hide the current question of a work item from the Inbox, for a tracker or a local-task project. Nothing is written to the tracker. A later triage with a new question shows it again.
+  - `autopilot inbox restore`: Show the dismissed questions of a work item in the Inbox again.
+  - `autopilot inbox retriage`: Triage a work item again: the new result replaces its question, or the item leaves the Inbox when it becomes agent-ready. The same as autopilot triage <id>.
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
