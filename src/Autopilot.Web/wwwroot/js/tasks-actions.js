@@ -24,7 +24,7 @@ export function openTaskIds(group, out = []) {
  * and null when nothing waits. items: the list items of the page (id, triage, inPool, state). opts.integration: false when
  * the project has no integration branch (then there is no final PR to open). opts.canMove: false when no group can take it.
  */
-export function groupModel(group, items, { integration = true, canMove = true } = {}) {
+export function groupModel(group, items, { integration = true, canMove = true, readOnly = false } = {}) {
   const byId = new Map((items || []).map(i => [String(i.id), i]));
   const ready = openTaskIds(group).filter(id => readyOutsidePool(byId.get(id)));
   const c = (group && group.counts) || { done: 0, inProgress: 0, needsYou: 0, notStarted: 0 };
@@ -43,7 +43,10 @@ export function groupModel(group, items, { integration = true, canMove = true } 
   } else if (closed) line = 'The group is closed.';
   else if (done) line = 'Every task of the group is done.';
   else line = 'Nothing waits on you: no ready task is outside the pool.';
-  const menu = [
+  // A tracker project's groups come from the tracker (ADR 0094): nothing here writes, only the run of the open tasks is offered.
+  const menu = readOnly ? [
+    closed ? null : { action: 'run-pool-group', label: 'Run pool for this group…' },
+  ].filter(Boolean) : [
     { action: 'new-task', label: '+ New task in this group' },
     { action: 'new-subgroup', label: '+ New sub-group' },
     closed ? null : { action: 'run-pool-group', label: 'Run pool for this group…' },

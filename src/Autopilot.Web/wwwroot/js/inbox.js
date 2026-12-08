@@ -149,6 +149,16 @@ export async function render({ view, key }) {
   const working = new Set();
   const rows = new Map();     // row key -> { sig, el, age }
   let filter = 'waits';       // the counter pressed: every waiting item, parked ones, questions, or only the master's answers
+  // #843: the pool master reviews the questions of tasks outside the pool. `review` is what GET inbox/master-review says,
+  // so another tab or the command line shows the same progress; `reviewText` is the result of the last review, kept until the next one.
+  let review = { running: false, done: 0, total: 0, currentId: null, summary: null, masterOn: true };
+  let reviewText = '';
+  const reviewing = id => !!review.running && String(review.currentId) === String(id);
+  const reviewOff = () => review.masterOn === false;
+  const reviewBlock = () => review.running ? 'The master is reviewing. Wait until it ends.' : reviewOff() ? 'The pool master is off in the pool settings.' : null;
+  const reviewStatus = h('span', { class: 'rv-status', role: 'status', 'aria-live': 'polite', style: 'font-size:12px;color:var(--muted);display:inline-flex;align-items:center;gap:6px' });
+  const reviewButton = h('button', { type: 'button', class: 'bt', 'data-action': 'master-review-all', hidden: true, onclick: () => reviewAll() });
+  const reviewBar = h('div', { class: 'inbox-review', style: 'margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, reviewStatus, reviewButton);
 
   const stats = segmented({ items: [], label: 'Show', attrs: { class: 'bt-seg inbox-stats', 'data-part': 'filter' }, onPick: value => { filter = value; paint(); } });
   const waitsCount = h('span', { class: 'n' });
@@ -167,13 +177,85 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered)]);
+    const [nextItems, nextAnswered, nextReview] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+      get(`${base(key)}/inbox/master-review`).catch(() => review)]);
     if (stopped) return;
     items = nextItems || [];
     answered = nextAnswered || [];
+    const wasRunning = review.running;
+    review = { running: false, done: 0, total: 0, currentId: null, summary: null, masterOn: true, ...(nextReview || {}) };
+    // A review that ended since the last look (also one started in another tab or from the command line): say how it went.
+    if (wasRunning && !review.running && review.summary) { reviewText = review.summary; toast(review.summary); }
     if (!questions().some(q => q.id === openId)) openId = questions()[0]?.id ?? null;
     paint();
   }
+
+  /** The bar's review group: the progress or the last result, and the button for all eligible questions (hidden at 0). */
+  function paintReview() {
+    const count = questions().filter(q => q.masterReviewEligible).length;
+    const block = reviewBlock();
+    reviewButton.hidden = count === 0;
+    reviewButton.textContent = `Let the master review (${count})`;
+    reviewButton.disabled = !!block;
+    if (block) reviewButton.setAttribute('title', block); else reviewButton.setAttribute('title', 'The pool master answers the questions of tasks outside the pool, under the pool\'s rules. Nothing is added to the pool.');
+    clear(reviewStatus);
+    if (review.running) {
+      put(reviewStatus, h('span', { class: 'spinner', 'aria-hidden': 'true' }), `The master reviews question ${Math.min((review.done || 0) + 1, review.total || 1)} of ${review.total || 1}`);
+    } else if (reviewOff() && count > 0) {
+      put(reviewStatus, 'The pool master is off in the pool settings.');
+    } else if (reviewText) {
+      put(reviewStatus, reviewText);
+    }
+  }
+
+  /** Starts a review (all eligible questions, or one) and shows the progress from the next refresh. */
+  async function startReview(id) {
+    try {
+      const body = id === undefined ? undefined : { id: String(id) };
+      const started = await post(`${base(key)}/inbox/master-review`, body);
+      reviewText = '';
+      review = { ...review, running: true, done: 0, total: started?.total ?? 1, currentId: null, summary: null };
+      paint();
+      await load().catch(() => paint());
+    } catch (e) {
+      toast(/already runs/i.test(e.message) ? 'A review of this project already runs.' : `${e.message} The questions stay here.`, true);
+      await load().catch(() => paint());
+    }
+  }
+
+  async function reviewAll() {
+    const count = questions().filter(q => q.masterReviewEligible).length;
+    if (!count || reviewBlock()) return;
+    const ok = await ask({
+      title: `Let the master review ${count} question${count === 1 ? '' : 's'}?`,
+      confirm: 'Let the master review',
+      body: h('div', {},
+        h('p', {}, 'The master answers only what the pool master may answer. Always-ask categories, stayHuman, security, risk paths and paid work stay with you.'),
+        h('p', {}, 'Each answer is a decision with Undo, and the task is triaged again. No task is added to the pool.'),
+        h('p', {}, h('b', {}, `Up to ${2 * count} agent runs.`), ' The review stops at the decision limit or the daily agent-run limit.')),
+    });
+    reviewButton.focus();
+    if (ok) await startReview();
+  }
+
+  const reviewOne = item => startReview(item.id);
+
+  /** One question's button, only for an eligible question (it runs without a confirm: at most 2 agent runs on the question in front of you). */
+  const reviewOneButton = item => !item.masterReviewEligible ? null
+    : h('button', { type: 'button', class: 'bt', 'data-action': 'master-review-one', disabled: !!reviewBlock(), title: reviewBlock() || 'The pool master answers this question under the pool\'s rules. Nothing is added to the pool.',
+      onclick: () => reviewOne(item) }, 'Let the master review');
+
+  /** Why the master left a question to you ("left-to-you") or did not look at it ("held", "not-run"): one wrapped line. */
+  function reviewNote(item) {
+    const n = item.masterReview;
+    if (!n) return null;
+    const left = n.outcome === 'left-to-you';
+    return h('div', { class: 'w-why mrev' + (left ? '' : ' held'), 'data-part': 'master-review', title: n.reason,
+      style: `white-space:normal;border-left:3px solid var(${left ? '--violet' : '--amber'});padding-left:8px` },
+    left ? `The master left this to you: ${n.reason}` : `Not reviewed: ${n.reason}`);
+  }
+
+  const reviewChip = item => reviewing(item.id) ? h('span', { class: 'kind mst', 'data-part': 'reviewing' }, 'Master reviews') : null;
 
   function paintStats() {
     stats.update([
@@ -189,6 +271,7 @@ export async function render({ view, key }) {
 
   function paint() {
     setBadge(key, items.length);
+    paintReview();
     paintStats();
     const list = filtered();
     waitsCount.textContent = String(list.length);
@@ -214,7 +297,7 @@ export async function render({ view, key }) {
     const next = list.map(item => {
       const rowKey = `${item.kind}:${item.id}`;
       const open = item.kind === 'question' && item.id === openId;
-      const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id)]);
+      const sig = JSON.stringify([item, open, chosen.get(item.id) ?? null, noteShown.has(item.id), working.has(item.id), review.running, reviewOff(), reviewing(item.id)]);
       let row = rows.get(rowKey);
       if (!row || row.sig !== sig) {
         row = makeRow(item, open);
@@ -314,19 +397,21 @@ export async function render({ view, key }) {
     const parkedChip = item.parkReason ? h('span', { class: 'kind act', title: item.parkReason }, 'Parked') : null;
     if (!open) {
       put(li, 
-        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
           h('span', { class: 'w-end' }, age,
-            h('button', { type: 'button', class: 'bt p', onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
+            h('button', { type: 'button', class: 'bt p', disabled: reviewing(item.id), title: reviewing(item.id) ? 'The master is reviewing this question. Wait until it ends.' : null, onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
         h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''),
-        masterLine(item.master));
+        masterLine(item.master),
+        reviewNote(item));
       return { el: li, age };
     }
 
     put(li, 
-      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), idLink, title,
+      h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
         h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
       h('p', { class: 'qt' }, q.question || ''),
       masterBox(item.master),
+      reviewNote(item),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
         ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here.')
@@ -486,7 +571,7 @@ export async function render({ view, key }) {
 
   function answerForm(item, q) {
     const id = item.id;
-    const busy = working.has(id);
+    const busy = working.has(id) || reviewing(id);
     const note = noteFor(id);
     const options = q.options || [];
     const picked = chosen.get(id) ?? null;
@@ -500,7 +585,8 @@ export async function render({ view, key }) {
       noteShown.has(id) ? note : null,
       // The same card as the task panel (#857): the blue step first, the quiet ones after it, ⋯ at the end.
       h('div', { class: 'qfoot' },
-        h('button', { type: 'button', class: 'bt p', 'data-action': 'save-continue', disabled: busy, title: busy ? 'Saving the answer…' : 'Save the answer; the task goes back in the pool and triage runs again', onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save and continue'),
+        reviewOneButton(item),
+        h('button', { type: 'button', class: 'bt p', 'data-action': 'save-continue', disabled: busy, title: reviewing(id) ? 'The master is reviewing this question. Wait until it ends.' : busy ? 'Saving the answer…' : 'Save the answer; the task goes back in the pool and triage runs again', onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save and continue'),
         h('button', { type: 'button', class: 'bt quiet', 'data-action': 'save-only', disabled: busy, title: 'Save the answer on the task; triage does not run and the task stays out of the pool', onclick: () => save(item, q, true) }, 'Only save the answer'),
         noteShown.has(id) ? null : h('button', { type: 'button', class: 'bt quiet', 'data-action': 'add-note', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? '+ Add a note' : '+ Write an answer'),
         h('span', { class: 'sp' }, closeMenu(item, busy))),
@@ -553,6 +639,7 @@ export async function render({ view, key }) {
       h('div', { class: 'dec-line' },
         h('span', { class: 't', title: new Date(d.createdAt).toLocaleString() }, whenText(d.createdAt)),
         h('a', { class: 'w-id', href: pipelineTaskHref(key, d.workItemId), title: d.title, onclick: e => e?.stopPropagation?.() }, `#${d.workItemId}`),
+        d.outsidePool ? h('span', { class: 'op', 'data-part': 'outside-pool', style: 'font-size:11px;color:var(--muted)' }, 'outside the pool') : null,
         h('span', { class: 'w', title: d.question }, firstLine(d.question)),
         h('span', { class: 'a', title: d.reason || '' }, d.answer),
         h('button', { type: 'button', class: 'bt quiet undo', onclick: async e => {
@@ -564,6 +651,8 @@ export async function render({ view, key }) {
             ? { title: 'Undo this task signal decision?', confirm: 'Undo', body: h('p', {}, `What the master did about the task signal of task #${d.workItemId} is taken back: a parked task goes back in the pool, and the note of one more attempt is removed.`) }
             : d.kind === 'budget-end'
             ? { title: 'Undo this final outcome?', confirm: 'Undo', body: h('p', {}, `Task #${d.workItemId} is restored as it was (its text, or reopened; subtasks of a split are closed) and goes back in the pool with a fresh budget.`) }
+            : d.outsidePool
+            ? { title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}. The question opens here again. The task is not added to the pool.`) }
             : { title: 'Undo this answer?', confirm: 'Undo', body: h('p', {}, `The master's answer leaves task #${d.workItemId}, which goes back in the pool. A question meant for you opens here again.`) });
           if (!ok) return;
           try {
@@ -616,7 +705,7 @@ export async function render({ view, key }) {
     h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'newest first')),
     answeredBody);
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
-    h('div', { class: 'inbox-bar' }, stats),
+    h('div', { class: 'inbox-bar' }, stats, reviewBar),
     h('div', { class: 'inbox-cols' }, waitsSection, answeredSection)));
   return () => { stopped = true; live.stop(); };
 }

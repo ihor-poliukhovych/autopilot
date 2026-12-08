@@ -9,6 +9,8 @@ roles: [triage, implementer, reviewer]
 ---
 # Autopilot mode
 
+The pool master can also review the questions of tasks outside the pool, on a click: see [master-review-outside-pool.md](master-review-outside-pool.md).
+
 When it is on, the pool master answers the questions that normally wait for a person, so tasks keep moving.
 The categories in `pool.master.stayHuman` (default: secrets, paid) still wait for a person, and merging into
 main stays with a person.

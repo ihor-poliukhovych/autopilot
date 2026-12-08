@@ -116,6 +116,9 @@ public sealed record TaskTreeNode(int Id, string Title, int? ParentId, bool Clos
     /// <summary>True when the pool parked this task and it waits for a person.</summary>
     public bool Parked { get; init; }
 
+    /// <summary>True for a tracker project: its groups come from the tracker and cannot be changed here (ADR 0094).</summary>
+    public bool ReadOnly { get; init; }
+
     /// <summary>True for an open leaf that triage marked agent-ready and no job runs.</summary>
     public bool Ready { get; init; }
 
@@ -172,6 +175,9 @@ public sealed record NeedsHumanItem(
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
 public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
+/// <summary>The note of a review on an Inbox question: <c>left-to-you</c>, <c>held</c> or <c>not-run</c>, and why (#843).</summary>
+public sealed record MasterReviewNoteView(string Outcome, string Reason, DateTimeOffset At);
+
 
 public static class InboxKinds
 {
@@ -209,6 +215,12 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
 {
+    /// <summary>True when the pool master may review this question outside the pool (#843); false for the other kinds.</summary>
+    public bool MasterReviewEligible { get; init; }
+
+    /// <summary>Why a review left this question to a person or held it; null when there is no current note.</summary>
+    public MasterReviewNoteView? MasterReview { get; init; }
+
     /// <summary>What is left of a parked task in one line (D-069); null for the other kinds.</summary>
     public string? Leftover { get; init; }
 
@@ -229,7 +241,7 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
 }
 
 /// <summary>One answer of the pool master today, for the Inbox's "Answered by the master" group (#573).</summary>
-public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt);
+public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title, string Kind, string Question, string Answer, string Reason, DateTimeOffset CreatedAt, bool OutsidePool = false);
 
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>
 public sealed record AnswerContinueView(TaskDetailView Task, bool InPool, JobRecord? TriageJob, string? Note);
@@ -558,29 +570,36 @@ public sealed class TaskOperations(WebUiOptions options)
     /// <summary>The task tree. A group's counts are taken over all its descendant leaf tasks.</summary>
     public async Task<IReadOnlyList<TaskTreeNode>> TreeAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
-        // A tracker project has no local tree: its work items are a flat list (GET /tasks), so the tree is empty.
-        if (scope.LocalTasks is null && !scope.LegacyTaskFiles) return [];
-        var roots = Local(scope).Tree();
+        // A tracker project's tree is built from the imported copies; their groups come from the tracker (ADR 0094).
+        var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
+        if (!tracker && scope.LocalTasks is null && !scope.LegacyTaskFiles) return [];
+        // The list is read first: reading it brings the copies up to date (ADR 0080).
         var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
-        roots = PruneToRelease(roots, entries, release);
+        var roots = tracker ? TrackerRoots(scope) : Local(scope).Tree();
+        // A tracker project knows its items by the tracker id; a local one by the task number.
+        string Wid(LocalTask t) => tracker ? t.ExternalId ?? t.Id : t.Id;
+        int NodeId(LocalTask t) => tracker && int.TryParse(t.ExternalId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var external) ? external : t.Number;
+        roots = PruneToRelease(roots, entries, release, Wid);
         var needsYou = entries.Where(i => i.Triage is { Label: "needs-human" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         var active = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Implement).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
 
         var parkedIds = new PoolStateStore(scope.Workspace, scope.Project.Key).Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var labelsById = entries.ToDictionary(e => e.Id, e => e.Labels ?? [], StringComparer.Ordinal);
         var readyIds = entries.Where(i => i.Triage is { Label: "agent-ready" }).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        bool IsReady(LocalTask t) => !t.Closed && readyIds.Contains(t.Id) && !active.Contains(t.Id);
+        bool IsReady(LocalTask t) => !t.Closed && readyIds.Contains(Wid(t)) && !active.Contains(Wid(t));
 
-        TaskTreeNode Build(TaskNode node)
+        TaskTreeNode Build(TaskNode node, int? parentId)
         {
-            var children = node.Children.Select(Build).ToList();
             var t = node.Task;
-            var parked = parkedIds.Contains(t.Id);
-            var dependsOn = PoolTaskHints.DependenciesFrom(labelsById.GetValueOrDefault(t.Id) ?? []);
+            var id = Wid(t);
+            var nodeId = NodeId(t);
+            var children = node.Children.Select(c => Build(c, nodeId)).ToList();
+            var parked = parkedIds.Contains(id);
+            var dependsOn = PoolTaskHints.DependenciesFrom(labelsById.GetValueOrDefault(id) ?? []);
             if (children.Count == 0)
             {
-                var bucket = t.Closed ? 0 : active.Contains(t.Id) ? 1 : needsYou.Contains(t.Id) ? 2 : 3;
-                return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, Ready = IsReady(t), DependsOn = dependsOn };
+                var bucket = t.Closed ? 0 : active.Contains(id) ? 1 : needsYou.Contains(id) ? 2 : 3;
+                return new TaskTreeNode(nodeId, t.Title, parentId, t.Closed, node.Kind, null, []) { Bucket = bucket, Status = TaskTreeNode.StatusWords[bucket], Parked = parked, Ready = IsReady(t), DependsOn = dependsOn, ReadOnly = tracker };
             }
 
             var counts = new TaskTreeCounts(
@@ -588,10 +607,10 @@ public sealed class TaskOperations(WebUiOptions options)
                 GroupSelection.Leaves(node).Count(IsReady), GroupSelection.OpenLeaves(node).Count);
             var total = counts.Done + counts.InProgress + counts.NeedsYou + counts.NotStarted;
             var word = counts.Done == total ? 0 : counts.InProgress > 0 ? 1 : counts.NeedsYou > 0 ? 2 : 3;
-            return new TaskTreeNode(t.Number, t.Title, t.ParentNumber, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word], Parked = parked, DependsOn = dependsOn };
+            return new TaskTreeNode(nodeId, t.Title, parentId, t.Closed, node.Kind, counts, children) { Status = TaskTreeNode.StatusWords[word], Parked = parked, DependsOn = dependsOn, ReadOnly = tracker };
         }
 
-        return WithUngrouped(roots.Select(Build).ToList());
+        return WithUngrouped(roots.Select(r => Build(r, null)).ToList());
     }
 
     /// <summary>
@@ -614,8 +633,20 @@ public sealed class TaskOperations(WebUiOptions options)
         return [.. roots.Where(n => n.Counts is not null), ungrouped];
     }
 
+    /// <summary>
+    /// The task tree of a tracker project: the imported copies with their parents. A group row that holds no item (the
+    /// items left the query) is left out, so it does not count as a task.
+    /// </summary>
+    internal static IReadOnlyList<TaskNode> TrackerRoots(ProjectScope scope)
+    {
+        IReadOnlyList<TaskNode> Prune(IEnumerable<TaskNode> level) => [.. level
+            .Select(n => n with { Children = Prune(n.Children) })
+            .Where(n => n.Children.Count > 0 || !n.Task.Labels.Contains(TrackerImportService.GroupLabel, StringComparer.OrdinalIgnoreCase))];
+        return Prune(new LocalTaskService(scope.Workspace, scope.Project.Key).Tree());
+    }
+
     /// <summary>Keeps the leaf tasks of the selected release and the groups that still hold one. No selection keeps everything.</summary>
-    private static IReadOnlyList<TaskNode> PruneToRelease(IReadOnlyList<TaskNode> nodes, IReadOnlyList<WorkItemListEntry> entries, string? release)
+    private static IReadOnlyList<TaskNode> PruneToRelease(IReadOnlyList<TaskNode> nodes, IReadOnlyList<WorkItemListEntry> entries, string? release, Func<LocalTask, string> id)
     {
         if (string.IsNullOrWhiteSpace(release) || string.Equals(release, ReleaseCatalog.All, StringComparison.OrdinalIgnoreCase))
         {
@@ -637,7 +668,7 @@ public sealed class TaskOperations(WebUiOptions options)
                         kept.Add(node with { Children = children });
                     }
                 }
-                else if (ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(node.Task.Id)))
+                else if (ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(id(node.Task))))
                 {
                     kept.Add(node);
                 }
@@ -743,6 +774,24 @@ public sealed class TaskOperations(WebUiOptions options)
                 && (i.Labels ?? []).Contains(Autopilot.Core.Scheduling.ScheduledPromptRunner.ProcessImprovementLabel, StringComparer.OrdinalIgnoreCase))
             .Select(i => ProcessImprovementQuestion(scope, i))
             .OfType<InboxItem>());
+        // #843: which questions the pool master may review outside the pool, and what a review said about the others.
+        var reviewNotes = store.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
+        var askedAgain = questions.Where(q => q.Question?.AskedAgain is not null).Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
+        var reviewScope = ReviewScope(scope, items, store) with { AskedAgain = e => askedAgain.Contains(e.Id) };
+        var listed = items.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        for (var q = 0; q < questions.Count; q++)
+        {
+            if (listed.TryGetValue(questions[q].Id, out var entry) && questions[q].Kind == InboxKinds.Question)
+            {
+                var note = MasterReviewStore.Live(reviewNotes, entry.Id, questions[q].CreatedAt);
+                questions[q] = questions[q] with
+                {
+                    MasterReviewEligible = MasterReviewEligibility.Refusal(entry, reviewScope) is null,
+                    MasterReview = note is null ? null : new MasterReviewNoteView(note.Outcome, note.Reason, note.At),
+                };
+            }
+        }
+
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
         // A parked task whose question was answered after it was parked waits for triage, not for a person.
         var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
@@ -789,6 +838,84 @@ public sealed class TaskOperations(WebUiOptions options)
         return [.. pause.Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
+    }
+
+    // ---------- the pool master reviews questions outside the pool (#843) ----------
+
+    private MasterReviewScope ReviewScope(ProjectScope scope, IReadOnlyList<WorkItemListEntry> entries, PoolStateStore store)
+    {
+        var triaging = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Triage).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        return MasterReviewScope.Create(entries, store, scope.LocalTasks, new QuestionDismissals(scope.Workspace, scope.Project.Key),
+            new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains);
+    }
+
+    /// <summary>The progress of the review of this project, for the Inbox: running or last result, and whether the master is on.</summary>
+    public object MasterReviewState(ProjectScope scope)
+    {
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var current = store.Review(options.IsProcessAlive).Current();
+        var masterOn = PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store);
+        return new { running = current?.Running ?? false, done = current?.Done ?? 0, total = current?.Total ?? 0, currentId = current?.CurrentId, summary = current?.Summary, masterOn };
+    }
+
+    /// <summary>
+    /// Starts the review of the Inbox questions outside the pool (all, or the one of <paramref name="id"/>) as a background
+    /// process and returns how many questions it will look at. 400 when the master is off or nothing is eligible; 409 while
+    /// a review of this project runs, started here or from the command line.
+    /// </summary>
+    public async Task<object> StartMasterReviewAsync(ProjectScope scope, string? id, CancellationToken ct)
+    {
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store))
+        {
+            throw new ArgumentException("The pool master is off in the pool settings.");
+        }
+
+        if (store.Review(options.IsProcessAlive).Current() is { Running: true })
+        {
+            throw new ConflictException("A review of this project already runs.");
+        }
+
+        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var known = ReviewScope(scope, entries, store);
+        IReadOnlyList<WorkItemListEntry> eligible;
+        if (id is not null)
+        {
+            var one = entries.FirstOrDefault(e => string.Equals(e.Id, id, StringComparison.Ordinal)) ?? throw new ArgumentException($"Task {id} is not in the Inbox.");
+            eligible = MasterReviewEligibility.Refusal(one, known) is { } why ? throw new ArgumentException(why) : [one];
+        }
+        else
+        {
+            eligible = MasterReviewEligibility.Eligible(entries, known);
+            if (eligible.Count == 0)
+            {
+                throw new ArgumentException("No question of the Inbox can be reviewed by the master outside the pool.");
+            }
+        }
+
+        var token = Guid.NewGuid().ToString("N");
+        if (!store.Review(options.IsProcessAlive).TryBegin(token, 0, eligible.Count, DateTimeOffset.UtcNow))
+        {
+            throw new ConflictException("A review of this project already runs.");
+        }
+
+        try
+        {
+            List<string> args = [.. options.Program.Arguments, "pool", "master-review", "--project", scope.Project.Key, "--workspace", scope.Workspace.Root, "--claim", token];
+            if (id is not null)
+            {
+                args.AddRange(["--id", id]);
+            }
+
+            store.Review().SetPid(token, options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            store.Review().End(token, $"The review could not be started: {ex.Message}", DateTimeOffset.UtcNow);
+            throw;
+        }
+
+        return new { total = eligible.Count };
     }
 
     /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
@@ -897,7 +1024,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
         return [.. decisions
             .OrderByDescending(d => d.CreatedAt).ThenByDescending(d => d.Id)
-            .Select(d => new InboxAnsweredItem(d.Id, d.WorkItemId, titles.GetValueOrDefault(d.WorkItemId, d.WorkItemId), d.Kind, d.Question, d.Answer, d.Reason, d.CreatedAt))];
+            .Select(d => new InboxAnsweredItem(d.Id, d.WorkItemId, titles.GetValueOrDefault(d.WorkItemId, d.WorkItemId), d.Kind, d.Question, d.Answer, d.Reason, d.CreatedAt, d.OutsidePool))];
     }
 
     private static NeedsHumanItem Needs(ProjectScope scope, WorkItemListEntry i)
@@ -1456,10 +1583,10 @@ public sealed class PoolOperations(WebUiOptions options)
     /// </summary>
     public int RunGroup(ProjectScope scope, int groupId, int? limit, bool resume = false)
     {
-        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
-        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+        var (roots, poolId) = GroupTree(scope);
+        var group = FindGroup(roots, groupId, poolId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
         var leaves = GroupSelection.Leaves(group);
-        var open = GroupSelection.OpenLeaves(group).Select(t => t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
+        var open = GroupSelection.OpenLeaves(group).Select(poolId).ToList();
         if (open.Count == 0)
         {
             throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
@@ -1533,17 +1660,17 @@ public sealed class PoolOperations(WebUiOptions options)
     /// </summary>
     public GroupSummaryView GroupSummary(ProjectScope scope, int groupId)
     {
-        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in its tracker; groups exist only for local tasks.");
-        var group = FindGroup(local.Tree(), groupId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
+        var (roots, poolId) = GroupTree(scope);
+        var group = FindGroup(roots, groupId, poolId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
 
         var leaves = GroupSelection.Leaves(group);
         var open = GroupSelection.OpenLeaves(group);
         var inPool = scope.Pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
-        var toAdd = open.Count(t => !inPool.Contains(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        var toAdd = open.Count(t => !inPool.Contains(poolId(t)));
         var pool = ReadPool(scope);
         var branch = GroupBranch(scope, groupId);
 
-        return new GroupSummaryView(group.Task.Number, group.Task.Title, leaves.Count, open.Count, leaves.Count - open.Count, toAdd,
+        return new GroupSummaryView(groupId, group.Task.Title, leaves.Count, open.Count, leaves.Count - open.Count, toAdd,
             open.Count * AgentRunsPerTask, branch,
             new GroupPoolSettingsView(pool.Concurrency, pool.OnFailure.Retries, pool.Overlap, pool.Unattended, pool.Model, pool.Effort,
                 pool.Budget.MaxAgentRuns, pool.Budget.StopAtUsagePercent, pool.Integration.Enabled, pool.Integration.BaseBranch ?? scope.Settings.Read().Config.BaseBranch))
@@ -1555,16 +1682,32 @@ public sealed class PoolOperations(WebUiOptions options)
     /// <summary>Agent runs one open task takes in a clean pass: the implementer and the reviewer. Retries and the pool master are not counted.</summary>
     public const int AgentRunsPerTask = 2;
 
-    private static TaskNode? FindGroup(IEnumerable<TaskNode> nodes, int id)
+    /// <summary>
+    /// The task tree a group run reads and how a task is named in the pool: by its number for a local project, by its
+    /// tracker id for a tracker project, whose groups are read only but whose open items can run (ADR 0094).
+    /// </summary>
+    private static (IReadOnlyList<TaskNode> Roots, Func<LocalTask, string> PoolId) GroupTree(ProjectScope scope)
     {
+        if (scope.Project.TaskSource != ProjectRegistry.LocalSource)
+        {
+            return (TaskOperations.TrackerRoots(scope), t => t.ExternalId ?? t.Id);
+        }
+
+        var local = scope.LocalTasks ?? throw new ConflictException("The tasks of this project live in a tracker; groups exist only for local tasks.");
+        return (local.Tree(), t => t.Id);
+    }
+
+    private static TaskNode? FindGroup(IEnumerable<TaskNode> nodes, int id, Func<LocalTask, string> poolId)
+    {
+        var wanted = id.ToString(System.Globalization.CultureInfo.InvariantCulture);
         foreach (var n in nodes)
         {
-            if (n.Task.Number == id)
+            if (poolId(n.Task) == wanted)
             {
                 return n.IsGroup ? n : null;
             }
 
-            if (FindGroup(n.Children, id) is { } found)
+            if (FindGroup(n.Children, id, poolId) is { } found)
             {
                 return found;
             }
@@ -2013,7 +2156,7 @@ public sealed class PoolOperations(WebUiOptions options)
 
     /// <summary>Undoes a decision of the pool master: its answer leaves the task, the task goes back in the pool.</summary>
     public bool RevertDecision(ProjectScope scope, long id) =>
-        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+        SelfAnsweredAudit.Undo(new PoolStateStore(scope.Workspace, scope.Project.Key), scope.Pool, scope.LocalTasks, id, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow, scope.Triage);
 
     public bool Unpark(ProjectScope scope, string id)
     {

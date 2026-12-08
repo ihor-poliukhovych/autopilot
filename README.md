@@ -313,6 +313,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot inbox dismiss`: Hide the current question of a work item from the Inbox, for a tracker or a local-task project. Nothing is written to the tracker. A later triage with a new question shows it again.
   - `autopilot inbox restore`: Show the dismissed questions of a work item in the Inbox again.
   - `autopilot inbox retriage`: Triage a work item again: the new result replaces its question, or the item leaves the Inbox when it becomes agent-ready. The same as autopilot triage <id>.
+  - `autopilot inbox retriage-stale`: Triage again, one at a time, the needs-human items whose triage is stale because the triage rules changed
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
@@ -350,6 +351,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
+  - `autopilot pool master-review`: Let the pool master answer the Inbox questions of tasks outside the pool, under the same rules and limits as in the pool
   - `autopilot pool parked`: Tasks the pool left for a person, with the reason
   - `autopilot pool unpark`: Take a task off the parked list and put it back at the end of the pool
   - `autopilot pool integration`: The integration branch: where task PRs go

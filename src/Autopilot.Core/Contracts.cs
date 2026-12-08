@@ -17,6 +17,14 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool Finished { get; init; }
+
+    /// <summary>The id of the item's parent in the tracker (an epic or a feature); null when it has none or the source does not say.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ParentId { get; init; }
+
+    /// <summary>The tracker's type of the item in lower case ("epic", "feature", "bug"); null when the source does not say.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ItemType { get; init; }
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
@@ -103,6 +111,19 @@ public interface IWorkItemSource
 
     /// <summary>Stores the triage outcome where a person can see it (a file, a tag, a comment).</summary>
     Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct);
+}
+
+/// <summary>
+/// A source that knows the parents of its items (ADR 0094). The parents are read only and never listed as open work:
+/// they only become group rows of the task tree.
+/// </summary>
+public interface IWorkItemGroups
+{
+    /// <summary>
+    /// The ancestors (parent, its parent and so on) of <paramref name="items"/> that are not among them, each with its
+    /// own <see cref="WorkItem.ParentId"/>. Reads the tracker, writes nothing.
+    /// </summary>
+    Task<IReadOnlyList<WorkItem>> ListAncestorsAsync(IReadOnlyList<WorkItem> items, CancellationToken ct);
 }
 
 // ---------- Agent runs ----------
