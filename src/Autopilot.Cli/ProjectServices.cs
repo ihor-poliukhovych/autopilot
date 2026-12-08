@@ -26,7 +26,7 @@ public static class ProjectServices
     /// <c>.autopilot/tasks/</c> for this run whatever <c>modules.workItems</c> says, and then drafts stay
     /// local bundles too, so a local task id is never linked to an unrelated remote work item.
     /// </summary>
-    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null)
+    public static async Task<AutopilotPipeline> CreatePipelineAsync(string projectRoot, CliContext context, CancellationToken ct, string? source = null, string? dataFolder = null, LocalTaskService? tasks = null, Func<AutopilotConfig, AutopilotConfig>? adjustConfig = null, Func<string, IDisposable>? acquireTriageLock = null, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null, bool noPublish = false, bool announceDraft = false)
     {
         AutopilotConfig config;
         try
@@ -59,15 +59,18 @@ public static class ProjectServices
         var git = new GitClient(repoRoot, config.Identity is { } id ? new GitIdentity(id.Name, id.Email) : null) { StripAgentTrailers = config.StripAgentTrailers };
         var worktreeRoot = context.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(repoRoot);
         var localSource = string.Equals(source, LocalSource, StringComparison.OrdinalIgnoreCase);
-        if (localSource && !string.Equals(config.Modules.WorkItems.Type, LocalSource, StringComparison.OrdinalIgnoreCase))
+        if (localSource && !announceDraft && !string.Equals(config.Modules.WorkItems.Type, LocalSource, StringComparison.OrdinalIgnoreCase))
         {
             await context.Out.WriteLineAsync(
                 $"--source local: work items come from .autopilot/tasks/ for this run (modules.workItems is \"{config.Modules.WorkItems.Type}\"); drafts are local bundles only.").ConfigureAwait(false);
         }
 
-        var (workItems, publisher) = localSource
-            ? CreateLocalModules(projectRoot, dataFolder, tasks)
-            : CreateModules(projectRoot, config, dataFolder, tasks);
+        var (workItems, publisher) = SelectModules(projectRoot, config, dataFolder, tasks, localSource, noPublish);
+        if (announceDraft)
+        {
+            await context.Out.WriteLineAsync(DraftDestination(config, localSource, noPublish)).ConfigureAwait(false);
+        }
+
         return new AutopilotPipeline(new AutopilotPipelineOptions
         {
             ProjectRoot = projectRoot,
@@ -94,6 +97,44 @@ public static class ProjectServices
                 : null,
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
         });
+    }
+
+    /// <summary>
+    /// The work items and the publisher of one run. They are chosen independently: <paramref name="localSource"/> reads
+    /// the local tasks (and keeps drafts local, so a local id is never linked to a remote item); <paramref name="noPublish"/>
+    /// only keeps the draft local and leaves the source of the items as the settings say.
+    /// </summary>
+    public static (IWorkItemSource WorkItems, IPublisher Publisher) SelectModules(string projectRoot, AutopilotConfig config, string? dataFolder, LocalTaskService? tasks, bool localSource, bool noPublish)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        if (localSource)
+        {
+            return CreateLocalModules(projectRoot, dataFolder, tasks);
+        }
+
+        if (!noPublish)
+        {
+            return CreateModules(projectRoot, config, dataFolder, tasks);
+        }
+
+        // The tracker publisher is not even built, so a missing publisher token cannot stop a run that publishes nothing.
+        var keepLocal = config with { Modules = config.Modules with { Publisher = new ModuleConfig { Type = LocalSource } } };
+        return CreateModules(projectRoot, keepLocal, dataFolder, tasks);
+    }
+
+    /// <summary>The one line printed before an implement run: where the draft goes.</summary>
+    public static string DraftDestination(AutopilotConfig config, bool localSource, bool noPublish)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        if (localSource || noPublish)
+        {
+            return $"The draft stays local (a bundle under .autopilot/), nothing is published ({(localSource ? "--source local" : "--no-publish")}).";
+        }
+
+        var type = config.Modules.Publisher.Type;
+        return string.Equals(type, LocalSource, StringComparison.OrdinalIgnoreCase) || string.Equals(type, "none", StringComparison.OrdinalIgnoreCase)
+            ? "The draft stays local (a bundle under .autopilot/); modules.publisher is local."
+            : $"The draft goes to the {type} publisher when the gate passes (use --no-publish to keep it local).";
     }
 
     /// <summary>Appends a line to the history of a local task (a re-plan of its slices). Anything but a task number is left alone.</summary>
