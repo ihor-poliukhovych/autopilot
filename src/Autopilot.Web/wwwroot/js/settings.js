@@ -443,7 +443,7 @@ function kbStorageCard(draft) {
   select.addEventListener('change', () => { if (!draft.kb || typeof draft.kb !== 'object') draft.kb = {}; draft.kb.storage = select.value; });
   return h('section', { class: 'card stack', 'data-part': 'kb-storage' },
     h('h3', {}, 'Where knowledge is kept'),
-    h('div', { class: 'purpose' }, 'Entries kept in the workspace are given to the agents next to the repository's entries; one at the same path wins. Changing this does not move existing entries.'),
+    h('div', { class: 'purpose' }, 'Entries kept in the workspace are given to the agents next to the repository entries; one at the same path wins. Changing this does not move existing entries.'),
     select);
 }
 
