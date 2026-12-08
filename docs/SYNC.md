@@ -132,3 +132,12 @@ A prompt automation waits for a kind with `schedule add --on-event task-released
 `--reason by-person` and `--label bug` (for events other than `task-labelled` the label must be among the task's labels). The
 run gets the facts at the top of its prompt (task, external id, commit, pull request, ...). Each automation handles an event once:
 its once-only key `event:<id>` is kept in the schedule store, so two automations never block each other and a second tick fires nothing.
+
+### Released check (ADR 0110, section 4; task 900)
+
+`released` and `closed(released)` are written by the built-in released check, which runs Autopilot's own code (no agent run, no
+model cost): on every `autopilot schedule tick` (the UI process starts a tick every five minutes, and the OS scheduler may too) and
+right after `autopilot pool integration merge`. It fetches the base branch (at most about every five minutes; the merge forces it),
+calls `MergedTaskCloser` and closes each task it finds. The rule is the one of `task close-merged`: the task's branch tip is in
+`origin/<base>`, the gate passed, and the task is not parked, queued or running. The schedule `close-merged` that ran the CLI through an
+agent is no longer created; `autopilot doctor` warns about an existing one and prints the command that removes it.

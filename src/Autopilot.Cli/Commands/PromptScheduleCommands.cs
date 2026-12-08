@@ -285,11 +285,14 @@ internal static class PromptScheduleCommands
     /// </summary>
     private static Command Tick(ProjectOptions options, CliContext context)
     {
-        var command = new Command("tick", "Run the event automations whose event happened and has not fired yet.");
+        var command = new Command("tick", "Close the tasks released to the base branch (no agent run), then run the event automations whose event happened and has not fired yet.");
         command.SetAction(async (parse, ct) =>
         {
             var target = options.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
+
+            // ADR 0110, section 4: the released check runs on every tick, in our own code, with no agent run.
+            await ReleasedCheckHost.RunAsync(context, target, force: false, ct).ConfigureAwait(false);
             var store = new PromptScheduleStore(workspace, project.Key);
             var source = context.ScheduleEvents ?? new WorkspaceScheduleEventSource(workspace, project.Key);
             if (new ScheduleTicker(store, null, source).Due().Count == 0)

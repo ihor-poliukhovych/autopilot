@@ -64,7 +64,7 @@ The pool loop does not check GitHub any more.
 ## Closing the issue after the merge
 
 `closeOnMerge` is off by default. When it is on, the issue of a task is closed as soon as the task is closed because its
-work reached main: the pool's release check, `autopilot task close-merged --yes` and the "Close tasks that are already
+work reached main: the pool's release check, the built-in released check (every `schedule tick` and right after `pool integration merge`, no agent run), `autopilot task close-merged --yes` and the "Close tasks that are already
 merged" button of the Tasks page all do it, through `MergedTaskCloser`. The pull request link is the final pull request
 of the current integration branch (`pool integration`); a task closed without that link leaves its issue open and
 the task history says so. The task is closed either way: a GitHub failure never stops it.

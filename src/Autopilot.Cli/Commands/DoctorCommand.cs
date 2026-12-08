@@ -69,6 +69,10 @@ public sealed record DoctorOptions
     /// <summary>The commits recorded when tasks were merged into <see cref="IntegrationBranch"/>; with them doctor can tell a left-over branch.</summary>
     public IReadOnlyList<string> IntegrationMerges { get; init; } = [];
 
+    /// <summary>The ids of prompt schedules that only run <c>task close-merged</c>; the built-in released check replaced them (ADR 0110). Doctor suggests removing each.</summary>
+    public IReadOnlyList<string> CloseMergedSchedules { get; init; } = [];
+    public string? ProjectKey { get; init; }
+
     /// <summary>The workspace sign-ins to check, one line each (ADR 0074). Null skips the check (the web UI shows its own account card).</summary>
     public IReadOnlyList<ClaudeSignIn>? SignIns { get; init; }
 
@@ -112,6 +116,11 @@ public static partial class DoctorCommand
                 IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
+                ProjectKey = target.Project?.Key,
+                CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
+                    ? [.. new Autopilot.Core.Scheduling.PromptScheduleStore(scheduleWorkspace, scheduled.Key).List()
+                        .Where(s => s.Kind is null && s.EventKind is null && s.Prompt.Contains("task close-merged", StringComparison.Ordinal)).Select(s => s.Id)]
+                    : [],
                 IntegrationMerges = target.Project is { } merged && target.Workspace is { } mergedWorkspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredMergeCommits(mergedWorkspace, merged.Key)
                     : [],
@@ -329,6 +338,12 @@ public static partial class DoctorCommand
             await Report(NamingCheck(config)).ConfigureAwait(false);
             await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
+        }
+
+        foreach (var id in options.CloseMergedSchedules)
+        {
+            await Report(new CheckResult(CheckStatus.Warn, "close-merged schedule", $"the schedule \"{id}\" runs an agent only to call task close-merged; the built-in released check now closes released tasks on every schedule tick, with no agent run",
+                "autopilot schedule remove " + id + (options.ProjectKey is null ? string.Empty : " --project " + options.ProjectKey))).ConfigureAwait(false);
         }
 
         // Build and tests.

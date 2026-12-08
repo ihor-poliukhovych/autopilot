@@ -384,7 +384,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot schedule on`: Turn a prompt schedule on: install its operating system job
   - `autopilot schedule off`: Turn a prompt schedule off: remove its job
   - `autopilot schedule import`: Copy the Claude app scheduled tasks into schedules, once; they start off
-  - `autopilot schedule tick`: Run the event automations whose event happened and has not fired yet
+  - `autopilot schedule tick`: Close the tasks released to the base branch (no agent run), then run the event automations whose event happened and has not fired yet
 - `autopilot runs`: List the implement runs: the gate's verdict and what a person decided
 - `autopilot feedback`: Send a feedback or error report from a script: add (preview only), confirm, list, show
   - `autopilot feedback add`: Redact and store a report and print it exactly as it would be sent; sends nothing
