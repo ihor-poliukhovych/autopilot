@@ -28,13 +28,15 @@ public class DoneStatesTests
         requireRepository: false);
 
     [Fact]
-    public void Without_the_setting_there_are_no_done_states()
+    public void Without_the_setting_the_built_in_states_are_done()
     {
         var settings = Read(null);
 
         Assert.Empty(settings.DoneStates);
-        Assert.False(settings.IsDoneState("Closed"));
-        Assert.StartsWith("not set:", settings.DoneStatesDescription, StringComparison.Ordinal);
+        Assert.All(new[] { "Closed", "done", " Removed ", "Resolved", "COMPLETED" }, s => Assert.True(settings.IsDoneState(s), s));
+        Assert.False(settings.IsDoneState("Active"));
+        Assert.False(settings.IsDoneState(null));
+        Assert.StartsWith("not set: the built-in states (Closed, Done, Removed, Resolved, Completed)", settings.DoneStatesDescription, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -51,9 +53,12 @@ public class DoneStatesTests
     }
 
     [Fact]
-    public void An_empty_list_means_no_done_states()
+    public void An_empty_list_means_the_built_in_states()
     {
-        Assert.Empty(Read("[]").DoneStates);
+        var settings = Read("[]");
+
+        Assert.Empty(settings.DoneStates);
+        Assert.True(settings.IsDoneState("Resolved"));
     }
 
     [Theory]
@@ -96,14 +101,14 @@ public class DoneStatesTests
     }
 
     [Fact]
-    public async Task Without_the_setting_the_list_is_what_the_query_returns()
+    public async Task Without_the_setting_the_built_in_states_are_left_out_of_the_list()
     {
-        var handler = Handler((1, "Active"), (2, "Resolved"), (3, "Closed"));
+        var handler = Handler((1, "Active"), (2, "Resolved"), (3, "Closed"), (4, "Duplicate"));
         var source = new AzureDevOpsWorkItemSource(Ado.Client(handler), Ado.Settings());
 
         var items = await source.ListOpenAsync(default);
 
-        Assert.Equal(["1", "2", "3"], items.Select(i => i.Id));
+        Assert.Equal(["1", "4"], items.Select(i => i.Id));
         Assert.All(items, i => Assert.False(i.Finished));
     }
 

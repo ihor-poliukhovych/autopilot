@@ -34,7 +34,8 @@ Module settings were strings only, so a list of states could not be written as a
    id it is returned with `WorkItem.Finished` set: triage by id refuses it and the pool treats it as gone.
    The import closes the local copy of an item in one of these states; the configured list replaces the
    built-in one there.
-3. **Without the setting nothing changes** in what is listed: the open items are what the query returns,
+3. *(Superseded by ADR 0115: without the setting the built-in list now applies to the list of open items too.)*
+   **Without the setting nothing changes** in what is listed: the open items are what the query returns,
    and the import uses the built-in list. The built-in list (Closed, Done, Removed, Resolved, Completed)
    now lives in one place, `TrackerDoneStates`, and the pipeline card reads it too.
 4. **A tracker state alone proves no pipeline step.** A finished state counts as "merged" on the card only
