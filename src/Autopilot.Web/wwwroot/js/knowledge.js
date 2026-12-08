@@ -12,6 +12,7 @@ import { analysisAction } from './knowledge-analysis.js';
 import { renderAsk, askIcon, createAskMemory } from './knowledge-ask.js';
 import { createDecisionPanel } from './decisions-panel.js';
 import { fileOfPath, recordPath, statusText, statusTone, STATUS_FILTERS } from './decisions-model.js';
+import { renderSkill, SKILL_ROUTE } from './knowledge-skill.js';
 
 export { diffLines } from './knowledge-proposals.js';
 
@@ -27,10 +28,10 @@ export const ASK_ROUTE = 'ask';
 /** The marker pathFromRest returns for the open Decisions group (#/p/key/knowledge/decisions; the old Decisions tab redirects here). */
 export const DECISIONS_ROUTE = 'decisions';
 
-/** The entry path in the route (#/p/key/knowledge/<path>), null for the proposals view, ASK_ROUTE for the Ask pane, or DECISIONS_ROUTE for the Decisions group. */
+/** The entry path in the route (#/p/key/knowledge/<path>), null for the proposals view, or the marker of the Ask pane, the project skill or the Decisions group. */
 export function pathFromRest(rest) {
   const path = (rest || []).join('/');
-  if (path === ASK_ROUTE || path === DECISIONS_ROUTE) return path;
+  if (path === ASK_ROUTE || path === SKILL_ROUTE || path === DECISIONS_ROUTE) return path;
   return !path || path === 'proposals' ? null : path;
 }
 
@@ -55,11 +56,12 @@ export async function render(ctx) {
   const setScreen = screen => layout.setAttribute('data-screen', screen);
   const phone = () => globalThis.matchMedia?.('(max-width: 640px)').matches === true;
 
-  // mode: 'read' (reader or proposals), 'edit' (the selected entry), 'new' (a new entry) or 'ask' (the Ask pane).
+  // mode: 'read' (reader or proposals), 'edit' (the selected entry), 'new' (a new entry), 'ask' (the Ask pane) or 'skill' (the project skill).
   const fromRoute = pathFromRest(ctx.rest);
-  const marker = fromRoute === ASK_ROUTE || fromRoute === DECISIONS_ROUTE;
-  const page = { key, selected: marker ? null : fromRoute, entries: [], groups: [], mode: fromRoute === ASK_ROUTE ? 'ask' : 'read', dirty: false, preset: null, status: '' };
-  if (page.selected || page.mode === 'ask') setScreen('entry');
+  const routeMode = fromRoute === ASK_ROUTE ? 'ask' : fromRoute === SKILL_ROUTE ? 'skill' : 'read';
+  const marker = routeMode !== 'read' || fromRoute === DECISIONS_ROUTE;
+  const page = { key, selected: marker ? null : fromRoute, entries: [], groups: [], mode: routeMode, dirty: false, preset: null, status: '' };
+  if (page.selected || page.mode !== 'read') setScreen('entry');
   // The last question and answer live here, in the page's memory, and nowhere else: a reload or leaving the page clears them.
   const askMemory = createAskMemory();
   let askPane = null;
@@ -113,8 +115,12 @@ export async function render(ctx) {
   // The Ask row sits right under the proposals row, hides with it while the search box has text.
   const askBtn = h('button', { type: 'button', class: 'kb-nav', 'data-part': 'kb-ask-btn', 'aria-pressed': 'false', onclick: () => openAsk() },
     askIcon(), h('span', { class: 'kb-nav-label' }, 'Ask a question'));
-  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; proposalsBtn.hidden = on; askBtn.hidden = on; } });
-  left.append(h('section', { class: 'card kb-tree-card' }, search.box, search.results, proposalsBtn, askBtn, treeBox));
+  // The project skill comes first: the one text every agent of the project gets.
+  const skillState = h('span', { class: 'muted small', 'data-part': 'kb-skill-state' });
+  const projectSkillBtn = h('button', { type: 'button', class: 'kb-nav', 'data-part': 'kb-skill-btn', 'aria-pressed': 'false', onclick: () => openSkill() },
+    h('span', { class: 'kb-nav-label' }, 'Project skill'), skillState);
+  const search = createSearch({ key, onOpen: path => select(path), onActive: on => { treeBox.hidden = on; projectSkillBtn.hidden = on; proposalsBtn.hidden = on; askBtn.hidden = on; } });
+  left.append(h('section', { class: 'card kb-tree-card' }, search.box, search.results, projectSkillBtn, proposalsBtn, askBtn, treeBox));
 
   // The number of proposals that wait: the bar, the proposals row.
   function showWaiting(n) {
@@ -175,7 +181,9 @@ export async function render(ctx) {
       pendingBtn.setAttribute('aria-expanded', 'false');
     }
     const system = page.groups.some(g => g.kind === 'system');
-    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode !== 'new' && page.mode !== 'ask' && page.mode !== 'new-decision'));
+    proposalsBtn.setAttribute('aria-pressed', String(page.selected === null && page.mode === 'read'));
+    projectSkillBtn.setAttribute('aria-pressed', String(page.mode === 'skill'));
+    skillState.textContent = page.skill && !page.skill.exists ? 'not written' : '';
     askBtn.setAttribute('aria-pressed', String(page.mode === 'ask'));
     if (!page.entries.length && !system) {
       clear(treeBox);
@@ -245,6 +253,7 @@ export async function render(ctx) {
     page.entries = flattenEntries(tree.roots);
     page.pending = tree.pending || null;
     page.viewAt = tree.viewAt || null;
+    page.skill = tree.projectSkill || null;
     page.checked = false;
     // The System group comes first: generated pages, read only, never counted as entries.
     const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
@@ -306,6 +315,10 @@ export async function render(ctx) {
     if (page.mode === 'ask') {
       askPane = renderAsk({ view: pane, key, memory: askMemory, onOpen: path => select(path), onNewEntry: () => startNew() });
       announce.textContent = 'Ask the knowledge base';
+      return;
+    }
+    if (page.mode === 'skill') {
+      await renderSkill({ view: pane, key, onDirty: dirty => { page.dirty = dirty; }, onSaved: loadTree, announce: text => { announce.textContent = text; } });
       return;
     }
     if (page.mode === 'new') {
@@ -453,6 +466,16 @@ export async function render(ctx) {
     page.selected = null;
     paintTree();
     try { history.replaceState(null, '', `#/p/${encodeURIComponent(key)}/knowledge/${ASK_ROUTE}`); } catch { /* no history in tests */ }
+    await paintRight();
+    showEntry();
+  }
+
+  async function openSkill() {
+    if (!await mayLeave()) return;
+    page.mode = 'skill';
+    page.selected = null;
+    paintTree();
+    try { history.replaceState(null, '', entryHref(key, SKILL_ROUTE)); } catch { /* no history in tests */ }
     await paintRight();
     showEntry();
   }

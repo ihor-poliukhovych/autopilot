@@ -156,7 +156,7 @@ public static class KbCommand
             }
 
             var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
-                ProjectServices.CreateRunner(context, config), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
+                ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
             var maintenance = new KbMaintenanceRun(
                 new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace, project.Key), Describe),
                 keeper,
@@ -164,7 +164,7 @@ public static class KbCommand
                 new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
                 new PoolAgentRunBudget(new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System),
                 () => KnowledgeScanner.Scan(target.RepoRoot).Entries,
-                p => KbProposalApplier.CannotApplyReason(target.RepoRoot, p));
+                p => KbProposalApplier.CannotApplyReason(target.RepoRoot, p, dataFolder: target.DataFolder));
             var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
                 .RunAsync(trigger, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);
@@ -279,7 +279,7 @@ public static class KbCommand
         {
             var target = projectOption.Resolve(parse);
             var id = parse.GetValue(acceptId);
-            var done = KbProposalApplier.Accept(Store(target), target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now));
+            var done = KbProposalApplier.Accept(Store(target), target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now), dataFolder: target.DataFolder);
             await context.Out.WriteLineAsync($"Accepted proposal {id}: {done.TargetPath} changed (not committed).").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

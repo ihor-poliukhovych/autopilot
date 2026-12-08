@@ -3,9 +3,13 @@ import { h, clear, toast, emptyState, ago } from './dom.js';
 import { btn } from './buttons.js';
 import { savedText } from './kb-updates.js';
 import { renderEditAccept } from './knowledge-editor.js';
+import { SKILL_ROUTE } from './knowledge-skill.js';
 import { renderMarkdown } from './taskedit-editor.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}/kb/proposals`;
+
+// The project skill is not a repository file, so there is no pull request or uncommitted file to name.
+const appliedText = (proposal, text, update) => (proposal.targetPath === SKILL_ROUTE ? 'Saved the project skill. The next agent run gets it.' : savedText(text, update));
 
 /** How many diff lines an open proposal shows before "Show all". */
 export const DIFF_PREVIEW = 14;
@@ -49,9 +53,11 @@ export function frontMatterTitle(content) {
  * when it cannot be accepted as written. `titles` maps a path to the title of an entry on the page.
  */
 export function proposalSentence(p, titles) {
-  const named = p.kind === 'NewEntry'
-    ? `New entry “${frontMatterTitle(p.content) || p.targetPath}”`
-    : `Change “${titles?.get(p.targetPath) || p.targetPath}”`;
+  const named = p.targetPath === SKILL_ROUTE
+    ? (p.kind === 'NewEntry' ? 'New project skill' : 'Change the project skill')
+    : p.kind === 'NewEntry'
+      ? `New entry “${frontMatterTitle(p.content) || p.targetPath}”`
+      : `Change “${titles?.get(p.targetPath) || p.targetPath}”`;
   const lower = `${named[0].toLowerCase()}${named.slice(1)}`;
   if (p.conflict && p.kind === 'ChangeEntry') return `Conflicts with the file: ${lower}`;
   if (p.needsRewrite || p.malformed) return `Needs a rewrite: ${lower}`;
@@ -81,7 +87,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
     const at = items.findIndex(x => x.id === proposal.id);
     try {
       const result = await post(`${base(key)}/${proposal.id}/${action}`);
-      toast(action === 'accept' ? savedText(`Applied ${proposal.targetPath}.`, result?.update) : 'Proposal rejected.');
+      toast(action === 'accept' ? appliedText(proposal, `Applied ${proposal.targetPath}.`, result?.update) : 'Proposal rejected.');
       open = items[at + 1]?.id ?? items[at - 1]?.id ?? null;
     } catch (e) { toast(e.message, true); }
     busy = null;
@@ -125,7 +131,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
       key, proposal, sentence: proposalSentence(proposal, titles), proposed, onDirty,
       onClose: async () => { leave(); open = proposal.id; await paint(); list.querySelector(`section[data-id="${proposal.id}"]`)?.querySelector('[data-part="kb-edit-accept"]')?.focus(); },
       onDone: async result => {
-        toast(savedText(`Applied ${proposal.targetPath} (edited).`, result?.update));
+        toast(appliedText(proposal, `Applied ${proposal.targetPath} (edited).`, result?.update));
         const at = items.findIndex(x => x.id === proposal.id);
         open = items[at + 1]?.id ?? items[at - 1]?.id ?? null;
         leave();
@@ -176,7 +182,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
     const actions = mine
       ? h('div', { class: 'kb-nb-acts kb-prop-busy', 'data-part': 'kb-prop-busy', role: 'status' },
         h('span', { class: 'te-spinner', 'aria-hidden': 'true' }),
-        busy.action === 'accept' ? 'Saving to the pull request…' : busy.action === 'refresh' ? 'Refreshing on the current file' : 'Rejecting…')
+        busy.action === 'accept' ? (p.targetPath === SKILL_ROUTE ? 'Saving the project skill…' : 'Saving to the pull request…') : busy.action === 'refresh' ? 'Refreshing on the current file' : 'Rejecting…')
       : h('div', { class: 'kb-nb-acts' },
         // #859: an open proposal that can only be rejected has Reject as its one blue step; closed ones keep the plain Reject.
         btn({ label: 'Reject', kind: isOpen && blocked && !isChange ? 'primary' : 'secondary', disabled: !!busy, attrs: { 'data-part': 'kb-reject' }, onclick: () => decide(p, 'reject') }),
@@ -244,7 +250,7 @@ export async function renderProposals({ view, key, changed, titles = new Map(), 
 
   view.append(h('div', { class: 'card kb-pane', 'data-part': 'kb-proposals-view', role: 'region', 'aria-label': 'Knowledge proposals' },
     h('h2', {}, 'Proposals to review'),
-    h('p', { class: 'kb-pane-sub' }, 'Finished tasks suggest these changes. Accepting one commits it to the knowledge pull request; agents read it once that is merged.'),
+    h('p', { class: 'kb-pane-sub' }, 'Finished tasks suggest these changes. Accepting one commits it to the knowledge pull request; agents read it once that is merged. A change to the project skill is saved at once and never committed.'),
     list));
   await paint();
 }

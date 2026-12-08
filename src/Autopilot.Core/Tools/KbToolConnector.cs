@@ -53,7 +53,7 @@ public sealed class KbToolConnector(
             ToolTier.Read, (_, _) => Task.FromResult<JsonNode?>(List())));
 
         registry.Add(new ToolDefinition(
-            "kb_propose", "Propose a knowledge base change for a person to review. Never edits files.",
+            "kb_propose", "Propose a knowledge base change for a person to review. Never edits files. targetPath \"project-skill\" proposes the project skill (NewEntry: its whole text; ChangeEntry: a unified diff).",
             Schema("""{"type":"object","properties":{"kind":{"type":"string","enum":["NewEntry","ChangeEntry","MarkStale"]},"targetPath":{"type":"string"},"content":{"type":"string"},"reason":{"type":"string"}},"required":["kind","targetPath"]}"""),
             Schema("""{"type":"object","properties":{"id":{"type":"integer"},"status":{"type":"string"},"error":{"type":"string"}}}"""),
             ToolTier.Write, (input, _) => Task.FromResult<JsonNode?>(Propose(input))));

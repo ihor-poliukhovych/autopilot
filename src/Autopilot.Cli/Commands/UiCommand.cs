@@ -116,7 +116,7 @@ public static class UiCommand
             MaxTurns = Autopilot.Core.Knowledge.KbAskLimits.MaxSteps,
             Timeout = Autopilot.Core.Knowledge.KbAskLimits.Timeout,
         };
-        Autopilot.Core.IAgentRunner runner = context.RunnerFactory?.Invoke() ?? new Autopilot.ClaudeCode.ClaudeCodeRunner(options);
+        var runner = ProjectServices.CreateRunner(context, config, project.RepositoryFolder, workspace.ProjectFolder(project.Key), options);
         var server = KbServerCommand.Build(Environment.ProcessPath, System.Reflection.Assembly.GetEntryAssembly()?.Location, project.Key, workspace.Root);
         return new Autopilot.Core.Knowledge.KbAsk(runner, server);
     }

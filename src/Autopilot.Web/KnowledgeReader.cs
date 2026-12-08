@@ -16,7 +16,8 @@ public static class KnowledgeReader
         }
 
         var computed = viewAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
-        return new { roots, system = KnowledgeSystemPages.TreeEntries(), proposals, viewAt = computed };
+        var projectSkill = new { exists = ProjectSkill.Read(scope.Project.RepositoryFolder, scope.DataFolder) is not null };
+        return new { roots, system = KnowledgeSystemPages.TreeEntries(), proposals, viewAt = computed, projectSkill };
     }
 
     public static object Entry(ProjectScope scope, string? path)
