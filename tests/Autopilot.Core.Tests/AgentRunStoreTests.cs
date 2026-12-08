@@ -102,8 +102,8 @@ public sealed class AgentRunStoreTests : IDisposable
         using var connection = _workspace.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(version) FROM schema_version";
-        Assert.Equal(30L, Convert.ToInt64(command.ExecuteScalar()));
-        Assert.Equal(30, Ws.LatestVersion);
+        Assert.Equal(31L, Convert.ToInt64(command.ExecuteScalar()));
+        Assert.Equal(31, Ws.LatestVersion);
     }
 
     [Fact]
@@ -185,7 +185,7 @@ public sealed class AgentRunStoreTests : IDisposable
         Assert.Null(runs[0].Slice);
         Assert.True(runs[1].UsageUnknown); // an old agent step with no tokens at all is unknown, not zero
         Assert.False(runs[2].UsageUnknown);
-        Assert.Equal(30, Ws.LatestVersion);
+        Assert.Equal(31, Ws.LatestVersion);
 
         var id = _store.Start("12", AgentRunRoles.Implementer, 1, null, null, T0, slice: 3);
         _store.Finish(id, T0.AddMinutes(1), true, new TokenUsage(1, 2, 3, 4), null, null, null, contextTokens: 9);

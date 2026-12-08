@@ -92,6 +92,41 @@ public static partial class KbProposalApplier
         }
     }
 
+    /// <summary>True when a reason says the diff cannot be read at all (malformed or without hunks), not that it misses the file.</summary>
+    public static bool IsMalformedReason(string? reason) =>
+        reason is not null && (reason.Contains("malformed", StringComparison.OrdinalIgnoreCase) || reason.Contains("no hunks", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Accepts a pending change with text a person edited: writes <paramref name="text"/> to the target (front matter
+    /// updated and sources merged) and marks the proposal accepted (edited). Throws when it is not a pending change.
+    /// </summary>
+    public static KbProposal AcceptEdited(KbProposalStore store, string projectRoot, long id, string text, DateOnly today, string? kbPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        var proposal = store.Get(id) ?? throw new KbProposalException($"There is no proposal {id}.");
+        if (proposal.Status != KbProposalStatus.Pending)
+        {
+            throw new KbProposalException($"Proposal {id} is {proposal.Status.ToString().ToLowerInvariant()}, not pending.");
+        }
+
+        if (proposal.Kind != KbProposalKind.ChangeEntry)
+        {
+            throw new ArgumentException("Only a change of an entry can be edited and accepted.");
+        }
+
+        var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
+        var result = WithFrontMatter(text, proposal.TargetPath, proposal.SourceTaskIds, today, setUpdated: true);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, result, new UTF8Encoding(false));
+        if (!store.AcceptEdited(id, text))
+        {
+            throw new KbProposalException($"Proposal {id} was decided meanwhile; the file '{proposal.TargetPath}' was already written.");
+        }
+
+        return store.Get(id) ?? proposal;
+    }
+
     /// <summary>Marks a pending proposal rejected. No file is touched.</summary>
     public static KbProposal Reject(KbProposalStore store, long id)
     {

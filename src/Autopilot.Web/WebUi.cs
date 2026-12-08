@@ -108,6 +108,8 @@ public static class WebUi
         _ = Task.Run(() => WarmUp(app), CancellationToken.None);
         // Events that automations wait for (a label, a finished pool run, a failed task run) are looked for every minute.
         _ = Task.Run(() => new ScheduleEventWatcher(options).RunAsync(ct), CancellationToken.None);
+        // A new triage prompt version makes stored triages stale: one job triages the stale questions again (task 842).
+        _ = Task.Run(() => new AutoRetriageWatcher(options, app.Services.GetRequiredService<ProjectScopes>()).CheckAsync(ct), CancellationToken.None);
         try
         {
             await app.WaitForShutdownAsync(ct).ConfigureAwait(false);
