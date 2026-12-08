@@ -37,6 +37,16 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
 
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
 
+/// <summary>The stored integration branch is <paramref name="Behind"/> commits behind its base branch (task 872).</summary>
+public sealed record IntegrationStaleness(string Branch, string BaseBranch, int Behind, bool LeftOver, string CommandSuffix = "")
+{
+    /// <summary>The warning a pool run, a triage and doctor show: the distance, the reason when known, and the two ways out.</summary>
+    public string Message =>
+        $"The integration branch {Branch} is {Behind} commit(s) behind {BaseBranch}."
+        + (LeftOver ? $" Every task merged into it has already reached {BaseBranch}, so it is left over from an earlier cycle." : string.Empty)
+        + $" Run \"pool integration catch-up{CommandSuffix}\" to merge {BaseBranch} into it, or \"pool integration new{CommandSuffix}\" to start a new branch.";
+}
+
 /// <summary>The stored integration branch of one release (ADR 0102).</summary>
 public sealed record StoredReleaseBranch(string Release, string Branch, string BaseBranch);
 
@@ -256,6 +266,138 @@ public sealed class IntegrationService(
         }
 
         return branch;
+    }
+
+    /// <summary>The commits recorded when tasks were merged into the stored project-level branch. Needs no git or config.</summary>
+    public static IReadOnlyList<string> StoredMergeCommits(Workspace.Workspace workspace, string projectKey)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => r.GetString(0),
+            "SELECT m.commit_sha FROM pool_integration_merges m JOIN pool_integration i ON i.project_key = m.project_key AND i.branch = m.branch WHERE m.project_key = $k", ("$k", projectKey));
+    }
+
+    /// <summary>
+    /// How far the stored integration branch is behind its base branch (task 872). Null when integration is off, there is no
+    /// branch, the branch or the base is gone, or the branch holds everything the base has. Read only; nothing is merged.
+    /// </summary>
+    public async Task<IntegrationStaleness?> StalenessAsync(CancellationToken ct)
+    {
+        if (!Enabled || CurrentBranch() is not { } branch)
+        {
+            return null;
+        }
+
+        var merged = Info().Merges.Select(m => m.Commit).ToList();
+        return await StalenessAsync(git, config.Remote, branch, BaseBranch, merged, CommandSuffix, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The same check for a caller that has only the stored branch (doctor). <paramref name="mergedCommits"/> are the commits the
+    /// pool recorded when it merged tasks into the branch: when every one of them is already in the base branch, the branch is
+    /// left over from an earlier cycle.
+    /// </summary>
+    public static async Task<IntegrationStaleness?> StalenessAsync(GitClient git, string remote, string branch, string baseBranch, IReadOnlyList<string> mergedCommits, string commandSuffix, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(git);
+        if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false)
+            || (await git.ResolveBaseAsync(baseBranch, remote, ct).ConfigureAwait(false))?.Branch?.Commit is not { } baseCommit)
+        {
+            return null;
+        }
+
+        var behind = await git.CountCommitsAsync("refs/heads/" + branch, baseCommit, ct).ConfigureAwait(false);
+        if (behind == 0)
+        {
+            return null;
+        }
+
+        var leftOver = mergedCommits.Count > 0;
+        foreach (var commit in mergedCommits)
+        {
+            if (!await git.IsAncestorAsync(commit, baseCommit, ct).ConfigureAwait(false))
+            {
+                leftOver = false;
+                break;
+            }
+        }
+
+        return new IntegrationStaleness(branch, baseBranch, behind, leftOver, commandSuffix);
+    }
+
+    /// <summary>
+    /// Merges the base branch into the integration branch, on a detached checkout with the usual build and test check, and moves
+    /// the branch only when the check passed. A conflict or a failed check leaves the branch as it was.
+    /// </summary>
+    public async Task<IntegrationResult> CatchUpAsync(CancellationToken ct)
+    {
+        var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
+        Guard(branch);
+        if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
+        {
+            throw new GitException($"The integration branch \"{branch}\" does not exist in git.");
+        }
+
+        var baseCommit = (await git.ResolveBaseAsync(BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit
+            ?? throw new GitException($"The base branch \"{BaseBranch}\" does not exist, so it cannot be merged into {branch}.");
+        await _mergeGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var worktree = Path.Combine(worktreeRoot, WorktreeName);
+            await RemoveAsync(worktree).ConfigureAwait(false);
+            if (await BusyFolderAsync(branch, ct).ConfigureAwait(false) is { } checkout)
+            {
+                throw new IntegrationBranchBusyException(branch, checkout);
+            }
+
+            var before = await git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+            if (await git.IsAncestorAsync(baseCommit, before, ct).ConfigureAwait(false))
+            {
+                return new IntegrationResult(true, $"{branch} already contains {BaseBranch}; nothing to merge.");
+            }
+
+            var behind = await git.CountCommitsAsync(before, baseCommit, ct).ConfigureAwait(false);
+            await git.AddDetachedWorktreeAsync(worktree, before, ct).ConfigureAwait(false);
+            try
+            {
+                var (head, conflicts) = await git.MergeNoFastForwardWithConflictsAsync(worktree, baseCommit, $"chore: merge {BaseBranch} into {branch}", ct).ConfigureAwait(false);
+                if (head is null)
+                {
+                    var named = conflicts.Count > 0 ? $" Conflicting files: {string.Join(", ", conflicts)}." : string.Empty;
+                    return new IntegrationResult(false, $"{BaseBranch} conflicts with what is already in {branch}.{named} {branch} is unchanged. A person has to resolve it.") { ConflictFiles = conflicts };
+                }
+
+                var (ok, message) = await _verify(worktree, ct).ConfigureAwait(false);
+                if (!ok)
+                {
+                    (bool Ok, string Message) retry;
+                    try
+                    {
+                        retry = await VerifyFreshAsync(head, ct).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+                    {
+                        retry = (false, $"The retry on a fresh checkout could not run: {ex.Message}");
+                    }
+
+                    if (!retry.Ok)
+                    {
+                        var errors = FirstErrorLines(message);
+                        return new IntegrationResult(false, $"Build or tests failed after merging {BaseBranch} into {branch}; the merge was undone. {Facts.GateTimeout.Reason(message) ?? (errors.Length > 0 ? errors : message)}");
+                    }
+                }
+
+                await git.MoveBranchAsync(branch, head, before, ct).ConfigureAwait(false);
+                return new IntegrationResult(true, $"Merged {BaseBranch} ({behind} commit(s)) into {branch} as {Short(head)}.");
+            }
+            finally
+            {
+                await RemoveAsync(worktree).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _mergeGate.Release();
+        }
     }
 
     // Created here, like the run log table, so no numbered migration is needed. A row means: the carry of this branch has not finished.

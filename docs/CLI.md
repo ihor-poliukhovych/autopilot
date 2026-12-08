@@ -218,6 +218,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool integration review` | Record the current head commit of the integration branch (and final PR) as the one you review, and print it. The merge is bound to this commit. |
 | `autopilot pool integration merge` | Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit). Refuses when anything changed since the review. |
 | `autopilot pool integration new` | Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch. |
+| `autopilot pool integration catch-up` | Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes. `pool run`, triage and `doctor` warn when the branch is behind its base and name this command. |
 | `autopilot job` | Background implement jobs started with 'autopilot implement <id> --detach'. |
 | `autopilot job list` | List the jobs, newest first. |
 | `autopilot job show` | Show one job. |
