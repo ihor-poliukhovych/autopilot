@@ -2463,27 +2463,14 @@ button.more { font-size: 12px; }
   .hdr-state:not([hidden]) + .header-live:not([hidden]) { padding-left: 0; border-left: 0; margin-left: 0; }
 }
 
-/* Decisions page: the Knowledge layout with a 420px list column; the rows carry number, title, status chip and date. */
-.dec-layout { --left-col: 420px; grid-template-columns: var(--left-col) minmax(0, 1fr); }
-/* Task 859: the title, the record count, and "+ New decision" at the right end of the panel title. */
-.dec-layout .kb-head { display: flex; align-items: center; gap: var(--sp-8); }
-.dec-layout .kb-head-actions { margin-left: auto; }
-@media (max-width: 900px) { .dec-layout { grid-template-columns: minmax(0, 1fr); } }
-.dec-filters { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--sp-6); padding: var(--sp-8) var(--sp-10); border-bottom: 1px solid var(--line); }
-.dec-rows { list-style: none; margin: 0; padding: 0; }
-.dec-rows li + li { border-top: 1px solid var(--line); }
-.dec-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--sp-2) var(--sp-8); width: 100%; min-height: var(--h-control); padding: var(--sp-6) var(--sp-10); text-align: left; border: 0; border-left: 3px solid transparent; border-radius: 0; background: none; color: var(--text); font: inherit; cursor: pointer; }
-.dec-row:hover { background: var(--raised); }
-.dec-row.selected { background: var(--sel); border-left-color: var(--blue); }
-.dec-row:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-.dec-num { color: var(--muted); font-size: var(--fs-sm); }
-.dec-title { font-weight: 600; overflow-wrap: anywhere; }
-.dec-meta { grid-column: 2; display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; }
-.dec-none { padding: var(--sp-10); margin: 0; }
-.dec-changes { padding: var(--sp-10) var(--sp-12); display: grid; gap: var(--sp-6); }
-.dec-changes h2 { margin: 0; font-size: var(--fs-lg); }
-.dec-changes p { margin: 0; }
-.dec-changed { margin: 0; padding-left: var(--sp-16); overflow-wrap: anywhere; }
+/* Decisions group of the Knowledge page (task 832): "New decision" at the end of the group row, a status chip row under it. */
+.tree-group-act { margin-left: var(--sp-8); display: inline-flex; }
+.tree-group .tree-group-act .bt { text-transform: none; letter-spacing: normal; font-weight: 600; }
+.dec-chips { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); }
+.dec-chip { min-height: var(--h-control); padding: 0 var(--sp-8); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.dec-chip:hover { background: var(--raised); }
+.dec-chip.on { background: var(--sel); border-color: var(--blue); color: var(--text); font-weight: 600; }
+.dec-chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .kb-pending { display: grid; gap: var(--sp-6); padding: var(--sp-8) var(--sp-12); }
 .kb-pending p, .kb-pending ul { margin: 0; }
 .kb-pending ul { padding-left: var(--sp-16); overflow-wrap: anywhere; }

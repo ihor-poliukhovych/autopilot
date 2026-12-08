@@ -131,10 +131,14 @@ const sampleTree = {
     folder('docs/adr', [entry('docs/adr/0001-storage.md', 'Store tasks as files', 'adr')]),
   ],
 };
+const adrItem = { file: '0001-storage.md', number: '0001', title: 'Store tasks as files', status: 'accepted', statusKind: 'accepted', supersededBy: null, date: '2026-11-01' };
 const baseRoutes = () => ({
   'GET /projects/demo/kb/tree': () => [200, sampleTree],
   'GET /projects/demo/kb/proposals': () => [200, []],
   'POST /projects/demo/kb/starters': () => [200, { created: [] }],
+  // The records of docs/adr are drawn by the Decisions panel (task 832), which reads the decisions endpoints.
+  'GET /projects/demo/decisions': () => [200, { path: 'docs/adr', exists: true, items: [adrItem], changed: [] }],
+  'GET /projects/demo/decisions/record': () => [200, { ...adrItem, markdown: '# 0001. Store tasks as files\n', version: 'a1', missingHeadings: [], linkedFrom: [], linksTo: [] }],
 });
 const rowsOf = box => box.querySelectorAll('.tree-row');
 const part = (el, name) => el.querySelector(`[data-part="${name}"]`);
@@ -458,7 +462,7 @@ switch (scenario) {
     // decision records in docs/adr are read only
     rowsOf(part(view, 'kb-tree')).find(r => r.dataset.path === 'docs/adr/0001-storage.md').click();
     await tick();
-    const adrEditDisabled = part(view, 'kb-edit').disabled === true;
+    const adrEditDisabled = part(view, 'kb-edit') === null && part(view, 'dec-edit') !== null; // 832: a record has the Decisions reader, with its own Edit
     result = {
       loaded, dirtyState, askedOnLeave, keptEditor, conflictText, conflictKept, put, afterSave,
       newTitle, newState, slug, askedOnDiscard, post, afterCreate, adrEditDisabled,
@@ -1123,7 +1127,7 @@ switch (scenario) {
       // open the second source (a decision record): the reader shows it; Ask a question shows the answer again
       links[1].click();
       await tick();
-      const opened = { reader: part(view, 'kb-reader')?.getAttribute('data-path') ?? null, askGone: part(view, 'kb-ask') === null, address: addresses.at(-1), pressed: part(view, 'kb-ask-btn').getAttribute('aria-pressed') };
+      const opened = { reader: part(view, 'kb-reader')?.getAttribute('data-path') ?? (part(view, 'dec-reader') ? 'docs/adr/' + part(view, 'dec-reader').dataset.file : null), askGone: part(view, 'kb-ask') === null, address: addresses.at(-1), pressed: part(view, 'kb-ask-btn').getAttribute('aria-pressed') };
       part(view, 'kb-ask-btn').click();
       await tick();
       const back = { value: part(view, 'kb-ask-input').value, question: part(view, 'kb-ask-answer')?.querySelector('.kb-ask-q').textContent ?? null, sources: part(view, 'kb-ask').querySelectorAll('.kb-ask-src').length, calls: askCalls().length };

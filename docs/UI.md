@@ -96,6 +96,12 @@ A running card opens the live job (steps, latest output, *Stop*); a finished car
 
 **Projects.** The projects of the workspace, and *Add a project* (the wizard below).
 
+**Knowledge.** The knowledge base and the architecture decision records on one page (see
+[knowledge/ui/knowledge-page.md](knowledge/ui/knowledge-page.md)). The records are the *Decisions* group of the tree:
+*New decision* sits on the group row, a row of status chips (All, Accepted, Proposed, Superseded, Other) shows only while
+the group is open, and an open record has *Edit*, *Supersede* and *Delete*. There is no Decisions tab; the old
+addresses `#/p/<key>/decisions` and `#/p/<key>/decisions/<file>` open the Knowledge page with that group or record open.
+
 **Tasks.** One table, at most 1440px wide: Task (number, title, pool place, what it depends on),
 Triage (agent-ready, needs a person or not triaged, with a *stale* mark when the text changed after
 triage), Autopilot steps (the seven pipeline dots and the current step, for example "Merge · Review
