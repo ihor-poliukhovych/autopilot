@@ -1388,7 +1388,8 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="Stage">What the task does now (triage, implementer, reviewer round N, gate, merging); null when unknown.</param>
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
-public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null);
+/// <param name="StepText">What the running slot does now, e.g. "gate: test, 42 min (timeout 120 min)" (task 919); null when it has no stage.</param>
+public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, string? StepText = null);
 
 /// <summary>A task that ended a moment ago: "merged" or "report" (a research task). Running now keeps it as a done row for a while.</summary>
 public sealed record PoolFinishedView(string Id, string Title, string Outcome, DateTimeOffset At)
@@ -2091,7 +2092,7 @@ public sealed class PoolOperations(WebUiOptions options)
         });
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince, PoolSlotText.Describe(s, now)))],
             currentPause,
             parked,
             state.Decisions(50),

@@ -1273,6 +1273,7 @@ a.pool-chip { text-decoration: underline; }
 .pool-slot .id { font-size: 11.5px; }
 .pool-slot.done .ttl, .pool-slot.done .k { color: var(--muted); }
 .pool-slot .ttl { overflow: hidden; text-overflow: ellipsis; }
+.pool-slot .step-note { flex: none; color: var(--muted); font-size: 11px; }
 .pool-slot .num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; white-space: nowrap; }
 .pool-subs { display: flex; align-items: center; min-width: 0; }
 .pool-subs .dot { width: 8px; height: 8px; }

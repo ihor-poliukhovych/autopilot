@@ -612,6 +612,24 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_status_names_the_gate_step_and_its_minutes_of_a_running_slot()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.Beat(Environment.ProcessId, now);
+        state.SetSlot("7", "running", "slot 1", now.AddMinutes(-50));
+        state.SetStage("7", PoolStages.Gate, 1, now.AddMinutes(-45));
+        state.SetStep("7", new GateStepNote("test", now.AddMinutes(-42).AddSeconds(-5), 120));
+
+        var text = (await Cli("pool", "status", "--project", "demo")).Out;
+        var json = JsonDocument.Parse((await Cli("pool", "status", "--json", "--project", "demo")).Out).RootElement;
+
+        Assert.Contains("[gate: test, 42 min (timeout 120 min)]", text, StringComparison.Ordinal);
+        Assert.Equal("test", json.GetProperty("slots")[0].GetProperty("step").GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
     {
         using var repo = await AddProjectAsync();

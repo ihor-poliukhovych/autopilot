@@ -359,6 +359,45 @@ public sealed class PipelineTests
         }
     }
 
+    /// <summary>A collector that runs one "command" through the gate's progress, as the real one does.</summary>
+    private sealed class ProgressFacts : IGateFactsCollector
+    {
+        public string? FileDuringCommand { get; private set; }
+
+        public string? RunFolder { get; set; }
+
+        public Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
+        {
+            var progress = Autopilot.Core.Facts.GateProgress.Current!;
+            var started = progress.Started("gate-head", "test", "dotnet test", TimeSpan.FromMinutes(120));
+            // The line is in the run folder while the command still runs, not only after the gate.
+            FileDuringCommand = File.ReadAllText(Path.Combine(RunFolder!, "gate-progress.txt"));
+            progress.Ended("gate-head", "test", started, "ended with exit code 0");
+            return Task.FromResult(new GateInput([], new TestFacts(true, true, 1, 2, 0, "fake log"), evidence));
+        }
+    }
+
+    [Fact]
+    public async Task The_gate_appends_its_commands_to_the_run_folder_as_it_goes_and_reports_the_step()
+    {
+        using var repo = await CreateProjectAsync();
+        var facts = new ProgressFacts { RunFolder = ProjectPaths.RunFolder(repo.Root, "001") };
+        var pipeline = CreatePipeline(repo, ScriptedRunner(reviewerAsksForChanges: false), facts, PassWhenApproved);
+        var steps = new List<(string Id, Autopilot.Core.Facts.GateStepNote? Note)>();
+        pipeline.StepReporter = (id, note) => steps.Add((id, note));
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Contains("gate-head test started (limit 120 min): dotnet test", facts.FileDuringCommand, StringComparison.Ordinal);
+        Assert.DoesNotContain("ended with exit code", facts.FileDuringCommand, StringComparison.Ordinal);
+        var written = File.ReadAllText(Path.Combine(facts.RunFolder!, "gate-progress.txt"));
+        Assert.Contains("gate started on", written, StringComparison.Ordinal);
+        Assert.Contains("gate-head test ended with exit code 0 after 0 min", written, StringComparison.Ordinal);
+        Assert.Contains(steps, s => s.Id == "001" && s.Note is { Name: "test", LimitMinutes: 120 });
+        Assert.Null(steps[^1].Note);
+    }
+
     [Fact]
     public async Task Rejected_change_writes_REJECTED_md_and_keeps_the_branch()
     {

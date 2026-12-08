@@ -159,7 +159,8 @@ export function workingSlots(status) {
  */
 export function stageLine(slot, now = new Date()) {
   const stage = slot?.stage?.trim() || 'working';
-  const parts = [stage];
+  const step = slot?.step;
+  const parts = [step?.name ? `${stage}: ${step.name}` : stage];
   if (slot?.attempt != null) parts.push(`attempt ${slot.attempt}`);
   const inStage = minutesBetween(slot?.stageSince, now);
   if (inStage !== null) parts.push(`${elapsedText(inStage)} in this stage`);

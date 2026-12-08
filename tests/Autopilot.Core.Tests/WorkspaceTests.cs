@@ -243,9 +243,13 @@ public sealed class WorkspaceTests : IDisposable
         }
 
         var unknown = Workspace.Workspace.LatestVersion + 5;
+        long before;
         using (var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False"))
         {
             connection.Open();
+            using var rows = connection.CreateCommand();
+            rows.CommandText = "SELECT COUNT(*) FROM schema_version";
+            before = (long)rows.ExecuteScalar()!;
             Exec(connection, $"INSERT INTO schema_version (version, name, applied_at) VALUES ({unknown}, 'from-a-branch', 'x')");
         }
 
@@ -256,7 +260,7 @@ public sealed class WorkspaceTests : IDisposable
         check.Open();
         using var count = check.CreateCommand();
         count.CommandText = "SELECT COUNT(*) FROM schema_version";
-        Assert.Equal((long)Workspace.Workspace.LatestVersion + 1, (long)count.ExecuteScalar()!);
+        Assert.Equal(before + 1, (long)count.ExecuteScalar()!);
     }
 
     private static void Exec(SqliteConnection connection, string sql)

@@ -108,6 +108,67 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
+    public async Task Reports_the_start_command_and_end_of_each_gate_command_to_the_progress_in_scope()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        File.WriteAllText(Path.Combine(agentWorktree, "result.trx"), Trx(5, 0));
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "change");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        var lines = new List<string>();
+        var steps = new List<GateStepNote?>();
+
+        using (GateProgress.Begin(new GateProgress(lines.Add, steps.Add)))
+        {
+            await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+        }
+
+        Assert.Null(GateProgress.Current);
+        foreach (var label in new[] { "gate-base", "gate-head" })
+        {
+            Assert.Contains(lines, l => l.Contains($"{label} build started (limit 30 min): echo built", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains($"{label} build ended with exit code 0 after 0 min", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains($"{label} test started (limit 30 min): dotnet test", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains($"{label} test ended with exit code 0 after 0 min", StringComparison.Ordinal));
+        }
+
+        Assert.Equal(["build", "test"], steps.OfType<GateStepNote>().Select(n => n.Name).Distinct());
+        Assert.Null(steps[^1]);
+        Assert.Equal(steps.Count(n => n is null), steps.Count(n => n is not null));
+    }
+
+    [Fact]
+    public async Task Runs_without_progress_when_none_is_in_scope()
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test-that-must-not-run" },
+        };
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        Directory.CreateDirectory(Path.Combine(agentWorktree, "docs"));
+        File.WriteAllText(Path.Combine(agentWorktree, "docs", "A.md"), "text\n");
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "docs");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.True(input.Tests.BuildSucceeded);
+    }
+
+    [Fact]
     public async Task A_docs_only_change_with_scope_affected_builds_base_and_head_and_runs_no_tests()
     {
         using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));

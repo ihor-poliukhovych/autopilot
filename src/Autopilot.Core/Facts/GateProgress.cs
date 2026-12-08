@@ -1,0 +1,63 @@
+using System.Globalization;
+
+namespace Autopilot.Core.Facts;
+
+/// <summary>
+/// Where the merge gate reports what it is doing while it runs (task 919): a line for the task's run log at the start
+/// and the end of each command, and the step a slot shows in <c>pool status</c>. The gate sets it for the task it
+/// runs (<see cref="Begin"/>) and <see cref="GateFactsCollector"/> reads it, so the facts collector keeps its interface.
+/// </summary>
+public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null)
+{
+    private static readonly AsyncLocal<GateProgress?> Scope = new();
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+
+    /// <summary>The progress of the gate running in this flow of execution; null when there is none.</summary>
+    public static GateProgress? Current => Scope.Value;
+
+    /// <summary>Makes <paramref name="progress"/> the current one until the result is disposed.</summary>
+    public static IDisposable Begin(GateProgress progress)
+    {
+        var before = Scope.Value;
+        Scope.Value = progress;
+        return new Restore(before);
+    }
+
+    /// <summary>A command starts: one line with the time, the command and its limit, and the step the slot shows.</summary>
+    public DateTimeOffset Started(string label, string step, string command, TimeSpan limit)
+    {
+        var now = _clock.GetUtcNow();
+        Write($"{Stamp(now)} {label} {step} started (limit {Minutes(limit)} min): {command}");
+        reportStep(new GateStepNote(step, now, (int)Math.Ceiling(limit.TotalMinutes)));
+        return now;
+    }
+
+    /// <summary>The command ended: one line with the outcome and how long it took.</summary>
+    public void Ended(string label, string step, DateTimeOffset started, string outcome)
+    {
+        var now = _clock.GetUtcNow();
+        Write($"{Stamp(now)} {label} {step} {outcome} after {Minutes(now - started)} min");
+        reportStep(null);
+    }
+
+    /// <summary>Any other line for the gate log (a skipped step, a wait).</summary>
+    public void Note(string text) => Write($"{Stamp(_clock.GetUtcNow())} {text}");
+
+    private void Write(string line)
+    {
+        try { writeLog(line); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static string Stamp(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+
+    private static string Minutes(TimeSpan span) => string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, (int)Math.Round(span.TotalMinutes))}");
+
+    private sealed class Restore(GateProgress? before) : IDisposable
+    {
+        public void Dispose() => Scope.Value = before;
+    }
+}
+
+/// <summary>The command the gate runs now: its short name ("build", "test"), when it started and the minutes it may take.</summary>
+public sealed record GateStepNote(string Name, DateTimeOffset Since, int LimitMinutes);

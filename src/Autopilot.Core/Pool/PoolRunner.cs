@@ -240,6 +240,18 @@ public sealed class PoolRunner(
         }
     }
 
+    /// <summary>Writes the command the gate of a running task executes now (task 919); null when it ended. A failing state write never stops the task.</summary>
+    public void ReportStep(string workItemId, Facts.GateStepNote? step)
+    {
+        try
+        {
+            _options.State?.SetStep(workItemId, step);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
     /// <summary>The id of the pool run in progress (or the last one). Steps of task runs are stored under it.</summary>
     public string? CurrentRunId { get; private set; }
 
