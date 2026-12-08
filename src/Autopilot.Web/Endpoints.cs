@@ -305,7 +305,7 @@ internal static class Endpoints
         });
         tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
             new { labels = await t.VerifyAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false) });
-        tasks.MapPost("/{id}/start", (string key, string id, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id));
+        tasks.MapPost("/{id}/start", (string key, string id, TaskStartBody? b, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id, b?.NoPublish is true));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
         tasks.MapPost("/{number:int}/answer", (string key, int number, TextBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

@@ -264,6 +264,9 @@ public sealed record InboxAnsweredItem(long Id, string WorkItemId, string Title,
 /// <summary>What "Save and continue" did: the task with its answer, whether it is in the pool, and the triage job if one started.</summary>
 public sealed record AnswerContinueView(TaskDetailView Task, bool InPool, JobRecord? TriageJob, string? Note);
 
+/// <summary>The optional body of a task start: <c>noPublish</c> keeps the draft local (the CLI's <c>--no-publish</c>).</summary>
+public sealed record TaskStartBody(bool? NoPublish = null);
+
 /// <summary>Tasks: lists, local task changes, starting a run. Every method is one call into the core.</summary>
 public sealed class TaskOperations(WebUiOptions options)
 {
@@ -698,8 +701,8 @@ public sealed class TaskOperations(WebUiOptions options)
         return Prune(nodes);
     }
 
-    /// <summary>Starts one implement job in the background. Refused while another run holds the project.</summary>
-    public JobRecord Start(ProjectScope scope, string id)
+    /// <summary>Starts one implement job in the background. Refused while another run holds the project. <paramref name="noPublish"/> keeps the draft local.</summary>
+    public JobRecord Start(ProjectScope scope, string id, bool noPublish = false)
     {
         if (!ProjectPaths.IsValidId(id))
         {
@@ -716,7 +719,7 @@ public sealed class TaskOperations(WebUiOptions options)
             id,
             options.Launcher,
             options.Program.File,
-            jobId => [.. options.Program.Arguments, "implement", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
+            jobId => [.. options.Program.Arguments, "implement", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root, .. (noPublish ? new[] { "--no-publish" } : [])],
             scope.Project.RepositoryFolder);
     }
 

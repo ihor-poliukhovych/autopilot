@@ -675,10 +675,10 @@ export async function startTriage(button, key, id, after) {
 }
 
 /** Starts the implement job of one task (the CLI's `implement <id>`); the page follows the job on the steps. The server refuses a second start. */
-export async function startImplement(button, key, id, after) {
+export async function startImplement(button, key, id, after, { noPublish = false } = {}) {
   await busy(button, async () => {
     try {
-      await post(`${base(key)}/tasks/${encodeURIComponent(id)}/start`);
+      await post(`${base(key)}/tasks/${encodeURIComponent(id)}/start`, noPublish ? { noPublish: true } : undefined);
       toast('Implementation started. Follow it on the steps.');
     } catch (e) { toast(e.message, true); }
     if (after) await after();

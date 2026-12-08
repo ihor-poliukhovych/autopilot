@@ -215,6 +215,23 @@ public sealed class BackendCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Detached_implement_passes_source_and_no_publish_to_the_job()
+    {
+        using var repo = await AddProjectAsync();
+
+        Assert.Equal(0, (await RunAsync("implement", "1", "--source", "local", "--no-publish", "--detach", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync("implement", "2", "--detach", "--project", "demo")).Exit);
+
+        var withOptions = _launcher.Launched[0].Args;
+        var source = withOptions.ToList().IndexOf("--source");
+        Assert.True(source >= 0);
+        Assert.Equal("local", withOptions[source + 1]);
+        Assert.Contains("--no-publish", withOptions);
+        Assert.DoesNotContain("--source", _launcher.Launched[1].Args);
+        Assert.DoesNotContain("--no-publish", _launcher.Launched[1].Args);
+    }
+
+    [Fact]
     public async Task A_triage_job_that_cannot_run_ends_failed_with_the_reason()
     {
         using var repo = await AddProjectAsync();

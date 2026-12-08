@@ -26,6 +26,7 @@ autopilot task add "title"          # tasks inside Autopilot, no tracker needed 
 autopilot ado import --project shop # bring Azure DevOps work items in as local tasks (read only; --dry-run first)
 autopilot intake github --project shop --once   # GitHub issues become Inbox tasks (only the import; the built-in automation github-intake also triages, GITHUB-INTAKE.md)
 autopilot implement 12 --detach     # run in the background; then: job list | job show <id> --log | job cancel <id>
+autopilot implement 12 --no-publish  # keep the draft local even with a tracker publisher; the task is still read from the tracker
 autopilot schedule set --at 02:30 --yes   # night run (Task Scheduler on Windows, crontab elsewhere)
 autopilot stats                     # how often a person agreed with the gate (record it: autopilot decide <run> merged)
 ```
