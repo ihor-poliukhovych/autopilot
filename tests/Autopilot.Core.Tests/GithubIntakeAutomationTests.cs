@@ -1,0 +1,246 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Intake;
+using Autopilot.Core.Knowledge;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Scheduling;
+using Autopilot.Core.Tasks;
+using Autopilot.Core.Workspace;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>#891: the GitHub intake as its own automation. GitHub, triage and the pool master are fakes; the workspace is a temp folder.</summary>
+public sealed class GithubIntakeAutomationTests : IDisposable
+{
+    private const string Repo = "acme/widgets";
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly LocalTaskService _tasks;
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero));
+    private readonly List<GitHubIssue> _issues = [];
+    private readonly Dictionary<string, string> _triage = [];
+    private readonly List<string> _triaged = [];
+
+    public GithubIntakeAutomationTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        var repo = Path.Combine(_temp, "repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        new ProjectRegistry(_workspace).Add(new NewProject("shop", repo));
+        _tasks = new LocalTaskService(_workspace, "shop");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private sealed class Reader(List<GitHubIssue> issues) : IGitHubIssueReader
+    {
+        public Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<GitHubIssue>>([.. issues]);
+    }
+
+    private static GitHubIssue Issue(int n) => new(n, "Bug " + n, "It breaks.", ["bug"], $"https://github.com/{Repo}/issues/{n}", "someone");
+
+    private static GithubIntakeConfig On() => new() { Enabled = true, Repository = Repo };
+
+    private Task<IReadOnlyList<WorkItemListEntry>> List(CancellationToken ct)
+    {
+        IReadOnlyList<WorkItemListEntry> entries =
+        [
+            .. _tasks.List(includeClosed: false).Select(t => new WorkItemListEntry(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), t.Title, null, null, null,
+                _triage.TryGetValue(t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), out var label)
+                    ? new TriageSummary(label, "low", "r", _clock.GetUtcNow(), false) : null,
+                null, new PoolService(_workspace, "shop").List().Any(p => p.WorkItemId == t.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)), null, t.Labels)),
+        ];
+        return Task.FromResult(entries);
+    }
+
+    private GithubIntakeAutomation Automation(IAgentRunBudget? budget = null, Func<IReadOnlyList<IntakePoolItem>, Func<string?, string, string?>, CancellationToken, Task<IReadOnlyList<PoolDecision>>>? decide = null) =>
+        new(_tasks, new Reader(_issues), List, (id, _) =>
+        {
+            _triaged.Add(id);
+            _triage[id] = id == "1" ? "agent-ready" : "needs-human";
+            return Task.FromResult(true);
+        }, budget ?? new CountingAgentRunBudget(100), decide, clock: _clock);
+
+    [Fact]
+    public async Task A_new_issue_becomes_a_task_and_is_triaged_without_any_pool()
+    {
+        _issues.Add(Issue(41));
+
+        var report = await Automation().RunAsync(On(), default);
+
+        Assert.Single(report.Created);
+        Assert.Equal([report.Created[0].ToString(System.Globalization.CultureInfo.InvariantCulture)], _triaged);
+        Assert.True(report.HasNews);
+        Assert.Empty(report.AddedToPool);
+    }
+
+    [Fact]
+    public async Task A_repeat_run_creates_no_duplicate_and_does_not_triage_again_and_leaves_no_report()
+    {
+        _issues.Add(Issue(41));
+        await Automation().RunAsync(On(), default);
+
+        var second = await Automation().RunAsync(On(), default);
+
+        Assert.Single(_tasks.List(includeClosed: true));
+        Assert.Single(_triaged);
+        Assert.False(second.HasNews);
+        Assert.StartsWith(GithubIntakeAutomationReport.NothingNew, second.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_earlier_imported_task_that_is_still_untriaged_is_triaged_by_the_next_run()
+    {
+        _issues.Add(Issue(41));
+        await new GitHubIntakeService(_tasks, new Reader(_issues), _clock).RunAsync(On(), default);
+
+        var report = await Automation().RunAsync(On(), default);
+
+        Assert.Empty(report.Created);
+        Assert.Single(report.Triaged);
+        Assert.True(report.HasNews);
+    }
+
+    [Fact]
+    public async Task The_agent_run_budget_stops_the_triage_and_leaves_the_rest_for_the_next_run()
+    {
+        _issues.AddRange([Issue(41), Issue(42), Issue(43)]);
+
+        var report = await Automation(new CountingAgentRunBudget(1)).RunAsync(On(), default);
+
+        Assert.Single(report.Triaged);
+        Assert.Equal(2, report.TriageLeft);
+        Assert.NotNull(report.StoppedBecause);
+        var next = await Automation(new CountingAgentRunBudget(5)).RunAsync(On(), default);
+        Assert.Equal(2, next.Triaged.Count);
+        Assert.Equal(3, _triaged.Count);
+    }
+
+    [Fact]
+    public async Task Without_a_decision_step_no_task_joins_the_pool_and_the_report_says_it_waits()
+    {
+        _issues.Add(Issue(41));
+
+        var report = await Automation().RunAsync(On(), default);
+
+        Assert.Empty(new PoolService(_workspace, "shop").List());
+        Assert.Contains("wait in the Inbox", report.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Only_agent_ready_tasks_go_to_the_decision_step()
+    {
+        _issues.AddRange([Issue(41), Issue(42)]);
+        IReadOnlyList<IntakePoolItem>? seen = null;
+
+        await Automation(decide: (items, _, _) => { seen = items; return Task.FromResult<IReadOnlyList<PoolDecision>>([]); }).RunAsync(On(), default);
+
+        Assert.Equal(["1"], seen!.Select(i => i.Id));
+    }
+
+    [Fact]
+    public async Task A_read_error_is_a_failed_report_and_changes_nothing()
+    {
+        var report = await new GithubIntakeAutomation(_tasks, new Reader(_issues), List, (_, _) => Task.FromResult(true), new CountingAgentRunBudget(5), null, clock: _clock)
+            .RunAsync(new GithubIntakeConfig { Enabled = true, Repository = "not a repo" }, default);
+
+        Assert.False(report.Succeeded);
+        Assert.Empty(_tasks.List(includeClosed: true));
+    }
+
+    [Fact]
+    public void The_pool_run_has_no_intake_option()
+    {
+        Assert.Null(typeof(PoolRunOptions).GetProperty("Intake"));
+    }
+
+    // ---------- the pool decision ----------
+
+    private (PoolStateStore State, PoolService Pool) Pool(bool autopilotMode)
+    {
+        var state = new PoolStateStore(_workspace, "shop");
+        new WorkspaceSettings(_workspace).SetAutopilotMode(autopilotMode);
+        return (state, new PoolService(_workspace, "shop"));
+    }
+
+    private static MasterAnswer Pick(int option) => new(true, option, string.Empty, "Small and clear.", PoolCategories.Other, true);
+
+    [Fact]
+    public async Task With_autopilot_mode_on_the_master_decision_is_recorded_and_undo_takes_the_task_out_of_the_pool()
+    {
+        var (state, pool) = Pool(true);
+        var config = new PoolConfig { Unattended = true, Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        var master = new FakeMaster { Answer = _ => Pick(1) };
+        var review = new IntakePoolReview(state, pool, () => config, _clock, master);
+
+        var made = await review.RunAsync([new IntakePoolItem("1", "Bug", "text")], (_, _) => null, new PoolDecisionLimit(() => config.Master, state, _clock), default);
+
+        var decision = Assert.Single(made);
+        Assert.Equal(DecisionKinds.IntakeEntry, decision.Kind);
+        Assert.Equal("1", Assert.Single(pool.List()).WorkItemId);
+        Assert.True(SelfAnsweredAudit.Undo(state, pool, _tasks, decision.Id, "me", _clock.GetUtcNow()));
+        Assert.Empty(pool.List());
+        Assert.NotNull(state.Decision(decision.Id)!.RevertedAt);
+        // Decided once: not asked again, even after the undo.
+        await review.RunAsync([new IntakePoolItem("1", "Bug", "text")], (_, _) => null, new PoolDecisionLimit(() => config.Master, state, _clock), default);
+        Assert.Single(master.Asked);
+    }
+
+    [Fact]
+    public async Task With_autopilot_mode_off_the_master_is_not_asked_and_nothing_joins_the_pool()
+    {
+        var (state, pool) = Pool(false);
+        var config = new PoolConfig { Unattended = false, Master = new PoolMasterConfig { AnswerHumanQuestions = false } };
+        var master = new FakeMaster { Answer = _ => Pick(1) };
+
+        var made = await new IntakePoolReview(state, pool, () => config, _clock, master)
+            .RunAsync([new IntakePoolItem("1", "Bug", "text")], (_, _) => null, new PoolDecisionLimit(() => config.Master, state, _clock), default);
+
+        Assert.Empty(made);
+        Assert.Empty(master.Asked);
+        Assert.Empty(pool.List());
+    }
+
+    // ---------- the Inbox report ----------
+
+    [Fact]
+    public void A_run_with_news_leaves_one_report_item_and_a_run_with_nothing_new_leaves_none()
+    {
+        var store = new PromptScheduleStore(_workspace, "shop");
+        store.Add(new PromptSchedule(ScheduleKinds.GithubIntakeId, "GitHub issue intake", "Built-in.", "daily", "00:00") { Kind = ScheduleKinds.GithubIntake, EveryMinutes = 30 });
+
+        var news = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
+        store.FinishRun(news.Id, PromptRunStates.Done, "1 issues read, 1 tasks created (#5), 1 triaged (0 agent-ready, 1 needs-human), 0 put into the pool.", null);
+        var item = Assert.Single(ScheduleInbox.Entries(store));
+        Assert.True(item.IsReport);
+        Assert.Contains("1 tasks created", item.Title, StringComparison.Ordinal);
+
+        var quiet = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
+        store.FinishRun(quiet.Id, PromptRunStates.Done, "Nothing new: 1 issues read, 1 already imported.", null);
+        Assert.Empty(ScheduleInbox.Entries(store));
+    }
+
+    [Fact]
+    public void A_built_in_automation_stores_its_interval_and_runs_every_n_minutes()
+    {
+        var store = new PromptScheduleStore(_workspace, "shop");
+        store.Add(new PromptSchedule(ScheduleKinds.GithubIntakeId, "GitHub issue intake", "Built-in.", "daily", "00:00") { Kind = ScheduleKinds.GithubIntake, EveryMinutes = 30 });
+
+        var stored = store.Get(ScheduleKinds.GithubIntakeId)!;
+
+        Assert.Equal(30, stored.EveryMinutes);
+        Assert.Equal("every 30 min", stored.When);
+        Assert.Throws<WorkspaceException>(() => store.Add(new PromptSchedule("x", "X", "p", "daily", "08:00") { EveryMinutes = 30 }));
+    }
+}

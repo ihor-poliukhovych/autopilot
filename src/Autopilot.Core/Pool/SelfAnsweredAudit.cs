@@ -56,6 +56,11 @@ public static class SelfAnsweredAudit
             return ProcessImprovementReview.Undo(state, pool, decision, at);
         }
 
+        if (decision.Kind == DecisionKinds.IntakeEntry)
+        {
+            return IntakePoolReview.Undo(state, pool, decision, at);
+        }
+
         if (decision.Kind == DecisionKinds.Signal)
         {
             return TaskSignalActor.Undo(state, pool, decision, at);

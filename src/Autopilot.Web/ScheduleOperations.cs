@@ -175,14 +175,57 @@ public sealed class ScheduleOperations(WebUiOptions options)
 
     public async Task<object> SetEnabledAsync(ProjectScope scope, string id, bool enabled, CancellationToken ct)
     {
-        if (Store(scope).Get(id) is null)
+        var schedule = Store(scope).Get(id) ?? throw NotFound(scope, id);
+        if (schedule.Kind == ScheduleKinds.GithubIntake)
         {
-            throw NotFound(scope, id);
+            // The automation exists while intake.github.enabled is true: its switch and the setting are one.
+            scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["intake"] = new System.Text.Json.Nodes.JsonObject { ["github"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = enabled } } });
         }
 
         await Jobs(scope).SetEnabledAsync(id, enabled, ct).ConfigureAwait(false);
         return Get(scope, id);
     }
+
+    /// <summary>
+    /// Keeps the built-in GitHub intake automation in step with <c>intake.github</c> (ADR 0100): switched on, it is created (or
+    /// updated to the interval) and its job installed; switched off, its job is removed and it stays off in the list.
+    /// </summary>
+    public async Task SyncGithubIntakeAsync(ProjectScope scope, bool enabled, int intervalMinutes, CancellationToken ct)
+    {
+        var current = Store(scope).Get(ScheduleKinds.GithubIntakeId);
+        if (current is not null && current.Kind != ScheduleKinds.GithubIntake)
+        {
+            return; // a schedule of the person's own that uses the id
+        }
+
+        var every = Math.Clamp(intervalMinutes, ScheduleKinds.MinEveryMinutes, ScheduleKinds.MaxEveryMinutes);
+        if (current is null)
+        {
+            if (enabled)
+            {
+                await Jobs(scope).AddAsync(new PromptSchedule(ScheduleKinds.GithubIntakeId, "GitHub issue intake", GithubIntakeText, ScheduleRepeats.Daily, "00:00")
+                {
+                    Kind = ScheduleKinds.GithubIntake,
+                    EveryMinutes = every,
+                    TimeLimitMinutes = 30,
+                    Enabled = true,
+                }, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (enabled)
+        {
+            await Jobs(scope).UpdateAsync(current with { EveryMinutes = every, Enabled = true }, ct).ConfigureAwait(false);
+        }
+        else if (current.Enabled)
+        {
+            await Jobs(scope).SetEnabledAsync(current.Id, false, ct).ConfigureAwait(false);
+        }
+    }
+
+    private const string GithubIntakeText = "Built-in automation. Each run reads the open GitHub issues with the configured labels and creates tasks, triages the new and the still untriaged from-github tasks, and in Autopilot mode lets the pool master decide pool entry (with Undo). It leaves one Inbox report when it found something. Settings, section Tasks and tracker, holds the repository, labels and interval.";
 
     /// <summary>
     /// Starts <c>schedule run &lt;id&gt;</c> in the background, like the Pool page starts <c>pool run</c>. The process creates the
@@ -281,6 +324,8 @@ public sealed class ScheduleOperations(WebUiOptions options)
                 date = s.Date,
                 when = s.When,
                 trigger = s.IsEvent ? "event" : s.IsOnce ? "once" : "schedule",
+                kind = s.Kind,
+                everyMinutes = s.EveryMinutes,
                 why = s.Why,
                 nextStep = s.NextStep,
                 eventKind = s.EventKind,

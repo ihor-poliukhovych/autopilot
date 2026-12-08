@@ -32,6 +32,11 @@ public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler sch
             return null; // an event automation has no time of its own
         }
 
+        if (schedule.EveryMinutes is { } every)
+        {
+            return now.AddMinutes(every); // the scheduler's own clock decides the exact minute
+        }
+
         zone ??= TimeZoneInfo.Local;
         var local = TimeZoneInfo.ConvertTime(now, zone);
         if (!TimeOnly.TryParseExact(schedule.At, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
@@ -75,7 +80,7 @@ public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler sch
     public Task InstallAsync(PromptSchedule schedule, CancellationToken ct) =>
         schedule.IsEvent
             ? Task.CompletedTask // an event automation has no time of its own: `schedule tick` starts it
-            : scheduler.InstallAsync(new ScheduledJob(JobName(projectKey, schedule.Id), schedule.At, Command(schedule)) { Repeat = schedule.Repeat, Date = schedule.Date }, ct);
+            : scheduler.InstallAsync(new ScheduledJob(JobName(projectKey, schedule.Id), schedule.At, Command(schedule)) { Repeat = schedule.Repeat, Date = schedule.Date, EveryMinutes = schedule.EveryMinutes }, ct);
 
     public Task<bool> RemoveAsync(string id, CancellationToken ct) => scheduler.RemoveAsync(JobName(projectKey, id), ct);
 

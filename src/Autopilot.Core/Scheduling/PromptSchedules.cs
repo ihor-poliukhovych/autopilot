@@ -50,6 +50,14 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
     /// <summary>When a once-only automation ran and turned itself off; null until then.</summary>
     public DateTimeOffset? RanAt { get; init; }
 
+    /// <summary>One of <see cref="ScheduleKinds"/> for a built-in automation that runs Autopilot's own code instead of an agent prompt, else null.</summary>
+    public string? Kind { get; init; }
+
+    /// <summary>A built-in automation that repeats every this many minutes (5 to 1440) instead of at a time of day; null otherwise.</summary>
+    public int? EveryMinutes { get; init; }
+
+    public bool IsBuiltIn => Kind is not null;
+
     public bool IsEvent => EventKind is not null;
 
     public bool IsOnce => EventKind is null && Repeat == ScheduleRepeats.None;
@@ -70,6 +78,11 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
                 };
             }
 
+            if (EveryMinutes is { } every)
+            {
+                return every >= 60 && every % 60 == 0 ? $"every {every / 60} h" : $"every {every} min";
+            }
+
             switch (Repeat)
             {
                 case ScheduleRepeats.Daily:
@@ -86,6 +99,22 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
             return $"{string.Join(", ", days)} {At}";
         }
     }
+}
+
+/// <summary>The built-in automations: they run Autopilot's own code, not an agent prompt (ADR 0100).</summary>
+public static class ScheduleKinds
+{
+    /// <summary>The GitHub issue intake: import, triage, a pool decision and one Inbox report per run.</summary>
+    public const string GithubIntake = "github-intake";
+
+    /// <summary>The id of the one schedule of that kind in a project.</summary>
+    public const string GithubIntakeId = "github-intake";
+
+    public const int MinEveryMinutes = 5;
+
+    public const int MaxEveryMinutes = 1440;
+
+    public static IReadOnlyList<string> All { get; } = [GithubIntake];
 }
 
 /// <summary>The states of a run of a prompt schedule.</summary>
@@ -145,7 +174,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     private const string ScheduleColumns =
-        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at";
+        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes";
 
     private const string RunColumns = "id, schedule_id, started_at, finished_at, state, summary, cost_usd, log_path, scheduled";
 
@@ -161,6 +190,8 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("prompt_schedules", "event_label", "TEXT NULL"),
         ("prompt_schedules", "ran_at", "TEXT NULL"),
         ("prompt_runs", "once_key", "TEXT NULL"),
+        ("prompt_schedules", "kind", "TEXT NULL"),
+        ("prompt_schedules", "every_minutes", "INTEGER NULL"),
     ];
 
     private const string CreateTables = """
@@ -217,9 +248,20 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             throw new WorkspaceException("A schedule needs a name.");
         }
 
-        if (string.IsNullOrWhiteSpace(schedule.Prompt))
+        if (schedule.Kind is not null && !ScheduleKinds.All.Contains(schedule.Kind))
+        {
+            throw new WorkspaceException($"\"{schedule.Kind}\" is not a built-in automation. Use {string.Join(", ", ScheduleKinds.All)}.");
+        }
+
+        // A built-in automation runs code, not a prompt: its prompt is only the text the page shows.
+        if (schedule.Kind is null && string.IsNullOrWhiteSpace(schedule.Prompt))
         {
             throw new WorkspaceException("A schedule needs a prompt.");
+        }
+
+        if (schedule.EveryMinutes is { } every && (schedule.Kind is null || every is < ScheduleKinds.MinEveryMinutes or > ScheduleKinds.MaxEveryMinutes))
+        {
+            throw new WorkspaceException($"Only a built-in automation repeats every N minutes, and N is {ScheduleKinds.MinEveryMinutes} to {ScheduleKinds.MaxEveryMinutes}.");
         }
 
         var isEvent = schedule.EventKind is not null;
@@ -284,7 +326,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         try
         {
             Db.Execute(connection,
-                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran)",
+                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every)",
                 Parameters(valid));
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -304,7 +346,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         using var connection = Open();
         Db.Execute(connection,
             "UPDATE prompt_schedules SET name = $name, prompt = $prompt, repeat = $repeat, at_time = $at, run_date = $date, model = $model, time_limit_minutes = $limit, "
-            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel "
+            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every "
             + "WHERE project_key = $k AND id = $id",
             Parameters(valid));
         return valid;
@@ -441,6 +483,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("$folders", JsonSerializer.Serialize(s.ExtraWriteFolders)), ("$on", s.Enabled ? 1 : 0), ("$from", s.ImportedFrom),
         ("$created", Db.Stamp(s.CreatedAt)), ("$updated", Db.Stamp(s.UpdatedAt)),
         ("$why", s.Why), ("$next", s.NextStep), ("$ekind", s.EventKind), ("$elabel", s.EventLabel), ("$ran", s.RanAt is { } ran ? Db.Stamp(ran) : null),
+        ("$kind", s.Kind), ("$every", s.EveryMinutes),
     ];
 
     private SqliteConnection Open()
@@ -484,6 +527,8 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         EventKind = Db.StringOrNull(r, 16),
         EventLabel = Db.StringOrNull(r, 17),
         RanAt = Db.ParseStampOrNull(r, 18),
+        Kind = Db.StringOrNull(r, 19),
+        EveryMinutes = r.IsDBNull(20) ? null : r.GetInt32(20),
     };
 
     private static PromptRun ReadRun(SqliteDataReader r) => new(r.GetString(1), r.GetInt64(0), Db.ParseStamp(r.GetString(2)), r.GetString(4), r.GetInt32(8) != 0)
