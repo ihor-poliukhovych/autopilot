@@ -97,6 +97,13 @@ export async function renderTaskTab(ctx, id, changed, { tree = null, open = null
   return renderDetail(ctx, id, changed, { inPanel: true, titles: treeTitles(t), open });
 }
 
+/** The word and class of a group's child row: its state on the right of the row (task 787). */
+const groupChildState = ch => (ch.closed || ch.status === 'done') ? ['merged', 'is-merged']
+  : ch.ready ? ['ready', 'is-ready']
+  : ch.status === 'needs you' ? ['waits on you', 'is-waits']
+  : ch.status === 'in progress' ? ['running', 'is-running']
+  : ['not triaged', 'is-idle'];
+
 /**
  * A group's Task tab: description, progress, direct children and the group's row (the panel shows number and title). The row
  * has one blue next step for the group and ⋯ with the rest (#860, groupModel). `items` are the list items of the page; the
@@ -252,7 +259,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       h('h2', {}, 'Inside this group'),
       group.children.length ? null : h('p', { class: 'muted' }, 'Nothing in this group yet.'),
       group.children.map(ch => {
-        const [word, cls] = stateOf(ch);
+        const [word, cls] = groupChildState(ch);
         return h('button', { type: 'button', class: 'group-child', 'data-id': String(ch.id), onclick: () => select(ch.id) },
           h('span', { class: 'inbox-id' }, `#${ch.id}`),
           h('span', { class: 'tree-title' }, ch.title),

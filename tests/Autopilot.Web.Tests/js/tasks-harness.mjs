@@ -333,7 +333,7 @@ switch (scenario) {
     state.rich = true;
     state.body = 'Story text.\n\n## Acceptance tests\n\n- given a, when b, then c\n';
     const { view, stop } = await mount(['2']);
-    walk(view).find(e => e.getAttribute('data-part') === 'description-edit').fire('click'); await settle();
+    walk(view).find(e => e.getAttribute('data-action') === 'edit-task').fire('click'); await settle();
     const form = view.querySelectorAll('.task-edit')[0];
     const part = p => walk(form).find(e => e.getAttribute('data-part') === p);
     const textareas = walk(form).filter(e => e.tagName === 'textarea');

@@ -54,7 +54,7 @@ public sealed class PipelineJobPanelTests
           step: text(find(section, e => e.attrs['data-row'] === 'job-step')[0]),
           started: text(find(section, e => e.attrs['data-row'] === 'job-started')[0]),
           log: text(find(section, e => e.attrs['data-row'] === 'job-log')[0]),
-          sectionStops: find(section, e => e.attrs['data-action'] === 'stop-job').length,
+          stopText: text(stopBtn),
         } : null;
         const noEntry = jobSection('p', undefined, () => {});
         const finished = jobSection('p', { job: { id: 'j', workItemId: 5, isActive: false, status: 'succeeded' }, logTail: 'x' }, () => {});
@@ -67,13 +67,10 @@ public sealed class PipelineJobPanelTests
         const other = { job: { id: 'job-9', workItemId: 6, isActive: true, status: 'running', step: 'Test' }, logTail: '' };
         const all = [active, other, second];
         const card = { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: [] };
-        const panelFor = id => detailPanel('proj one',{ id, title: 't' }, card, { tab: 'progress' }, () => {}, all, () => {});
+        const panelFor = id => detailPanel('p', { id, title: 't' }, card, { tab: 'progress' }, () => {}, all, () => {});
         const ids = p => find(p, e => e.attrs['data-row'] === 'job-id').map(text);
         const stopsIn = p => find(p, e => e.attrs['data-action'] === 'stop-job' || e.attrs['data-action'] === 'stop').length;
         const p5 = panelFor(5), p6 = panelFor(6), p7 = panelFor(7);
-        // D-087: Stop is on the next-step bar of the panel, not in the job section.
-        const stopBtn = find(p5, e => e.attrs['data-action'] === 'stop-job')[0];
-        shown.stopText = text(stopBtn);
         const panel = { forTask: jobsForTask(all, '5').map(e => e.job.id), ids5: ids(p5), stops5: stopsIn(p5), ids6: ids(p6), ids7: ids(p7),
           none7: find(p7, e => e.attrs['data-part'] === 'jobs').length };
 

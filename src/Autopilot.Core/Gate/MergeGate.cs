@@ -9,7 +9,7 @@ public static class MergeGate
     public static IReadOnlyList<string> ProtectedPaths { get; } = [".autopilot/**"];
 
     /// <summary>
-    /// Built-in paths that always need a person to review (ADR 0058). Agents may still change them;
+    /// Built-in paths that always need a person to review (ADR 0091). Agents may still change them;
     /// the gate only adds a high-risk finding. This is the one place to change the list.
     /// </summary>
     public static IReadOnlyList<string> NeedsPersonPaths { get; } =

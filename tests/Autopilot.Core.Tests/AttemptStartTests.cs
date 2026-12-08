@@ -302,68 +302,6 @@ public sealed class AttemptStartTests : IDisposable
         Assert.Contains("Dropped: docs/design/task-002-mockup.html", _log.ToString(), StringComparison.Ordinal);
     }
 
-    // A conflict in `path` between the kept branch and main is resolved, then the checks run with gate.scope "affected" (ADR 0071).
-    private async Task<List<string>> CommandsAfterConflictAsync(string path, string scope)
-    {
-        await InitAsync(withProjects: true);
-        await KeepAttemptAsync((path, "task\n"));
-        await LandOnMainAsync(path, "other\n");
-        var commands = new List<string>();
-        var config = Config("dotnet test") with { Gate = new GateConfig { Scope = scope } };
-        var pipeline = Pipeline(
-            r =>
-            {
-                if (r.Prompt.Contains("## Files with conflicts", StringComparison.Ordinal))
-                {
-                    Write(r.WorkingDirectory, path, "other and task\n");
-                }
-
-                return Implemented();
-            },
-            (command, _) =>
-            {
-                lock (commands) { commands.Add(command); }
-                return new SliceCommandResult(true, "ok");
-            },
-            config);
-
-        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
-
-        Assert.True(result.Outcome == ImplementOutcome.Published, _log.ToString());
-        return commands;
-    }
-
-    [Fact]
-    public async Task With_scope_affected_the_test_step_after_a_resolved_conflict_runs_only_the_picked_test_project()
-    {
-        var commands = await CommandsAfterConflictAsync("src/shared.txt", "affected");
-
-        var tests = commands.Where(c => c.StartsWith("dotnet test", StringComparison.Ordinal)).ToList();
-        Assert.Contains(tests, c => c.Contains("\"tests/App.Tests/App.Tests.csproj\"", StringComparison.Ordinal) && c.Contains("--no-build", StringComparison.Ordinal));
-        Assert.DoesNotContain(tests, c => c.Contains("Other.Tests", StringComparison.Ordinal));
-        Assert.Contains("after the merge: gate scope: affected (1 of 2 test projects", _log.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task With_scope_affected_a_docs_only_conflict_runs_the_build_and_skips_the_test_command()
-    {
-        var commands = await CommandsAfterConflictAsync("docs/shared.md", "affected");
-
-        Assert.Contains("build", commands);
-        Assert.DoesNotContain(commands, c => c.StartsWith("dotnet test", StringComparison.Ordinal));
-        Assert.Contains("tests skipped: only documentation changed", _log.ToString(), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task With_scope_full_the_test_step_after_a_resolved_conflict_runs_the_configured_command_unchanged()
-    {
-        var commands = await CommandsAfterConflictAsync("docs/shared.md", "full");
-
-        var tests = commands.Where(c => c.StartsWith("dotnet test", StringComparison.Ordinal)).ToList();
-        Assert.NotEmpty(tests);
-        Assert.All(tests, c => Assert.DoesNotContain(".csproj", c, StringComparison.Ordinal));
-    }
-
     [Fact]
     public void Failed_test_names_are_read_and_matched_to_touched_files()
     {

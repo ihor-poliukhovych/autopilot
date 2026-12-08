@@ -414,7 +414,7 @@ public sealed class AutomationsPageTests
     [Fact]
     public void Choosing_the_Pool_run_report_template_opens_the_form_with_the_event_model_and_15_minutes()
     {
-        var api = Api.Replace("mcpServers: [], schedules };", "mcpServers: [], schedules: [] };", StringComparison.Ordinal);
+        var api = Api.Replace("mcpServers: [], claudeApp, schedules };", "mcpServers: [], claudeApp: null, schedules: [] };", StringComparison.Ordinal);
         Assert.NotEqual(Api, api);
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             find(view, e => e.tag === 'button' && e.attrs['data-template'] === 'pool-run-report')[0].listeners.click();
@@ -510,7 +510,7 @@ public sealed class AutomationsPageTests
     [Fact]
     public void Choosing_the_GitHub_intake_template_opens_the_form_with_weekdays_0800_model_and_10_minutes()
     {
-        var api = Api.Replace("mcpServers: [], schedules };", "mcpServers: [], schedules: [] };", StringComparison.Ordinal);
+        var api = Api.Replace("mcpServers: [], claudeApp, schedules };", "mcpServers: [], claudeApp: null, schedules: [] };", StringComparison.Ordinal);
         Assert.NotEqual(Api, api);
         var r = PipelineLiveStepsTests.RunNode(Setup + """
             find(view, e => e.tag === 'button' && e.attrs['data-template'] === 'github-intake')[0].listeners.click();

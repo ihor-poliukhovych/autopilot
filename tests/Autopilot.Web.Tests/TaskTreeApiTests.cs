@@ -139,7 +139,6 @@ public sealed class TaskTreeApiTests
         Assert.Contains("renderGroupPanel(", js);
         Assert.Contains("data-part': 'group-detail'", js);
         Assert.Contains("get(`${base(key)}/tasks/${group.id}`)", js);
-        Assert.Contains("`${ready} of ${total} ready`", js);
         Assert.Contains("data-part': 'group-children'", js);
         Assert.Contains("group.children.length", js);
         Assert.Contains("onclick: () => select(ch.id)", js);

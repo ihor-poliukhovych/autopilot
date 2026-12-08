@@ -69,7 +69,7 @@ export function undoToast(message, undo, { ms = 10000, done = 'Undone.', after }
     toast(done);
     if (after) { try { await after(); } catch { /* the undo itself worked; the next refresh shows the state */ } }
   } }, 'Undo');
-  const item = h('div', { class: 'toast undo',
+  const item = h('div', { class: 'toast undo', 'data-part': 'undo-toast',
     onmouseenter: () => hold('hover', true), onmouseleave: () => hold('hover', false),
     onfocusin: () => hold('focus', true), onfocusout: () => hold('focus', false),
     onkeydown: ev => { if (ev.key === 'Escape' && !started) dismiss(); } },

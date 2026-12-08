@@ -43,7 +43,7 @@ public sealed class HostFailureTests : IDisposable
             insert.ExecuteNonQuery();
         }
 
-        using var stream = typeof(Ws).Assembly.GetManifestResourceStream("Autopilot.Core.Migrations.027-pool-parked-host-failure.sql")!;
+        using var stream = typeof(Ws).Assembly.GetManifestResourceStream("Autopilot.Core.Migrations.029-pool-parked-host-failure.sql")!;
         using var script = new StreamReader(stream);
         using (var update = connection.CreateCommand())
         {

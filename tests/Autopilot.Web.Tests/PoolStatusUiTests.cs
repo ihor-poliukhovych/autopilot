@@ -186,7 +186,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.Equal("[10000]", o.GetProperty("intervals").GetRawText());
         Assert.Equal(1, o.GetProperty("reads").GetInt32());
         Assert.True(o.GetProperty("sameList").GetBoolean());
-        Assert.Equal(0, o.GetProperty("menus").GetInt32());
+        Assert.Equal(4, o.GetProperty("menus").GetInt32()); // #858: one quiet ⋯ per queue row (4 rows here)
     }
 
     [Fact]
@@ -210,7 +210,7 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         var o = r.Value;
         Assert.Equal(4, o.GetProperty("rows").GetInt32());
         Assert.Equal(4, o.GetProperty("handles").GetInt32());
-        Assert.Equal(0, o.GetProperty("menu").GetInt32());
+        Assert.Equal(4, o.GetProperty("menu").GetInt32()); // #858: one quiet ⋯ per row
         foreach (var gone in new[] { "Move to top", "Move up", "Move down" })
         {
             Assert.DoesNotContain(o.GetProperty("buttons").EnumerateArray().Select(b => b.GetString()), t => t == gone);
@@ -426,14 +426,13 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     }
 
     [Fact]
-    public void Integration_branch_card_is_gone_and_the_final_pr_and_merged_tasks_are_in_the_header()
+    public void Integration_branch_card_is_gone_and_the_merged_tasks_are_in_the_header()
     {
         var integration = "integration: { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '7', taskBranch: 'autopilot/7', mergedAt: new Date().toISOString() }, { workItemId: '8', taskBranch: 'autopilot/8', mergedAt: new Date().toISOString() }] }";
         var r = Page("""
             const meta = part('pool-meta');
             out.branch = text(meta.querySelector('code.pool-branch'));
             out.merged = text(meta.querySelector('[data-part="pool-merged"] summary'));
-            out.finalPr = text(meta.querySelector('[data-part="final-pr"]'));
             out.card = view.querySelectorAll('[data-part="integration-card"]').length;
             await part('pool-change').click();
             await e.settle();
@@ -441,27 +440,18 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
             out.inDialog = dialog.querySelectorAll('[data-part="final-pr"], [data-part="integration-merges"], [data-part="pool-merged"]').length;
             e.document.querySelector('[data-part="pool-dlg-close"]').click();
             await e.settle();
-            const pending = meta.querySelector('[data-part="final-pr"]').click();
-            await e.settle();
-            out.ask = text(e.dialog.querySelector('h2'));
-            e.dialog.querySelectorAll('button').find(b => text(b) === 'Open as draft').click();
-            await pending; await e.settle();
-            out.sent = e.sent.filter(s => s.path.endsWith('/integration/pr')).map(s => s.method);
             """, $$"""{ status: { settings, {{integration}} } }""");
         if (r is null) return;
         var o = r.Value;
         Assert.Equal("integration/x", o.GetProperty("branch").GetString());
         Assert.Equal("2 tasks merged", o.GetProperty("merged").GetString());
-        Assert.Equal("Open the final PR (draft)…", o.GetProperty("finalPr").GetString());
         Assert.Equal(0, o.GetProperty("card").GetInt32());
         Assert.Equal(0, o.GetProperty("inDialog").GetInt32());
-        Assert.Equal("Open the final PR?", o.GetProperty("ask").GetString());
-        Assert.Equal("""["POST"]""", o.GetProperty("sent").GetRawText());
 
         var m = Modules($$"""
             const m = await import('{{NodeRunner.Wwwroot("js/poolintegration.js")}}');
             const i = { enabled: true, baseBranch: 'main', branch: 'integration/x', merges: [{ workItemId: '7', taskBranch: 'b', mergedAt: new Date().toISOString() }] };
-            // Open PR: the link. Otherwise the way to prepare it (needs merged tasks) stays.
+            // #858: the meta line shows only the link to an open PR; opening the draft is the state line's step.
             const link = m.finalPrControl('demo', { ...i, finalPrUrl: 'https://example.test/pr/9' }, () => {});
             out.link = [link.tagName.toLowerCase(), link.getAttribute('href'), text(link)];
             out.noMerges = m.finalPrControl('demo', { ...i, merges: [] }, () => {});

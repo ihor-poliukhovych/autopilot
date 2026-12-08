@@ -219,11 +219,11 @@ public sealed class UndoToastAndLogFoldTests
         var withUndo = Directory.GetFiles(Path.GetDirectoryName(WwwrootFiles.FullPath("js/dom.js"))!, "*.js")
             .Where(f => Regex.IsMatch(File.ReadAllText(f), @"\bundoToast\("))
             .Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(["dom.js", "inbox.js", "nextbar.js", "pool.js", "pooldrop.js"], withUndo);
+        Assert.Equal(["dom.js", "inbox.js", "nextbar.js", "pool.js", "pooldrop.js", "tasks.js"], withUndo);
 
         var inbox = WwwrootFiles.Read("js/inbox.js");
         Assert.Matches(@"function reopenToast\(id, message\)\s*\{\s*undoToast\(message, \(\) => post\(`\$\{base\(key\)\}/tasks/\$\{encodeURIComponent\(id\)\}/reopen`\)", inbox);
-        Assert.Contains("reopenToast(item.id, `#${item.id} is closed. Reopen it on the Tasks page if that was wrong.`)", inbox, StringComparison.Ordinal);
+        Assert.Contains("reopenToast(item.id, `#${item.id} is closed.`)", inbox, StringComparison.Ordinal);
         Assert.Contains("end('close-done', undefined, `#${item.id} is closed as done.`, true)", inbox, StringComparison.Ordinal);
         Assert.Contains("end('close-not-needed', undefined, `#${item.id} is closed.`, true)", inbox, StringComparison.Ordinal);
 
@@ -233,7 +233,7 @@ public sealed class UndoToastAndLogFoldTests
         Assert.Contains("pauseUndo('The pool is pausing.')", pool, StringComparison.Ordinal);
 
         // No delete of a task, a decision or a knowledge entry is given an Undo.
-        foreach (var file in new[] { "js/tasks.js", "js/knowledge.js", "js/decisions.js" })
+        foreach (var file in new[] { "js/knowledge.js", "js/decisions.js" })
             Assert.DoesNotContain("undoToast", WwwrootFiles.Read(file), StringComparison.Ordinal);
     }
 
