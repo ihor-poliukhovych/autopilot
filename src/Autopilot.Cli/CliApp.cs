@@ -56,6 +56,7 @@ public static class CliApp
         root.Subcommands.Add(UiCommand.Create(projectOption, context));
         root.Subcommands.Add(KbCommand.Create(projectOption, context));
         root.Subcommands.Add(AdrCommand.Create(projectOption, context));
+        root.Subcommands.Add(InboxCommand.Create(projectOption, context));
         root.Subcommands.Add(ModelsCommand.Create(projectOption, context));
         root.Subcommands.Add(NotifyCommand.Create(projectOption, context));
         root.Subcommands.Add(FeedbackCommand.Create(projectOption, context));

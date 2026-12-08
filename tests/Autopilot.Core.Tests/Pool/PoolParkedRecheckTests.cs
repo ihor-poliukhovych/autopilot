@@ -94,6 +94,23 @@ public sealed class PoolParkedRecheckTests : IDisposable
     }
 
     [Fact]
+    public async Task A_not_ready_park_comes_back_after_its_dependency_is_closed()
+    {
+        _pool.Add("3");
+        DependsOnOne("2");
+        _tasks.Gone.Add("1");
+        // The reason names task 9, which never merges: only the closed depends-on task 1 can bring the task back.
+        Park("2", WaitingReason.Replace("task 1", "task 9", StringComparison.Ordinal));
+        var implemented = new List<string>();
+
+        await RunAsync(implemented);
+
+        Assert.Contains("2", implemented);
+        Assert.Empty(_state.Parked());
+        Assert.Single(_state.Decisions(), d => d.Kind == DecisionKinds.PutBack && d.WorkItemId == "2");
+    }
+
+    [Fact]
     public async Task A_task_named_in_the_park_reason_counts_like_a_dependency()
     {
         _pool.Add("1");

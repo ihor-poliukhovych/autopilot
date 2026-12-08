@@ -796,7 +796,8 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         // Tracker task: the workspace has no copy of it. This is information, not an error.
         holder.append(h('div', { class: 'card stack', 'data-part': 'tracker-empty' },
           h('p', { class: 'task-note muted', role: 'note' }, e.message),
-          emptyState(`Task #${number} is not imported from the tracker yet, so its text and history are not shown here. Open it in the tracker to read or edit it, import the work items in Settings to read it here, or triage it or add it to the pool from the task list.`, null, 'No detail here')));
+          emptyState(`Task #${number} is not imported from the tracker yet, so its text and history are not shown here. Open it in the tracker to read or edit it, import the work items in Settings to read it here, or triage it or add it to the pool from the task list.`, null, 'No detail here'),
+          e.url ? h('a', { class: 'bt p', href: e.url, target: '_blank', rel: 'noopener noreferrer', 'data-part': 'tracker-open' }, 'Open in the tracker ↗') : null));
       } else holder.append(h('div', { class: 'banner bad' }, e.message));
       return;
     }

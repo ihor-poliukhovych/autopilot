@@ -341,8 +341,9 @@ export async function render({ view, key }) {
       masterBox(item.master),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
-        ? h('p', { class: 'qfoot' }, 'This task lives in the tracker. Answer in a comment there.')
-        : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q));
+        ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here.')
+        : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q),
+      h('div', { class: 'w-acts' }, retriageButton(item), dismissButton(item)));
     return { el: li, age };
   }
 
@@ -386,6 +387,17 @@ export async function render({ view, key }) {
 
   const dismissButton = (item, label = 'Dismiss', cls = 'bt quiet') =>
     h('button', { type: 'button', class: cls, 'data-action': 'dismiss', onclick: dismiss(item) }, label);
+
+  /** Re-triage a question: the same triage as the task panel's; the new result replaces the question (#826). */
+  const retriage = item => act(item, async () => {
+    toast(`Triage of #${item.id} started.`);
+    const job = await triageAndWait(key, item.id, () => stopped, () => {});
+    if (job && job.status !== 'succeeded') toast(`Triage of #${item.id} failed: ${job.message || 'see the job log'}`, true);
+    else toast(`Triage of #${item.id} is done.`);
+  });
+
+  const retriageButton = item =>
+    h('button', { type: 'button', class: 'bt quiet', 'data-action': 'retriage', title: 'Ask triage again for this item', onclick: () => retriage(item) }, 'Re-triage');
 
   /** "Read the report": the report's text in a dialog. */
   async function readReport(item) {

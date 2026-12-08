@@ -214,6 +214,10 @@ refused.
 - **Reads** the items from the query: title, description, acceptance criteria, tags,
   state and type. The HTML of the description and the acceptance criteria is turned
   into plain text.
+- **Keeps a copy of each listed item in the workspace** (ADR 0080): the task panel reads the
+  text and history of an item from that copy. The web UI creates and updates the copies every
+  time it reads the list from Azure DevOps, and closes the copy of an item the query no longer
+  returns, so no import is needed to keep them current.
 - **Triage** replaces any tag that starts with `autopilot:` by `autopilot:agent-ready`
   or `autopilot:needs-human` (other tags stay) and adds one comment, marked
   "Written by Autopilot", with the reason, the acceptance criteria and the risk.

@@ -183,7 +183,7 @@ public sealed class InboxPageTests
         var before = v.GetProperty("before").GetString()!;
         Assert.Contains("Asked again after your answer at", before, StringComparison.Ordinal);
         Assert.Contains("Option A: Close as implemented", before, StringComparison.Ordinal);
-        Assert.Equal(["Back to the pool with a note", "More actions for #448"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Back to the pool with a note", "More actions for #448", "Re-triage", "Dismiss"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["Back to the pool with a note"], v.GetProperty("primary").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["Close task"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, v.GetProperty("separators").GetInt32());
@@ -389,10 +389,10 @@ public sealed class InboxPageTests
         Assert.Equal(["Close task", "Not done, build it"], Texts("3"));
         Assert.Empty(Texts("4"));
         Assert.Equal(["Answer"], Texts("6"));
-        Assert.Equal(["Save and continue", "Only save the answer", "+ Add a note", "⋯"], At(0, "5"));
+        Assert.Equal(["Save and continue", "Only save the answer", "+ Add a note", "⋯", "Re-triage", "Dismiss"], At(0, "5"));
         Assert.Equal(["Answer"], At(0, "8"));
-        Assert.Equal(["Back to the pool with a note", "⋯"], At(1, "8"));
-        Assert.Equal(["Save and continue", "Only save the answer", "+ Write an answer", "⋯"], At(2, "7"));
+        Assert.Equal(["Back to the pool with a note", "⋯", "Re-triage", "Dismiss"], At(1, "8"));
+        Assert.Equal(["Save and continue", "Only save the answer", "+ Write an answer", "⋯", "Re-triage", "Dismiss"], At(2, "7"));
         string Chip(string id) => cards.First(c => c.GetProperty("id").GetString() == id).GetProperty("chip").GetString()!;
         Assert.Equal("Report", Chip("9"));
         Assert.Equal("Update", Chip("self-update"));
@@ -658,6 +658,56 @@ public sealed class InboxPageTests
         export const put = async () => ({});
         """;
 
+
+    private const string QuestionActionsApi = """
+        export const calls = [];
+        const q = (id, canAnswer, at) => ({ kind: 'question', id, title: 'Task ' + id, createdAt: at, parkReason: null,
+          question: { id, title: 'Task ' + id, question: 'Is it done?', stale: false, canAnswer, options: ['Yes', 'No'], recommended: 0, inPool: false } });
+        let items = [q('40', false, '2026-12-01T05:00:00Z'), q('41', true, '2026-12-01T06:00:00Z')];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          if (url.includes('/jobs/')) return { job: { id: 'j1', isActive: false, status: 'succeeded' } };
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          const m = /\/inbox\/([^/]+)\/([^/]+)\/dismiss$/.exec(url);
+          if (m) items = items.filter(i => i.id !== m[2]);
+          if (url.endsWith('/triage')) return { id: 'j1', isActive: true };
+          return {};
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_question_card_offers_Re_triage_and_Dismiss_in_a_tracker_and_a_local_project_and_says_why_it_cannot_be_answered()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const action = (id, name) => find(row(id), e => e.attrs['data-action'] === name);
+            const out = {
+              tracker: ['retriage', 'dismiss'].map(n => action('40', n).length),
+              reason: find(row('40'), e => e.attrs['data-part'] === 'tracker-reason').map(text),
+            };
+            await action('40', 'dismiss')[0].listeners.click(); await flush();
+            out.after = rows().map(e => e.attrs['data-id']);
+            // The other question opens with its Answer button.
+            find(row('41'), e => e.tag === 'button' && text(e) === 'Answer')[0]?.listeners.click(); await flush();
+            out.local = ['retriage', 'dismiss'].map(n => action('41', n).length);
+            await action('41', 'retriage')[0].listeners.click(); await flush();
+            out.posts = api.calls.filter(c => c.method === 'POST').map(c => c.url);
+            stop();
+            console.log(JSON.stringify(out));
+            """, QuestionActionsApi);
+        if (r is not { } v) return;
+        Assert.Equal([1, 1], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal([1, 1], v.GetProperty("local").EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal(["This project uses a tracker: answer it there, or dismiss it here."], v.GetProperty("reason").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["41"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["/projects/k/inbox/question/40/dismiss", "/projects/k/tasks/41/triage"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()));
+    }
     [Fact]
     public void The_counters_filter_the_list_and_Answered_shows_only_the_masters_answers()
     {
