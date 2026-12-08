@@ -1,20 +1,27 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Autopilot.Core.Git;
 using Autopilot.Core.Knowledge;
 
 namespace Autopilot.Web;
 
-/// <summary>The knowledge base proposals of one project: list the pending ones, accept or reject one.</summary>
+/// <summary>The knowledge base proposals of one project: list the pending ones, accept, reject or refresh one, edit and accept one.</summary>
 public sealed class KbOperations
 {
+    private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
+
     /// <summary>
     /// The pending proposals. Each one is checked against the files an accept would write to (the kb/updates branch while
     /// it holds changes, else the project folder): one that cannot apply, such as a diff written against an older file,
-    /// carries the reason in cannotApply so the page offers Reject only.
+    /// carries the reason in cannotApply so the page offers Refresh, or Edit and accept, instead of Accept.
     /// </summary>
     public async Task<IReadOnlyList<object>> PendingAsync(ProjectScope scope, CancellationToken ct)
     {
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
         var folder = view.Scope.Project.RepositoryFolder;
-        return [.. Store(scope).List(KbProposalStatus.Pending).Select(p => Shape(p, p.NeedsRewrite ? null : KbProposalApplier.CannotApplyReason(folder, p)))];
+        var store = Store(scope);
+        return [.. store.List(KbProposalStatus.Pending).Select(p => Shape(p, p.NeedsRewrite ? null : KbProposalApplier.CannotApplyReason(folder, p), store))];
     }
 
     /// <summary>Applies the proposal on the kb/updates branch and its draft pull request (ADR 0030), or as uncommitted files without a remote.</summary>
@@ -24,7 +31,7 @@ public sealed class KbOperations
         Require(store, id);
         var target = store.Get(id)!.TargetPath;
         return await KbUpdateFlow.SaveAsync(scope, $"accept proposal {id} for {target}",
-            s => Shape(KbProposalApplier.Accept(store, s.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now))), ct).ConfigureAwait(false);
+            s => Shape(KbProposalApplier.Accept(store, s.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now)), null, store), ct).ConfigureAwait(false);
     }
 
     public object Reject(ProjectScope scope, long id)
@@ -33,12 +40,133 @@ public sealed class KbOperations
         Require(store, id);
         try
         {
-            return Shape(KbProposalApplier.Reject(store, id));
+            return Shape(KbProposalApplier.Reject(store, id), null, store);
         }
         finally
         {
             KbUpdateFlow.Invalidate(scope);
         }
+    }
+
+    /// <summary>
+    /// Rebuilds an out-of-date change on the current file by a three-way merge (no model call, no file written). A clean merge is
+    /// stored as a new revision of the same proposal; a conflict or a malformed diff changes nothing but the history.
+    /// </summary>
+    public async Task<JsonNode> RefreshAsync(ProjectScope scope, long id, CancellationToken ct)
+    {
+        var store = Store(scope);
+        var proposal = RequirePendingChange(store, id);
+        var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
+        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(view.Scope.Project.RepositoryFolder, proposal);
+        if (reason is null)
+        {
+            throw new ArgumentException($"Proposal {id} applies to the file as it is; there is nothing to refresh.");
+        }
+
+        if (KbProposalApplier.IsMalformedReason(reason))
+        {
+            return Outcome(Shape(proposal, reason, store), "malformed", reason);
+        }
+
+        var repo = scope.Project.RepositoryFolder;
+        var path = proposal.TargetPath.Replace((char)92, (char)47).Trim().Trim((char)47);
+        var baseCommit = proposal.BaseCommit;
+        if (baseCommit.Length == 0)
+        {
+            var found = await GitClient.RunAsync(repo, ["log", "-1", "--before=" + proposal.CreatedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture), "--format=%H", "--", path], ct).ConfigureAwait(false);
+            baseCommit = found.ExitCode == 0 ? found.StandardOutput.Trim() : "";
+        }
+
+        if (baseCommit.Length == 0)
+        {
+            throw new ConflictException($"No earlier version of {proposal.TargetPath} was found, so the change cannot be rebuilt. Reject it; a later task can propose it again.");
+        }
+
+        var shown = await GitClient.RunAsync(repo, ["show", $"{baseCommit}:{path}"], ct).ConfigureAwait(false);
+        if (shown.ExitCode != 0)
+        {
+            throw new ConflictException($"Git cannot read {proposal.TargetPath} at {baseCommit[..Math.Min(8, baseCommit.Length)]}: {shown.StandardError.Trim()}");
+        }
+
+        var full = KbProposalApplier.ResolveTarget(view.Scope.Project.RepositoryFolder, proposal.TargetPath);
+        if (!File.Exists(full))
+        {
+            throw new ConflictException($"The knowledge base file '{proposal.TargetPath}' does not exist.");
+        }
+
+        var ours = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false);
+        switch (KbProposalRefresher.Merge(shown.StandardOutput, ours, proposal.Content))
+        {
+            case KbRefreshResult.Malformed m:
+                return Outcome(Shape(proposal, reason, store), "malformed", m.Reason);
+            case KbRefreshResult.Conflict c:
+                store.RecordConflict(id);
+                KbUpdateFlow.Invalidate(scope);
+                return Outcome(Shape(store.Get(id)!, reason, store), "conflict", c.Reason);
+            case KbRefreshResult.Merged merged:
+                var diff = KbProposalRefresher.UnifiedDiff(ours, merged.Text);
+                if (diff.Length == 0)
+                {
+                    throw new ConflictException($"{proposal.TargetPath} already has this change. Reject the proposal.");
+                }
+
+                var head = await GitClient.RunAsync(repo, ["log", "-1", "--format=%H", "--", path], ct).ConfigureAwait(false);
+                if (!store.Refresh(id, diff, head.ExitCode == 0 ? head.StandardOutput.Trim() : ""))
+                {
+                    throw new KbProposalException($"Proposal {id} was decided meanwhile.");
+                }
+
+                KbUpdateFlow.Invalidate(scope);
+                return Outcome(Shape(store.Get(id)!, null, store), "merged", null);
+        }
+
+        throw new InvalidOperationException("Unreachable.");
+    }
+
+    /// <summary>What the "Edit and accept" editor shows: the current file next to the proposed change.</summary>
+    public async Task<object> EditAsync(ProjectScope scope, long id, CancellationToken ct)
+    {
+        var store = Store(scope);
+        var proposal = RequirePendingChange(store, id);
+        var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
+        var full = KbProposalApplier.ResolveTarget(view.Scope.Project.RepositoryFolder, proposal.TargetPath);
+        if (!File.Exists(full))
+        {
+            throw new ConflictException($"The knowledge base file '{proposal.TargetPath}' does not exist.");
+        }
+
+        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(view.Scope.Project.RepositoryFolder, proposal);
+        return new
+        {
+            path = proposal.TargetPath,
+            text = await File.ReadAllTextAsync(full, ct).ConfigureAwait(false),
+            version = KnowledgeWriter.VersionOf(full),
+            diff = proposal.Content,
+            addedLines = AddedLines(proposal.Content),
+            malformed = KbProposalApplier.IsMalformedReason(reason),
+        };
+    }
+
+    /// <summary>Writes the person's text instead of the diff, through the same kb/updates flow as Accept.</summary>
+    public async Task<object> EditAcceptAsync(ProjectScope scope, long id, string? text, string? version, CancellationToken ct)
+    {
+        var store = Store(scope);
+        var proposal = RequirePendingChange(store, id);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new ArgumentException("The text must not be empty.");
+        }
+
+        return await KbUpdateFlow.SaveAsync(scope, $"accept proposal {id} for {proposal.TargetPath} (edited)", s =>
+        {
+            var full = KbProposalApplier.ResolveTarget(s.Project.RepositoryFolder, proposal.TargetPath);
+            if (!File.Exists(full) || string.IsNullOrWhiteSpace(version) || !string.Equals(version.Trim(), KnowledgeWriter.VersionOf(full), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new ConflictException($"{proposal.TargetPath} changed since the editor was opened. Nothing was written.");
+            }
+
+            return Shape(KbProposalApplier.AcceptEdited(store, s.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(DateTime.Now)), null, store);
+        }, ct).ConfigureAwait(false);
     }
 
     /// <summary>How many proposals wait: the length of <see cref="PendingAsync"/>, without checking them against the files.</summary>
@@ -54,22 +182,59 @@ public sealed class KbOperations
         }
     }
 
-    private static object Shape(KbProposal p) => Shape(p, null);
-
-    private static object Shape(KbProposal p, string? cannotApply) => new
+    private static KbProposal RequirePendingChange(KbProposalStore store, long id)
     {
-        p.Id,
-        kind = p.Kind.ToString(),
-        p.TargetPath,
-        // A change carries a unified diff; a new entry carries its text, which the page shows as added lines.
-        diff = p.Kind == KbProposalKind.ChangeEntry ? p.Content : null,
-        content = p.Content,
-        p.Reason,
-        needsRewrite = p.NeedsRewrite,
-        rewriteReason = p.RewriteReason,
-        cannotApply,
-        p.SourceTaskIds,
-        status = p.Status.ToString().ToLowerInvariant(),
-        p.CreatedAt,
-    };
+        Require(store, id);
+        var proposal = store.Get(id)!;
+        if (proposal.Status != KbProposalStatus.Pending)
+        {
+            throw new KbProposalException($"Proposal {id} is {proposal.Status.ToString().ToLowerInvariant()}, not pending.");
+        }
+
+        return proposal.Kind == KbProposalKind.ChangeEntry
+            ? proposal
+            : throw new ArgumentException("Only a change of an entry can be refreshed or edited here.");
+    }
+
+    private static JsonNode Outcome(object shape, string refresh, string? reason)
+    {
+        var node = JsonSerializer.SerializeToNode(shape, Web) as JsonObject ?? [];
+        node["refresh"] = refresh;
+        node["reason"] = reason;
+        return node;
+    }
+
+    /// <summary>The readable added lines of a diff, without the plus sign.</summary>
+    private static string[] AddedLines(string diff) =>
+        [.. diff.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(l => l.StartsWith('+') && !l.StartsWith("+++", StringComparison.Ordinal)).Select(l => l[1..])];
+
+    private static object Shape(KbProposal p, string? cannotApply, KbProposalStore store)
+    {
+        var reason = p.NeedsRewrite ? p.RewriteReason : cannotApply;
+        return new
+        {
+            p.Id,
+            kind = p.Kind.ToString(),
+            p.TargetPath,
+            // A change carries a unified diff; a new entry carries its text, which the page shows as added lines.
+            diff = p.Kind == KbProposalKind.ChangeEntry ? p.Content : null,
+            content = p.Content,
+            p.Reason,
+            needsRewrite = p.NeedsRewrite,
+            rewriteReason = p.RewriteReason,
+            cannotApply,
+            p.SourceTaskIds,
+            status = p.Status.ToString().ToLowerInvariant(),
+            p.CreatedAt,
+            revision = p.Revision,
+            edited = p.Edited,
+            refreshedAt = store.RefreshedAt(p.Id),
+            malformed = p.Kind == KbProposalKind.ChangeEntry && KbProposalApplier.IsMalformedReason(reason),
+            conflict = p.Kind == KbProposalKind.ChangeEntry && store.HasConflict(p),
+            addedLines = p.Kind == KbProposalKind.ChangeEntry ? AddedLines(p.Content) : [],
+        };
+    }
 }
+
+/// <summary>Request body of POST .../edit-accept: the edited file text and the version (hash) of the file it was opened with.</summary>
+public sealed record EditAcceptBody(string? Text, string? Version);
