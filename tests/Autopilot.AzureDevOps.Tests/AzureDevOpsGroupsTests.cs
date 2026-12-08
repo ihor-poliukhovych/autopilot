@@ -19,7 +19,8 @@ public class AzureDevOpsGroupsTests
             $"{Ado.Org}/Shop/_apis/wit/workitemsbatch",
             () => FakeHandler.JsonResponse(Batch(Item(3, "Task", "Write the parser", 2), Item(4, "Task", "Write the printer", 2))),
             () => FakeHandler.JsonResponse(Batch(Item(2, "Feature", "Reports", 1))),
-            () => FakeHandler.JsonResponse(Batch(Item(1, "Epic", "Reporting", null))));
+            () => FakeHandler.JsonResponse(Batch(Item(1, "Epic", "Reporting", null))))
+        .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/wit/workItems/", "{\"count\":0,\"comments\":[]}");
 
     [Fact]
     public async Task The_parent_of_a_listed_item_is_its_parent_id()
@@ -46,7 +47,7 @@ public class AzureDevOpsGroupsTests
         Assert.Null(groups[1].ParentId);
         Assert.Equal("epic", groups[1].ItemType);
         // One request for the second level and one for the third; the parent shared by two items is asked for once.
-        var asked = handler.Requests.Skip(2).Select(r => JsonDocument.Parse(r.Body).RootElement.GetProperty("ids").GetRawText()).ToList();
+        var asked = handler.Requests.Where(r => r.Method == HttpMethod.Post).Skip(2).Select(r => JsonDocument.Parse(r.Body).RootElement.GetProperty("ids").GetRawText()).ToList();
         Assert.Equal(["[2]", "[1]"], asked);
     }
 
@@ -58,20 +59,21 @@ public class AzureDevOpsGroupsTests
 
         await source.ListAncestorsAsync(await source.ListOpenAsync(default), default);
 
-        Assert.All(handler.Requests, r => Assert.True(r.Method == HttpMethod.Post && (r.Uri.AbsolutePath.EndsWith("/wiql", StringComparison.Ordinal) || r.Uri.AbsolutePath.EndsWith("/workitemsbatch", StringComparison.Ordinal))));
+        Assert.All(handler.Requests.Where(r => r.Method != HttpMethod.Get), r => Assert.True(r.Method == HttpMethod.Post && (r.Uri.AbsolutePath.EndsWith("/wiql", StringComparison.Ordinal) || r.Uri.AbsolutePath.EndsWith("/workitemsbatch", StringComparison.Ordinal))));
         Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Patch);
     }
 
     [Fact]
     public async Task Items_without_a_parent_ask_for_no_ancestors()
     {
-        var handler = new FakeHandler().On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/workitemsbatch", Batch(Item(9, "Task", "Alone", null)));
+        var handler = new FakeHandler().On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/workitemsbatch", Batch(Item(9, "Task", "Alone", null)))
+            .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/wit/workItems/", "{\"count\":0,\"comments\":[]}");
         var source = new AzureDevOpsWorkItemSource(Ado.Client(handler), Ado.Settings());
         var alone = (await source.GetAsync("9", default))!;
 
         var groups = await source.ListAncestorsAsync([alone], default);
 
         Assert.Empty(groups);
-        Assert.Single(handler.Requests);
+        Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post);
     }
 }
