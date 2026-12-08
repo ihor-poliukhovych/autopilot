@@ -109,7 +109,7 @@ Consequences: a front-end project can install, test, lint and type check from it
 count as tests. The configured build and test command lines stay allowed on top of the list, as before.
 An install smoke test and a workspace tool version check are not part of this change.
 
-## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (superseded by D-124, 2026-11-29)
+## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (superseded by ADR 0106, 2026-11-29)
 
 Context: the full suite takes over ten minutes per run on the GitHub runners, and it fails now and then on
 timing alone, so each PR into main waited a long time. Human asked to pause the tests there.
@@ -1814,7 +1814,7 @@ new run pauses again and schedules a new start. With an empty pool nothing start
 
 ## D-124 The full test suite runs every night on main; pull requests only build (accepted, 2026-12-08)
 
-Supersedes D-028. Context: with tests only by hand, a green check meant "it compiles" and failing tests on main went
+Supersedes D-028; the reasons are in `docs/adr/0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md`. Context: with tests only by hand, a green check meant "it compiles" and failing tests on main went
 unnoticed (issue 893 found five). Running the whole suite before every merge is too slow.
 
 Decision: `.github/workflows/build.yml` has two paths. Pull requests and pushes to main build on `windows-latest` and

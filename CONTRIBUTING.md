@@ -101,7 +101,7 @@ When a Windows or Ubuntu job is red, the run opens one issue labelled `bug` and 
 failing test names, the run link and the commit; later red nights add a comment to the same issue. When both pass
 again, the run comments "main is green again". It never closes the issue: the task that fixes the tests does. The
 GitHub intake automation imports the issue like any other bug, so a red night becomes a task. A red macOS job opens
-no issue; look at the run.
+no issue; look at the run. The reasons are in [ADR 0106](docs/adr/0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md).
 
 ## Issues
 
