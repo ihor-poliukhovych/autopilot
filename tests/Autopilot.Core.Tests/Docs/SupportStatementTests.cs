@@ -4,10 +4,11 @@ namespace Autopilot.Core.Tests.Docs;
 public sealed class SupportStatementTests
 {
     [Fact]
-    public void The_ci_matrix_builds_on_windows_macos_and_linux()
+    public void The_ci_builds_pull_requests_on_windows_and_linux_and_tests_nightly_on_all_three()
     {
         var workflow = File.ReadAllText(Path.Combine(RepositoryRoot(), ".github", "workflows", "build.yml"));
 
+        Assert.Contains("os: [windows-latest, ubuntu-latest]", workflow, StringComparison.Ordinal);
         Assert.Contains("os: [windows-latest, ubuntu-latest, macos-latest]", workflow, StringComparison.Ordinal);
     }
 

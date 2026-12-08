@@ -1,31 +1,148 @@
 name: Build and test
+# Pull requests and pushes to main only build (fast required checks, D-124). The full test suite runs every night on
+# main and on demand; a red night opens or updates an issue labelled `tests-red` (see CONTRIBUTING.md).
 on:
   pull_request:
   push:
     branches: [main]
-  workflow_dispatch: # runs the tests too
+  schedule:
+    - cron: "0 2 * * *" # 02:00 UTC, always the default branch
+  workflow_dispatch: # runs the nightly test jobs on main
 permissions:
   contents: read
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Pull request and push runs cancel older runs of the same ref. Scheduled and manual runs get their own group per
+  # run, so they never cancel each other or a pull request run.
+  group: build-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 jobs:
-  test:
+  # Required checks: the job names must stay `windows-latest` and `ubuntu-latest`.
+  build:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Build
+        run: dotnet build Autopilot.slnx --configuration Release
+
+  nightly-tests:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v5
+        with:
+          ref: main
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets') }}
+          restore-keys: nuget-${{ runner.os }}-
       - name: Build
         run: dotnet build Autopilot.slnx --configuration Release
-      # Paused for a few days (D-028): the suite takes 10+ minutes per run and is run locally before each PR.
-      # Start the workflow by hand (Run workflow) to run it here.
       - name: Test
-        if: github.event_name == 'workflow_dispatch'
-        run: dotnet test Autopilot.slnx --configuration Release --no-build
+        run: dotnet test Autopilot.slnx --configuration Release --no-build --logger "trx;LogFileName=results.trx" --results-directory test-results
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ matrix.os }}
+          path: test-results/**/*.trx
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Opens or updates the `tests-red` issue. Only Windows and Ubuntu count; a red macOS job alone opens nothing.
+  report:
+    needs: nightly-tests
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    steps:
+      - name: Download test results
+        uses: actions/download-artifact@v5
+        with:
+          path: results
+          pattern: test-results-*
+      - name: Open or update the tests-red issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -u
+          jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
+          # Test job names look like "test (windows-latest)".
+          failed=$(echo "$jobs_json" | jq -r '.jobs[] | select(.name | test("^test \((windows|ubuntu)-latest\)$")) | select(.conclusion == "failure" or .conclusion == "timed_out") | .name')
+          passed_count=$(echo "$jobs_json" | jq -r '[.jobs[] | select(.name | test("^test \((windows|ubuntu)-latest\)$")) | select(.conclusion == "success")] | length')
+          open_issue=$(gh issue list --label tests-red --state open --limit 1 --json number --jq '.[0].number // empty')
+
+          if [ -n "$failed" ]; then
+            gh label create bug --color d73a4a --description "Something is broken" || true
+            gh label create tests-red --color b60205 --description "The nightly test run of main is red" || true
+
+            # Failing test names from the TRX files of the failed jobs (best effort).
+            names=""
+            for os in windows-latest ubuntu-latest; do
+              if echo "$failed" | grep -q "($os)"; then
+                list=$(find "results/test-results-$os" -name '*.trx' -exec grep -h 'outcome="Failed"' {} + 2>/dev/null \
+                  | sed -n 's/.*testName="\([^"]*\)".*/\1/p' | sort -u | head -n 50 || true)
+                if [ -n "$list" ]; then
+                  names="$names"$'\n\n'"Failing tests on $os (up to 50):"$'\n'"$(echo "$list" | sed 's/^/- /')"
+                fi
+              fi
+            done
+
+            {
+              echo "The nightly full test run of main failed."
+              echo
+              echo "Run: $RUN_URL"
+              echo "Commit: $SHA"
+              echo
+              echo "Failed jobs:"
+              echo "$failed" | sed 's/^/- /'
+              if [ -n "$names" ]; then
+                echo "$names"
+              else
+                echo
+                echo "No failing test names could be read from the test results; see the run for the log."
+              fi
+            } > body.md
+
+            if [ -n "$open_issue" ]; then
+              gh issue comment "$open_issue" --body-file body.md
+            else
+              gh issue create --title "Nightly tests are red on main" --label bug --label tests-red --body-file body.md
+            fi
+          elif [ "$passed_count" = "2" ] && [ -n "$open_issue" ]; then
+            gh issue comment "$open_issue" --body "main is green again: the nightly test run passed on Windows and Ubuntu. Run: $RUN_URL (commit $SHA)"
+          fi
