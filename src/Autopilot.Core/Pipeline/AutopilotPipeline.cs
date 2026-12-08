@@ -1384,7 +1384,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
             }
 
-            var checks = await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct).ConfigureAwait(false);
+            var notes = new List<string>();
+            var checks = await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct, notes).ConfigureAwait(false);
             if (checks is not null)
             {
                 // The build or the tests failed although the agent reported the slice done: it gets the failing output and
@@ -1405,7 +1406,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                     selfReview = fixedReview;
                 }
 
-                checks = await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct).ConfigureAwait(false);
+                checks = await RunSliceChecksAsync(id, step, worktree, runFolder, baseCommit, ct, notes).ConfigureAwait(false);
                 if (checks is not null)
                 {
                     await _git.CommitAllAsync(worktree, SliceCommitMessage(item, step, done: false), ct, dropRunOutput: true).ConfigureAwait(false);
@@ -1446,7 +1447,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
             }
 
-            Write($"{id}: {step.Label} committed, build and tests pass");
+            // With no test over a changed project the line does not claim tests (ADR 0108); the slice still passes.
+            Write(notes.Count > 0
+                ? $"{id}: {step.Label} committed, build passes; {string.Join("; ", notes)}"
+                : $"{id}: {step.Label} committed, build and tests pass");
             await SaveGreenCommitAsync(runFolder, await _git.GetCommitAsync(branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
             // What was carried into this slice is part of it now. Its own review is open until it is worked off.
             carried = null;
@@ -1596,8 +1600,15 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     /// <summary>Runs the configured build and test commands in the worktree. Null when both pass, else what failed.</summary>
-    private async Task<SliceCheckFailure?> RunSliceChecksAsync(string id, PromptLibrary.SliceStep step, string worktree, string runFolder, string baseCommit, CancellationToken ct)
+    private async Task<SliceCheckFailure?> RunSliceChecksAsync(string id, PromptLibrary.SliceStep step, string worktree, string runFolder, string baseCommit, CancellationToken ct, List<string>? notes = null)
     {
+        notes?.Clear();
+        var plan = await PlanSliceChecksAsync(worktree, baseCommit, ct).ConfigureAwait(false);
+        if (plan?.NoTestNote is { } note)
+        {
+            notes?.Add(note);
+        }
+
         foreach (var (name, command) in new[] { ("build", _config.Commands?.Build), ("test", _config.Commands?.Test) })
         {
             if (string.IsNullOrWhiteSpace(command))
@@ -1608,8 +1619,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             Write($"{id}: {step.Label}: {name} ({command.Trim()})");
             var outputBase = Path.Combine(runFolder, $"slice-{step.Number}-{name}");
             var result = name == "test"
-                ? await RunScopedTestAsync(id, step.Label, command.Trim(), worktree, baseCommit, outputBase, ct).ConfigureAwait(false)
+                ? await RunScopedTestAsync(id, step.Label, command.Trim(), worktree, plan, outputBase, ct).ConfigureAwait(false)
                 : await RunCheckAsync(id, step.Label, name, command.Trim(), worktree, outputBase, ct).ConfigureAwait(false);
+            if (result.Succeeded && name == "build" && plan is { ExtraBuilds.Count: > 0 })
+            {
+                result = await RunExtraBuildsAsync(id, step.Label, command.Trim(), worktree, plan, ct).ConfigureAwait(false);
+            }
+
             if (!result.Succeeded)
             {
                 var file = $"slice-{step.Number}-{name}.txt";
@@ -1621,26 +1637,53 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return null;
     }
 
-    // The test step after a slice or a resolved conflict (ADR 0071). With gate.scope "affected" it runs what the gate would for the
-    // branch's changes against the merge base: only the picked test projects, or nothing for a docs-only change. A full or fallback
-    // plan runs the configured command as before. Each test run keeps the flaky rule of RunCheckAsync.
-    private async Task<SliceCommandResult> RunScopedTestAsync(string id, string label, string command, string worktree, string baseCommit, string outputBase, CancellationToken ct)
+    // With gate.scope "affected": the plan of the branch's changes against the merge base (ADR 0071), shared by the build and the
+    // test step. Null for scope full. The plan also says which changed projects the configured build does not cover and which no test covers (ADR 0108).
+    private async Task<TestPlan?> PlanSliceChecksAsync(string worktree, string baseCommit, CancellationToken ct)
     {
         if (!string.Equals(_config.Gate?.Scope, GateScopes.Affected, StringComparison.Ordinal))
         {
-            return await RunCheckAsync(id, label, "test", command, worktree, outputBase, ct).ConfigureAwait(false);
+            return null;
         }
 
-        var collector = new GateFactsCollector(_git, _config, options.WorktreeRoot);
-        TestPlan plan;
         try
         {
             var changes = await _git.GetWorktreeChangesAsync(worktree, baseCommit, ct).ConfigureAwait(false);
-            plan = collector.PlanForCheck(worktree, changes);
+            return new GateFactsCollector(_git, _config, options.WorktreeRoot).PlanForCheck(worktree, changes);
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
         {
-            plan = TestPlan.FullByFallback($"the changes could not be read: {ex.Message}");
+            return TestPlan.FullByFallback($"the changes could not be read: {ex.Message}");
+        }
+    }
+
+    // Each changed project the configured build does not build is built on its own (ADR 0108).
+    private async Task<SliceCommandResult> RunExtraBuildsAsync(string id, string label, string buildCommand, string worktree, TestPlan plan, CancellationToken ct)
+    {
+        var output = new StringBuilder();
+        foreach (var project in plan.ExtraBuilds)
+        {
+            var command = BuildCoverage.BuildCommandFor(buildCommand, project);
+            Write($"{id}: {label}: build ({command}); the configured build does not cover {project}");
+            var result = await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+            output.AppendLine($"== {command}").AppendLine(result.Output);
+            if (!result.Succeeded)
+            {
+                return new SliceCommandResult(false, output.ToString());
+            }
+        }
+
+        return new SliceCommandResult(true, output.ToString());
+    }
+
+    // The test step after a slice or a resolved conflict (ADR 0071). With gate.scope "affected" it runs what the gate would for the
+    // branch's changes against the merge base: only the picked test projects, or nothing for a docs-only change. A full or fallback
+    // plan runs the configured command as before. Each test run keeps the flaky rule of RunCheckAsync.
+    private async Task<SliceCommandResult> RunScopedTestAsync(string id, string label, string command, string worktree, TestPlan? plan, string outputBase, CancellationToken ct)
+    {
+        if (plan is null)
+        {
+            return await RunCheckAsync(id, label, "test", command, worktree, outputBase, ct).ConfigureAwait(false);
         }
 
         Write($"{id}: {label}: {plan.Description}");
