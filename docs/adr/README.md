@@ -125,6 +125,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0104](0104-every-agent-gets-the-project-skill-kept-with-the-settings.md) | Every agent gets the project skill, which is kept with the project settings | proposed | 2026-12-08 |
 | [0102](0102-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 | [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
+| [0106](0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md) | Pull requests are checked by a build; the full test suite runs nightly on main and a red night becomes an issue | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

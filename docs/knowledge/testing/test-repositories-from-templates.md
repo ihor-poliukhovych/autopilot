@@ -47,8 +47,8 @@ computer was saturated by the pool during the runs.
 
 The 19 classes that run the whole pipeline, a pool run or an eval run have `[Trait("Category", "E2E")]`. A local run
 while working may use `dotnet test --filter "Category!=E2E"`; the run before a push takes every test
-(`docs/TESTING.md`, "End-to-end tests"), because GitHub CI only builds unless the workflow is started by hand
-(D-028).
+(`docs/TESTING.md`, "End-to-end tests"), because pull request checks on GitHub only build and the full suite runs nightly
+(D-124).
 
 Measured at the same time on the same computer: `main` with every test took 16 m 19 s (778 tests); this branch
 without the end-to-end classes took 6 m 11 s (583 tests).
