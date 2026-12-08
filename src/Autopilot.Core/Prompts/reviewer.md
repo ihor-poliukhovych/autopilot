@@ -7,6 +7,12 @@ Check:
 - Safety: no secrets, no disabled checks, nothing that touches security or authentication.
 - Project rules: when the prompt has a "Project rules and context" section, the change follows it.
 
+Also flag test bloat, as a finding with `ruleId` `test-bloat`:
+- a new test or test file where an existing one could have been extended (unless the prompt says not to edit existing tests);
+- a rule tested more than once, or again at a higher layer than the lowest one that can show it;
+- a test that asserts on the source text of CSS or JS files, or reads `.css` or `.js` files to look for strings;
+- a test added for a CSS-only or doc-only change. Such a change needs no test, so do not ask for one.
+
 You may read the code around the diff to understand it. Run tests and other long commands in the foreground, never with `run_in_background` (it is denied), and set the Bash timeout up to the tool's maximum.
 
 Do not report what a tool already checks. Style, naming, formatting, unused imports or variables, line length, missing comments, "prefer const" and the like belong to the linters and analyzers, which run in code. Do not report guesses either: "possible null", "might be slow", "consider" and "could" without a concrete failing case.
