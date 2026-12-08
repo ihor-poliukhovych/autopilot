@@ -56,15 +56,15 @@ public sealed record TaskQuery(string? State = null, string? Search = null, int 
 }
 
 /// <summary>The body of PUT /releases: the whole list of releases and the default for new tasks.</summary>
-public sealed record ReleasesBody(IReadOnlyList<ReleaseBody>? Items, string? DefaultForNewTasks);
+public sealed record ReleasesBody(IReadOnlyList<ReleaseBody>? Items, string? DefaultForNewTasks, string? BranchPattern = null);
 
 public sealed record ReleaseBody(string? Name, string? Branch, string? Iteration, string? Start, string? End, string? State);
 
 /// <summary>One release in the selector. <see cref="OpenTasks"/> counts the open tasks of the release.</summary>
-public sealed record ReleaseView(string Name, string Branch, string? Iteration, string? Start, string? End, string State, int OpenTasks);
+public sealed record ReleaseView(string Name, string Branch, string? Iteration, string? Start, string? End, string State, int OpenTasks, bool FromBranch = false);
 
 /// <summary>The project's releases. Empty <see cref="Releases"/>: the project has none and the selector stays hidden.</summary>
-public sealed record ReleasesView(IReadOnlyList<ReleaseView> Releases, string? Current, string? DefaultForNewTasks, int WithoutRelease);
+public sealed record ReleasesView(IReadOnlyList<ReleaseView> Releases, string? Current, string? DefaultForNewTasks, int WithoutRelease, string? BranchPattern = null);
 
 public sealed record GroupingPreview(IReadOnlyList<GroupProposal> Groups, bool CanUndo);
 
@@ -368,7 +368,7 @@ public sealed class TaskOperations(WebUiOptions options)
             items.Add(item);
         }
 
-        var releases = new System.Text.Json.Nodes.JsonObject { ["items"] = items, ["defaultForNewTasks"] = string.IsNullOrWhiteSpace(body.DefaultForNewTasks) ? null : body.DefaultForNewTasks.Trim() };
+        var releases = new System.Text.Json.Nodes.JsonObject { ["items"] = items, ["defaultForNewTasks"] = string.IsNullOrWhiteSpace(body.DefaultForNewTasks) ? null : body.DefaultForNewTasks.Trim(), ["branchPattern"] = string.IsNullOrWhiteSpace(body.BranchPattern) ? null : body.BranchPattern.Trim() };
         scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["releases"] = releases });
         return await ReleasesAsync(scope, ct).ConfigureAwait(false);
     }
@@ -377,7 +377,7 @@ public sealed class TaskOperations(WebUiOptions options)
         Local(scope).Add(title, body, ReleasesOf(scope).WithDefault(labels), Author());
 
     private static ReleaseCatalog ReleasesOf(ProjectScope scope) =>
-        new(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+        ReleaseCatalog.For(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases, scope.Project.RepositoryFolder, scope.Options.RemoteBranches);
 
     /// <summary>The releases the selector offers, with how many open tasks each holds, and the tasks that have none.</summary>
     public async Task<ReleasesView> ReleasesAsync(ProjectScope scope, CancellationToken ct)
@@ -386,10 +386,11 @@ public sealed class TaskOperations(WebUiOptions options)
         var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
         var counts = entries.GroupBy(e => e.Release ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         return new ReleasesView(
-            [.. catalog.Items.Select(r => new ReleaseView(r.Name, r.Branch, r.Iteration, r.Start?.ToString("yyyy-MM-dd"), r.End?.ToString("yyyy-MM-dd"), r.State, counts.GetValueOrDefault(r.Name)))],
+            [.. catalog.Items.Select(r => new ReleaseView(r.Name, r.Branch, r.Iteration, r.Start?.ToString("yyyy-MM-dd"), r.End?.ToString("yyyy-MM-dd"), r.State, counts.GetValueOrDefault(r.Name), catalog.IsDiscovered(r)))],
             catalog.Current?.Name,
             catalog.DefaultForNewTasks?.Name,
-            counts.GetValueOrDefault(string.Empty));
+            counts.GetValueOrDefault(string.Empty),
+            ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases.BranchPattern);
     }
 
     /// <summary>The image store of a project whose tasks are edited here; a tracker project is refused like any change.</summary>
@@ -2148,7 +2149,7 @@ public sealed class RunOperations(WebUiOptions options)
         var gateLog = await ReadAsync(Path.Combine(folder, "gate-log.txt"), ct).ConfigureAwait(false);
         var baseText = (await ReadAsync(Path.Combine(folder, Autopilot.Core.Pipeline.AutopilotPipeline.BaseFileName), ct).ConfigureAwait(false))?.Trim();
         // A run whose base is not the branch of the task's own release is flagged; the tool changes nothing (task 198).
-        var catalog = new ReleaseCatalog(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases);
+        var catalog = ReleaseCatalog.For(ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder).Releases, scope.Project.RepositoryFolder, scope.Options.RemoteBranches);
         string? warning = null;
         if (catalog.Any && baseText is { Length: > 0 })
         {

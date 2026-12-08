@@ -127,4 +127,102 @@ public class ReleaseCatalogTests
         var broken = ConfigLoader.Parse("""{ "releases": { "items": [ { "name": "x" } ] } }""");
         Assert.Contains(ConfigLoader.Validate(broken), p => p.Contains("branch is empty", StringComparison.Ordinal));
     }
-}
+
+    private sealed class FakeBranches(params string[] names) : Autopilot.Core.Git.IRemoteBranchReader
+    {
+        public IReadOnlyList<string> ReadOriginBranches(string repositoryFolder) => names;
+    }
+
+    private static readonly string[] RemoteBranches = ["main", "release/2026.2", "release/2026.1", "release/2026/deep", "feature/x"];
+
+    [Fact]
+    public void Without_a_branch_pattern_the_list_is_exactly_the_hand_defined_releases()
+    {
+        var catalog = ReleaseCatalog.For(Two, "x", new FakeBranches(RemoteBranches));
+
+        Assert.Equal(Two.Items, catalog.Items);
+        Assert.All(Two.Items, r => Assert.False(catalog.IsDiscovered(r)));
+    }
+
+    [Fact]
+    public void A_branch_pattern_lists_one_upcoming_release_for_each_matching_remote_branch()
+    {
+        var catalog = ReleaseCatalog.For(new ReleasesConfig { BranchPattern = "release/*" }, "x", new FakeBranches(RemoteBranches));
+
+        Assert.Equal(["2026.1", "2026.2"], catalog.Items.Select(r => r.Name).ToArray());
+        Assert.Equal(["release/2026.1", "release/2026.2"], catalog.Items.Select(r => r.Branch).ToArray());
+        Assert.All(catalog.Items, r => { Assert.Equal(ReleaseStates.Upcoming, r.State); Assert.True(catalog.IsDiscovered(r)); });
+        Assert.Equal("release/2026.2", catalog.BranchOf(["release:2026.2"], null));
+    }
+
+    [Fact]
+    public void The_star_may_sit_inside_the_name_and_the_part_it_matched_is_the_name()
+    {
+        var found = ReleaseCatalog.Discover("rel-*-final", ["rel-1.0-final", "rel-1.0", "other"]);
+
+        Assert.Equal(["1.0"], found.Select(r => r.Name).ToArray());
+    }
+
+    [Fact]
+    public void A_hand_defined_release_wins_over_a_discovered_one_with_the_same_name_or_branch_and_nothing_discovered_is_current_or_default()
+    {
+        var config = new ReleasesConfig
+        {
+            Items =
+            [
+                new ReleaseConfig { Name = "2026.1", Branch = "custom/one", State = ReleaseStates.Shipped },
+                new ReleaseConfig { Name = "mine", Branch = "release/2026.2", State = ReleaseStates.Current },
+            ],
+            DefaultForNewTasks = "mine",
+            BranchPattern = "release/*",
+        };
+
+        var catalog = ReleaseCatalog.For(config, "x", new FakeBranches("release/2026.1", "release/2026.2", "release/2026.3"));
+
+        Assert.Equal(["2026.1", "mine", "2026.3"], catalog.Items.Select(r => r.Name).ToArray());
+        Assert.Equal("custom/one", catalog.Find("2026.1")!.Branch);
+        Assert.Equal(ReleaseStates.Shipped, catalog.Find("2026.1")!.State);
+        Assert.Equal("mine", catalog.Current?.Name);
+        Assert.Equal("mine", catalog.DefaultForNewTasks?.Name);
+        Assert.False(catalog.IsDiscovered(catalog.Find("mine")!));
+        Assert.True(catalog.IsDiscovered(catalog.Find("2026.3")!));
+    }
+
+    [Fact]
+    public void Only_a_hand_defined_release_can_be_the_default_even_when_a_discovered_one_has_that_name()
+    {
+        var config = new ReleasesConfig { DefaultForNewTasks = "2026.1", BranchPattern = "release/*" };
+
+        var catalog = ReleaseCatalog.For(config, "x", new FakeBranches("release/2026.1"));
+
+        Assert.Null(catalog.DefaultForNewTasks);
+        Assert.Null(catalog.Current);
+        Assert.Contains(ReleaseCatalog.Validate(config), p => p.Contains("defaultForNewTasks", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("release")]
+    [InlineData("release/*/*")]
+    [InlineData("release/ *")]
+    [InlineData("release/[a]*")]
+    [InlineData("/release/*")]
+    [InlineData("rel..ease/*")]
+    public void An_empty_or_invalid_branch_pattern_is_a_config_problem(string pattern)
+    {
+        var problems = ConfigLoader.Validate(ConfigLoader.Parse($$"""{ "releases": { "branchPattern": "{{pattern}}" } }"""));
+
+        Assert.Contains(problems, p => p.Contains("releases.branchPattern", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void A_valid_branch_pattern_is_read_from_the_config_file_and_an_unset_one_is_not_a_problem()
+    {
+        var config = ConfigLoader.Parse("""{ "releases": { "branchPattern": "release/*" } }""");
+
+        Assert.Equal("release/*", config.Releases.BranchPattern);
+        Assert.DoesNotContain(ConfigLoader.Validate(config), p => p.Contains("branchPattern", StringComparison.Ordinal));
+        Assert.Null(ConfigLoader.Parse("{}").Releases.BranchPattern);
+        Assert.DoesNotContain(ConfigLoader.Validate(ConfigLoader.Parse("{}")), p => p.Contains("branchPattern", StringComparison.Ordinal));
+    }}
