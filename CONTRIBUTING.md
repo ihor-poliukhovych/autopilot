@@ -8,7 +8,7 @@ Thanks for helping. This page is short on purpose.
 2. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
 3. Keep a change focused: one idea per pull request.
 4. Run `dotnet build` and `dotnet test` before you push. While you work, `dotnet test --filter "Category!=E2E"`
-   leaves out the slow end-to-end classes; run everything before you push, because CI only builds (D-028). Tests
+   leaves out the slow end-to-end classes; run everything before you push, because pull request checks only build and the full suite runs nightly (D-124). Tests
    follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
    Every test project gets a temporary `AUTOPILOT_WORKSPACE` (`tests/Shared/TestWorkspaceIsolation.cs`), so tests never open
    the workspace in your user profile (ADR 0100). When you run the CLI from a branch by hand, set `AUTOPILOT_WORKSPACE` to a
@@ -90,6 +90,18 @@ git config commit.template .gitmessage
   tests or messages.
 - Commit with a personal address you are happy to show publicly.
 - No generated-by or co-author trailers for tools.
+
+## Nightly tests
+
+Pull requests and pushes to `main` only build (Windows and Ubuntu). The full test suite runs every night at 02:00 UTC
+on `main` on Windows, Ubuntu and macOS, and on demand with "Run workflow" on the Build and test workflow. Results are
+on the Actions tab (workflow "Build and test", jobs `test (...)`; the TRX files are attached to the run for 14 days).
+
+When a Windows or Ubuntu job is red, the run opens one issue labelled `bug` and `tests-red` with the failing jobs,
+failing test names, the run link and the commit; later red nights add a comment to the same issue. When both pass
+again, the run comments "main is green again". It never closes the issue: the task that fixes the tests does. The
+GitHub intake automation imports the issue like any other bug, so a red night becomes a task. A red macOS job opens
+no issue; look at the run. The reasons are in [ADR 0106](docs/adr/0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md).
 
 ## Issues
 

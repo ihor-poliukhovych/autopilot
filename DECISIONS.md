@@ -109,7 +109,7 @@ Consequences: a front-end project can install, test, lint and type check from it
 count as tests. The configured build and test command lines stay allowed on top of the list, as before.
 An install smoke test and a workspace tool version check are not part of this change.
 
-## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (accepted, 2026-11-29)
+## D-028 GitHub CI builds every PR but runs the tests only by hand, for a few days (superseded by ADR 0106, 2026-11-29)
 
 Context: the full suite takes over ten minutes per run on the GitHub runners, and it fails now and then on
 timing alone, so each PR into main waited a long time. Human asked to pause the tests there.
@@ -1811,3 +1811,19 @@ pause recorded as an infrastructure pause is shown as the usage limit, not as a 
 
 Consequences: Resume now also overrides a usage-limit pause before its reset time; if the limit is still reached, the
 new run pauses again and schedules a new start. With an empty pool nothing starts, but the page stops saying "Paused".
+
+## D-124 The full test suite runs every night on main; pull requests only build (accepted, 2026-12-08)
+
+Supersedes D-028; the reasons are in `docs/adr/0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md`. Context: with tests only by hand, a green check meant "it compiles" and failing tests on main went
+unnoticed (issue 893 found five). Running the whole suite before every merge is too slow.
+
+Decision: `.github/workflows/build.yml` has two paths. Pull requests and pushes to main build on `windows-latest` and
+`ubuntu-latest` (the required checks, job names unchanged) with a NuGet package cache (`actions/cache` keyed on the
+project and props files; `setup-dotnet` caching needs lock files, which would mean editing project files). A nightly
+schedule (02:00 UTC) and `workflow_dispatch` check out main, build and run `dotnet test Autopilot.slnx` on Windows,
+Ubuntu and macOS. A report job then opens an issue labelled `bug` and `tests-red` when a Windows or Ubuntu test job
+failed (or comments on the open one), and comments "main is green again" when both passed; it never closes the issue.
+macOS is informative only: its failure opens no issue. Only the report job has `issues: write`.
+
+Consequences: a pull request is checked fast and never waits for a macOS runner; a test that fails only on Linux or
+macOS shows up the next morning as a task through the GitHub intake. Closing the issue stays with the task that fixed it.
