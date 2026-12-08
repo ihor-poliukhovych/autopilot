@@ -126,6 +126,38 @@ public sealed class ResearchPrivateFolderTests : IDisposable
     }
 
     [Fact]
+    public async Task A_link_inside_an_approved_folder_is_refused_whatever_it_points_to()
+    {
+        Directory.CreateDirectory(_workspace.Root);
+        var dbLike = Path.Combine(_workspace.Root, "secret.txt");
+        File.WriteAllText(dbLike, "secret");
+        var outside = Path.Combine(_root, "outside");
+        Directory.CreateDirectory(outside);
+        File.WriteAllText(Path.Combine(outside, "o.txt"), "o");
+        var fileLink = Path.Combine(_notes, "to-secret.txt");
+        var dirLink = Path.Combine(_notes, "to-outside");
+        try
+        {
+            File.CreateSymbolicLink(fileLink, dbLike);
+            Directory.CreateSymbolicLink(dirLink, outside);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            return; // Creating a link needs a privilege here.
+        }
+
+        Store().Add(_notes, "me", DateTimeOffset.UtcNow);
+        var fake = new FakeRunner();
+        await Runner(fake, Store()).RunAsync("14", "T", _notes);
+        var policy = PolicyOf(fake.Request!);
+
+        Assert.True(Allowed(policy, "Read", new { file_path = Path.Combine(_notes, "a.txt") }));
+        Assert.False(Allowed(policy, "Read", new { file_path = fileLink }));
+        Assert.False(Allowed(policy, "Read", new { file_path = Path.Combine(dirLink, "o.txt") }));
+        Assert.False(Allowed(policy, "Grep", new { pattern = "o", path = dirLink }));
+    }
+
+    [Fact]
     public async Task A_folder_outside_the_approved_one_is_denied_even_next_to_it()
     {
         Store().Add(_notes, "me", DateTimeOffset.UtcNow);
