@@ -2344,6 +2344,12 @@ button.more { font-size: 12px; }
 .auto-head .acts .hint { margin: 0; }
 .auto-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: var(--blue-soft); border: 1px solid color-mix(in srgb, var(--blue) 35%, var(--line)); border-radius: 8px; }
 .auto-import { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+.auto-left { display: grid; gap: 12px; min-width: 0; }
+.auto-app-list { list-style: none; margin: 0; padding: 0; }
+.auto-app-list li { padding: 10px 16px; border-bottom: 1px solid var(--line-soft); }
+.auto-app-list li.off { opacity: .7; }
+.auto-app-note { padding: 0 16px; margin: 8px 0; }
+.auto-app-note.stale { color: var(--red); }
 .auto-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; align-items: start; }
 .auto-main.with-panel { grid-template-columns: minmax(0, 1fr) 440px; }
 .auto-ph { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 14px 16px 12px; }

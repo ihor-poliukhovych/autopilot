@@ -89,3 +89,11 @@ writes tasks with the label `process-improvement`. Its prompt is `docs/schedules
 
 Importing from the Claude app is a one-time copy. The Claude app task keeps running until the person turns it
 off there, so an imported schedule starts off and nothing runs twice.
+
+## The Claude app mirror
+
+Below the table, "Claude app tasks" lists the tasks of `.claude/autopilot-runs/automations.json` that are not
+imported yet, read only: schedule, on or off, next run, the last 10 runs and the last summary. Opening the tab never
+writes to the export. Every field is optional and a few alternative names are read; a field the export lacks shows as
+"not in the export", and a task without runs says "no runs in the export". An export older than 2 days (by its
+`exportedAt`, else by the file's modified time) shows a note.

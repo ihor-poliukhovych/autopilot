@@ -5,7 +5,7 @@ import { h, clear, put, toast, ask, emptyState, liveIndicator } from './dom.js';
 import { btn, segmented } from './buttons.js';
 import {
   COLUMNS, DAYS, DAY_LABELS, barClass, chipKind, costText, whenShort, durationText, lastRunText, chips, anyRunning,
-  repeatValue, repeatMode, firstLine, folderList, TRIGGERS, EVENT_KINDS, TEMPLATES, templateFill, triggerOf, FILTERS, filterRows,
+  repeatValue, repeatMode, firstLine, folderList, TRIGGERS, EVENT_KINDS, TEMPLATES, templateFill, triggerOf, FILTERS, filterRows, mirrorBarClass, mirrorNote,
 } from './automations-model.js';
 
 const NEW = '+new';
@@ -95,7 +95,7 @@ export async function render({ view, key }) {
       : null;
     const side = selected === IMPORT ? importPanel() : selected ? panel() : null;
     // put, not append: a missing banner or panel must not print "null" (NoNullTextInPagesTests).
-    put(clear(root), head, banner, h('div', { class: side ? 'auto-main with-panel' : 'auto-main' }, table, side));
+    put(clear(root), head, banner, h('div', { class: side ? 'auto-main with-panel' : 'auto-main' }, h('div', { class: 'auto-left' }, table, claudeAppSection(list.claudeApp)), side));
   }
 
   async function openImport() {
@@ -130,6 +130,26 @@ export async function render({ view, key }) {
             t.extraWriteFolders.length ? h('div', { class: 'sub' }, `may write to ${t.extraWriteFolders.join(', ')}`) : null)))),
         refused.length ? h('div', {}, refused.map(t => h('p', { class: 'hint' }, `cannot import: ${t.taskId}: ${t.cannotImport}`))) : null,
         h('div', { class: 'auto-actions' }, offered.length ? go : null)));
+  }
+
+  // The Claude app tasks that run in the Claude app: a read-only mirror of its export (no switch, no button; Import above copies one).
+  function claudeAppSection(app) {
+    if (!app || app.tasks.length === 0) return null;
+    const note = mirrorNote(app);
+    return h('section', { class: 'panel auto-table auto-app', 'aria-label': 'Claude app tasks' },
+      h('div', { class: 'auto-ph' }, h('h2', {}, 'Claude app tasks'), h('span', { class: 'hint' }, 'run by the Claude app, shown here read only')),
+      note ? h('p', { class: 'hint auto-app-note' + (app.stale ? ' stale' : ''), role: 'status' }, note) : null,
+      h('ul', { class: 'auto-app-list' }, app.tasks.map(t => h('li', { class: t.enabled ? '' : 'off' },
+        h('div', { class: 'name' }, t.name, ' ', h('span', { class: 'chip' }, t.enabled ? 'on' : 'off')),
+        h('div', { class: 'sub' }, t.schedule || t.cron || 'schedule not in the export',
+          t.enabled ? ` · next ${t.nextRunAt ? whenShort(t.nextRunAt) : 'not in the export'}` : ''),
+        t.runs.length === 0
+          ? h('div', { class: 'sub' }, 'no runs in the export')
+          : h('div', {},
+            h('span', { class: 'auto-runs', role: 'img', 'aria-label': `last runs: ${t.runs.map(r => r.status || 'unknown').join(', ')}` },
+              [...t.runs].reverse().map(r => h('i', { class: mirrorBarClass(r), title: r.status || 'unknown' }))),
+            ' ', h('span', { class: 'sub' }, `last run ${t.lastRunAt ? whenShort(t.lastRunAt) : 'not in the export'}${t.totalRuns === null ? '' : ` · ${t.totalRuns} runs in all`}`)),
+        t.lastSummary ? h('div', { class: 'sub auto-summary' }, `Last summary: ${firstLine(t.lastSummary, 240)}`) : null))));
   }
 
   // The pool's own night schedule: read-only, no switch; its name links to the Pool page where it is changed.
