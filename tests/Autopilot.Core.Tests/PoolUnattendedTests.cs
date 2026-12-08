@@ -166,6 +166,11 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(Gone.Contains(id));
 
+    /// <summary>Tasks labelled person.</summary>
+    public HashSet<string> Person { get; } = [];
+
+    public Task<bool> IsPersonAsync(string id, CancellationToken ct) => Task.FromResult(Person.Contains(id));
+
     public Task<PoolTaskInfo?> DescribeAsync(string id, CancellationToken ct) =>
         Task.FromResult<PoolTaskInfo?>(Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []));
 
@@ -272,6 +277,15 @@ internal sealed class FakeTasks : IPoolTasks
     public Task<bool> CloseAsync(string id, string reason, CancellationToken ct)
     {
         Closed.Add(id);
+        Gone.Add(id);
+        return Task.FromResult(true);
+    }
+
+    public List<(string Id, string Evidence)> ClosedDone { get; } = [];
+
+    public Task<bool> CloseDoneAsync(string id, string evidence, CancellationToken ct)
+    {
+        ClosedDone.Add((id, evidence));
         Gone.Add(id);
         return Task.FromResult(true);
     }

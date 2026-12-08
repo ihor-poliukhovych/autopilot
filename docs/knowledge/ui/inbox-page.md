@@ -47,6 +47,16 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
   `schema_version`, so an older running pool keeps working after a UI-only deploy. Nothing is stored in the browser.
 - Tests: `InboxSignalTests`, `TaskSignalInboxTests`.
 
+## For you: tasks labelled person (#910)
+
+- A task labelled `person` is work only a person can do (record a video, run timings, change a protected setting). The
+  pool never takes one: `pool add` (CLI and `POST pool`) refuses it with a message and a group run skips it; a run that
+  finds one in the queue drops it with a pool event, and runs no triage or implement for it.
+- The Inbox lists the open ones once, in their own "For you" panel under "Waits for you", from
+  `GET /api/projects/{key}/inbox/for-you` (`InboxForYouAsync`, kind `for-you`). They ask no question, are in no
+  waiting count, and no triage runs on them.
+- Tests: `InboxProcessImprovementTests`, `PoolRereadTests`, `BackendCommandTests`.
+
 ## The open question
 
 - Only one question is open: the oldest, unless a person opened another with "Answer". It stays open across refreshes.

@@ -130,6 +130,71 @@ public sealed class GateScopeSelectorTests
     }
 
     [Fact]
+    public void Test_project_named_after_the_project_is_picked_without_a_reference()
+    {
+        var graph = new ProjectGraph(
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["src/Tool/Tool.csproj"] = [],
+                ["tests/Tool.Tests/Tool.Tests.csproj"] = [],
+            },
+            new HashSet<string>(["tests/Tool.Tests/Tool.Tests.csproj"]));
+        var plan = GateScopeSelector.Select("affected", [Change("src/Tool/a.cs")], graph);
+        Assert.True(plan.IsAffected);
+        Assert.Equal(["tests/Tool.Tests/Tool.Tests.csproj"], plan.TestProjects);
+        Assert.Empty(plan.UncoveredProjects);
+    }
+
+    [Fact]
+    public void Change_with_no_covering_test_says_no_test_covers_the_project()
+    {
+        var graph = new ProjectGraph(
+            new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["src/Tool/Tool.csproj"] = [],
+                ["src/Util/Util.csproj"] = [],
+                ["tests/Util.Tests/Util.Tests.csproj"] = ["src/Util/Util.csproj"],
+            },
+            new HashSet<string>(["tests/Util.Tests/Util.Tests.csproj"]));
+        var plan = GateScopeSelector.Select("affected", [Change("src/Tool/a.cs"), Change("src/Util/b.cs")], graph);
+        Assert.Equal(["tests/Util.Tests/Util.Tests.csproj"], plan.TestProjects);
+        Assert.Equal(["src/Tool/Tool.csproj"], plan.UncoveredProjects);
+        Assert.Equal("no test covers src/Tool/Tool.csproj", plan.NoTestNote);
+
+        var none = GateScopeSelector.Select("affected", [Change("src/Tool/a.cs")], graph);
+        Assert.False(none.IsAffected);
+        Assert.Equal(["src/Tool/Tool.csproj"], none.UncoveredProjects);
+    }
+
+    [Fact]
+    public void Build_coverage_lists_changed_projects_the_configured_build_does_not_build()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "bc-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Path.Combine(root, "A.sln"), "Project(\"{x}\") = \"A\", \"src/A/A.csproj\", \"{1}\"" + Environment.NewLine + "EndProject");
+            var graph = new ProjectGraph(
+                new Dictionary<string, IReadOnlyList<string>>
+                {
+                    ["src/A/A.csproj"] = ["src/Lib/Lib.csproj"],
+                    ["src/Lib/Lib.csproj"] = [],
+                    ["src/B/B.csproj"] = [],
+                },
+                new HashSet<string>());
+            var changed = new[] { "src/A/A.csproj", "src/Lib/Lib.csproj", "src/B/B.csproj" };
+            Assert.Equal(["src/B/B.csproj"], BuildCoverage.Missing("dotnet build A.sln -c Release", root, graph, changed));
+            Assert.Equal(["src/B/B.csproj"], BuildCoverage.Missing("dotnet build", root, graph, changed));
+            Assert.Empty(BuildCoverage.Missing("npm run build", root, graph, changed));
+            Assert.Equal("dotnet build \"src/B/B.csproj\" -c Release", BuildCoverage.BuildCommandFor("dotnet build A.sln -c Release", "src/B/B.csproj"));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Fact]
     public void Docs_only_change_selects_a_build_only_plan_that_runs_no_test_project()
     {
         var plan = Select("affected", Change("docs/GATE.md"), Change("README.md"), Change("docs/img/a.png"), Change("src/Util/notes.md"));

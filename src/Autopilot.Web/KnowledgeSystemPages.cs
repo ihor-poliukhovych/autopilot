@@ -263,13 +263,14 @@ public static class KnowledgeSystemPages
         sb.AppendLine($"- Diagnostics: {Module(m.Diagnostics)}");
         sb.AppendLine($"- GitHub issue intake: {(config.Intake.Github.Enabled ? "on" : "off")}");
         sb.AppendLine($"- Repository agent assets: {config.RepoAssets}");
+        sb.AppendLine($"- Knowledge storage: {config.Kb.Storage}");
         sb.AppendLine();
         sb.AppendLine("## Tools an agent may call");
         sb.AppendLine();
         sb.AppendLine("Claude Code tools by role: " + string.Join("; ", Roles.Select(r => $"{r.Name}: {Code(config.Roles.For(r.Role).AllowedTools)}")) + ".");
         sb.AppendLine();
         var registry = new ToolRegistry();
-        registry.AddConnector(KbToolConnector.ForProject(scope.Project.RepositoryFolder, config, string.Empty, new KbProposalStore(scope.Workspace, scope.Project.Key), "0"));
+        registry.AddConnector(KbToolConnector.ForProject(scope.Project.RepositoryFolder, config, string.Empty, new KbProposalStore(scope.Workspace, scope.Project.Key), "0", scope.DataFolder));
         sb.AppendLine("| Knowledge tool | Kind | On | What it does |");
         sb.AppendLine("|---|---|---|---|");
         foreach (var tool in registry.List())

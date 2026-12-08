@@ -318,6 +318,10 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot workspace`: The workspace folder keeps a local git history of the project settings
   - `autopilot workspace history`: List the commits of the settings history
   - `autopilot workspace restore`: Show how a project's autopilot.json of an older commit differs from the current file; with --yes write the old version back as a new commit
+- `autopilot sign-in`: The Claude Code sign-ins of the workspace: each has a name and its own config folder. With none added, the default sign-in is used.
+  - `autopilot sign-in list`: List the sign-ins: name and config folder. Does not call Claude Code; 'autopilot doctor' checks each one.
+  - `autopilot sign-in add`: Add a sign-in with its own config folder. Then sign in there: set CLAUDE_CONFIG_DIR to the folder and run 'claude auth login'.
+  - `autopilot sign-in remove`: Remove a sign-in from the list. Its config folder and login are left as they are.
 - `autopilot kb`: Search the project knowledge base
   - `autopilot kb index`: Rebuild the knowledge base search index
   - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
@@ -364,6 +368,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
     - `autopilot pool integration review`: Record the current head commit of the integration branch (and final PR) as the one you review, and print it
     - `autopilot pool integration merge`: Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit)
     - `autopilot pool integration new`: Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch
+    - `autopilot pool integration catch-up`: Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes
 - `autopilot job`: Background implement jobs started with 'autopilot implement <id> --detach'
   - `autopilot job list`: List the jobs, newest first
   - `autopilot job show`: Show one job

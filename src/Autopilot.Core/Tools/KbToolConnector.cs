@@ -15,7 +15,8 @@ public sealed class KbToolConnector(
     KbProposalStore proposals,
     string sourceTaskId,
     int maxReadChars = KbToolConnector.DefaultMaxReadChars,
-    string repoAssets = Config.RepoAssets.None) : IToolConnector
+    string repoAssets = Config.RepoAssets.None,
+    string? workspaceRoot = null) : IToolConnector
 {
     public const int DefaultMaxReadChars = 20_000;
     public const int MaxSearchLimit = 50;
@@ -26,11 +27,18 @@ public sealed class KbToolConnector(
     /// The connector for a project, with the project's <c>repoAssets</c> setting, so kb_read finds the repository's
     /// own skills by name when the project opted in to them. Hosts that offer the kb tools to agents use this.
     /// </summary>
-    public static KbToolConnector ForProject(string projectRoot, Config.AutopilotConfig config, string indexDbPath, KbProposalStore proposals, string sourceTaskId)
+    public static KbToolConnector ForProject(string projectRoot, Config.AutopilotConfig config, string indexDbPath, KbProposalStore proposals, string sourceTaskId, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        return new KbToolConnector(projectRoot, kbPath: null, indexDbPath, proposals, sourceTaskId, DefaultMaxReadChars, config.RepoAssets ?? Config.RepoAssets.None);
+        return new KbToolConnector(projectRoot, kbPath: null, indexDbPath, proposals, sourceTaskId, DefaultMaxReadChars, config.RepoAssets ?? Config.RepoAssets.None,
+            Config.KbStorage.RootFor(config, dataFolder));
     }
+
+    // The folder that holds the file of a project-relative path: the workspace store when it has the file (it wins), else the repository.
+    private string HostOf(string root, string relative) =>
+        !string.IsNullOrWhiteSpace(workspaceRoot) && KnowledgeScanner.Resolve(Path.GetFullPath(workspaceRoot), relative) is { } f && File.Exists(f) && !KnowledgeScanner.IsLink(f)
+            ? Path.GetFullPath(workspaceRoot)
+            : root;
 
     public void Register(ToolRegistry registry)
     {
@@ -68,7 +76,7 @@ public sealed class KbToolConnector(
         var query = Str(input, "query");
         if (string.IsNullOrWhiteSpace(query)) return Error("kb_search needs a query.");
         var limit = input?["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, MaxSearchLimit) : 10;
-        KbIndex.Build(projectRoot, indexDbPath, kbPath);
+        KbIndex.Build(projectRoot, indexDbPath, kbPath, workspaceRoot: workspaceRoot);
         var hits = KbIndex.Search(indexDbPath, query, Str(input, "kind"), Str(input, "tag"), limit);
         var array = new JsonArray();
         foreach (var h in hits)
@@ -90,7 +98,7 @@ public sealed class KbToolConnector(
     private JsonNode List()
     {
         var array = new JsonArray();
-        foreach (var e in KnowledgeScanner.Scan(projectRoot, kbPath).Entries)
+        foreach (var e in KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries)
         {
             array.Add(new JsonObject
             {
@@ -119,7 +127,7 @@ public sealed class KbToolConnector(
         // A skill's name (its title) loads the whole skill file.
         if (FindSkill(root, path.Trim()) is { } skill)
         {
-            var file = KnowledgeScanner.Resolve(root, skill.Path);
+            var file = KnowledgeScanner.Resolve(HostOf(root, skill.Path), skill.Path);
             if (file is null || !File.Exists(file) || KnowledgeScanner.IsLink(file))
                 return Error($"The skill '{skill.Title}' has no readable file at '{skill.Path}'.");
             string skillText;
@@ -147,8 +155,13 @@ public sealed class KbToolConnector(
             return Error($"Path '{path}' escapes the knowledge base root.");
         var full = resolved;
 
-        var tree = KnowledgeScanner.Scan(root, kbPath);
+        var tree = KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath);
         var entry = tree.Find(Path.GetRelativePath(root, full).Replace('\\', '/'));
+        if (entry is not null)
+        {
+            full = KnowledgeScanner.Resolve(HostOf(root, entry.Path), entry.Path) ?? full;
+        }
+
         if (entry is null || !File.Exists(full))
             return Error($"No knowledge base file at '{path}'. Use kb_list or kb_search to find paths.");
 
@@ -181,7 +194,7 @@ public sealed class KbToolConnector(
     private KbEntry? FindSkill(string root, string name)
     {
         bool Named(KbEntry e) => KbContextAssembler.IsSkill(e) && string.Equals(e.Title.Trim(), name, StringComparison.OrdinalIgnoreCase);
-        return KnowledgeScanner.Scan(root, kbPath).Entries.FirstOrDefault(Named)
+        return KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath).Entries.FirstOrDefault(Named)
             ?? RepoAssetKnowledge.Build(root, repoAssets).FirstOrDefault(Named);
     }
 

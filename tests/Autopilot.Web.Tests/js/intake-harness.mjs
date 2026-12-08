@@ -15,7 +15,7 @@ globalThis.document = {
 globalThis.setTimeout = () => 0;
 
 const [, , srcDir, stored] = process.argv;
-const view = { enabled: false, repository: null, labels: ['bug'], intervalMinutes: 30, intervalChoices: [15, 30, 60], last: null, imported: 0, readsWith: 'gh', closeOnMerge: stored === 'true' };
+const view = { enabled: false, repository: null, labels: ['bug'], intervalMinutes: 30, intervalChoices: [15, 30, 60], last: null, imported: 0, readsWith: 'gh', closeOnMerge: stored === 'true', autoQueue: 'master', autoQueueChoices: ['off', 'agent-ready', 'master'] };
 let sent = null;
 globalThis.fetch = async (url, options = {}) => {
   if (options.method === 'PUT') sent = JSON.parse(options.body);

@@ -10,6 +10,11 @@ namespace Autopilot.Core.Git;
 public sealed record GitIdentity(string Name, string Email)
 {
     public static GitIdentity Default { get; } = new("Autopilot", "autopilot@localhost");
+
+    /// <summary>True when the identity is the built-in placeholder, which nobody chose for the repository.</summary>
+    public bool IsPlaceholder =>
+        string.Equals(Name?.Trim(), Default.Name, StringComparison.Ordinal)
+        && string.Equals(Email?.Trim(), Default.Email, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>

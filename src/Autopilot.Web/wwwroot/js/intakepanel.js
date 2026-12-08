@@ -15,6 +15,8 @@ export function intakePanel({ url }) {
     const addLabel = h('input', { type: 'text', placeholder: '+ label', 'aria-label': 'Add a label', size: 10 });
     let interval = view.intervalMinutes;
     const closeOnMerge = h('input', { type: 'checkbox', name: 'closeOnMerge', checked: view.closeOnMerge });
+    const autoQueue = h('select', { name: 'autoQueue', 'aria-label': 'Put triaged tasks into the pool' },
+      ...view.autoQueueChoices.map(c => h('option', { value: c, selected: c === view.autoQueue }, c)));
     const choices = h('span', { class: 'row', 'data-part': 'intake-interval' });
     const drawLabels = () => {
       clear(chips);
@@ -46,7 +48,7 @@ export function intakePanel({ url }) {
     save.addEventListener('click', () => busy(save, async () => {
       const pending = addLabel.value.trim();
       if (pending && !labels.includes(pending)) labels.push(pending);
-      try { draw(await put(url, { enabled: enabled.checked, repository: repo.value, labels, intervalMinutes: interval, closeOnMerge: closeOnMerge.checked })); toast('Saved.'); }
+      try { draw(await put(url, { enabled: enabled.checked, repository: repo.value, labels, intervalMinutes: interval, closeOnMerge: closeOnMerge.checked, autoQueue: autoQueue.value })); toast('Saved.'); }
       catch (e) { toast((e.problems || [e.message]).join(' '), true); }
     }));
     check.addEventListener('click', () => busy(check, async () => {
@@ -59,11 +61,13 @@ export function intakePanel({ url }) {
     clear(holder);
     holder.append(
       h('h3', {}, 'GitHub issues ', badge(view.enabled ? 'On' : 'Off', view.enabled ? 'ok' : '')),
-      h('div', { class: 'purpose' }, 'Open issues with these labels become tasks in the Inbox. The automation also triages them; none goes to the pool unless Autopilot mode and the pool master decide it (with Undo). GitHub is only read, never written to.'),
+      h('div', { class: 'purpose' }, 'Open issues with these labels become tasks in the Inbox. The automation also triages them; what goes to the pool is set by Auto queue below. GitHub is only read, never written to.'),
       h('label', { class: 'check' }, enabled, ' Take in GitHub issues'),
       h('label', { class: 'model-field' }, h('span', {}, 'Repository'), repo),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Labels (an issue with any of them is taken in)'), chips),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Check every'), choices, h('div', { class: 'muted small' }, 'runs as its own automation (see Automations), also while the pool is stopped')),
+      h('label', { class: 'model-field', 'data-part': 'intake-autoqueue' }, h('span', {}, 'Auto queue'), autoQueue),
+      h('div', { class: 'muted small' }, 'off: triaged tasks wait in the Inbox. agent-ready: a task triage finds agent-ready joins the end of the pool (with Undo) when the project-level autoQueue is enabled and its risk is within maxRisk. master: the pool master decides, in Autopilot mode only. The run summary names the queued tasks and why others were not.'),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Last check'), last, view.imported ? h('div', { class: 'muted small', 'data-part': 'intake-count' }, `${view.imported} imported in all`) : null),
       h('div', { class: 'model-field stack' }, h('div', {}, 'Reads with'), h('div', { class: 'muted' }, view.readsWith)),
       h('label', { class: 'check' }, closeOnMerge, ' Comment on and close the GitHub issue when its task reaches main'),

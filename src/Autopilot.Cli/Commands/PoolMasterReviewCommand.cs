@@ -138,6 +138,7 @@ internal static class PoolMasterReviewCommand
         {
             Config = ReadPool,
             RiskPaths = () => current.RiskPaths,
+            StaleRetriageMax = () => current.Triage.AutoRetriageMax,
             Master = master,
             Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, config, integration, state, clock),
             State = state,

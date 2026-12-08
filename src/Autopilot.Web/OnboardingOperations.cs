@@ -88,7 +88,9 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
     }
 
     /// <summary>Starts the analysis in the background and returns its state at once. Without a confirm it refuses.</summary>
-    public OnboardingStateView Start(ProjectScope scope, OnboardingStartBody? body)
+    public OnboardingStateView Start(ProjectScope scope, OnboardingStartBody? body) => Start(scope, body, automatic: false);
+
+    private OnboardingStateView Start(ProjectScope scope, OnboardingStartBody? body, bool automatic)
     {
         ArgumentNullException.ThrowIfNull(scope);
         if (body?.Confirm != true)
@@ -117,8 +119,55 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
         var folder = scope.Project.RepositoryFolder;
         var run = new OnboardingAnalysisRun(analyst, new KbProposalStore(scope.Workspace, scope.Project.Key), entry.Budget, DefaultLimits);
         var token = lifetime.ApplicationStopping;
-        _ = Task.Run(() => RunAsync(entry, run, folder, running.StartedAt, token), CancellationToken.None);
+        Action<OnboardingRunResult>? after = automatic ? result => AcceptStyleRule(scope, result) : null;
+        _ = Task.Run(() => RunAsync(entry, run, folder, running.StartedAt, token, after), CancellationToken.None);
         return running;
+    }
+
+    /// <summary>
+    /// Starts the analysis by itself after a project was added (ADR 0119), once and only when it is worth a paid run: the analysis is
+    /// connected, the auto setup ran and has not settled the Style rule item, the item is still open, and the project's one run is
+    /// unspent. When the run ends, a Code style proposal without a conflict is accepted into the workspace knowledge store.
+    /// </summary>
+    public bool StartAutomatic(ProjectScope scope)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        if (!IsAvailable || _projects.ContainsKey(scope.Project.Key))
+        {
+            return false;
+        }
+
+        var auto = ProjectAutoSetupRunner.Read(scope.Project);
+        if (auto is null || auto.DecisionFor(ProjectAutoSetup.StyleRuleItem) is not null)
+        {
+            return false;
+        }
+
+        if (ProjectChecklist.Build(scope, analysisAvailable: true).Items.First(i => i.Id == ProjectChecklist.StyleRule).State != ProjectChecklist.Open)
+        {
+            return false;
+        }
+
+        Start(scope, new OnboardingStartBody(true), automatic: true);
+        return true;
+    }
+
+    // The decision about the proposal the automatic run made; a failure leaves the item open for a person.
+    private static void AcceptStyleRule(ProjectScope scope, OnboardingRunResult result)
+    {
+        if (result.Outcome == OnboardingRunOutcome.SkippedBudget)
+        {
+            return;
+        }
+
+        try
+        {
+            StyleRuleAutoAccept.Apply(new ProjectRegistry(scope.Options.Workspace), scope.Project.Key, DateOnly.FromDateTime(DateTime.Now));
+            KbUpdateFlow.Invalidate(scope);
+        }
+        catch (Exception e) when (e is KbProposalException or WorkspaceException or IOException or UnauthorizedAccessException)
+        {
+        }
     }
 
     /// <summary>The free part of the setup: reads the git history and the agent files. No agent call, nothing is written.</summary>
@@ -172,7 +221,7 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
             Start(scope, new OnboardingStartBody(true));
         }
 
-        return ProjectChecklist.Build(scope);
+        return ProjectChecklist.Build(scope, IsAvailable);
     }
 
     /// <summary>The same load, check and save the Settings page uses, changing only the given values.</summary>
@@ -233,12 +282,13 @@ public sealed class OnboardingOperations(IOnboardingAnalyst analyst, IHostApplic
         }
     }
 
-    private static async Task RunAsync(ProjectAnalysis entry, OnboardingAnalysisRun run, string folder, DateTimeOffset? started, CancellationToken token)
+    private static async Task RunAsync(ProjectAnalysis entry, OnboardingAnalysisRun run, string folder, DateTimeOffset? started, CancellationToken token, Action<OnboardingRunResult>? after = null)
     {
         OnboardingStateView view;
         try
         {
             var result = await run.RunAsync(Facts(folder), token).ConfigureAwait(false);
+            after?.Invoke(result);
             var (state, message) = result.Outcome switch
             {
                 OnboardingRunOutcome.Completed => (Completed, $"The analysis finished with {result.Added} new knowledge base proposals to review."),

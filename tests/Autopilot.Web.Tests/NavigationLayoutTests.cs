@@ -419,7 +419,8 @@ public sealed class NavigationLayoutTests : IClassFixture<NodeRunner>
         // Task 213: a file block of the Changed lines section (.lc-file) scrolls long diff lines sideways inside itself.
         // Task 675: the result list of the Ctrl+K command palette (.cp-list) is a modal like that: the dialog is fixed over the page.
         // Task 845: on a phone the three tabs of the detail panel (.rp .ptabs) scroll sideways instead of wrapping or dropping one.
-        var allowed = new[] { "pre", ".pool-dlg-body", ".lc-file", ".cp-list", ".rp .ptabs" };
+        // Knowledge merge review: one side of the merge (.kb-merge-side) is a capped text block that scrolls inside itself, like a log block.
+        var allowed = new[] { "pre", ".pool-dlg-body", ".lc-file", ".cp-list", ".rp .ptabs", ".kb-merge-side" };
         foreach (var rule in css.Rules.Where(r => r.Declarations.Any(d => d.Property is "overflow" or "overflow-x" or "overflow-y" && d.Value is "auto" or "scroll")))
         {
             Assert.All(rule.Selectors, s => Assert.True(allowed.Contains(s), "inner scroll on: " + s));

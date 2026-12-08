@@ -65,6 +65,15 @@ public sealed record DoctorOptions
 
     /// <summary>The stored integration branch of the project (the one the pool merges into). Null when there is none yet.</summary>
     public string? IntegrationBranch { get; init; }
+
+    /// <summary>The commits recorded when tasks were merged into <see cref="IntegrationBranch"/>; with them doctor can tell a left-over branch.</summary>
+    public IReadOnlyList<string> IntegrationMerges { get; init; } = [];
+
+    /// <summary>The workspace sign-ins to check, one line each (ADR 0074). Null skips the check (the web UI shows its own account card).</summary>
+    public IReadOnlyList<ClaudeSignIn>? SignIns { get; init; }
+
+    /// <summary>Checks one sign-in with a real Claude Code call. Null uses <see cref="Autopilot.ClaudeCode.ClaudeAuth.StatusAsync"/>.</summary>
+    public Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? SignInChecker { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -99,9 +108,13 @@ public static partial class DoctorCommand
                 WorktreeRoot = context.WorktreeRoot,
                 DataFolder = target.DataFolder,
                 AppContainerDetector = context.AppContainerDetector,
+                SignIns = context.DoctorChecksTools ? new ClaudeSignIns(new WorkspaceSettings(target.Workspace ?? projectOption.OpenWorkspace(parse))).List() : null,
                 IntegrationBranch = target.Project is { } registered && target.Workspace is { } workspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
+                IntegrationMerges = target.Project is { } merged && target.Workspace is { } mergedWorkspace
+                    ? Autopilot.Core.Pool.IntegrationService.StoredMergeCommits(mergedWorkspace, merged.Key)
+                    : [],
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
@@ -188,6 +201,11 @@ public static partial class DoctorCommand
         }
 
         await Report(AppContainerCheck((options.AppContainerDetector ?? AppContainer.Detect)())).ConfigureAwait(false);
+
+        foreach (var signIn in options.SignIns ?? [])
+        {
+            await Report(await SignInCheckAsync(signIn, options.SignInChecker, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        }
 
         // Git repository.
         var repoRoot = await GitClient.FindRepositoryRootAsync(projectRoot, ct).ConfigureAwait(false);
@@ -284,6 +302,10 @@ public static partial class DoctorCommand
 
         await Report(await IntegrationBranchCheckAsync(config, git, options.IntegrationBranch,
             options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot), ct).ConfigureAwait(false)).ConfigureAwait(false);
+        if (await IntegrationBehindCheckAsync(config, git, options.IntegrationBranch, options.IntegrationMerges, ct).ConfigureAwait(false) is { } behindCheck)
+        {
+            await Report(behindCheck).ConfigureAwait(false);
+        }
 
         // Writable paths point at something that exists.
         if (config is not null)
@@ -305,6 +327,7 @@ public static partial class DoctorCommand
             }
 
             await Report(NamingCheck(config)).ConfigureAwait(false);
+            await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
         }
 
@@ -433,6 +456,29 @@ public static partial class DoctorCommand
             : new CheckResult(CheckStatus.Ok, Name, $"{branch} is not checked out in a folder of your own");
     }
 
+    /// <summary>Name of the doctor line about the integration branch being behind its base branch.</summary>
+    public const string IntegrationBehindCheckName = "integration branch freshness";
+
+    /// <summary>
+    /// WARN when the stored integration branch is behind its base branch (task 872), with the distance, whether it is left over
+    /// from an earlier cycle, and the commands to catch up or start anew. Null (no line) when there is nothing to say. Reads git only.
+    /// </summary>
+    public static async Task<CheckResult?> IntegrationBehindCheckAsync(AutopilotConfig? config, GitClient? git, string? branch, IReadOnlyList<string> mergedCommits, CancellationToken ct)
+    {
+        if (config is null || git is null || branch is null || !config.Pool.Integration.Enabled)
+        {
+            return null;
+        }
+
+        var baseBranch = string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch) ? config.BaseBranch : config.Pool.Integration.BaseBranch!;
+        var stale = await Autopilot.Core.Pool.IntegrationService.StalenessAsync(git, config.Remote, branch, baseBranch, mergedCommits, string.Empty, ct).ConfigureAwait(false);
+        return stale is null
+            ? null
+            : new CheckResult(CheckStatus.Warn, IntegrationBehindCheckName,
+                $"{branch} is {stale.Behind} commit(s) behind {baseBranch}" + (stale.LeftOver ? "; every task merged into it has already reached the base, so it is left over from an earlier cycle" : string.Empty),
+                "Run 'autopilot pool integration catch-up' to merge the base into it, or 'autopilot pool integration new' to start a new branch.");
+    }
+
     /// <summary>Name of the doctor line about core.longpaths.</summary>
     public const string LongPathsCheckName = "git longpaths";
 
@@ -480,21 +526,66 @@ public static partial class DoctorCommand
             || value.Equals("on", StringComparison.OrdinalIgnoreCase)
             || value == "1");
 
+    /// <summary>Name of the doctor line about the author of the agent's commits.</summary>
+    public const string AgentIdentityCheckName = "agent identity";
+
+    /// <summary>
+    /// Warns when the agent's commits would still use the placeholder author and the project pushes somewhere: the
+    /// repository has the configured remote, or the publisher is not the local one. The fix names the repository's
+    /// own git author when it has one.
+    /// </summary>
+    public static async Task<CheckResult> AgentIdentityCheckAsync(string projectRoot, AutopilotConfig config,
+        bool isRepoRoot, Func<string, string, CancellationToken, Task<string?>> readGitConfig, CancellationToken ct)
+    {
+        var identity = config.Identity is null ? GitIdentity.Default : new GitIdentity(config.Identity.Name, config.Identity.Email);
+        if (!identity.IsPlaceholder)
+        {
+            return new CheckResult(CheckStatus.Ok, AgentIdentityCheckName, $"{identity.Name} <{identity.Email}>");
+        }
+
+        var remoteUrl = isRepoRoot ? await readGitConfig(projectRoot, $"remote.{config.Remote}.url", ct).ConfigureAwait(false) : null;
+        var publishes = !string.IsNullOrWhiteSpace(remoteUrl)
+            || !string.Equals(config.Modules.Publisher.Type, "local", StringComparison.OrdinalIgnoreCase);
+        if (!publishes)
+        {
+            return new CheckResult(CheckStatus.Ok, AgentIdentityCheckName, $"{identity.Name} <{identity.Email}> (the placeholder; the project has no remote and no publisher)");
+        }
+
+        var name = isRepoRoot ? await readGitConfig(projectRoot, "user.name", ct).ConfigureAwait(false) : null;
+        var email = isRepoRoot ? await readGitConfig(projectRoot, "user.email", ct).ConfigureAwait(false) : null;
+        var offer = string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(email)
+            ? "Set identity.name and identity.email in .autopilot/autopilot.json (Settings, Agent, Agent identity) to the author your repository requires."
+            : $"Set identity.name and identity.email in .autopilot/autopilot.json (Settings, Agent, Agent identity), for example to the repository's git author {name!.Trim()} <{email!.Trim()}>.";
+        return new CheckResult(CheckStatus.Warn, AgentIdentityCheckName,
+            $"agent commits are authored by the placeholder {identity.Name} <{identity.Email}>; the project has a remote or a publisher, so branches would be pushed under it",
+            offer);
+    }
+
     /// <summary>Shows the names a sample task would get from the configured or default templates.</summary>
     public static CheckResult NamingCheck(AutopilotConfig config)
     {
         var sample = new Autopilot.Core.WorkItem("42", "Add retry to the upload client", string.Empty, ["bug"]);
         var commit = Autopilot.Core.Git.NamingTemplates.Commit(config, sample, 1).Split('\n')[0];
-        var detail = $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\", commit \"{commit}\", pull request title \"{Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample)}\"";
+        var prTitle = Autopilot.Core.Git.NamingTemplates.PullRequestTitleOverride(config, sample)
+            ?? Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample);
+        var detail = $"sample task 42: branch \"{config.BranchPrefix}42\", commit \"{commit}\", pull request title \"{prTitle}\"";
         var defaults = new List<string>();
-        if (string.IsNullOrWhiteSpace(config.BranchTemplate)) { defaults.Add("branchTemplate"); }
         if (string.IsNullOrWhiteSpace(config.CommitTemplate)) { defaults.Add("commitTemplate"); }
         if (string.IsNullOrWhiteSpace(config.PrTitleTemplate)) { defaults.Add("prTitleTemplate"); }
+        var previewOnly = string.IsNullOrWhiteSpace(config.BranchTemplate)
+            ? null
+            : $"branchTemplate \"{config.BranchTemplate}\" is a preview only (it would give \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\"); task branches are always branchPrefix + id";
+        if (previewOnly is not null) { detail += "; " + previewOnly; }
         // A default was not checked against the repository's history, so it must not read as "ok".
-        return defaults.Count == 0
-            ? new CheckResult(CheckStatus.Ok, "naming", detail)
-            : new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
+        if (defaults.Count > 0)
+        {
+            return new CheckResult(CheckStatus.Warn, "naming", $"{detail}; defaults, not checked against the repository: {string.Join(", ", defaults)}",
                 "Set the templates to match your history (the add-project review page proposes them), or accept the defaults.");
+        }
+
+        return previewOnly is null
+            ? new CheckResult(CheckStatus.Ok, "naming", detail)
+            : new CheckResult(CheckStatus.Warn, "naming", detail, "Clear branchTemplate, or change branchPrefix to set the task branch names.");
     }
 
     /// <summary>Name of the doctor line about raw API commands in the roles' allowedCommands.</summary>
@@ -808,6 +899,26 @@ public static partial class DoctorCommand
         return new CheckResult(CheckStatus.Warn, "agent commands",
             $"the implementer may run none of the commands this {kinds} project needs (allowed: {(allowed.Count == 0 ? "none" : string.Join(", ", allowed))}); only the exact build and test command lines would run",
             $"Add them to roles.implementer.allowedCommands in .autopilot/autopilot.json, for example: {string.Join(", ", missing.Take(6))}.");
+    }
+
+    /// <summary>One line for one Claude Code sign-in: signed in or not, by a real call in that sign-in's config folder.</summary>
+    public static async Task<CheckResult> SignInCheckAsync(
+        ClaudeSignIn signIn, Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? checker, CancellationToken ct)
+    {
+        var name = $"claude sign-in {signIn.Name}";
+        var status = checker is not null
+            ? await checker(signIn, ct).ConfigureAwait(false)
+            : await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync("claude", ct, configFolder: signIn.ConfigFolder).ConfigureAwait(false);
+        var where = signIn.ConfigFolder ?? "default config folder";
+        if (status.LoggedIn)
+        {
+            return new CheckResult(CheckStatus.Ok, name, $"signed in{(status.Email is { } email ? " as " + email : string.Empty)} ({where})");
+        }
+
+        var fix = signIn.ConfigFolder is null
+            ? "Run 'claude auth login'."
+            : $"Sign in with CLAUDE_CONFIG_DIR set to {signIn.ConfigFolder}: claude auth login.";
+        return new CheckResult(CheckStatus.Fail, name, $"not signed in ({where}): {status.Problem}", fix);
     }
 
     private static async Task<CheckResult> ToolCheckAsync(string name, string command, string fix, string workingDirectory, CancellationToken ct)

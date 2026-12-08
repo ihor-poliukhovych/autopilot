@@ -21,11 +21,13 @@ public sealed record GithubIntakeAutomationReport(
     IReadOnlyList<string> AddedToPool,
     IReadOnlyList<string> LeftOutOfPool,
     bool MasterDecided,
-    string? Error)
+    string? Error,
+    string AutoQueue = IntakeAutoQueue.Master,
+    IReadOnlyList<string>? NotQueued = null)
 {
     public bool Succeeded => Error is null;
 
-    /// <summary>A run with something to tell leaves an Inbox report; a run that found nothing new leaves none.</summary>
+    /// <summary>A run with something to tell has a full summary; a run that found nothing new starts with a short one. Neither goes to the Inbox (ADR 0112).</summary>
     public bool HasNews => Succeeded && (Created.Count > 0 || Triaged.Count > 0 || TriageFailed > 0 || TriageLeft > 0 || AddedToPool.Count > 0 || LeftOutOfPool.Count > 0);
 
     /// <summary>The first line is the summary of the run row; the rest is the detail. A run without news starts with <see cref="NothingNew"/>.</summary>
@@ -33,6 +35,7 @@ public sealed record GithubIntakeAutomationReport(
     {
         get
         {
+            var notQueued = NotQueued ?? [];
             if (Error is not null)
             {
                 return "Could not check: " + Error;
@@ -57,11 +60,24 @@ public sealed record GithubIntakeAutomationReport(
                 text.Append(CultureInfo.InvariantCulture, $", {TriageFailed} triage failed");
             }
 
-            text.Append(CultureInfo.InvariantCulture, $", {AddedToPool.Count} put into the pool.");
+            text.Append(CultureInfo.InvariantCulture, $", {AddedToPool.Count} put into the pool");
+            if (AddedToPool.Count > 0)
+            {
+                text.Append(CultureInfo.InvariantCulture, $" ({Ids(AddedToPool)})");
+            }
+
+            text.Append('.');
             text.AppendLine();
             if (AddedToPool.Count > 0)
             {
-                text.AppendLine(CultureInfo.InvariantCulture, $"Put into the pool by the pool master: {Ids(AddedToPool)}. Undo is in the Inbox decisions.");
+                text.AppendLine(AutoQueue == IntakeAutoQueue.AgentReady
+                    ? $"Queued by autoQueue agent-ready: {Ids(AddedToPool)}."
+                    : $"Put into the pool by the pool master: {Ids(AddedToPool)}. Undo is in the Inbox decisions.");
+            }
+
+            foreach (var line in notQueued)
+            {
+                text.AppendLine("Not queued: " + line);
             }
 
             if (LeftOutOfPool.Count > 0)
@@ -69,7 +85,11 @@ public sealed record GithubIntakeAutomationReport(
                 text.AppendLine(CultureInfo.InvariantCulture, $"Left out of the pool by the pool master: {Ids(LeftOutOfPool)}.");
             }
 
-            if (!MasterDecided && AgentReady > 0)
+            if (AutoQueue == IntakeAutoQueue.Off && AgentReady > 0)
+            {
+                text.AppendLine("autoQueue is off: nothing is queued; the agent-ready tasks wait in the Inbox for a person.");
+            }
+            else if (AutoQueue == IntakeAutoQueue.Master && !MasterDecided && AgentReady > 0)
             {
                 text.AppendLine("Autopilot mode is off or the pool master did not decide: the agent-ready tasks wait in the Inbox for a person.");
             }
@@ -89,7 +109,8 @@ public sealed record GithubIntakeAutomationReport(
 /// <summary>
 /// The GitHub issue intake as an automation (ADR 0101): import the open issues as tasks, triage the new and the still
 /// untriaged <c>from-github</c> tasks within the agent-run budget, and in Autopilot mode let the pool master decide pool
-/// entry. The pool loop does not call it. Everything that needs a process (the triage, the master) is handed in.
+/// entry (<c>autoQueue master</c>, or without the key), or, with <c>autoQueue agent-ready</c>, put every agent-ready task in the pool
+/// through <c>queue</c> (null on success, else the reason it was not queued). With <c>off</c> nothing is queued. The pool loop does not call it. Everything that needs a process (the triage, the master) is handed in.
 /// </summary>
 public sealed class GithubIntakeAutomation(
     LocalTaskService tasks,
@@ -99,7 +120,9 @@ public sealed class GithubIntakeAutomation(
     IAgentRunBudget budget,
     Func<IReadOnlyList<IntakePoolItem>, Func<string?, string, string?>, CancellationToken, Task<IReadOnlyList<PoolDecision>>>? decide,
     Func<string, CancellationToken, Task<string>>? bodyOf = null,
-    TimeProvider? clock = null)
+    TimeProvider? clock = null,
+    Func<string, string?>? queue = null,
+    AutoQueueConfig? guard = null)
 {
     public async Task<GithubIntakeAutomationReport> RunAsync(GithubIntakeConfig config, CancellationToken ct)
     {
@@ -136,13 +159,15 @@ public sealed class GithubIntakeAutomation(
 
         var after = await list(ct).ConfigureAwait(false);
         var byId = after.ToDictionary(e => e.Id, StringComparer.Ordinal);
-        var ready = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "agent-ready");
+        var readyCount = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "agent-ready");
         var needsHuman = triaged.Count(id => byId.TryGetValue(id, out var e) && e.Triage?.Label == "needs-human");
 
         var added = new List<string>();
         var left = new List<string>();
         var masterDecided = false;
-        if (decide is not null)
+        var mode = config.EffectiveAutoQueue;
+        var notQueued = new List<string>();
+        if (mode == IntakeAutoQueue.Master && decide is not null)
         {
             var candidates = new List<IntakePoolItem>();
             foreach (var e in after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "agent-ready", Stale: false }))
@@ -155,9 +180,55 @@ public sealed class GithubIntakeAutomation(
             added.AddRange(decisions.Where(d => d.Answer == IntakePoolReview.Options[0]).Select(d => d.WorkItemId));
             left.AddRange(decisions.Where(d => d.Answer != IntakePoolReview.Options[0]).Select(d => d.WorkItemId));
         }
+        else if (mode == IntakeAutoQueue.AgentReady && queue is not null)
+        {
+            var ready = after.Where(e => IsGithub(e) && !e.InPool && e.Triage is { Label: "agent-ready", Stale: false }).ToList();
+            if (guard is { Enabled: false })
+            {
+                if (ready.Count > 0)
+                {
+                    notQueued.Add($"autoQueue.enabled is false, so agent-ready queues nothing ({string.Join(", ", ready.Select(e => "#" + e.Id))} wait in the Inbox). Switch autoQueue.enabled on to queue them.");
+                }
+
+                ready.Clear();
+            }
+
+            foreach (var e in ready)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (guard is not null && (!Enum.TryParse<RiskLevel>(e.Triage!.Risk, true, out var risk) || risk > guard.MaxRisk))
+                {
+                    notQueued.Add($"#{e.Id} has risk {e.Triage.Risk}, above autoQueue.maxRisk {guard.MaxRisk.ToString().ToLowerInvariant()}.");
+                }
+                else if (queue(e.Id) is { } why)
+                {
+                    notQueued.Add($"#{e.Id} {why}");
+                }
+                else
+                {
+                    added.Add(e.Id);
+                }
+            }
+        }
+
+        if (mode != IntakeAutoQueue.Master)
+        {
+            foreach (var id in triaged.Where(id => !added.Contains(id, StringComparer.Ordinal)))
+            {
+                var label = byId.TryGetValue(id, out var e) ? e.Triage?.Label : null;
+                if (label == "needs-human")
+                {
+                    notQueued.Add($"#{id} is needs-human.");
+                }
+                else if (label == "agent-ready" && mode == IntakeAutoQueue.Off)
+                {
+                    notQueued.Add($"#{id} is agent-ready but autoQueue is off.");
+                }
+            }
+        }
 
         return new GithubIntakeAutomationReport(import.CreatedTasks.Count + import.AlreadyImported, import.CreatedTasks, import.AlreadyImported, triaged,
-            ready, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null);
+            readyCount, needsHuman, failed, todo.Count - triaged.Count - failed, stopped, added, left, masterDecided, null, mode, notQueued);
     }
 
     private static bool IsGithub(WorkItemListEntry e) => e.Labels?.Contains(GitHubIntakeService.FromGithubLabel, StringComparer.OrdinalIgnoreCase) == true;

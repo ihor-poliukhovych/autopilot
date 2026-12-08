@@ -219,8 +219,7 @@ public sealed partial class AutopilotPipeline
             // Triage decided on one text; an edited work item needs a new decision.
             if (!string.Equals(record!.TextHash, TriageStore.TextHash(run.Item), StringComparison.Ordinal))
             {
-                return new ImplementResult(id, ImplementOutcome.NotReady,
-                    $"The text of work item {id} changed since it was triaged. Run 'autopilot triage {id}' again.");
+                return new ImplementResult(id, ImplementOutcome.NotReady, Autopilot.Core.Triage.StaleTriageText.Message(id));
             }
 
             if (triage.Label != TriageLabel.AgentReady)
@@ -452,7 +451,7 @@ public sealed partial class AutopilotPipeline
 
             OutputParser.TryParseSelfReview(implement, out var selfReview, out _);
             run.SelfReview = selfReview;
-            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, item, 1), ct, dropRunOutput: true).ConfigureAwait(false);
+            var commit = await p._git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(p._config, item, 1), ct, dropRunOutput: true).ConfigureAwait(false);
             await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.Implement, commit, ct).ConfigureAwait(false);
             if (commit is null && run.Retry is null && await p._git.CountCommitsAsync(run.BaseCommit, run.Branch, ct).ConfigureAwait(false) == 0)
             {
@@ -667,7 +666,7 @@ public sealed partial class AutopilotPipeline
                 run.SelfReview = selfReview;
             }
 
-            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            var commit = await p._git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(p._config, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
             if (commit is null)
             {
                 p.Write($"{id}: the fix round changed nothing");
@@ -734,7 +733,7 @@ public sealed partial class AutopilotPipeline
                     run.SelfReview = secondSelfReview;
                 }
 
-                var reviewFix = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+                var reviewFix = await p._git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(p._config, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
                 await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, reviewFix, ct).ConfigureAwait(false);
                 if (reviewFix is null)
                 {
@@ -1049,7 +1048,7 @@ public sealed partial class AutopilotPipeline
                 run.SelfReview = selfReview;
             }
 
-            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            var commit = await p._git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(p._config, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
             await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, commit, ct).ConfigureAwait(false);
             if (commit is null)
             {
@@ -1109,7 +1108,7 @@ public sealed partial class AutopilotPipeline
             PublishResult published;
             try
             {
-                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, CommitMessages.PullRequestTitle(p._config.CommitStyle, run.Item), wording, p._config.RiskPaths, p._config.Gate.TestPaths), ct).ConfigureAwait(false);
+                published = await p.Options.Publisher.PublishAsync(new PublishRequest(run.Item, run.Branch, run.Diff, decision, run.Evidence!, run.Report!, NamingTemplates.PullRequestTitleOverride(p._config, run.Item), wording, p._config.RiskPaths, p._config.Gate.TestPaths), ct).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

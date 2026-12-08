@@ -108,7 +108,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0066](0066-documentation-does-not-count-as-code-in-the-test-change-rule.md) | Documentation does not count as code in the test-change rule | accepted | 2026-12-06 |
 | [0068](0068-a-slow-test-suite-can-be-left-to-the-merge-gate.md) | A slow test suite can be left to the merge gate | accepted | 2026-12-07 |
 | [0069](0069-after-a-resolved-conflict-only-the-build-runs-and-the-gate-runs-the-tests.md) | After a resolved conflict only the build runs; the gate runs the tests | accepted | 2026-12-07 |
-| [0074](0074-the-pool-uses-several-claude-code-sign-ins-in-turn.md) | The pool uses several Claude Code sign-ins in turn | proposed | 2026-12-07 |
+| [0074](0074-the-pool-uses-several-claude-code-sign-ins-in-turn.md) | The pool uses several Claude Code sign-ins in turn | accepted | 2026-12-07 |
 | [0075](0075-the-pool-finishes-started-tasks-before-it-starts-new-ones.md) | The pool finishes started tasks before it starts new ones | accepted | 2026-12-07 |
 | [0080](0080-the-copies-of-tracker-items-follow-the-live-list.md) | The copies of tracker items follow the live list | accepted | 2026-12-07 |
 | [0078](0078-a-tracker-names-its-done-states-and-a-tracker-state-alone-proves-no-pipeline-step.md) | A tracker names its done states, and a tracker state alone proves no pipeline step | accepted | 2026-12-07 |
@@ -117,6 +117,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0081](0081-inbox-question-dismissals-live-in-the-workspace-database.md) | Inbox question dismissals live in the workspace database | accepted | 2026-12-07 |
 | [0095](0095-pipeline-steps-take-software-factory-names.md) | The pipeline steps take software factory names | accepted | 2026-12-08 |
 | [0099](0099-related-projects-are-read-only-copies-at-the-base-branch.md) | Related projects are read-only copies at the base branch | accepted | 2026-12-08 |
+| [0115](0115-without-done-states-a-tracker-uses-the-built-in-list-to-leave-finished-items-out.md) | Without doneStates a tracker uses the built-in list to leave finished items out | accepted | 2026-12-08 |
 | [0100](0100-tests-and-foreign-migrations-cannot-touch-the-live-workspace-database.md) | Tests and foreign migrations cannot touch the live workspace database | accepted | 2026-12-08 |
 | [0094](0094-tracker-work-items-are-grouped-under-their-parents.md) | Tracker work items are grouped under their parents | accepted | 2026-12-08 |
 | [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |
@@ -126,6 +127,17 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0102](0102-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 | [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 | [0106](0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md) | Pull requests are checked by a build; the full test suite runs nightly on main and a red night becomes an issue | accepted | 2026-12-08 |
+| [0108](0108-affected-checks-build-uncovered-projects-and-say-when-no-test-covers-a-change.md) | Affected checks build changed projects the build misses and say when no test covers a change | accepted | 2026-12-08 |
+| [0109](0109-agents-and-gate-commands-run-as-a-separate-local-windows-user.md) | Agents and gate commands run as a separate local Windows user | proposed | 2026-12-08 |
+| [0110](0110-task-lifecycle-events-are-recorded-once-and-tell-the-task-source-through-one-write-back.md) | Task lifecycle events are recorded once and tell the task source through one write-back | proposed | 2026-12-08 |
+| [0111](0111-the-separate-agent-user-plan-is-computed-and-printed-never-applied.md) | The separate agent user's access rules are planned and printed, not applied | proposed | 2026-12-08 |
+| [0112](0112-a-successful-intake-run-report-stays-on-the-automations-page-and-out-of-the-inbox.md) | A successful intake run report stays on the Automations page and out of the Inbox | accepted | 2026-12-08 |
+| [0113](0113-the-pool-master-closes-a-task-that-is-already-done-with-the-proof.md) | The pool master closes a task that is already done, with the proof | proposed | 2026-12-08 |
+| [0114](0114-uncertain-naming-findings-are-asked-not-defaulted.md) | Uncertain naming findings are asked, not defaulted | proposed | 2026-12-08 |
+| [0116](0116-intake-github-autoqueue-is-a-per-source-key-the-project-autoqueue-guards-it.md) | `intake.github.autoQueue` is a per-source key; the project-level `autoQueue` guards it | accepted | 2026-12-08 |
+| [0118](0118-a-project-can-keep-its-knowledge-in-the-workspace-instead-of-the-repository.md) | A project can keep its knowledge in the workspace instead of the repository | accepted | 2026-12-08 |
+| [0117](0117-a-research-run-reads-only-private-folders-a-person-approved-in-the-workspace.md) | A research run reads only private folders a person approved in the workspace | accepted | 2026-12-08 |
+| [0119](0119-an-auto-accepted-code-style-rule-goes-into-the-workspace-knowledge-store.md) | An auto-accepted code style rule goes into the workspace knowledge store | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

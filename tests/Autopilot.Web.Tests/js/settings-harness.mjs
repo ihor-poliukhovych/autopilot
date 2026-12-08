@@ -74,6 +74,14 @@ switch (scenario) {
     result = { before, helpers, one, two, discarded, saved };
     break;
   }
+  case 'access': {
+    // #308: the rare fields of "Access and safety" sit under one "More options" block that is part of the page.
+    view.querySelector('[data-section="access"]').click();
+    await tick();
+    const more = view.querySelectorAll('details').find(d => has(d, 'set-more'));
+    result = { more: !!more, inMore: more ? more.querySelectorAll('label.field').map(f => f.querySelector('.lbl')?.textContent) : [] };
+    break;
+  }
   default: throw new Error('unknown scenario ' + scenario);
 }
 console.log(JSON.stringify(result));

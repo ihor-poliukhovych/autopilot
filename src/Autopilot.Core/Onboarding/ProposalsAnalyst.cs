@@ -20,7 +20,7 @@ public sealed class ProposalsAnalyst(IAnalystAgent agent, string repositoryRoot,
     public async Task<AnalystResult> AnalyzeAsync(OnboardingFacts facts, AnalystLimits limits, CancellationToken cancellationToken = default)
     {
         var sample = RepositorySampleReader.Read(repositoryRoot, sampleLimits);
-        var prompt = AnalystPrompt.Build(facts, sample);
+        var prompt = AnalystPrompt.Build(facts, sample, Prompts.RepositoryRuleFiles.Read(repositoryRoot));
         var reply = await agent.RunAsync(prompt, limits, cancellationToken);
         var proposals = ProposalsParser.Parse(reply.Output, reply.StepsUsed, reply.TokensUsed);
         return new AnalystResult(proposals, reply.StepsUsed, reply.TokensUsed);

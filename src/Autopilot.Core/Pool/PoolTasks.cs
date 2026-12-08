@@ -27,7 +27,11 @@ public sealed record PoolTaskInfo(
     IReadOnlyList<string> Paths,
     IReadOnlyList<string> DependsOn,
     string? Topic = null,
-    PathSource PathSource = PathSource.Declared);
+    PathSource PathSource = PathSource.Declared)
+{
+    /// <summary>The labels of the task; null when unknown.</summary>
+    public IReadOnlyList<string>? Labels { get; init; }
+}
 
 /// <summary><paramref name="Message"/> says what happened. <see cref="ConflictFiles"/> is set (even when empty) only when the merge failed on a conflict.</summary>
 public sealed record IntegrationResult(bool Merged, string Message)
@@ -78,6 +82,9 @@ public interface IPoolTasks
 
     /// <summary>True when the task is closed or does not exist: it must not stay in the queue or start.</summary>
     Task<bool> IsGoneAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>True when the task is labelled <c>person</c>: only a person can do it, so the pool takes it out of the queue and never triages or builds it.</summary>
+    Task<bool> IsPersonAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>Reads the stored triage of the task without running an agent. Missing when there is none for the current text.</summary>
     Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct);
@@ -159,6 +166,9 @@ public interface IPoolTasks
 
     /// <summary>Task 748: closes a task as won't-do, with the reason as a comment. False when the source cannot.</summary>
     Task<bool> CloseAsync(string workItemId, string reason, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Closes a task whose work is already in the base branch: the evidence goes into a comment first. False when it cannot be closed here.</summary>
+    Task<bool> CloseDoneAsync(string workItemId, string evidence, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>
     /// Merges a published task branch into the integration branch after build and tests pass.

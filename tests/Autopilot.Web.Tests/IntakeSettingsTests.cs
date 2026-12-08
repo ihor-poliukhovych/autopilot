@@ -106,6 +106,25 @@ public sealed class IntakeSettingsTests
     }
 
     [Fact]
+    public async Task Auto_queue_defaults_to_master_is_saved_to_the_file_and_a_wrong_value_is_refused()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var (_, before) = await ui.GetAsync(Url);
+        Assert.Equal("master", before.GetProperty("autoQueue").GetString());
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets" });
+
+        var (status, saved) = await ui.SendAsync(HttpMethod.Put, Url, new { autoQueue = "agent-ready" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("agent-ready", saved.GetProperty("autoQueue").GetString());
+        var file = new ProjectSettingsService(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).Read().Config;
+        Assert.Equal("agent-ready", file.Intake.Github.AutoQueue);
+        var (bad, _) = await ui.SendAsync(HttpMethod.Put, Url, new { autoQueue = "always" });
+        Assert.NotEqual(HttpStatusCode.OK, bad);
+    }
+
+    [Fact]
     public async Task Close_on_merge_is_saved_alone_and_leaves_the_other_settings()
     {
         await using var ui = new UiFixture();

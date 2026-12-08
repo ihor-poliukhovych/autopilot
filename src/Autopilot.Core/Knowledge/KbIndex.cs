@@ -68,10 +68,11 @@ public static class KbIndex
     }
 
     /// <summary>Indexes added or changed files, removes deleted ones. <paramref name="force"/> rebuilds everything.</summary>
-    public static KbIndexResult Build(string projectRoot, string dbPath, string? kbPath = null, bool force = false)
+    public static KbIndexResult Build(string projectRoot, string dbPath, string? kbPath = null, bool force = false, string? workspaceRoot = null)
     {
         var root = Path.GetFullPath(projectRoot);
-        var entries = KnowledgeScanner.Scan(root, kbPath).Entries;
+        var entries = KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath).Entries;
+        var overlay = string.IsNullOrWhiteSpace(workspaceRoot) ? null : Path.GetFullPath(workspaceRoot);
         var dir = Path.GetDirectoryName(Path.GetFullPath(dbPath));
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -94,7 +95,8 @@ public static class KbIndex
         {
             if (!seen.Add(entry.Path)) continue;
             string content;
-            try { content = File.ReadAllText(Path.Combine(root, entry.Path)); }
+            var file = overlay is not null && File.Exists(Path.Combine(overlay, entry.Path)) ? Path.Combine(overlay, entry.Path) : Path.Combine(root, entry.Path);
+            try { content = File.ReadAllText(file); }
             catch { seen.Remove(entry.Path); continue; }
 
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.Kind + "\0" + content)));

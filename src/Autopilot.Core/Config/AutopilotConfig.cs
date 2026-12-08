@@ -170,6 +170,16 @@ public sealed record AutopilotConfig
 
     /// <summary>Where the project keeps its architecture decision records (markdown files). Read by the Decisions page.</summary>
     public AdrConfig Adr { get; init; } = new();
+
+    /// <summary>Where the project's knowledge entries are kept: in the repository (default) or in the project's workspace folder.</summary>
+    public KbConfig Kb { get; init; } = new();
+}
+
+/// <summary>The knowledge base settings of a project (<c>kb</c>). See ADR 0118.</summary>
+public sealed record KbConfig
+{
+    /// <summary><see cref="KbStorage.Repository"/> (default) or <see cref="KbStorage.Workspace"/>.</summary>
+    public string Storage { get; init; } = KbStorage.Repository;
 }
 
 /// <summary>The architecture decision records of the project: one markdown file per decision in <see cref="Path"/>.</summary>

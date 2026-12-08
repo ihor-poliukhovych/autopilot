@@ -28,6 +28,11 @@ roles: [triage, implementer, reviewer]
 - Codes that carry a message (`NotMadeReady`, `Interrupted`, `SetupRefused`) are chosen by `ParkCodes.ForText` when the
   park is written, so the re-check gives what the words gave before codes. `BlockedFiles` and `StaysForYou` are what the
   re-check writes for a used-up task; both are put back like `RetriesUsedUp`. `PutBackUndo.Code` keeps the code for Undo.
+- Stale triage (task 907): when the implementer step refuses because the text of the task changed since its triage
+  (`StaleTriageText`), `PoolRunner.RetriageStaleAsync` triages the task again at once, with no person. Each retriage
+  takes one agent run of the daily budget (kind `stale-retriage`) and at most `triage.autoRetriageMax` happen in 24
+  hours per project. Agent-ready: the task runs on. Needs-human: it is parked as the question (`NotReady`). Cap reached or
+  no triage result: parked as `StaleTriage` (a person triages by hand). Budget used up: the task stays queued.
 - Migration 025 sets the code of existing rows from today's words, in the order of `ParkCodes.Infer`; a test runs both
   on one reason per marker. A row with no code at all (a direct caller of the store) is read once through `ParkCodes.CodeOf`.
 - Behaviour kept as it was, not decided here: `MergeUndone`, `HelperFailed`, `Defect` and the task 747 contradiction

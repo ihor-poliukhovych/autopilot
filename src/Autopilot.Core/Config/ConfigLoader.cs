@@ -212,6 +212,11 @@ public static class ConfigLoader
             problems.Add($"repoAssets is \"{config.RepoAssets}\". Use one of: {string.Join(", ", Config.RepoAssets.All)}.");
         }
 
+        if (!KbStorage.All.Contains(config.Kb?.Storage ?? string.Empty, StringComparer.Ordinal))
+        {
+            problems.Add($"kb.storage is \"{config.Kb?.Storage}\". Use one of: {string.Join(", ", KbStorage.All)}.");
+        }
+
         if (!CommitStyles.All.Contains(config.CommitStyle ?? string.Empty, StringComparer.Ordinal))
         {
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");
@@ -542,6 +547,11 @@ public static class ConfigLoader
         if (github.Enabled && (github.Labels is null || github.Labels.Count == 0))
         {
             problems.Add("intake.github.labels is empty. List at least one label (for example bug).");
+        }
+
+        if (github.AutoQueue is not null && !IntakeAutoQueue.IsValid(github.AutoQueue))
+        {
+            problems.Add($"intake.github.autoQueue must be one of {string.Join(", ", IntakeAutoQueue.All)}; got \"{github.AutoQueue}\".");
         }
 
         if (github.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)

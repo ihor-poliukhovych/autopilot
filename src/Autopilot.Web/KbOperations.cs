@@ -21,7 +21,8 @@ public sealed class KbOperations
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
         var folder = view.Scope.Project.RepositoryFolder;
         var store = Store(scope);
-        return [.. store.List(KbProposalStatus.Pending).Select(p => ShapeChecked(p, folder, scope.DataFolder, store))];
+        // A project that keeps its knowledge in the workspace checks a change against the store's file, else the repository's.
+        return [.. store.List(KbProposalStatus.Pending).Select(p => ShapeChecked(p, UsesStore(scope, p.TargetPath) ? KbWorkspaceStore.ReadRoot(scope, p.TargetPath) : folder, scope.DataFolder, store))];
     }
 
     /// <summary>
@@ -40,7 +41,12 @@ public sealed class KbOperations
             return Shape(done, null, store);
         }
 
-        return await KbUpdateFlow.SaveAsync(scope, $"accept proposal {id} for {target}",
+        if (UsesStore(scope, target))
+        {
+            KbWorkspaceStore.EnsureCopy(scope, target);
+        }
+
+        return await SaveFor(scope, target, $"accept proposal {id} for {target}",
             s => Shape(KbProposalApplier.Accept(store, s.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now)), null, store), ct).ConfigureAwait(false);
     }
 
@@ -66,6 +72,11 @@ public sealed class KbOperations
     {
         var store = Store(scope);
         var proposal = RequirePendingChange(store, id);
+        if (UsesStore(scope, proposal.TargetPath) && KbWorkspaceStore.ReadRoot(scope, proposal.TargetPath) == KbWorkspaceStore.Root(scope))
+        {
+            throw new ConflictException($"{proposal.TargetPath} is kept in the workspace and has no git history to rebuild the change from. Use Edit and accept, or reject the proposal.");
+        }
+
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
         var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(view.Scope.Project.RepositoryFolder, proposal, dataFolder: scope.DataFolder);
         if (reason is null)
@@ -147,13 +158,14 @@ public sealed class KbOperations
         var store = Store(scope);
         var proposal = RequirePendingChange(store, id);
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
-        var full = IsSkill(proposal) ? ProjectSkill.FilePath(view.Scope.Project.RepositoryFolder, scope.DataFolder) : KbProposalApplier.ResolveTarget(view.Scope.Project.RepositoryFolder, proposal.TargetPath);
+        var readRoot = UsesStore(scope, proposal.TargetPath) ? KbWorkspaceStore.ReadRoot(scope, proposal.TargetPath) : view.Scope.Project.RepositoryFolder;
+        var full = IsSkill(proposal) ? ProjectSkill.FilePath(readRoot, scope.DataFolder) : KbProposalApplier.ResolveTarget(readRoot, proposal.TargetPath);
         if (!File.Exists(full))
         {
             throw new ConflictException($"The knowledge base file '{proposal.TargetPath}' does not exist.");
         }
 
-        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(view.Scope.Project.RepositoryFolder, proposal, dataFolder: scope.DataFolder);
+        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(readRoot, proposal, dataFolder: scope.DataFolder);
         return new
         {
             path = proposal.TargetPath,
@@ -183,7 +195,12 @@ public sealed class KbOperations
             return Shape(done, null, store);
         }
 
-        return await KbUpdateFlow.SaveAsync(scope, $"accept proposal {id} for {proposal.TargetPath} (edited)", s =>
+        if (UsesStore(scope, proposal.TargetPath))
+        {
+            KbWorkspaceStore.EnsureCopy(scope, proposal.TargetPath);
+        }
+
+        return await SaveFor(scope, proposal.TargetPath, $"accept proposal {id} for {proposal.TargetPath} (edited)", s =>
         {
             var full = KbProposalApplier.ResolveTarget(s.Project.RepositoryFolder, proposal.TargetPath);
             RequireSameVersion(full, proposal, version);
@@ -204,6 +221,15 @@ public sealed class KbOperations
             throw new ConflictException($"{proposal.TargetPath} changed since the editor was opened. Nothing was written.");
         }
     }
+
+    // A change to a knowledge entry (not a decision record or the project skill) of a project that keeps its knowledge in the workspace goes to the store.
+    private static bool UsesStore(ProjectScope scope, string targetPath) =>
+        !KbProposalApplier.IsAdrPath(targetPath) && !ProjectSkill.IsAddress(targetPath) && KbWorkspaceStore.IsActive(scope);
+
+    private static Task<JsonNode> SaveFor<T>(ProjectScope scope, string targetPath, string summary, Func<ProjectScope, T> write, CancellationToken ct) =>
+        UsesStore(scope, targetPath)
+            ? KbUpdateFlow.SaveKnowledgeAsync(scope, summary, write, ct)
+            : KbUpdateFlow.SaveAsync(scope, summary, write, ct);
 
     private static KbProposalStore Store(ProjectScope scope) => new(scope.Workspace, scope.Project.Key);
 

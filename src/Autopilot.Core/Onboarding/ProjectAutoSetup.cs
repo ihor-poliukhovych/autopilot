@@ -20,7 +20,13 @@ public static class AutoSetupOutcomes
 }
 
 /// <summary>One decision of the auto setup: the checklist item, the outcome, what is now set and why.</summary>
-public sealed record AutoSetupDecision(string Item, string Outcome, string Summary, string Reason);
+public sealed record AutoSetupDecision(string Item, string Outcome, string Summary, string Reason, AutoSetupUndo? Undo = null);
+
+/// <summary>
+/// What an undo of an auto-accepted knowledge entry needs: the entry's path in the workspace store, the SHA-256 of the text
+/// that was written (the file is deleted only while it still has it) and the accepted proposal, which the undo rejects.
+/// </summary>
+public sealed record AutoSetupUndo(string File, string Sha256, long ProposalId);
 
 /// <summary>The values the auto setup may change, as they were before it ran, so an undo can put them back.</summary>
 public sealed record AutoSetupPrevious(string? BranchTemplate, string? CommitTemplate, string? PrTitleTemplate, string RepoAssets)
@@ -62,6 +68,9 @@ public static class ProjectAutoSetup
 
     /// <summary>The confidence from which a pattern in the history is taken as the project's convention.</summary>
     public const double Sure = ProjectProposal.SureConfidence;
+
+    /// <summary>The confidence from which a pattern below <see cref="Sure"/> is worth a question to a person; below it the default stays (ADR 0114).</summary>
+    public const double Ask = 0.3;
 
     /// <summary>Rule files larger than this in total go into every prompt; a person decides about them.</summary>
     public const long MaxRulesBytes = 128 * 1024;
@@ -177,6 +186,38 @@ public static class ProjectAutoSetup
             reasons.Add($"pull request titles: {Seen(detected.PullRequestTitlePattern)}");
         }
 
+        var questions = new List<string>();
+        if (detected is { HasHistory: true })
+        {
+            if (branch is null && detected.BranchPattern is { } ub && Uncertain(ub))
+            {
+                var t = ub.Value.Replace("<id>", "{id}", StringComparison.Ordinal).Replace("<slug>", "{slug}", StringComparison.Ordinal);
+                if (t.Contains("{id}", StringComparison.Ordinal) && NamingTemplates.Validate("branchTemplate", t, requireId: true).Count == 0)
+                {
+                    questions.Add($"branches look like {Seen(ub)}: use \"{t}\"?");
+                }
+            }
+
+            if (commit is null && Uncertain(detected.CommitPattern) && Template(detected.CommitPattern, "{subject}", 0) is { } uc)
+            {
+                questions.Add($"commits look like {Seen(detected.CommitPattern)}: use \"{uc}\"?");
+            }
+
+            if (prTitle is null && Uncertain(detected.PullRequestTitlePattern) && Template(detected.PullRequestTitlePattern, "{title}", 0) is { } up)
+            {
+                questions.Add($"pull request titles look like {Seen(detected.PullRequestTitlePattern)}: use \"{up}\"?");
+            }
+        }
+
+        if (questions.Count > 0)
+        {
+            var applied = branch is not null || commit is not null || prTitle is not null;
+            config = config with { BranchTemplate = branch, CommitTemplate = commit, PrTitleTemplate = prTitle };
+            var taken = applied ? "Taken from the repository: " + string.Join("; ", reasons) + ". " : string.Empty;
+            return (config, new(ConventionsItem, AutoSetupOutcomes.NeedsPerson, Naming(config),
+                $"{taken}Not sure enough to apply (set it in Settings, or skip): {string.Join("; ", questions)}"));
+        }
+
         if (branch is null && commit is null && prTitle is null)
         {
             var why = detected is null
@@ -189,9 +230,11 @@ public static class ProjectAutoSetup
         return (config, new(ConventionsItem, AutoSetupOutcomes.Applied, Naming(config), "Taken from the repository: " + string.Join("; ", reasons) + ". The rest keeps Autopilot's defaults."));
     }
 
-    private static string? Template(ConventionFinding f, string text)
+    private static bool Uncertain(ConventionFinding f) => f.Confidence >= Ask && f.Confidence < Sure;
+
+    private static string? Template(ConventionFinding f, string text, double minimum = Sure)
     {
-        if (f.Confidence < Sure) return null;
+        if (f.Confidence < minimum) return null;
         return f.Value switch
         {
             ConventionDetector.CommitIdSubject => "#{id} " + text,

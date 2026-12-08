@@ -265,27 +265,6 @@ if (scenario === 'top') {
   out.posts = posts; out.ids = ids();
   out.firstItems = row('13').querySelectorAll('[role="menuitem"]').map(b => b.querySelector('.nb-mi-label').textContent);
 }
-if (scenario === 'signals') {
-  const mark = el => { const m = el.querySelector('[data-part="pool-task-warn"]'); return m ? { text: m.textContent, title: m.getAttribute('title'), tag: m.tagName } : null; };
-  out.slot = mark(view.querySelector('.pool-slot[data-id="11"]'));
-  out.queue = mark(row('12'));
-  out.none = mark(row('13'));
-  // A click lists the signals under the mark, a second click closes them.
-  const slotEl = view.querySelector('.pool-slot[data-id="11"]');
-  const listOf = () => slotEl.querySelector('[data-part="pool-task-warn-list"]');
-  out.listHidden = listOf().getAttribute('hidden') !== null;
-  slotEl.querySelector('[data-part="pool-task-warn"]').click();
-  out.listOpen = listOf().getAttribute('hidden') === null;
-  out.listItems = listOf().querySelectorAll('li').map(li => li.textContent);
-  slotEl.querySelector('[data-part="pool-task-warn"]').click();
-  out.listClosed = listOf().getAttribute('hidden') !== null;
-  out.list = view.querySelectorAll('[data-part="pool-task-signals"]').length + view.querySelectorAll('.pool-signals').length;
-  const other = view.querySelector('[data-part="pool-signals-other"]');
-  out.other = other ? other.textContent : null;
-  other.querySelector('[data-action="signal-events"]').click(); await tick();
-  out.filter = view.querySelector('[data-part="pool-ev-filter"]')?.textContent ?? null;
-  out.events = view.querySelectorAll('.pool-ev').map(e => e.querySelector('b').textContent);
-}
 if (scenario === 'needsAnswer') {
   const a = row('12').querySelector('[data-part="pool-q-action"]');
   out.answer = a ? `${a.textContent} -> ${a.getAttribute('href')}` : null;

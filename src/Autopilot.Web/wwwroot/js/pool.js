@@ -8,7 +8,7 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { signalLinkText, taskSignalMarks, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { signalLinkText, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton, signInGuide } from './claudeaccount.js';
 import { finalPrControl, releaseFinalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
@@ -63,8 +63,8 @@ function moreMenu(items, act, { label = 'More actions', open = false, onToggle =
     items.map((x, i) => [
       x.red && i > 0 ? h('div', { class: 'nb-sep', role: 'separator' }) : null,
       x.href
-        ? h('a', { role: 'menuitem', class: 'bt g nb-mi', href: x.href, 'data-action': x.action, onclick: () => show(false) }, h('span', { class: 'nb-mi-label' }, x.label))
-        : h('button', { type: 'button', role: 'menuitem', class: `bt g nb-mi${x.red ? ' nb-red' : ''}`, 'data-action': x.action,
+        ? h('a', { role: 'menuitem', class: 'bt nb-mi', href: x.href, 'data-action': x.action, onclick: () => show(false) }, h('span', { class: 'nb-mi-label' }, x.label))
+        : h('button', { type: 'button', role: 'menuitem', class: `bt nb-mi${x.red ? ' nb-red' : ''}`, 'data-action': x.action,
           onclick: ev => { show(false); return act(x.action, ev && ev.currentTarget); } },
           h('span', { class: 'nb-mi-label' }, x.label), x.hint ? h('span', { class: 'nb-hint muted' }, x.hint) : null)]));
   const toggle = h('button', { type: 'button', class: 'bt i nb-more', 'data-action': 'more', title: label, 'aria-label': label, 'aria-haspopup': 'menu', 'aria-expanded': 'false',
@@ -131,7 +131,6 @@ export async function render({ view, key, rest = [] }) {
   let counts = null;
   let showAllRows = false;
   let showAllEvents = false;
-  let eventFilter = null; // 'TaskSignal' from the signals line (#858)
   let focusAfter = null;
   let waitFilter = null; // the legend narrows the queue to one waiting group
   let whyOpen = false;
@@ -244,9 +243,8 @@ export async function render({ view, key, rest = [] }) {
     // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
     const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
     const check = warning || hidden ? null : checkLine;
-    // Task signals (ADR 0054) are read in the Inbox (#830): the card says how many are there. They are also marks on the rows (#858); the ones of tasks outside the pool are one quiet line.
+    // Task signals (ADR 0054) are read in the Inbox (#830): the card says how many are there.
     const signalLink = signalLinkText(status);
-    const outside = signalsOutside();
     const hideButton = () => h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-selfcheck-hide', title: 'Hide until the next self-check',
       onclick: () => { hideCheck(globalThis.localStorage, key, status.selfCheck.last.at); dashView(); } }, 'Hide');
 
@@ -309,44 +307,8 @@ export async function render({ view, key, rest = [] }) {
           releaseFinalPrControl(key, r.integration, () => refresh(true), r.release), mergedTasks(r.integration))),
         est?.rate ? h('li', {}, est.rate) : null,
         check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null,
-        signalLink ? h('li', { class: 'pool-signal-link', 'data-part': 'pool-signal-link' }, h('a', { href: inboxHref(), title: 'Open the task signals in the Inbox' }, signalLink)) : null].filter(Boolean)),
-      outside ? h('p', { class: 'pool-signals-other', 'data-part': 'pool-signals-other' },
-        `${outside} ${outside === 1 ? 'warning' : 'warnings'} for tasks not in the pool `,
-        h('button', { type: 'button', class: 'bt g', 'data-action': 'signal-events', onclick: showSignalEvents }, 'Events ↓')) : null);
-  }
+        signalLink ? h('li', { class: 'pool-signal-link', 'data-part': 'pool-signal-link' }, h('a', { href: inboxHref(), title: 'Open the task signals in the Inbox' }, signalLink)) : null].filter(Boolean)));
 
-  // ----- task signals (#858): a small amber ⚠ with the count after the title of a row; hover shows the signals, a click
-  // opens them under the mark (kept open across the live redraws) -----
-  const marks = () => taskSignalMarks(status, new Date());
-  let warnOpen = null; // the task id whose signals are open
-  function signalMark(id) {
-    const m = marks()[String(id)];
-    if (!m) return null;
-    const words = `${m.count} ${m.count === 1 ? 'warning' : 'warnings'}: ${m.title.replaceAll('\n', '; ')}`;
-    const open = warnOpen === String(id);
-    const list = h('ul', { class: 'pool-warn-list', 'data-part': 'pool-task-warn-list', hidden: !open },
-      m.title.split('\n').map(x => h('li', {}, x)));
-    const mark = h('button', { type: 'button', class: 'pool-warn', 'data-part': 'pool-task-warn', title: m.title, 'aria-label': words,
-      'aria-expanded': String(open),
-      onclick: () => {
-        const on = mark.getAttribute('aria-expanded') !== 'true';
-        warnOpen = on ? String(id) : null;
-        mark.setAttribute('aria-expanded', String(on));
-        if (on) list.removeAttribute('hidden'); else list.setAttribute('hidden', '');
-      } }, m.count > 1 ? `⚠ ${m.count}` : '⚠');
-    return h('span', { class: 'pool-warn-wrap' }, mark, list);
-  }
-  /** How many signals (one per task and kind) belong to tasks that are neither running nor queued. */
-  function signalsOutside() {
-    const inPool = new Set([...(status?.queue ?? []).map(r => String(r.id)), ...workingSlots(status).map(x => String(x.id))]);
-    return Object.entries(marks()).filter(([id]) => !inPool.has(id)).reduce((n, [, m]) => n + m.count, 0);
-  }
-  // "Events ↓" shows the Events panel with only the task signals, and brings it into view.
-  function showSignalEvents() {
-    eventFilter = 'TaskSignal';
-    showAllEvents = true;
-    eventsView();
-    events.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }
 
   // ----- running now: one 34px row per working slot: slot, #id and title, step dots, time, a quiet ⋯ -----
@@ -374,7 +336,7 @@ export async function render({ view, key, rest = [] }) {
     put(slotsPanel, panelHead('Running now', `${running.length} / ${status?.settings?.concurrency ?? running.length}`));
     if (!running.length && !finished.length) { put(slotsPanel, h('p', { class: 'pool-none' }, 'No task is running right now.')); return; }
     const now = new Date();
-    const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title), signalMark(s.id));
+    const title = s => h('div', { class: 't', title: s.title }, h('a', { class: 'id', href: pipelineTaskHref(key, s.id) }, '#' + s.id), h('span', { class: 'ttl' }, s.title));
     put(slotsPanel, running.map((s, i) => h('div', { class: 'pool-slot', 'data-id': s.id },
       h('span', { class: 'k' }, `slot ${i + 1}`),
       title(s),
@@ -498,7 +460,7 @@ export async function render({ view, key, rest = [] }) {
       h('span', { class: 'pool-q-title' }, h('a', { class: 'id', href: pipelineTaskHref(key, row.id) }, '#' + row.id),
         // ADR 0075: a task whose pipeline has started runs before the tasks that have not, whatever its place in the list.
         row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
-        h('span', { class: 'ttl', title: row.title }, row.title), signalMark(row.id)),
+        h('span', { class: 'ttl', title: row.title }, row.title)),
       h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
       v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
         : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage')
@@ -522,12 +484,9 @@ export async function render({ view, key, rest = [] }) {
   // ----- events: time, event, text; newest first -----
   function eventsView() {
     clear(events);
-    const timeline = eventFilter ? (status?.timeline ?? []).filter(e => e.event === eventFilter) : status?.timeline;
-    const win = eventWindow(timeline, showAllEvents);
-    const filterChip = eventFilter ? h('button', { type: 'button', class: 'chip pool-q-filter', 'data-part': 'pool-ev-filter', title: 'Show every event',
-      onclick: () => { eventFilter = null; showAllEvents = false; eventsView(); } }, eventFilter, ' ×') : null;
-    put(events, panelHead('Events', null, filterChip,
-      eventFilter ? null : (status?.timeline?.length ?? 0) > EVENT_CAP
+    const win = eventWindow(status?.timeline, showAllEvents);
+    put(events, panelHead('Events', null,
+      (status?.timeline?.length ?? 0) > EVENT_CAP
         ? h('button', { type: 'button', class: 'bt g', onclick: () => { showAllEvents = !showAllEvents; eventsView(); } }, showAllEvents ? 'Fewer events' : `All events (${status.timeline.length})`)
         : 'newest first'));
     if (!win.rows.length) {

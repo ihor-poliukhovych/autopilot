@@ -17,11 +17,19 @@ const SVG = 'http://www.w3.org/2000/svg';
 export function askIcon() {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '14');
+  svg.setAttribute('height', '14');
   svg.setAttribute('aria-hidden', 'true');
   const circle = document.createElementNS(SVG, 'circle');
   for (const [k, v] of [['cx', 8], ['cy', 8], ['r', 6]]) circle.setAttribute(k, String(v));
   const path = document.createElementNS(SVG, 'path');
   path.setAttribute('d', QUESTION_MARK);
+  for (const el of [circle, path]) {
+    el.setAttribute('fill', 'none');
+    el.setAttribute('stroke', 'currentColor');
+    el.setAttribute('stroke-width', '1.2');
+    el.setAttribute('stroke-linejoin', 'round');
+  }
   svg.append(circle, path);
   return svg;
 }

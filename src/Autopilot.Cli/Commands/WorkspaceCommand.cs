@@ -1,6 +1,8 @@
 using System.CommandLine;
 using System.Text.Json.Nodes;
+using Autopilot.Core.Research;
 using Autopilot.Core.Settings;
+using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Cli.Commands;
@@ -14,7 +16,95 @@ public static class WorkspaceCommand
         {
             CreateHistory(projectOption, context),
             CreateRestore(projectOption, context),
+            CreateResearchFolder(projectOption, context),
         };
+    }
+
+    // ADR 0117: the private folders a research run may read. Only this command writes the list.
+    private static Command CreateResearchFolder(ProjectOptions projectOption, CliContext context)
+    {
+        static ResearchFolderApprovalStore Open(ProjectOptions projectOption, ParseResult parse)
+        {
+            var (project, workspace) = projectOption.Resolve(parse).RequireRegistered();
+            return new ResearchFolderApprovalStore(workspace, project.Key);
+        }
+
+        var list = new Command("list", "List the private folders a person approved for the research runs of the project.");
+        list.SetAction(async (parse, _) =>
+        {
+            var approvals = Open(projectOption, parse).Approvals();
+            foreach (var a in approvals)
+            {
+                await context.Out.WriteLineAsync($"{a.Folder}  (approved by {a.ApprovedBy}, {a.ApprovedAt:yyyy-MM-dd})").ConfigureAwait(false);
+            }
+
+            if (approvals.Count == 0)
+            {
+                await context.Out.WriteLineAsync("No folder is approved: research runs read nothing outside the repository, and a task that names one fails.").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
+        });
+
+        var addFolder = new Argument<string>("folder") { Description = "The folder to approve, a full path. Research runs may then read everything in it (never write)." };
+        var add = new Command("add", "Approve a private folder for the research runs of the project. A person types 'yes' at a terminal; a shell without a terminal is refused.") { addFolder };
+        add.SetAction(async (parse, _) =>
+        {
+            // Not a flag and not an argument: an agent cannot answer for the person. No terminal, no approval.
+            var interactive = context.IsInputInteractive?.Invoke() ?? !(ReferenceEquals(context.In, Console.In) && Console.IsInputRedirected);
+            if (!interactive)
+            {
+                throw new UsageException("Approving a folder needs a person at a terminal: this command asks for a typed 'yes' and cannot run from a script or an agent.");
+            }
+
+            var store = Open(projectOption, parse);
+            string full;
+            try
+            {
+                full = ResearchFolderPaths.Validate(parse.GetRequiredValue(addFolder), projectOption.OpenWorkspace(parse).Root);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            await context.Out.WriteLineAsync($"Research runs of this project will be able to read everything in {full} (read only). Type yes to approve:").ConfigureAwait(false);
+            var answer = (await context.In.ReadLineAsync().ConfigureAwait(false))?.Trim();
+            if (!string.Equals(answer, "yes", StringComparison.OrdinalIgnoreCase))
+            {
+                await context.Out.WriteLineAsync("Not approved: nothing was written.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            store.Add(full, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            await context.Out.WriteLineAsync($"Approved {full} for the research runs of the project.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        var removeFolder = new Argument<string>("folder") { Description = "The approved folder to withdraw." };
+        var remove = new Command("remove", "Withdraw the approval of a folder.") { removeFolder };
+        remove.SetAction(async (parse, _) =>
+        {
+            string wanted;
+            try
+            {
+                wanted = ResearchFolderPaths.Normalize(parse.GetRequiredValue(removeFolder));
+            }
+            catch (ArgumentException ex)
+            {
+                throw new UsageException(ex.Message);
+            }
+
+            if (!Open(projectOption, parse).Remove(wanted))
+            {
+                throw new UsageException($"{wanted} is not approved. Run 'autopilot workspace research-folder list'.");
+            }
+
+            await context.Out.WriteLineAsync($"Withdrew the approval of {wanted}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+
+        return new Command("research-folder", "The private folders outside the repository that research runs may read, approved by a person (ADR 0117).") { list, add, remove };
     }
 
     private static Command CreateHistory(ProjectOptions projectOption, CliContext context)

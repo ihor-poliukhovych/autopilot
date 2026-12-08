@@ -152,7 +152,7 @@ public sealed partial class AutopilotPipeline
                 run.SelfReview = selfReview;
             }
 
-            var commit = await p._git.CommitAllAsync(run.Worktree, CommitMessages.Build(p._config.CommitStyle, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+            var commit = await p._git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(p._config, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
             await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, commit, ct).ConfigureAwait(false);
             if (commit is null)
             {

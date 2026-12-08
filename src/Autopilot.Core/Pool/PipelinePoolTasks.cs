@@ -33,6 +33,12 @@ public sealed class PipelinePoolTasks(
         return item is null || item.Finished || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
     }
 
+    public async Task<bool> IsPersonAsync(string workItemId, CancellationToken ct)
+    {
+        var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
+        return item is not null && PersonTasks.HasLabel(item.Labels);
+    }
+
     public async Task<PoolTaskInfo?> DescribeAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
@@ -48,7 +54,7 @@ public sealed class PipelinePoolTasks(
         var (paths, source) = declared.Count > 0 ? (declared, PathSource.Declared)
             : current?.WritePaths is { Count: > 0 } expected ? (expected, PathSource.Triage)
             : (config.WritablePaths, PathSource.Project);
-        return new PoolTaskInfo(item.Title, item.Body, paths, PoolTaskHints.DependenciesFrom(item.Labels), current?.Topic, source);
+        return new PoolTaskInfo(item.Title, item.Body, paths, PoolTaskHints.DependenciesFrom(item.Labels), current?.Topic, source) { Labels = item.Labels };
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>
@@ -366,6 +372,17 @@ public sealed class PipelinePoolTasks(
         }
 
         tasks!.Comment(task.Number, "Closed as won't-do by the pool master: " + reason, "pool master");
+        return Task.FromResult(tasks.Close(task.Number, "pool master"));
+    }
+
+    public Task<bool> CloseDoneAsync(string workItemId, string evidence, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is not { } task)
+        {
+            return Task.FromResult(false);
+        }
+
+        tasks!.Comment(task.Number, $"Closed by the pool master: the work is already in {config.BaseBranch}, and the check proved it.\n{evidence}", "pool master");
         return Task.FromResult(tasks.Close(task.Number, "pool master"));
     }
 

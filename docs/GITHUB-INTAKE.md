@@ -16,6 +16,7 @@ The one write to GitHub is [closing the issue after the merge](#closing-the-issu
 | `labels` | `["bug", "enhancement"]` | An issue with any of these labels is taken in. |
 | `intervalMinutes` | `30` | How often the automation runs (5 to 1440). The Settings page offers 15, 30 and 60. |
 | `closeOnMerge` | `false` | Comment on the issue and close it after its task is merged to main. |
+| `autoQueue` | absent (acts as `master`) | `off`: nothing joins the pool. `agent-ready`: every task triaged agent-ready joins the end of the pool (with Undo), while the project-level `autoQueue.enabled` is true and its risk is at most `autoQueue.maxRisk`. `master`: the pool master decides, in Autopilot mode ([ADR 0116](adr/0116-intake-github-autoqueue-is-a-per-source-key-the-project-autoqueue-guards-it.md)). The run summary names the queued tasks and why others were not. |
 
 ## What it does
 
@@ -48,8 +49,9 @@ Each run, started as `autopilot schedule run github-intake`:
 3. In Autopilot mode with the pool master on, the master decides for each agent-ready task whether it goes into the pool, once
    per task, under the same decision limit and rules as its other decisions. Each decision shows in the Inbox decisions with
    Undo. With the mode off nothing joins the pool and the agent-ready tasks wait in the Inbox for a person.
-4. Leaves one Inbox report (issues read, tasks created, triage verdicts, tasks put into the pool). A run that finds nothing
-   new leaves none. The run, its cost and its report are in the run list of the automation.
+4. Writes a summary (issues read, tasks created, triage verdicts, tasks put into the pool). The run, its cost and its
+   summary are in the run list of the Automations page; a successful run adds nothing to the Inbox. A run that fails
+   still shows in the Inbox with its error (ADR 0112).
 
 The pool loop does not check GitHub any more.
 

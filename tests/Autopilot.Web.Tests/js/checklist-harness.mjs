@@ -142,4 +142,28 @@ if (scenario === 'detected') {
   result = { link: row.querySelector('a').getAttribute('href'), linkText: row.querySelector('a').textContent, waiting: row.querySelector('.onb-waiting')?.textContent ?? null };
 }
 
+// ----- task 881: point the Style rule item at an existing document -----
+if (scenario === 'style-doc') {
+  const done = { visible: true, items: open().items.map(i => (i.id === 'style-rule' ? { ...item('style-rule', 'Style rule accepted', 'done'), detail: 'The code style document is docs/CODE_STYLE.md.' } : i)) };
+  const block = await projectChecklist('demo', { read: async () => ({ visible: true, items: open().items.map(i => (i.id === 'style-rule' ? { ...i, link: null } : i)) }),
+    styleDocument: async path => { calls.push(['document', path]); if (path === 'nope.md') throw new Error('There is no file nope.md in the repository.'); return done; } });
+  holder.append(block); document.body.append(holder);
+  const row = () => block.querySelectorAll('.onb-item')[1];
+  const toggle = row().querySelector('[data-part="checklist-style-document"]');
+  const before = { buttons: row().querySelectorAll('button').map(b => b.textContent), links: row().querySelectorAll('a').length, form: row().querySelector('[data-part="checklist-style-form"]') !== null };
+  toggle.click();
+  const form = row().querySelector('[data-part="checklist-style-form"]');
+  const input = form.querySelector('input');
+  const opened = { form: form !== null, expanded: toggle.getAttribute('aria-expanded'), focus: document.activeElement === input };
+  input.value = 'nope.md';
+  form.querySelector('[data-part="checklist-style-save"]').click();
+  await tick();
+  const err = row().querySelector('[data-part="checklist-style-error"]');
+  const rejected = { formKept: row().querySelector('[data-part="checklist-style-form"]') !== null, error: err.textContent, errorShown: !err.hidden, invalid: input.getAttribute('aria-invalid'), value: input.value, focus: document.activeElement === input };
+  input.value = 'docs/CODE_STYLE.md';
+  form.querySelector('[data-part="checklist-style-save"]').click();
+  await tick();
+  result = { calls, before, opened, rejected, after: describe(block).rows[1] };
+}
+
 console.log(JSON.stringify(result));

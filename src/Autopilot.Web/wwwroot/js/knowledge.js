@@ -252,6 +252,7 @@ export async function render(ctx) {
   function applyTree(tree) {
     page.entries = flattenEntries(tree.roots);
     page.pending = tree.pending || null;
+    page.saveLabel = tree.storage?.saveLabel || null;
     page.viewAt = tree.viewAt || null;
     page.skill = tree.projectSkill || null;
     page.checked = false;
@@ -428,7 +429,7 @@ export async function render(ctx) {
 
   function editor(entry) {
     return renderEditor({
-      entry, key, preset: page.preset,
+      entry, key, preset: page.preset, saveLabel: page.saveLabel,
       onDirty: dirty => { page.dirty = dirty; },
       onError: text => { announce.textContent = text; },
       onClose: () => { page.mode = 'read'; page.dirty = false; paintTree(); paintRight(); },

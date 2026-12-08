@@ -104,7 +104,7 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
 /// <summary>The built-in automations: they run Autopilot's own code, not an agent prompt (ADR 0101).</summary>
 public static class ScheduleKinds
 {
-    /// <summary>The GitHub issue intake: import, triage, a pool decision and one Inbox report per run.</summary>
+    /// <summary>The GitHub issue intake: import, triage, a pool decision and a summary per run.</summary>
     public const string GithubIntake = "github-intake";
 
     /// <summary>The id of the one schedule of that kind in a project.</summary>

@@ -100,7 +100,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             RemovedTests = cutOff ? null : Without(before.TestNames, after.TestNames),
             NewTestsOnBase = newTestsOnBase,
             FlakyTests = after.FlakyTests ?? [],
+            UncoveredProjects = after.Plan?.UncoveredProjects ?? [],
         };
+        if (after.Plan?.NoTestNote is { } note)
+        {
+            log.AppendLine($"== gate-head: {note}: the tests that ran do not cover them");
+        }
+
         return new GateInput(changes, tests, evidence);
     }
 
@@ -575,6 +581,23 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 return new CheckoutRun(false, false, TrxCounts.None, build, null, config.Commands.Test);
             }
 
+            // Changed projects the configured build does not cover are built too (ADR 0108). Only the branch run has them.
+            var headPlan = fixedPlan ?? planner?.Invoke(path);
+            if (fixedPlan is null && headPlan is { ExtraBuilds.Count: > 0 })
+            {
+                foreach (var project in headPlan.ExtraBuilds)
+                {
+                    var extraCommand = BuildCoverage.BuildCommandFor(config.Commands.Build, project);
+                    log.AppendLine($"== {label}: {project} is not covered by the configured build, building it: {extraCommand}");
+                    var extraBuild = await ShellRunner.RunAsync(extraCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment).ConfigureAwait(false);
+                    AppendLog(log, extraBuild);
+                    if (!extraBuild.Succeeded)
+                    {
+                        return new CheckoutRun(false, false, TrxCounts.None, extraBuild, null, config.Commands.Test);
+                    }
+                }
+            }
+
             // A fresh results folder that only the harness knows, outside every worktree: only TRX files
             // this run wrote are counted. Console text is never used for counting.
             var results = Path.Combine(worktreeRoot, InternalName(workItemId, label + "-trx-" + Guid.NewGuid().ToString("N")[..8]));
@@ -582,7 +605,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             Directory.CreateDirectory(results);
             try
             {
-                var plan = fixedPlan ?? planner?.Invoke(path);
+                var plan = headPlan;
                 if (plan is { BuildOnly: true })
                 {
                     // Docs only: the build ran, no test runs. Zero tests on both sides, counted, so no count or pass finding.
@@ -592,11 +615,11 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
                 if (plan is { IsAffected: true } && !IsDotnetTest(config.Commands.Test))
                 {
-                    plan = TestPlan.FullByFallback("the test command is not dotnet test");
+                    plan = Fallback(plan, "the test command is not dotnet test");
                 }
                 else if (plan is { IsAffected: true } && !UsesHarnessTrx())
                 {
-                    plan = TestPlan.FullByFallback("gate.testReport is set, so the configured report is read from a full run");
+                    plan = Fallback(plan, "gate.testReport is set, so the configured report is read from a full run");
                 }
 
                 if (plan is not null)
@@ -758,17 +781,23 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         if (!IsDotnetTest(config.Commands.Test))
         {
-            return TestPlan.FullByFallback("the test command is not dotnet test");
+            return Fallback(plan, "the test command is not dotnet test");
         }
 
-        return UsesHarnessTrx() ? plan : TestPlan.FullByFallback("gate.testReport is set, so the configured report is read from a full run");
+        return UsesHarnessTrx() ? plan : Fallback(plan, "gate.testReport is set, so the configured report is read from a full run");
     }
+
+    /// <summary>A full-run fallback that keeps what the selection found about changed projects (ADR 0108).</summary>
+    private static TestPlan Fallback(TestPlan plan, string reason) =>
+        TestPlan.FullByFallback(reason) with { ChangedProjects = plan.ChangedProjects, UncoveredProjects = plan.UncoveredProjects, ExtraBuilds = plan.ExtraBuilds };
 
     private TestPlan PlanFor(string root, IReadOnlyList<FileChange> changes)
     {
         try
         {
-            return GateScopeSelector.Select(config.Gate.Scope, changes, ProjectGraph.Load(root));
+            var graph = ProjectGraph.Load(root);
+            var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph);
+            return plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

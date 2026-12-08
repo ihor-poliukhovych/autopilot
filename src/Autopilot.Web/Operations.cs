@@ -171,6 +171,9 @@ public sealed record NeedsHumanItem(
 {
     /// <summary>Set when triage asked again a question a person answered in the last 7 days (D-069); the card shows the earlier answer.</summary>
     public AskedAgainView? AskedAgain { get; init; }
+
+    /// <summary>The page of the item in its tracker, set only when the question cannot be answered here (<see cref="CanAnswer"/> is false) and the tracker gave a link.</summary>
+    public string? TrackerUrl { get; init; }
 }
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
@@ -212,6 +215,9 @@ public static class InboxKinds
     /// for a person: it is listed apart (GET inbox/signals) and is in no waiting count.
     /// </summary>
     public const string Signal = "signal";
+
+    /// <summary>An open task labelled <c>person</c>: only a person can do it. Listed apart (GET inbox/for-you), never triaged, in no waiting count.</summary>
+    public const string ForYou = "for-you";
 }
 
 /// <summary>
@@ -768,7 +774,7 @@ public sealed class TaskOperations(WebUiOptions options)
         // Each item says how often the master answered it and why that did not unblock it.
         var decisions = store.Decisions(1000);
         var questions = items
-            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i))
+            .Where(i => i.Triage is { Label: "needs-human" } && !WaitsForOpenTask(i) && !Answered(i) && !PersonTasks.HasLabel(i.Labels))
             .Select(i => new InboxItem(InboxKinds.Question, i.Id, i.Title, i.Triage!.TriagedAt, reasons.GetValueOrDefault(i.Id), Needs(scope, i)))
             .Select(item => Checked(store, item))
             .Select(item => item with { Master = MasterAnswerDiagnoses.For(item.Id, decisions, item.ParkReason, item.Question?.Question) })
@@ -966,6 +972,19 @@ public sealed class TaskOperations(WebUiOptions options)
         return new { id, text = File.ReadAllText(path) };
     }
 
+    /// <summary>
+    /// The open tasks labelled <c>person</c>, oldest first: work only a person can do. They are listed apart in the Inbox
+    /// ("For you"), once each, with no triage run and no question; they are in no waiting count.
+    /// </summary>
+    public async Task<IReadOnlyList<InboxItem>> InboxForYouAsync(ProjectScope scope, CancellationToken ct, string? release = null)
+    {
+        var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        return [.. items
+            .Where(i => PersonTasks.HasLabel(i.Labels) && ReleaseCatalog.Matches(release, i.Release))
+            .Select(i => new InboxItem(InboxKinds.ForYou, i.Id, i.Title, scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : DateTimeOffset.UtcNow, null, null))
+            .OrderBy(i => i.CreatedAt)];
+    }
+
     /// <summary>The signal items of the Inbox, newest first, in the selected release (see <see cref="SignalItems"/>).</summary>
     public async Task<IReadOnlyList<InboxItem>> InboxSignalsAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
@@ -1096,6 +1115,7 @@ public sealed class TaskOperations(WebUiOptions options)
         return new NeedsHumanItem(i.Id, i.Title, q.Text, triage.Stale, scope.LocalTasks is not null, AnswerOf(scope, i.Id), q.Options, q.Recommended, triage.Reason, i.InPool, triage.OptionActions)
         {
             AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
+            TrackerUrl = scope.LocalTasks is null && !string.IsNullOrEmpty(i.Url) ? i.Url : null,
         };
     }
 
@@ -1660,8 +1680,21 @@ public sealed class PoolOperations(WebUiOptions options)
                 : new PoolItemView(e.WorkItemId, "(not open any more)", e.Position, null, null, false, e.Started))];
     }
 
-    public bool Add(ProjectScope scope, string id) =>
-        ProjectPaths.IsValidId(id) ? scope.Pool.Add(id) : throw new ArgumentException(ProjectPaths.InvalidIdMessage(id));
+    public bool Add(ProjectScope scope, string id)
+    {
+        if (!ProjectPaths.IsValidId(id))
+        {
+            throw new ArgumentException(ProjectPaths.InvalidIdMessage(id));
+        }
+
+        // A task labelled person is for a person: the pool never takes it.
+        if (scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var number) && local.Get(number) is { } task && PersonTasks.HasLabel(task.Labels))
+        {
+            throw new ConflictException(PersonTasks.Refusal(id));
+        }
+
+        return scope.Pool.Add(id);
+    }
 
     public bool Remove(ProjectScope scope, string id) => scope.Pool.Remove(id);
 
@@ -1698,10 +1731,14 @@ public sealed class PoolOperations(WebUiOptions options)
         var (roots, poolId) = GroupTree(scope);
         var group = FindGroup(roots, groupId, poolId) ?? throw new ArgumentException($"Task #{groupId} is not a group.");
         var leaves = GroupSelection.Leaves(group);
-        var open = GroupSelection.OpenLeaves(group).Select(poolId).ToList();
+        var openLeaves = GroupSelection.OpenLeaves(group);
+        // Tasks labelled person are for a person: the run skips them.
+        var open = openLeaves.Where(t => !PersonTasks.HasLabel(t.Labels)).Select(poolId).ToList();
         if (open.Count == 0)
         {
-            throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started." : "Every task in this group is done. Nothing was started.");
+            throw new ConflictException(leaves.Count == 0 ? "This group has no tasks. Nothing was started."
+                : openLeaves.Count == 0 ? "Every task in this group is done. Nothing was started."
+                : "Every open task in this group is labelled person: only a person can do them. Nothing was started.");
         }
 
         // Autopilot mode: the run first lets the master propose and add depends-on links between these tasks (#823).

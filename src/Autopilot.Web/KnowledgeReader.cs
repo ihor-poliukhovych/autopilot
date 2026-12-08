@@ -6,7 +6,7 @@ namespace Autopilot.Web;
 public static class KnowledgeReader
 {
     /// <summary>The tree, with how many proposals wait and when the view it was read from was computed (UTC).</summary>
-    public static object Tree(ProjectScope scope, int proposals, DateTimeOffset viewAt)
+    public static object Tree(ProjectScope scope, int proposals, DateTimeOffset viewAt, object? storage = null)
     {
         var tree = KnowledgeScanner.Scan(scope.Project.RepositoryFolder);
         var roots = new List<object> { Node(tree.Root) };
@@ -17,7 +17,7 @@ public static class KnowledgeReader
 
         var computed = viewAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         var projectSkill = new { exists = ProjectSkill.Read(scope.Project.RepositoryFolder, scope.DataFolder) is not null };
-        return new { roots, system = KnowledgeSystemPages.TreeEntries(), proposals, viewAt = computed, projectSkill };
+        return new { roots, system = KnowledgeSystemPages.TreeEntries(), proposals, viewAt = computed, storage, projectSkill };
     }
 
     public static object Entry(ProjectScope scope, string? path)

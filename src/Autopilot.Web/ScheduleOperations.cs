@@ -225,7 +225,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
         }
     }
 
-    private const string GithubIntakeText = "Built-in automation. Each run reads the open GitHub issues with the configured labels and creates tasks, triages the new and the still untriaged from-github tasks, and in Autopilot mode lets the pool master decide pool entry (with Undo). It leaves one Inbox report when it found something. Settings, section Tasks and tracker, holds the repository, labels and interval.";
+    private const string GithubIntakeText = "Built-in automation. Each run reads the open GitHub issues with the configured labels and creates tasks, triages the new and the still untriaged from-github tasks, and in Autopilot mode lets the pool master decide pool entry (with Undo). Its summary is on this page; only a failed run goes to the Inbox. Settings, section Tasks and tracker, holds the repository, labels and interval.";
 
     /// <summary>
     /// Starts <c>schedule run &lt;id&gt;</c> in the background, like the Pool page starts <c>pool run</c>. The process creates the

@@ -139,7 +139,14 @@ public static class ClaudeAuth
     /// <see cref="ClaudeEnvironment"/> (the allow-list and the account variables, no ANTHROPIC_* variables, so the
     /// subscription login is used) and the folder of this process as working folder.
     /// </summary>
-    public static Task<ProcessResult> RunClaudeAsync(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct)
+    public static Task<ProcessResult> RunClaudeAsync(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct) =>
+        RunClaudeAsync(executable, arguments, timeout, ct, configFolder: null);
+
+    /// <summary>
+    /// The same, for one named sign-in (ADR 0074): <paramref name="configFolder"/> becomes <c>CLAUDE_CONFIG_DIR</c>, so
+    /// the call reads exactly that folder. A null folder is the default sign-in, as before.
+    /// </summary>
+    public static Task<ProcessResult> RunClaudeAsync(string executable, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct, string? configFolder)
     {
         var startInfo = new ProcessStartInfo(executable) { WorkingDirectory = Environment.CurrentDirectory };
         foreach (var argument in arguments)
@@ -148,16 +155,26 @@ public static class ClaudeAuth
         }
 
         return ProcessRunner.RunAsync(
-            startInfo, timeout, ct: ct, cleanEnvironment: true, passEnvironment: ClaudeEnvironment.AccountVariables);
+            startInfo, timeout, ConfigFolderEnvironment(configFolder), ct, cleanEnvironment: true, passEnvironment: ClaudeEnvironment.AccountVariables);
     }
+
+    /// <summary>
+    /// The variables that point a <c>claude</c> process at one sign-in folder: <c>CLAUDE_CONFIG_DIR</c> set, and the
+    /// separate secure-storage folder variable cleared so it cannot point elsewhere. Null for the default sign-in.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string?>? ConfigFolderEnvironment(string? configFolder) =>
+        configFolder is null
+            ? null
+            : new Dictionary<string, string?> { ["CLAUDE_CONFIG_DIR"] = configFolder, ["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = null };
 
     /// <summary>
     /// "Signed in" means the agent can run: <c>claude auth status</c> says so and then a minimal real call
     /// (<c>claude -p</c>) succeeds, both in the environment the agent runs get. A stored profile alone never counts.
     /// </summary>
-    public static async Task<ClaudeAuthStatus> StatusAsync(string configuredExecutable, CancellationToken ct, ClaudeCommand? command = null)
+    public static async Task<ClaudeAuthStatus> StatusAsync(
+        string configuredExecutable, CancellationToken ct, ClaudeCommand? command = null, string? configFolder = null)
     {
-        command ??= RunClaudeAsync;
+        command ??= (exe, args, timeout, token) => RunClaudeAsync(exe, args, timeout, token, configFolder);
         if (ClaudeExecutableResolver.Resolve(configuredExecutable) is not { } executable)
         {
             return NotFound(configuredExecutable);

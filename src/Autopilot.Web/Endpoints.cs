@@ -127,8 +127,20 @@ internal static class Endpoints
         api.MapGet("/pipeline/steps", () => PipelineSteps.Registry());
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
-        api.MapPost("/projects", async (ProjectDraft draft, SetupService s, CancellationToken ct) =>
-            Results.Created($"/api/projects/{draft.Key}", await s.CreateAsync(draft, ct).ConfigureAwait(false)));
+        api.MapPost("/projects", async (ProjectDraft draft, SetupService s, OnboardingOperations ops, ProjectScopes p, CancellationToken ct) =>
+        {
+            var created = await s.CreateAsync(draft, ct).ConfigureAwait(false);
+            // ADR 0119: the onboarding analysis starts by itself when the repository has no style rule and the budget allows one run.
+            try
+            {
+                ops.StartAutomatic(p.Get(draft.Key));
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+            }
+
+            return Results.Created($"/api/projects/{draft.Key}", created);
+        });
 
         var project = api.MapGroup("/projects/{key}");
         project.MapGet("/", (string key, ProjectScopes p) => Summary(p.Get(key).Project));
@@ -152,33 +164,36 @@ internal static class Endpoints
             return SetupWarningOf(o, SetupWarning.TurnOff(new ProjectRegistry(o.Workspace), key));
         });
         // The project checklist: done is derived from existing state, skipped is stored per project in the registry settings.
-        project.MapGet("/checklist", (string key, ProjectScopes p) => ProjectChecklist.Build(p.Get(key)));
-        project.MapPost("/checklist/{id}/skip", (string key, string id, ProjectScopes p, WebUiOptions o) =>
-            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true));
-        project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o) =>
-            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false));
+        project.MapGet("/checklist", (string key, ProjectScopes p, OnboardingOperations o) => ProjectChecklist.Build(p.Get(key), o.IsAvailable));
+        project.MapPost("/checklist/{id}/skip", (string key, string id, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: true, ops.IsAvailable));
+        project.MapPost("/checklist/{id}/restore", (string key, string id, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
+            ProjectChecklist.SetSkipped(p.Get(key), new ProjectRegistry(o.Workspace), id, skip: false, ops.IsAvailable));
+        // Task 881: the person points at a code style document the repository already has; the path is stored, the file is only checked to exist.
+        project.MapPost("/checklist/style-rule/document", (string key, StyleDocumentBody b, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
+            ProjectChecklist.SetStyleDocument(p.Get(key), new ProjectRegistry(o.Workspace), b?.Path, ops.IsAvailable));
         // Task 840: the free detection (reads only) and the one-step setup, which needs an explicit confirm.
         project.MapGet("/checklist/detect", (string key, ProjectScopes p, CancellationToken ct) => OnboardingOperations.DetectAsync(p.Get(key), ct));
         project.MapPost("/checklist/setup", (string key, RepoSetupBody? b, ProjectScopes p, OnboardingOperations o, CancellationToken ct) =>
             o.SetUpAsync(p.Get(key), b, ct));
         // The auto setup (ADR 0105): analyze again, undo what it changed, or close its summary. Each answers with the checklist.
-        project.MapPost("/auto-setup", async (string key, ProjectScopes p, WebUiOptions o, CancellationToken ct) =>
+        project.MapPost("/auto-setup", async (string key, ProjectScopes p, WebUiOptions o, OnboardingOperations ops, CancellationToken ct) =>
         {
             p.Get(key);
             await ProjectAutoSetupRunner.RunAsync(new ProjectRegistry(o.Workspace), key, ct).ConfigureAwait(false);
-            return ProjectChecklist.Build(p.Get(key));
+            return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
-        project.MapPost("/auto-setup/undo", (string key, ProjectScopes p, WebUiOptions o) =>
+        project.MapPost("/auto-setup/undo", (string key, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
         {
             p.Get(key);
             ProjectAutoSetupRunner.Undo(new ProjectRegistry(o.Workspace), key);
-            return ProjectChecklist.Build(p.Get(key));
+            return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
-        project.MapPost("/auto-setup/ok", (string key, ProjectScopes p, WebUiOptions o) =>
+        project.MapPost("/auto-setup/ok", (string key, ProjectScopes p, WebUiOptions o, OnboardingOperations ops) =>
         {
             p.Get(key);
             ProjectAutoSetupRunner.Acknowledge(new ProjectRegistry(o.Workspace), key);
-            return ProjectChecklist.Build(p.Get(key));
+            return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
@@ -304,7 +319,8 @@ internal static class Endpoints
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
         // Task signals are apart from the list above, so they are in no "waits for you" count (task 830).
-        project.MapGet("/inbox/signals", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
+        project.MapGet("/inbox/for-you", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxForYouAsync(p.Get(key), ct, release));
+        project.MapGet("/inbox/signals",(string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));
         project.MapPost("/inbox/signals/{id}/dismiss", (string key, string id, SignalDismissBody b, ProjectScopes p, TaskOperations t) =>
         {
             t.DismissSignal(p.Get(key), id, b.Kind, b.Head);
@@ -352,11 +368,11 @@ internal static class Endpoints
         project.MapGet("/kb/tree", async (string key, bool? refresh, ProjectScopes p, KbOperations k, CancellationToken ct) =>
         {
             var scope = p.Get(key);
-            var view = await KbUpdateFlow.ViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
-            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At));
+            var view = await KbUpdateFlow.KnowledgeViewAsync(scope, ct, refresh == true).ConfigureAwait(false);
+            return KbUpdateFlow.With(view, KnowledgeReader.Tree(view.Scope, k.PendingCount(scope), view.At, KbWorkspaceStore.Describe(scope, view.PullRequestMode)));
         });
-        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
-        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
+        project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
+        project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
         // The project skill: one document next to the settings that every agent of the project gets. Never committed or pushed.
         project.MapGet("/kb/project-skill", (string key, ProjectScopes p) => ProjectSkillPage.Get(p.Get(key)));
@@ -367,14 +383,14 @@ internal static class Endpoints
 
         // ----- knowledge base: writes go to the kb/updates branch and its draft pull request, or stay uncommitted without a remote -----
         // Starter entries: written once per project, never over a file that exists (see KnowledgeStarters).
-        project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KnowledgeStarters.EnsureCreated(p.Get(key)) });
+        project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KbWorkspaceStore.IsActive(p.Get(key)) ? (IReadOnlyList<string>)[] : KnowledgeStarters.EnsureCreated(p.Get(key)) });
         project.MapPost("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
             Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}",
-                await KbUpdateFlow.SaveAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
+                await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
         project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
-            KbUpdateFlow.SaveAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
+            KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
         project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p, CancellationToken ct) =>
-            KbUpdateFlow.SaveAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
+            KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
 
         // ----- decisions: ADR files in adr.path; changes go to the kb/updates branch and its draft pull request -----
         var decisions = project.MapGroup("/decisions");

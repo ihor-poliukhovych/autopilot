@@ -59,10 +59,12 @@ public static class CliApp
         root.Subcommands.Add(AdrCommand.Create(projectOption, context));
         root.Subcommands.Add(InboxCommand.Create(projectOption, context));
         root.Subcommands.Add(ModelsCommand.Create(projectOption, context));
+        root.Subcommands.Add(AgentUserCommand.Create(projectOption, context));
         root.Subcommands.Add(NotifyCommand.Create(projectOption, context));
         root.Subcommands.Add(FeedbackCommand.Create(projectOption, context));
         root.Subcommands.Add(SyncCommand.Create(projectOption, context));
         root.Subcommands.Add(WorkspaceCommand.Create(projectOption, context));
+        root.Subcommands.Add(SignInCommand.Create(projectOption, context));
         root.Subcommands.Add(PipelinesCommand.Create(context));
         root.Subcommands.Add(UpdateCommand.Create(projectOption, context));
         foreach (var backend in BackendCommands.Create(projectOption, context))

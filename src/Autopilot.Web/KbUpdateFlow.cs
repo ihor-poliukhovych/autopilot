@@ -35,6 +35,27 @@ public static class KbUpdateFlow
     /// <summary>Drops the project's cached view, so the next read computes it again.</summary>
     public static void Invalidate(ProjectScope scope) => Views.TryRemove(CacheKey(scope), out _);
 
+    /// <summary>
+    /// Saves a knowledge change (not a decision record). A project that keeps its knowledge in the workspace (ADR 0118) gets it
+    /// written at once into the store, with nothing committed or pushed; any other project goes through <see cref="SaveAsync{T}"/>.
+    /// </summary>
+    public static async Task<JsonNode> SaveKnowledgeAsync<T>(ProjectScope scope, string summary, Func<ProjectScope, T> write, CancellationToken ct)
+    {
+        if (!KbWorkspaceStore.IsActive(scope))
+        {
+            return await SaveAsync(scope, summary, write, ct).ConfigureAwait(false);
+        }
+
+        var result = write(KbWorkspaceStore.StoreScope(scope));
+        return Attach(result, "update", KbWorkspaceStore.Outcome(scope));
+    }
+
+    /// <summary>The view for the Knowledge page: the workspace store of a project that keeps its knowledge there, else <see cref="ViewAsync"/>.</summary>
+    public static async Task<KbView> KnowledgeViewAsync(ProjectScope scope, CancellationToken ct, bool refresh = false) =>
+        KbWorkspaceStore.IsActive(scope)
+            ? new KbView(KbWorkspaceStore.StoreScope(scope), false, null, scope.Options.Clock.GetUtcNow())
+            : await ViewAsync(scope, ct, refresh).ConfigureAwait(false);
+
     /// <summary>Saves a change: runs <paramref name="write"/> on the branch (or the project folder) and adds an "update" part to its result.</summary>
     public static async Task<JsonNode> SaveAsync<T>(ProjectScope scope, string summary, Func<ProjectScope, T> write, CancellationToken ct)
     {
@@ -168,6 +189,13 @@ public static class KbUpdateFlow
     public static async Task<JsonNode> ReadAsync(ProjectScope scope, CancellationToken ct, Func<KbView, object> read)
     {
         var view = await ViewAsync(scope, ct).ConfigureAwait(false);
+        return Attach(read(view), "pending", Describe(view.Pending));
+    }
+
+    /// <summary>Like <see cref="ReadAsync"/> for the Knowledge page: reads the workspace store when the project keeps its knowledge there.</summary>
+    public static async Task<JsonNode> ReadKnowledgeAsync(ProjectScope scope, CancellationToken ct, Func<KbView, object> read)
+    {
+        var view = await KnowledgeViewAsync(scope, ct).ConfigureAwait(false);
         return Attach(read(view), "pending", Describe(view.Pending));
     }
 

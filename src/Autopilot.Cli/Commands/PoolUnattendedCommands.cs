@@ -129,6 +129,11 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync($"Put back in the pool: task {carryId}. The carry into {branch} failed: {carryReason}").ConfigureAwait(false);
         }
 
+        if (branch is not null && await integration.StalenessAsync(ct).ConfigureAwait(false) is { } stale)
+        {
+            await context.Out.WriteLineAsync("Warning: " + stale.Message).ConfigureAwait(false);
+        }
+
         // With integration off there is no integration branch: a release run's tasks start from and target the release branch.
         var taskBase = branch ?? scopedRelease?.Branch;
         var taskConfig = branch is null && scopedRelease is not null ? config with { BaseBranch = scopedRelease.Branch } : config;
@@ -206,6 +211,7 @@ internal static class PoolUnattendedCommands
             {
                 Config = ReadPool,
                 RiskPaths = () => current.RiskPaths,
+                StaleRetriageMax = () => current.Triage.AutoRetriageMax,
                 RunFolder = id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
                 MachineLoad = new SystemMachineLoad(),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
@@ -221,7 +227,8 @@ internal static class PoolUnattendedCommands
                     new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
-                        config.Roles.Research, git, () => taskBase, worktreeRoot)),
+                        config.Roles.Research, git, () => taskBase, worktreeRoot,
+                        new Autopilot.Core.Research.ResearchFolderApprovalStore(workspace, project.Key))),
                 State = state,
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
                 IsProcessAlive = context.IsProcessAlive,
@@ -760,6 +767,24 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Ok;
         });
         command.Subcommands.Add(fresh);
+
+        var catchUp = new Command("catch-up", "Merge the base branch into the integration branch with the usual build and test check; the branch moves only when the check passes. Use it when \"pool run\", triage or doctor warn that the branch is behind its base.");
+        catchUp.SetAction(async (parse, ct) =>
+        {
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
+            try
+            {
+                var result = await service.CatchUpAsync(ct).ConfigureAwait(false);
+                await (result.Merged ? context.Out : context.Error).WriteLineAsync(result.Message).ConfigureAwait(false);
+                return result.Merged ? ExitCodes.Ok : ExitCodes.Failure;
+            }
+            catch (GitException ex)
+            {
+                await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+        });
+        command.Subcommands.Add(catchUp);
         return command;
     }
 

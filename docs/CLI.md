@@ -134,6 +134,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot workspace` | The workspace folder keeps a local git history of the project settings (only `autopilot.json` and `kb-starters.json`; no remote, nothing is pushed). Every settings save is one commit `settings(<key>): <changed keys>`; a value that looks like a token or password is refused and nothing is written. |
 | `autopilot workspace history` | List the settings commits: short hash, time, message. `--project <key>` lists one project (following a rename of its key), `--limit N` (default 20) caps the list. |
 | `autopilot workspace restore` | `autopilot workspace restore <commit> --project <key> [--yes]`: show how that project's `autopilot.json` of an older commit differs from the current file. With `--yes` write the old version back through the normal save path (validation and secret check) as a new commit `settings(<key>): restore <hash>`. History is never rewritten. |
+| `autopilot sign-in` | The Claude Code sign-ins of the workspace (ADR 0074): a name and its own config folder (`CLAUDE_CONFIG_DIR`) each. With none added, one sign-in with the default folder is used, as before. `sign-in list` shows them, `sign-in add <name> --config-dir <full path>` adds one, `sign-in remove <name>` removes it (the folder and its login stay). `autopilot doctor` prints one line per sign-in, checked with a real Claude Code call in that folder: signed in or not. |
 | `autopilot ado` | Azure DevOps: preview the query, check the connection, import work items as local tasks. |
 | `autopilot ado preview` | Show the work items the query would read, without changing anything. |
 | `autopilot ado check` | Check the Azure DevOps connection: sign-in, query, work item access, branch rights, branch policy. |
@@ -186,6 +187,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot kb keeper` | Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It skips when nothing was merged and stops when the pool's agent run budget is used up. It never writes knowledge base files. |
 | `autopilot kb keeper-stats` | One row per knowledge keeper prompt version (12 hex characters of the SHA-256 of its system prompt plus schema; `(none)` for a person's proposals or ones made before the version was stored): accepted, rejected, pending and the acceptance rate accepted / (accepted + rejected), `-` when both are 0. |
 | `autopilot models` | Model and effort selection. |
+| `autopilot agent-user plan` | `--sid <SID>` `[--worktrees <folder>] [--install <folder>] [--profile <folder>]`: print the access rules a separate local Windows user for agents would need, one per line as `<Allow\|Deny> <Right> <path>` (Modify on the worktrees root and on each project's run folders, Read+Execute on the install folder, Deny Read on each project's settings files). A dry run: it changes no access list, user or firewall rule (ADR 0111). |
 | `autopilot models show` | Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default. |
 | `autopilot notify` | Notifications to outside tools. |
 | `autopilot notify test` | Send a sample payload to notifications.webhook.url and print the result. The secret is never printed. |
@@ -217,6 +219,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pool integration review` | Record the current head commit of the integration branch (and final PR) as the one you review, and print it. The merge is bound to this commit. |
 | `autopilot pool integration merge` | Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit). Refuses when anything changed since the review. |
 | `autopilot pool integration new` | Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch. |
+| `autopilot pool integration catch-up` | Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes. `pool run`, triage and `doctor` warn when the branch is behind its base and name this command. |
 | `autopilot job` | Background implement jobs started with 'autopilot implement <id> --detach'. |
 | `autopilot job list` | List the jobs, newest first. |
 | `autopilot job show` | Show one job. |
