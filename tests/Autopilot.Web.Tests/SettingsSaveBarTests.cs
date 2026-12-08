@@ -80,4 +80,12 @@ public sealed class SettingsSaveBarTests
         var r = Run("bar");
         Assert.Equal(["bt g|Check", "bt g|Detect from the repository"], Strings(r.GetProperty("helpers")));
     }
+
+    [Fact]
+    public void Access_and_safety_shows_Risk_paths_Test_files_and_Context_documents_under_More_options()
+    {
+        var r = Run("access");
+        Assert.True(r.GetProperty("more").GetBoolean(), "the More options block must be on the page");
+        Assert.Equal(["Risk paths", "Test files", "Context documents"], Strings(r.GetProperty("inMore")));
+    }
 }
