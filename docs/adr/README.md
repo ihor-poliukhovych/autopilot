@@ -140,6 +140,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0119](0119-an-auto-accepted-code-style-rule-goes-into-the-workspace-knowledge-store.md) | An auto-accepted code style rule goes into the workspace knowledge store | accepted | 2026-12-08 |
 | [0121](0121-a-merged-pull-request-titled-with-the-task-number-also-counts-as-released.md) | A merged pull request titled with the task number also counts as released | proposed | 2026-12-08 |
 | [0123](0123-tracker-comments-are-untrusted-prompt-data.md) | Comments of a tracker item are untrusted prompt data | accepted | 2026-12-08 |
+| [0124](0124-the-integration-branch-is-pushed-after-each-task-merge-and-a-moved-remote-copy-is-never-overwritten.md) | The integration branch is pushed after each task merge, and a moved remote copy is never overwritten | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

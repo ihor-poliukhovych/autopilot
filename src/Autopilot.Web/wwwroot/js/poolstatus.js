@@ -254,6 +254,7 @@ export function subChips(status) {
     chip(name === 'Failed' ? 'the run stopped with an error' : 'the run was cancelled');
   }
   if (status?.warning) chip(status.warning, 'need');
+  if (status?.integrationRemote) chip(status.integrationRemote, 'need');
   return { lead, chips };
 }
 

@@ -69,6 +69,9 @@ public sealed record DoctorOptions
     /// <summary>The commits recorded when tasks were merged into <see cref="IntegrationBranch"/>; with them doctor can tell a left-over branch.</summary>
     public IReadOnlyList<string> IntegrationMerges { get; init; } = [];
 
+    /// <summary>The tasks merged into the stored integration branch, with their commits (task 916).</summary>
+    public IReadOnlyList<Autopilot.Core.Pool.IntegrationMerge> IntegrationMergeRecords { get; init; } = [];
+
     /// <summary>The ids of prompt schedules that only run <c>task close-merged</c>; the built-in released check replaced them (ADR 0110). Doctor suggests removing each.</summary>
     public IReadOnlyList<string> CloseMergedSchedules { get; init; } = [];
     public string? ProjectKey { get; init; }
@@ -129,6 +132,9 @@ public static partial class DoctorCommand
                     : [],
                 IntegrationMerges = target.Project is { } merged && target.Workspace is { } mergedWorkspace
                     ? Autopilot.Core.Pool.IntegrationService.StoredMergeCommits(mergedWorkspace, merged.Key)
+                    : [],
+                IntegrationMergeRecords = target.Project is { } recorded && target.Workspace is { } recordedWorkspace
+                    ? Autopilot.Core.Pool.IntegrationService.StoredMerges(recordedWorkspace, recorded.Key)
                     : [],
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
@@ -328,6 +334,11 @@ public static partial class DoctorCommand
             await Report(behindCheck).ConfigureAwait(false);
         }
 
+        if (await IntegrationRemoteCheckAsync(config, git, options.IntegrationBranch, options.IntegrationMergeRecords, ct).ConfigureAwait(false) is { } remoteCheck)
+        {
+            await Report(remoteCheck).ConfigureAwait(false);
+        }
+
         // Writable paths point at something that exists.
         if (config is not null)
         {
@@ -504,6 +515,33 @@ public static partial class DoctorCommand
             : new CheckResult(CheckStatus.Warn, IntegrationBehindCheckName,
                 $"{branch} is {stale.Behind} commit(s) behind {baseBranch}" + (stale.LeftOver ? "; every task merged into it has already reached the base, so it is left over from an earlier cycle" : string.Empty),
                 "Run 'autopilot pool integration catch-up' to merge the base into it, or 'autopilot pool integration new' to start a new branch.");
+    }
+
+    /// <summary>Name of the doctor line about the integration branch and its remote copy.</summary>
+    public const string IntegrationRemoteCheckName = "integration branch on the remote";
+
+    /// <summary>
+    /// Task 916 (ADR 0124): OK when the local integration branch equals its remote copy, WARN when it is ahead, not pushed yet, or
+    /// the remote has commits it lacks, FAIL when the two have diverged. Null (no line) with integration off, no branch or no remote.
+    /// Reads the refs as last fetched; nothing is fetched or changed.
+    /// </summary>
+    public static async Task<CheckResult?> IntegrationRemoteCheckAsync(AutopilotConfig? config, GitClient? git, string? branch, IReadOnlyList<Autopilot.Core.Pool.IntegrationMerge> merges, CancellationToken ct)
+    {
+        if (config is null || git is null || branch is null || !config.Pool.Integration.Enabled
+            || await Autopilot.Core.Pool.IntegrationService.RemoteStateAsync(git, config.Remote, branch, merges, ct).ConfigureAwait(false) is not { } state)
+        {
+            return null;
+        }
+
+        if (state.InSync)
+        {
+            return new CheckResult(CheckStatus.Ok, IntegrationRemoteCheckName, $"{branch} equals {state.Remote}/{branch}");
+        }
+
+        var fix = state.Diverged || state.Behind > 0
+            ? $"Merge {state.Remote}/{branch} into {branch} in a detached worktree (CONTRIBUTING.md, \"Integration and pool branches\"), then let the next pool merge push it. Never force-push the branch."
+            : $"Run a pool merge, or 'git push {state.Remote} {branch}'; the pool pushes the branch after each task merge.";
+        return new CheckResult(state.Diverged ? CheckStatus.Fail : CheckStatus.Warn, IntegrationRemoteCheckName, state.Message, fix);
     }
 
     /// <summary>Name of the doctor line about core.longpaths.</summary>

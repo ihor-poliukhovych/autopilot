@@ -38,6 +38,9 @@ public sealed record IntegrationResult(bool Merged, string Message)
 {
     /// <summary>The files that conflict with the integration branch; null when the failure was not a merge conflict.</summary>
     public IReadOnlyList<string>? ConflictFiles { get; init; }
+
+    /// <summary>Set when the merge itself worked but the remote copy of the branch was not updated or has moved (ADR 0124); null otherwise.</summary>
+    public string? RemoteWarning { get; init; }
 }
 
 /// <summary>What the stored triage of a task says.</summary>

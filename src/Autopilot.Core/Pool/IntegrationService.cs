@@ -47,6 +47,29 @@ public sealed record IntegrationStaleness(string Branch, string BaseBranch, int 
         + $" Run \"pool integration catch-up{CommandSuffix}\" to merge {BaseBranch} into it, or \"pool integration new{CommandSuffix}\" to start a new branch.";
 }
 
+/// <summary>
+/// How the local integration branch and its remote copy compare (task 916, ADR 0124). <see cref="RemoteBranchExists"/> is false
+/// when the branch was never pushed; <see cref="LocalOnlyTasks"/> are the tasks whose merge commit the remote copy lacks.
+/// </summary>
+public sealed record IntegrationRemoteState(string Remote, string Branch, bool RemoteBranchExists, int Ahead, int Behind, IReadOnlyList<string> LocalOnlyTasks)
+{
+    public bool InSync => RemoteBranchExists && Ahead == 0 && Behind == 0;
+
+    /// <summary>Both sides have commits the other lacks: a plain push is refused and the pool pushes nothing.</summary>
+    public bool Diverged => Ahead > 0 && Behind > 0;
+
+    private string Tasks => LocalOnlyTasks.Count == 0 ? string.Empty
+        : $" {LocalOnlyTasks.Count} task(s) merged here are not on {Remote}: {string.Join(", ", LocalOnlyTasks)}.";
+
+    /// <summary>The sentence a pool run, doctor and the Pool page show; empty when the two are equal.</summary>
+    public string Message =>
+        InSync ? string.Empty
+        : !RemoteBranchExists ? $"The integration branch {Branch} is not on {Remote} yet." + Tasks
+        : Diverged ? $"The integration branch {Branch} has diverged from {Remote}/{Branch}: {Ahead} commit(s) only here, {Behind} commit(s) only there." + Tasks + " The pool does not push it; merge the remote commits into it by hand."
+        : Behind > 0 ? $"{Remote}/{Branch} has {Behind} commit(s) that the local integration branch lacks. The pool does not push or overwrite it; merge them in by hand."
+        : $"The integration branch {Branch} is {Ahead} commit(s) ahead of {Remote}/{Branch}." + Tasks + " The next pool merge pushes it.";
+}
+
 /// <summary>The stored integration branch of one release (ADR 0102).</summary>
 public sealed record StoredReleaseBranch(string Release, string Branch, string BaseBranch);
 
@@ -266,6 +289,14 @@ public sealed class IntegrationService(
         }
 
         return branch;
+    }
+
+    /// <summary>The tasks recorded as merged into the stored project-level branch, with their merge commits. Needs no git or config.</summary>
+    public static IReadOnlyList<IntegrationMerge> StoredMerges(Workspace.Workspace workspace, string projectKey)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => new IntegrationMerge(r.GetString(0), r.GetString(1), r.GetString(2), Db.ParseStamp(r.GetString(3))),
+            "SELECT m.work_item_id, m.task_branch, m.commit_sha, m.merged_at FROM pool_integration_merges m JOIN pool_integration i ON i.project_key = m.project_key AND i.branch = m.branch WHERE m.project_key = $k ORDER BY m.id", ("$k", projectKey));
     }
 
     /// <summary>The commits recorded when tasks were merged into the stored project-level branch. Needs no git or config.</summary>
@@ -498,6 +529,113 @@ public sealed class IntegrationService(
         return new IntegrationCarryReport(carried, putBack);
     }
 
+    /// <summary>The remote the integration branch goes to: the configured one when it exists, else origin, else the first; null with no remote.</summary>
+    public static async Task<string?> ResolveRemoteAsync(GitClient git, string configured, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(git);
+        var remotes = await git.ListRemotesAsync(ct).ConfigureAwait(false);
+        return remotes.Contains(configured, StringComparer.Ordinal) ? configured
+            : remotes.Contains("origin", StringComparer.Ordinal) ? "origin"
+            : remotes.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Compares the local branch with the remote copy as last fetched (nothing is fetched or changed). Null when there is no
+    /// remote or no local branch. <paramref name="merges"/> name the tasks the remote copy lacks.
+    /// </summary>
+    public static async Task<IntegrationRemoteState?> RemoteStateAsync(GitClient git, string configuredRemote, string branch, IReadOnlyList<IntegrationMerge> merges, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(git);
+        if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false) || await ResolveRemoteAsync(git, configuredRemote, ct).ConfigureAwait(false) is not { } remote)
+        {
+            return null;
+        }
+
+        var local = "refs/heads/" + branch;
+        var remoteRef = $"refs/remotes/{remote}/{branch}";
+        var tasks = new List<string>();
+        if (await git.TryGetCommitAsync(remoteRef, ct).ConfigureAwait(false) is not { } remoteCommit)
+        {
+            tasks.AddRange(merges.Select(m => m.WorkItemId).Distinct(StringComparer.Ordinal));
+            return new IntegrationRemoteState(remote, branch, false, 0, 0, tasks);
+        }
+
+        foreach (var merge in merges)
+        {
+            if (await git.TryGetCommitAsync(merge.Commit, ct).ConfigureAwait(false) is not null
+                && !await git.IsAncestorAsync(merge.Commit, remoteCommit, ct).ConfigureAwait(false)
+                && !tasks.Contains(merge.WorkItemId, StringComparer.Ordinal))
+            {
+                tasks.Add(merge.WorkItemId);
+            }
+        }
+
+        var ahead = await git.CountCommitsAsync(remoteRef, local, ct).ConfigureAwait(false);
+        var behind = await git.CountCommitsAsync(local, remoteRef, ct).ConfigureAwait(false);
+        return new IntegrationRemoteState(remote, branch, true, ahead, behind, tasks);
+    }
+
+    /// <summary>The same comparison for the stored branch of this service. Null when integration is off or there is nothing to compare.</summary>
+    public async Task<IntegrationRemoteState?> RemoteStateAsync(CancellationToken ct, bool fetch = false)
+    {
+        if (!Enabled || CurrentBranch() is not { } branch)
+        {
+            return null;
+        }
+
+        if (fetch)
+        {
+            // A failed fetch leaves the refs as they were; the comparison then says what was last known.
+            await FetchRemoteAsync(branch, ct).ConfigureAwait(false);
+        }
+
+        return await RemoteStateAsync(git, config.Remote, branch, Info().Merges, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Before a merge (ADR 0124): fetches the remote copy of the integration branch. Returns the state, plus a note when the
+    /// fetch failed. A branch the remote does not have yet is no failure.
+    /// </summary>
+    private async Task<(IntegrationRemoteState? State, string? Note)> FetchRemoteAsync(string branch, CancellationToken ct)
+    {
+        if (await ResolveRemoteAsync(git, config.Remote, ct).ConfigureAwait(false) is not { } remote)
+        {
+            return (null, null);
+        }
+
+        var fetch = await git.FetchBranchAsync(remote, branch, ct).ConfigureAwait(false);
+        var note = fetch.Succeeded || fetch.Message.Contains("couldn't find remote ref", StringComparison.OrdinalIgnoreCase)
+            ? null
+            : $"Could not fetch {remote}/{branch} ({fetch.Message}), so it is not known whether the remote copy moved.";
+        return (await RemoteStateAsync(git, config.Remote, branch, [], ct).ConfigureAwait(false), note);
+    }
+
+    /// <summary>
+    /// After a merge (ADR 0124): a plain push, never forced. Skipped when the remote copy has commits the local branch lacks.
+    /// Returns the sentence to add to the merge message and whether it is a problem; null when there is no remote.
+    /// </summary>
+    private async Task<(string Text, bool Problem)?> PushAfterMergeAsync(string branch, IntegrationRemoteState? before, string? fetchNote, CancellationToken ct)
+    {
+        if (await ResolveRemoteAsync(git, config.Remote, ct).ConfigureAwait(false) is not { } remote)
+        {
+            return null;
+        }
+
+        if (before is { Behind: > 0 })
+        {
+            return ($"Not pushed: {remote}/{branch} has {before.Behind} commit(s) that {branch} lacks, and the pool never overwrites them. Merge them into {branch} by hand; the next merge then pushes.", true);
+        }
+
+        var push = await GitClient.RunAsync(git.RepositoryPath, ["push", "--no-verify", "--set-upstream", remote, $"refs/heads/{branch}:refs/heads/{branch}"], ct).ConfigureAwait(false);
+        if (push.Succeeded)
+        {
+            return ($"Pushed to {remote}/{branch}.", false);
+        }
+
+        var line = push.StandardError.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? $"exit code {push.ExitCode}";
+        return ($"Push to {remote}/{branch} failed: {line}. The branch is not on the remote; the next merge tries again." + (fetchNote is null ? string.Empty : " " + fetchNote), true);
+    }
+
     /// <summary>
     /// Pushes a new integration branch and sets its upstream, so the first task pull request can target it (a tracker
     /// answers that the target branch does not exist otherwise). Best effort: with no remote, or when the push
@@ -547,6 +685,9 @@ public sealed class IntegrationService(
         {
             throw new IntegrationBranchBusyException(branch, checkout);
         }
+
+        // ADR 0124: look at the remote copy first, so a commit someone pushed there is noticed and never overwritten.
+        var (remoteBefore, fetchNote) = await FetchRemoteAsync(branch, ct).ConfigureAwait(false);
 
         // The merge is made and checked on a detached checkout, and the branch moves only after the check passed:
         // a pool that is stopped or killed in between leaves the integration branch as it was.
@@ -604,7 +745,11 @@ public sealed class IntegrationService(
             // Moves only from the commit the merge was made on: a branch that moved meanwhile is not overwritten.
             await git.MoveBranchAsync(branch, head, before, ct).ConfigureAwait(false);
             RecordMerge(branch, workItemId, taskBranch, head);
-            return new IntegrationResult(true, $"Merged into {branch} as {Short(head)}.");
+            var pushed = await PushAfterMergeAsync(branch, remoteBefore, fetchNote, ct).ConfigureAwait(false);
+            return new IntegrationResult(true, $"Merged into {branch} as {Short(head)}." + (pushed is { } p ? " " + p.Text : fetchNote is null ? string.Empty : " " + fetchNote))
+            {
+                RemoteWarning = pushed is { Problem: true } problem ? problem.Text : fetchNote,
+            };
         }
         finally
         {

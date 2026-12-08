@@ -134,6 +134,12 @@ internal static class PoolUnattendedCommands
             await context.Out.WriteLineAsync("Warning: " + stale.Message).ConfigureAwait(false);
         }
 
+        // Task 916 (ADR 0124): the remote copy of the branch, fetched now, so a commit someone pushed there is said at the start.
+        if (branch is not null && await integration.RemoteStateAsync(ct, fetch: true).ConfigureAwait(false) is { InSync: false } remote)
+        {
+            await context.Out.WriteLineAsync("Warning: " + remote.Message).ConfigureAwait(false);
+        }
+
         // With integration off there is no integration branch: a release run's tasks start from and target the release branch.
         var taskBase = branch ?? scopedRelease?.Branch;
         var taskConfig = branch is null && scopedRelease is not null ? config with { BaseBranch = scopedRelease.Branch } : config;
@@ -693,6 +699,11 @@ internal static class PoolUnattendedCommands
             foreach (var m in info.Merges)
             {
                 await context.Out.WriteLineAsync($"  task {m.WorkItemId} ({m.TaskBranch}) at {m.MergedAt.ToLocalTime():yyyy-MM-dd HH:mm}").ConfigureAwait(false);
+            }
+
+            if (info.Branch is not null && await service.RemoteStateAsync(ct).ConfigureAwait(false) is { InSync: false } remoteState)
+            {
+                await context.Out.WriteLineAsync("Warning: " + remoteState.Message).ConfigureAwait(false);
             }
 
             if (parse.GetValue(release) is null)
