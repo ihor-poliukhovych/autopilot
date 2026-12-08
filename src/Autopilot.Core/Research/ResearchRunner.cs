@@ -21,7 +21,8 @@ public sealed record ResearchResult(string ReportPath, IReadOnlyList<string> Unr
 /// does, so it never sees files that exist only in the project folder (untracked drafts, other work in progress).
 /// </summary>
 public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory, string researchFolder, string runFolder, RoleConfig? role = null,
-    Git.GitClient? git = null, Func<string?>? integrationBranch = null, string? worktreeRoot = null)
+    Git.GitClient? git = null, Func<string?>? integrationBranch = null, string? worktreeRoot = null,
+    IApprovedResearchFolders? approvedFolders = null)
 {
     public const string WorktreeNamePrefix = "@research-";
 
@@ -31,6 +32,9 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
         {
             throw new ArgumentException("A task number has digits only.", nameof(taskNumber));
         }
+
+        // ADR 0117: a private folder the task names is read only when a person approved it; otherwise the run fails here, before it starts.
+        var readable = ReadableFolders(title + " " + body);
 
         var folder = Path.Combine(runFolder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{taskNumber}-research");
         Directory.CreateDirectory(folder);
@@ -50,11 +54,12 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
                 AgentRole.Research,
                 worktree ?? workingDirectory,
                 PromptLibrary.SystemPrompt(AgentRole.Research),
-                BuildPrompt(title, body),
+                BuildPrompt(title, body, readable),
                 role ?? RoleConfig.ResearchDefault,
                 [],
                 PromptLibrary.OutputSchema(AgentRole.Research),
-                folder);
+                folder,
+                ReadOnlyFolders: readable.Count > 0 ? readable : null);
 
             run = await runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
         }
@@ -83,13 +88,46 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
         return result with { ReportPath = path };
     }
 
-    public static string BuildPrompt(string title, string body)
+    /// <summary>
+    /// The approved folders that hold the private folders the task names (none when it names none). Throws when a named folder is
+    /// not inside an approved one: the run must not go on with the source silently missing (ADR 0117).
+    /// </summary>
+    private IReadOnlyList<string> ReadableFolders(string text)
+    {
+        var named = ResearchFolderPaths.Named(text, Path.GetFullPath(workingDirectory), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        if (named.Count == 0)
+        {
+            return [];
+        }
+
+        var approved = (approvedFolders?.List() ?? []).Where(f => Path.IsPathFullyQualified(f)).ToList();
+        var missing = named.Where(n => !approved.Any(f => ResearchFolderPaths.Contains(f, n))).ToList();
+        if (missing.Count > 0)
+        {
+            throw new InvalidOperationException(
+                "The task names a private folder that no person approved for research runs: " + string.Join(", ", missing)
+                + ". A person approves a folder with 'autopilot workspace research-folder add <folder> --project <project>'; the run did not start.");
+        }
+
+        return approved.Where(f => named.Any(n => ResearchFolderPaths.Contains(f, n))).ToList();
+    }
+
+    public static string BuildPrompt(string title, string body, IReadOnlyList<string>? readableFolders = null)
     {
         var sb = new StringBuilder();
         sb.AppendLine("Research task:").AppendLine().AppendLine(title.Trim());
         if (!string.IsNullOrWhiteSpace(body))
         {
             sb.AppendLine().AppendLine(body.Trim());
+        }
+
+        if (readableFolders is { Count: > 0 })
+        {
+            sb.AppendLine().AppendLine("A person approved these folders outside the repository for reading (Read, Grep and Glob only):");
+            foreach (var f in readableFolders)
+            {
+                sb.AppendLine("- " + f);
+            }
         }
 
         sb.AppendLine().AppendLine("Write the report, name what you could not read, and give follow-up proposals only where they are worth a task.");
