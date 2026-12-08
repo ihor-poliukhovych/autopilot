@@ -105,6 +105,42 @@ public sealed class GitClientTests
         Assert.Single(paths);
     }
 
+    [Fact]
+    public async Task Removing_a_worktree_waits_for_a_held_file_to_be_released()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var worktree = Path.Combine(repo.WorktreeRoot, "locked");
+        await repo.Git.AddWorktreeAsync(worktree, "autopilot/locked", await repo.Git.GetCommitAsync("main"));
+        var held = new FileStream(Path.Combine(worktree, "held.dll"), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        var retries = 0;
+        var git = new GitClient(repo.Root)
+        {
+            FolderRetry = new LockedFolderRetry
+            {
+                // The "build server" lets go during the first pause; no real waiting.
+                Delay = (_, _) =>
+                {
+                    retries++;
+                    held.Dispose();
+                    return Task.CompletedTask;
+                },
+                ShutdownBuildServers = (_, _) => Task.CompletedTask,
+            },
+        };
+
+        try
+        {
+            await git.RemoveWorktreeAsync(worktree);
+        }
+        finally
+        {
+            held.Dispose();
+        }
+
+        Assert.False(Directory.Exists(worktree));
+        Assert.True(retries <= 1);
+    }
+
     /// <summary>The paths in <c>git worktree list --porcelain</c>, one per "worktree " line.</summary>
     internal static async Task<IReadOnlyList<string>> WorktreePathsAsync(TestRepo repo) =>
         (await repo.GitAsync("worktree", "list", "--porcelain"))

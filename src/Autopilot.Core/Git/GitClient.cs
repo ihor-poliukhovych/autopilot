@@ -37,6 +37,9 @@ public sealed class GitClient
     /// <summary>When true, the commits this client makes lose agent trailers (see <see cref="AgentTrailers"/>). Default off.</summary>
     public bool StripAgentTrailers { get; init; }
 
+    /// <summary>How removing or resetting a worktree folder copes with a lock held by a leftover build server. Tests replace it.</summary>
+    public LockedFolderRetry FolderRetry { get; init; } = LockedFolderRetry.Default;
+
     /// <summary>Returns the top-level folder of the repository that contains <paramref name="path"/>, or null.</summary>
     public static async Task<string?> FindRepositoryRootAsync(string path, CancellationToken ct = default)
     {
@@ -681,7 +684,17 @@ public sealed class GitClient
 
     /// <summary>Moves the checked-out branch of a worktree back to a commit, dropping what came after.</summary>
     public Task ResetHardAsync(string worktreePath, string commit, CancellationToken ct = default) =>
-        RunCheckedAsync(worktreePath, ["reset", "--hard", commit], ct);
+        FolderRetry.RunAsync(worktreePath, RepositoryPath, async () =>
+        {
+            var result = await RunGitAsync(worktreePath, ["reset", "--hard", commit], ct).ConfigureAwait(false);
+            if (result.Succeeded)
+            {
+                return;
+            }
+
+            var message = $"git reset --hard {commit} failed (exit code {result.ExitCode}): {result.StandardError.Trim()}";
+            throw LockedFolderRetry.LooksLocked(result.StandardError) ? new IOException(message) : new GitException(message);
+        }, ct);
 
     /// <summary>Runs git in any folder and returns the result without throwing on a non-zero exit code.</summary>
     public static Task<ProcessResult> RunAsync(string workingDirectory, IReadOnlyList<string> arguments, CancellationToken ct = default) =>
@@ -699,10 +712,16 @@ public sealed class GitClient
     public async Task RemoveWorktreeAsync(string path, CancellationToken ct = default)
     {
         var full = Path.GetFullPath(path);
+        if (Directory.Exists(full))
+        {
+            // A leftover build server of the gate or the agent may still hold files in the folder.
+            await FolderRetry.ShutdownQuietlyAsync(RepositoryPath, ct).ConfigureAwait(false);
+        }
+
         await RunGitAsync(RepositoryPath, ["worktree", "remove", "--force", "--force", full], ct).ConfigureAwait(false);
         if (Directory.Exists(full))
         {
-            await DeleteDirectoryAsync(full).ConfigureAwait(false);
+            await FolderRetry.RunAsync(full, RepositoryPath, () => DeleteDirectory(full), ct).ConfigureAwait(false);
         }
 
         await RunGitAsync(RepositoryPath, ["worktree", "prune"], ct).ConfigureAwait(false);
@@ -1009,29 +1028,22 @@ public sealed class GitClient
         return ProcessRunner.RunAsync("git", arguments, workingDirectory, GitTimeout, env, ct);
     }
 
-    private static async Task DeleteDirectoryAsync(string path)
+    private static Task DeleteDirectory(string path)
     {
-        for (var attempt = 1; ; attempt++)
+        try
         {
-            try
+            foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
             {
-                foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
-                {
-                    File.SetAttributes(file, FileAttributes.Normal);
-                }
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
 
-                Directory.Delete(path, recursive: true);
-                return;
-            }
-            catch (DirectoryNotFoundException)
-            {
-                return;
-            }
-            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 5)
-            {
-                await Task.Delay(200 * attempt).ConfigureAwait(false);
-            }
+            Directory.Delete(path, recursive: true);
         }
+        catch (DirectoryNotFoundException)
+        {
+        }
+
+        return Task.CompletedTask;
     }
 }
 
