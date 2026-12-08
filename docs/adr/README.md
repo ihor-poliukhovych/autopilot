@@ -128,6 +128,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0108](0108-affected-checks-build-uncovered-projects-and-say-when-no-test-covers-a-change.md) | Affected checks build changed projects the build misses and say when no test covers a change | accepted | 2026-12-08 |
 | [0109](0109-agents-and-gate-commands-run-as-a-separate-local-windows-user.md) | Agents and gate commands run as a separate local Windows user | proposed | 2026-12-08 |
 | [0110](0110-task-lifecycle-events-are-recorded-once-and-tell-the-task-source-through-one-write-back.md) | Task lifecycle events are recorded once and tell the task source through one write-back | proposed | 2026-12-08 |
+| [0112](0112-a-successful-intake-run-report-stays-on-the-automations-page-and-out-of-the-inbox.md) | A successful intake run report stays on the Automations page and out of the Inbox | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
