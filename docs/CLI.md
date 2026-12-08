@@ -124,6 +124,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot eval` | Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/. Exit code 0 when the eval ran, even with failing cases; 1 when it could not run or stopped on an infrastructure error. |
 | `autopilot project` | Register projects in the workspace. Settings, tasks and run output live there, never in the repository. |
 | `autopilot project add` | Register a project and create its folder in the workspace. Nothing is written to the repository. |
+| `autopilot project setup <key> [--undo]` | Analyze the repository again and set what it already says (naming from the history and its instructions, whether the agent reads its rule files); prints each decision and why. `--undo` puts back what the last run changed (ADR 0105). `project add` runs it once by itself. |
 | `autopilot project analyze` | Look at a folder and suggest every project setting, with the file or rule behind each value. Read-only: nothing is written and no model is used. |
 | `autopilot project list` | List the registered projects. |
 | `autopilot project show` | Show one project. |

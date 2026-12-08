@@ -463,6 +463,17 @@ public sealed partial class SetupService(WebUiOptions options)
             record = await AddSetupWarningAsync(registry, record, ct).ConfigureAwait(false);
         }
 
+        // ADR 0105: what the repository already says (naming, rule files) is set now, not left to the checklist.
+        // A failure here leaves the checklist as it was: the project is added either way.
+        try
+        {
+            await ProjectAutoSetupRunner.RunAsync(registry, record.Key, ct).ConfigureAwait(false);
+            record = registry.Get(record.Key) ?? record;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+
         return Load(new ProjectScope(options, record));
     }
 
