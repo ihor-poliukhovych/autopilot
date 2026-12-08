@@ -48,8 +48,9 @@ Each run, started as `autopilot schedule run github-intake`:
 3. In Autopilot mode with the pool master on, the master decides for each agent-ready task whether it goes into the pool, once
    per task, under the same decision limit and rules as its other decisions. Each decision shows in the Inbox decisions with
    Undo. With the mode off nothing joins the pool and the agent-ready tasks wait in the Inbox for a person.
-4. Leaves one Inbox report (issues read, tasks created, triage verdicts, tasks put into the pool). A run that finds nothing
-   new leaves none. The run, its cost and its report are in the run list of the automation.
+4. Writes a summary (issues read, tasks created, triage verdicts, tasks put into the pool). The run, its cost and its
+   summary are in the run list of the Automations page; a successful run adds nothing to the Inbox. A run that fails
+   still shows in the Inbox with its error (ADR 0112).
 
 The pool loop does not check GitHub any more.
 

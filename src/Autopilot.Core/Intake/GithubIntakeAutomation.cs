@@ -25,7 +25,7 @@ public sealed record GithubIntakeAutomationReport(
 {
     public bool Succeeded => Error is null;
 
-    /// <summary>A run with something to tell leaves an Inbox report; a run that found nothing new leaves none.</summary>
+    /// <summary>A run with something to tell has a full summary; a run that found nothing new starts with a short one. Neither goes to the Inbox (ADR 0112).</summary>
     public bool HasNews => Succeeded && (Created.Count > 0 || Triaged.Count > 0 || TriageFailed > 0 || TriageLeft > 0 || AddedToPool.Count > 0 || LeftOutOfPool.Count > 0);
 
     /// <summary>The first line is the summary of the run row; the rest is the detail. A run without news starts with <see cref="NothingNew"/>.</summary>

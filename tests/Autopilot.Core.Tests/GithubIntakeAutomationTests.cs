@@ -212,23 +212,42 @@ public sealed class GithubIntakeAutomationTests : IDisposable
         Assert.Empty(pool.List());
     }
 
-    // ---------- the Inbox report ----------
+    // ---------- the Inbox (ADR 0112) ----------
 
     [Fact]
-    public void A_run_with_news_leaves_one_report_item_and_a_run_with_nothing_new_leaves_none()
+    public void A_successful_run_leaves_nothing_in_the_inbox_whether_it_found_news_or_not()
     {
         var store = new PromptScheduleStore(_workspace, "shop");
         store.Add(new PromptSchedule(ScheduleKinds.GithubIntakeId, "GitHub issue intake", "Built-in.", "daily", "00:00") { Kind = ScheduleKinds.GithubIntake, EveryMinutes = 30 });
 
         var news = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
         store.FinishRun(news.Id, PromptRunStates.Done, "1 issues read, 1 tasks created (#5), 1 triaged (0 agent-ready, 1 needs-human), 0 put into the pool.", null);
-        var item = Assert.Single(ScheduleInbox.Entries(store));
-        Assert.True(item.IsReport);
-        Assert.Contains("1 tasks created", item.Title, StringComparison.Ordinal);
+        Assert.Empty(ScheduleInbox.Entries(store));
+        Assert.Contains("1 tasks created", Assert.Single(store.Runs(ScheduleKinds.GithubIntakeId, 10)).Summary, StringComparison.Ordinal);
 
         var quiet = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
         store.FinishRun(quiet.Id, PromptRunStates.Done, "Nothing new: 1 issues read, 1 already imported.", null);
         Assert.Empty(ScheduleInbox.Entries(store));
+    }
+
+    [Fact]
+    public void A_failed_or_blocked_run_still_shows_in_the_inbox_with_its_error()
+    {
+        var store = new PromptScheduleStore(_workspace, "shop");
+        store.Add(new PromptSchedule(ScheduleKinds.GithubIntakeId, "GitHub issue intake", "Built-in.", "daily", "00:00") { Kind = ScheduleKinds.GithubIntake, EveryMinutes = 30 });
+
+        var failed = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
+        store.FinishRun(failed.Id, PromptRunStates.Failed, "GitHub import failed: bad credentials.", null);
+        var item = Assert.Single(ScheduleInbox.Entries(store));
+        Assert.Contains("bad credentials", item.Title, StringComparison.Ordinal);
+
+        var ok = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
+        store.FinishRun(ok.Id, PromptRunStates.Done, "1 issues read, 0 tasks created.", null);
+        Assert.Empty(ScheduleInbox.Entries(store));
+
+        var blocked = store.TryStartRun(ScheduleKinds.GithubIntakeId, true, TimeSpan.FromHours(1))!;
+        store.FinishRun(blocked.Id, PromptRunStates.Done, "blocked: the daily budget is used up.", null);
+        Assert.Single(ScheduleInbox.Entries(store));
     }
 
     [Fact]
