@@ -16,7 +16,8 @@ public sealed class KbToolConnector(
     string sourceTaskId,
     int maxReadChars = KbToolConnector.DefaultMaxReadChars,
     string repoAssets = Config.RepoAssets.None,
-    string? workspaceRoot = null) : IToolConnector
+    string? workspaceRoot = null,
+    IReadOnlyList<string>? repoAssetFiles = null) : IToolConnector
 {
     public const int DefaultMaxReadChars = 20_000;
     public const int MaxSearchLimit = 50;
@@ -31,7 +32,7 @@ public sealed class KbToolConnector(
     {
         ArgumentNullException.ThrowIfNull(config);
         return new KbToolConnector(projectRoot, kbPath: null, indexDbPath, proposals, sourceTaskId, DefaultMaxReadChars, config.RepoAssets ?? Config.RepoAssets.None,
-            Config.KbStorage.RootFor(config, dataFolder));
+            Config.KbStorage.RootFor(config, dataFolder), config.RepoAssetFiles);
     }
 
     // The folder that holds the file of a project-relative path: the workspace store when it has the file (it wins), else the repository.
@@ -195,7 +196,7 @@ public sealed class KbToolConnector(
     {
         bool Named(KbEntry e) => KbContextAssembler.IsSkill(e) && string.Equals(e.Title.Trim(), name, StringComparison.OrdinalIgnoreCase);
         return KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath).Entries.FirstOrDefault(Named)
-            ?? RepoAssetKnowledge.Build(root, repoAssets).FirstOrDefault(Named);
+            ?? RepoAssetKnowledge.Build(root, repoAssets, repoAssetFiles).FirstOrDefault(Named);
     }
 
     private static bool LooksLikePath(string value) =>

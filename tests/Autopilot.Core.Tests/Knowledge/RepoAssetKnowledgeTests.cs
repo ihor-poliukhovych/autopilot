@@ -84,4 +84,46 @@ public sealed class RepoAssetKnowledgeTests : IDisposable
         Assert.All(paths, p => { Assert.DoesNotContain('\\', p); Assert.False(Path.IsPathRooted(p)); });
         Assert.Equal(paths.Order(StringComparer.Ordinal), paths);
     }
+
+    [Fact]
+    public void Selected_files_are_given_with_none_and_nothing_else_is()
+    {
+        Write(".claude/rules/code-style.md", "Use tabs.");
+        var entries = RepoAssetKnowledge.Build(_root, RepoAssets.None, [".claude/rules/code-style.md"]);
+        var entry = Assert.Single(entries);
+        Assert.Equal(".claude/rules/code-style.md", entry.Path);
+        Assert.Equal("rule", entry.Kind);
+        Assert.True(entry.Always);
+    }
+
+    [Fact]
+    public void A_selected_skill_file_is_given_as_a_skill()
+    {
+        var entry = Assert.Single(RepoAssetKnowledge.Build(_root, RepoAssets.None, [".claude/skills/deploy/SKILL.md"]));
+        Assert.Equal("skill", entry.Kind);
+    }
+
+    [Fact]
+    public void Mcp_settings_missing_and_outside_paths_are_never_given_even_when_selected()
+    {
+        File.WriteAllText(Path.Combine(Path.GetTempPath(), "outside-" + Guid.NewGuid().ToString("N") + ".md"), "x");
+        var entries = RepoAssetKnowledge.Build(_root, RepoAssets.None,
+            [".mcp.json", ".claude/settings.json", "missing.md", "../outside.md", "src/App.cs"]);
+        Assert.Empty(entries);
+    }
+
+    [Fact]
+    public void Selected_files_add_to_a_group_without_duplicates_and_accept_backslashes()
+    {
+        var entries = RepoAssetKnowledge.Build(_root, RepoAssets.Rules, ["CLAUDE.md", ".github\\copilot-instructions.md"]);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal(entries.Select(e => e.Path).Distinct().Count(), entries.Count);
+    }
+
+    [Fact]
+    public void Worktree_copies_do_not_reach_the_agent_through_a_group()
+    {
+        Write(".claude/worktrees/x/CLAUDE.md", "copy");
+        Assert.DoesNotContain(RepoAssetKnowledge.Build(_root, RepoAssets.RulesAndSkills), e => e.Path.Contains("worktrees"));
+    }
 }

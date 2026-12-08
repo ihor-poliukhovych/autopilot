@@ -258,7 +258,7 @@ public static class ProjectAutoSetup
         var skills = assets.Count(a => a.Group == RepoAssetGroup.SkillsAndCommands);
         var settings = assets.Count(a => a.Group == RepoAssetGroup.McpConfigAndSettings);
         var off = OffText(skills, settings);
-        if (chosen || current != Config.RepoAssets.None)
+        if (chosen || current != Config.RepoAssets.None || config.RepoAssetFiles.Count > 0)
         {
             return (config, new(RepoAssetsItem, AutoSetupOutcomes.Kept, $"repoAssets is \"{current}\".", "A person already chose which repository files the agent sees; it was left as it is."));
         }

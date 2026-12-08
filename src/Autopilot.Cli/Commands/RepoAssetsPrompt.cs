@@ -11,12 +11,15 @@ namespace Autopilot.Cli.Commands;
 /// </summary>
 internal static class RepoAssetsPrompt
 {
-    public static async Task<string> AskAsync(string repoFolder, bool mayAsk, CliContext context, CancellationToken ct)
+    /// <summary>What a person chose: the <c>repoAssets</c> group value and the files chosen one by one (<c>repoAssetFiles</c>).</summary>
+    public sealed record Choice(string Value, IReadOnlyList<string> Files);
+
+    public static async Task<Choice> AskAsync(string repoFolder, bool mayAsk, CliContext context, CancellationToken ct)
     {
         var assets = RepoAssetDetector.Detect(repoFolder);
         if (assets.Count == 0)
         {
-            return RepoAssets.None;
+            return new Choice(RepoAssets.None, []);
         }
 
         var output = context.Out;
@@ -37,9 +40,10 @@ internal static class RepoAssetsPrompt
         {
             await output.WriteLineAsync($"repoAssets: {RepoAssets.None} (agent runs do not see these files).").ConfigureAwait(false);
             await output.WriteLineAsync().ConfigureAwait(false);
-            return RepoAssets.None;
+            return new Choice(RepoAssets.None, []);
         }
 
+        await output.WriteLineAsync("No project rule reaches the agent until you select one.").ConfigureAwait(false);
         await output.WriteLineAsync().ConfigureAwait(false);
         await output.WriteLineAsync(RepoAssets.PromptInjectionWarning).ConfigureAwait(false);
         var result = RepoAssets.None;
@@ -52,9 +56,27 @@ internal static class RepoAssetsPrompt
             }
         }
 
+        var files = new List<string>();
+        if (result == RepoAssets.None
+            && await AskYesNoAsync("Choose single files instead? [y/N] ", context, ct).ConfigureAwait(false))
+        {
+            foreach (var asset in assets.Where(a => a.Group != RepoAssetGroup.McpConfigAndSettings))
+            {
+                if (await AskYesNoAsync($"  Let agent runs see {asset.RelativePath} ({FormatSize(asset.SizeBytes)}, {GroupName(asset.Group)})? [y/N] ", context, ct).ConfigureAwait(false))
+                {
+                    files.Add(asset.RelativePath);
+                }
+            }
+        }
+
         await output.WriteLineAsync($"repoAssets: {result}").ConfigureAwait(false);
+        if (files.Count > 0)
+        {
+            await output.WriteLineAsync($"repoAssetFiles: {string.Join(", ", files)}").ConfigureAwait(false);
+        }
+
         await output.WriteLineAsync().ConfigureAwait(false);
-        return result;
+        return new Choice(result, files);
     }
 
     private static async Task<bool> AskYesNoAsync(string question, CliContext context, CancellationToken ct)

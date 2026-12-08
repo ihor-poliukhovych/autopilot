@@ -88,4 +88,33 @@ public sealed class RepoAssetDetectorTests : IDisposable
         var after = Directory.EnumerateFileSystemEntries(_root, "*", SearchOption.AllDirectories).Order().ToList();
         Assert.Equal(before, after);
     }
+
+    [Fact]
+    public void Claude_rules_folder_is_found_with_nested_files_as_rules()
+    {
+        Write(".claude/rules/code-style.md", "a");
+        Write(".claude/rules/backend/api.md", "bb");
+        Write(".claude/rules/notes.txt", "not a rule file");
+        var assets = RepoAssetDetector.Detect(_root);
+        Assert.Equal([".claude/rules/backend/api.md", ".claude/rules/code-style.md"], assets.Select(a => a.RelativePath));
+        Assert.All(assets, a => Assert.Equal(RepoAssetGroup.RulesAndInstructions, a.Group));
+    }
+
+    [Fact]
+    public void Claude_worktrees_are_not_scanned()
+    {
+        Write("CLAUDE.md", "real");
+        Write(".claude/worktrees/feature/CLAUDE.md", "copy");
+        Write(".claude/worktrees/feature/.claude/rules/x.md", "copy");
+        Assert.Equal(["CLAUDE.md"], RepoAssetDetector.Detect(_root).Select(a => a.RelativePath));
+    }
+
+    [Fact]
+    public void A_nested_checkout_with_a_git_file_is_not_scanned()
+    {
+        Write("CLAUDE.md", "real");
+        Write("wt/other/.git", "gitdir: ../../.git/worktrees/other");
+        Write("wt/other/CLAUDE.md", "copy");
+        Assert.Equal(["CLAUDE.md"], RepoAssetDetector.Detect(_root).Select(a => a.RelativePath));
+    }
 }
