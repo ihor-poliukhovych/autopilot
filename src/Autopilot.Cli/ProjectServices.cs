@@ -9,6 +9,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
+using Autopilot.Core.Roles;
 using Autopilot.Core.Tasks;
 using Autopilot.Diagnostics;
 
@@ -74,7 +75,7 @@ public static class ProjectServices
             Config = config,
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
-            Runner = CreateRunner(context, config, tasks?.Workspace),
+            Runner = CreateRunner(context, config, projectRoot, dataFolder, tasks?.Workspace),
             SignIns = tasks is null ? null : new Autopilot.Core.Workspace.ClaudeSignInRotation(tasks.Workspace),
             ModelSelection = context.ModelSelection,
             Git = git,
@@ -124,9 +125,12 @@ public static class ProjectServices
             ? EarlierAnswers.Questions(detail.History, detail.Comments)
             : [];
 
-    /// <summary>The agent runner: the one the context gives (tests), otherwise Claude Code headless.</summary>
-    public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config, Autopilot.Core.Workspace.Workspace? workspace = null) =>
-        context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(RunnerOptions(context, config, workspace));
+    /// <summary>
+    /// The agent runner of a project: the one the context gives (tests), otherwise Claude Code headless. Either way the
+    /// project skill is added to every run. This is the only place a runner is made, so no agent starts without it.
+    /// </summary>
+    public static IAgentRunner CreateRunner(CliContext context, AutopilotConfig config, string projectRoot, string? dataFolder, Autopilot.Core.Workspace.Workspace? workspace = null, ClaudeCodeRunnerOptions? options = null) =>
+        new ProjectSkillRunner(context.RunnerFactory?.Invoke() ?? new ClaudeCodeRunner(options ?? RunnerOptions(context, config, workspace)), projectRoot, dataFolder);
 
     /// <summary>
     /// The runner options: the implementer's resolved model and effort (flag, pool, project or default). The runner

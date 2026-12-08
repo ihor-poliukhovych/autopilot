@@ -2,6 +2,18 @@
 
 The Knowledge page (tree, reader, editor, search, proposals) shows two more things that every project has from the start, so the page is never empty and a person can see what the agents are told.
 
+## Project skill
+
+One markdown text per project that says how to work on it: who decides what, decisions already taken, what needs a person's confirmation first, known pitfalls, conventions. **Every agent Autopilot starts for the project gets it** in its system prompt: triage, spec, implementer, red test, reviewers, review guide, pool master, research, knowledge keeper, Ask and scheduled prompts (decision record 0104).
+
+- Read and edit it on the Knowledge page, in the **Project skill** row above the list. A save acts from the next agent run.
+- It is kept next to the project settings (`project-skill.md` in the workspace project folder, or `.autopilot/`), not under `docs/knowledge`: nothing is committed or pushed, and an agent cannot write it.
+- It is context, not permission. At most 20,000 characters; a text that looks like it holds a token, key or password is refused.
+- A change can be proposed with the target path `project-skill` (`NewEntry`: the whole text, for a project without one; `ChangeEntry`: a unified diff). It applies when a person accepts it.
+- Each run's `system-prompt.md` shows what the agent got.
+
+API: `GET` and `PUT /api/projects/{key}/kb/project-skill` (`text`, `version`; empty text removes it).
+
 ## System pages (generated, read only)
 
 The **System** group is at the top of the tree. Its pages are built from the project settings and files each time they are opened. Nothing is stored, so they cannot go stale. Each page has a small *generated* chip and an *Open source* link to the page the data comes from; there is no Edit or Delete button. Their addresses start with `system/`; they are not files and the write endpoints refuse them.

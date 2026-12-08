@@ -129,7 +129,7 @@ internal static class PoolMasterReviewCommand
         }
 
         var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
-        var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, workspace), config.Pool.Master, repoRoot,
+        var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), PoolUnattendedCommands.ReadRules(settings),
             git, () => IntegrationService.StoredBranch(workspace, project.Key), worktreeRoot, agentRuns);
         pipeline.AgentRunRecorder = agentRuns;

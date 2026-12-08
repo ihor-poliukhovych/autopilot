@@ -206,6 +206,12 @@ public static class KnowledgeSystemPages
         sb.AppendLine("What each role receives before it starts, from the knowledge entries and the project's rule files. Sizes are estimated tokens (4 characters each); entries are placed in this order until the budget of "
             + Num(KbContextAssembler.DefaultTokenBudget) + " tokens is full. A search by task text adds more entries at run time; those are not listed here.");
         sb.AppendLine();
+        var skill = ProjectSkill.Block(ProjectSkill.Read(scope.Project.RepositoryFolder, scope.DataFolder)?.Text);
+        var skillTokens = skill.Length == 0 ? 0 : KbIndex.EstimateTokens(skill);
+        sb.AppendLine(skill.Length == 0
+            ? "The project has no project skill yet. Once it is written, every agent gets it in its system prompt."
+            : $"Every agent of the project, these roles and all others, also gets the project skill in its system prompt ({Num(skillTokens)} tokens, outside the budget).");
+        sb.AppendLine();
         foreach (var (name, role) in Roles)
         {
             var roleName = name.ToLowerInvariant();
@@ -215,9 +221,10 @@ public static class KnowledgeSystemPages
             sb.AppendLine("| Source | Tokens |");
             sb.AppendLine("|---|---|");
             sb.AppendLine($"| System prompt (built in) | {Num(KbIndex.EstimateTokens(PromptLibrary.SystemPrompt(role)))} |");
+            if (skillTokens > 0) sb.AppendLine($"| Project skill | {Num(skillTokens)} |");
             foreach (var item in chosen.Items) sb.AppendLine($"| {Cell(item.Entry.Title)} (`{item.Entry.Path}`) | {Num(item.Tokens)} |");
             foreach (var path in config.Context) sb.AppendLine($"| Rule file `{path}` | {Num(FileTokens(scope.Project.RepositoryFolder, path))} |");
-            sb.AppendLine($"| **Total entries and prompt** | **{Num(chosen.TotalTokens + KbIndex.EstimateTokens(PromptLibrary.SystemPrompt(role)))}** |");
+            sb.AppendLine($"| **Total entries and prompt** | **{Num(chosen.TotalTokens + skillTokens + KbIndex.EstimateTokens(PromptLibrary.SystemPrompt(role)))}** |");
             sb.AppendLine();
             var skills = KbContextAssembler.Skills(entries, roleName);
             sb.AppendLine($"Skills it can load by name: {(skills.Count == 0 ? "none" : string.Join(", ", skills.Select(s => Cell(s.Title))))}.");

@@ -156,7 +156,7 @@ public static class KbCommand
             }
 
             var keeper = new Autopilot.Core.Roles.ClaudeKnowledgeKeeper(
-                ProjectServices.CreateRunner(context, config, workspace), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
+                ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), target.RepoRoot, Path.Combine(workspace.ProjectFolder(project.Key), "kb-keeper"));
             var maintenance = new KbMaintenanceRun(
                 new PoolMergedTaskSource(new Autopilot.Core.Pool.PoolRunEventStore(workspace, project.Key), Describe),
                 keeper,
@@ -164,7 +164,7 @@ public static class KbCommand
                 new WorkspaceKbLastRunMarker(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key),
                 new PoolAgentRunBudget(new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System),
                 () => KnowledgeScanner.Scan(target.RepoRoot).Entries,
-                p => KbProposalApplier.CannotApplyReason(target.RepoRoot, p));
+                p => KbProposalApplier.CannotApplyReason(target.RepoRoot, p, dataFolder: target.DataFolder));
             var record = await new KbKeeperTrigger(maintenance, new WorkspaceKbKeeperRunLog(new Autopilot.Core.Workspace.WorkspaceSettings(workspace), project.Key))
                 .RunAsync(trigger, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync("Knowledge keeper: " + KbKeeperTrigger.Describe(record)).ConfigureAwait(false);
@@ -284,7 +284,7 @@ public static class KbCommand
             try { storeRoot = Autopilot.Core.Config.KbStorage.RootFor(Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder), target.DataFolder); }
             catch (Autopilot.Core.Config.ConfigException) { /* no readable settings: the repository */ }
             var pending = store.Get(id);
-            if (storeRoot is not null && pending is not null && !KbProposalApplier.IsAdrPath(pending.TargetPath))
+            if (storeRoot is not null && pending is not null && !KbProposalApplier.IsAdrPath(pending.TargetPath) && !Autopilot.Core.Knowledge.ProjectSkill.IsAddress(pending.TargetPath))
             {
                 // The project keeps its knowledge in the workspace (ADR 0118): a copy of a repository-only entry is changed there.
                 var inStore = KbProposalApplier.ResolveTarget(storeRoot, pending.TargetPath);
@@ -300,7 +300,7 @@ public static class KbCommand
                 return ExitCodes.Ok;
             }
 
-            var done = KbProposalApplier.Accept(store, target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now));
+            var done = KbProposalApplier.Accept(store, target.RepoRoot, id, DateOnly.FromDateTime(DateTime.Now), dataFolder: target.DataFolder);
             await context.Out.WriteLineAsync($"Accepted proposal {id}: {done.TargetPath} changed (not committed).").ConfigureAwait(false);
             return ExitCodes.Ok;
         });

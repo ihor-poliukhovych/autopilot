@@ -202,7 +202,7 @@ internal static class PoolUnattendedCommands
         var agentRuns = new Autopilot.Core.Runs.AgentRunRecorder(new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key), clock);
         // --model and --effort reach this runner through the context, but it applies them to implementer runs only:
         // the master keeps its own model (pool.master.model), so a flag meant for the code does not change the judge.
-        var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, workspace), config.Pool.Master, repoRoot,
+        var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
             git, () => taskBase, worktreeRoot, agentRuns);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
@@ -225,7 +225,7 @@ internal static class PoolUnattendedCommands
                 Master = master,
                 Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, taskConfig, integration, state, clock),
                 Research = new Autopilot.Core.Research.PipelinePoolResearch(items, target.LocalTasks,
-                    new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config, workspace), repoRoot,
+                    new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
                         config.Roles.Research, git, () => taskBase, worktreeRoot,

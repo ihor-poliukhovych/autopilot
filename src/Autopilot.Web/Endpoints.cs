@@ -374,6 +374,10 @@ internal static class Endpoints
         project.MapGet("/kb/entry", (string key, string? path, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeReader.Entry(v.Scope, path)));
         project.MapGet("/kb/search", (string key, string? q, string? kind, int? limit, ProjectScopes p, CancellationToken ct) => KbUpdateFlow.ReadKnowledgeAsync(p.Get(key), ct, v => KnowledgeSearch.Search(v.Scope, q, kind, limit)));
 
+        // The project skill: one document next to the settings that every agent of the project gets. Never committed or pushed.
+        project.MapGet("/kb/project-skill", (string key, ProjectScopes p) => ProjectSkillPage.Get(p.Get(key)));
+        project.MapPut("/kb/project-skill", (string key, ProjectSkillBody b, ProjectScopes p) => ProjectSkillPage.Save(p.Get(key), b));
+
         // Ask: one read-only Sonnet run (kb_search and kb_read only). Saves nothing; the browser's abort cancels it.
         project.MapPost("/kb/ask", (string key, KbAskBody? b, ProjectScopes p, WebUiOptions o, CancellationToken ct) => KbAskEndpoint.HandleAsync(key, b, p, o, ct));
 

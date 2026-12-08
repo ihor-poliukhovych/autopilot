@@ -96,6 +96,19 @@ public sealed class PromptScheduleCliTests : IDisposable
     }
 
     [Fact]
+    public async Task A_scheduled_run_gets_the_project_skill()
+    {
+        using var repo = await AddProjectAsync();
+        await AddHelloAsync();
+        var dataFolder = new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")).ProjectFolder("demo");
+        Autopilot.Core.Knowledge.ProjectSkill.Save(repo.Root, dataFolder, "Answer in short lines.", version: null);
+
+        Assert.Equal(0, (await RunAsync("schedule", "run", "hello", "--project", "demo")).Exit);
+
+        Assert.Contains("Answer in short lines.", Assert.Single(_agent!.Requests).SystemPrompt);
+    }
+
+    [Fact]
     public async Task A_stopped_text_needs_a_look_in_the_list_and_a_failed_run_exits_1()
     {
         using var repo = await AddProjectAsync();

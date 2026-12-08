@@ -21,17 +21,26 @@ public sealed class KbOperations
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
         var folder = view.Scope.Project.RepositoryFolder;
         var store = Store(scope);
-        var workspace = KbWorkspaceStore.IsActive(scope);
         // A project that keeps its knowledge in the workspace checks a change against the store's file, else the repository's.
-        return [.. store.List(KbProposalStatus.Pending).Select(p => ShapeChecked(p, workspace && !KbProposalApplier.IsAdrPath(p.TargetPath) ? KbWorkspaceStore.ReadRoot(scope, p.TargetPath) : folder, store))];
+        return [.. store.List(KbProposalStatus.Pending).Select(p => ShapeChecked(p, UsesStore(scope, p.TargetPath) ? KbWorkspaceStore.ReadRoot(scope, p.TargetPath) : folder, scope.DataFolder, store))];
     }
 
-    /// <summary>Applies the proposal on the kb/updates branch and its draft pull request (ADR 0030), or as uncommitted files without a remote.</summary>
+    /// <summary>
+    /// Applies the proposal on the kb/updates branch and its draft pull request (ADR 0030), or as uncommitted files without a
+    /// remote. A proposal for the project skill is written next to the settings: nothing is committed or pushed.
+    /// </summary>
     public async Task<object> AcceptAsync(ProjectScope scope, long id, CancellationToken ct)
     {
         var store = Store(scope);
         Require(store, id);
         var target = store.Get(id)!.TargetPath;
+        if (ProjectSkill.IsAddress(target))
+        {
+            var done = KbProposalApplier.Accept(store, scope.Project.RepositoryFolder, id, DateOnly.FromDateTime(DateTime.Now), dataFolder: scope.DataFolder);
+            KbUpdateFlow.Invalidate(scope);
+            return Shape(done, null, store);
+        }
+
         if (UsesStore(scope, target))
         {
             KbWorkspaceStore.EnsureCopy(scope, target);
@@ -69,7 +78,7 @@ public sealed class KbOperations
         }
 
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
-        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(view.Scope.Project.RepositoryFolder, proposal);
+        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(view.Scope.Project.RepositoryFolder, proposal, dataFolder: scope.DataFolder);
         if (reason is null)
         {
             throw new ArgumentException($"Proposal {id} applies to the file as it is; there is nothing to refresh.");
@@ -78,6 +87,14 @@ public sealed class KbOperations
         if (KbProposalApplier.IsMalformedReason(reason))
         {
             return Outcome(Shape(proposal, reason, store), "malformed", reason);
+        }
+
+        if (ProjectSkill.IsAddress(proposal.TargetPath))
+        {
+            // The skill has no git history to merge from, so a person edits it.
+            store.RecordConflict(id);
+            KbUpdateFlow.Invalidate(scope);
+            return Outcome(Shape(store.Get(id)!, reason, store), "conflict", reason);
         }
 
         var repo = scope.Project.RepositoryFolder;
@@ -142,13 +159,13 @@ public sealed class KbOperations
         var proposal = RequirePendingChange(store, id);
         var view = await KbUpdateFlow.ViewAsync(scope, ct).ConfigureAwait(false);
         var readRoot = UsesStore(scope, proposal.TargetPath) ? KbWorkspaceStore.ReadRoot(scope, proposal.TargetPath) : view.Scope.Project.RepositoryFolder;
-        var full = KbProposalApplier.ResolveTarget(readRoot, proposal.TargetPath);
+        var full = IsSkill(proposal) ? ProjectSkill.FilePath(readRoot, scope.DataFolder) : KbProposalApplier.ResolveTarget(readRoot, proposal.TargetPath);
         if (!File.Exists(full))
         {
             throw new ConflictException($"The knowledge base file '{proposal.TargetPath}' does not exist.");
         }
 
-        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(readRoot, proposal);
+        var reason = proposal.NeedsRewrite ? proposal.RewriteReason : KbProposalApplier.CannotApplyReason(readRoot, proposal, dataFolder: scope.DataFolder);
         return new
         {
             path = proposal.TargetPath,
@@ -170,6 +187,14 @@ public sealed class KbOperations
             throw new ArgumentException("The text must not be empty.");
         }
 
+        if (IsSkill(proposal))
+        {
+            RequireSameVersion(ProjectSkill.FilePath(scope.Project.RepositoryFolder, scope.DataFolder), proposal, version);
+            var done = KbProposalApplier.AcceptEdited(store, scope.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(DateTime.Now), dataFolder: scope.DataFolder);
+            KbUpdateFlow.Invalidate(scope);
+            return Shape(done, null, store);
+        }
+
         if (UsesStore(scope, proposal.TargetPath))
         {
             KbWorkspaceStore.EnsureCopy(scope, proposal.TargetPath);
@@ -178,10 +203,7 @@ public sealed class KbOperations
         return await SaveFor(scope, proposal.TargetPath, $"accept proposal {id} for {proposal.TargetPath} (edited)", s =>
         {
             var full = KbProposalApplier.ResolveTarget(s.Project.RepositoryFolder, proposal.TargetPath);
-            if (!File.Exists(full) || string.IsNullOrWhiteSpace(version) || !string.Equals(version.Trim(), KnowledgeWriter.VersionOf(full), StringComparison.OrdinalIgnoreCase))
-            {
-                throw new ConflictException($"{proposal.TargetPath} changed since the editor was opened. Nothing was written.");
-            }
+            RequireSameVersion(full, proposal, version);
 
             return Shape(KbProposalApplier.AcceptEdited(store, s.Project.RepositoryFolder, id, text, DateOnly.FromDateTime(DateTime.Now)), null, store);
         }, ct).ConfigureAwait(false);
@@ -190,9 +212,19 @@ public sealed class KbOperations
     /// <summary>How many proposals wait: the length of <see cref="PendingAsync"/>, without checking them against the files.</summary>
     public int PendingCount(ProjectScope scope) => Store(scope).List(KbProposalStatus.Pending).Count;
 
-    // A change to a knowledge entry (not a decision record) of a project that keeps its knowledge in the workspace goes to the store.
+    private static bool IsSkill(KbProposal proposal) => ProjectSkill.IsAddress(proposal.TargetPath);
+
+    private static void RequireSameVersion(string full, KbProposal proposal, string? version)
+    {
+        if (!File.Exists(full) || string.IsNullOrWhiteSpace(version) || !string.Equals(version.Trim(), KnowledgeWriter.VersionOf(full), StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ConflictException($"{proposal.TargetPath} changed since the editor was opened. Nothing was written.");
+        }
+    }
+
+    // A change to a knowledge entry (not a decision record or the project skill) of a project that keeps its knowledge in the workspace goes to the store.
     private static bool UsesStore(ProjectScope scope, string targetPath) =>
-        !KbProposalApplier.IsAdrPath(targetPath) && KbWorkspaceStore.IsActive(scope);
+        !KbProposalApplier.IsAdrPath(targetPath) && !ProjectSkill.IsAddress(targetPath) && KbWorkspaceStore.IsActive(scope);
 
     private static Task<JsonNode> SaveFor<T>(ProjectScope scope, string targetPath, string summary, Func<ProjectScope, T> write, CancellationToken ct) =>
         UsesStore(scope, targetPath)
@@ -235,15 +267,15 @@ public sealed class KbOperations
     private static string[] AddedLines(string diff) =>
         [.. diff.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Where(l => l.StartsWith('+') && !l.StartsWith("+++", StringComparison.Ordinal)).Select(l => l[1..])];
 
-    private static object ShapeChecked(KbProposal p, string folder, KbProposalStore store)
+    private static object ShapeChecked(KbProposal p, string folder, string dataFolder, KbProposalStore store)
     {
         if (p.NeedsRewrite)
         {
             return Shape(p, null, store);
         }
 
-        var reason = KbProposalApplier.CannotApplyReason(folder, p);
-        return Shape(p, reason, store, reason is null ? KbProposalApplier.AfterText(folder, p) : null);
+        var reason = KbProposalApplier.CannotApplyReason(folder, p, dataFolder: dataFolder);
+        return Shape(p, reason, store, reason is null ? KbProposalApplier.AfterText(folder, p, dataFolder: dataFolder) : null);
     }
 
     private static object Shape(KbProposal p, string? cannotApply, KbProposalStore store, string? after = null)

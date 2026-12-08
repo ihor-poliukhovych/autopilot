@@ -123,6 +123,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0098](0098-the-workspace-is-a-git-repository-for-settings-only.md) | The workspace is a git repository for settings only | accepted | 2026-12-08 |
 | [0096](0096-a-planner-proposes-depends-on-links-and-code-refuses-circles.md) | A planner proposes depends-on links and code refuses circles | accepted | 2026-12-08 |
 | [0101](0101-the-github-intake-is-a-built-in-automation-not-a-part-of-the-pool-loop.md) | The GitHub intake is a built-in automation, not a part of the pool loop | accepted | 2026-12-08 |
+| [0104](0104-every-agent-gets-the-project-skill-kept-with-the-settings.md) | Every agent gets the project skill, which is kept with the project settings | proposed | 2026-12-08 |
 | [0102](0102-a-pool-run-covers-one-release-with-its-own-integration-branch.md) | A pool run covers one release, fixed at start, with its own integration branch | accepted | 2026-12-07 |
 | [0105](0105-a-new-project-is-set-up-from-its-repository.md) | A new project is set up from its repository | proposed | 2026-12-08 |
 | [0106](0106-pull-requests-are-checked-by-a-build-the-full-test-suite-runs-nightly-on-main.md) | Pull requests are checked by a build; the full test suite runs nightly on main and a red night becomes an issue | accepted | 2026-12-08 |

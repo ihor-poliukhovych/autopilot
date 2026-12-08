@@ -140,7 +140,8 @@ public sealed class ModelFlagsTests
         Assert.Equal(ids[0], fromFlags.Model);
         Assert.Equal("low", fromFlags.Effort);
 
-        var runner = Assert.IsType<Autopilot.ClaudeCode.ClaudeCodeRunner>(ProjectServices.CreateRunner(withFlags, config));
+        var wrapped = Assert.IsType<Autopilot.Core.Roles.ProjectSkillRunner>(ProjectServices.CreateRunner(withFlags, config, "repo", dataFolder: null));
+        var runner = Assert.IsType<Autopilot.ClaudeCode.ClaudeCodeRunner>(wrapped.Inner);
         Assert.Equal(ids[0], runner.Options.Model);
         Assert.Equal("low", runner.Options.Effort);
     }

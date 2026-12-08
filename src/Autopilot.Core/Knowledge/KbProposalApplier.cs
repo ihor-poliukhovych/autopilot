@@ -13,7 +13,7 @@ public sealed class KbProposalException(string message) : Exception(message);
 /// </summary>
 public static partial class KbProposalApplier
 {
-    public static KbProposal Accept(KbProposalStore store, string projectRoot, long id, DateOnly today, string? kbPath = null)
+    public static KbProposal Accept(KbProposalStore store, string projectRoot, long id, DateOnly today, string? kbPath = null, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         var proposal = store.Get(id) ?? throw new KbProposalException($"There is no proposal {id}.");
@@ -25,6 +25,11 @@ public static partial class KbProposalApplier
         if (proposal.NeedsRewrite)
         {
             throw new KbProposalException($"Proposal {id} needs a rewrite and cannot be applied: {proposal.RewriteReason}");
+        }
+
+        if (ProjectSkill.IsAddress(proposal.TargetPath))
+        {
+            return ProjectSkillProposals.Accept(store, projectRoot, dataFolder, proposal);
         }
 
         var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
@@ -66,9 +71,14 @@ public static partial class KbProposalApplier
     /// Why a proposal cannot be applied to the current files, or null when it can. A change whose diff does not match,
     /// a new entry over an existing file and a missing target are the cases; nothing is written.
     /// </summary>
-    public static string? CannotApplyReason(string projectRoot, KbProposal proposal, string? kbPath = null)
+    public static string? CannotApplyReason(string projectRoot, KbProposal proposal, string? kbPath = null, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(proposal);
+        if (ProjectSkill.IsAddress(proposal.TargetPath))
+        {
+            return ProjectSkillProposals.CannotApplyReason(projectRoot, dataFolder, proposal);
+        }
+
         try
         {
             var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
@@ -93,12 +103,17 @@ public static partial class KbProposalApplier
     }
 
     /// <summary>The target of a pending change as it reads once the diff is applied (nothing is written), or null when it does not apply.</summary>
-    public static string? AfterText(string projectRoot, KbProposal proposal, string? kbPath = null)
+    public static string? AfterText(string projectRoot, KbProposal proposal, string? kbPath = null, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(proposal);
         if (proposal.Kind != KbProposalKind.ChangeEntry)
         {
             return null;
+        }
+
+        if (ProjectSkill.IsAddress(proposal.TargetPath))
+        {
+            return ProjectSkillProposals.AfterText(projectRoot, dataFolder, proposal);
         }
 
         try
@@ -120,7 +135,7 @@ public static partial class KbProposalApplier
     /// Accepts a pending change with text a person edited: writes <paramref name="text"/> to the target (front matter
     /// updated and sources merged) and marks the proposal accepted (edited). Throws when it is not a pending change.
     /// </summary>
-    public static KbProposal AcceptEdited(KbProposalStore store, string projectRoot, long id, string text, DateOnly today, string? kbPath = null)
+    public static KbProposal AcceptEdited(KbProposalStore store, string projectRoot, long id, string text, DateOnly today, string? kbPath = null, string? dataFolder = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrWhiteSpace(text);
@@ -133,6 +148,11 @@ public static partial class KbProposalApplier
         if (proposal.Kind != KbProposalKind.ChangeEntry)
         {
             throw new ArgumentException("Only a change of an entry can be edited and accepted.");
+        }
+
+        if (ProjectSkill.IsAddress(proposal.TargetPath))
+        {
+            return ProjectSkillProposals.Accept(store, projectRoot, dataFolder, proposal, text);
         }
 
         var full = ResolveTarget(projectRoot, proposal.TargetPath, kbPath);
