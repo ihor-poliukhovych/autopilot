@@ -156,7 +156,7 @@ public sealed class ClaudeSignInFoldersTests : IDisposable
         var late = early.AddHours(5);
         foreach (var (at, name) in new[] { (early, "default"), (late, "default"), (early.AddHours(2), "account-1") })
         {
-            var id = store.Start("t1", AgentRunRoles.Implementer, 1, 1, null, at);
+            var id = store.Start("t1", AgentRunRoles.Builder, 1, 1, null, at);
             store.Finish(id, at.AddMinutes(1), true, TokenUsage.Zero, null, null, null, signIn: name);
         }
 

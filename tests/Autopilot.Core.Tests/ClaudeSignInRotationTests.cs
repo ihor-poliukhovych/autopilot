@@ -97,7 +97,7 @@ public sealed class ClaudeSignInRotationTests : IDisposable
     {
         var store = new AgentRunStore(Open(), "p");
         var at = DateTimeOffset.UtcNow;
-        var named = store.Start("1", AgentRunRoles.Implementer, null, null, null, at);
+        var named = store.Start("1", AgentRunRoles.Builder, null, null, null, at);
         store.Finish(named, at, true, TokenUsage.Zero, null, null, null, signIn: "two");
         var unnamed = store.Start("1", AgentRunRoles.Reviewer, null, null, null, at.AddSeconds(1));
         store.Finish(unnamed, at, true, TokenUsage.Zero, null, null, null);

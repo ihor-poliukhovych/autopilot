@@ -105,7 +105,7 @@ public sealed class TaskSignalTests : IDisposable
         // The run folder as the pipeline wrote it, step by step, from the stored agent output of runs 27 to 33.
         Directory.CreateDirectory(Folder(Task762));
         File.Copy(Path.Combine(Resources, "runs.jsonl"), Path.Combine(Folder(Task762), "runs.jsonl"));
-        Start(Task762, PoolStages.Reviewer(1));
+        Start(Task762, PoolStages.Review(1));
 
         // Run 27, implementer: "I made no change in this round". The head is the one of run 26.
         Checkpoint(Task762, HeadA, 1, selfReview: SelfReviewOf("27-implementer.json"));
@@ -223,7 +223,7 @@ public sealed class TaskSignalTests : IDisposable
     [Fact]
     public void The_same_gate_finding_twice_on_one_head_is_a_same_finding_signal()
     {
-        Start("7", PoolStages.Gate);
+        Start("7", PoolStages.Approve);
         Checkpoint("7", HeadA, 1, new ReviewResult(ReviewVerdict.Approve, []));
         Assert.Empty(Check());
 
@@ -242,7 +242,7 @@ public sealed class TaskSignalTests : IDisposable
     [Fact]
     public void A_finished_review_that_is_not_approve_gives_a_gate_signal_as_a_warning_once_per_head()
     {
-        Start("7", PoolStages.Reviewer(2));
+        Start("7", PoolStages.Review(2));
         Checkpoint("7", HeadA, 2);
         Assert.Empty(Check());
 
@@ -253,7 +253,7 @@ public sealed class TaskSignalTests : IDisposable
         Assert.Equal(SelfCheckVerdicts.Warning, signal.Verdict);
         Assert.Contains("the gate is next", signal.Facts);
 
-        _state.SetStage("7", PoolStages.Gate, null, _clock.GetUtcNow());
+        _state.SetStage("7", PoolStages.Approve, null, _clock.GetUtcNow());
         Assert.Empty(Check());
 
         // An approved head gives none.

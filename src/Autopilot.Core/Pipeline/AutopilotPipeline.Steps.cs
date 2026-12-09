@@ -74,13 +74,13 @@ public sealed partial class AutopilotPipeline
         ("triage", p => new TriageStep(p)),
         (SpecStepId, p => new SpecStep(p)),
         (RedTestPlan.StepId, p => new RedTestStep(p)),
-        ("implement", p => new ImplementStep(p)),
-        (FixStepId, p => new ImplementStep(p, fix: true)),
+        ("code", p => new CodeStep(p)),
+        (FixStepId, p => new CodeStep(p, fix: true)),
         (GreenTestStepId, p => new GreenTestStep(p)),
         (GoalCheckStepId, p => new GoalCheckStep(p)),
         ("review", p => new ReviewStep(p)),
         (PipelineRegistry.GateStepId, p => new GateStep(p)),
-        ("publish", p => new PublishStep(p)),
+        ("draft-pr", p => new PublishStep(p)),
     ];
 
     /// <summary>The ids of the fix and green-test sub-steps of the test-first stage; they are also the roles of their stored steps.</summary>
@@ -185,7 +185,7 @@ public sealed partial class AutopilotPipeline
         }
 
         Write($"{id}: the gate waited {GateFactsCollector.WaitText(tests.Waited)} for another task's build and test of the same base; that is waiting, not the gate's own time");
-        AgentRunRecorder?.RecordWait(id, Runs.AgentRunRoles.GateWait, started, started + tests.Waited);
+        AgentRunRecorder?.RecordWait(id, Runs.AgentRunRoles.ApproveWait, started, started + tests.Waited);
         try
         {
             GateWaited?.Invoke(id, started, tests.Waited);
@@ -384,7 +384,7 @@ public sealed partial class AutopilotPipeline
     /// Implementer round 1, or the slices of a slice plan, and the commit. As the fix step of the test-first stage it
     /// works against the red tests: they are fixed, and the run is stored as "fix".
     /// </summary>
-    private sealed class ImplementStep(AutopilotPipeline p, bool fix = false) : IPipelineStep
+    private sealed class CodeStep(AutopilotPipeline p, bool fix = false) : IPipelineStep
     {
         public bool NeedsWorktree => true;
 
@@ -816,9 +816,9 @@ public sealed partial class AutopilotPipeline
             await p.RepairAdrNumbersAsync(id, run.Worktree, beforeCatchUp, baseCommit, ct).ConfigureAwait(false);
 
             // The gate collects its own facts on clean checkouts.
-            p.ReportStage(id, "gate");
+            p.ReportStage(id, Pool.PoolStages.Approve);
             p.Write($"{id}: merge gate (build and tests on clean checkouts)");
-            var gateStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Gate);
+            var gateStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Approve);
             var rounds = 0;
             // Fix rounds after a gate that built and tested, and after one that did not (ADR 0052): each kind gets
             // GateFix.MaxRounds, and all of them count against the run's one cap (FixRoundCap).
@@ -961,7 +961,7 @@ public sealed partial class AutopilotPipeline
                 }
 
                 fixedBy = fix;
-                p.ReportStage(id, "gate");
+                p.ReportStage(id, Pool.PoolStages.Approve);
                 p.Write($"{id}: merge gate again after the fix round (build and tests on clean checkouts)");
             }
 
@@ -977,7 +977,7 @@ public sealed partial class AutopilotPipeline
             if (rounds > 0 && fixedBy is not null)
             {
                 // The pipeline page reads this: one attempt with a fix round, not a red step and a new attempt.
-                p.AgentRunRecorder?.RecordOutcome(id, Runs.AgentRunRoles.Gate,
+                p.AgentRunRecorder?.RecordOutcome(id, Runs.AgentRunRoles.Approve,
                     decision.Outcome == GateOutcome.Passed ? fixedBy.Outcome : "rejected-after-fix", $"{rounds} round{(rounds == 1 ? string.Empty : "s")}");
             }
 
@@ -1136,7 +1136,7 @@ public sealed partial class AutopilotPipeline
             var decision = run.Decision!;
             p.Write($"{id}: gate passed, publishing");
             var wording = await ReviewGuideWordingAsync(run, decision, ct).ConfigureAwait(false);
-            var publishStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.Publish);
+            var publishStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.DraftPr);
             PublishResult published;
             try
             {

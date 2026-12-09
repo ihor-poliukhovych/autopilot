@@ -19,10 +19,10 @@ public sealed class PipelineRunStepsTests
     {
         var log = PipelineRunView.LogOf([
             Run(1, AgentRunRoles.Triage, 0),
-            Run(2, AgentRunRoles.Implementer, 2, 1, 1, length: 5),
+            Run(2, AgentRunRoles.Builder, 2, 1, 1, length: 5),
             Run(3, AgentRunRoles.Reviewer, 8, 1, 1),
-            Run(4, AgentRunRoles.Gate, 10, attempt: 1),
-            Run(5, AgentRunRoles.Publish, 12, attempt: 1),
+            Run(4, AgentRunRoles.Approve, 10, attempt: 1),
+            Run(5, AgentRunRoles.DraftPr, 12, attempt: 1),
             Run(6, AgentRunRoles.Merge, 13, attempt: 1),
         ]);
 
@@ -31,22 +31,22 @@ public sealed class PipelineRunStepsTests
         Assert.Equal("2026-11-29 10:02:00 UTC", build.From);
         Assert.Equal("2026-11-29 10:07:00 UTC", build.To);
         var line = Assert.Single(build.Lines);
-        Assert.Equal("implementer round 1", line.Actor);
+        Assert.Equal("builder round 1", line.Actor);
         Assert.Equal("attempt 1", line.Step);
         Assert.Equal("done", line.State);
         Assert.Equal("5 min · 1,130 tokens · $0.01", line.Message);
         Assert.False(line.Problem);
-        Assert.Equal(["gate", "publish"], log[3].Lines.Select(l => l.Actor));
+        Assert.Equal(["approve", "draft-pr"], log[3].Lines.Select(l => l.Actor));
     }
 
     [Fact]
     public void A_second_attempt_starts_new_blocks_and_a_failed_or_running_step_is_marked()
     {
         var log = PipelineRunView.LogOf([
-            Run(1, AgentRunRoles.Implementer, 0, 1, 1),
-            Run(2, AgentRunRoles.Gate, 2, attempt: 1, ok: false, error: "tests failed"),
+            Run(1, AgentRunRoles.Builder, 0, 1, 1),
+            Run(2, AgentRunRoles.Approve, 2, attempt: 1, ok: false, error: "tests failed"),
             Run(3, AgentRunRoles.Master, 3),
-            Run(4, AgentRunRoles.Implementer, 4, 1, 2, ok: null),
+            Run(4, AgentRunRoles.Builder, 4, 1, 2, ok: null),
         ]);
 
         Assert.Equal(["Build", "Approve", "Build"], log.Select(g => g.Stage));
@@ -67,8 +67,8 @@ public sealed class PipelineRunStepsTests
     {
         var cost = PipelineRunView.CostOf([
             Run(1, AgentRunRoles.Triage, 0, cost: 0.25m),
-            Run(2, AgentRunRoles.Implementer, 2, 1, 1, cost: null),
-            Run(3, AgentRunRoles.Gate, 5),
+            Run(2, AgentRunRoles.Builder, 2, 1, 1, cost: null),
+            Run(3, AgentRunRoles.Approve, 5),
         ]);
 
         Assert.Equal("$0.25", cost.Total);
@@ -78,7 +78,7 @@ public sealed class PipelineRunStepsTests
         Assert.Equal(2020, cost.CacheTokens);
         Assert.Equal(1, cost.RunsWithoutCost);
         Assert.Contains("not a bill", cost.Note, StringComparison.Ordinal);
-        Assert.Equal(["triage", "implementer round 1", "gate"], cost.Rows.Select(r => r.Name));
+        Assert.Equal(["triage", "builder round 1", "approve"], cost.Rows.Select(r => r.Name));
         Assert.Equal(["$0.25", "n/a", "$0.00"], cost.Rows.Select(r => r.Amount));
         Assert.Equal("2026-11-29 10:02:00 UTC", cost.Rows[1].StartedAt);
 
@@ -88,7 +88,7 @@ public sealed class PipelineRunStepsTests
     }
 
     private static AgentRunRecord Slice(long id, int slice, int minute, TokenUsage? usage, long? context = null) =>
-        new(id, "7", "pool-1", AgentRunRoles.Implementer, slice, 1, T0.AddMinutes(minute), T0.AddMinutes(minute + 1), true,
+        new(id, "7", "pool-1", AgentRunRoles.Builder, slice, 1, T0.AddMinutes(minute), T0.AddMinutes(minute + 1), true,
             usage ?? TokenUsage.Zero, 0.01m, null, null, UsageKnown: usage is not null, ContextTokens: context, Slice: slice);
 
     [Fact]
@@ -98,7 +98,7 @@ public sealed class PipelineRunStepsTests
             Slice(1, 1, 0, new TokenUsage(100, 20, 1000, 10), context: 50_000),
             Slice(2, 2, 2, null),
             Slice(3, 3, 4, new TokenUsage(10, 5, 0, 0)),
-            Run(4, AgentRunRoles.Gate, 6),
+            Run(4, AgentRunRoles.Approve, 6),
         ]);
 
         Assert.Equal(1130 + 15, cost.TotalTokens);
@@ -133,9 +133,9 @@ public sealed class PipelineRunStepsTests
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
         var store = new AgentRunStore(ui.Workspace, "demo");
-        var a = store.Start("7", AgentRunRoles.Implementer, 1, null, null, T0, slice: 1);
+        var a = store.Start("7", AgentRunRoles.Builder, 1, null, null, T0, slice: 1);
         store.Finish(a, T0.AddMinutes(1), true, new TokenUsage(10, 5, 0, 0), 0.5m, "m", null, usageKnown: true, contextTokens: 7_000);
-        var b = store.Start("7", AgentRunRoles.Implementer, 2, null, null, T0.AddMinutes(2), slice: 2);
+        var b = store.Start("7", AgentRunRoles.Builder, 2, null, null, T0.AddMinutes(2), slice: 2);
         store.Finish(b, T0.AddMinutes(3), true, TokenUsage.Zero, null, "m", null, usageKnown: false);
 
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/7/steps");

@@ -186,15 +186,15 @@ public static class KnowledgeSystemPages
     {
         "triage" => "Nothing in the repository. Reads files and gives a verdict.",
         "spec" => "One mockup file of the task.",
-        "implement" or "fix" => "Files in the writable paths: " + string.Join(", ", config.WritablePaths) + ".",
+        "code" or "fix" => "Files in the writable paths: " + string.Join(", ", config.WritablePaths) + ".",
         "red-test" => "Test files only: " + string.Join(", ", config.Gate.TestPaths) + ".",
         "goal-check" => "Nothing. Runs the task's stored check command, when the task has one and the shell policy allows it.",
         "green-test" => "Nothing. Runs the tests.",
         var s when s.StartsWith("review", StringComparison.Ordinal) => "Nothing. Reads the change and lists findings.",
-        "gate" => "Nothing. Builds, runs the tests and checks the size limits.",
-        "publish" => "Pushes the branch and opens a draft pull request.",
-        "merge-pool-branch" => "Merges the task branch into the pool branch.",
-        "post-merge-check" => "Nothing. Builds and tests the merge result.",
+        "approve" => "Nothing. Builds, runs the tests and checks the size limits.",
+        "draft-pr" => "Pushes the branch and opens a draft pull request.",
+        "pool-branch" => "Merges the task branch into the pool branch.",
+        "recheck" => "Nothing. Builds and tests the merge result.",
         _ => "-",
     };
 

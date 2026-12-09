@@ -233,7 +233,7 @@ public sealed class TaskSignalSensor(PoolStateStore state, PoolRunEventStore eve
         // (b) The reviewer's finished verdict for this head is not Approve, and this head has not passed the gate: the gate is next or runs.
         if (head is not null && checkpoint is { Review.Verdict: not ReviewVerdict.Approve } && !string.Equals(checkpoint.GatedHead, head, StringComparison.Ordinal))
         {
-            var started = string.Equals(slot.Stage, PoolStages.Gate, StringComparison.Ordinal);
+            var started = string.Equals(slot.Stage, PoolStages.Approve, StringComparison.Ordinal);
             signals.Add(Signal(TaskSignalKinds.GateWithoutApprove,
                 [$"the reviewer's last verdict for head {Short(head)} is request-changes with {checkpoint.Review!.Findings.Count} finding(s)", started ? "the gate has started" : "the gate is next"],
                 RunCheckpoint.FileName, ReviewRoundHistory.FileName));

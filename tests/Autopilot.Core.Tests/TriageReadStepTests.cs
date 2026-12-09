@@ -5,13 +5,13 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-public sealed class QualifyReadStepTests : IDisposable
+public sealed class TriageReadStepTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly PipelineRunStore _store;
     private static readonly DateTimeOffset T0 = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
-    public QualifyReadStepTests()
+    public TriageReadStepTests()
     {
         _store = new PipelineRunStore(new Ws(Path.Combine(_temp, "ws")), "demo");
     }
@@ -47,20 +47,20 @@ public sealed class QualifyReadStepTests : IDisposable
             new TrackerItem("42", "Add login", "Users need a login page.", ["ui", "p1"], false, null, [new TrackerComment("Ann", "Please keep it simple")]));
         var run = _store.Create("42", T0);
 
-        var result = await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        var result = await new TriageReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
 
         Assert.True(result.Succeeded);
-        Assert.Equal(RunState.Qualifying, result.Run.State);
+        Assert.Equal(RunState.Triaging, result.Run.State);
         Assert.Equal("Add login", result.Task!.Title);
         Assert.Equal("Users need a login page.", result.Task.Description);
         Assert.Equal(["ui", "p1"], result.Task.Tags);
         Assert.Equal("Ann", Assert.Single(result.Task.Comments).Author);
 
-        var recorded = QualifyReadStep.RecordedSnapshot(_store, run.Id);
+        var recorded = TriageReadStep.RecordedSnapshot(_store, run.Id);
         Assert.Equal("Add login", recorded!.Title);
         Assert.Equal("Please keep it simple", Assert.Single(recorded.Comments).Text);
-        Assert.Equal(RunState.Qualifying, _store.Get(run.Id)!.State);
-        Assert.Equal([RunState.Created, RunState.Qualifying], _store.Events(run.Id).Select(e => e.ToState));
+        Assert.Equal(RunState.Triaging, _store.Get(run.Id)!.State);
+        Assert.Equal([RunState.Created, RunState.Triaging], _store.Events(run.Id).Select(e => e.ToState));
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class QualifyReadStepTests : IDisposable
     {
         var run = _store.Create("99", T0);
 
-        var result = await new QualifyReadStep(new FakeTracker(new TrackerItem("1", "Other", "", [], false)), _store)
+        var result = await new TriageReadStep(new FakeTracker(new TrackerItem("1", "Other", "", [], false)), _store)
             .RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
 
         Assert.False(result.Succeeded);
@@ -82,7 +82,7 @@ public sealed class QualifyReadStepTests : IDisposable
     public async Task Running_the_step_again_returns_the_recorded_task_without_a_second_read_or_event()
     {
         var tracker = new FakeTracker(new TrackerItem("7", "T", "B", [], false));
-        var step = new QualifyReadStep(tracker, _store);
+        var step = new TriageReadStep(tracker, _store);
         var run = _store.Create("7", T0);
 
         await step.RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
@@ -100,6 +100,6 @@ public sealed class QualifyReadStepTests : IDisposable
         _store.Transition(run.Id, RunState.Failed, T0.AddMinutes(1));
 
         await Assert.ThrowsAsync<IllegalTransitionException>(() =>
-            new QualifyReadStep(new FakeTracker(), _store).RunAsync(run.Id, T0.AddMinutes(2), CancellationToken.None));
+            new TriageReadStep(new FakeTracker(), _store).RunAsync(run.Id, T0.AddMinutes(2), CancellationToken.None));
     }
 }

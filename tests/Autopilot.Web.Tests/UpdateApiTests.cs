@@ -204,8 +204,8 @@ public sealed class UpdateApiTests : IDisposable
     {
         var state = new PoolStateStore(ui.Workspace, "shop");
         state.Beat(4321, DateTimeOffset.UtcNow);
-        state.SetSlot("7", "running", null, DateTimeOffset.UtcNow, PoolStages.Implementer);
-        state.SetSlot("8", "running", null, DateTimeOffset.UtcNow, PoolStages.Implementer);
+        state.SetSlot("7", "running", null, DateTimeOffset.UtcNow, PoolStages.Build);
+        state.SetSlot("8", "running", null, DateTimeOffset.UtcNow, PoolStages.Build);
         PoolRunCommandStore.Save(ui.Workspace, "shop", new PoolRunCommand(4321, "autopilot", ["pool", "run", "--project", "shop"], ui.RepoFolder));
         alive.Add(4321);
         return state;

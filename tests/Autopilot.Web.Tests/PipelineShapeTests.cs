@@ -100,10 +100,10 @@ public sealed class PipelineShapeTests
 
         var stages = PipelineLiveSteps.StagesOf([
             Run(1, AgentRunRoles.RedTest, 0),
-            Run(2, AgentRunRoles.Implementer, 2, round: 1),
+            Run(2, AgentRunRoles.Builder, 2, round: 1),
             Run(3, AgentRunRoles.GreenTest, 4),
             Run(4, AgentRunRoles.Reviewer, 6, round: 1),
-            Run(5, AgentRunRoles.Implementer, 8, round: 2),
+            Run(5, AgentRunRoles.Builder, 8, round: 2),
             Run(6, AgentRunRoles.GreenTest, 10),
             Run(7, AgentRunRoles.Reviewer, 12, round: 2),
         ], null, shape: full);
@@ -118,7 +118,7 @@ public sealed class PipelineShapeTests
     public void A_skipped_red_test_makes_the_implementer_step_Code()
     {
         var skipped = new AgentRunRecord(1, "7", "run-1", AgentRunRoles.RedTest, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "nothing testable");
-        var stages = PipelineLiveSteps.StagesOf([skipped, Run(2, AgentRunRoles.Implementer, 2, round: 1)], null, shape: new PipelineShape(true, false, false, false, false, false));
+        var stages = PipelineLiveSteps.StagesOf([skipped, Run(2, AgentRunRoles.Builder, 2, round: 1)], null, shape: new PipelineShape(true, false, false, false, false, false));
 
         Assert.Equal(["Red test:off", "Code:done"], stages.Single(s => s.Id == "build").SubSteps.Select(c => $"{c.Name}:{c.State}"));
     }
@@ -150,9 +150,9 @@ public sealed class PipelineShapeTests
     public void Review_chips_carry_their_round_even_when_the_run_stores_none()
     {
         var stages = PipelineLiveSteps.StagesOf([
-            Run(1, AgentRunRoles.Implementer, 0),
+            Run(1, AgentRunRoles.Builder, 0),
             Run(2, AgentRunRoles.Reviewer, 2),
-            Run(3, AgentRunRoles.Implementer, 4),
+            Run(3, AgentRunRoles.Builder, 4),
             Run(4, AgentRunRoles.Reviewer, 6, ok: null),
         ], null);
 
@@ -187,10 +187,10 @@ public sealed class PipelineShapeTests
         var full = new PipelineShape(true, true, false, false, false, false);
 
         // Built with no Red test on record: simple. A skipped Red test on record, or none yet built: full.
-        Assert.False(full.ForTask([AgentRunRoles.Triage, AgentRunRoles.Implementer, AgentRunRoles.Reviewer]).Full);
-        Assert.True(full.ForTask([AgentRunRoles.Triage, AgentRunRoles.RedTest, AgentRunRoles.Implementer]).Full);
+        Assert.False(full.ForTask([AgentRunRoles.Triage, AgentRunRoles.Builder, AgentRunRoles.Reviewer]).Full);
+        Assert.True(full.ForTask([AgentRunRoles.Triage, AgentRunRoles.RedTest, AgentRunRoles.Builder]).Full);
         Assert.True(full.ForTask([AgentRunRoles.Triage]).Full);
-        Assert.False(None.ForTask([AgentRunRoles.Implementer]).Full);
+        Assert.False(None.ForTask([AgentRunRoles.Builder]).Full);
     }
 
     [Fact]
@@ -200,13 +200,13 @@ public sealed class PipelineShapeTests
         var skipped = new AgentRunRecord(1, "7", "run-1", AgentRunRoles.Spec, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "not a UI task");
         var stages = PipelineLiveSteps.StagesOf([
             skipped,
-            Run(2, AgentRunRoles.Implementer, 1, round: 1),
+            Run(2, AgentRunRoles.Builder, 1, round: 1),
             Run(3, AgentRunRoles.Reviewer, 3, round: 1),
-            Run(4, AgentRunRoles.Implementer, 5, round: 2),
+            Run(4, AgentRunRoles.Builder, 5, round: 2),
             Run(5, AgentRunRoles.Reviewer, 7, round: 2),
-            Run(6, AgentRunRoles.Gate, 9),
-            Run(7, AgentRunRoles.Publish, 10),
-        ], null, shape: None.ForTask([AgentRunRoles.Implementer]));
+            Run(6, AgentRunRoles.Approve, 9),
+            Run(7, AgentRunRoles.DraftPr, 10),
+        ], null, shape: None.ForTask([AgentRunRoles.Builder]));
 
         Assert.DoesNotContain(stages, s => s.Id == "spec");
         Assert.Equal(["Code", "Code"], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Name));

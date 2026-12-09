@@ -8,9 +8,9 @@ public sealed record DisplayStep(string Id, string Name, IReadOnlyList<DisplaySu
 
 /// <summary>
 /// The one list of the steps a person sees, in order: Intake, Triage, Spec, Build, Review, Approve, Merge, Verify, Done
-/// (ADR 0095, task 635). The Web, the UI scripts and the docs read the names from here. It is a display layer: the runner's
-/// own stage ids (<see cref="PipelineRegistry"/>), <c>RunState</c>, the <c>Qualify*Step</c> classes and the agent run roles
-/// keep their names, so stored data needs no migration. <see cref="IdOf"/> reads an old or a runner name as the new step.
+/// (ADR 0095, task 635). The Web, the UI scripts and the docs read the names from here. The runner's own ids use the same
+/// words (issue 429); this layer also reads the older names that can still arrive from saved filters and addresses: Start,
+/// Qualify, Implement, Verify dev and Verify prod. <see cref="IdOf"/> reads such a name as the new step.
 /// </summary>
 public static class PipelineDisplaySteps
 {
@@ -44,8 +44,8 @@ public static class PipelineDisplaySteps
 
     /// <summary>
     /// Old step names and runner names, lower case, and the step each one is read as. Start, Qualify, Implement, Verify dev
-    /// and Verify prod are the names before the rename; the rest are the runner's stage ids, the agent run roles and the
-    /// words of a pool slot's stage. Nothing stored is rewritten: only the reading goes through this map.
+    /// and Verify prod are the names before the rename; the rest are the runner's current ids, roles and the
+    /// words of a pool slot's stage. The stored values were rewritten (migration 037): this map only reads the old display names.
     /// </summary>
     public static readonly IReadOnlyDictionary<string, string> Aliases = BuildAliases();
 
@@ -60,10 +60,10 @@ public static class PipelineDisplaySteps
 
         string[] intake = ["start"];
         string[] triage = ["qualify"];
-        string[] build = ["implement", "implementer", "setup", "red-test", "red test", "goal-check", "goal check", "conflicts"];
+        string[] build = ["implement", "code", "builder", "setup", "red-test", "red test", "goal-check", "goal check", "conflicts"];
         string[] review = ["reviewer", "second-opinion", "second opinion"];
-        string[] approve = ["gate", "publish"];
-        string[] merge = ["waiting to merge", "merging"];
+        string[] approve = ["gate", "approve-wait", "draft-pr"];
+        string[] merge = ["waiting to merge", "merging", "pool-branch", "recheck"];
         string[] verify = ["verify dev", "verify prod"];
         foreach (var (id, names) in new (string, string[])[] { (Intake, intake), (Triage, triage), (Build, build), (Review, review), (Approve, approve), (Merge, merge), (Verify, verify) })
         {
@@ -85,7 +85,7 @@ public static class PipelineDisplaySteps
 
     /// <summary>
     /// The id of the step an old or a runner name stands for, ignoring case; null for a name nobody knows. A pool slot's
-    /// stage with a tail reads by its first words: "implementer, slice 2 of 4: title" is Build and "reviewer round 2" is Review.
+    /// stage with a tail reads by its first words: "build, slice 2 of 4: title" is Build and "review round 2" is Review.
     /// </summary>
     public static string? IdOf(string? name)
     {
@@ -100,12 +100,12 @@ public static class PipelineDisplaySteps
             return id;
         }
 
-        if (text.StartsWith("implementer,", StringComparison.OrdinalIgnoreCase))
+        if (text.StartsWith("build,", StringComparison.OrdinalIgnoreCase))
         {
             return Build;
         }
 
-        return text.StartsWith("reviewer round ", StringComparison.OrdinalIgnoreCase) ? Review : null;
+        return text.StartsWith("review round ", StringComparison.OrdinalIgnoreCase) ? Review : null;
     }
 
     /// <summary>The display name an old or a runner name is shown under, or null for an unknown name.</summary>

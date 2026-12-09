@@ -172,9 +172,9 @@ public sealed class PoolUsageLimitShownAsPauseTests : IDisposable
     [Theory]
     [InlineData(AgentRunRoles.Master, false, Limit, true)]
     [InlineData(AgentRunRoles.Triage, false, Limit, true)]
-    [InlineData(AgentRunRoles.Gate, false, Limit, false)]
-    [InlineData(AgentRunRoles.Implementer, false, "The build failed.", false)]
-    [InlineData(AgentRunRoles.Implementer, true, Limit, false)]
+    [InlineData(AgentRunRoles.Approve, false, Limit, false)]
+    [InlineData(AgentRunRoles.Builder, false, "The build failed.", false)]
+    [InlineData(AgentRunRoles.Builder, true, Limit, false)]
     public void Only_a_failed_agent_step_with_a_limit_message_is_stopped_by_it(string role, bool succeeded, string error, bool expected) =>
         Assert.Equal(expected, new AgentRunRecord(1, "1", null, role, null, null, At1622, At1622, succeeded, TokenUsage.Zero, null, null, error).StoppedByUsageLimit);
 }

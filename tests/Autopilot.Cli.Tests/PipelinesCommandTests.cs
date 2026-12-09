@@ -19,7 +19,7 @@ public sealed class PipelinesCommandTests
         Assert.Equal(0, exit);
         Assert.Contains("simple", output, StringComparison.Ordinal);
         Assert.Contains("full", output, StringComparison.Ordinal);
-        Assert.Contains("triage > spec > implement > goal-check > review > gate > publish", output, StringComparison.Ordinal);
+        Assert.Contains("triage > spec > code > goal-check > review > approve > draft-pr", output, StringComparison.Ordinal);
         Assert.Contains("red-test", output, StringComparison.Ordinal);
     }
 
@@ -37,7 +37,7 @@ public sealed class PipelinesCommandTests
     {
         var (exit, output, _) = await RunAsync("pipelines", "show", "full");
         Assert.Equal(0, exit);
-        Assert.Contains("Stage test-first", output, StringComparison.Ordinal);
+        Assert.Contains("Stage build", output, StringComparison.Ordinal);
         Assert.Contains("- green-test", output, StringComparison.Ordinal);
         Assert.Contains("rounds = 2", output, StringComparison.Ordinal);
     }
@@ -50,7 +50,7 @@ public sealed class PipelinesCommandTests
         using var doc = JsonDocument.Parse(output);
         Assert.Equal("simple", doc.RootElement.GetProperty("id").GetString());
         var step = doc.RootElement.GetProperty("stages")[2].GetProperty("steps")[0];
-        Assert.Equal("implement", step.GetProperty("id").GetString());
+        Assert.Equal("code", step.GetProperty("id").GetString());
         Assert.Equal("1", step.GetProperty("parameters").GetProperty("runs").GetString());
     }
 

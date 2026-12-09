@@ -38,7 +38,7 @@ public sealed record BugRedTestResult(BugRedTestOutcome Outcome, string Output, 
 /// (the commit the work branch was cut from), keeps the output in the run's event log and passes only when the
 /// test builds there and fails. The run must be Implementing; the step does not move it.
 /// </summary>
-public sealed class ImplementBugRedTestStep(IRedTestRunner runner, PipelineRunStore store)
+public sealed class BuildBugRedTestStep(IRedTestRunner runner, PipelineRunStore store)
 {
     private const string Prefix = "red-test output: ";
     private const string QuestionPrefix = "red-test question: ";
@@ -54,7 +54,7 @@ public sealed class ImplementBugRedTestStep(IRedTestRunner runner, PipelineRunSt
             return new BugRedTestResult(BugRedTestOutcome.Blocked, SavedOutput(runId) ?? string.Empty, MovedTo: run.State);
         }
 
-        if (run.State != RunState.Implementing)
+        if (run.State != RunState.Building)
         {
             throw new InvalidOperationException($"Run {runId} is {run.State}; the red test runs while it is Implementing.");
         }

@@ -407,9 +407,9 @@ public sealed partial class PipelineSliceTests
 
             Assert.Equal(ImplementOutcome.Published, result.Outcome);
             var runs = store.ForTask("001");
-            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Implementer).ToList();
+            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder).ToList();
             Assert.Equal([1, 2, 3, 4], implementers.Select(r => r.Slice));
-            Assert.All(runs.Where(r => r.Role != Autopilot.Core.Runs.AgentRunRoles.Implementer), r => Assert.Null(r.Slice));
+            Assert.All(runs.Where(r => r.Role != Autopilot.Core.Runs.AgentRunRoles.Builder), r => Assert.Null(r.Slice));
             var slices = Autopilot.Core.Runs.AgentRunStore.SliceTotals(runs);
             Assert.Equal([1, 2, 3, 4], slices.Select(s => s.Slice));
             Assert.All(slices, s => Assert.Equal(new TokenUsage(100, 50, 10, 5), s.Totals.Usage));

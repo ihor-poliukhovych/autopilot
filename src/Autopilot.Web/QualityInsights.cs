@@ -35,7 +35,7 @@ public static class QualityInsights
                 mine.Any(r => r.Role == AgentRunRoles.Reviewer && r.Succeeded == true),
                 myRuns.Any(r => r.GateVerdict is not null),
                 facts?.Lines, facts?.Files, facts?.NearCap ?? false,
-                mine.Any(r => r.Attempt > 1 || (r.Role == AgentRunRoles.Implementer && r.Round >= 2)),
+                mine.Any(r => r.Attempt > 1 || (r.Role == AgentRunRoles.Builder && r.Round >= 2)),
                 costs.Count == 0 ? null : costs.Sum(r => r.CostUsd!.Value)));
         }
 

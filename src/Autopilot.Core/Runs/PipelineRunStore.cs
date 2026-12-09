@@ -257,6 +257,7 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
         try
         {
             Db.Execute(connection, CreateTables);
+            Workspace.StepIdRename.Apply(connection);
             return connection;
         }
         catch

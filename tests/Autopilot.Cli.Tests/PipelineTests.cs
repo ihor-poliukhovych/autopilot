@@ -288,7 +288,7 @@ public sealed class PipelineTests
 
             var runs = store.ForTask("001").Where(r => r.Role != Autopilot.Core.Runs.AgentRunRoles.Spec).ToList(); // the Spec step is skipped for this task
             Assert.Equal(
-                ["triage", "implementer round 1", "reviewer round 1", "implementer round 2", "reviewer round 2", "gate", "publish"],
+                ["triage", "builder round 1", "reviewer round 1", "builder round 2", "reviewer round 2", "approve", "draft-pr"],
                 runs.Select(r => r.Name));
             Assert.All(runs, r => Assert.NotNull(r.EndedAt));
             Assert.All(runs, r => Assert.True(r.Succeeded));
@@ -344,7 +344,7 @@ public sealed class PipelineTests
             Assert.Equal(new TokenUsage(100, 50, 10, 5), triage.Usage);
             Assert.Null(triage.ContextTokens);
 
-            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Implementer).ToList();
+            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder).ToList();
             Assert.Equal(2, implementers.Count);
             Assert.All(implementers, r => { Assert.False(r.UsageKnown); Assert.True(r.UsageUnknown); Assert.Null(r.ContextTokens); });
 

@@ -101,7 +101,7 @@ public sealed class SignInSettingsTests
         new ClaudeSignInRotation(ui.Workspace).MarkLimited("limited", reset, "Claude usage limit reached");
         var store = new Autopilot.Core.Runs.AgentRunStore(ui.Workspace, "demo");
         var used = DateTimeOffset.UtcNow.AddMinutes(-7);
-        var id = store.Start("1", Autopilot.Core.Runs.AgentRunRoles.Implementer, null, null, null, used);
+        var id = store.Start("1", Autopilot.Core.Runs.AgentRunRoles.Builder, null, null, null, used);
         store.Finish(id, used.AddMinutes(1), true, Autopilot.Core.TokenUsage.Zero, null, null, null, signIn: "limited");
 
         var (_, list) = await ui.GetAsync(List);

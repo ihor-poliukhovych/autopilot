@@ -10,7 +10,7 @@ namespace Autopilot.Core.Runs;
 public static class AgentRunRoles
 {
     public const string Triage = "triage";
-    public const string Implementer = "implementer";
+    public const string Builder = "builder";
     public const string Reviewer = "reviewer";
 
     /// <summary>The optional read-only second opinion on another model, after the review. Advice only.</summary>
@@ -18,17 +18,17 @@ public static class AgentRunRoles
 
     /// <summary>The implementer run that resolves a merge conflict with the moved base branch.</summary>
     public const string Conflicts = "conflicts";
-    public const string Gate = "gate";
+    public const string Approve = "approve";
 
     /// <summary>
     /// The time a gate waited for another task's build and test of the same base (ADR 0052). A step of its own, so the
     /// waiting is seen apart from the gate's work; no agent, no tokens.
     /// </summary>
-    public const string GateWait = "gate-wait";
+    public const string ApproveWait = "approve-wait";
 
     /// <summary>commands.setup run in the implementer's worktree before the first agent turn (no agent, no tokens).</summary>
     public const string Setup = "setup";
-    public const string Publish = "publish";
+    public const string DraftPr = "draft-pr";
     public const string Merge = "merge";
     public const string Master = "master";
 
@@ -48,7 +48,7 @@ public static class AgentRunRoles
     public const string ReviewGuide = "review-guide";
 
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Gate or GateWait or Publish or Merge or GoalCheck or Setup or GreenTest;
+    public static bool IsHarnessStep(string role) => role is Approve or ApproveWait or DraftPr or Merge or GoalCheck or Setup or GreenTest;
 
     /// <summary>The green-test step: build and tests only, no agent (so never "unknown").</summary>
     public const string GreenTest = "green-test";
@@ -88,7 +88,7 @@ public sealed record AgentRunRecord(
     /// <summary>An agent step the account's usage limit ended: it is paused, not failed. A harness step is never one.</summary>
     public bool StoppedByUsageLimit =>
         Succeeded == false
-        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Implementer or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Conflicts or AgentRunRoles.Master
+        && Role is AgentRunRoles.Triage or AgentRunRoles.RedTest or AgentRunRoles.Builder or AgentRunRoles.Reviewer or AgentRunRoles.SecondOpinion or AgentRunRoles.Conflicts or AgentRunRoles.Master
         && Evals.UsageLimit.IsUsageLimit(Error);
 
     /// <summary>A step that did not run: it ended with no result, and <see cref="Error"/> holds the reason.</summary>
@@ -183,7 +183,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
     {
         using var connection = Open();
         var step = Db.Query(connection, r => (Task: r.GetString(0), Role: r.GetString(1)), "SELECT task_id, role FROM agent_runs WHERE id = $id AND project_key = $k", ("$id", id), ("$k", projectKey)).FirstOrDefault();
-        if (step.Role != "implementer" || !int.TryParse(step.Task, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number))
+        if (step.Role != AgentRunRoles.Builder || !int.TryParse(step.Task, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number))
         {
             return;
         }
@@ -289,6 +289,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         {
             Db.Execute(connection, CreateTable);
             EnsureResultColumns(connection);
+            Workspace.StepIdRename.Apply(connection);
             return connection;
         }
         catch

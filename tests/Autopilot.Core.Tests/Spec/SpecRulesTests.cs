@@ -161,7 +161,7 @@ public sealed class SpecRulesTests
         {
             var ids = definition.Steps.Select(s => s.Id).ToList();
             Assert.Equal(1, ids.IndexOf("spec") - ids.IndexOf("triage"));
-            Assert.True(ids.IndexOf("spec") < ids.FindIndex(i => i is "implement" or "red-test"));
+            Assert.True(ids.IndexOf("spec") < ids.FindIndex(i => i is "code" or "red-test"));
         }
     }
 

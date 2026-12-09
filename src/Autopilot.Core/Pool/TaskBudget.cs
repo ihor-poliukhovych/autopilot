@@ -132,7 +132,7 @@ public static class TaskBudget
         var idle = Merge(waits.Where(w => w.StartedAt >= first).Select(w => (From: w.StartedAt, To: w.StartedAt + w.Waited)), now);
 
         // A step without an end counts only while the task runs and it is the latest one; a dead run leaves such steps.
-        var own = steps.Where(s => s.StartedAt >= first && s.Role != Runs.AgentRunRoles.GateWait).OrderBy(s => s.StartedAt).ToList();
+        var own = steps.Where(s => s.StartedAt >= first && s.Role != Runs.AgentRunRoles.ApproveWait).OrderBy(s => s.StartedAt).ToList();
         var worked = Merge(own.Select((s, i) => (From: s.StartedAt, To: s.EndedAt ?? (running && i == own.Count - 1 ? now : s.StartedAt))), now);
         var overlap = TimeSpan.FromTicks(worked.Sum(w => idle.Sum(i => Math.Max(0, (Min(w.To, i.To) - Max(w.From, i.From)).Ticks))));
         return new(starts.Count, config.TaskRuns, first, config.TaskHours, now)

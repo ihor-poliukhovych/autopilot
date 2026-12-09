@@ -14,7 +14,7 @@ public sealed record ImplementBranchResult(PipelineRun Run, string? Branch, stri
 /// records the branch name in the run's event log (the note of the move to Implementing). A missing base,
 /// or an existing branch that does not contain the base, moves the run to Failed with a clear note.
 /// </summary>
-public sealed class ImplementBranchStep(GitClient git, PipelineRunStore store, string baseBranch)
+public sealed class BuildBranchStep(GitClient git, PipelineRunStore store, string baseBranch)
 {
     private const string Prefix = "branch: ";
 
@@ -33,7 +33,7 @@ public sealed class ImplementBranchStep(GitClient git, PipelineRunStore store, s
     public async Task<ImplementBranchResult> RunAsync(string runId, DateTimeOffset at, CancellationToken ct)
     {
         var run = store.Get(runId) ?? throw new KeyNotFoundException($"No pipeline run {runId}.");
-        if (run.State == RunState.Implementing)
+        if (run.State == RunState.Building)
         {
             // Running the step again must not log a second branch: return what was recorded.
             var recorded = RecordedBranch(runId);
@@ -42,10 +42,10 @@ public sealed class ImplementBranchStep(GitClient git, PipelineRunStore store, s
                 : new ImplementBranchResult(run, recorded, null);
         }
 
-        // Only Qualified may move to Implementing; any other state throws IllegalTransitionException.
-        if (!RunStateMachine.CanMove(run.State, RunState.Implementing))
+        // Only Triaged may move to Building; any other state throws IllegalTransitionException.
+        if (!RunStateMachine.CanMove(run.State, RunState.Building))
         {
-            throw new IllegalTransitionException(run.State, RunState.Implementing);
+            throw new IllegalTransitionException(run.State, RunState.Building);
         }
 
         var branch = BranchNameFor(run.TaskId);
@@ -69,14 +69,14 @@ public sealed class ImplementBranchStep(GitClient git, PipelineRunStore store, s
             await git.CreateBranchAsync(branch, baseCommit, ct).ConfigureAwait(false);
         }
 
-        return new ImplementBranchResult(store.Transition(runId, RunState.Implementing, at, Prefix + branch), branch, null);
+        return new ImplementBranchResult(store.Transition(runId, RunState.Building, at, Prefix + branch), branch, null);
     }
 
     /// <summary>The branch as the Branch step recorded it, or null when none did.</summary>
     public string? RecordedBranch(string runId)
     {
         var note = store.Events(runId)
-            .LastOrDefault(e => e.ToState == RunState.Implementing && e.Note is not null && e.Note.StartsWith(Prefix, StringComparison.Ordinal))
+            .LastOrDefault(e => e.ToState == RunState.Building && e.Note is not null && e.Note.StartsWith(Prefix, StringComparison.Ordinal))
             ?.Note;
         return note?[Prefix.Length..];
     }

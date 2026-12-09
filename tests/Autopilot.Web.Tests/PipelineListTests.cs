@@ -25,7 +25,7 @@ public sealed class PipelineListTests
           12: card({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done'), byPool: false }),
           9: card({ dots: dots('current'), outsideAutopilot: true, byPool: false }),
         };
-        const running = new Map([['338', { stage: 'gate', slot: 'slot 2', since: '2026-11-29T11:59:00Z' }]]);
+        const running = new Map([['338', { stage: 'approve', slot: 'slot 2', since: '2026-11-29T11:59:00Z' }]]);
         const cls = e => [...(e.set || [])].join(' ');
 
         """;

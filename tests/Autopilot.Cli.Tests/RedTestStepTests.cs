@@ -214,7 +214,7 @@ public sealed class RedTestStepTests
             await pipeline.RunAsync(limit: null, CancellationToken.None);
 
             var runs = store.ForTask("001");
-            Assert.Equal(["triage", "spec", "red-test", "implementer round 1", "reviewer round 1", "gate", "publish"], runs.Select(r => r.Name));
+            Assert.Equal(["triage", "spec", "red-test", "builder round 1", "reviewer round 1", "approve", "draft-pr"], runs.Select(r => r.Name));
             var step = runs.Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.RedTest);
             Assert.True(step.Skipped);
             Assert.Null(step.Succeeded);

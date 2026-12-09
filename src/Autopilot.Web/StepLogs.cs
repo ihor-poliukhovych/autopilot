@@ -16,7 +16,7 @@ public static partial class StepLogs
     /// <summary>The folder role an agent step writes to, or null for a step without an agent run folder.</summary>
     public static string? FolderRole(string role) => role switch
     {
-        AgentRunRoles.Implementer or AgentRunRoles.Conflicts => "implementer",
+        AgentRunRoles.Builder or AgentRunRoles.Conflicts => "implementer",
         AgentRunRoles.Reviewer => "reviewer",
         AgentRunRoles.SecondOpinion => "secondopinion",
         AgentRunRoles.RedTest => "redtest",

@@ -50,11 +50,11 @@ public sealed class InsightsApiTests
         await ui.CreateProjectAsync();
         var store = new AgentRunStore(ui.Workspace, "demo");
         var at = DateTimeOffset.UtcNow;
-        var a = store.Start("7", AgentRunRoles.Implementer, 1, 1, "pool-a", at);
+        var a = store.Start("7", AgentRunRoles.Builder, 1, 1, "pool-a", at);
         store.Finish(a, at.AddMinutes(1), true, new TokenUsage(100, 50, 0, 0), 0.40m, "opus", null);
         var b = store.Start("7", AgentRunRoles.Reviewer, 1, 1, "pool-a", at.AddMinutes(2));
         store.Finish(b, at.AddMinutes(3), true, new TokenUsage(10, 5, 0, 0), 0.10m, "sonnet", null);
-        var gate = store.Start("7", AgentRunRoles.Gate, null, 1, "pool-a", at.AddMinutes(4));
+        var gate = store.Start("7", AgentRunRoles.Approve, null, 1, "pool-a", at.AddMinutes(4));
         store.Finish(gate, at.AddMinutes(5), true, TokenUsage.Zero, 0m, null, null);
 
         var (status, view) = await ui.GetAsync(Url);

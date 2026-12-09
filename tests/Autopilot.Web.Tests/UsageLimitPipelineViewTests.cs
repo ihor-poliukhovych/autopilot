@@ -32,7 +32,7 @@ public sealed class UsageLimitPipelineViewTests
     public void A_message_without_a_time_takes_the_reset_time_of_the_pause_it_set()
     {
         var pause = new PoolPause(UsageLimit.Reason, At.AddMinutes(30), At.AddSeconds(2));
-        var step = Step(AgentRunRoles.Implementer, "Claude usage limit reached");
+        var step = Step(AgentRunRoles.Builder, "Claude usage limit reached");
 
         string Message(PoolPause? p) => PipelineRunView.LogOf([step], pause: p, zone: TimeZoneInfo.Utc)[0].Lines[0].Message!;
 
@@ -45,7 +45,7 @@ public sealed class UsageLimitPipelineViewTests
     [Fact]
     public void Another_failure_stays_a_problem()
     {
-        var line = PipelineRunView.LogOf([Step(AgentRunRoles.Implementer, "The build failed.")])[0].Lines[0];
+        var line = PipelineRunView.LogOf([Step(AgentRunRoles.Builder, "The build failed.")])[0].Lines[0];
 
         Assert.Equal("failed", line.State);
         Assert.True(line.Problem);
@@ -54,7 +54,7 @@ public sealed class UsageLimitPipelineViewTests
     [Fact]
     public void The_chip_of_the_step_is_paused_not_a_problem()
     {
-        var build = PipelineRunView.StagesOf([Step(AgentRunRoles.Implementer, Limit)], null).Single(s => s.Step == "Build");
+        var build = PipelineRunView.StagesOf([Step(AgentRunRoles.Builder, Limit)], null).Single(s => s.Step == "Build");
 
         Assert.Equal(DotState.Paused, build.SubSteps[0].State);
         Assert.DoesNotContain(build.SubSteps, s => s.State == DotState.Problem);

@@ -34,21 +34,21 @@ public sealed class StepLogsTests : IDisposable
     {
         Put("1-implementer", "claude-stderr.txt", "boom");
         Directory.CreateDirectory(Path.Combine(RunFolder, "2-reviewer")); // folder without a log file
-        var runs = new[] { Run(1, AgentRunRoles.Implementer, 0), Run(2, AgentRunRoles.Reviewer, 2), Run(3, AgentRunRoles.Gate, 4), Run(4, AgentRunRoles.Merge, 5) };
+        var runs = new[] { Run(1, AgentRunRoles.Builder, 0), Run(2, AgentRunRoles.Reviewer, 2), Run(3, AgentRunRoles.Approve, 4), Run(4, AgentRunRoles.Merge, 5) };
 
         var log = PipelineRunView.LogOf(runs, StepLogs.Map(RunFolder, "7", runs));
 
         var lines = log.SelectMany(g => g.Lines).ToDictionary(l => l.Actor!, l => l.LogDir);
-        Assert.Equal("runs/7/1-implementer", lines["implementer"]);
+        Assert.Equal("runs/7/1-implementer", lines["builder"]);
         Assert.Null(lines["reviewer"]);
-        Assert.Null(lines["gate"]);
+        Assert.Null(lines["approve"]);
         Assert.Null(lines["merge"]);
     }
 
     [Fact]
     public void A_task_with_no_run_folder_has_no_links()
     {
-        var runs = new[] { Run(1, AgentRunRoles.Implementer, 0) };
+        var runs = new[] { Run(1, AgentRunRoles.Builder, 0) };
 
         Assert.Empty(StepLogs.Map(RunFolder, "7", runs));
         Assert.All(PipelineRunView.LogOf(runs, StepLogs.Map(RunFolder, "7", runs)).SelectMany(g => g.Lines), l => Assert.Null(l.LogDir));
@@ -60,7 +60,7 @@ public sealed class StepLogsTests : IDisposable
         Put("1-implementer", "claude-stderr.txt", "first");
         Put("2-reviewer", "claude-stdout.json", "{\"result\":\"ok\"}");
         Put("3-implementer", "claude-stderr.txt", "second");
-        var runs = new[] { Run(10, AgentRunRoles.Implementer, 0), Run(11, AgentRunRoles.Reviewer, 2), Run(12, AgentRunRoles.Implementer, 4) };
+        var runs = new[] { Run(10, AgentRunRoles.Builder, 0), Run(11, AgentRunRoles.Reviewer, 2), Run(12, AgentRunRoles.Builder, 4) };
 
         var map = StepLogs.Map(RunFolder, "7", runs);
 
@@ -73,7 +73,7 @@ public sealed class StepLogsTests : IDisposable
     public void An_empty_stderr_without_stdout_is_no_log()
     {
         Put("1-implementer", "claude-stderr.txt", "");
-        var runs = new[] { Run(1, AgentRunRoles.Implementer, 0) };
+        var runs = new[] { Run(1, AgentRunRoles.Builder, 0) };
 
         Assert.Empty(StepLogs.Map(RunFolder, "7", runs));
     }

@@ -13,7 +13,7 @@ public static class PipelineRegistry
     public const string DefaultId = Simple;
 
     /// <summary>The id of the gate step, whose parameters the project's <c>gate.*</c> settings override.</summary>
-    public const string GateStepId = "gate";
+    public const string GateStepId = "approve";
 
     public static IReadOnlyList<PipelineDefinition> All { get; } = [CreateSimple(), CreateFull()];
 
@@ -84,18 +84,21 @@ public static class PipelineRegistry
     private static PipelineDefinition CreateSimple() => new(
         Simple,
         "Simple",
-        "Triage the item, run the implementer once, review the change (a second implementer round and review when the reviewer asks for changes), check it with the gate (build and tests) and publish a draft pull request. The default.",
+        "Triage the item, run the builder once, review the change (a second build round and review when the reviewer asks for changes), approve it with the gate (build and tests) and publish a draft pull request. The default.",
         [
             new("triage", "Triage", [new("triage", "Triage")]),
             new("spec", "Spec", [new("spec", "Spec")]),
-            new("implement", "Implement",
+            new("build", "Build",
             [
-                new("implement", "Implementer run", new Dictionary<string, string> { ["runs"] = "1" }),
+                new("code", "Code", new Dictionary<string, string> { ["runs"] = "1" }),
                 new("goal-check", "Goal check (only when the task has one)"),
             ]),
             new("review", "Review", [new("review", "Review round", new Dictionary<string, string> { ["rounds"] = "2", ["reviewerDepth"] = "standard" })]),
-            new("gate", "Gate", [new(GateStepId, "Gate: build and tests", GateDefaults("build,tests"))]),
-            new("publish", "Publish", [new("publish", "Publish")]),
+            new("approve", "Approve",
+            [
+                new(GateStepId, "Compile and tests", GateDefaults("build,tests")),
+                new("draft-pr", "Draft PR"),
+            ]),
         ]);
 
     private static PipelineDefinition CreateFull() => new(
@@ -105,7 +108,7 @@ public static class PipelineRegistry
         [
             new("triage", "Triage", [new("triage", "Triage")]),
             new("spec", "Spec", [new("spec", "Spec")]),
-            new("test-first", "Test first",
+            new("build", "Build",
             [
                 new("red-test", "Red test", new Dictionary<string, string> { ["expect"] = "fail" }),
                 new("fix", "Fix"),
@@ -117,8 +120,11 @@ public static class PipelineRegistry
                 new("review-1", "Review round 1", new Dictionary<string, string> { ["rounds"] = "2", ["round"] = "1", ["reviewerDepth"] = "deep" }),
                 new("review-2", "Review round 2", new Dictionary<string, string> { ["rounds"] = "2", ["round"] = "2", ["reviewerDepth"] = "deep" }),
             ]),
-            new("gate", "Gate", [new(GateStepId, "Gate: build, tests and security detectors", GateDefaults("build,tests,security-detectors"))]),
-            new("merge", "Merge", [new("merge-pool-branch", "Merge into the pool branch")]),
-            new("check", "Check", [new("post-merge-check", "Check after the merge")]),
+            new("approve", "Approve", [new(GateStepId, "Compile, tests and security detectors", GateDefaults("build,tests,security-detectors"))]),
+            new("merge", "Merge",
+            [
+                new("pool-branch", "Pool branch"),
+                new("recheck", "Recheck after the merge"),
+            ]),
         ]);
 }

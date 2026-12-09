@@ -154,7 +154,7 @@ export function workingSlots(status) {
 }
 
 /**
- * One line for a running task: "#12 Title: reviewer round 2, attempt 1, 4 min in this stage, 17 min total".
+ * One line for a running task: "#12 Title: review round 2, attempt 1, 4 min in this stage, 17 min total".
  * A missing stage reads "working"; a missing attempt or stage start leaves that part out.
  */
 export function stageLine(slot, now = new Date()) {
@@ -357,14 +357,14 @@ export function slotSteps(stage) {
     const at = word.includes('proposals') ? 1 : 0;
     return { at, label: RESEARCH_STEPS[at], steps: RESEARCH_STEPS, dots: dotsAt(RESEARCH_STEPS, at) };
   }
-  const round = /^reviewer round (\d+)/.exec(word);
+  const round = /^review round (\d+)/.exec(word);
   // The step comes from the server's alias map (a stage such as "implementer, slice 1 of 3" reads by its first word).
   const id = stepIdOf(word);
   const at = Math.max(0, SLOT_IDS.indexOf(id));
   let label = 'Working';
   if (id === 'triage' || id === 'spec' || id === 'build') label = stepName(id);
   else if (round) label = `Review ${round[1]}`;
-  else if (word === 'gate') label = 'Gate';
+  else if (word === 'approve') label = 'Gate';
   else if (word === 'waiting to merge') label = 'Waiting to merge';
   else if (word === 'merging') label = stepName('merge');
   const steps = slotNames();
