@@ -74,13 +74,14 @@ export function commentPoster({ project, number, postComment } = {}) {
 }
 
 /** The History / Comments tabs strip. Only the active panel is visible. */
-export function tabsStrip({ history = [], comments = [], project, number, postComment, initial = 'History', spec = null } = {}) {
-  const TABS = spec ? [...BASE_TABS, 'Spec'] : BASE_TABS;
+export function tabsStrip({ history = [], comments = [], project, number, postComment, initial = 'History', spec = null, investigation = null } = {}) {
+  const TABS = [...BASE_TABS, ...(spec ? ['Spec'] : []), ...(investigation ? ['Investigation'] : [])];
   const poster = commentPoster({ project, number, postComment });
   const panels = { History: historyPanel(history), Comments: commentsPanel({ comments, postComment: poster }) };
   if (spec) panels.Spec = spec;
+  if (investigation) panels.Investigation = investigation;
   const buttons = {};
-  const bar = h('div', { class: 'te-tabs', role: 'tablist', 'aria-label': spec ? 'History, comments and spec' : 'History and comments' });
+  const bar = h('div', { class: 'te-tabs', role: 'tablist', 'aria-label': spec || investigation ? 'History, comments, spec and investigation' : 'History and comments' });
   const el = h('div', { class: 'te-tabs-strip', 'data-part': 'te-tabs' }, bar);
   let active = TABS.includes(initial) ? initial : TABS[0];
 

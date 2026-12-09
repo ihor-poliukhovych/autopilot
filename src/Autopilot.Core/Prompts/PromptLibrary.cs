@@ -52,6 +52,26 @@ public static class PromptLibrary
         return text.ToString();
     }
 
+    /// <summary>The prompt of the investigation of a work item that is a question (ADR 0133).</summary>
+    public static string InvestigatePrompt(WorkItem item, string toolsSection, ProjectContext? context = null, string? triageReason = null)
+    {
+        var text = new StringBuilder();
+        text.AppendLine("Investigate this work item. It is a question: find the answer and write the report.");
+        text.AppendLine();
+        AppendWorkItem(text, item, criteria: null);
+        if (!string.IsNullOrWhiteSpace(triageReason))
+        {
+            text.AppendLine("## Why triage called it a question");
+            text.AppendLine();
+            text.AppendLine(triageReason.Trim());
+            text.AppendLine();
+        }
+
+        text.AppendLine(toolsSection);
+        text.Append(context?.Render(AgentRole.Investigate));
+        return text.ToString();
+    }
+
     /// <summary>The title and text of the work item as they were when its change passed the merge gate (ADR 0056).</summary>
     public sealed record GatedText(string Title, string Body);
 
@@ -880,6 +900,7 @@ public static class PromptLibrary
         AgentRole.Research => "research",
         AgentRole.Spec => "spec",
         AgentRole.ReviewGuide => "review-guide",
+        AgentRole.Investigate => "investigate",
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 

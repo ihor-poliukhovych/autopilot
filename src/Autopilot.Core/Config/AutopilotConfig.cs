@@ -173,6 +173,9 @@ public sealed record AutopilotConfig
     /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
     public SpecConfig Spec { get; init; } = new();
 
+    /// <summary>Investigate tasks: a question is investigated read-only before anything is decided (ADR 0133).</summary>
+    public InvestigateConfig Investigate { get; init; } = new();
+
     /// <summary>The optional model step that words the review guide of a draft pull request.</summary>
     public ReviewGuideConfig ReviewGuide { get; init; } = new();
 
@@ -451,6 +454,9 @@ public sealed record RolesConfig
     /// <summary>The review-guide wording agent: gets facts in the prompt, needs no tool, returns prose only.</summary>
     public RoleConfig ReviewGuide { get; init; } = RoleConfig.ReviewGuideDefault;
 
+    /// <summary>The investigation agent: reads the code and the git history, no write tool; MCP tools only as <c>investigate.mcp</c> allows.</summary>
+    public RoleConfig Investigate { get; init; } = RoleConfig.InvestigateDefault;
+
     public RoleConfig For(AgentRole role) => role switch
     {
         AgentRole.Triage => Triage,
@@ -460,6 +466,7 @@ public sealed record RolesConfig
         AgentRole.Research => Research,
         AgentRole.Spec => Spec,
         AgentRole.ReviewGuide => ReviewGuide,
+        AgentRole.Investigate => Investigate,
         _ => throw new ArgumentOutOfRangeException(nameof(role), role, null),
     };
 }
@@ -549,6 +556,16 @@ public sealed record RoleConfig
         AllowedTools = ["Read", "Grep", "Glob", "Write"],
     };
 
+    /// <summary>
+    /// Read-only repository tools and the shell for read-only git commands (the pipeline adds those). No Edit and no Write: the
+    /// report is the agent's answer and Autopilot stores it. MCP tools are added only from <c>investigate.mcp</c>.
+    /// </summary>
+    public static RoleConfig InvestigateDefault { get; } = new()
+    {
+        MaxToolCalls = 80,
+        AllowedTools = ["Read", "Grep", "Glob", "Bash"],
+    };
+
     /// <summary>Read only, and a few calls: the facts are in the prompt, so the agent has nothing to look up.</summary>
     public static RoleConfig ReviewGuideDefault { get; } = new()
     {
@@ -573,6 +590,9 @@ public enum AgentRole
     Research,
     Spec,
     ReviewGuide,
+
+    /// <summary>The investigation of a task that is a question: reads, calls the allowed read-only tools and writes a report.</summary>
+    Investigate,
 }
 
 /// <summary>
@@ -587,6 +607,33 @@ public sealed record SandboxConfig
 }
 
 /// <summary>The review-guide wording step. Off by default; the guide's files and facts are always chosen by code.</summary>
+/// <summary>
+/// <c>investigate</c>: the investigation of a task that is a question (ADR 0133). The agent has no write tool. MCP servers of the
+/// project's <c>.mcp.json</c> reach it only through <see cref="Mcp"/>: a server name and, for it, the exact tool names it may call.
+/// A server that is not listed, or listed with no tool, gives the agent nothing.
+/// </summary>
+public sealed record InvestigateConfig
+{
+    public const int DefaultTimeoutMinutes = 30;
+    public const int DefaultMaxToolCalls = 80;
+
+    /// <summary>On by default: the agent can only read. False: a question stays needs-human for a person, as before.</summary>
+    public bool Enabled { get; init; } = true;
+
+    /// <summary>Server name (a key of the project's <c>.mcp.json</c>) to the tool names the investigation may call. Empty: no MCP tool.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Mcp { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
+    /// <summary>Minutes one investigation may take before it is stopped.</summary>
+    public int TimeoutMinutes { get; init; } = DefaultTimeoutMinutes;
+
+    /// <summary>The most tool calls of one investigation; the budget in steps.</summary>
+    public int MaxToolCalls { get; init; } = DefaultMaxToolCalls;
+
+    /// <summary>The most money one investigation may cost, in US dollars. Null: no cap.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public decimal? MaxCostUsd { get; init; }
+}
+
 public sealed record ReviewGuideConfig
 {
     public bool Enabled { get; init; }

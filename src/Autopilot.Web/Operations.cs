@@ -156,6 +156,9 @@ public sealed record TaskDetailView(
     DateTimeOffset? LastSyncedAt = null,
     Autopilot.Core.Spec.SpecSummary? Spec = null)
 {
+    /// <summary>The task's investigation (ADR 0133): whether it is on, whether triage called the task a question, and the report. Null for a new task.</summary>
+    public Autopilot.Core.Investigate.InvestigationStore.View? Investigation { get; init; }
+
     /// <summary>The number of history entries of the task; the editor sends it back when it saves.</summary>
     public int Version => History.Count;
 
@@ -447,7 +450,10 @@ public sealed class TaskOperations(WebUiOptions options)
         var lastSynced = tracker ? source.LastSyncedAt() : null;
         // The Spec tab: the kind of task and the parts of its Spec section, read with the project's own UI rule.
         var spec = Autopilot.Core.Spec.SpecSummary.Of(SpecRule(scope), LocalTaskWorkItemSource.ToItem(detail.Task));
-        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) { WorkItemId = workItemId, ReadOnly = tracker };
+        var item = LocalTaskWorkItemSource.ToItem(detail.Task) with { Id = workItemId };
+        var investigation = Autopilot.Core.Investigate.InvestigationStore.ViewOf(InvestigateEnabled(scope), triage?.Kind == "investigate",
+            await Autopilot.Core.Investigate.InvestigationStore.LoadAsync(scope.Project.RepositoryFolder, workItemId, scope.DataFolder, ct).ConfigureAwait(false), item);
+        return new TaskDetailView(detail.Task, detail.Comments, detail.History, triage, job, lastSynced, spec) { WorkItemId = workItemId, ReadOnly = tracker, Investigation = investigation };
     }
 
     // The page of a work item that is not imported, from the list the Tasks page shows; a failed read gives no link.
@@ -472,6 +478,18 @@ public sealed class TaskOperations(WebUiOptions options)
         tasks.FindByExternalId(idOrNumber.ToString(System.Globalization.CultureInfo.InvariantCulture))?.Number ?? idOrNumber;
 
     // A project without a readable settings file uses the built-in rule.
+    private static bool InvestigateEnabled(ProjectScope scope)
+    {
+        try
+        {
+            return scope.Settings.Read().Config.Investigate?.Enabled ?? true;
+        }
+        catch (Exception ex) when (ex is Autopilot.Core.Config.ConfigException or IOException)
+        {
+            return true;
+        }
+    }
+
     private static Autopilot.Core.Config.SpecConfig SpecRule(ProjectScope scope)
     {
         try
@@ -801,6 +819,38 @@ public sealed class TaskOperations(WebUiOptions options)
             jobId => [.. options.Program.Arguments, "triage", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
             scope.Project.RepositoryFolder,
             JobKinds.Triage);
+    }
+
+    /// <summary>
+    /// Starts the investigation of one task as a background job (the same shape as <see cref="StartTriage"/>): a read-only agent
+    /// writes the report that the task page shows. One investigation runs at a time, like one triage.
+    /// </summary>
+    public JobRecord StartInvestigate(ProjectScope scope, string id)
+    {
+        if (!ProjectPaths.IsValidId(id))
+        {
+            throw new ArgumentException(ProjectPaths.InvalidIdMessage(id));
+        }
+
+        if (!InvestigateEnabled(scope))
+        {
+            throw new ConflictException("Investigations are turned off for this project (investigate.enabled).");
+        }
+
+        if (scope.Jobs.List().FirstOrDefault(j => j.IsActive && j.Kind == JobKinds.Investigate) is { } running)
+        {
+            return running.WorkItemId == id
+                ? running
+                : throw new ConflictException($"Task {running.WorkItemId} is being investigated. Wait for it to end.");
+        }
+
+        return scope.Jobs.Start(
+            id,
+            options.Launcher,
+            options.Program.File,
+            jobId => [.. options.Program.Arguments, "investigate", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
+            scope.Project.RepositoryFolder,
+            JobKinds.Investigate);
     }
 
     public async Task<IReadOnlyList<NeedsHumanItem>> NeedsHumanAsync(ProjectScope scope, CancellationToken ct)

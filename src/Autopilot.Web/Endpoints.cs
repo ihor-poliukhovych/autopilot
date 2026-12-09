@@ -318,6 +318,8 @@ internal static class Endpoints
         tasks.MapPost("/{id}/start", (string key, string id, TaskStartBody? b, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id, b?.NoPublish is true));
         tasks.MapPost("/{id}/triage", (string key, string id, ProjectScopes p, TaskOperations t) =>
             Results.Accepted(null, t.StartTriage(p.Get(key), id)));
+        tasks.MapPost("/{id}/investigate", (string key, string id, ProjectScopes p, TaskOperations t) =>
+            Results.Accepted(null, t.StartInvestigate(p.Get(key), id)));
         tasks.MapPost("/{number:int}/answer", (string key, int number, TextBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
             t.Answer(p.Get(key), number, b.Text ?? string.Empty);

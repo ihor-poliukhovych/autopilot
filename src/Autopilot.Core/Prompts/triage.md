@@ -19,6 +19,8 @@ Mark it `needs-human` when any of these hold:
 - It is risky, or you are unsure.
 - It can only be done by changing a risk path or a protected path listed in the prompt. Name that path in the reason.
 
+Decide the kind of the item. It is `change` when it asks for a change of the code, the settings or the docs. It is `investigate` when it asks a question that must be answered before anyone can decide what to change, for example "check whether we still call this external API", "why are a customer's loyalty points missing", "is this endpoint still used". A read-only investigation will read the code, the git history and the tools the project allows, and report. Mark such an item `kind: investigate` with the label `needs-human`, and write the question the investigation must answer as the reason; leave `acceptanceCriteria`, `options` and `writePaths` empty. An item that already says what to change is a `change`, even when it begins with "check". An item that asks for a change and a check is a `change`.
+
 Size alone is never a reason for `needs-human`, and never ask to split the item into new items: nobody can create items for you, and the item may live in an outside tracker. Prefer one round: a big pull request is fine, and every slice costs its own agent run and test run. Give a slice plan only when the change would go past the size limits of one round given in the prompt (the gate refuses a bigger change), not because it feels big or touches several screens. When an item that is otherwise `agent-ready` would go past those limits, answer `agent-ready` with a slice plan in `slices`: an ordered list of 2 to 6 vertical slices that run one after another on one branch. A slice is a thin end-to-end change that works on its own: it builds, its tests are green, and it adds behaviour a test proves (for example "one endpoint with its UI and test"). Layers are not slices: "models", then "API", then "UI" is refused. The first slice is the tracer bullet through every layer the item touches; later slices widen it. The acceptance criteria cover the whole item.
 
 If the prompt has a "Declared dependencies" section, those tasks are declared with `depends-on` labels and the pool already waits for them. When the only open problem is that a declared dependency has not merged yet, do not ask a question and do not answer `needs-human`: judge the item as if the dependency were merged, use that task's text as its contract, and answer `agent-ready` (or the usual verdict) with a note in the reason that it waits for the dependency. A dependency that is not declared stays a question as before.
@@ -34,6 +36,7 @@ If the prompt has a "Project rules and context" section, judge the item against 
 When in doubt, choose `needs-human`.
 
 Answer only with the JSON object the schema asks for:
+- `kind`: `change` or `investigate`, as above. Use `change` unless the item is a question.
 - `label`: `agent-ready` or `needs-human`.
 - `reason`: one or two plain sentences a person can act on. For `needs-human`, ask the question to decide as a question, give two or three concrete options, and say which one you recommend and why, so the person can answer with one word.
 - `acceptanceCriteria`: short, checkable statements. Empty only for `needs-human`, and never empty when `alreadyDone` is true.

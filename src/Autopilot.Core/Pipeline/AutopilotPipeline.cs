@@ -7,6 +7,7 @@ using Autopilot.Core.Diff;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
+using Autopilot.Core.Investigate;
 using Autopilot.Core.Local;
 using Autopilot.Core.Prompts;
 using Autopilot.Core.Tasks;
@@ -175,7 +176,55 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// <summary>Worktree for triage. '@' cannot appear in an id, so no agent worktree can have this name.</summary>
     public const string TriageWorktreeName = "@triage";
 
+    /// <summary>
+    /// Triages one item or every open one. An item triage calls a question (<see cref="TaskKind.Investigate"/>) is investigated
+    /// right after, when the project has investigations on and the task has no report for its current text (ADR 0133).
+    /// </summary>
     public async Task<IReadOnlyList<TriageItemResult>> TriageAsync(string? workItemId, CancellationToken ct)
+    {
+        var results = await TriageCoreAsync(workItemId, ct).ConfigureAwait(false);
+        if (!_config.Investigate.Enabled || results.All(r => r.Triage is not { Kind: TaskKind.Investigate }))
+        {
+            return results;
+        }
+
+        var after = new List<TriageItemResult>();
+        foreach (var entry in results)
+        {
+            after.Add(entry.Triage is { Kind: TaskKind.Investigate } question && await InvestigationDueAsync(question, entry.WorkItemId, ct).ConfigureAwait(false)
+                ? await InvestigateAfterTriageAsync(entry, ct).ConfigureAwait(false)
+                : entry);
+        }
+
+        return after;
+    }
+
+    private async Task<bool> InvestigationDueAsync(TriageResult triage, string id, CancellationToken ct)
+    {
+        var item = await options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+        if (item is null || item.Finished)
+        {
+            return false;
+        }
+
+        var record = await InvestigationStore.LoadAsync(_projectRoot, id, options.DataFolder, ct).ConfigureAwait(false);
+        return InvestigationTransitions.IsDue(_config.Investigate.Enabled, triage.Kind, record?.TextHash, TriageStore.TextHash(item));
+    }
+
+    // The investigation replaces the question's triage result with its outcome; when it cannot run, the question stays as it was and the reason is reported.
+    private async Task<TriageItemResult> InvestigateAfterTriageAsync(TriageItemResult entry, CancellationToken ct)
+    {
+        var investigated = await InvestigateAsync(entry.WorkItemId, ct).ConfigureAwait(false);
+        if (investigated.Succeeded)
+        {
+            return new TriageItemResult(entry.WorkItemId, entry.Title, investigated.Triage, null);
+        }
+
+        Write($"{entry.WorkItemId}: the investigation did not run: {investigated.Error}");
+        return entry;
+    }
+
+    private async Task<IReadOnlyList<TriageItemResult>> TriageCoreAsync(string? workItemId, CancellationToken ct)
     {
         if (workItemId is not null && !ProjectPaths.IsValidId(workItemId))
         {
@@ -328,6 +377,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new ImplementResult(item.Id, ImplementOutcome.Failed, ProjectPaths.InvalidIdMessage(item.Id));
         }
 
+        // A task whose investigation derived an agent-ready change gets that brief added to the text it implements (ADR 0133).
+        item = InvestigationStore.WithBrief(item, await InvestigationStore.LoadAsync(_projectRoot, item.Id, options.DataFolder, ct).ConfigureAwait(false));
         var id = item.Id;
 
         // The steps of the project's chosen pipeline; only that definition is checked.
@@ -2126,6 +2177,14 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             mcpServers = new Dictionary<string, McpServerSpec> { [DiagnosticsMcp.ServerName] = diagnostics };
         }
 
+        // The investigation has no write tool; it gets the project's allowed MCP tools and nothing else outside the repository (ADR 0133).
+        if (overrides is null && role == AgentRole.Investigate)
+        {
+            var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot);
+            roleConfig = access.Role(roleConfig, _config.Investigate);
+            mcpServers = access.Servers.Count == 0 ? null : access.Servers;
+        }
+
         // Every role that has the shell may read the history: the read-only git commands are always allowed.
         if (overrides is null && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
         {
@@ -2219,7 +2278,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             ReadOnlyFolders: readOnlyFolders,
             GateOnlyTestCommand: gateOnly ? _config.Commands!.Test : null,
             GuardedTestCommand: writesCode ? _config.Commands?.Test : null,
-            SignIn: signIn);
+            SignIn: signIn,
+            MaxCostUsd: overrides is null && role == AgentRole.Investigate ? _config.Investigate.MaxCostUsd : null);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);

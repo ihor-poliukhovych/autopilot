@@ -118,7 +118,8 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 |---|---|
 | `autopilot init` | Create .autopilot/ in the project: settings, an example task and a README. |
 | `autopilot doctor` | Check the tools, the project and the settings. Prints OK, FAIL, WARN or SKIP for each check. It prints a WARN `home folder` line when the workspace home folder (`~/.autopilot/home/`, see [KNOWLEDGE.md](KNOWLEDGE.md)) exists but cannot be read, for example when it is a link; the agents then run without its entries. A missing or readable folder prints nothing, and so does a project with `"home": false`. |
-| `autopilot triage` | Sort work items into agent-ready and needs-human. |
+| `autopilot triage` | Sort work items into agent-ready and needs-human. A task that is a question is also investigated (see `investigate`). |
+| `autopilot investigate <id>` | Investigate a task that is a question: a read-only agent reads the code, the git history and the MCP tools the project allows, and writes a report (answer, evidence, scope, options, draft reply). The task then needs a decision, can be closed, or is agent-ready. See [INVESTIGATE.md](INVESTIGATE.md). |
 | `autopilot inbox dismiss question <id>` | Hide the current question of a work item from the Inbox (tracker or local tasks). Nothing is written to the tracker; a later triage with a new question shows it again. `inbox restore question <id>` undoes it, `inbox retriage <id>` triages the item again. |
 | `autopilot implement` | Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published. |
 | `autopilot run` | Triage every open item, then implement the agent-ready ones. Exit code 1 when something broke. |

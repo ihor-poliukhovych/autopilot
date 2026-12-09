@@ -123,6 +123,12 @@ public static class ClaudeArgumentBuilder
             args.Add(maxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
+        if (request.MaxCostUsd is { } maxCost and > 0)
+        {
+            args.Add("--max-budget-usd");
+            args.Add(maxCost.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         if (!string.IsNullOrWhiteSpace(request.OutputJsonSchema))
         {
             args.Add("--json-schema");

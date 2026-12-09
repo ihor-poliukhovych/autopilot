@@ -41,6 +41,11 @@ public static class OutputParser
 
         var criteria = ReadList(json, "acceptanceCriteria");
         var reason = ReadString(json, "reason") ?? string.Empty;
+        var isQuestion = string.Equals(ReadString(json, "kind")?.Trim(), "investigate", StringComparison.OrdinalIgnoreCase);
+        if (isQuestion)
+        {
+            parsedLabel = TriageLabel.NeedsHuman;
+        }
 
         // An agent-ready item without acceptance criteria cannot be checked; send it to a person.
         var hasTests = acceptanceTests is { Count: > 0 };
@@ -82,7 +87,16 @@ public static class OutputParser
         var alreadyDone = parsedLabel == TriageLabel.NeedsHuman && TryGetProperty(json, "alreadyDone", out var done) && done.ValueKind == JsonValueKind.True;
         result = new TriageResult(parsedLabel.Value, reason.Trim(), criteria, risk, options, recommended, topic, writePaths, slices, reviewEach, hasTests ? acceptanceTests : null, alreadyDone,
             ReadList(json, "optionActions").Select(Autopilot.Core.Tasks.OptionAction.Normalize).Take(options.Count).ToList(), parsedLabel == TriageLabel.AgentReady && taskPaths.Count > 0 ? taskPaths : null,
-            ReadOptionProjects(json, options.Count));
+            ReadOptionProjects(json, options.Count))
+        {
+            // A question is held as needs-human until its investigation has run, whatever label the model gave.
+            Kind = isQuestion ? TaskKind.Investigate : TaskKind.Change,
+        };
+        if (isQuestion)
+        {
+            result = result with { Label = TriageLabel.NeedsHuman, AcceptanceCriteria = [], WritePaths = [], Slices = null, TaskPaths = null };
+        }
+
         return true;
     }
 

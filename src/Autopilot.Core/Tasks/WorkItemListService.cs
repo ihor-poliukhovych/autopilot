@@ -5,7 +5,7 @@ using Autopilot.Core.Runs;
 namespace Autopilot.Core.Tasks;
 
 /// <summary>The stored triage of one item. <see cref="Stale"/> is true when the item's text changed after triage or the triage rules changed (<see cref="RulesChanged"/>).</summary>
-public sealed record TriageSummary(string Label, string Risk, string Reason, DateTimeOffset TriagedAt, bool Stale, IReadOnlyList<string>? Options = null, int? Recommended = null, IReadOnlyList<string>? AcceptanceCriteria = null, bool RulesChanged = false, IReadOnlyList<string>? OptionActions = null, IReadOnlyList<string>? OptionProjects = null);
+public sealed record TriageSummary(string Label, string Risk, string Reason, DateTimeOffset TriagedAt, bool Stale, IReadOnlyList<string>? Options = null, int? Recommended = null, IReadOnlyList<string>? AcceptanceCriteria = null, bool RulesChanged = false, IReadOnlyList<string>? OptionActions = null, IReadOnlyList<string>? OptionProjects = null, string? Kind = null);
 
 /// <summary>One open work item with everything a person needs to pick it: triage, last run, pool position.</summary>
 public sealed record WorkItemListEntry(
@@ -68,6 +68,7 @@ public sealed class WorkItemListService(IWorkItemSource source, TriageStore tria
             record.Result.AcceptanceCriteria,
             rulesChanged,
             record.Result.OptionActions,
-            record.Result.OptionProjects);
+            record.Result.OptionProjects,
+            record.Result.Kind == TaskKind.Investigate ? "investigate" : null);
     }
 }

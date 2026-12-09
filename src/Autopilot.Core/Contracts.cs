@@ -36,6 +36,16 @@ public enum TriageLabel
     NeedsHuman,
 }
 
+/// <summary>
+/// What a task asks for. <see cref="Change"/> is a change of the code (the default). <see cref="Investigate"/> is a question
+/// to answer first: a read-only investigation writes a report and then decides what happens to the task (ADR 0133).
+/// </summary>
+public enum TaskKind
+{
+    Change,
+    Investigate,
+}
+
 public enum RiskLevel
 {
     Low,
@@ -79,6 +89,14 @@ public sealed record TriageResult(
 {
     /// <summary>How many slices the plan has; 1 for a task without a plan.</summary>
     public int SliceCount => Slices is { Count: > 1 } s ? s.Count : 1;
+
+    /// <summary>
+    /// <see cref="TaskKind.Investigate"/> when the task is a question to investigate before anything is decided. Its label is
+    /// <c>needs-human</c> until the investigation has run, so a build without the investigation never runs it as a change.
+    /// Not set (<see cref="TaskKind.Change"/>) in results stored before the field existed.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public TaskKind Kind { get; init; }
 
     /// <summary>
     /// Set by code, never read from the model as is (ADR 0056): the hash of the task text that had passed the gate, when
@@ -199,7 +217,9 @@ public sealed record AgentRunRequest(
     /// <summary>See <see cref="Policy.ToolPolicy.GuardedTestCommand"/>.</summary>
     string? GuardedTestCommand = null,
     /// <summary>The name of the Claude Code sign-in this run must use (ADR 0074): a resumed session keeps the sign-in that started it. Null: the runner takes the next one in turn.</summary>
-    string? SignIn = null);
+    string? SignIn = null,
+    /// <summary>The most money this run may cost, in US dollars; the agent stops when it is reached. Null: no cap.</summary>
+    decimal? MaxCostUsd = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
