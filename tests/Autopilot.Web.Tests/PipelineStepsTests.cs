@@ -234,12 +234,12 @@ public sealed class PipelineStepsTests
         var stages = PipelineSteps.Stages(PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", InPool: true)));
         Assert.Equal(Names, stages.Select(s => s.Step).ToArray());
         // Our own pipeline's steps (task 452); Verify has its two sub-steps, dev and prod.
-        Assert.Equal([0, 1, 1, 1, 1, 2, 2, 2, 0], stages.Select(s => s.SubSteps.Count).ToArray());
+        Assert.Equal([0, 1, 1, 1, 1, 5, 1, 2, 0], stages.Select(s => s.SubSteps.Count).ToArray());
         Assert.Equal(["Triage"], stages[1].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["Implementer 1"], stages[3].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["Review 1"], stages[4].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["Gate", "Publish"], stages[5].SubSteps.Select(x => x.Name).ToArray());
-        Assert.Equal(["Waiting to merge", "Merge into pool branch"], stages[6].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Code"], stages[3].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Review"], stages[4].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Compile", "Tests", "Size", "Paths", "Draft PR"], stages[5].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal(["Merged"], stages[6].SubSteps.Select(x => x.Name).ToArray());
         Assert.Equal(["dev", "prod"], stages[7].SubSteps.Select(x => x.Name).ToArray());
         Assert.Equal(["done", "done", "pending", "current", "pending", "pending", "pending", "pending", "pending"], stages.Select(s => s.State!).ToArray());
     }
@@ -264,7 +264,7 @@ public sealed class PipelineStepsTests
         Assert.Equal(9, card.Dots.Count);
         Assert.NotNull(card.Stages);
         Assert.Equal(card.Dots.Select(d => d.State), card.Stages!.Select(s => s.State));
-        Assert.Equal([0, 1, 1, 1, 1, 2, 2, 2, 0], card.Stages!.Select(s => s.SubSteps.Count));
+        Assert.Equal([0, 1, 1, 1, 1, 5, 1, 2, 0], card.Stages!.Select(s => s.SubSteps.Count));
         Assert.NotNull(card.Detail);
     }
 

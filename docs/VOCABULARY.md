@@ -84,6 +84,21 @@ alias of anything, even when something today sounds close.
 | Standard | The usual review. | — · task 186 | Planned |
 | Deep | A more thorough review for a change with high risk. | — · task 186 | Planned |
 
+## Stepper stages and sub-steps
+
+The Pipeline stepper draws only what the project's pipeline runs; a stage or a sub-step that is not run is not drawn at all.
+Spec shows for a UI task when `spec.enabled` is on. Verify shows only with `verify.environments` (for example `["dev"]`), and lists
+only those environments; a project with none has no Verify and its Done does not wait for one. The step lights come from the
+task's whole history (stored steps, pool events, earlier runs), not from the last run alone.
+
+| Stage | Sub-steps (names as shown) |
+|---|---|
+| Build | Round 1: Red test, Fix, Green test (the `full` pipeline; Code when there is no Red test, or in `simple`); later rounds: Fix, Green test. Setup only with `commands.setup`; Goal check and Conflicts only when they ran. |
+| Review | The verdict of each round: Needs fix (the next round followed) or Approved; 2nd opinion only with `secondOpinion.enabled`. |
+| Approve | Compile, Tests, Security (`full` only), Size, Paths, then Draft PR. A gate that is running, stopped or failed shows as Gate. |
+| Merge | Pool branch (when the pool merges the task), Recheck (`full` only, after the merge), Merged. A task closed with no merge says "Closed without merge". |
+| Verify | Dev and Prod, only the configured environments. |
+
 ## Places
 
 | Word | Meaning (one sentence) | Today | Status |

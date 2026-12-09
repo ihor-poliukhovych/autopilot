@@ -555,6 +555,24 @@ async function renderList(ctx, sel, select) {
       paintBar(groups);
       return;
     }
+    const closedCount = entries.filter(e => e.node && e.node.closed).length;
+    if (closedCount === entries.length && !isChanged(filter)) {
+      box.hidden = true;
+      const one = closedCount === 1;
+      const card = emptyState(`Nothing is open right now, so there is nothing to do here. ${one ? 'The 1 closed task is kept: show it to look back or to reopen it.' : `The ${closedCount} closed tasks are kept: show them to look back or to reopen one.`}`, null, 'All tasks are closed');
+      card.setAttribute('role', 'status');
+      const mark = card.querySelector('.icon');
+      if (mark) mark.textContent = '✓';
+      const show = btn({
+        label: 'Show closed tasks', attrs: { 'data-action': 'show-closed' },
+        onclick: () => { filter.state = ['closed']; chips.state.choose(['closed']); paint(); chips.state.button.focus(); },
+      });
+      show.append(h('span', { class: 'bt-c' }, String(closedCount)));
+      card.append(show);
+      empty.append(h('div', { class: 'card' }, card));
+      paintBar(groups);
+      return;
+    }
     if (filtered && !keep.size) {
       box.hidden = true;
       empty.append(h('div', { class: 'card' }, emptyState('No task matches this filter.', { label: 'Clear the filter', onclick: clearFilter }, 'Nothing to show')));

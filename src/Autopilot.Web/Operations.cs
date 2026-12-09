@@ -360,8 +360,11 @@ public sealed class TaskOperations(WebUiOptions options)
         var facts = PipelineFacts.Read(scope);
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var budgets = BudgetTexts(scope);
+        var history = HistoryOf(scope);
+        var config = scope.Settings.Read().Config;
+        var shape = PipelineShape.Of(config);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), shape, history.HasHistory(i.Id), history.SpecApplies(config.Spec, i)), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
     }
 
@@ -396,7 +399,26 @@ public sealed class TaskOperations(WebUiOptions options)
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
-            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id)));
+            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
+            PipelineShape.Of(scope.Settings.Read().Config), HistoryOf(scope).HasHistory(id), HistoryOf(scope).SpecApplies(scope.Settings.Read().Config.Spec, item)));
+    }
+
+    /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
+    private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan)
+    {
+        public bool HasHistory(string id) => Tasks.Contains(id);
+
+        /// <summary>Spec shows for a task it ran for, or for a UI task (by the task's title, labels and the project's spec settings).</summary>
+        public bool SpecApplies(Autopilot.Core.Config.SpecConfig spec, WorkItemListEntry item) =>
+            SpecRan.Contains(item.Id) || Autopilot.Core.Spec.UiTaskDetector.IsUiTask(spec, item.Title, null, item.Labels);
+    }
+
+    private static TaskHistory HistoryOf(ProjectScope scope)
+    {
+        var runs = scope.AgentRuns.All();
+        return new TaskHistory(
+            runs.Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
+            runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped).Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal));
     }
 
     /// <summary>Task 748: how much of its budget each task with a counted run used, as the card's meta line says it.</summary>

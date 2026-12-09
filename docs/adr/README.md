@@ -149,6 +149,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0131](0131-an-answered-needs-human-triage-stays-current-when-the-branch-moves.md) | An answered needs-human triage stays current when the branch moves | accepted | 2026-12-09 |
 | [0132](0132-tracker-copies-can-be-named-by-the-trackers-number.md) | Tracker copies can be named by the tracker's number | accepted | 2026-12-09 |
 | [0133](0133-a-task-that-is-a-question-is-investigated-read-only-before-anything-is-decided.md) | A task that is a question is investigated read-only before anything is decided | accepted | 2026-12-09 |
+| [0134](0134-the-rule-file-secret-check-looks-at-values-not-words.md) | The rule-file secret check looks at values, not words | accepted | 2026-12-09 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

@@ -52,7 +52,9 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
 ## Live sub-steps in the stepper
 
 The steps read also returns `stages` and `live` (D-032). Chips per step: Triage: Triage; Spec: Spec; Build:
-Implementer N, Conflicts; Review: Review N; Approve: Gate, Publish; Merge: Waiting to merge, Merge into pool branch. A stored
+Red test, Fix (Code without a Red test), Green test, Conflicts, each with its review `round`; Review: Needs fix or Approved
+per round; Approve: Compile, Tests, Security (full), Size, Paths, Draft PR; Merge: Pool branch, Recheck (full), Merged. Only the
+chips the project's pipeline runs are listed (see docs/VOCABULARY.md). A stored
 step sets done, problem or current (while it runs) and the time; "(attempt N)" marks a retry. Without stored
 steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify has the
 chips dev and prod, which follow the `verified:dev` and `verified:prod` labels. The current chip pulses; while one is current the panel

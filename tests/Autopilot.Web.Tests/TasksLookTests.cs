@@ -32,6 +32,37 @@ public sealed class TasksLookTests
     }
 
     [Fact]
+    public void When_every_task_is_closed_the_default_filter_shows_a_card_with_a_button_to_the_closed_tasks()
+    {
+        if (TasksHarness.Run("all-closed") is not { } r) return;
+        var open = r.GetProperty("open");
+        var text = open.GetProperty("text").GetString()!;
+        Assert.Contains("All tasks are closed", text);
+        Assert.Contains("The 2 closed tasks are kept", text);
+        Assert.DoesNotContain("No task matches this filter.", text);
+        Assert.DoesNotContain("Nothing to show", text);
+        Assert.Equal(["Show closed tasks2"], Strings(open.GetProperty("button")));
+        var after = r.GetProperty("after");
+        Assert.Equal(["1", "2"], Strings(after.GetProperty("rows")));
+        Assert.Equal("", after.GetProperty("text").GetString());
+        Assert.Equal("2 of 2", after.GetProperty("shown").GetString());
+        Assert.Contains("Closed", Strings(after.GetProperty("state")).Single());
+        Assert.False(after.GetProperty("clearHidden").GetBoolean());
+        Assert.Contains("All tasks are closed", r.GetProperty("cleared").GetString());
+        // A filter the person changed keeps the old message.
+        Assert.Contains("No task matches this filter.", r.GetProperty("searched").GetString());
+        Assert.Equal(r.GetProperty("listsBefore").GetInt32(), r.GetProperty("listsAfter").GetInt32());
+    }
+
+    [Fact]
+    public void A_project_with_open_tasks_never_shows_the_all_closed_card()
+    {
+        if (TasksHarness.Run("open-only") is not { } r) return;
+        Assert.DoesNotContain("All tasks are closed", r.GetProperty("text").GetString());
+        Assert.Equal(["1", "2"], Strings(r.GetProperty("rows")));
+    }
+
+    [Fact]
     public void The_head_shows_the_live_indicator_instead_of_a_Refresh_button()
     {
         if (TasksHarness.Run("look-filters") is not { } r) return;

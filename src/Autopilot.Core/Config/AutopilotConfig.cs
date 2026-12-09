@@ -173,6 +173,9 @@ public sealed record AutopilotConfig
     /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
     public SpecConfig Spec { get; init; } = new();
 
+    /// <summary>The environments a person verifies after a merge. The Verify step lists only these; none: no Verify step.</summary>
+    public VerifyConfig Verify { get; init; } = new();
+
     /// <summary>Investigate tasks: a question is investigated read-only before anything is decided (ADR 0133).</summary>
     public InvestigateConfig Investigate { get; init; } = new();
 
@@ -650,6 +653,23 @@ public sealed record SpecConfig
     public IReadOnlyList<string> UiPaths { get; init; } = ["src/Autopilot.Web/wwwroot/**", "**/app.css"];
 
     public IReadOnlyList<string> UiWords { get; init; } = ["ui", "design", "page", "banner", "dialog", "wizard", "form", "screen"];
+}
+
+/// <summary>
+/// The Verify step of the stepper. Autopilot does not deploy or test an environment itself: a person (or a skill) checks it
+/// and sets the label <c>verified:dev</c> or <c>verified:prod</c>. <see cref="Environments"/> says which of the two the project
+/// checks. Empty by default: a project that verifies nothing has no Verify step and its Done does not wait for one.
+/// </summary>
+public sealed record VerifyConfig
+{
+    public const string Dev = "dev";
+    public const string Prod = "prod";
+
+    /// <summary>The environments that are verified: "dev", "prod", or both. Empty: Verify is not shown.</summary>
+    public IReadOnlyList<string> Environments { get; init; } = [];
+
+    /// <summary>True when <paramref name="environment"/> ("dev" or "prod") is one of <see cref="Environments"/> (case-insensitive).</summary>
+    public bool Checks(string environment) => (Environments ?? []).Any(e => string.Equals(e?.Trim(), environment, StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed record ModulesConfig

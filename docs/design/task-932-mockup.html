@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 932 · Tasks page when every task is closed</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (:root light and the dark block), scoped per frame. */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --red: #c4314b;
+  --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --red: #e05a52;
+  --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+:root {
+  --sp-4: 4px; --sp-6: 6px; --sp-8: 8px; --sp-10: 10px; --sp-12: 12px; --sp-16: 16px; --sp-20: 20px;
+  --s3: 12px; --s4: 16px; --s6: 32px; --gutter: 10px;
+  --radius: 8px; --radius-control: 6px;
+  --fs-body: 13px; --fs-sm: 12px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --h-touch: 44px;
+}
+body { margin: 0; font: 14px/1.45 var(--sans); background: #8a8886; }
+.sheet { padding: 24px; display: grid; gap: 24px; }
+.frame-title { font: 700 13px var(--sans); color: #fff; margin: 0 0 6px; }
+.frame { background: var(--page); color: var(--text); border-radius: 10px; padding: 20px 24px; font-size: 14px; }
+.note { font: 12px/1.4 var(--sans); color: #fff; margin: 6px 0 0; max-width: 60rem; }
+
+/* Classes of app.css used on the Tasks page */
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); box-shadow: var(--shadow); margin: 0 0 var(--s4); }
+.stack { display: flex; flex-direction: column; gap: var(--sp-8); }
+.muted { color: var(--muted); }
+.small { font-size: var(--fs-sm); }
+.empty { text-align: center; padding: var(--s6) var(--s4); color: var(--muted); display: grid; gap: var(--s3); justify-items: center; }
+.empty .icon { width: 44px; height: 44px; border-radius: 50%; background: var(--sel); color: var(--blue); display: grid; place-items: center; font-size: 1.3rem; }
+.empty h2 { margin: 0; color: var(--text); font-size: 20px; }
+.empty p { margin: 0; max-width: 34rem; }
+.tasks-head { display: flex; flex-direction: column; gap: var(--sp-8); margin-bottom: var(--sp-12); }
+.tasks-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--gutter); flex-wrap: wrap; font-size: var(--fs-body); }
+.tb-controls { display: flex; align-items: center; gap: var(--sp-8); flex-wrap: wrap; margin-left: auto; }
+.filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tb-filters { font-size: 12px; }
+.tb-searchbox { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-6); width: 250px; max-width: 100%; height: 28px; padding: 0 var(--sp-10); border: 1px solid var(--line); border-radius: var(--radius-control); background: var(--surface); color: var(--muted); box-sizing: border-box; }
+.tb-searchbox span { font-size: 12.5px; color: var(--faint); }
+.tb-shown { font-family: var(--mono); font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.dd { position: relative; display: inline-flex; }
+.dd-btn { min-height: 28px; height: 28px; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; font: 400 12px/1 var(--sans); color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.dd-btn.set { border-color: var(--blue); background: var(--sel); }
+.dd-btn::after { content: ""; width: 5px; height: 5px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: translateY(-2px) rotate(45deg); }
+.dd-label { font-size: 10.5px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+.bt:hover { background: var(--raised); }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt.g.tb-quiet { color: var(--muted); }
+.bt:focus-visible, .focus-ring { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt-c { color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.tt-row { display: grid; grid-template-columns: 70px 1fr 120px; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line-soft); font-size: var(--fs-body); color: var(--muted); }
+.tt-row:last-child { border-bottom: 0; }
+.tt-row a { color: var(--link); text-decoration: none; font-family: var(--mono); }
+.tt-row .t { color: var(--muted); }
+
+/* the 375px phone frame: the touch rules of app.css (44px controls, 14px body) */
+.phone { width: 375px; box-sizing: border-box; padding: 12px; }
+.phone .bt, .phone .dd-btn { height: var(--h-touch); min-height: var(--h-touch); }
+.phone .tb-searchbox { width: 100%; height: var(--h-touch); margin-left: 0; }
+.phone .empty { padding: 24px 8px; }
+.phone .empty .bt { width: 100%; }
+.row2 { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <!-- 1. Desktop, light: every task is closed, the page opens on STATE Open -->
+  <section>
+    <p class="frame-title">1 · Desktop, light: every task is closed (the page opens on State Open)</p>
+    <div class="frame theme-light">
+      <div class="tasks-head">
+        <div class="tasks-toolbar">
+          <div class="tb-stats"></div>
+          <div class="tb-controls">
+            <button type="button" class="bt">Close merged</button>
+            <button type="button" class="bt p" aria-label="+ New task">+ New task</button>
+          </div>
+        </div>
+        <div class="filters tb-filters">
+          <div class="dd"><button type="button" class="dd-btn set"><span class="dd-label">State</span><span class="dd-value">Open</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Triage</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Step</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Label</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Parent</span><span class="dd-value">All</span></button></div>
+          <label class="tb-searchbox"><span>#id or words in the title</span></label>
+          <span class="tb-shown">0 of 12</span>
+        </div>
+      </div>
+      <div class="card" data-part="all-closed">
+        <div class="empty" role="status">
+          <div class="icon" aria-hidden="true">✓</div>
+          <h2>All tasks are closed</h2>
+          <p>Nothing is open right now, so there is nothing to do here. The 12 closed tasks are kept: show them to look back or to reopen one.</p>
+          <button type="button" class="bt" data-action="show-closed">Show closed tasks <span class="bt-c">12</span></button>
+        </div>
+      </div>
+    </div>
+    <p class="note">Replaces "Nothing to show / No task matches this filter. [Clear the filter]" only when the filter is the default (State Open, nothing else) and every task is closed. "+ New task" is blue already because no task is open (the rule stays as it is). The card's button is outlined, so the page still has one blue button.</p>
+  </section>
+
+  <!-- 2. Desktop, dark -->
+  <section>
+    <p class="frame-title">2 · Desktop, dark: the same state, keyboard focus on the button</p>
+    <div class="frame theme-dark">
+      <div class="tasks-head">
+        <div class="tasks-toolbar">
+          <div class="tb-stats"></div>
+          <div class="tb-controls">
+            <button type="button" class="bt">Close merged</button>
+            <button type="button" class="bt p" aria-label="+ New task">+ New task</button>
+          </div>
+        </div>
+        <div class="filters tb-filters">
+          <div class="dd"><button type="button" class="dd-btn set"><span class="dd-label">State</span><span class="dd-value">Open</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Triage</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Step</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Label</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Parent</span><span class="dd-value">All</span></button></div>
+          <label class="tb-searchbox"><span>#id or words in the title</span></label>
+          <span class="tb-shown">0 of 12</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="empty" role="status">
+          <div class="icon" aria-hidden="true">✓</div>
+          <h2>All tasks are closed</h2>
+          <p>Nothing is open right now, so there is nothing to do here. The 12 closed tasks are kept: show them to look back or to reopen one.</p>
+          <button type="button" class="bt focus-ring" data-action="show-closed">Show closed tasks <span class="bt-c">12</span></button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. After the click -->
+  <section>
+    <p class="frame-title">3 · After "Show closed tasks" (light): State reads Closed, Clear goes back to Open, the closed tasks are listed</p>
+    <div class="frame theme-light">
+      <div class="tasks-head">
+        <div class="filters tb-filters">
+          <div class="dd"><button type="button" class="dd-btn set focus-ring"><span class="dd-label">State</span><span class="dd-value">Closed</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Triage</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Step</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Label</span><span class="dd-value">All</span></button></div>
+          <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Parent</span><span class="dd-value">All</span></button></div>
+          <button type="button" class="bt g tb-quiet">Clear</button>
+          <label class="tb-searchbox"><span>#id or words in the title</span></label>
+          <span class="tb-shown">12 of 12</span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="tt-row"><a href="#">#41</a><span>Add a sample export</span><span class="t">Done</span></div>
+        <div class="tt-row"><a href="#">#40</a><span>Rename the settings tab</span><span class="t">Done</span></div>
+        <div class="tt-row"><a href="#">#38</a><span>Fix the date in the footer</span><span class="t">Done</span></div>
+      </div>
+    </div>
+    <p class="note">The table is the page's usual table (rows drawn as today); focus moves to the State chip so the change is visible. Nothing new is drawn here.</p>
+  </section>
+
+  <!-- 4. Phone 375px, light and dark -->
+  <section>
+    <p class="frame-title">4 · Phone, 375px, light and dark: 44px targets, the button spans the card</p>
+    <div class="row2">
+      <div class="frame phone theme-light">
+        <div class="tasks-head">
+          <div class="tasks-toolbar"><div class="tb-controls"><button type="button" class="bt">Close merged</button><button type="button" class="bt p" aria-label="+ New task">+ New task</button></div></div>
+          <div class="filters tb-filters">
+            <div class="dd"><button type="button" class="dd-btn set"><span class="dd-label">State</span><span class="dd-value">Open</span></button></div>
+            <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Triage</span><span class="dd-value">All</span></button></div>
+            <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Step</span><span class="dd-value">All</span></button></div>
+            <label class="tb-searchbox"><span>#id or words in the title</span></label>
+            <span class="tb-shown">0 of 12</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="empty" role="status">
+            <div class="icon" aria-hidden="true">✓</div>
+            <h2>All tasks are closed</h2>
+            <p>Nothing is open right now, so there is nothing to do here. The 12 closed tasks are kept: show them to look back or to reopen one.</p>
+            <button type="button" class="bt" data-action="show-closed">Show closed tasks <span class="bt-c">12</span></button>
+          </div>
+        </div>
+      </div>
+      <div class="frame phone theme-dark">
+        <div class="tasks-head">
+          <div class="tasks-toolbar"><div class="tb-controls"><button type="button" class="bt">Close merged</button><button type="button" class="bt p" aria-label="+ New task">+ New task</button></div></div>
+          <div class="filters tb-filters">
+            <div class="dd"><button type="button" class="dd-btn set"><span class="dd-label">State</span><span class="dd-value">Open</span></button></div>
+            <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Triage</span><span class="dd-value">All</span></button></div>
+            <div class="dd"><button type="button" class="dd-btn"><span class="dd-label">Step</span><span class="dd-value">All</span></button></div>
+            <label class="tb-searchbox"><span>#id or words in the title</span></label>
+            <span class="tb-shown">0 of 12</span>
+          </div>
+        </div>
+        <div class="card">
+          <div class="empty" role="status">
+            <div class="icon" aria-hidden="true">✓</div>
+            <h2>All tasks are closed</h2>
+            <p>Nothing is open right now, so there is nothing to do here. The 12 closed tasks are kept: show them to look back or to reopen one.</p>
+            <button type="button" class="bt" data-action="show-closed">Show closed tasks <span class="bt-c">12</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. Unchanged states, for reference -->
+  <section>
+    <p class="frame-title">5 · Unchanged (light): a filter the person chose still says "No task matches this filter."</p>
+    <div class="frame theme-light">
+      <div class="card">
+        <div class="empty">
+          <div class="icon" aria-hidden="true">+</div>
+          <h2>Nothing to show</h2>
+          <p>No task matches this filter.</p>
+          <button type="button" class="bt">Clear the filter</button>
+        </div>
+      </div>
+    </div>
+    <p class="note">Shown when the person changed the filter (a triage tab, a chip, the search, In the pool). After Clear, with every task closed, the page shows frame 1. A project with no task at all keeps "No tasks yet" (local) or the tracker sentence.</p>
+  </section>
+
+</div>
+</body>
+</html>
