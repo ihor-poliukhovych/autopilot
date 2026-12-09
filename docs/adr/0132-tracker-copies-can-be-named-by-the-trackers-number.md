@@ -29,3 +29,12 @@ messages used the copy's own number, so one item had two numbers and a person ha
 - A local number that equals some other item's tracker id is shadowed while the setting is on; the tracker id is meant.
 - Also in this change: when the tracker cannot be read, the pages show the open copies the workspace last kept
   instead of failing, as long as there are any.
+
+## Alternatives considered
+
+- Always use the tracker's number, with no setting. Rejected: the numbers a person types and reads in `autopilot task`
+  would change in every tracker project without anyone asking for it. The default stays `local`.
+- Renumber the stored copies to the tracker's id. Rejected: runs, history, parents and branch names refer to the stored
+  number, so it would need a migration, and tasks without a numeric tracker id could collide with the new numbers.
+- Let the copy's own number win when it equals another item's tracker id. Rejected: with the setting on, a person means
+  the number they see in the tracker and in the lists.
