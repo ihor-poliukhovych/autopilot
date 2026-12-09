@@ -77,6 +77,30 @@ public class WriteBackConnectorTests
     }
 
     [Fact]
+    public async Task An_item_in_the_done_state_is_not_moved_back_to_the_started_state()
+    {
+        var handler = Handler(Batch("Resolved"));
+
+        var said = await Connector(handler).ApplyAsync(
+            new TrackerWriteBackAction("42", Key, "started", null, null, "Active", null, ["Resolved"]), default);
+
+        Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Patch);
+        Assert.Contains("is past \"Active\"", Assert.Single(said), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_item_not_yet_in_the_done_state_moves_to_the_started_state()
+    {
+        var handler = Handler(Batch("New"));
+
+        var said = await Connector(handler).ApplyAsync(
+            new TrackerWriteBackAction("42", Key, "started", null, null, "Active", null, ["Resolved"]), default);
+
+        Assert.Single(handler.Requests, r => r.Method == HttpMethod.Patch);
+        Assert.Equal(["state to \"Active\""], said);
+    }
+
+    [Fact]
     public async Task An_external_id_that_is_not_a_work_item_number_is_refused_before_any_request()
     {
         var handler = Handler(Batch());

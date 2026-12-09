@@ -562,6 +562,19 @@ public static class ConfigLoader
             problems.Add($"sync.writeBack.mode is \"{writeBack.Mode}\". Use one of: {string.Join(", ", WriteBackModes.All)}.");
         }
 
+        if (writeBack.States is { } states)
+        {
+            if (!string.IsNullOrWhiteSpace(states.DoneOn) && !WriteBackStates.DoneOnEvents.Contains(states.DoneOn.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.writeBack.states.doneOn is \"{states.DoneOn}\". Use one of: {string.Join(", ", WriteBackStates.DoneOnEvents)}.");
+            }
+
+            if (!string.IsNullOrWhiteSpace(states.DoneOn) && string.IsNullOrWhiteSpace(states.Done))
+            {
+                problems.Add("sync.writeBack.states.doneOn is set but states.done is not. Set the done state, or remove doneOn.");
+            }
+        }
+
         foreach (var (name, rule) in writeBack.Events ?? new Dictionary<string, WriteBackRule>())
         {
             if (!SyncEvents.WriteBack.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))

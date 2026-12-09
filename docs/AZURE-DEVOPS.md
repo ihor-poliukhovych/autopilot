@@ -300,6 +300,31 @@ is at the top level of `autopilot.json`, not in the module block, because it is 
 | `tag` | One tag, added when the item does not have it |
 | `state` | The exact state name of the work item type. An item already Closed, Done, Removed or Completed is never moved |
 
+#### One setting for the in-progress and done states (`sync.writeBack.states`)
+
+Instead of writing the `state` of two events by hand, name the two states once (ADR 0134):
+
+```json
+{ "sync": { "writeBack": { "mode": "on", "states": { "started": "Active", "done": "Resolved", "doneOn": "released" } } } }
+```
+
+| Key | Meaning |
+|---|---|
+| `states.started` (alias `inProgress`) | The state set when the pool or an implement run takes the task (event `started`) |
+| `states.done` | The state set when the task counts as done |
+| `states.doneOn` | Which event is "done": `pull-request` (draft pull request published), `merged` (into the integration branch) or `released` (in the base branch). Default `released`; the draft pull request is not "done" unless you say so |
+
+- Names are the exact state names of the work item type. A `state` written by hand in `events.<event>` wins for that event.
+- Forward only: an item that is already in `states.done` is not moved back to `states.started`, and an item already
+  Closed, Done, Removed or Completed is left alone. The task history says why.
+- Same safety as the rest of `sync.writeBack`: `preview` records both moves and sends nothing, a repeat changes
+  nothing, a failed write stays pending and never fails the run. Writes use the credentials the sync already uses
+  (the `publisher` block first, then the work item module's `auth`); the setting adds no identity.
+- `modules.*.settings.stateMap` (the older mechanism of the triage and implement pipeline) still works unchanged;
+  `autopilot doctor` warns when it is set together with `states`, because the two can disagree (`draft-pr=Resolved`
+  moves the item when the draft pull request appears). Remove `stateMap` once `states` says what you want.
+- GitHub issues ignore `states` (one note per write on the task history); nothing is written to a GitHub issue for a state.
+
 - **Which item**: the task's external id, which is the work item number for an imported item. A task without one is
   not written back.
 - **Who writes**: the identity of the module's `auth` setting. The `modules.publisher` block wins over

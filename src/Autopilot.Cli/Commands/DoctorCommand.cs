@@ -1121,6 +1121,12 @@ public static partial class DoctorCommand
                 var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote);
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: triage results", itemSettings.RecordTriageDescription));
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: done states", itemSettings.DoneStatesDescription));
+                if (config.Sync.WriteBack.States.Any && itemSettings.StateMap.Count > 0)
+                {
+                    results.Add(new CheckResult(CheckStatus.Warn, $"{Name}: state map",
+                        "modules.workItems.settings.stateMap and sync.writeBack.states are both set; sync.writeBack.states wins for the events it covers, and stateMap still moves the item at its own events (for example draft-pr).",
+                        "Remove stateMap, or make it agree with sync.writeBack.states (docs/SYNC.md, ADR 0134)."));
+                }
             }
 
             var checks = await ado.Doctor.RunAsync(ct).ConfigureAwait(false);

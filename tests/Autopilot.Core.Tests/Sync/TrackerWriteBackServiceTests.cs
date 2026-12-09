@@ -76,6 +76,70 @@ public sealed class TrackerWriteBackServiceTests : IDisposable
         Assert.Empty(Outbox.All());
     }
 
+    private TrackerWriteBackService StartWithStates(string mode, WriteBackStates states) =>
+        new("shop", () => new SyncWriteBackConfig { Mode = mode, States = states }, Task, () => _tracker, Outbox, _clock,
+            (span, _) => { _waits.Add(span); return System.Threading.Tasks.Task.CompletedTask; },
+            audit: (number, summary, detail) => _history.Add((number, summary, detail)));
+
+    [Fact]
+    public void States_fill_the_state_of_started_and_of_the_done_event_and_default_to_released()
+    {
+        var states = new WriteBackStates { Started = "Active", Done = "Resolved" };
+        var config = new SyncWriteBackConfig { Mode = WriteBackModes.On, States = states };
+
+        Assert.Equal("Active", config.RuleFor(SyncEvents.Started)?.State);
+        Assert.Equal("Resolved", config.RuleFor(SyncEvents.Released)?.State);
+        Assert.Null(config.RuleFor(SyncEvents.PullRequest));
+        Assert.Equal("Resolved", (config with { States = states with { DoneOn = "merged" } }).RuleFor(SyncEvents.Merged)?.State);
+        Assert.Null((config with { States = states with { DoneOn = "merged" } }).RuleFor(SyncEvents.Released));
+        Assert.Equal("Active", (config with { States = new WriteBackStates { InProgress = "Active" } }).RuleFor(SyncEvents.Started)?.State);
+        Assert.Null(new SyncWriteBackConfig { States = states }.RuleFor(SyncEvents.Started));
+    }
+
+    [Fact]
+    public void A_state_set_by_hand_in_events_wins_over_states()
+    {
+        var config = new SyncWriteBackConfig
+        {
+            Mode = WriteBackModes.On,
+            States = new WriteBackStates { Started = "Active" },
+            Events = new Dictionary<string, WriteBackRule> { [SyncEvents.Started] = new() { Comment = "hi", State = "Doing" } },
+        };
+
+        Assert.Equal("Doing", config.RuleFor(SyncEvents.Started)?.State);
+    }
+
+    [Fact]
+    public void Only_the_started_event_has_past_states()
+    {
+        var config = new SyncWriteBackConfig { States = new WriteBackStates { Started = "Active", Done = "Resolved" } };
+
+        Assert.Equal(["Resolved"], config.PastStatesFor(SyncEvents.Started));
+        Assert.Empty(config.PastStatesFor(SyncEvents.Released));
+    }
+
+    [Fact]
+    public async Task States_write_the_started_state_once_and_pass_the_done_state_as_past()
+    {
+        var service = StartWithStates(WriteBackModes.On, new WriteBackStates { Started = "Active", Done = "Resolved" });
+
+        await service.PublishAsync(Started(), CancellationToken.None);
+        await service.PublishAsync(Started(), CancellationToken.None);
+
+        var call = Assert.Single(_tracker.Calls);
+        Assert.Equal("Active", call.State);
+        Assert.Equal(["Resolved"], call.PastStates);
+    }
+
+    [Fact]
+    public async Task States_in_preview_record_the_move_and_send_nothing()
+    {
+        await StartWithStates(WriteBackModes.Preview, new WriteBackStates { Started = "Active" }).PublishAsync(Started(), CancellationToken.None);
+
+        Assert.Empty(_tracker.Calls);
+        Assert.Equal("state \"Active\"", Assert.Single(WriteBackLog.Last(Outbox)).What);
+    }
+
     [Fact]
     public async Task Preview_records_what_would_be_written_and_sends_nothing()
     {

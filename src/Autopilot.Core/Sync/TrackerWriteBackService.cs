@@ -11,7 +11,7 @@ namespace Autopilot.Core.Sync;
 /// One write to one tracker item: the parts that are null are left alone. <see cref="Key"/> is the idempotency key of
 /// the event; a connector uses it so that a repeated call posts no second comment.
 /// </summary>
-public sealed record TrackerWriteBackAction(string ExternalId, string Key, string Event, string? Comment, string? Tag, string? State, string? Close = null);
+public sealed record TrackerWriteBackAction(string ExternalId, string Key, string Event, string? Comment, string? Tag, string? State, string? Close = null, IReadOnlyList<string>? PastStates = null);
 
 /// <summary>
 /// The write tier of a tracker connector for <c>sync.writeBack</c> (ADR 0073, ADR 0110): it can add one comment, add one tag,
@@ -433,8 +433,11 @@ public sealed class TrackerWriteBackService(
                 return NoConnector;
             }
 
+            // Forward only (ADR 0134): an item already in the done state is not moved back to the started state.
+            var past = config().PastStatesFor(payload.Event);
             var result = await tracker.ApplyAsync(
-                new TrackerWriteBackAction(payload.ExternalId, payload.IdempotencyKey, payload.Event, payload.Comment, payload.Tag, payload.TargetState, payload.Close), ct).ConfigureAwait(false);
+                new TrackerWriteBackAction(payload.ExternalId, payload.IdempotencyKey, payload.Event, payload.Comment, payload.Tag, payload.TargetState, payload.Close,
+                    past.Count == 0 ? null : past), ct).ConfigureAwait(false);
             Audit(payload.TaskNumber,
                 $"Write-back for \"{payload.Event}\" to {payload.ExternalId} ({tracker.Name}): {(result.Count == 0 ? "nothing to change" : string.Join("; ", result))}.",
                 payload.Comment);
