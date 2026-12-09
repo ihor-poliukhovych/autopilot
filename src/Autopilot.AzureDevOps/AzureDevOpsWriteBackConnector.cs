@@ -38,7 +38,7 @@ public sealed partial class AzureDevOpsWriteBackConnector(IAzureDevOpsWriteback 
         if (action.Comment is { Length: > 0 } comment)
         {
             var key = action.Key.Length <= ReferenceLength ? action.Key : action.Key[..ReferenceLength];
-            Add(await writeback.PostCommentAsync(id, new AutopilotComment(CommentKind.Event, ToHtml(comment), key), ct).ConfigureAwait(false));
+            Add(await writeback.PostCommentAsync(id, new AutopilotComment(CommentKind.Event, ToHtml(comment), key, action.Signed), ct).ConfigureAwait(false));
         }
 
         if (action.Tag is { Length: > 0 } tag)

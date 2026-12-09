@@ -619,7 +619,8 @@ public static class TaskCommand
                 new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
                 () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                     Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
-                await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false));
+                await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
+                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)));
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
             if (closer.PullRequestNote is { } note)
             {

@@ -575,6 +575,24 @@ public static class ConfigLoader
             }
         }
 
+        if (writeBack.FinalComment is { } final)
+        {
+            if (!WriteBackModes.All.Contains(final.Mode ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.writeBack.finalComment.mode is \"{final.Mode}\". Use one of: {string.Join(", ", WriteBackModes.All)}.");
+            }
+
+            if (!FinalCommentLanguages.All.Contains(final.Language ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.writeBack.finalComment.language is \"{final.Language}\". Use one of: {string.Join(", ", FinalCommentLanguages.All)}.");
+            }
+
+            if (!FinalCommentSignatures.All.Contains(final.Signature ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                problems.Add($"sync.writeBack.finalComment.signature is \"{final.Signature}\". Use one of: {string.Join(", ", FinalCommentSignatures.All)}.");
+            }
+        }
+
         foreach (var (name, rule) in writeBack.Events ?? new Dictionary<string, WriteBackRule>())
         {
             if (!SyncEvents.WriteBack.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))

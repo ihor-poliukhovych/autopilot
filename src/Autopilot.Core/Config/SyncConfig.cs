@@ -24,7 +24,17 @@ public sealed record SyncWriteBackConfig
     /// <summary><c>sync.writeBack.states</c>: the tracker's in-progress and done states in one place (ADR 0135). It fills the <c>state</c> of the <c>started</c> event and of the <c>doneOn</c> event; a <c>state</c> set by hand in <c>events</c> wins.</summary>
     public WriteBackStates States { get; init; } = new();
 
-    public bool Enabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && (Events is { Count: > 0 } || States.Any);
+    /// <summary>
+    /// <c>sync.writeBack.finalComment</c>: the built-in comment of the <c>released</c> event (ADR 0138). Its own <c>mode</c> is off by default,
+    /// so nothing changes for a project that does not set it.
+    /// </summary>
+    public FinalCommentConfig FinalComment { get; init; } = new();
+
+    /// <summary>True when the rules of <see cref="Events"/> are on.</summary>
+    public bool RulesEnabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && (Events is { Count: > 0 } || States.Any);
+
+    /// <summary>True when something is written: the rules are on, or the final comment is on or in preview.</summary>
+    public bool Enabled => RulesEnabled || FinalComment.Active;
 
     public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
 
@@ -51,10 +61,29 @@ public sealed record SyncWriteBackConfig
         return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
     }
 
+    /// <summary>The mode that decides whether the write of an event is sent: the final comment's own mode when it carries the write, else <see cref="Mode"/>.</summary>
+    public string ModeFor(string syncEvent) => Resolve(syncEvent)?.Mode ?? (RulesEnabled ? Mode : WriteBackModes.Off);
+
+    /// <summary>
+    /// The write of an event and the mode that applies to it, or null when nothing is written. For <c>released</c>, when the final comment is
+    /// on (or in preview) and the project's own rule has no comment, the write carries the built-in comment (<see cref="FinalCommentConfig.Marker"/>)
+    /// together with the tag, state and close of the rule, if there is one, and follows the final comment's mode. A rule with its own comment wins.
+    /// </summary>
+    public ResolvedWriteBack? Resolve(string syncEvent)
+    {
+        var rule = RuleFor(syncEvent);
+        if (string.Equals(syncEvent, SyncEvents.Released, StringComparison.OrdinalIgnoreCase) && FinalComment.Active && string.IsNullOrWhiteSpace(rule?.Comment))
+        {
+            return new ResolvedWriteBack((rule ?? new WriteBackRule()) with { Comment = FinalCommentConfig.Marker }, FinalComment.Mode, true);
+        }
+
+        return rule is null ? null : new ResolvedWriteBack(rule, Mode, false);
+    }
+
     /// <summary>The rule of an event, or null when write-back is off or the event has no rule with something to write.</summary>
     public WriteBackRule? RuleFor(string syncEvent)
     {
-        if (!Enabled)
+        if (!RulesEnabled)
         {
             return null;
         }
@@ -126,6 +155,55 @@ public sealed record WriteBackStates
     }
 }
 
+/// <summary>The write of one event: its rule, the mode that applies and whether the comment is the built-in final comment.</summary>
+public sealed record ResolvedWriteBack(WriteBackRule Rule, string Mode, bool BuiltInComment)
+{
+    public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
+
+    public bool Sends => string.Equals(Mode, WriteBackModes.On, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// <c>sync.writeBack.finalComment</c>: the comment the tracker item gets when its work is in the base branch (the <c>released</c> event):
+/// what was done, the pull request, the commit and how to check. <see cref="Mode"/> <c>off</c> (default) writes nothing, <c>preview</c> records
+/// the text and sends nothing, <c>on</c> writes it. <see cref="Signature"/> <c>none</c> (default) leaves out every mention of the tool.
+/// </summary>
+public sealed record FinalCommentConfig
+{
+    /// <summary>The comment text of a rule that stands for the built-in final comment; never written to a tracker as it is.</summary>
+    public const string Marker = "{finalComment}";
+
+    public string Mode { get; init; } = WriteBackModes.Off;
+
+    /// <summary>One of <see cref="FinalCommentLanguages.All"/>.</summary>
+    public string Language { get; init; } = FinalCommentLanguages.English;
+
+    /// <summary>One of <see cref="FinalCommentSignatures.All"/>.</summary>
+    public string Signature { get; init; } = FinalCommentSignatures.None;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Active => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase)
+        && WriteBackModes.All.Contains(Mode ?? string.Empty, StringComparer.OrdinalIgnoreCase);
+}
+
+public static class FinalCommentLanguages
+{
+    public const string English = "en";
+    public const string Polish = "pl";
+    public const string Ukrainian = "uk";
+    public const string Russian = "ru";
+
+    public static IReadOnlyList<string> All { get; } = [English, Polish, Ukrainian, Russian];
+}
+
+public static class FinalCommentSignatures
+{
+    public const string None = "none";
+    public const string Autopilot = "autopilot";
+
+    public static IReadOnlyList<string> All { get; } = [None, Autopilot];
+}
+
 /// <summary>What one event writes. A part that is null or blank is left alone.</summary>
 public sealed record WriteBackRule
 {
@@ -186,7 +264,7 @@ public static class WriteBackModes
 /// <summary>The placeholders a write-back comment may use, written in braces: <c>{pullRequest}</c>.</summary>
 public static class WriteBackPlaceholders
 {
-    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason", "commit", "baseBranch", "integrationBranch"];
+    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason", "commit", "baseBranch", "integrationBranch", "summary", "testing", "files"];
 }
 
 /// <summary>

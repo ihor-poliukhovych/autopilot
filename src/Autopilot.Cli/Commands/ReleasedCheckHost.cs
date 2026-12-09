@@ -55,7 +55,8 @@ internal static class ReleasedCheckHost
             new PoolService(workspace, project.Key), git, config.BaseBranch, null,
             new Core.Intake.GitHubIssueCloseOnMerge(tasks, new Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
             () => new IntegrationService(workspace, project.Key, git, config, GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
-            await GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false));
+            await GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
+            ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, git));
         var stamp = Path.Combine(workspace.ProjectFolder(project.Key), "released-check.stamp");
         return await new ReleasedCheck(closer, token => git.FetchBranchAsync(config.Remote, config.BaseBranch, token), stamp)
             .RunAsync(force, ct).ConfigureAwait(false);
