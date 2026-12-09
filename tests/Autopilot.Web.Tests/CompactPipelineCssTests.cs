@@ -22,7 +22,9 @@ public sealed class CompactPipelineCssTests
     [InlineData(".pipeline-page > .app-layout.pipe-wide > .app-right { display: none; }")]
     [InlineData(".rp-head .train { font-weight: 800; font-size: 30px;")]
     [InlineData(".rp .ptabs { display: flex;")]
-    [InlineData(".stepper { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr));")]
+    [InlineData(".stepper { display: grid; grid-template-columns: minmax(0, .7fr) repeat(var(--mid, 7), minmax(0, 1fr)) minmax(0, .7fr); column-gap: 0;")]
+    [InlineData(".substeps .sub .sname { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }")]
+    [InlineData("@container (max-width: 620px) { .stepper {")]
     [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
     [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]
     [InlineData(".costs .crow { display: grid; grid-template-columns: minmax(0, 1fr) 160px 80px;")]
@@ -53,5 +55,27 @@ public sealed class CompactPipelineCssTests
         Assert.Contains("@media (min-width: 761px) { .pipeline-page .app-layout { --left-col: 340px; grid-template-columns: 340px minmax(0, 1fr); } }", css);
         // No unconditional rule may set the 340px column (it would out-rank the 760px stacking rule).
         Assert.DoesNotContain("\n.pipeline-page .app-layout", Css());
+    }
+
+    // #411, #413: a sub-step with a log is a button that opens it, and a stage that is not run is not drawn.
+    [Fact]
+    public void Sub_steps_open_their_log_and_hidden_stages_are_not_drawn()
+    {
+        string Js(string name)
+        {
+            var dir = new DirectoryInfo(AppContext.BaseDirectory);
+            while (dir is not null)
+            {
+                var path = Path.Combine(dir.FullName, "src", "Autopilot.Web", "wwwroot", "js", name);
+                if (File.Exists(path)) return File.ReadAllText(path);
+                dir = dir.Parent;
+            }
+            throw new FileNotFoundException(name);
+        }
+        var pipeline = Js("pipeline.js");
+        Assert.Contains("role: canOpen ? 'button' : null", pipeline);
+        Assert.Contains("onclick: canOpen ? () => toggleLog(x, li) : null", pipeline);
+        Assert.Contains("!s.hidden", pipeline);
+        Assert.Contains(".filter(d => !d.hidden)", Js("stepdots.js"));
     }
 }
