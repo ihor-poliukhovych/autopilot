@@ -8,7 +8,7 @@ import { h, clear } from './dom.js';
 // The order of the groups; a kind the server knows but this list does not goes last, in name order.
 export const KIND_ORDER = ['rule', 'context', 'feature', 'epic', 'skill', 'glossary', 'adr', 'note'];
 const LABELS = {
-  system: 'System', rule: 'Rules', context: 'Context', feature: 'Features', epic: 'Epics', skill: 'Skills', glossary: 'Glossary', adr: 'Decisions', note: 'Notes',
+  system: 'System', workspace: 'Workspace', rule: 'Rules', context: 'Context', feature: 'Features', epic: 'Epics', skill: 'Skills', glossary: 'Glossary', adr: 'Decisions', note: 'Notes',
 };
 export const kindLabel = kind => LABELS[kind] || (kind ? kind[0].toUpperCase() + kind.slice(1) : 'Other');
 

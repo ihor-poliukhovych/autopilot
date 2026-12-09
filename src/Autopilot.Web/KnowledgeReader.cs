@@ -17,7 +17,7 @@ public static class KnowledgeReader
 
         var computed = viewAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
         var projectSkill = new { exists = ProjectSkill.Read(scope.Project.RepositoryFolder, scope.DataFolder) is not null };
-        return new { roots, system = KnowledgeSystemPages.TreeEntries(), proposals, viewAt = computed, storage, projectSkill };
+        return new { roots, system = KnowledgeSystemPages.TreeEntries(), workspace = KnowledgeHomePages.Group(scope), proposals, viewAt = computed, storage, projectSkill };
     }
 
     public static object Entry(ProjectScope scope, string? path)
@@ -25,6 +25,11 @@ public static class KnowledgeReader
         if (KnowledgeSystemPages.IsSystemPath(path))
         {
             return KnowledgeSystemPages.Entry(scope, path!);
+        }
+
+        if (KnowledgeHomePages.IsHomePath(path))
+        {
+            return KnowledgeHomePages.Entry(scope, path);
         }
 
         var wanted = (path ?? string.Empty).Replace('\\', '/').Trim().Trim('/');

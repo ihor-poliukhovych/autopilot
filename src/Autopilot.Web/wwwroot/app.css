@@ -2481,6 +2481,9 @@ button.more { font-size: 12px; }
 /* Decisions group of the Knowledge page (task 832): "New decision" at the end of the group row, a status chip row under it. */
 .tree-group-act { margin-left: var(--sp-8); display: inline-flex; }
 .tree-group .tree-group-act .bt { text-transform: none; letter-spacing: normal; font-weight: 600; }
+.kb-ws-info { padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); display: grid; gap: var(--sp-4); }
+.kb-ws-info p { margin: 0; overflow-wrap: anywhere; }
+.kb-ws-warn { color: var(--amber-text); }
 .dec-chips { display: flex; flex-wrap: wrap; gap: var(--sp-4); padding: var(--sp-4) var(--sp-10) var(--sp-8) var(--sp-20); }
 .dec-chip { min-height: var(--h-control); padding: 0 var(--sp-8); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .dec-chip:hover { background: var(--raised); }

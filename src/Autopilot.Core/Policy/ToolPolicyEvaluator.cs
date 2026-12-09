@@ -398,9 +398,8 @@ public static class ToolPolicyEvaluator
             : PolicyDecision.Allow($"{tool} is allowed for the {policy.Role} role");
     }
 
-    /// <summary>The default workspace home folder: <c>.autopilot/home</c> under the user profile.</summary>
-    public static string DefaultWorkspaceHomeFolder() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".autopilot", "home");
+    /// <summary>The default workspace home folder, the one the agents read: <see cref="Knowledge.HomeKnowledge.Folder"/>.</summary>
+    public static string DefaultWorkspaceHomeFolder() => Knowledge.HomeKnowledge.Folder;
 
     /// <summary>
     /// True when <paramref name="raw"/> (a path or a shell token, with <c>~</c>, relative parts and <c>..</c>) resolves to the

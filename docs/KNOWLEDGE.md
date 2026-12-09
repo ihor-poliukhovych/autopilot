@@ -69,7 +69,18 @@ An auto-accepted code style rule (decision record 0119) is also kept in this sto
 
 ## The workspace home folder
 
-`~/.autopilot/home/` (inside the workspace folder) holds rules and notes for every project. Autopilot reads its `AGENTS.md`
-(else `CLAUDE.md`) and `knowledge/` folder into the prompts after the project's own knowledge, with a `home/` path prefix.
-A project entry at the same path wins, and `"home": false` in a project's settings turns it off. Agents cannot change it
-(ADR 0129).
+Rules, skills and notes that apply to every project live in one folder of the Autopilot workspace (decision record 0129).
+
+- **Where:** `home/` inside the workspace folder, by default `~/.autopilot/home/` (`AUTOPILOT_WORKSPACE` moves the workspace and the folder with it). There is no setting for another path; an external `home.path` is left for a later task.
+- **What is read:** the index file (`AGENTS.md`, else `CLAUDE.md`) and the `knowledge/` folder, with the same layout and front matter as a project's knowledge folder (`rules/`, `skills/`, `glossary/`, `context/`). Nothing else in the folder is read, and links are skipped. A missing folder means no home entries; a folder that cannot be read is skipped with a warning and never fails a run (`autopilot doctor` warns too).
+- **Override order:** home entries get a `home/` path prefix and come after the project's own entries (repository, workspace store, repository assets). A project entry at the same relative path wins: `docs/knowledge/rules/x.md` over `home/rules/x.md`. The prompt budget counts project entries first. The prompt shows the home entries under their own heading with a content hash, so the prompt log tells which home content a run saw.
+- **Opt out:** `"home": false` in a project's settings leaves the home folder out of that project's prompts.
+- **Read only for agents:** agents read the folder like any other knowledge source; the tool policy denies their writes into it (`Write`, `Edit` and shell commands that name it). Only a person changes it.
+
+### The Workspace group on the Knowledge page
+
+Next to **System**, a **Workspace** group lists the home entries. Open, it shows the folder they come from and the content hash of all of them (the same hash the prompt shows), or the warning when the folder cannot be read. The group is shown when the folder has entries or a warning, and for every project, also one with `"home": false`: the folder belongs to Autopilot, not to the project. Its entries are edited and deleted there like project entries, but saved straight to their files in the home folder: no branch and no pull request, and the entry's bar says so. New entries are added as files in `home/knowledge/`.
+
+"What the agents get" lists the home entries after the project's, marked *workspace home folder*, with the folder and hash above the tables. For a project with `"home": false` it says the folder is left out and lists none of them.
+
+API: `kb/tree` carries `workspace: { folder, exists, hash, warning, entries }`. `GET`, `PUT` and `DELETE .../kb/entry` take `home/...` paths: `home/AGENTS.md` (or `CLAUDE.md`) is the index file, any other `home/<path>.md` is `knowledge/<path>.md` in the folder. `GET` also returns `home: { folder, file, hash }`.

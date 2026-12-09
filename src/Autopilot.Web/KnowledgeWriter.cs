@@ -43,6 +43,13 @@ public static class KnowledgeWriter
         var (rel, abs) = ResolvePath(scope, b.Path);
         var text = Render(rel, b);
         CheckVersion(rel, abs, b.Version);
+        WriteAtomically(abs, text);
+        return KnowledgeReader.Entry(scope, rel);
+    }
+
+    /// <summary>Writes the text to a temporary file next to <paramref name="abs"/> and moves it over, so a reader never sees half a file.</summary>
+    internal static void WriteAtomically(string abs, string text)
+    {
         var temp = abs + ".tmp-" + Guid.NewGuid().ToString("N");
         try
         {
@@ -53,8 +60,6 @@ public static class KnowledgeWriter
         {
             if (File.Exists(temp)) File.Delete(temp);
         }
-
-        return KnowledgeReader.Entry(scope, rel);
     }
 
     public static object Delete(ProjectScope scope, string? path, string? version)
@@ -66,7 +71,7 @@ public static class KnowledgeWriter
     }
 
     // 404 when the entry is missing, 409 when the version is missing or stale.
-    private static void CheckVersion(string rel, string abs, string? version)
+    internal static void CheckVersion(string rel, string abs, string? version)
     {
         if (!File.Exists(abs))
         {
@@ -112,7 +117,7 @@ public static class KnowledgeWriter
         return (slashed, abs);
     }
 
-    private static string Render(string rel, KnowledgeBody b)
+    internal static string Render(string rel, KnowledgeBody b)
     {
         var title = (b.Title ?? string.Empty).Trim();
         if (title.Length == 0) throw new ArgumentException("The title must not be empty.");

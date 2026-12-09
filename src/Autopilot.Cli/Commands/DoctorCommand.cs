@@ -76,6 +76,9 @@ public sealed record DoctorOptions
     public IReadOnlyList<string> CloseMergedSchedules { get; init; } = [];
     public string? ProjectKey { get; init; }
 
+    /// <summary>The workspace home folder to check (ADR 0129). Null means <see cref="Autopilot.Core.Knowledge.HomeKnowledge.Folder"/>.</summary>
+    public string? HomeFolder { get; init; }
+
     /// <summary>The workspace sign-ins to check, one line each (ADR 0074). Null skips the check (the web UI shows its own account card).</summary>
     public IReadOnlyList<ClaudeSignIn>? SignIns { get; init; }
 
@@ -147,6 +150,19 @@ public static partial class DoctorCommand
             return failed == 0 ? ExitCodes.Ok : ExitCodes.Failure;
         });
         return command;
+    }
+
+    /// <summary>
+    /// WARN when the workspace home folder exists but cannot be read, so its entries never reach the agents (ADR 0129).
+    /// Null when the folder is missing or readable, or the project opted out with <c>"home": false</c>.
+    /// </summary>
+    public static CheckResult? HomeFolderCheck(AutopilotConfig? config, string? folder = null)
+    {
+        var loaded = Autopilot.Core.Knowledge.HomeKnowledge.Load(Autopilot.Core.Knowledge.HomeKnowledge.Resolve(config), folder);
+        return loaded.Warning is null
+            ? null
+            : new CheckResult(CheckStatus.Warn, "home folder", loaded.Warning,
+                "Make the folder readable (it must be a real folder, not a link), or move it away; agents run without its entries until then.");
     }
 
     /// <summary>The closing line: how many checks ended OK, WARN, FAIL and SKIP.</summary>
@@ -372,6 +388,11 @@ public static partial class DoctorCommand
         {
             await Report(new CheckResult(CheckStatus.Warn, "close-merged schedule", $"the schedule \"{id}\" runs an agent only to call task close-merged; the built-in released check now closes released tasks on every schedule tick, with no agent run",
                 "autopilot schedule remove " + id + (options.ProjectKey is null ? string.Empty : " --project " + options.ProjectKey))).ConfigureAwait(false);
+        }
+
+        if (HomeFolderCheck(config, options.HomeFolder) is { } homeCheck)
+        {
+            await Report(homeCheck).ConfigureAwait(false);
         }
 
         // Build and tests.

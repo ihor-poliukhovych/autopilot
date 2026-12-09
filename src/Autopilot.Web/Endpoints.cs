@@ -393,11 +393,15 @@ internal static class Endpoints
         project.MapPost("/kb/starters", (string key, ProjectScopes p) => new { created = KbWorkspaceStore.IsActive(p.Get(key)) ? (IReadOnlyList<string>)[] : KnowledgeStarters.EnsureCreated(p.Get(key)) });
         project.MapPost("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
             Results.Created($"/api/projects/{key}/kb/entry?path={Uri.EscapeDataString(b.Path ?? string.Empty)}",
-                await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
-        project.MapPut("/kb/entry", (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
-            KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
-        project.MapDelete("/kb/entry", (string key, string? path, string? version, ProjectScopes p, CancellationToken ct) =>
-            KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
+                KnowledgeHomePages.IsHomePath(b.Path) ? KnowledgeHomePages.Create(p.Get(key), b) : await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"add knowledge entry {b.Path}", s => KnowledgeWriter.Create(s, b), ct)));
+        project.MapPut("/kb/entry", async (string key, KnowledgeBody b, ProjectScopes p, CancellationToken ct) =>
+            KnowledgeHomePages.IsHomePath(b.Path)
+                ? KnowledgeHomePages.Update(p.Get(key), b)
+                : await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"update knowledge entry {b.Path}", s => KnowledgeWriter.Update(s, b), ct));
+        project.MapDelete("/kb/entry", async (string key, string? path, string? version, ProjectScopes p, CancellationToken ct) =>
+            KnowledgeHomePages.IsHomePath(path)
+                ? KnowledgeHomePages.Delete(p.Get(key), path, version)
+                : await KbUpdateFlow.SaveKnowledgeAsync(p.Get(key), $"delete knowledge entry {path}", s => KnowledgeWriter.Delete(s, path, version), ct));
 
         // ----- decisions: ADR files in adr.path; changes go to the kb/updates branch and its draft pull request -----
         var decisions = project.MapGroup("/decisions");
