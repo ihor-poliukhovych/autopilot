@@ -184,4 +184,34 @@ public sealed class HeaderStyleTests
         Assert.Contains(".ps-extras { display: none; }", css);
         Assert.Contains("phoneExtras(close)", WwwrootFiles.Read("js/projectswitch.js"));
     }
+
+    private static string Rule(string selector) =>
+        Regex.Match(Css(), @"^" + Regex.Escape(selector) + @" \{([^}]*)\}", RegexOptions.Multiline).Groups[1].Value;
+
+    [Fact]
+    public void Loading_count_badges_are_the_same_element_and_class_as_loaded_ones()
+    {
+        var js = WwwrootFiles.Read("js/projectswitch.js");
+        Assert.Contains("class: 'ps-count ps-inbox loading'", js);
+        Assert.Contains("class: 'ps-count ps-running loading'", js);
+        Assert.Contains("class: `ps-count ps-inbox${it.inbox ? ' has' : ''}`", js);
+        Assert.Contains("class: `ps-count ps-running${it.running ? ' has' : ''}`", js);
+    }
+
+    [Fact]
+    public void Loading_count_badges_have_the_same_fixed_size_and_position_as_loaded_ones()
+    {
+        var badge = Rule(".ps-count");
+        var loading = Rule(".ps-count.loading");
+        foreach (var size in new[] { "width: 24px", "height: 18px", "padding: 0 6px", "font: 600 11.5px/18px" })
+        {
+            Assert.Contains(size, badge);
+            Assert.Contains(size, loading);
+        }
+        Assert.Contains("display: inline-block", loading);
+        Assert.Contains("margin: 0", loading);
+        // The generic .loading rule (flex, tall padding) is overridden for the badge.
+        Assert.Matches(@"\.loading \{[^}]*padding: var\(--s5\) 0", Css());
+        Assert.DoesNotContain("padding: var(--s5)", loading);
+    }
 }
