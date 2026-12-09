@@ -12,8 +12,27 @@ namespace Autopilot.Web;
 /// </summary>
 public static class PipelineLiveSteps
 {
-    public const string WaitingToMerge = "Waiting to merge";
-    public const string MergeIntoPoolBranch = "Merge into pool branch";
+    // The names of the chips (ADR 0134). Only the chips the project's pipeline runs are drawn.
+    public const string Setup = "Setup";
+    public const string RedTest = "Red test";
+    public const string Code = "Code";
+    public const string Fix = "Fix";
+    public const string GreenTest = "Green test";
+    public const string GoalCheck = "Goal check";
+    public const string Conflicts = "Conflicts";
+    public const string ReviewName = "Review";
+    public const string NeedsFix = "Needs fix";
+    public const string Approved = "Approved";
+    public const string SecondOpinion = "2nd opinion";
+    public const string Compile = "Compile";
+    public const string Tests = "Tests";
+    public const string Security = "Security";
+    public const string Size = "Size";
+    public const string Paths = "Paths";
+    public const string DraftPr = "Draft PR";
+    public const string PoolBranch = "Pool branch";
+    public const string Recheck = "Recheck";
+    public const string MergedName = "Merged";
 
     /// <summary>A chip of a step the project or the executor does not run.</summary>
     public const string Off = "off";
@@ -25,16 +44,31 @@ public static class PipelineLiveSteps
     private const string Merge = PipelineDisplaySteps.Merge;
     private const string Verify = PipelineDisplaySteps.Verify;
 
-    /// <summary>The chips of a step before anything ran, by step id: our own pipeline's steps, in order. Verify's chips come from the labels.</summary>
-    public static readonly IReadOnlyDictionary<string, string[]> DefaultChips = new Dictionary<string, string[]>
+    /// <summary>
+    /// The chips of a step before anything ran, by step id: the steps the project's pipeline runs, in order. Build is Red test, Fix, Green test
+    /// when the task is test-first, else Code; Setup only with a setup command. Review adds the 2nd opinion when it is on. Approve is the gate's
+    /// checks and the draft pull request, Security only in the full pipeline. Merge is Pool branch (when the pool merges) and Recheck (full), then Merged.
+    /// Verify's chips come from the labels (<see cref="VerifyChips"/>).
+    /// </summary>
+    public static IReadOnlyList<string> DefaultsOf(string stage, PipelineShape shape, bool byPool, bool? testFirstOverride = null)
     {
-        [Triage] = ["Triage"],
-        [PipelineDisplaySteps.Spec] = ["Spec"],
-        [Build] = ["Implementer 1"],
-        [Review] = ["Review 1"],
-        [Approve] = ["Gate", "Publish"],
-        [Merge] = [WaitingToMerge, MergeIntoPoolBranch],
-    };
+        // Test-first by the pipeline, unless the caller knows better (a Red test that was skipped).
+        var testFirst = testFirstOverride ?? shape.Full;
+        return stage switch
+        {
+            Triage => ["Triage"],
+            PipelineDisplaySteps.Spec => ["Spec"],
+            Build => [.. (shape.Setup ? [Setup] : Array.Empty<string>()), .. testFirst ? new[] { RedTest, Fix, GreenTest } : [Code]],
+            Review => [ReviewName, .. shape.SecondOpinion ? new[] { SecondOpinion } : []],
+            Approve => [Compile, Tests, .. shape.Full ? new[] { Security } : [], Size, Paths, DraftPr],
+            Merge => [.. byPool ? new[] { PoolBranch } : [], .. byPool && shape.Full ? new[] { Recheck } : [], MergedName],
+            _ => [],
+        };
+    }
+
+    /// <summary>The chips of every step that has default ones, for a caller that does not know the project (every step, the simple pipeline, the pool merging).</summary>
+    public static readonly IReadOnlyDictionary<string, string[]> DefaultChips = new[] { Triage, PipelineDisplaySteps.Spec, Build, Review, Approve, Merge }
+        .ToDictionary(id => id, id => DefaultsOf(id, PipelineShape.Legacy, true).ToArray());
 
     /// <summary>The steps that can have chips, in order (the registry's order, without the ones that never have any).</summary>
     private static readonly string[] ChipStages = [.. PipelineDisplaySteps.All.Select(s => s.Id).Where(id => DefaultChips.ContainsKey(id) || id == Verify)];
@@ -47,17 +81,18 @@ public static class PipelineLiveSteps
     /// implies <c>verified:dev</c>); running, which means it needs a person, when it is that sub-step's turn and
     /// <paramref name="due"/> says Verify is waiting for a person; otherwise waiting.
     /// </summary>
-    public static List<PipelineSubStep> VerifyChips(IReadOnlyList<string>? labels, bool due)
+    public static List<PipelineSubStep> VerifyChips(IReadOnlyList<string>? labels, bool due, PipelineShape? shape = null)
     {
+        shape ??= PipelineShape.Legacy;
         bool Has(string l) => (labels ?? []).Any(x => string.Equals(x.Trim(), l, StringComparison.OrdinalIgnoreCase));
         var prod = Has(PipelineSteps.VerifiedProd);
         var dev = Has(PipelineSteps.VerifiedDev) || prod;
         var names = PipelineDisplaySteps.Find(Verify)!.SubSteps;
-        return
-        [
-            new PipelineSubStep(names[0].Name, dev ? DotState.Done : due ? DotState.Current : DotState.Pending),
-            new PipelineSubStep(names[1].Name, prod ? DotState.Done : due && dev ? DotState.Current : DotState.Pending),
-        ];
+        // Only the environments the project verifies get a chip; prod waits for dev only when dev is verified too.
+        var chips = new List<PipelineSubStep>();
+        if (shape.Dev) chips.Add(new PipelineSubStep(names[0].Name, dev ? DotState.Done : due ? DotState.Current : DotState.Pending));
+        if (shape.Prod) chips.Add(new PipelineSubStep(names[1].Name, prod ? DotState.Done : due && (dev || !shape.Dev) ? DotState.Current : DotState.Pending));
+        return chips;
     }
 
     /// <summary>
@@ -66,8 +101,12 @@ public static class PipelineLiveSteps
     /// stored step runs (an older pool stores none), and "waiting to merge", which has no stored step. Verify is only
     /// listed when <paramref name="labels"/> are given: its two chips read the verified labels, and the card holds them.
     /// </summary>
-    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false)
+    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false)
     {
+        shape ??= PipelineShape.Legacy;
+        // Test-first when the pipeline is full and Red test was not skipped, or when a Red test ran anyway.
+        var testFirst = runs.Any(r => r.Role == AgentRunRoles.RedTest && !r.Skipped) || (shape.Full && !runs.Any(r => r.Role == AgentRunRoles.RedTest && r.Skipped));
+        var implName = testFirst ? Fix : Code;
         var chips = ChipStages.ToDictionary(s => s, _ => new List<PipelineSubStep>(), StringComparer.Ordinal);
         var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id).ToList();
         var live = slot is { State: "running", Stage: { Length: > 0 } s } ? s : null;
@@ -90,11 +129,20 @@ public static class PipelineLiveSteps
             return AttemptAware(stage) ? list.Where(c => (c.Attempt ?? AttemptOf(c.Name)) >= Math.Max(1, attempt)).ToList() : list;
         }
 
-        foreach (var run in ordered)
+        // A pool merge shows the Pool branch chip; a task nobody merged by pool has only Merged.
+        byPool |= ordered.Any(r => r.Role == AgentRunRoles.Merge) || live is PoolStages.MergeWait or PoolStages.Merging;
+        var round = 1;
+
+        for (var at = 0; at < ordered.Count; at++)
         {
+            var run = ordered[at];
             var stage = StageOf(run.Role) ?? previous ?? Triage;
             previous = stage;
-            var chip = Chip(run);
+            // A review round that was followed by another implementer round of the same pipeline run asked for a fix.
+            var needsFix = run.Role == AgentRunRoles.Reviewer && ordered.Skip(at + 1).Any(r => r.Role == AgentRunRoles.Implementer && r.PipelineRunId == run.PipelineRunId);
+            var chip = Chip(run, implName, needsFix);
+            round = run.Role is AgentRunRoles.Implementer or AgentRunRoles.Reviewer ? run.Round ?? 1 : run.Role == AgentRunRoles.RedTest ? 1 : round;
+            chip = chip with { Round = stage is Build or Review ? round : null };
             if (AttemptAware(stage))
             {
                 // Review and Approve chips carry the number too, so a failure of an earlier attempt is not read as the last one's.
@@ -108,53 +156,51 @@ public static class PipelineLiveSteps
                 chip = chip with { Attempt = attempt };
             }
 
+            // A gate that passed is its checks: Compile, Tests, Security (full only), Size and Paths all passed.
+            if (run.Role == AgentRunRoles.Gate && chip.State == DotState.Done)
+            {
+                var checks = DefaultsOf(Approve, shape, byPool).TakeWhile(n => n != DraftPr).ToList();
+                chips[stage].AddRange(checks.Select((n, k) => k == 0 ? chip with { Name = n } : new PipelineSubStep(n, DotState.Done) { Attempt = chip.Attempt }));
+                continue;
+            }
+
             // Task 565: the running implementer round of a slice plan names its slice.
             chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Implementer ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }
 
-        if (live is not null && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live) is ({ } liveStage, var name))
+        if (live is not null && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live, implName) is ({ } liveStage, var name, var liveRound))
         {
             // The pool is past every stage before the live one.
             foreach (var earlier in DefaultStages.TakeWhile(k => k != liveStage).Where(k => chips[k].Count == 0))
             {
-                chips[earlier].AddRange(DefaultChips[earlier].Select(n => new PipelineSubStep(n, DotState.Done)));
+                chips[earlier].AddRange(DefaultsOf(earlier, shape, byPool, testFirst).Select(n => new PipelineSubStep(n, DotState.Done)));
             }
 
             var list = chips[liveStage];
             if (list.Count == 0)
             {
-                var defaults = DefaultChips[liveStage];
-                var at = Array.IndexOf(defaults, name.StartsWith("Implementer (", StringComparison.Ordinal) ? "Implementer 1" : name);
-                var before = at >= 0 ? defaults[..at] : defaults.TakeWhile(d => d != "Gate").ToArray(); // a later review round
+                var defaults = DefaultsOf(liveStage, shape, byPool, testFirst).ToList();
+                var at = defaults.IndexOf(name.StartsWith(implName + " (", StringComparison.Ordinal) ? implName : name);
+                var before = at >= 0 ? defaults.Take(at) : [];
                 list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done) { Attempt = AttemptFor(liveStage) }));
             }
-            else if (name == MergeIntoPoolBranch && !list.Any(c => c.Name == WaitingToMerge))
-            {
-                list.Insert(0, new PipelineSubStep(WaitingToMerge, DotState.Done));
-            }
 
-            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = AttemptFor(liveStage) });
-        }
-
-        // A merge waited for the lock first.
-        var merge = chips[Merge];
-        if (merge.Any(c => c.Name == MergeIntoPoolBranch) && !merge.Any(c => c.Name == WaitingToMerge))
-        {
-            merge.Insert(0, new PipelineSubStep(WaitingToMerge, DotState.Done));
+            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = AttemptFor(liveStage), Round = liveRound });
         }
 
         // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
-        // a new attempt starts again at Implementer 1, so the chips of an earlier attempt do not count here.
-        foreach (var (stage, defaults) in DefaultChips)
+        // a new attempt starts again at the first Build chip, so the chips of an earlier attempt do not count here.
+        foreach (var stage in DefaultStages)
         {
+            var defaults = DefaultsOf(stage, shape, byPool, testFirst).ToList();
             var list = Latest(stage);
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
-            var reached = list.Count == 0 ? -1 : list.Max(c => Array.IndexOf(defaults, Slot(Base(c.Name))));
+            var reached = list.Count == 0 ? -1 : list.Max(c => defaults.IndexOf(Slot(Base(c.Name), implName)));
             chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n))
                 .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = AttemptFor(stage) }));
         }
 
-        chips[Verify].AddRange(VerifyChips(labels, verifyDue));
+        chips[Verify].AddRange(VerifyChips(labels, verifyDue, shape));
 
         // A step of Build, Review or Approve that failed and was not run again successfully (the latest chip of that name is a
         // problem) makes that step the problem step and keeps Merge pending: the work never reached the merge (task 626, owner 2 Dec).
@@ -170,8 +216,9 @@ public static class PipelineLiveSteps
             : stage == Merge && anyProblem ? DotState.Pending
             : null;
 
-        // Verify reads the labels, which the caller must give; without them the card's own chips stay.
-        return ChipStages.Where(s => s != Verify || labels is not null)
+        // Verify reads the labels, which the caller must give; without them the card's own chips stay. A project that verifies nothing has no Verify,
+        // and Spec is listed only when the project has it.
+        return ChipStages.Where(s => (s != Verify || (labels is not null && shape.HasVerify)) && (s != PipelineDisplaySteps.Spec || shape.Spec))
             .Select(s => new PipelineStage(PipelineDisplaySteps.NameOf(s)!, StateFor(s), chips[s], s)).ToList();
     }
 
@@ -187,22 +234,24 @@ public static class PipelineLiveSteps
     /// <summary>The role map lives in Core: <see cref="PipelineDisplaySteps.IdOf"/> reads a role name like any stored stage name.</summary>
     private static string? StageOf(string role) => PipelineDisplaySteps.IdOf(role);
 
-    private static PipelineSubStep Chip(AgentRunRecord run)
+    private static PipelineSubStep Chip(AgentRunRecord run, string implName, bool needsFix)
     {
         var name = run.Role switch
         {
             AgentRunRoles.Triage => "Triage",
             AgentRunRoles.Spec => "Spec",
-            AgentRunRoles.Setup => "Setup",
-            AgentRunRoles.RedTest => "Red Test",
-            AgentRunRoles.Implementer => $"Implementer {run.Round ?? 1}",
-            AgentRunRoles.Reviewer => $"Review {run.Round ?? 1}",
-            AgentRunRoles.SecondOpinion => "Second opinion",
-            AgentRunRoles.Conflicts => "Conflicts",
-            AgentRunRoles.GoalCheck => $"Goal check {run.Round ?? 1}",
+            AgentRunRoles.Setup => Setup,
+            AgentRunRoles.RedTest => RedTest,
+            AgentRunRoles.Implementer => implName,
+            AgentRunRoles.GreenTest => GreenTest,
+            // The reviewer's verdict: a round the next implementer round followed asked for a fix; a round that passed approved.
+            AgentRunRoles.Reviewer => run.Running || run.Succeeded != true ? ReviewName : needsFix ? NeedsFix : Approved,
+            AgentRunRoles.SecondOpinion => SecondOpinion,
+            AgentRunRoles.Conflicts => Conflicts,
+            AgentRunRoles.GoalCheck => GoalCheck,
             AgentRunRoles.Gate => "Gate",
-            AgentRunRoles.Publish => "Publish",
-            AgentRunRoles.Merge => MergeIntoPoolBranch,
+            AgentRunRoles.Publish => DraftPr,
+            AgentRunRoles.Merge => PoolBranch,
             AgentRunRoles.Master => "Pool master",
             _ => run.Role,
         };
@@ -284,29 +333,30 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>
-    private static (string? Stage, string Name) SlotChip(string stage) => stage switch
+    private static (string? Stage, string Name, int? Round) SlotChip(string stage, string implName) => stage switch
     {
-        PoolStages.Triage => (Triage, "Triage"),
-        PoolStages.Spec => (PipelineDisplaySteps.Spec, "Spec"),
-        PoolStages.Implementer => (Build, "Implementer 1"),
-        _ when SliceOf(stage) is { } slice => (Build, "Implementer (" + slice + ")"),
-        PoolStages.Gate => (Approve, "Gate"),
-        PoolStages.MergeWait => (Merge, WaitingToMerge),
-        PoolStages.Merging => (Merge, MergeIntoPoolBranch),
-        _ when stage.StartsWith("reviewer round ", StringComparison.Ordinal) => (Review, "Review " + stage["reviewer round ".Length..]),
+        PoolStages.Triage => (Triage, "Triage", null),
+        PoolStages.Spec => (PipelineDisplaySteps.Spec, "Spec", null),
+        PoolStages.Implementer => (Build, implName, 1),
+        _ when SliceOf(stage) is { } slice => (Build, implName + " (" + slice + ")", 1),
+        PoolStages.Gate => (Approve, "Gate", null),
+        PoolStages.MergeWait => (Merge, PoolBranch, null),
+        PoolStages.Merging => (Merge, PoolBranch, null),
+        _ when stage.StartsWith("reviewer round ", StringComparison.Ordinal) => (Review, ReviewName, int.TryParse(stage["reviewer round ".Length..], out var n) ? n : null),
         // A stage written with an old step name reads as the step it is now.
-        _ when PipelineDisplaySteps.IdOf(stage) is { } id && DefaultChips.TryGetValue(id, out var chips) => (id, chips[0]),
-        _ => (null, stage),
+        _ when PipelineDisplaySteps.IdOf(stage) is { } id && DefaultChips.TryGetValue(id, out var chips) => (id, chips[0], null),
+        _ => (null, stage, null),
     };
 
     /// <summary>"slice K of N: title" of a slot stage written by <see cref="PoolStages.Slice"/>, or null for any other stage.</summary>
     private static string? SliceOf(string? stage) =>
         stage is not null && stage.StartsWith(PoolStages.Implementer + ", slice ", StringComparison.Ordinal) ? stage[(PoolStages.Implementer.Length + 2)..] : null;
 
-    /// <summary>The default chip a stored chip stands for: every implementer round for "Implementer 1", every review for "Review 1".</summary>
-    private static string Slot(string name) =>
-        name.StartsWith("Implementer ", StringComparison.Ordinal) || name == "Conflicts" ? "Implementer 1"
-        : name.StartsWith("Review ", StringComparison.Ordinal) ? "Review 1"
+    /// <summary>The default chip a stored chip stands for: a conflict round is a fix round, every review verdict is the review, a passed gate is its checks.</summary>
+    private static string Slot(string name, string implName) =>
+        name == Conflicts || name.StartsWith(implName + " (", StringComparison.Ordinal) ? implName
+        : name is NeedsFix or Approved ? ReviewName
+        : name == "Gate" ? Paths // a gate that is running, stopped or failed stands for all of its checks: only the draft pull request is still ahead
         : name;
 
     /// <summary>A chip name without its attempt suffix: "Gate" for "Gate (attempt 2)".</summary>

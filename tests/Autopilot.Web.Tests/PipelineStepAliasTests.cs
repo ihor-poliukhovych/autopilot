@@ -38,7 +38,7 @@ public sealed class PipelineStepAliasTests
 
     [Theory]
     [InlineData("Qualify", "Triage", "Triage")]
-    [InlineData("Implement", "Build", "Implementer 1")]
+    [InlineData("Implement", "Build", "Code")]
     public void A_slot_stage_with_an_old_name_runs_under_the_new_step(string stored, string step, string chip)
     {
         var slot = new PoolSlot("7", "running", "slot 1", T0, stored, 1, T0);
