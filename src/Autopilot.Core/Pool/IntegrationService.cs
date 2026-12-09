@@ -1088,7 +1088,7 @@ public sealed class IntegrationService(
 
     /// <summary>
     /// The person-triggered merge of the final PR, bound to the commit the person reviewed. It refuses when no review
-    /// is recorded or when the branch (or the PR) has moved since, and otherwise runs <c>gh pr merge</c> with
+    /// is recorded or when the branch (or the PR) has moved since, and otherwise marks a draft PR ready (<c>gh pr ready</c>) and runs <c>gh pr merge</c> with
     /// <c>--match-head-commit</c>, so GitHub also refuses if the head moves after this check.
     /// </summary>
     public async Task<FinalMergeResult> MergeFinalPrAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run, CancellationToken ct)
@@ -1120,6 +1120,18 @@ public sealed class IntegrationService(
             return new FinalMergeResult(false,
                 $"The integration branch changed since you reviewed it: you looked at {Short(reviewed)}, it is now at {Short(moved)}. "
                 + $"Nothing was merged. Review the new commits again (\"pool integration review{CommandSuffix}\"), then merge.");
+        }
+
+        // The final PR is opened as a draft and GitHub refuses to merge a draft, so mark it ready first. This runs only
+        // after the head check above, so a moved head is refused before anything changes on the PR.
+        var draft = await runner("gh", ["pr", "view", info.FinalPrUrl, "--json", "isDraft", "--jq", ".isDraft"], ct).ConfigureAwait(false);
+        if (draft.Succeeded && string.Equals(draft.StandardOutput.Trim(), "true", StringComparison.OrdinalIgnoreCase))
+        {
+            var ready = await runner("gh", ["pr", "ready", info.FinalPrUrl], ct).ConfigureAwait(false);
+            if (!ready.Succeeded)
+            {
+                return new FinalMergeResult(false, $"The final PR is still a draft and gh could not mark it ready: {ready.StandardError.Trim()} Nothing was merged. Run \"gh pr ready {info.FinalPrUrl}\" yourself, then merge again.");
+            }
         }
 
         var merge = await runner("gh", ["pr", "merge", info.FinalPrUrl, "--merge", "--match-head-commit", reviewed], ct).ConfigureAwait(false);
