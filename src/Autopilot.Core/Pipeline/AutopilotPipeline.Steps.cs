@@ -1037,7 +1037,7 @@ public sealed partial class AutopilotPipeline
                 ? [.. fix.Review ? run.Review!.Findings : [], .. fix.AcceptanceGaps ?? []]
                 : null;
             var failure = fix.FailedCheck is { } name
-                ? new PromptLibrary.CheckFailure(name, TailOf(input.Tests.Log))
+                ? new PromptLibrary.CheckFailure(name, fix.BuildFailed ? TailOf(input.Tests.Log) : GateFix.TestFailureOutput(input.Tests, TailOf(input.Tests.Log)))
                 : null;
             if (failure is not null)
             {

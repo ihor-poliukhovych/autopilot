@@ -95,6 +95,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             WaitStarted = before.WaitStarted,
             TestNamesBefore = before.TestNames,
             TestNamesAfter = after.TestNames,
+            FailedTestsBefore = before.Counts.FailedNames,
+            FailedTestsAfter = after.Counts.FailedNames,
             // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.
             AddedTests = cutOff ? null : Without(after.TestNames, before.TestNames),
             RemovedTests = cutOff ? null : Without(before.TestNames, after.TestNames),
@@ -436,7 +438,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             return null;
         }
 
-        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames };
+        var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames, FailedNames = cached.FailedNames };
         log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
         return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
@@ -470,7 +472,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         var file = CacheFile(tree, testKey);
         var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
             run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
-        { TestNames = run.Counts.Names };
+        { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames };
         if (WriteCache(file, entry))
         {
             log.AppendLine($"-> {what} result cached in {file}");
@@ -536,6 +538,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     {
         /// <summary>The names of the tests that ran (ADR 0088); null when they were not readable.</summary>
         public IReadOnlyList<string>? TestNames { get; init; }
+
+        /// <summary>The names of the failed tests; null when unknown, as in an entry written before they were stored.</summary>
+        public IReadOnlyList<string>? FailedNames { get; init; }
     }
 
     /// <summary>
@@ -655,8 +660,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                     var flaky = await RetryFailedAsync(label, results, started, counts, log, InCheckout(path), ct).ConfigureAwait(false);
                     if (flaky.Count > 0)
                     {
-                        return new CheckoutRun(true, true, counts with { Failed = 0 }, build, test, testCommand, Plan: plan, FlakyTests: flaky);
+                        return new CheckoutRun(true, true, counts with { Failed = 0, FailedNames = [] }, build, test, testCommand, Plan: plan, FlakyTests: flaky);
                     }
+                }
+
+                // A chained command stops at its first failing part, and an aborted run did not reach every test: the
+                // failed names are then not all the failures, so they count as unknown.
+                if (!test.Succeeded && (config.Commands.Test.Contains("&&", StringComparison.Ordinal) || IsAborted(test)))
+                {
+                    counts = counts with { FailedNames = null };
                 }
 
                 return new CheckoutRun(true, test.Succeeded, counts, build, test, testCommand, Plan: plan);
@@ -671,6 +683,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
         }
     }
+
+    private static bool IsAborted(ProcessResult test) => test.Output.Contains("Test Run Aborted", StringComparison.Ordinal);
 
     /// <summary>Most failed tests run again before a failure counts; more than this is not timing noise.</summary>
     public const int MaxRetriedTests = 10;
@@ -836,6 +850,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         int files = 0, total = 0, skipped = 0, failed = 0;
         var names = new SortedSet<string>(StringComparer.Ordinal);
         var namesComplete = true;
+        var failedNames = new SortedSet<string>(StringComparer.Ordinal);
+        var failedComplete = true;
         var succeeded = true;
         ProcessResult? last = null;
         var ran = 0;
@@ -864,6 +880,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             succeeded &= test.Succeeded;
             var counts = ReadCounts(folder, started, log);
             TrxCounts.Collect(names, ref namesComplete, counts);
+            TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
+            // A project that failed without a failed test (crash), or was aborted, has failures nobody can name.
+            failedComplete &= test.Succeeded || (counts.Failed > 0 && !IsAborted(test));
             files += counts.Files;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -879,7 +898,11 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         // No project to run here (the base of a brand new test project): zero tests, counted.
         var found = ran == 0 || files > 0;
         var summed = ran == 0 ? new TrxCounts(1, 0, 0, 0) { Names = [] }
-            : new TrxCounts(found ? files : 0, total, skipped, failed) { Names = namesComplete && found ? [.. names] : null };
+            : new TrxCounts(found ? files : 0, total, skipped, failed)
+            {
+                Names = namesComplete && found ? [.. names] : null,
+                FailedNames = failedComplete && found ? [.. failedNames] : null,
+            };
         return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan);
     }

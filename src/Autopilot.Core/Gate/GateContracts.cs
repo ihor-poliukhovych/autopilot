@@ -51,6 +51,12 @@ public sealed record TestFacts(
     /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
     public IReadOnlyList<string>? TestNamesAfter { get; init; }
 
+    /// <summary>The tests that failed on the base; null when their names are unknown.</summary>
+    public IReadOnlyList<string>? FailedTestsBefore { get; init; }
+
+    /// <summary>The tests that failed on the branch; null when their names are unknown.</summary>
+    public IReadOnlyList<string>? FailedTestsAfter { get; init; }
+
     /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
     public IReadOnlyList<string>? AddedTests { get; init; }
 

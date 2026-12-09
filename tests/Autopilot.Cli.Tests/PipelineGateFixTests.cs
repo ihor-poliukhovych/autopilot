@@ -22,6 +22,9 @@ public sealed class PipelineGateFixTests
         /// <summary>The gate reports failing tests until the implementer has run this many more times.</summary>
         public int TestsFailUntilImplementerRun { get; set; }
 
+        /// <summary>The base fails this test; while the branch's tests fail, it fails it and one of its own.</summary>
+        public string? BaseFailure { get; set; }
+
         /// <summary>The gate reports a size failure (it can never be fixed in a round).</summary>
         public bool SizeFails { get; set; }
 
@@ -80,6 +83,17 @@ public sealed class PipelineGateFixTests
             if (world.Waited > TimeSpan.Zero)
             {
                 facts = facts with { Waited = world.Waited, WaitStarted = WaitStarted };
+            }
+
+            if (world.BaseFailure is { } onBase)
+            {
+                facts = facts with
+                {
+                    Log = $"FAILED {onBase}\n{facts.Log}",
+                    FailedTestsBefore = [onBase],
+                    FailedTestsAfter = testsFail ? [onBase, "Calc.Tests.Add"] : [onBase],
+                    TestsSucceeded = false,
+                };
             }
 
             return Task.FromResult(new GateInput([], facts, evidence));
@@ -223,6 +237,20 @@ public sealed class PipelineGateFixTests
         Assert.Contains("The test command failed", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.Contains("expected 5 but got 4", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.Equal("fixed-after-tests", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
+    }
+
+    [Fact]
+    public async Task The_fix_round_gets_only_the_failures_the_base_does_not_have()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { TestsFailUntilImplementerRun = 2, BaseFailure = "Old.Tests.AlreadyBroken", RealGate = true });
+        using var _ = repo;
+
+        await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "gate"], world.Events);
+        Assert.Contains("Calc.Tests.Add", world.ImplementerPrompts[1], StringComparison.Ordinal);
+        Assert.DoesNotContain("Old.Tests.AlreadyBroken", world.ImplementerPrompts[1], StringComparison.Ordinal);
+        Assert.Contains("out of scope", world.ImplementerPrompts[1], StringComparison.Ordinal);
     }
 
     [Fact]

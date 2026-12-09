@@ -35,6 +35,18 @@ public sealed class TrxFailedTestsTests : IDisposable
     }
 
     [Fact]
+    public void Failed_names_for_the_base_comparison_keep_theory_arguments_and_are_unknown_when_a_failure_is_not_named()
+    {
+        WriteTrx("a.trx", ("A.Tests.Two.Case(x: 1)", "Failed"), ("A.Tests.One.Fine", "Passed"));
+
+        Assert.Equal(["A.Tests.Two.Case(x: 1)"], TrxTestCounts.Read(_folder, DateTime.MinValue).FailedNames!);
+
+        // The counters of this file say one test failed, and no result names it.
+        WriteTrx("b.trx", ("A.Tests.One.Other", "Passed"));
+        Assert.Null(TrxTestCounts.Read(_folder, DateTime.MinValue).FailedNames);
+    }
+
+    [Fact]
     public void Trx_files_older_than_the_run_are_not_read()
     {
         WriteTrx("old.trx", ("A.Tests.One.Slow", "Failed"));

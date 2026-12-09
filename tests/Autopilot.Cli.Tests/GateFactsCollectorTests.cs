@@ -551,7 +551,15 @@ public sealed class GateFactsCollectorTests
         // An entry without names, as one written for a report that carries none.
         var file = Path.Combine(cache.Path, GateFactsCollector.BaseCacheKey(await repo.Git.GetTreeAsync(baseCommit), "echo built", "dotnet test", "1") + ".json");
         var entry = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        // The failed names are stored and read back.
+        Assert.Empty(entry["failedNames"]!.AsArray());
+        entry["failedNames"] = new System.Text.Json.Nodes.JsonArray("A.Kept");
+        File.WriteAllText(file, entry.ToJsonString());
+        var failing = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        Assert.Equal(["A.Kept"], failing.Tests.FailedTestsBefore!);
+
         Assert.True(entry.Remove("testNames"));
+        Assert.True(entry.Remove("failedNames"));
         File.WriteAllText(file, entry.ToJsonString());
 
         var unnamed = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
@@ -559,6 +567,7 @@ public sealed class GateFactsCollectorTests
         Assert.Contains("reused the cached result", unnamed.Tests.Log, StringComparison.Ordinal);
         Assert.Null(unnamed.Tests.AddedTests);
         Assert.Null(unnamed.Tests.RemovedTests);
+        Assert.Null(unnamed.Tests.FailedTestsBefore);
         var table = Autopilot.Core.Local.GateReport.Create(unnamed, MergeGate.Evaluate(unnamed, config), config).FactsTable();
         Assert.Contains("| Tests added | unknown |", table);
         Assert.Contains("| Tests removed | unknown |", table);

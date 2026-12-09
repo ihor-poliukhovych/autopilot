@@ -66,6 +66,8 @@ public static class TestReportCounts
         int files = 0, total = 0, skipped = 0, failed = 0;
         var names = new SortedSet<string>(StringComparer.Ordinal);
         var complete = true;
+        var failedNames = new SortedSet<string>(StringComparer.Ordinal);
+        var failedComplete = true;
         foreach (var file in Files(root, patterns))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -89,13 +91,18 @@ public static class TestReportCounts
             }
 
             TrxCounts.Collect(names, ref complete, counts);
+            TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
             failed += counts.Failed;
         }
 
-        return new TrxCounts(files, total, skipped, failed) { Names = complete && files > 0 ? [.. names] : null };
+        return new TrxCounts(files, total, skipped, failed)
+        {
+            Names = complete && files > 0 ? [.. names] : null,
+            FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
+        };
     }
 
     /// <summary>
@@ -171,6 +178,8 @@ public static class TestReportCounts
         }
 
         var names = new SortedSet<string>(StringComparer.Ordinal);
+        var failedNames = new SortedSet<string>(StringComparer.Ordinal);
+        var unnamedFailure = false;
         foreach (var testCase in cases)
         {
             var caseName = testCase.Attribute("name")?.Value;
@@ -179,9 +188,25 @@ public static class TestReportCounts
             {
                 names.Add(string.IsNullOrWhiteSpace(className) ? caseName.Trim() : $"{className.Trim()}.{caseName.Trim()}");
             }
+
+            if (testCase.Elements().Any(e => e.Name.LocalName is "failure" or "error"))
+            {
+                if (string.IsNullOrWhiteSpace(caseName))
+                {
+                    unnamedFailure = true;
+                }
+                else
+                {
+                    failedNames.Add(string.IsNullOrWhiteSpace(className) ? caseName.Trim() : $"{className.Trim()}.{caseName.Trim()}");
+                }
+            }
         }
 
-        return new TrxCounts(1, cases.Count, skipped, failed) { Names = names.Count > 0 || cases.Count == 0 ? [.. names] : null };
+        return new TrxCounts(1, cases.Count, skipped, failed)
+        {
+            Names = names.Count > 0 || cases.Count == 0 ? [.. names] : null,
+            FailedNames = unnamedFailure ? null : [.. failedNames],
+        };
     }
 
     private static TrxCounts? ReadJestJson(string path, string name, bool tolerant)
