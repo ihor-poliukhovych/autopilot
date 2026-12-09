@@ -317,6 +317,24 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT note FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i ORDER BY id", ("$k", projectKey), ("$i", workItemId));
     }
 
+    /// <summary>
+    /// The start of a note that is an answer of the pool master to a triage question (<c>MasterGuard.AnswerLine</c> writes
+    /// it). The other notes (a failed carry, a self-check, a retry hint) are not answers. Notes have no kind column, so an
+    /// answer is recognised by this start, which also holds for notes written before this was used.
+    /// </summary>
+    public const string AnswerNotePrefix = "Answer:";
+
+    /// <summary>When the answers kept for a task as notes were written, oldest first.</summary>
+    public IReadOnlyList<DateTimeOffset> AnswerNoteTimes(string workItemId)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => (Note: r.GetString(0), At: Db.ParseStamp(r.GetString(1))),
+                "SELECT note, created_at FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i ORDER BY id", ("$k", projectKey), ("$i", workItemId))
+            .Where(n => n.Note.StartsWith(AnswerNotePrefix, StringComparison.Ordinal))
+            .Select(n => n.At)
+            .ToList();
+    }
+
     /// <summary>Stores a regression link for a task whose merge was undone or whose check after the merge failed (task 681). It only records.</summary>
     public bool RecordRegression(string workItemId, string kind) =>
         new Runs.RegressionStore(workspace, projectKey).Record(workItemId, kind);

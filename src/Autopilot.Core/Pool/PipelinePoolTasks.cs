@@ -91,14 +91,18 @@ public sealed class PipelinePoolTasks(
             return new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.");
         }
 
-        // A needs-human answer often says "this code does not exist yet". When the integration branch has moved
-        // since that triage, the code may be there now, so the answer is not current: triage again.
+        // A needs-human result often says "this code does not exist yet". When the branch the code is read from has
+        // moved since that triage, the code may be there now, so the result is not current: triage again.
+        // Not when the question was answered after the triage (the answer is newer than the result).
+        var readBranch = integration?.CurrentBranch();
         if (record.Result.Label == TriageLabel.NeedsHuman && git is not null
             && await triage.LoadBaseCommitAsync(workItemId, ct).ConfigureAwait(false) is { Length: > 0 } triagedAt
-            && await git.ResolveBranchAsync(integration?.CurrentBranch() ?? config.BaseBranch, ct).ConfigureAwait(false) is { } head
-            && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase))
+            && await git.ResolveBranchAsync(readBranch ?? config.BaseBranch, ct).ConfigureAwait(false) is { } head
+            && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase)
+            && !AnsweredAfter(workItemId, record.TriagedAt))
         {
-            return new PoolTriage(PoolTriageState.Missing, "The integration branch moved since the task was triaged.");
+            return new PoolTriage(PoolTriageState.Missing,
+                $"The {(readBranch is null ? "base" : "integration")} branch moved since the task was triaged.");
         }
 
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
@@ -108,6 +112,12 @@ public sealed class PipelinePoolTasks(
             Recommended = record.Result.Recommended,
         };
     }
+
+    // The pool master answered the question of a tracker task after the triage: the pool keeps such an answer as a
+    // note with its time. Other notes (a failed carry, a self-check, a retry hint) are not answers. (An answer written into a workspace task changes its text, which already
+    // makes the triage out of date.)
+    private bool AnsweredAfter(string workItemId, DateTimeOffset triagedAt) =>
+        state is not null && state.AnswerNoteTimes(workItemId).Any(at => at > triagedAt);
 
     public async Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) =>
         await Evidence().CollectAsync(workItemId, RunFolder(workItemId), ct).ConfigureAwait(false);
