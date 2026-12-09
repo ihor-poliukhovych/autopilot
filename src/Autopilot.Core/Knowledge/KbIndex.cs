@@ -67,8 +67,11 @@ public static class KbIndex
         return heading.Length > 0;
     }
 
-    /// <summary>Indexes added or changed files, removes deleted ones. <paramref name="force"/> rebuilds everything.</summary>
-    public static KbIndexResult Build(string projectRoot, string dbPath, string? kbPath = null, bool force = false, string? workspaceRoot = null)
+    /// <summary>
+    /// Indexes added or changed files, removes deleted ones. <paramref name="force"/> rebuilds everything.
+    /// <paramref name="extraEntries"/> are entries that do not live in the project (the home entries, ADR 0129): their text is the entry body.
+    /// </summary>
+    public static KbIndexResult Build(string projectRoot, string dbPath, string? kbPath = null, bool force = false, string? workspaceRoot = null, IReadOnlyList<KbEntry>? extraEntries = null)
     {
         var root = Path.GetFullPath(projectRoot);
         var entries = KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath).Entries;
@@ -91,13 +94,21 @@ public static class KbIndex
 
         int indexed = 0, skipped = 0;
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var entry in entries)
+        var extra = extraEntries ?? [];
+        foreach (var entry in entries.Concat(extra))
         {
             if (!seen.Add(entry.Path)) continue;
             string content;
-            var file = overlay is not null && File.Exists(Path.Combine(overlay, entry.Path)) ? Path.Combine(overlay, entry.Path) : Path.Combine(root, entry.Path);
-            try { content = File.ReadAllText(file); }
-            catch { seen.Remove(entry.Path); continue; }
+            if (extra.Contains(entry))
+            {
+                content = entry.Body;
+            }
+            else
+            {
+                var file = overlay is not null && File.Exists(Path.Combine(overlay, entry.Path)) ? Path.Combine(overlay, entry.Path) : Path.Combine(root, entry.Path);
+                try { content = File.ReadAllText(file); }
+                catch { seen.Remove(entry.Path); continue; }
+            }
 
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(entry.Kind + "\0" + content)));
             if (known.TryGetValue(entry.Path, out var old) && old == hash)
