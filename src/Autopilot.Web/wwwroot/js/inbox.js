@@ -4,6 +4,7 @@ import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountL
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
 import { addSignInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
+import { poolStateOf } from './pipeline.js';
 import { segmented } from './buttons.js';
 import { renderMarkdownNodes } from './markdown.js';
 
@@ -136,6 +137,25 @@ export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update'];
 
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
 
+const tasksText = n => `${n} ${n === 1 ? 'task' : 'tasks'}`;
+
+/** What the pool is doing (#959), from GET pool/status: the dot (none when unknown), the state's words and the count. */
+function poolLineOf(status) {
+  const queued = status?.queue?.length ?? 0;
+  switch (poolStateOf(status)) {
+    case 'running': {
+      const running = (status.slots || []).filter(s => s.state === 'running').length;
+      return { dot: 'dot now', state: 'The pool is running.', why: `${tasksText(running)} in progress, ${queued} queued.` };
+    }
+    case 'stopped':
+      return { dot: 'dot', state: 'The pool is idle.', why: queued ? `${tasksText(queued)} ${queued === 1 ? 'waits' : 'wait'} in its queue.` : 'Its queue is empty.' };
+    case 'paused':
+      return { dot: 'dot paused', state: 'The pool is paused.', why: 'Nothing runs until it runs again.' };
+    default:
+      return { dot: null, state: null, why: 'The state of the pool could not be read.' };
+  }
+}
+
 export async function render({ view, key }) {
   let items = [];
   let answered = [];
@@ -186,6 +206,14 @@ export async function render({ view, key }) {
   const waitsBody = h('div', {}, waitsList);
   let listShown = true;
   let shown = [];             // the rows the list shows now, in order
+  // The "Nothing waits for you" state is built once and stays in place: a refresh that re-added it, or rewrote an
+  // unchanged pool line, would make a screen reader announce the line again.
+  let poolStatus = null;
+  let poolSig = '';
+  let nothingShown = false;
+  const poolLine = h('p', { class: 'inbox-pool', role: 'status', 'data-part': 'pool-state' });
+  const nothingWaits = emptyState('Questions for you and tasks the pool parked show up here.', null, 'Nothing waits for you', { icon: false });
+  nothingWaits.append(poolLine, h('a', { class: 'bt', href: `#/p/${encodeURIComponent(key)}/pool`, 'data-action': 'open-pool' }, 'Open pool'));
   const answeredCount = h('span', { class: 'n' });
   const answeredBody = h('div', { class: 'dec-list' });
   let waitsSection = null;
@@ -197,11 +225,13 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou, nextPool] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
       get(`${base(key)}/inbox/master-review`).catch(() => review),
       get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals),
-      get(releaseUrl(key, `${base(key)}/inbox/for-you`)).catch(() => forYou)]);
+      get(releaseUrl(key, `${base(key)}/inbox/for-you`)).catch(() => forYou),
+      get(`${base(key)}/pool/status`).catch(() => null)]);
     if (stopped) return;
+    poolStatus = nextPool;
     forYou = Array.isArray(nextForYou) ? nextForYou : [];
     items = nextItems || [];
     answered = nextAnswered || [];
@@ -399,17 +429,30 @@ export async function render({ view, key }) {
     target?.focus?.();
   }
 
+  function paintPoolLine() {
+    const line = poolLineOf(poolStatus);
+    const sig = JSON.stringify(line);
+    if (sig === poolSig) return;
+    poolSig = sig;
+    put(clear(poolLine),
+      line.dot ? h('span', { class: line.dot, 'aria-hidden': 'true' }) : null,
+      line.state ? h('b', {}, line.state) : null,
+      h('span', { class: 'why' }, line.why));
+  }
+
   function paintWaits(list) {
     if (!list.length) {
+      rows.clear(); shown = []; listShown = false;
       if (items.length) {
-        rows.clear(); shown = []; listShown = false;
+        nothingShown = false;
         clear(waitsBody).append(emptyState(filter === 'parked' ? 'No parked task waits for you.' : 'No open question waits for you.', null, 'Nothing here'));
         return;
       }
-      rows.clear(); shown = []; listShown = false;
-      clear(waitsBody).append(emptyState('Questions for you and tasks the pool parked show up here.', null, 'Nothing waits for you'));
+      paintPoolLine();
+      if (!nothingShown) { clear(waitsBody).append(nothingWaits); nothingShown = true; }
       return;
     }
+    nothingShown = false;
     if (!listShown) { clear(waitsBody).append(waitsList); listShown = true; }
     const now = Date.now();
     const next = list.map(item => {

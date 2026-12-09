@@ -823,6 +823,98 @@ public sealed class InboxPageTests
         Assert.StartsWith("Already handled", v.GetProperty("toast").GetString(), StringComparison.Ordinal);
     }
 
+    private const string PoolApi = """
+        export const calls = [];
+        export const server = { items: [], pool: null };
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.endsWith('/pool/status')) { if (!server.pool) throw new Error('No status.'); return server.pool; }
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return server.items;
+          return {};
+        };
+        export const post = async () => ({});
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void Nothing_waits_says_what_the_pool_is_doing_with_a_link_to_the_Pool_page()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const timer = intervals.find(t => t.live && t.ms === 10000);
+            const line = () => find(view, e => e.attrs['data-part'] === 'pool-state')[0] ?? null;
+            const links = () => find(view, e => e.attrs['data-action'] === 'open-pool').map(e => [e.tag, text(e), e.attrs.href, e.className]);
+            const read = async (pool, items = []) => { api.server.pool = pool; api.server.items = items; await timer.fn(); await flush(); };
+            const seen = async (pool) => {
+              await read(pool);
+              return { text: text(line()), dot: find(line(), e => has(e, 'dot')).map(e => e.className), role: line().attrs.role, links: links() };
+            };
+            const slots = [{ state: 'running' }, { state: 'idle' }];
+            const out = {};
+            out.first = { text: text(line()), links: links() };
+            out.running = await seen({ status: 'Running', slots, queue: [1, 2, 3] });
+            const kept = line().kids[0];
+            await read({ status: 'Running', slots, queue: [4, 5, 6] });
+            out.notRewritten = line().kids[0] === kept;
+            out.busy = await seen({ status: 'Stopped', busy: true, slots: [], queue: [] });
+            out.empty = await seen({ status: 'Stopped', queue: [] });
+            out.one = await seen({ status: 'Stopped', queue: [1] });
+            out.two = await seen({ status: 'Stopped', queue: [1, 2] });
+            out.paused = await seen({ status: 'Running', pause: {}, queue: [1] });
+            out.unknown = await seen(null);
+            const waiting = [{ kind: 'sync', id: 'sync', title: 'Sync', createdAt: '2026-12-01T02:00:00Z', parkReason: 'Failing', question: null }];
+            await read({ status: 'Stopped', queue: [] }, waiting);
+            out.waiting = { line: line() !== null, links: links().filter(l => l[3] === 'bt').length };
+            out.filtered = [];
+            for (const value of ['parked', 'questions']) {
+              find(view, e => has(e, 'bt-seg-item') && e.attrs['data-value'] === value)[0].listeners.click();
+              out.filtered.push({ nothingHere: text(view).includes('Nothing here'), line: line() !== null, links: links().length });
+            }
+            out.heading = (await (async () => { find(view, e => has(e, 'bt-seg-item') && e.attrs['data-value'] === 'waits')[0].listeners.click(); await read(null); return text(find(view, e => has(e, 'empty'))[0]); })());
+            stop();
+            console.log(JSON.stringify(out));
+            """, PoolApi);
+        if (r is not { } v) return;
+        string Line(string name) => v.GetProperty(name).GetProperty("text").GetString()!.Replace(" ", "", StringComparison.Ordinal);
+        string[] Dot(string name) => v.GetProperty(name).GetProperty("dot").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        void Says(string name, string expected) => Assert.Equal(expected.Replace(" ", "", StringComparison.Ordinal), Line(name));
+
+        Says("first", "The state of the pool could not be read.");
+        Says("running", "The pool is running. 1 task in progress, 3 queued.");
+        Says("busy", "The pool is running. 0 tasks in progress, 0 queued.");
+        Says("empty", "The pool is idle. Its queue is empty.");
+        Says("one", "The pool is idle. 1 task waits in its queue.");
+        Says("two", "The pool is idle. 2 tasks wait in its queue.");
+        Says("paused", "The pool is paused. Nothing runs until it runs again.");
+        Says("unknown", "The state of the pool could not be read.");
+        Assert.Equal(["dot now"], Dot("running"));
+        Assert.Equal(["dot"], Dot("empty"));
+        Assert.Equal(["dot paused"], Dot("paused"));
+        Assert.Empty(Dot("unknown"));
+        Assert.Equal("status", v.GetProperty("running").GetProperty("role").GetString());
+        Assert.True(v.GetProperty("notRewritten").GetBoolean());
+        foreach (var name in new[] { "first", "running", "empty", "paused", "unknown" })
+        {
+            var link = Assert.Single(v.GetProperty(name).GetProperty("links").EnumerateArray());
+            Assert.Equal(["a", "Open pool", "#/p/k/pool", "bt"], link.EnumerateArray().Select(x => x.GetString()));
+        }
+
+        Assert.False(v.GetProperty("waiting").GetProperty("line").GetBoolean());
+        Assert.Equal(0, v.GetProperty("waiting").GetProperty("links").GetInt32());
+        var filtered = v.GetProperty("filtered").EnumerateArray().ToList();
+        Assert.Equal(2, filtered.Count);
+        foreach (var f in filtered)
+        {
+            Assert.True(f.GetProperty("nothingHere").GetBoolean());
+            Assert.False(f.GetProperty("line").GetBoolean());
+            Assert.Equal(0, f.GetProperty("links").GetInt32());
+        }
+
+        var heading = v.GetProperty("heading").GetString()!;
+        Assert.Contains("Nothing waits for you", heading, StringComparison.Ordinal);
+        Assert.Contains("Questions for you and tasks the pool parked show up here.", heading, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Only_save_the_answer_saves_without_continuing()
     {
