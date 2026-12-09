@@ -1115,10 +1115,15 @@ public static partial class DoctorCommand
         {
             using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher, projectRemote: config.Remote);
             var results = new List<CheckResult>();
+            if (ado.Settings.Auth == AzureDevOpsAuth.AzureCli)
+            {
+                results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: Azure CLI config folder", ado.Settings.AzureConfigDirDescription));
+            }
+
             if (forItems)
             {
                 // The work item source reads its own block; recordTriage lives there.
-                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote);
+                var itemSettings = AzureDevOpsSettings.FromModule(config.Modules.WorkItems, requireRepository: false, projectRemote: config.Remote, projectRoot: projectRoot);
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: triage results", itemSettings.RecordTriageDescription));
                 results.Add(new CheckResult(CheckStatus.Ok, $"{Name}: done states", itemSettings.DoneStatesDescription));
                 if (config.Sync.WriteBack.States.Any && itemSettings.StateMap.Count > 0)

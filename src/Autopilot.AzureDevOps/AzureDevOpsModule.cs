@@ -25,6 +25,9 @@ public sealed record AzureDevOpsModuleOptions
     /// comment of the <c>triaged</c> write-back rule is the only one (ADR 0137). Default true: a project without the setting is unchanged.
     /// </summary>
     public bool LegacyTriageComment { get; init; } = true;
+
+    /// <summary>True to read the token from the Azure CLI whatever the <c>auth</c> setting says (<c>autopilot ado mcp</c>).</summary>
+    public bool UseAzureCli { get; init; }
 }
 
 /// <summary>
@@ -113,13 +116,13 @@ public sealed class AzureDevOpsModule : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(branchPrefix);
         options ??= new AzureDevOpsModuleOptions();
 
-        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote) with { LegacyTriageComment = options.LegacyTriageComment };
+        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote, projectRoot) with { LegacyTriageComment = options.LegacyTriageComment };
         var http = options.Handler is null
             ? new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true)
             : new HttpClient(options.Handler, disposeHandler: false);
-        IAzureDevOpsTokenProvider tokens = options.Tokens ?? settings.Auth switch
+        IAzureDevOpsTokenProvider tokens = options.Tokens ?? (options.UseAzureCli ? AzureDevOpsAuth.AzureCli : settings.Auth) switch
         {
-            AzureDevOpsAuth.AzureCli => new AzureCliTokenProvider(),
+            AzureDevOpsAuth.AzureCli => new AzureCliTokenProvider(settings.AzureConfigDir),
             AzureDevOpsAuth.ServicePrincipal => new ServicePrincipalTokenProvider(
                 http, settings.TenantVariable, settings.ClientIdVariable, settings.ClientSecretVariable, options.EnvironmentLookup),
             _ => new EnvironmentTokenProvider(settings.TokenVariable, options.EnvironmentLookup),

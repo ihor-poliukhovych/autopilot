@@ -20,9 +20,10 @@ public static class AzureDevOpsMcpCommand
         {
             // Always the user's az login, whatever "auth" the project uses for the pool; tests may pass their own tokens.
             var moduleOptions = context.AzureDevOps ?? new AzureDevOpsModuleOptions();
+            // The project's azureConfigDir (if any) is applied by the module when it builds the provider.
             if (moduleOptions.Tokens is null)
             {
-                moduleOptions = moduleOptions with { Tokens = new AzureCliTokenProvider() };
+                moduleOptions = moduleOptions with { UseAzureCli = true };
             }
 
             // Nothing but the protocol may reach stdout, so the module never gets the real output writer.

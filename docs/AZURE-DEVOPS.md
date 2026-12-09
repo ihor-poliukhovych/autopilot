@@ -159,6 +159,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `tokenVariable` | no | `AUTOPILOT_ADO_PAT` | Name of the environment variable; must start with `AUTOPILOT_` |
 | `maxItems` | no | `50` | Most items the query may return for a run (1 to 500) |
 | `stateMap` | no | none | Work item state to move to at a step, for example `agent-ready=Active; needs-human=New; in-progress=Active; draft-pr=Resolved`. A step that is not listed changes no state; items already Closed, Done, Removed or Completed are never moved |
+| `azureConfigDir` | no | empty: the Azure CLI's default `~/.azure` | A folder for this project's own `az` sign-in (ADR 0141). An absolute path; a leading `~` is your home folder. It is passed as `AZURE_CONFIG_DIR` to every `az` run for the project (token, import, `autopilot ado mcp`). It must be outside the project folder. Sign in to it once: set `AZURE_CONFIG_DIR` to the folder, then run `az login`. `autopilot doctor` shows the folder in use for `"auth": "az"` |
 | `doneStates` | no | built-in: Closed, Done, Removed, Resolved, Completed | Work item states that mean the work is finished, as a list: `["Closed", "Removed", "Resolved"]`. An item in one of them is not listed as open, whatever the query returns; a list replaces the built-in one. See "Done states" below |
 
 Default query: open items of the project (state not Closed, Done or Removed) that have
