@@ -61,6 +61,19 @@ public sealed class TestReportCountsTests : IDisposable
     }
 
     [Fact]
+    public void Jest_json_names_and_statuses_of_the_tests_are_read_without_becoming_test_names()
+    {
+        Write("jest-results.json", "{\"numTotalTests\":2,\"numFailedTests\":1,\"testResults\":[{\"assertionResults\":[" +
+            "{\"fullName\":\"Foo says it\",\"title\":\"says it\",\"status\":\"passed\"}," +
+            "{\"fullName\":\"Foo breaks\",\"title\":\"breaks\",\"status\":\"failed\"},{\"title\":\"later\",\"status\":\"pending\"}]}]}");
+
+        var counts = Read();
+
+        Assert.Equal([new ReportedTest("Foo says it", "says it", false), new ReportedTest("Foo breaks", "breaks", true)], counts.Reported);
+        Assert.Null(counts.Names);
+    }
+
+    [Fact]
     public void Jest_json_is_read_into_total_skipped_and_failed()
     {
         Write("reports/jest.json", Jest);

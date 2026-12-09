@@ -120,6 +120,75 @@ public sealed class AtReportingTests
         Assert.Equal(AtStatus.Passed, result.Status);
     }
 
+    private static readonly IReadOnlyList<Autopilot.Core.Facts.ReportedTest> JestRun =
+    [
+        new("FooComponent says the page could not be loaded when the read fails, and logs nothing", "says the page could not be loaded when the read fails, and logs nothing", false),
+        new("FooComponent should show the item and log nothing when its details cannot be read", "should show the item and log nothing when its details cannot be read", true),
+    ];
+
+    // Jest test names are sentences: the details the reviewer wrote on real runs cite them as Jest prints them.
+    [Theory]
+    [InlineData("FooComponent > says the page could not be loaded when the read fails, and logs nothing (gate Jest run: 2/2 passed in libs/foo)")]
+    [InlineData("foo.component.spec.ts 'says the page could not be loaded when the read fails, and logs nothing'. It checks that nothing is logged.")]
+    public void A_passed_cited_by_its_jest_test_name_is_found_in_the_source(string detail)
+    {
+        const string source = "describe('FooComponent', () => { it('says the page could not be loaded when the read fails, and logs nothing', () => {}); });";
+
+        var result = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, detail), source, _ => false);
+
+        Assert.Equal(AtStatus.Passed, result.Status);
+    }
+
+    [Fact]
+    public void A_jest_test_name_that_is_nowhere_stays_not_covered()
+    {
+        var result = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, "FooComponent > invents a test that nobody wrote (1/1 passed)"), Diff, _ => false);
+
+        Assert.Equal(AtStatus.NotCovered, result.Status);
+    }
+
+    [Fact]
+    public void A_passed_whose_detail_names_a_test_of_the_gate_report_that_passed_is_covered()
+    {
+        var result = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, "FooComponent > says the page could not be loaded when the read fails, and logs nothing (2/2 passed)"), Diff, _ => false, JestRun);
+
+        Assert.Equal(AtStatus.Passed, result.Status);
+    }
+
+    [Fact]
+    public void The_status_must_be_the_one_the_report_has_for_the_test()
+    {
+        const string detail = "'should show the item and log nothing when its details cannot be read'";
+
+        var passed = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, detail), Diff, _ => false, JestRun);
+        var failed = AtVerifier.Verify("a", new AtResult("a", AtStatus.Failed, detail), Diff, _ => false, JestRun);
+
+        Assert.Equal(AtStatus.NotCovered, passed.Status);
+        Assert.Equal(AtStatus.Failed, failed.Status);
+    }
+
+    [Fact]
+    public void Resolve_with_the_gate_report_turns_a_not_covered_into_passed()
+    {
+        var review = new ReviewResult(ReviewVerdict.Approve, [], [new AtResult("first", AtStatus.Passed, "FooComponent > says the page could not be loaded when the read fails, and logs nothing (2/2 passed)")]);
+
+        var before = AtVerifier.Resolve(["first"], null, review, Diff, _ => false)!;
+        var after = AtVerifier.Resolve(["first"], null, review, Diff, _ => false, JestRun)!;
+
+        Assert.Equal(AtStatus.NotCovered, before[0].Status);
+        Assert.Equal(AtStatus.Passed, after[0].Status);
+    }
+
+    [Fact]
+    public void A_title_that_is_too_short_to_tell_tests_apart_is_not_matched_in_the_report()
+    {
+        IReadOnlyList<Autopilot.Core.Facts.ReportedTest> ran = [new("a b", "b", false)];
+
+        var result = AtVerifier.Verify("a", new AtResult("a", AtStatus.Passed, "the b test passed"), Diff, _ => false, ran);
+
+        Assert.Equal(AtStatus.NotCovered, result.Status);
+    }
+
     [Fact]
     public void Prose_words_in_a_detail_do_not_count_as_a_test_name()
     {

@@ -4,6 +4,9 @@ using System.Xml.Linq;
 
 namespace Autopilot.Core.Facts;
 
+/// <summary>A test of a report: its full name (describe and it text), its own title, and whether it failed.</summary>
+public sealed record ReportedTest(string FullName, string Title, bool Failed);
+
 /// <summary>Test counts summed over the TRX files of one test run.</summary>
 public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
 {
@@ -22,6 +25,12 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     /// without names, or failures it counts and does not name), never "none" for that.
     /// </summary>
     public IReadOnlyList<string>? FailedNames { get; init; }
+
+    /// <summary>
+    /// The tests of a Jest or Vitest report with their full name, title and status, for matching the acceptance tests a
+    /// reviewer cited by name. Unlike <see cref="Names"/> it does not feed the added or removed test rules. Null when unknown.
+    /// </summary>
+    public IReadOnlyList<ReportedTest>? Reported { get; init; }
 
     // The names are extra detail about the counts, not part of them: two results with the same counts are equal.
     public bool Equals(TrxCounts? other) =>

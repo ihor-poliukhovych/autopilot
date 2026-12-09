@@ -68,6 +68,7 @@ public static class TestReportCounts
         var complete = true;
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
+        var reported = new List<ReportedTest>();
         foreach (var file in Files(root, patterns))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -92,6 +93,11 @@ public static class TestReportCounts
 
             TrxCounts.Collect(names, ref complete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
+            if (counts.Reported is { } fromFile)
+            {
+                reported.AddRange(fromFile);
+            }
+
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -102,6 +108,7 @@ public static class TestReportCounts
         {
             Names = complete && files > 0 ? [.. names] : null,
             FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
+            Reported = reported.Count > 0 ? reported : null,
         };
     }
 
@@ -224,13 +231,51 @@ public static class TestReportCounts
 
             var skipped = Number(root, "numPendingTests") + Number(root, "numTodoTests");
             var failed = Number(root, "numFailedTests");
-            return new TrxCounts(1, total, skipped, failed);
+            return new TrxCounts(1, total, skipped, failed) { Reported = JestTests(root) };
         }
         catch (JsonException ex)
         {
             return tolerant ? null : throw new InvalidDataException($"{name} is not valid JSON: {ex.Message}", ex);
         }
     }
+
+    private static List<ReportedTest> JestTests(JsonElement root)
+    {
+        var tests = new List<ReportedTest>();
+        if (!root.TryGetProperty("testResults", out var files) || files.ValueKind != JsonValueKind.Array)
+        {
+            return tests;
+        }
+
+        foreach (var file in files.EnumerateArray())
+        {
+            if (file.ValueKind != JsonValueKind.Object || !file.TryGetProperty("assertionResults", out var results) || results.ValueKind != JsonValueKind.Array)
+            {
+                continue;
+            }
+
+            foreach (var result in results.EnumerateArray())
+            {
+                if (result.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                var title = Text(result, "title");
+                var fullName = Text(result, "fullName");
+                var status = Text(result, "status");
+                if ((title.Length > 0 || fullName.Length > 0) && status is "passed" or "failed")
+                {
+                    tests.Add(new ReportedTest(fullName, title, status == "failed"));
+                }
+            }
+        }
+
+        return tests;
+    }
+
+    private static string Text(JsonElement element, string property) =>
+        element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()?.Trim() ?? string.Empty : string.Empty;
 
     private static int Number(JsonElement root, string property) =>
         root.TryGetProperty(property, out var value) && value.TryGetInt32(out var number) ? number : 0;

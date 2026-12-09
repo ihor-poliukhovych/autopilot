@@ -15,13 +15,16 @@ public static partial class AtVerifier
     /// <summary>
     /// The verified result of every AT in <paramref name="acceptanceTests"/>, in order. Null when the task has no AT, so a
     /// task without AT stays as before. <paramref name="testExists"/> says whether a test name is in the repo.
+    /// <paramref name="ran"/> are the tests the gate's own run reported (null before the gate has run): a cited test
+    /// that is among them with the reported status counts as covered even when its name is not in the diff or the repo.
     /// </summary>
     public static IReadOnlyList<AtResult>? Resolve(
         IReadOnlyList<string> acceptanceTests,
         SelfReview? selfReview,
         ReviewResult? review,
         string diff,
-        Func<string, bool> testExists)
+        Func<string, bool> testExists,
+        IReadOnlyList<Facts.ReportedTest>? ran = null)
     {
         ArgumentNullException.ThrowIfNull(acceptanceTests);
         ArgumentNullException.ThrowIfNull(testExists);
@@ -35,14 +38,14 @@ public static partial class AtVerifier
         for (var i = 0; i < tests.Count; i++)
         {
             var reported = Find(review?.AcceptanceTestResults, tests, i) ?? Find(selfReview?.AcceptanceTestResults, tests, i);
-            results.Add(Verify(tests[i], reported, diff ?? string.Empty, testExists));
+            results.Add(Verify(tests[i], reported, diff ?? string.Empty, testExists, ran));
         }
 
         return results;
     }
 
     /// <summary>Checks one reported status. An invented passed or failed, or a manual without a reason, becomes not-covered.</summary>
-    public static AtResult Verify(string acceptanceTest, AtResult? reported, string diff, Func<string, bool> testExists)
+    public static AtResult Verify(string acceptanceTest, AtResult? reported, string diff, Func<string, bool> testExists, IReadOnlyList<Facts.ReportedTest>? ran = null)
     {
         if (reported is null)
         {
@@ -59,7 +62,7 @@ public static partial class AtVerifier
                     return new AtResult(acceptanceTest, AtStatus.NotCovered, $"{word} was reported without a test name");
                 }
 
-                return TestExists(detail, diff, testExists)
+                return TestExists(detail, diff, testExists) || RanWithStatus(detail, reported.Status, ran)
                     ? new AtResult(acceptanceTest, reported.Status, detail)
                     : new AtResult(acceptanceTest, AtStatus.NotCovered, $"{word} was reported with test \"{detail}\", which exists neither in the diff nor in the repo");
             case AtStatus.Manual:
@@ -78,14 +81,75 @@ public static partial class AtVerifier
     /// </summary>
     public static bool TestExists(string name, string diff, Func<string, bool> testExists)
     {
-        var candidates = TestNames(name);
+        var candidates = TestNames(name).ToList();
         if (candidates.Count == 0 && SimpleName(name) is { Length: > 0 } simple)
         {
-            candidates = [simple];
+            candidates.Add(simple);
         }
 
+        // A Jest test is a sentence: cite it by its quoted it('...') text or the last part of "describe > it".
+        candidates.AddRange(SentenceNames(name).Where(c => !candidates.Contains(c)));
         return candidates.Any(c => diff.Contains(c, StringComparison.Ordinal) || testExists(c));
     }
+
+    /// <summary>
+    /// True when the detail contains the full name or the title of a test of the gate's run that has the reported status.
+    /// That also proves the test ran, which a lookup in the diff and the repo cannot.
+    /// </summary>
+    public static bool RanWithStatus(string detail, AtStatus status, IReadOnlyList<Facts.ReportedTest>? ran)
+    {
+        if (ran is null || status is not (AtStatus.Passed or AtStatus.Failed))
+        {
+            return false;
+        }
+
+        var failed = status == AtStatus.Failed;
+        return ran.Any(t => t.Failed == failed
+            && ((t.FullName.Length >= MinSentence && detail.Contains(t.FullName, StringComparison.Ordinal))
+                || (t.Title.Length >= MinSentence && detail.Contains(t.Title, StringComparison.Ordinal))));
+    }
+
+    private const int MinSentence = 8;
+
+    /// <summary>
+    /// Names written the way Jest prints or the source holds them: each quoted part (<c>'..'</c>, <c>".."</c>, <c>`..`</c>) and the
+    /// last segment after " &gt; " or " &#8250; ", without a trailing "(...)" note and punctuation. Parts shorter than a few words are skipped.
+    /// </summary>
+    public static IReadOnlyList<string> SentenceNames(string detail)
+    {
+        var names = new List<string>();
+        void Add(string text)
+        {
+            var clean = text.Trim().TrimEnd('.', ',', ';', ':', '!', '?', ' ');
+            if (clean.Length >= MinSentence && !names.Contains(clean))
+            {
+                names.Add(clean);
+            }
+        }
+
+        foreach (System.Text.RegularExpressions.Match quoted in QuotedPart().Matches(detail))
+        {
+            Add(quoted.Groups["q"].Value);
+        }
+
+        foreach (var separator in new[] { " > ", " \u203A " })
+        {
+            var cut = detail.LastIndexOf(separator, StringComparison.Ordinal);
+            if (cut < 0)
+            {
+                continue;
+            }
+
+            var segment = detail[(cut + separator.Length)..];
+            var paren = segment.IndexOf(" (", StringComparison.Ordinal);
+            Add(paren >= 0 ? segment[..paren] : segment);
+        }
+
+        return names;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex("'(?<q>[^'\n]+)'|\"(?<q>[^\"\n]+)\"|`(?<q>[^`\n]+)`")]
+    private static partial System.Text.RegularExpressions.Regex QuotedPart();
 
     /// <summary>
     /// The words of a detail that look like test names, as their last part: a word with an underscore
