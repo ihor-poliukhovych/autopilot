@@ -79,6 +79,27 @@ public sealed class SyncCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task With_tracker_numbers_on_it_prints_the_trackers_number()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["a.cs"] = "class A {}" });
+        var output = new StringWriter();
+        var add = await CliApp.RunAsync(["project", "add", "shop", "--repo", repo.Root, "--source", "azure-devops", "--workspace", WorkspacePath], new CliContext(TextReader.Null, output, output) { DoctorChecksTools = false });
+        Assert.Equal(0, add);
+        var folder = Path.Combine(WorkspacePath, "projects", "shop");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "autopilot.json"), """{ "version": 1, "tasks": { "numbers": "tracker" } }""");
+        var copy = new Autopilot.Core.Tasks.LocalTaskService(new Autopilot.Core.Workspace.Workspace(WorkspacePath), "shop")
+            .Import(new Autopilot.Core.Tasks.TaskImport("13757", "Title", "Body", [], false, null)).Task;
+        var outbox = new SyncOutbox(ProjectPaths.SyncOutboxFolder(repo.Root, folder));
+        outbox.TryAdd(Item("k1", copy.Number, "merged", new DateTimeOffset(2026, 12, 1, 10, 0, 0, TimeSpan.Zero)));
+
+        var (exit, text) = await RunAsync();
+
+        Assert.Equal(0, exit);
+        Assert.Contains("#13757", text);
+    }
+
+    [Fact]
     public async Task Without_deliveries_it_says_so()
     {
         using var repo = await SetUpAsync();

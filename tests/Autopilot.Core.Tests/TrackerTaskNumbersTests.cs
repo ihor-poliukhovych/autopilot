@@ -78,6 +78,22 @@ public sealed class TrackerTaskNumbersTests : IDisposable
         Assert.Equal(copy.Id, tasks.DisplayNumber(copy));
     }
 
+    [Theory]
+    [InlineData(TaskNumbers.Tracker, "13757", "13757")]
+    [InlineData(null, "13757", null)]
+    [InlineData(TaskNumbers.Tracker, "github:12", null)]
+    public void A_sync_log_entry_shows_the_number_the_project_uses(string? numbers, string external, string? expected)
+    {
+        var tasks = Project(numbers);
+        var copy = Import(tasks, external);
+        var outbox = new Autopilot.Core.Sync.SyncOutbox(Path.Combine(_temp, "outbox"));
+        outbox.TryAdd(new Autopilot.Core.Sync.OutboxItem("k1", $$"""{"taskNumber":{{copy.Number}},"event":"merged"}""", DateTimeOffset.UtcNow));
+
+        var entry = Assert.Single(Autopilot.Core.Sync.SyncLog.Last(outbox, 20, tasks));
+
+        Assert.Equal(expected ?? copy.Id, entry.DisplayNumber);
+    }
+
     [Fact]
     public void The_setting_defaults_to_local()
     {

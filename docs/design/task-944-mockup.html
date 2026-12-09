@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 944: the sync log shows the tracker number</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and the dark block), scoped to a frame each. */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300; --red: #c4314b;
+  --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940; --red: #e05a52;
+  --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+:root {
+  --s2: 8px; --s3: 12px; --s4: 16px; --radius: 8px; --radius-sm: 6px;
+  --fs-body: 13px; --fs-label: 10.5px; --fs-sm: 12px; --fs-md: var(--fs-body);
+  --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: #8a8886; font: 14px/1.5 var(--sans); font-feature-settings: "tnum"; }
+.frame { background: var(--page); color: var(--text); padding: 24px; margin: 0 0 24px; border-radius: 8px; }
+.frame-label { font: 600 12px/1 var(--sans); color: var(--muted); margin: 0 0 12px; text-transform: uppercase; letter-spacing: .05em; }
+.row-frames { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+.phone { width: 375px; padding: 12px; --fs-body: 14px; }
+.note { background: #fff; color: #201f1e; padding: 12px 16px; border-radius: 8px; margin: 0 0 24px; font-size: 13px; }
+
+/* app.css classes used by synclog.js */
+h3 { font-size: var(--fs-md); margin: var(--s4) 0 var(--s2); font-weight: 800; }
+.muted { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); box-shadow: var(--shadow); margin: 0 0 var(--s4); }
+.stack > * + * { margin-top: var(--s3); }
+.card > h3:first-child { margin-top: 0; }
+.purpose { background: var(--sel); border-radius: var(--radius-sm); padding: .6rem .8rem; margin-bottom: var(--s4); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .6rem .6rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: var(--fs-label); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+/* new in this task: the number never breaks; on a narrow card the table scrolls inside the card */
+.sync-log-wrap { overflow-x: auto; }
+td.sync-task { white-space: nowrap; }
+.callout { outline: 2px dashed var(--amber); outline-offset: 2px; border-radius: 3px; }
+</style>
+</head>
+<body>
+
+<p class="note"><strong>Task 944.</strong> Project Settings → Sync deliveries, in a tracker project with <code>tasks.numbers: tracker</code>.
+The Task column shows the same number as the task commands: the tracker number for a copy with a numeric tracker id
+(dashed outline, mockup only), the copy's own number otherwise, "-" when the delivery has no task. Nothing else on the card changes.</p>
+
+<div class="row-frames">
+  <section class="frame theme-light" style="flex:1 1 640px">
+    <p class="frame-label">Light · desktop</p>
+    <section class="card stack" data-sync-log="true">
+      <h3>Sync deliveries</h3>
+      <div class="purpose">The last runs of the sync.onChange command. Same list as: autopilot sync log.</div>
+      <div class="stack" aria-live="polite">
+        <div class="sync-log-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Event</th><th>Task</th><th>Exit code</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>12/9/2026, 10:42:18 AM</td><td>merged</td><td class="sync-task"><span class="callout">#13757</span></td><td>0</td><td>delivered</td></tr>
+              <tr><td>12/9/2026, 10:15:03 AM</td><td>started</td><td class="sync-task"><span class="callout">#13760</span></td><td>0</td><td>delivered</td></tr>
+              <tr><td>12/9/2026, 9:58:40 AM</td><td>failed</td><td class="sync-task"><span class="callout">#13744</span></td><td>1</td><td title="exit code 1">failing</td></tr>
+              <tr><td>12/9/2026, 9:30:11 AM</td><td>queued</td><td class="sync-task">#42</td><td>-</td><td>pending</td></tr>
+              <tr><td>12/8/2026, 6:02:55 PM</td><td>?</td><td class="sync-task">-</td><td>-</td><td>failing</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+    <p class="muted" style="font-size:12px;margin:0">#42 is a copy without a numeric tracker id (for example a note): it keeps its own number. With <code>tasks.numbers: local</code> (the default) every row shows the copy's own number as today.</p>
+  </section>
+
+  <section class="frame theme-light phone">
+    <p class="frame-label">Light · 375px</p>
+    <section class="card stack" data-sync-log="true">
+      <h3>Sync deliveries</h3>
+      <div class="purpose">The last runs of the sync.onChange command. Same list as: autopilot sync log.</div>
+      <div class="stack" aria-live="polite">
+        <div class="sync-log-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Event</th><th>Task</th><th>Exit code</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>12/9/2026, 10:42:18 AM</td><td>merged</td><td class="sync-task">#13757</td><td>0</td><td>delivered</td></tr>
+              <tr><td>12/9/2026, 9:30:11 AM</td><td>queued</td><td class="sync-task">#42</td><td>-</td><td>pending</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </section>
+</div>
+
+<div class="row-frames">
+  <section class="frame theme-dark" style="flex:1 1 640px">
+    <p class="frame-label">Dark · desktop</p>
+    <section class="card stack" data-sync-log="true">
+      <h3>Sync deliveries</h3>
+      <div class="purpose">The last runs of the sync.onChange command. Same list as: autopilot sync log.</div>
+      <div class="stack" aria-live="polite">
+        <div class="sync-log-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Event</th><th>Task</th><th>Exit code</th><th>Result</th></tr></thead>
+            <tbody>
+              <tr><td>12/9/2026, 10:42:18 AM</td><td>merged</td><td class="sync-task"><span class="callout">#13757</span></td><td>0</td><td>delivered</td></tr>
+              <tr><td>12/9/2026, 10:15:03 AM</td><td>started</td><td class="sync-task"><span class="callout">#13760</span></td><td>0</td><td>delivered</td></tr>
+              <tr><td>12/9/2026, 9:30:11 AM</td><td>queued</td><td class="sync-task">#42</td><td>-</td><td>pending</td></tr>
+              <tr><td>12/8/2026, 6:02:55 PM</td><td>?</td><td class="sync-task">-</td><td>-</td><td>failing</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <section class="frame theme-dark phone">
+    <p class="frame-label">Dark · 375px · empty and error (unchanged)</p>
+    <section class="card stack" data-sync-log="true">
+      <h3>Sync deliveries</h3>
+      <div class="purpose">The last runs of the sync.onChange command. Same list as: autopilot sync log.</div>
+      <div class="stack" aria-live="polite"><div class="muted">No sync deliveries yet.</div></div>
+    </section>
+    <section class="card stack" data-sync-log="true">
+      <h3>Sync deliveries</h3>
+      <div class="purpose">The last runs of the sync.onChange command. Same list as: autopilot sync log.</div>
+      <div class="stack" aria-live="polite"><div class="muted">The deliveries could not be read.</div></div>
+    </section>
+  </section>
+</div>
+
+</body>
+</html>

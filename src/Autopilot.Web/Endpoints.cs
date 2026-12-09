@@ -365,7 +365,7 @@ internal static class Endpoints
         {
             var scope = p.Get(key);
             var outbox = new Autopilot.Core.Sync.SyncOutbox(Autopilot.Core.Local.ProjectPaths.SyncOutboxFolder(scope.Project.RepositoryFolder, scope.DataFolder));
-            return Autopilot.Core.Sync.SyncLog.Last(outbox, 20);
+            return Autopilot.Core.Sync.SyncLog.Last(outbox, 20, scope.LocalTasks ?? new Autopilot.Core.Tasks.LocalTaskService(scope.Workspace, scope.Project.Key));
         });
 
         // ----- knowledge base proposals -----
