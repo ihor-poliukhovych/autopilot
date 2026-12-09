@@ -259,6 +259,20 @@ public static class ToolPolicyEvaluator
         var input = call.ToolInput;
         var hasObject = input.ValueKind == JsonValueKind.Object;
 
+        // The workspace home folder is outside every repository and is never written by an agent. This comes before
+        // the extra folders, so a folder that is or contains it cannot open it for writing.
+        if (hasObject && WriteTools.Contains(tool))
+        {
+            foreach (var field in PathFields)
+            {
+                if (input.TryGetProperty(field, out var homeValue) && homeValue.ValueKind == JsonValueKind.String
+                    && IsInsideWorkspaceHome(homeValue.GetString()!, policy))
+                {
+                    return PolicyDecision.Deny($"{field} '{homeValue.GetString()}' is in the workspace home folder, which agents cannot write");
+                }
+            }
+        }
+
         if (tool == "Read" && hasObject && IsReadableFile(input, policy.ReadableFiles))
         {
             return PolicyDecision.Allow("Read of an image of the work item");
@@ -384,6 +398,63 @@ public static class ToolPolicyEvaluator
             : PolicyDecision.Allow($"{tool} is allowed for the {policy.Role} role");
     }
 
+    /// <summary>The default workspace home folder: <c>.autopilot/home</c> under the user profile.</summary>
+    public static string DefaultWorkspaceHomeFolder() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".autopilot", "home");
+
+    /// <summary>
+    /// True when <paramref name="raw"/> (a path or a shell token, with <c>~</c>, relative parts and <c>..</c>) resolves to the
+    /// workspace home folder or something inside it. A sibling such as <c>home2</c> does not match. Case is ignored on Windows and macOS.
+    /// </summary>
+    private static bool IsInsideWorkspaceHome(string raw, ToolPolicy policy)
+    {
+        var home = string.IsNullOrWhiteSpace(policy.WorkspaceHomeFolder) ? DefaultWorkspaceHomeFolder() : policy.WorkspaceHomeFolder;
+        if (string.IsNullOrWhiteSpace(home) || !Path.IsPathFullyQualified(home) || string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var path = raw.Trim().Trim('"', '\'');
+        if (path == "~" || path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path.Length > 2 ? path[2..] : string.Empty);
+        }
+
+        string full;
+        try
+        {
+            full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path, Path.GetFullPath(policy.WorktreeRoot)));
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(home));
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return full.Equals(root, comparison) || full.StartsWith(root + Path.DirectorySeparatorChar, comparison);
+    }
+
+    /// <summary>True when a token of a shell command (or the value after '=' in it) points into the workspace home folder.</summary>
+    private static bool ShellTouchesWorkspaceHome(string command, ToolPolicy policy)
+    {
+        foreach (var token in command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (IsInsideWorkspaceHome(token, policy))
+            {
+                return true;
+            }
+
+            var eq = token.IndexOf('=');
+            if (eq >= 0 && IsInsideWorkspaceHome(token[(eq + 1)..], policy))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// True when the call names exactly one of the listed files: a full path that resolves to the same file, with no
     /// other path field, and the file is not a link. A folder, a neighbour file or a relative path does not match.
@@ -458,6 +529,11 @@ public static class ToolPolicyEvaluator
         if (command.Length == 0)
         {
             return PolicyDecision.Deny("empty shell command");
+        }
+
+        if (ShellTouchesWorkspaceHome(command, policy))
+        {
+            return PolicyDecision.Deny("the command names the workspace home folder, which agents cannot write");
         }
 
         // A background shell keeps Claude Code open after the final answer and wakes the agent again.
