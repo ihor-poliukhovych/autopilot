@@ -26,7 +26,7 @@ export function signInBannerFor(groups, note) {
 }
 import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
 import { nextStep, barFacts, barModel, stepReason, prUrlOf, requestEdit, queuePlace } from './nextbar.js';
-import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows } from './pipeline-list.js';
+import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows, quietCard } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const link = (key, path) => `#/p/${encodeURIComponent(key)}/${path}`;
@@ -183,6 +183,7 @@ export function sortItems(items, mode, jobs = new Map(), cards = {}) {
 }
 
 const CLOSED = 'closed';
+const DEFAULT_STATE = 'open';
 
 /** The open read with the closed items of the State filter (task 927) after it; the open cards win over a closed one of the same id. */
 export function withClosed(open, closed) {
@@ -552,15 +553,17 @@ function tokensBlock(cost) {
 /**
  * The empty state of the Pipeline tab: one line for a task with no step, no run, no job and no cost yet; null otherwise.
  */
-export function pipelineEmpty(item, steps, jobs) {
+export function pipelineEmpty(item, steps, jobs, closed = false) {
   const hasLog = ((steps && steps.log) || []).some(g => g.lines && g.lines.length);
   const hasCost = !!(steps && steps.cost && (steps.cost.rows || []).length);
   if (hasLog || hasCost || (item && item.lastRun) || jobsForTask(jobs, item && item.id).length) return null;
-  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, NO_PIPELINE);
+  return h('p', { class: 'pdetail-empty', 'data-part': 'pipeline-empty' }, closed ? NO_RUN_CLOSED : NO_PIPELINE);
 }
 
 const NO_PIPELINE = 'No run yet. Triage this task or add it to the pool to start one.';
 const NO_DIFF = 'No run yet, so there is no change to show.';
+const NO_RUN_CLOSED = 'This task was closed without a pool run.';
+const NO_DIFF_CLOSED = 'This task was closed without a pool run, so there is no change to show.';
 const NOT_HERE = 'This work item has not been triaged or run here yet.';
 
 /** The whole body of an empty tab: one sentence that says why there is nothing to show. */
@@ -868,7 +871,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   // A tracker item that was triaged or queued here is no longer "not here": it gets the same words as a local task.
   const outside = !!opts.tracker && !inPipeline;
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${empty[id] ? ' empty' : ''}${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
-    title: empty[id] ? (outside ? 'Not triaged or run here yet' : 'No run yet') : null, onclick: () => choose(id) },
+    title: empty[id] ? (readOnly ? 'Closed without a pool run' : outside ? 'Not triaged or run here yet' : 'No run yet') : null, onclick: () => choose(id) },
     TAB_LABELS[id], empty[id] ? h('span', { class: 'sr-only' }, ' (empty)') : null);
   const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, id: d.id, state: d.state, subSteps: [] })), steps);
   const log = panelLog(steps, d.log);
@@ -899,9 +902,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const model = (bar && bar.model) || barModel(barFacts(item, c, jobs, facts));
   const working = model.state === 'running' || model.state === 'triaging';
   let body;
-  if (active === 'diff') body = empty.diff ? emptyTab('diff-empty', outside ? NOT_HERE : NO_DIFF) : diffTab(key, item.lastRun, hasDiffPage(item, c));
+  if (active === 'diff') body = empty.diff ? emptyTab('diff-empty', readOnly ? NO_DIFF_CLOSED : outside ? NOT_HERE : NO_DIFF) : diffTab(key, item.lastRun, hasDiffPage(item, c));
   else if (active === 'task') body = h('div', { class: 'pdetail-task', 'data-part': 'task-tab' }, opts.taskTab || h('p', { class: 'muted' }, 'Loading the task…'));
-  else if (empty.progress) body = emptyTab('pipeline-empty', outside ? NOT_HERE : NO_PIPELINE);
+  else if (empty.progress) body = emptyTab('pipeline-empty', readOnly ? NO_RUN_CLOSED : outside ? NOT_HERE : NO_PIPELINE);
   // The tabs come first, then the head (D-055): the big task number and the title; then the next-step bar, the same on
   // every tab (#853). The run actions are only on the bar.
   return h('section', { class: 'panel rp pdetail', 'aria-label': `Task ${item.id}`, 'data-from': from },
@@ -921,7 +924,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(log, note),
       stepper(stages, steps && steps.models, stepReason(model)),
-      pipelineEmpty(item, steps, jobs),
+      pipelineEmpty(item, steps, jobs, readOnly),
       questionsBlock(steps && steps.questions, null, { key, taskId: item.id, onChanged: reload, openInBar: !!question || needsAnswer(item, c) }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
@@ -959,9 +962,12 @@ export async function render({ view, key, rest, go }) {
   const sort = { mode: readSort(key) };
   let colSort = readColumnSort(key); // { key, dir } from a column header, or null for the activity order
   let order = null; // row order; null means "sort on the next load" (page load or a column header)
-  const picks = { state: [], step: [], next: [], label: [], owner: [] };
+  const picks = { state: [DEFAULT_STATE], step: [], next: [], label: [], owner: [] };
   let query = '';
-  const wantsClosed = () => picks.state.includes(CLOSED);
+  // Closed items are read when State is closed or All (nothing chosen); the default is "open" only.
+  const wantsClosed = () => !picks.state.length || picks.state.includes(CLOSED);
+  // The list painter of the latest read: the chips, the search and the toggle live on past the read that made them, so they call this one.
+  let repaint = () => {};
   let closedIds = new Set(); // the closed tasks on the page now: their panel is read only
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
@@ -1005,10 +1011,10 @@ export async function render({ view, key, rest, go }) {
         const before = wantsClosed();
         picks[name] = v;
         // Choosing or leaving the closed state changes what is read: the closed items come with the next load.
-        if (before !== wantsClosed()) { order = null; load().catch(e => toast(e.message, true)); } else paintList();
+        if (before !== wantsClosed()) { order = null; load().catch(e => toast(e.message, true)); } else repaint();
       } });
       const search = h('input', { type: 'search', placeholder: '#id or words in the title', 'aria-label': 'Search the tasks' });
-      search.addEventListener('input', () => { query = search.value; paintList(); });
+      search.addEventListener('input', () => { query = search.value; repaint(); });
       ui = {
         list: h('div', { class: 'plist', 'data-part': 'pipeline-list' }), detail: h('div', { class: 'stack', 'data-part': 'pipeline-detail' }),
         stats: h('div', { class: 'stats', 'data-part': 'pipeline-stats' }), shown: h('span', { class: 'shown' }), search,
@@ -1103,7 +1109,8 @@ export async function render({ view, key, rest, go }) {
       const built = rows.map(item => {
         const id = String(item.id);
         const opts = { running: running.get(id), selected: String(selected) === id, now, onSelect: () => select(item) };
-        return compact ? listItem(key, item, cardOf(tasks, item), opts) : tableRow(key, item, cardOf(tasks, item), opts);
+        const card = closedIds.has(id) ? quietCard(cardOf(tasks, item)) : cardOf(tasks, item);
+        return compact ? listItem(key, item, card, opts) : tableRow(key, item, card, opts);
       });
       const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
@@ -1111,17 +1118,19 @@ export async function render({ view, key, rest, go }) {
       list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Task'), h('span', {}, 'Updated')) : ui.head, ...built, ...(empty ? [empty] : []));
     };
     const clearAll = () => {
-      for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose([]); }
+      const wasClosed = wantsClosed();
+      for (const name of Object.keys(picks)) { picks[name] = name === 'state' ? [DEFAULT_STATE] : []; ui.chips[name].choose(picks[name]); }
       query = ''; ui.search.value = '';
       if (filters.running) { filters.running = false; saveRunning(key, false); }
-      paintList();
+      if (wasClosed) { order = null; load().catch(e => toast(e.message, true)); } else repaint();
       ui.filterBar.replaceWith(ui.filterBar = filtersRow());
     };
     const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },
       ui.chips.state, ui.chips.step, ui.chips.next, ui.chips.label, ui.chips.owner,
-      runningToggle(key, filters, paintList),
+      runningToggle(key, filters, () => repaint()),
       h('button', { type: 'button', class: 'bt g', 'data-action': 'clear-filters', onclick: clearAll }, 'Clear'),
       h('label', { class: 'search' }, svgIcon('M11 11l3 3M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z', 13, 16), ui.search), ui.shown);
+    repaint = paintList;
     paintList();
     paintDetail();
     if (first) {

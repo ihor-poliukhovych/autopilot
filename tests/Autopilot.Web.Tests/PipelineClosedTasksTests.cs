@@ -70,13 +70,14 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
           if (method !== 'GET') return undefined;
           if (path === '/projects/demo/runs') return { jobs: [], runs: [] };
           if (path === '/projects/demo/inbox') return [];
-          const card = (done) => ({ dots: [{ step: 'Build', id: 'build', state: 'done' }, { step: 'Done', id: 'done', state: done }], stages: [{ step: 'Build', id: 'build', state: 'done', subSteps: [] }, { step: 'Done', id: 'done', state: done, subSteps: [] }],
-            detail: { meta: [], result: 'merged', note: '-' }, outsideAutopilot: false, actionDue: false, labels: [] });
+          const card = (done, outside = false, due = false) => ({ dots: [{ step: 'Build', id: 'build', state: 'done' }, { step: 'Done', id: 'done', state: done }], stages: [{ step: 'Build', id: 'build', state: 'done', subSteps: [] }, { step: 'Done', id: 'done', state: done, subSteps: [] }],
+            detail: { meta: [], result: 'merged', note: '-' }, outsideAutopilot: outside, actionDue: due, actionLabel: due ? 'Verify on dev' : null, labels: [] });
           const open = { id: '1', title: 'Open one', state: 'open', triage: null, lastRun: null, inPool: false };
           const done = { id: '2', title: 'Finished two', state: 'closed', triage: null, lastRun: null, inPool: false };
+          const bare = { id: '3', title: 'Closed outside the pool', state: 'closed', triage: null, lastRun: null, inPool: false };
           const list = (items, cards) => ({ page: 1, pageSize: 50, total: items.length, items, cards, counts: { all: items.length, needsHuman: 0, agentReady: 0, notTriaged: 0, stale: 0 },
             status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false });
-          if (full === '/projects/demo/tasks?state=closed') { globalThis.closedReads = (globalThis.closedReads || 0) + 1; return list([done], { 2: card('done') }); }
+          if (full === '/projects/demo/tasks?state=closed') { globalThis.closedReads = (globalThis.closedReads || 0) + 1; return list([done, bare], { 2: card('done', false, true), 3: card('done', true, true) }); }
           if (full === '/projects/demo/tasks') return list([open], { 1: card('pending') });
           if (path === '/projects/demo/tasks/2/steps') return { log: [], questions: [], cost: null, regressions: 0, models: [] };
           return undefined;
@@ -93,10 +94,17 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         const text = el => el.textContent.replace(/\s+/g, ' ').trim();
         const rows = () => view.querySelectorAll('[role="row"]').map(r => r.getAttribute('data-id')).filter(Boolean);
         const out = {};
-        const pickClosed = async () => {
-          const box = view.querySelector('[data-filter="state"]').querySelectorAll('input').find(i => i.value === 'closed');
-          box.checked = true;
+        const tick = async (value, on) => {
+          const box = view.querySelector('[data-filter="state"]').querySelectorAll('input').find(i => i.value === value);
+          box.checked = on;
           box.fire('change');
+          for (let i = 0; i < 4; i++) await e.settle();
+        };
+        const pickClosed = async () => { await tick('closed', true); await tick('open', false); };
+        const pickAll = async () => {
+          const all = view.querySelector('[data-filter="state"]').querySelector('.all input');
+          all.checked = true;
+          all.fire('change');
           for (let i = 0; i < 4; i++) await e.settle();
         };
         {{body}}
@@ -120,7 +128,7 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         Assert.Equal(["1"], o.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("closed", o.GetProperty("stateOptions").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, o.GetProperty("readsBefore").GetInt32());
-        Assert.Equal(["2"], o.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["2", "3"], o.GetProperty("after").EnumerateArray().Select(x => x.GetString()).Order());
         Assert.True(o.GetProperty("dots").GetBoolean());
     }
 
@@ -129,7 +137,7 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
     {
         var r = Page("[]", """
             await pickClosed();
-            view.querySelectorAll('[role="row"]').find(r => r.getAttribute('data-id')).click();
+            view.querySelectorAll('[role="row"]').find(r => r.getAttribute('data-id') === '2').click();
             for (let i = 0; i < 4; i++) await e.settle();
             const panel = view.querySelector('.pdetail');
             out.panel = !!panel;
@@ -158,5 +166,62 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         Assert.Equal(["1"], o.GetProperty("rows").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, o.GetProperty("reads").GetInt32());
         Assert.Equal("1 of 1", o.GetProperty("shown").GetString());
+    }
+
+    [Fact]
+    public void State_All_on_the_Pipeline_page_lists_open_and_closed_tasks_and_the_default_chip_reads_open()
+    {
+        var r = Page("[]", """
+            out.chipBefore = text(view.querySelector('[data-filter="state"] .dd-value'));
+            await pickAll();
+            out.chipAll = text(view.querySelector('[data-filter="state"] .dd-value'));
+            out.all = rows().sort();
+            out.shown = text(view.querySelector('.shown'));
+            await tick('open', true);
+            out.openOnly = rows().sort();
+            """);
+        if (r is not { } o) return;
+        Assert.Equal("open", o.GetProperty("chipBefore").GetString());
+        Assert.Equal("All", o.GetProperty("chipAll").GetString());
+        Assert.Equal(["1", "2", "3"], o.GetProperty("all").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("3 of 3", o.GetProperty("shown").GetString());
+        Assert.Equal(["1"], o.GetProperty("openOnly").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void A_closed_task_in_the_Pipeline_list_shows_no_needs_you_mark_and_no_action_button()
+    {
+        var r = Page("[]", """
+            await pickClosed();
+            const row = id => view.querySelectorAll('[role="row"]').find(r => r.getAttribute('data-id') === id);
+            out.wide = ['2', '3'].map(id => text(row(id)));
+            row('2').click();
+            for (let i = 0; i < 4; i++) await e.settle();
+            out.compact = ['2', '3'].map(id => text(row(id)));
+            out.marks = view.querySelectorAll('.cc-tag').length + view.querySelectorAll('[data-part="next-action"]').length;
+            """);
+        if (r is not { } o) return;
+        foreach (var t in o.GetProperty("wide").EnumerateArray().Concat(o.GetProperty("compact").EnumerateArray()))
+        {
+            Assert.DoesNotContain("needs you", t.GetString()!, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Verify on dev", t.GetString()!);
+        }
+        Assert.Equal(0, o.GetProperty("marks").GetInt32());
+    }
+
+    [Fact]
+    public void A_closed_task_without_a_run_says_it_was_closed_without_a_pool_run()
+    {
+        var r = Page("[]", """
+            await pickClosed();
+            view.querySelectorAll('[role="row"]').find(r => r.getAttribute('data-id') === '3').click();
+            for (let i = 0; i < 4; i++) await e.settle();
+            const panel = view.querySelector('.pdetail');
+            out.empty = panel ? text(panel.querySelector('[data-part="pipeline-empty"]')) : '';
+            out.panel = text(panel);
+            """);
+        if (r is not { } o) return;
+        Assert.Equal("This task was closed without a pool run.", o.GetProperty("empty").GetString());
+        Assert.DoesNotContain("No run yet", o.GetProperty("panel").GetString()!);
     }
 }

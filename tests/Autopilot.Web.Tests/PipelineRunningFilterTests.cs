@@ -183,7 +183,7 @@ public sealed class PipelineRunningFilterTests
         Assert.Contains("running: initialRunning(rest, key)", js);
         Assert.Contains(".toggle-pill[aria-pressed=\"true\"]", File.ReadAllText(Wwwroot("app.css")));
         Assert.Contains("runningToggle(key, filters, repaint)", js);
-        Assert.Contains("runningToggle(key, filters, paintList)", js);
+        Assert.Contains("runningToggle(key, filters, () => repaint())", js);
         Assert.Contains("pipelineHref", File.ReadAllText(Wwwroot("js/pipelinelink.js")));
     }
 }
