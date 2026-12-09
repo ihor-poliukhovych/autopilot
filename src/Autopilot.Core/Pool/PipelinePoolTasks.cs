@@ -72,6 +72,10 @@ public sealed class PipelinePoolTasks(
         return names;
     }
 
+    // The branch the triage reads code from: the integration branch only while integration is enabled.
+    private string? IntegrationReadBranch() =>
+        integration is { Enabled: true } ? integration.CurrentBranch() : null;
+
     public async Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
@@ -94,15 +98,16 @@ public sealed class PipelinePoolTasks(
         // A needs-human result often says "this code does not exist yet". When the branch the code is read from has
         // moved since that triage, the code may be there now, so the result is not current: triage again.
         // Not when the question was answered after the triage (the answer is newer than the result).
-        var readBranch = integration?.CurrentBranch();
+        var readBranch = IntegrationReadBranch();
         if (record.Result.Label == TriageLabel.NeedsHuman && git is not null
             && await triage.LoadBaseCommitAsync(workItemId, ct).ConfigureAwait(false) is { Length: > 0 } triagedAt
-            && await git.ResolveBranchAsync(readBranch ?? config.BaseBranch, ct).ConfigureAwait(false) is { } head
+            && await ReadHeadAsync(readBranch, ct).ConfigureAwait(false) is { } head
             && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase)
             && !AnsweredAfter(workItemId, record.TriagedAt))
         {
             return new PoolTriage(PoolTriageState.Missing,
-                $"The {(readBranch is null ? "base" : "integration")} branch moved since the task was triaged.");
+                $"The {(readBranch is null ? "base" : "integration")} branch moved since the task was triaged.")
+            { BranchMoved = true };
         }
 
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
@@ -111,6 +116,18 @@ public sealed class PipelinePoolTasks(
             Options = record.Result.Options,
             Recommended = record.Result.Recommended,
         };
+    }
+
+    // The branch the triage read: the integration branch, or the base the way the pipeline resolves it (origin/<base>
+    // when the local branch is behind it and has no commits of its own), so a re-triage stores what is compared here.
+    private async Task<ResolvedBranch?> ReadHeadAsync(string? readBranch, CancellationToken ct)
+    {
+        if (readBranch is not null)
+        {
+            return await git!.ResolveBranchAsync(readBranch, ct).ConfigureAwait(false);
+        }
+
+        return (await git!.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch;
     }
 
     // The pool master answered the question of a tracker task after the triage: the pool keeps such an answer as a

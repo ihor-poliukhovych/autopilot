@@ -211,6 +211,9 @@ public sealed class PoolRunner(
     public const string BudgetPausePrefix = "Budget used up";
 
     private const string StaleRetriageKind = "stale-retriage";
+
+    // How often one pass over a task triages it again because the branch moved while the triage ran.
+    private const int MaxMovedBranchRetriages = 3;
     private const string SetupRefusalPrefix = "setup warning:";
     private const string PersonPauseNowStop = "The pool is paused by a person. The running tasks were stopped and their work is saved.";
     private const string PersonPauseStop = "The pool is paused by a person. No new task starts; tasks already started finish.";
@@ -2831,7 +2834,7 @@ public sealed class PoolRunner(
                 triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
 
                 // Task 745: a triage run that gave no result is asked again after a pause, unless the agent cannot run at all.
-                for (var retry = 0; triage.State == PoolTriageState.Missing && InfrastructureErrors.Classify(triage.Detail) is null
+                for (var retry = 0; triage.State == PoolTriageState.Missing && !triage.BranchMoved && InfrastructureErrors.Classify(triage.Detail) is null
                     && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
                 {
                     await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), ct).ConfigureAwait(false);
@@ -2841,6 +2844,24 @@ public sealed class PoolRunner(
                     }
 
                     triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+                }
+
+                // The triage ran, but the branch moved meanwhile: the result is stale for that reason only. Triage is
+                // cheap, so run it again, a fixed number of times, each run taken from the budget.
+                for (var moved = 0; triage.State == PoolTriageState.Missing && triage.BranchMoved && moved < MaxMovedBranchRetriages; moved++)
+                {
+                    if (reserve(id, "triage") is { } again)
+                    {
+                        return new Processed(BucketStopped, null, again, true);
+                    }
+
+                    triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+                }
+
+                if (triage.State == PoolTriageState.Missing && triage.BranchMoved)
+                {
+                    var kept = $"The task could not be triaged: the branch kept moving, and the triage went stale {MaxMovedBranchRetriages + 1} times. {triage.Detail}";
+                    return NotReadyPark(null, kept, ParkCodes.ForNotReadyText(kept));
                 }
 
                 if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
