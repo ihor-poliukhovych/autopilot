@@ -113,6 +113,11 @@ public static class CliApp
             await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
             return ExitCodes.Usage;
         }
+        catch (Autopilot.Core.Workspace.WorkspaceTooNewException ex)
+        {
+            await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+            return ExitCodes.Failure;
+        }
         catch (Exception ex)
         {
             await context.Error.WriteLineAsync($"Error: {ex.Message}").ConfigureAwait(false);

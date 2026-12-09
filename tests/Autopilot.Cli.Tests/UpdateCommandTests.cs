@@ -186,6 +186,55 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Contains(_runs, r => r[0] == "git" && r[1] == "pull");
     }
 
+    // ---------- a workspace database newer than this build ----------
+
+    private int NewerDatabase()
+    {
+        var workspace = new Workspace(_temp.Combine("ws"));
+        var repo = _temp.Combine("repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        new ProjectRegistry(workspace).Add(new NewProject("shop", repo));
+        var unknown = Workspace.LatestVersion + 1;
+        using var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False");
+        connection.Open();
+        using var insert = connection.CreateCommand();
+        insert.CommandText = $"INSERT INTO schema_version (version, name, applied_at) VALUES ({unknown}, 'from-a-newer-build', 'x')";
+        insert.ExecuteNonQuery();
+        return unknown;
+    }
+
+    [Theory]
+    [InlineData("project", "list")]
+    [InlineData("task", "list", "--project", "shop")]
+    public async Task Every_command_says_the_tool_is_older_than_the_database_and_exits_with_failure(params string[] args)
+    {
+        var unknown = NewerDatabase();
+        var error = new StringWriter();
+        var context = new CliContext(TextReader.Null, new StringWriter(), error) { DoctorChecksTools = false };
+
+        var exit = await CliApp.RunAsync([.. args, "--workspace", _temp.Combine("ws")], context);
+
+        Assert.Equal(ExitCodes.Failure, exit);
+        Assert.Equal($"This Autopilot (version {AppVersion.Current().Number}) is older than the workspace database (migration {unknown}). Update with: autopilot update{Environment.NewLine}", error.ToString());
+    }
+
+    [Fact]
+    public async Task Check_and_update_still_run_against_a_database_with_an_unknown_migration()
+    {
+        NewerDatabase();
+
+        var (checkExit, checkOutput) = await RunAsync(true, "update", "--check");
+        var (exit, output) = await RunAsync(true, "update");
+
+        Assert.Equal(0, checkExit);
+        Assert.Contains("Autopilot 0.9.0 (abc1234)", checkOutput, StringComparison.Ordinal);
+        Assert.Contains("2 commits behind main", checkOutput, StringComparison.Ordinal);
+        Assert.Equal(0, exit);
+        Assert.Contains("pool state cannot be read", output, StringComparison.Ordinal);
+        Assert.Contains("is installed", output, StringComparison.Ordinal);
+        Assert.Contains(_runs, r => r is ["git", "pull", "--ff-only", "origin", "main"]);
+    }
+
     // ---------- while a pool runs: --wait and --force ----------
 
     /// <summary>A pool run of project shop with one agent. It ends on its own once the pool is paused (or paused now).</summary>
