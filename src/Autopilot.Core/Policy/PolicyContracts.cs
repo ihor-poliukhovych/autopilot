@@ -61,7 +61,12 @@ public sealed record ToolPolicy(
     /// The project's test command that <see cref="TestRunGuard"/> watches: after slow unfiltered runs, further ones are
     /// denied. Null: no guard.
     /// </summary>
-    string? GuardedTestCommand = null);
+    string? GuardedTestCommand = null,
+    /// <summary>
+    /// The workspace home folder (<c>~/.autopilot/home/</c>) that no write, edit or shell command may touch, whatever
+    /// the extra folders say. Reads are not changed by this rule. Null: the default folder under the user profile.
+    /// </summary>
+    string? WorkspaceHomeFolder = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);
