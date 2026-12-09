@@ -80,6 +80,7 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         }
 
         LinkParents([.. listed, .. groups ?? []], groups is not null);
+        tasks.SetIterations(listed.Select(i => (i.Id, i.Iteration)));
         var keep = listed.Select(i => i.Id).Concat((groups ?? []).Select(g => g.Id)).ToHashSet(StringComparer.Ordinal);
         if (groups is null)
         {

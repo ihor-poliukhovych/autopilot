@@ -84,11 +84,13 @@ public sealed class ProjectScope
     }
 
     /// <summary>The open copies of tracker items as work items (not the group rows): what the page shows while the tracker cannot be read.</summary>
-    internal static IReadOnlyList<WorkItem> StoredCopies(LocalTaskService tasks) =>
+    internal static IReadOnlyList<WorkItem> StoredCopies(LocalTaskService tasks) => StoredCopies(tasks, tasks.Iterations());
+
+    internal static IReadOnlyList<WorkItem> StoredCopies(LocalTaskService tasks, IReadOnlyDictionary<string, string> iterations) =>
     [
         .. tasks.List()
             .Where(t => t.ExternalId is not null && !t.Labels.Contains(TrackerImportService.GroupLabel, StringComparer.OrdinalIgnoreCase))
-            .Select(t => new WorkItem(t.ExternalId!, t.Title, t.Body, t.Labels, t.ExternalUrl, "open")),
+            .Select(t => new WorkItem(t.ExternalId!, t.Title, t.Body, t.Labels, t.ExternalUrl, "open", null, iterations.GetValueOrDefault(t.ExternalId!))),
     ];
 
     public ScheduleServiceFactory Schedule => new(this);

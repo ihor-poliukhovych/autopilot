@@ -522,6 +522,34 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         return gone.Count;
     }
 
+    /// <summary>Keeps the iteration of the tracker items (id to iteration path); an item without one loses its row.</summary>
+    public void SetIterations(IEnumerable<(string ExternalId, string? Iteration)> items)
+    {
+        using var connection = workspace.Open();
+        using var transaction = connection.BeginTransaction();
+        foreach (var (id, iteration) in items)
+        {
+            if (string.IsNullOrWhiteSpace(iteration))
+            {
+                Db.Execute(connection, "DELETE FROM tracker_iterations WHERE project_key = $k AND external_id = $e", ("$k", projectKey), ("$e", id));
+                continue;
+            }
+
+            Db.Execute(connection, "INSERT INTO tracker_iterations (project_key, external_id, iteration) VALUES ($k, $e, $i) ON CONFLICT (project_key, external_id) DO UPDATE SET iteration = excluded.iteration",
+                ("$k", projectKey), ("$e", id), ("$i", iteration.Trim()));
+        }
+
+        transaction.Commit();
+    }
+
+    /// <summary>The kept iteration of each tracker item (id to iteration path).</summary>
+    public IReadOnlyDictionary<string, string> Iterations()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => (Id: r.GetString(0), Iteration: r.GetString(1)), "SELECT external_id, iteration FROM tracker_iterations WHERE project_key = $k", ("$k", projectKey))
+            .ToDictionary(x => x.Id, x => x.Iteration, StringComparer.Ordinal);
+    }
+
     public LocalTask? FindByExternalId(string externalId)
     {
         using var connection = workspace.Open();
