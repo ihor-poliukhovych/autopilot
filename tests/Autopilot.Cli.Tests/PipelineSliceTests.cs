@@ -449,6 +449,9 @@ public sealed partial class PipelineSliceTests
         {
             Assert.Contains($"slice {i + 1} of 4: {Titles[i]}", commits[i], StringComparison.Ordinal);
             Assert.Contains(AutopilotPipeline.SliceMarker("001", i + 1, 4), commits[i], StringComparison.Ordinal);
+            // The first line says what this slice did; the task title is in the body.
+            Assert.StartsWith($"feat: {char.ToLowerInvariant(Titles[i][0])}{Titles[i][1..]}", commits[i], StringComparison.Ordinal);
+            Assert.Contains("\nTask: Calculator", commits[i], StringComparison.Ordinal);
         }
 
         // The run log and the slot stage (the Pool page) show the current slice.
