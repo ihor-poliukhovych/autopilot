@@ -1,0 +1,87 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Tasks;
+using Autopilot.Core.Workspace;
+using Microsoft.Data.Sqlite;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>With <c>tasks.numbers: tracker</c> a copy of a tracker item is named by the tracker's number (ADR 0132).</summary>
+public sealed class TrackerTaskNumbersTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private LocalTaskService Project(string? numbers)
+    {
+        var ws = new Ws(Path.Combine(_temp, "ws"));
+        var repo = Path.Combine(_temp, "repo");
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        new ProjectRegistry(ws).Add(new NewProject("shop", repo, TaskSource: ProjectRegistry.AzureDevOpsSource));
+        if (numbers is not null)
+        {
+            var folder = ws.ProjectFolder("shop");
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "autopilot.json"), "{ \"version\": 1, \"tasks\": { \"numbers\": \"" + numbers + "\" } }");
+        }
+
+        return new LocalTaskService(ws, "shop");
+    }
+
+    private static LocalTask Import(LocalTaskService tasks, string external) =>
+        tasks.Import(new TaskImport(external, "Title " + external, "Body", [], false, null)).Task;
+
+    [Fact]
+    public void The_default_keeps_the_copys_own_number()
+    {
+        var tasks = Project(null);
+        var copy = Import(tasks, "13757");
+
+        Assert.Equal(copy.Id, tasks.DisplayNumber(copy));
+        Assert.Equal(copy.Number, tasks.ResolveNumber(copy.Number));
+        Assert.Equal(13757, tasks.ResolveNumber(13757));
+    }
+
+    [Fact]
+    public void Tracker_numbers_show_and_accept_the_trackers_number()
+    {
+        var tasks = Project(TaskNumbers.Tracker);
+        var copy = Import(tasks, "13757");
+
+        Assert.Equal("13757", tasks.DisplayNumber(copy));
+        Assert.Equal(copy.Number, tasks.ResolveNumber(13757));
+    }
+
+    [Fact]
+    public void A_number_that_is_no_tracker_id_is_the_copys_own_number()
+    {
+        var tasks = Project(TaskNumbers.Tracker);
+        var copy = Import(tasks, "13757");
+
+        Assert.Equal(copy.Number, tasks.ResolveNumber(copy.Number));
+    }
+
+    [Fact]
+    public void A_copy_without_a_numeric_tracker_id_keeps_its_own_number()
+    {
+        var tasks = Project(TaskNumbers.Tracker);
+        var copy = Import(tasks, "github:12");
+
+        Assert.Equal(copy.Id, tasks.DisplayNumber(copy));
+    }
+
+    [Fact]
+    public void The_setting_defaults_to_local()
+    {
+        Assert.Equal(TaskNumbers.Local, ConfigLoader.Parse("{}").Tasks.Numbers);
+        Assert.True(TaskNumbers.IsTracker(ConfigLoader.Parse("""{ "tasks": { "numbers": "tracker" } }""").Tasks.Numbers));
+    }
+}

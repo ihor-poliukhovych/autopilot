@@ -128,6 +128,34 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     internal LocalTask AddGroup(string title) =>
         Create(RequireTitle(title), string.Empty, [], DefaultAuthor(), null, null, false, HistoryKind.Created, GroupCreatedSummary);
 
+    /// <summary>
+    /// The copy's number for a number a person typed. With <c>tasks.numbers: tracker</c> a number that is the tracker id of a
+    /// copy names that copy; any other number is taken as the copy's own number (the tracker id wins when both exist).
+    /// </summary>
+    public int ResolveNumber(int given) =>
+        TrackerNumbersAreOn() && FindByExternalId(given.ToString(CultureInfo.InvariantCulture)) is { } copy ? copy.Number : given;
+
+    /// <summary>The number to show for a task: the tracker id of a copy when <c>tasks.numbers</c> is <c>tracker</c>, else its own number.</summary>
+    public string DisplayNumber(LocalTask task) =>
+        TrackerNumbersAreOn() && task.ExternalId is { } external && TryParseNumber(external, out _) ? external : task.Id;
+
+    private bool TrackerNumbersAreOn()
+    {
+        if (new ProjectRegistry(workspace).Get(projectKey) is not { } project || project.TaskSource == ProjectRegistry.LocalSource)
+        {
+            return false;
+        }
+
+        try
+        {
+            return TaskNumbers.IsTracker(ConfigLoader.Load(project.RepositoryFolder, workspace.ProjectFolder(project.Key)).Tasks?.Numbers);
+        }
+        catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     private LocalTask AutoGroup(LocalTask task) => AutoGroupIsOn() ? TaskGrouping.PlaceNew(this, task) : task;
 
     // Only a registered project that keeps its tasks here is grouped. Settings that cannot be read place nothing:

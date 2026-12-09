@@ -125,11 +125,33 @@ public sealed class CachedWorkItemSource(IWorkItemSource inner, WorkItemCache ca
     /// </summary>
     public Action<IReadOnlyList<WorkItem>, IReadOnlyList<WorkItem>?>? Fetched { get; init; }
 
+    /// <summary>
+    /// The last list the workspace kept, used when the tracker cannot be read (a sign-in that is gone or changed, no
+    /// network). It is used only when it holds items; otherwise the failure is passed on, so a page never shows an empty
+    /// list for a tracker that merely could not be reached.
+    /// </summary>
+    public Func<IReadOnlyList<WorkItem>>? StoredList { get; init; }
+
     public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => cache.GetAsync(key, ReadListAsync, ct);
 
     private async Task<IReadOnlyList<WorkItem>> ReadListAsync(CancellationToken ct)
     {
-        var items = await inner.ListOpenAsync(ct).ConfigureAwait(false);
+        IReadOnlyList<WorkItem> items;
+        try
+        {
+            items = await inner.ListOpenAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException && StoredList is not null)
+        {
+            var stored = StoredList();
+            if (stored.Count == 0)
+            {
+                throw;
+            }
+
+            return stored;
+        }
+
         if (Fetched is { } fetched)
         {
             IReadOnlyList<WorkItem>? groups = null;

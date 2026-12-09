@@ -253,6 +253,13 @@ autopilot task add "fix(gate): x" --parent 12 --project shop  # stays under task
 - `--parent <n>` gives the parent yourself. An unknown number is refused and no task is created.
 - `"tasks": { "autoGroup": false }` in `autopilot.json` turns the rule off (default on). Tracker projects are not grouped.
 
+### Tracker numbers
+
+In a tracker project each item has a copy with its own running number. `"tasks": { "numbers": "tracker" }` in
+`autopilot.json` makes `autopilot task` accept and print the tracker's number instead, so `autopilot task show 4711` finds
+the copy of item 4711 (ADR 0132). A number that is no tracker id of a copy still means the copy's own number. Default:
+`local`. If the tracker cannot be read, the pages show the open copies the workspace last kept.
+
 The same rule applies to tasks added on the Tasks page, by scheduled runs and by the GitHub intake.
 
 ## Reporting from a script

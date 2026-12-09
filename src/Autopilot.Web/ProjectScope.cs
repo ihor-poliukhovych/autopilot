@@ -1,3 +1,4 @@
+using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Jobs;
 using Autopilot.Core.Local;
@@ -73,11 +74,22 @@ public sealed class ProjectScope
             // The copies in the workspace follow every list read from the tracker (ADR 0080), so the task panel
             // shows the same items, text and state as the list next to it.
             var copies = new TrackerImportService(new LocalTaskService(Workspace, Project.Key));
-            source = new CachedWorkItemSource(source, Options.ListCache, Project.Key) { Fetched = (items, groups) => copies.Follow(items, Options.Clock.GetUtcNow(), null, groups) };
+            source = new CachedWorkItemSource(source, Options.ListCache, Project.Key) {
+                Fetched = (items, groups) => copies.Follow(items, Options.Clock.GetUtcNow(), null, groups),
+                StoredList = () => StoredCopies(new LocalTaskService(Workspace, Project.Key)),
+            };
         }
 
         return new WorkItemListService(source, Triage, Pool, Runs, ReleaseCatalog.For(config.Releases, Project.RepositoryFolder, Options.RemoteBranches));
     }
+
+    /// <summary>The open copies of tracker items as work items (not the group rows): what the page shows while the tracker cannot be read.</summary>
+    internal static IReadOnlyList<WorkItem> StoredCopies(LocalTaskService tasks) =>
+    [
+        .. tasks.List()
+            .Where(t => t.ExternalId is not null && !t.Labels.Contains(TrackerImportService.GroupLabel, StringComparer.OrdinalIgnoreCase))
+            .Select(t => new WorkItem(t.ExternalId!, t.Title, t.Body, t.Labels, t.ExternalUrl, "open")),
+    ];
 
     public ScheduleServiceFactory Schedule => new(this);
 
