@@ -101,6 +101,7 @@ public static partial class WriteBackTemplate
             "branch" => syncEvent.Branch ?? string.Empty,
             "pullRequest" => syncEvent.PullRequest ?? string.Empty,
             "reason" => syncEvent.Reason ?? string.Empty,
+            "understanding" or "plan" or "testing" or "acceptance" or "verdict" or "risk" => string.Empty,
             _ => m.Value,
         });
         return text.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd();
@@ -127,10 +128,19 @@ public static partial class WriteBackTemplate
             "summary" => evt.Summary?.Trim() ?? string.Empty,
             "testing" => string.Join("\n\n", evt.Testing ?? []),
             "files" => string.Join("\n", evt.Files ?? []),
+            "understanding" => evt.Understanding ?? string.Empty,
+            "plan" => Lines(evt.Plan),
+            "acceptance" => Lines(evt.Acceptance),
+            "verdict" => evt.Verdict ?? string.Empty,
+            "risk" => evt.Risk ?? string.Empty,
             _ => m.Value,
         });
         return text.ReplaceLineEndings("\n").TrimEnd();
     }
+
+    /// <summary>A list as text: one line, so one paragraph in the tracker, per item (ADR 0137).</summary>
+    public static string Lines(IReadOnlyList<string>? items) =>
+        items is null ? string.Empty : string.Join('\n', items.Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.ReplaceLineEndings(" ").Trim()));
 
     /// <summary>True when the template uses <c>{pullRequest}</c>.</summary>
     public static bool UsesPullRequest(string? template) =>
@@ -257,6 +267,11 @@ public sealed class TrackerWriteBackService(
             }
 
             var rule = resolved.Rule;
+            var triaged = string.Equals(evt.Event, TaskEventNames.Triaged, StringComparison.OrdinalIgnoreCase);
+            if (triaged && !TriagedComment.Wants(settings.OnlyVerdict, evt.Verdict))
+            {
+                return nothing;
+            }
 
             var externalId = evt.ExternalId ?? string.Empty;
             var eventName = evt.Event.ToLowerInvariant();
@@ -276,7 +291,9 @@ public sealed class TrackerWriteBackService(
             }
 
             var title = evt.Title ?? string.Empty;
-            var comment = resolved.BuiltInComment ? FinalCommentText.Build(evt, title, settings.FinalComment.Language, settings.FinalComment.Signature)
+            var comment = triaged
+                ? TriagedComment.Build(rule, settings, evt, number, externalId, title)
+                : resolved.BuiltInComment ? FinalCommentText.Build(evt, title, settings.FinalComment.Language, settings.FinalComment.Signature)
                 : string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, title, evt);
             if (skip is null && WriteBackTemplate.UsesPullRequest(rule.Comment) && string.IsNullOrWhiteSpace(evt.PullRequest ?? evt.MergedPullRequest))
             {
@@ -285,7 +302,12 @@ public sealed class TrackerWriteBackService(
 
             var payload = new WriteBackPayload(number, externalId, eventName, title, string.IsNullOrWhiteSpace(comment) ? null : comment, Blank(rule.Tag),
                 Blank(rule.State), resolved.Preview, key, _clock.GetUtcNow(), Blank(rule.Close), FromEventLog: true,
-                Unsigned: resolved.BuiltInComment && !FinalCommentText.Signs(settings.FinalComment.Signature));
+                Unsigned: triaged || (resolved.BuiltInComment && !FinalCommentText.Signs(settings.FinalComment.Signature)));
+            if (triaged && payload.Comment is null && payload.Tag is null && payload.TargetState is null && payload.Close is null)
+            {
+                return nothing; // A triaged result with nothing to say (no understanding, plan or question) writes nothing.
+            }
+
             if (skip is not null)
             {
                 var skipped = payload with { Comment = null };

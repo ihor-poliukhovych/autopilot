@@ -27,7 +27,10 @@
     },
     "reviewEachSlice": { "type": "boolean" },
     "alreadyDone": { "type": "boolean" },
-    "sameScope": { "type": "boolean" }
+    "sameScope": { "type": "boolean" },
+    "understanding": { "type": "string" },
+    "plan": { "type": "array", "items": { "type": "string" } },
+    "testing": { "type": "array", "items": { "type": "string" } }
   },
   "required": ["label", "kind", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "taskPaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
   "additionalProperties": false

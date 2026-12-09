@@ -60,6 +60,12 @@ public static class ConfigLoader
             MergeInto(merged, user);
             var config = merged.Deserialize<AutopilotConfig>(JsonOptions)
                 ?? throw new ConfigException($"{source} is empty.");
+            if (user["sync"] is JsonObject { } sync && sync["writeBack"] is JsonObject)
+            {
+                // The defaults are merged under the file, so only here is it known that the project set sync.writeBack (ADR 0137).
+                config = config with { Sync = config.Sync with { WriteBack = config.Sync.WriteBack with { Declared = true } } };
+            }
+
             return ApplyGatePreset(config);
         }
         catch (JsonException ex)
@@ -593,12 +599,32 @@ public static class ConfigLoader
             }
         }
 
+        if (writeBack.Language is { } language && !WriteBackLanguages.All.Contains(language.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"sync.writeBack.language is \"{language}\". Use one of: {string.Join(", ", WriteBackLanguages.All)}.");
+        }
+
+        if (writeBack.OnlyVerdict is { } onlyVerdict && !WriteBackVerdicts.All.Contains(onlyVerdict.Trim(), StringComparer.OrdinalIgnoreCase))
+        {
+            problems.Add($"sync.writeBack.onlyVerdict is \"{onlyVerdict}\". Use one of: {string.Join(", ", WriteBackVerdicts.All)}.");
+        }
+
+        if (writeBack.Signature is { } signature && (signature.Contains('\n', StringComparison.Ordinal) || signature.Contains('\r', StringComparison.Ordinal) || signature.Length > 200))
+        {
+            problems.Add("sync.writeBack.signature must be \"none\" or one line of at most 200 characters.");
+        }
+
         foreach (var (name, rule) in writeBack.Events ?? new Dictionary<string, WriteBackRule>())
         {
             if (!SyncEvents.WriteBack.Contains(name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
             {
                 problems.Add($"sync.writeBack.events has \"{name}\". Use only: {string.Join(", ", SyncEvents.WriteBack)}.");
                 continue;
+            }
+
+            if (string.Equals(name, SyncEvents.Triaged, StringComparison.OrdinalIgnoreCase) && rule is not null && rule.IsEmpty)
+            {
+                continue; // An empty triaged rule writes the built-in comment (ADR 0137).
             }
 
             if (rule is null || rule.IsEmpty)
