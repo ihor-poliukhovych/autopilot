@@ -302,7 +302,7 @@ is at the top level of `autopilot.json`, not in the module block, because it is 
 
 #### One setting for the in-progress and done states (`sync.writeBack.states`)
 
-Instead of writing the `state` of two events by hand, name the two states once (ADR 0134):
+Instead of writing the `state` of two events by hand, name the two states once (ADR 0135):
 
 ```json
 { "sync": { "writeBack": { "mode": "on", "states": { "started": "Active", "done": "Resolved", "doneOn": "released" } } } }

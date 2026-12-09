@@ -1125,7 +1125,7 @@ public static partial class DoctorCommand
                 {
                     results.Add(new CheckResult(CheckStatus.Warn, $"{Name}: state map",
                         "modules.workItems.settings.stateMap and sync.writeBack.states are both set; sync.writeBack.states wins for the events it covers, and stateMap still moves the item at its own events (for example draft-pr).",
-                        "Remove stateMap, or make it agree with sync.writeBack.states (docs/SYNC.md, ADR 0134)."));
+                        "Remove stateMap, or make it agree with sync.writeBack.states (docs/SYNC.md, ADR 0135)."));
                 }
             }
 

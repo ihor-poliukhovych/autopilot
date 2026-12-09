@@ -102,7 +102,7 @@ is the first connector; for another tracker the write stays pending with the rea
 and of the `doneOn` event, so it needs `mode` `preview` or `on` and uses the same outbox, preview, retries and history as
 `events`. A `state` written by hand in `events` wins. It moves an item forward only. Azure DevOps uses it; GitHub ignores it.
 Details and the `stateMap` conflict are in [AZURE-DEVOPS.md](AZURE-DEVOPS.md#one-setting-for-the-in-progress-and-done-states-syncwritebackstates)
-and ADR 0134.
+and ADR 0135.
 
 ## Security notes
 

@@ -21,7 +21,7 @@ public sealed record SyncWriteBackConfig
     /// <summary>The rule of each event; the key is one of <see cref="SyncEvents.All"/>. An event without a rule writes nothing.</summary>
     public IReadOnlyDictionary<string, WriteBackRule> Events { get; init; } = new Dictionary<string, WriteBackRule>();
 
-    /// <summary><c>sync.writeBack.states</c>: the tracker's in-progress and done states in one place (ADR 0134). It fills the <c>state</c> of the <c>started</c> event and of the <c>doneOn</c> event; a <c>state</c> set by hand in <c>events</c> wins.</summary>
+    /// <summary><c>sync.writeBack.states</c>: the tracker's in-progress and done states in one place (ADR 0135). It fills the <c>state</c> of the <c>started</c> event and of the <c>doneOn</c> event; a <c>state</c> set by hand in <c>events</c> wins.</summary>
     public WriteBackStates States { get; init; } = new();
 
     public bool Enabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && (Events is { Count: > 0 } || States.Any);

@@ -129,7 +129,7 @@ public interface IAzureDevOpsWriteback
     /// <summary>Moves the work item to the named state. An item already there, or already finished, is left alone.</summary>
     Task<WriteBackResult> SetStateAsync(int id, string state, CancellationToken ct);
 
-    /// <summary>As above, and an item that is in one of <paramref name="pastStates"/> is left alone too (forward only, ADR 0134).</summary>
+    /// <summary>As above, and an item that is in one of <paramref name="pastStates"/> is left alone too (forward only, ADR 0135).</summary>
     Task<WriteBackResult> SetStateAsync(int id, string state, IReadOnlyList<string> pastStates, CancellationToken ct) => SetStateAsync(id, state, ct);
 
     /// <summary>Sets the assignee (a display name or an email address); null or empty clears it.</summary>
