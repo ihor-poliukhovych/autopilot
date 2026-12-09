@@ -17,7 +17,9 @@ public sealed class KbToolConnector(
     int maxReadChars = KbToolConnector.DefaultMaxReadChars,
     string repoAssets = Config.RepoAssets.None,
     string? workspaceRoot = null,
-    IReadOnlyList<string>? repoAssetFiles = null) : IToolConnector
+    IReadOnlyList<string>? repoAssetFiles = null,
+    bool homeEnabled = true,
+    string? homeFolder = null) : IToolConnector
 {
     public const int DefaultMaxReadChars = 20_000;
     public const int MaxSearchLimit = 50;
@@ -28,12 +30,19 @@ public sealed class KbToolConnector(
     /// The connector for a project, with the project's <c>repoAssets</c> setting, so kb_read finds the repository's
     /// own skills by name when the project opted in to them. Hosts that offer the kb tools to agents use this.
     /// </summary>
-    public static KbToolConnector ForProject(string projectRoot, Config.AutopilotConfig config, string indexDbPath, KbProposalStore proposals, string sourceTaskId, string? dataFolder = null)
+    public static KbToolConnector ForProject(string projectRoot, Config.AutopilotConfig config, string indexDbPath, KbProposalStore proposals, string sourceTaskId, string? dataFolder = null, string? homeFolder = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         return new KbToolConnector(projectRoot, kbPath: null, indexDbPath, proposals, sourceTaskId, DefaultMaxReadChars, config.RepoAssets ?? Config.RepoAssets.None,
-            Config.KbStorage.RootFor(config, dataFolder), config.RepoAssetFiles);
+            Config.KbStorage.RootFor(config, dataFolder), config.RepoAssetFiles, HomeKnowledge.Resolve(config), homeFolder);
     }
+
+    /// <summary>
+    /// The home entries (ADR 0129) the project does not override, under their <c>home/</c> prefix; none when the project opted out.
+    /// Read from disk on every call, so a change shows at once. They are read-only: nothing here writes to the home folder.
+    /// </summary>
+    private IReadOnlyList<KbEntry> HomeEntries(IReadOnlyList<KbEntry> project) =>
+        homeEnabled ? HomeKnowledge.Overlay(project, HomeKnowledge.Load(true, homeFolder).Entries).ToList() : [];
 
     // The folder that holds the file of a project-relative path: the workspace store when it has the file (it wins), else the repository.
     private string HostOf(string root, string relative) =>
@@ -77,7 +86,8 @@ public sealed class KbToolConnector(
         var query = Str(input, "query");
         if (string.IsNullOrWhiteSpace(query)) return Error("kb_search needs a query.");
         var limit = input?["limit"] is JsonValue l && l.TryGetValue<int>(out var n) ? Math.Clamp(n, 1, MaxSearchLimit) : 10;
-        KbIndex.Build(projectRoot, indexDbPath, kbPath, workspaceRoot: workspaceRoot);
+        KbIndex.Build(projectRoot, indexDbPath, kbPath, workspaceRoot: workspaceRoot,
+            extraEntries: HomeEntries(KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries));
         var hits = KbIndex.Search(indexDbPath, query, Str(input, "kind"), Str(input, "tag"), limit);
         var array = new JsonArray();
         foreach (var h in hits)
@@ -99,7 +109,8 @@ public sealed class KbToolConnector(
     private JsonNode List()
     {
         var array = new JsonArray();
-        foreach (var e in KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries)
+        var projectEntries = KnowledgeScanner.ScanWithWorkspace(projectRoot, workspaceRoot, kbPath).Entries;
+        foreach (var e in projectEntries.Concat(HomeEntries(projectEntries)))
         {
             array.Add(new JsonObject
             {
@@ -148,6 +159,7 @@ public sealed class KbToolConnector(
     {
         found = false;
         var relative = KnowledgeScanner.Normalize(path);
+        if (relative.StartsWith(HomeKnowledge.PathPrefix, StringComparison.Ordinal)) return ReadHome(root, path, relative, heading, out found);
         var kbRel = KnowledgeScanner.Normalize(string.IsNullOrWhiteSpace(kbPath) ? KnowledgeScanner.DefaultKbPath : kbPath);
         var resolved = KnowledgeScanner.Resolve(root, relative);
         if (resolved is null || !new[] { kbRel, KnowledgeScanner.AdrPath }.Any(folder =>
@@ -172,6 +184,23 @@ public sealed class KbToolConnector(
         catch (IOException ex) { return Error($"Cannot read '{path}': {ex.Message}"); }
 
         return Content(entry.Path, text, heading);
+    }
+
+    // A home entry (ADR 0129) is read from the entries the loader gives, never by a path under the project, so the path cannot leave the home folder.
+    // When a project entry has the same relative path, that one is returned: the project wins.
+    private JsonNode ReadHome(string root, string path, string relative, string? heading, out bool found)
+    {
+        found = false;
+        var key = HomeKnowledge.OverrideKey(relative);
+        var project = KnowledgeScanner.ScanWithWorkspace(root, workspaceRoot, kbPath).Entries;
+        var home = homeEnabled ? HomeKnowledge.Load(true, homeFolder).Entries.FirstOrDefault(e => e.Path == relative) : null;
+        if (home is null) return Error($"No knowledge base file at '{path}'. Use kb_list or kb_search to find paths.");
+
+        var winner = project.FirstOrDefault(e => HomeKnowledge.OverrideKey(e.Path) == key);
+        if (winner is not null) return ReadPath(root, winner.Path, heading, out found);
+
+        found = true;
+        return Content(home.Path, home.Body, heading);
     }
 
     private JsonNode Content(string entryPath, string text, string? heading)

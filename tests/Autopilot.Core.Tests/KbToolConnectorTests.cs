@@ -257,4 +257,97 @@ public sealed class KbToolConnectorTests : IDisposable
             Assert.Contains("before you ask a question or guess a convention", prompt);
         }
     }
+
+    // Home entries (ADR 0129): the home folder is always a temporary one, never the real profile.
+    private void HomeConnector(bool enabled, out string home, bool projectOverride = false)
+    {
+        var root = Path.Combine(_temp, "hproject");
+        var kb = Path.Combine(root, "docs", "knowledge");
+        Directory.CreateDirectory(kb);
+        File.WriteAllText(Path.Combine(kb, "own.md"), "---\ntitle: Own\nkind: note\n---\n# Own\nProject text.\n");
+        if (projectOverride)
+        {
+            Directory.CreateDirectory(Path.Combine(kb, "rules"));
+            File.WriteAllText(Path.Combine(kb, "rules", "x.md"), "---\ntitle: Project X\nkind: rule\n---\n# Project X\nProject rule wins.\n");
+        }
+
+        home = Path.Combine(_temp, "homefolder");
+        Directory.CreateDirectory(Path.Combine(home, "knowledge", "rules"));
+        File.WriteAllText(Path.Combine(home, "knowledge", "rules", "x.md"), "---\ntitle: Home X\nkind: rule\n---\n# Home X\nHome rule zebrafish.\n");
+        var registry = new ToolRegistry();
+        registry.AddConnector(new KbToolConnector(root, null, Path.Combine(_temp, "hidx", "kb.db"), _store, "301", homeEnabled: enabled, homeFolder: home));
+        _homeRegistry = registry;
+    }
+
+    private ToolRegistry _homeRegistry = new();
+
+    private async Task<(bool Ok, JsonNode? Out)> HomeCall(string tool, string json)
+    {
+        var r = await _homeRegistry.InvokeAsync(tool, JsonNode.Parse(json));
+        return (r.Succeeded, r.Output);
+    }
+
+    [Fact]
+    public async Task Kb_read_returns_a_home_entry_and_list_and_search_include_it()
+    {
+        HomeConnector(true, out var home);
+        var before = File.ReadAllText(Path.Combine(home, "knowledge", "rules", "x.md"));
+
+        var read = (await HomeCall("kb_read", """{"path":"home/rules/x.md"}""")).Out!;
+        Assert.Equal("home/rules/x.md", (string?)read["path"]);
+        Assert.Contains("Home rule zebrafish", (string?)read["content"]);
+
+        var list = (await HomeCall("kb_list", "{}")).Out!["entries"]!.AsArray().Select(e => (string?)e!["path"]).ToList();
+        Assert.Contains("home/rules/x.md", list);
+        Assert.Contains("docs/knowledge/own.md", list);
+
+        var hits = (await HomeCall("kb_search", """{"query":"zebrafish"}""")).Out!["hits"]!.AsArray();
+        Assert.Equal("home/rules/x.md", (string?)hits[0]!["path"]);
+
+        Assert.Equal(before, File.ReadAllText(Path.Combine(home, "knowledge", "rules", "x.md")));
+    }
+
+    [Fact]
+    public async Task An_opted_out_project_does_not_see_home_entries()
+    {
+        HomeConnector(false, out _);
+        var read = (await HomeCall("kb_read", """{"path":"home/rules/x.md"}""")).Out!;
+        Assert.NotNull((string?)read["error"]);
+        Assert.DoesNotContain(
+            (await HomeCall("kb_list", "{}")).Out!["entries"]!.AsArray(), e => ((string?)e!["path"])!.StartsWith("home/", StringComparison.Ordinal));
+        Assert.Empty((await HomeCall("kb_search", """{"query":"zebrafish"}""")).Out!["hits"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_project_entry_at_the_same_relative_path_wins_over_the_home_entry()
+    {
+        HomeConnector(true, out _, projectOverride: true);
+        var read = (await HomeCall("kb_read", """{"path":"home/rules/x.md"}""")).Out!;
+        Assert.Contains("Project rule wins", (string?)read["content"]);
+        Assert.DoesNotContain(
+            (await HomeCall("kb_list", "{}")).Out!["entries"]!.AsArray(), e => (string?)e!["path"] == "home/rules/x.md");
+        Assert.Empty((await HomeCall("kb_search", """{"query":"zebrafish"}""")).Out!["hits"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task A_home_path_cannot_leave_the_home_folder()
+    {
+        HomeConnector(true, out _);
+        File.WriteAllText(Path.Combine(_temp, "outside.md"), "# outside");
+        var read = (await HomeCall("kb_read", """{"path":"home/../../outside.md"}""")).Out!;
+        Assert.NotNull((string?)read["error"]);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task ForProject_reads_the_home_setting(bool home, int expected)
+    {
+        HomeConnector(true, out var folder);
+        var registry = new ToolRegistry();
+        registry.AddConnector(KbToolConnector.ForProject(Path.Combine(_temp, "hproject"), new AutopilotConfig { Home = home },
+            Path.Combine(_temp, "i2", "kb.db"), _store, "302", homeFolder: folder));
+        var result = await registry.InvokeAsync("kb_list", JsonNode.Parse("{}"));
+        Assert.Equal(expected, result.Output!["entries"]!.AsArray().Count(e => ((string?)e!["path"])!.StartsWith("home/", StringComparison.Ordinal)));
+    }
 }
