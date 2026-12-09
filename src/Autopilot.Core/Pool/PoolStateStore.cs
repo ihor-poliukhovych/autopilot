@@ -317,6 +317,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             "SELECT note FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i ORDER BY id", ("$k", projectKey), ("$i", workItemId));
     }
 
+    /// <summary>When the notes kept for a task were written, oldest first.</summary>
+    public IReadOnlyList<DateTimeOffset> NoteTimes(string workItemId)
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => Db.ParseStamp(r.GetString(0)),
+            "SELECT created_at FROM pool_task_notes WHERE project_key = $k AND work_item_id = $i ORDER BY id", ("$k", projectKey), ("$i", workItemId));
+    }
+
     /// <summary>Stores a regression link for a task whose merge was undone or whose check after the merge failed (task 681). It only records.</summary>
     public bool RecordRegression(string workItemId, string kind) =>
         new Runs.RegressionStore(workspace, projectKey).Record(workItemId, kind);

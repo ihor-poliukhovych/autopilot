@@ -157,7 +157,10 @@ public sealed class IntegrationBranchReadTests
         await repo.GitAsync("commit", "--quiet", "-m", "merge task 414");
         await repo.GitAsync("checkout", "--quiet", "main");
 
-        Assert.Equal(PoolTriageState.Missing, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+        // No integration service here: the compared branch is the base branch, and the message says so.
+        var moved = await tasks.TriageStateAsync("001", CancellationToken.None);
+        Assert.Equal(PoolTriageState.Missing, moved.State);
+        Assert.Equal("The base branch moved since the task was triaged.", moved.Detail);
 
         needsHuman = false;
         Assert.Equal(PoolTriageState.AgentReady, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
