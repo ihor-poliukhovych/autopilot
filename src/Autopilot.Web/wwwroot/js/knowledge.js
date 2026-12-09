@@ -194,12 +194,21 @@ export async function render(ctx) {
     renderKbTree(treeBox, {
       groups: displayGroups(), selected: page.selected, expanded, onSelect: path => select(path), pendingPaths: pendingPaths(page.pending), pendingLabel: pendingLabel(page.pending), stale: staleEntries(),
       groupActions: decisionGroup ? { adr: newDecisionBtn } : {},
-      groupExtras: decisionGroup ? { adr: statusRow() } : {},
+      groupExtras: { ...(decisionGroup ? { adr: statusRow() } : {}), ...(page.workspace ? { workspace: workspaceInfo(page.workspace) } : {}) },
       rowBadge: path => {
         const r = decisionOf(path);
         return r ? badge(statusText(r), statusTone(r.statusKind)) : null;
       },
     });
+  }
+
+  // ----- the Workspace group (task 923): what the home folder is, where it is and its content hash -----
+  function workspaceInfo(ws) {
+    return h('div', { class: 'kb-ws-info', 'data-part': 'kb-ws-info' },
+      h('p', { class: 'muted small' }, 'Shared by every project unless it sets "home": false. Agents only read it.'),
+      h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Folder '), h('code', { 'data-part': 'kb-ws-folder' }, ws.folder)),
+      ws.hash ? h('p', { class: 'small' }, h('span', { class: 'muted' }, 'Content hash '), h('code', { 'data-part': 'kb-ws-hash' }, ws.hash)) : null,
+      ws.warning ? h('p', { class: 'small kb-ws-warn', role: 'alert', 'data-part': 'kb-ws-warning' }, ws.warning) : null);
   }
 
   // ----- the Decisions group (task 832): the same records the old Decisions tab listed, with its actions -----
@@ -258,10 +267,14 @@ export async function render(ctx) {
     page.checked = false;
     // The System group comes first: generated pages, read only, never counted as entries.
     const system = (tree.system || []).map(e => ({ path: e.path, title: e.title, kind: 'system', tags: e.tags || [] }));
+    // The Workspace group sits next to it: the entries of the home folder, which are edited in place.
+    page.workspace = tree.workspace || null;
+    const workspace = (page.workspace?.entries || []).map(e => ({ path: e.path, title: e.title, kind: e.kind || 'note', tags: e.tags || [] }));
     const recent = changedThisWeek(page.entries, new Date());
     page.groups = [
       ...(recent.length ? [{ kind: 'recent', label: 'Changed this week', entries: recent }] : []),
       ...(system.length ? [{ kind: 'system', label: 'System', entries: system }] : []),
+      ...(page.workspace && (workspace.length || page.workspace.warning) ? [{ kind: 'workspace', label: 'Workspace', entries: workspace }] : []),
       ...withDecisions(groupByKind(page.entries)),
     ];
     if (typeof tree.proposals === 'number') showWaiting(tree.proposals);
@@ -371,7 +384,7 @@ export async function render(ctx) {
       : null;
     const pending = pendingPaths(page.pending).has(entry.path) ? { label: pendingLabel(page.pending), url: page.pending?.url || null } : null;
     // Only entries this page can save get the not-reviewed bar.
-    const stale = !entry.generated && editable ? staleSince(entry) : null;
+    const stale = !entry.generated && !entry.home && editable ? staleSince(entry) : null;
     clear(pane).append(renderEntry({ entry, key, known, pending, stale, onMarkReviewed: () => markReviewed(entry), onOpen: path => select(path), actions: [edit, remove].filter(Boolean) }));
     announce.textContent = `Opened ${entry.title || entry.path}`;
   }

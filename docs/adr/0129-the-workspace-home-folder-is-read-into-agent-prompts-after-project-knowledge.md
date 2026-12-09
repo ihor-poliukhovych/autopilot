@@ -17,7 +17,7 @@ project must repeat them in its own knowledge folder or repository. The Autopilo
 ## Decision
 
 - Only the default home folder is read: `home/` inside the workspace root (`AUTOPILOT_WORKSPACE`, else `~/.autopilot/home/`).
-  There is no setting for another path.
+  There is no setting for another path; an external `home.path` is left for a later task.
 - In it, Autopilot reads the index file (`AGENTS.md`, else `CLAUDE.md`) and the `knowledge/` folder, scanned with the same
   layout and front matter as a project's knowledge folder. Nothing else in the folder is read; links are skipped.
 - Home entries get a `home/` path prefix and are placed after the project's entries (repository, workspace store and
@@ -27,7 +27,9 @@ project must repeat them in its own knowledge folder or repository. The Autopilo
 - A project opts out with `"home": false` in its settings (`AutopilotConfig.Home`, default true; part of the config, so
   a settings save keeps it).
 - The folder is read-only for agents, like the other knowledge sources. A missing folder means no home entries; an unreadable
-  one is skipped with a warning and never fails a run.
+  one is skipped with a warning and never fails a run (`autopilot doctor` warns too).
+- The Knowledge page lists the entries in a Workspace group with the folder and content hash. A person edits them there in
+  place, because the folder belongs to Autopilot: the save goes to the file with no pull request.
 
 ## Consequences
 

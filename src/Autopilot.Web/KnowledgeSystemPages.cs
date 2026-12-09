@@ -202,9 +202,30 @@ public static class KnowledgeSystemPages
     {
         var tree = KnowledgeScanner.Scan(scope.Project.RepositoryFolder);
         var entries = tree.Entries.Where(e => e.IsValid).ToList();
+        // The workspace home folder (ADR 0129) comes after the project's entries; a project entry at the same path wins; "home": false leaves it out.
+        var home = HomeKnowledge.Resolve(config) ? HomeKnowledge.Load(true, KnowledgeHomePages.Folder(scope)) : HomeKnowledgeResult.None;
+        entries.AddRange(HomeKnowledge.Overlay(entries, home.Entries.Where(e => e.IsValid)));
         var sb = new StringBuilder();
         sb.AppendLine("What each role receives before it starts, from the knowledge entries and the project's rule files. Sizes are estimated tokens (4 characters each); entries are placed in this order until the budget of "
             + Num(KbContextAssembler.DefaultTokenBudget) + " tokens is full. A search by task text adds more entries at run time; those are not listed here.");
+        sb.AppendLine();
+        if (!HomeKnowledge.Resolve(config))
+        {
+            sb.AppendLine("The workspace home folder is left out: this project's settings say `\"home\": false`.");
+        }
+        else if (home.Warning is not null)
+        {
+            sb.AppendLine($"The workspace home folder could not be read, so it adds nothing: {Cell(home.Warning)}");
+        }
+        else if (home.Entries.Count > 0)
+        {
+            sb.AppendLine($"Entries from the workspace home folder `{KnowledgeHomePages.Folder(scope)}` (content hash `{home.Hash}`) come after the project's; they are the ones whose path starts with `{HomeKnowledge.PathPrefix}`. The source column says where each entry comes from.");
+        }
+        else
+        {
+            sb.AppendLine("The workspace home folder has no entries.");
+        }
+
         sb.AppendLine();
         var skill = ProjectSkill.Block(ProjectSkill.Read(scope.Project.RepositoryFolder, scope.DataFolder)?.Text);
         var skillTokens = skill.Length == 0 ? 0 : KbIndex.EstimateTokens(skill);
@@ -222,7 +243,8 @@ public static class KnowledgeSystemPages
             sb.AppendLine("|---|---|");
             sb.AppendLine($"| System prompt (built in) | {Num(KbIndex.EstimateTokens(PromptLibrary.SystemPrompt(role)))} |");
             if (skillTokens > 0) sb.AppendLine($"| Project skill | {Num(skillTokens)} |");
-            foreach (var item in chosen.Items) sb.AppendLine($"| {Cell(item.Entry.Title)} (`{item.Entry.Path}`) | {Num(item.Tokens)} |");
+            foreach (var item in chosen.Items)
+                sb.AppendLine($"| {Cell(item.Entry.Title)} (`{item.Entry.Path}`){(HomeKnowledge.IsHome(item.Entry) ? " - workspace home folder" : string.Empty)} | {Num(item.Tokens)} |");
             foreach (var path in config.Context) sb.AppendLine($"| Rule file `{path}` | {Num(FileTokens(scope.Project.RepositoryFolder, path))} |");
             sb.AppendLine($"| **Total entries and prompt** | **{Num(chosen.TotalTokens + skillTokens + KbIndex.EstimateTokens(PromptLibrary.SystemPrompt(role)))}** |");
             sb.AppendLine();

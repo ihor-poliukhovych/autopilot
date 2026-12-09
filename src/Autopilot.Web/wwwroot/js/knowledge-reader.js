@@ -106,7 +106,9 @@ export function renderEntry({ entry, key, known, onOpen, actions = [], pending =
     : null;
   const bar = entry.generated
     ? entryBar('info', 'kb-generated-bar', 'Generated, read only', 'Built from the project every time it is opened; change it at its source.', source)
-    : pending
+    : entry.home
+      ? entryBar('info', 'kb-home-bar', 'Workspace home folder', `Every project reads this entry unless its settings say "home": false. Changes are saved straight to ${entry.home.file}, with no pull request. Agents cannot change it.`, null)
+      : pending
       ? entryBar('chg', 'kb-pending-bar', `A change waits: ${pending.label}`, 'Agents read the merged version until it is merged.',
         pending.url ? h('a', { class: 'bt', href: pending.url, target: '_blank', rel: 'noopener' }, 'Open the pull request ↗') : null)
       : stale

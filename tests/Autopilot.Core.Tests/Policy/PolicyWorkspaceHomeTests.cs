@@ -83,4 +83,13 @@ public class PolicyWorkspaceHomeTests
         var d = Eval("Write", new { file_path = Path.Combine(sibling, "a.md"), content = "x" }, Policy([sibling]));
         Assert.True(d.Allowed, d.Reason);
     }
+
+    [Fact]
+    public void Without_a_configured_folder_the_policy_guards_the_folder_the_agents_read()
+    {
+        Assert.Equal(Autopilot.Core.Knowledge.HomeKnowledge.Folder, ToolPolicyEvaluator.DefaultWorkspaceHomeFolder());
+        var policy = Policy() with { WorkspaceHomeFolder = null };
+        var path = Path.Combine(Autopilot.Core.Knowledge.HomeKnowledge.Folder, "a.md");
+        Assert.False(Eval("Write", new { file_path = path, content = "x" }, policy with { ExtraFolders = [Path.GetDirectoryName(path)!] }).Allowed);
+    }
 }

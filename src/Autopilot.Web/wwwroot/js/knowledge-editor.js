@@ -7,7 +7,10 @@ import { KIND_ORDER, kindLabel } from './knowledge-tree.js';
 export const KB_FOLDER = 'docs/knowledge';
 
 /** Entries outside the knowledge folder (decision records in docs/adr) are read only on this page. */
-export const isEditable = path => typeof path === 'string' && path.startsWith(KB_FOLDER + '/');
+export const isEditable = path => typeof path === 'string' && (path.startsWith(KB_FOLDER + '/') || isHomePath(path));
+
+/** An entry of the workspace home folder (the Workspace group): saved straight to its file, with no pull request. */
+export const isHomePath = path => typeof path === 'string' && path.startsWith('home/');
 
 /** A file name from a title: lower case words joined by dashes, ".md" at the end. */
 export function slugPath(title, folder = '') {
