@@ -364,7 +364,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var config = scope.Settings.Read().Config;
         var shape = PipelineShape.Of(config);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), shape, history.HasHistory(i.Id), history.SpecApplies(config.Spec, i)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Implementer), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
     }
 
@@ -396,21 +396,53 @@ public sealed class TaskOperations(WebUiOptions options)
     {
         var all = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
         var item = all.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal)) ?? throw new NotFoundException($"There is no task {id}.");
+        return CardOf(scope, item);
+    }
+
+    /// <summary>The card of a task that may be closed: the open list first, then the closed copies of the workspace. Null when there is none.</summary>
+    public async Task<PipelineCard?> FindCardAsync(ProjectScope scope, string id, CancellationToken ct)
+    {
+        try
+        {
+            return (await CardAsync(scope, id, ct).ConfigureAwait(false)).Card;
+        }
+        catch (NotFoundException)
+        {
+            var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
+            var service = scope.LocalTasks ?? new LocalTaskService(scope.Workspace, scope.Project.Key);
+            var task = service.List(includeClosed: true).FirstOrDefault(t => t.Closed && string.Equals(tracker ? t.ExternalId ?? t.Id : t.Id, id, StringComparison.Ordinal));
+            if (task is null) return null;
+            var entries = await scope.CreateList().ListAsync([LocalTaskWorkItemSource.ToItem(task) with { Id = id }], ct).ConfigureAwait(false);
+            return CardOf(scope, entries[0]).Card;
+        }
+    }
+
+    private static TaskCardView CardOf(ProjectScope scope, WorkItemListEntry item)
+    {
+        var id = item.Id;
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));
+        var history = HistoryOf(scope);
+        var config = scope.Settings.Read().Config;
+        var facts = PipelineFacts.Read(scope);
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
-            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, PipelineFacts.Read(scope).ParkReasonOf(id), PipelineFacts.Read(scope).MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
-            PipelineShape.Of(scope.Settings.Read().Config), HistoryOf(scope).HasHistory(id), HistoryOf(scope).SpecApplies(scope.Settings.Read().Config.Spec, item)));
+            scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, facts.ParkReasonOf(id), facts.MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
+            history.ShapeOf(PipelineShape.Of(config), id), history.HasHistory(id), history.SpecApplies(config.Spec, item),
+            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Implementer), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)));
     }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
-    private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan)
+    private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan, HashSet<string> SpecAny, ILookup<string, string> Roles)
     {
         public bool HasHistory(string id) => Tasks.Contains(id);
 
-        /// <summary>Spec shows for a task it ran for, or for a UI task (by the task's title, labels and the project's spec settings).</summary>
+        public bool Has(string id, string role) => Roles[id].Contains(role);
+
+        public PipelineShape ShapeOf(PipelineShape shape, string id) => shape.ForTask(Roles[id]);
+
+        /// <summary>Spec shows for a task it ran for, or, before the task is built or closed, for a UI task (by the task's title, labels and the project's spec settings).</summary>
         public bool SpecApplies(Autopilot.Core.Config.SpecConfig spec, WorkItemListEntry item) =>
-            SpecRan.Contains(item.Id) || Autopilot.Core.Spec.UiTaskDetector.IsUiTask(spec, item.Title, null, item.Labels);
+            SpecRan.Contains(item.Id) || (!SpecAny.Contains(item.Id) && !Has(item.Id, Autopilot.Core.Runs.AgentRunRoles.Implementer) && !Autopilot.Core.Tasks.TrackerDoneStates.IsDone(item.State) && Autopilot.Core.Spec.UiTaskDetector.IsUiTask(spec, item.Title, null, item.Labels));
     }
 
     private static TaskHistory HistoryOf(ProjectScope scope)
@@ -418,7 +450,9 @@ public sealed class TaskOperations(WebUiOptions options)
         var runs = scope.AgentRuns.All();
         return new TaskHistory(
             runs.Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
-            runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped).Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal));
+            runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped).Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
+            runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec).Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
+            runs.Select(r => (r.TaskId, r.Role)).Distinct().ToLookup(x => x.TaskId, x => x.Role, StringComparer.Ordinal));
     }
 
     /// <summary>Task 748: how much of its budget each task with a counted run used, as the card's meta line says it.</summary>

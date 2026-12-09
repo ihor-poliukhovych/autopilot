@@ -61,7 +61,7 @@ public sealed class PipelineShapeTests
     public void A_closed_task_the_pool_worked_on_lights_its_steps_from_the_history_and_says_closed_without_merge()
     {
         // The last run ended "notready"; the stored steps show that the pool worked on it.
-        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "notready", HasHistory: true);
+        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "notready", HasHistory: true, HistoryBuilt: true, HistoryReviewed: true);
         var dots = PipelineSteps.Dots(input, None);
 
         Assert.Equal(["done", "done", "done", "done", "done", "pending", "pending", "pending", "done"], dots.Select(d => d.State));
@@ -132,5 +132,95 @@ public sealed class PipelineShapeTests
         Assert.Equal(["Pool branch", "Recheck", "Merged"], PipelineLiveSteps.DefaultsOf("merge", full, true));
         Assert.Equal(["Pool branch", "Merged"], PipelineLiveSteps.DefaultsOf("merge", None, true));
         Assert.Equal(["Merged"], PipelineLiveSteps.DefaultsOf("merge", None, false));
+    }
+
+    [Fact]
+    public void Spec_is_one_sub_step_when_it_ran_and_no_stage_when_it_did_not()
+    {
+        var skipped = new AgentRunRecord(2, "7", "run-1", AgentRunRoles.Spec, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "not a UI task");
+        var ran = PipelineLiveSteps.StagesOf([Run(1, AgentRunRoles.Spec, 0), skipped], null).Single(s => s.Id == "spec");
+        Assert.Equal(["Spec:done"], ran.SubSteps.Select(c => $"{c.Name}:{c.State}"));
+        Assert.Equal("done", ran.State);
+
+        Assert.DoesNotContain(PipelineLiveSteps.StagesOf([skipped], null), s => s.Id == "spec");
+        Assert.DoesNotContain(PipelineLiveSteps.StagesOf([], null, specApplies: false), s => s.Id == "spec");
+    }
+
+    [Fact]
+    public void Review_chips_carry_their_round_even_when_the_run_stores_none()
+    {
+        var stages = PipelineLiveSteps.StagesOf([
+            Run(1, AgentRunRoles.Implementer, 0),
+            Run(2, AgentRunRoles.Reviewer, 2),
+            Run(3, AgentRunRoles.Implementer, 4),
+            Run(4, AgentRunRoles.Reviewer, 6, ok: null),
+        ], null);
+
+        Assert.Equal([1, 2], stages.Single(s => s.Id == "review").SubSteps.Select(c => c.Round));
+        Assert.Equal([1, 2], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Round));
+    }
+
+    [Fact]
+    public void A_closed_task_the_pool_only_triaged_lights_only_Triage()
+    {
+        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasHistory: true);
+        var dots = PipelineSteps.Dots(input, None);
+
+        Assert.Equal(["done", "done", "pending", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State));
+    }
+
+    [Fact]
+    public void A_closed_task_whose_gate_rejected_its_run_lights_Build_but_not_Merge()
+    {
+        // A run that reached the gate (outcome rejected) and no stored steps, as older runs of some projects are.
+        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "rejected", GateVerdict: "rejected");
+        var dots = PipelineSteps.Dots(input, None);
+
+        Assert.Equal("done", State(dots, "build"));
+        Assert.Equal("pending", State(dots, "merge"));
+        Assert.Equal("Closed without merge", PipelineSteps.StatusOf(input, dots)!.Text);
+    }
+
+    [Fact]
+    public void A_task_that_ran_before_the_project_went_full_shows_as_a_simple_run()
+    {
+        var full = new PipelineShape(true, true, false, false, false, false);
+
+        // Built with no Red test on record: simple. A skipped Red test on record, or none yet built: full.
+        Assert.False(full.ForTask([AgentRunRoles.Triage, AgentRunRoles.Implementer, AgentRunRoles.Reviewer]).Full);
+        Assert.True(full.ForTask([AgentRunRoles.Triage, AgentRunRoles.RedTest, AgentRunRoles.Implementer]).Full);
+        Assert.True(full.ForTask([AgentRunRoles.Triage]).Full);
+        Assert.False(None.ForTask([AgentRunRoles.Implementer]).Full);
+    }
+
+    [Fact]
+    public void An_old_two_round_task_shows_Code_with_rounds_and_a_single_Spec_chip()
+    {
+        // The stored sequence of an older simple task: a skipped and a finished Spec, two rounds, a gate and a draft pull request.
+        var skipped = new AgentRunRecord(1, "7", "run-1", AgentRunRoles.Spec, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "not a UI task");
+        var stages = PipelineLiveSteps.StagesOf([
+            skipped,
+            Run(2, AgentRunRoles.Implementer, 1, round: 1),
+            Run(3, AgentRunRoles.Reviewer, 3, round: 1),
+            Run(4, AgentRunRoles.Implementer, 5, round: 2),
+            Run(5, AgentRunRoles.Reviewer, 7, round: 2),
+            Run(6, AgentRunRoles.Gate, 9),
+            Run(7, AgentRunRoles.Publish, 10),
+        ], null, shape: None.ForTask([AgentRunRoles.Implementer]));
+
+        Assert.DoesNotContain(stages, s => s.Id == "spec");
+        Assert.Equal(["Code", "Code"], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Name));
+        Assert.Equal(["Needs fix:1", "Approved:2"], stages.Single(s => s.Id == "review").SubSteps.Select(c => $"{c.Name}:{c.Round}"));
+        Assert.Equal(["Compile", "Tests", "Size", "Paths", "Draft PR"], stages.Single(s => s.Id == "approve").SubSteps.Select(c => c.Name));
+    }
+
+    [Fact]
+    public void A_done_stage_shows_its_pending_chips_as_done()
+    {
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed", HumanDecision: "merged"), None);
+        var stages = PipelineSteps.WithDots(PipelineLiveSteps.StagesOf([], null, shape: None), dots);
+
+        Assert.All(stages.Single(s => s.Id == "merge").SubSteps, c => Assert.Equal("done", c.State));
+        Assert.All(stages.Single(s => s.Id == "approve").SubSteps, c => Assert.Equal("done", c.State));
     }
 }
