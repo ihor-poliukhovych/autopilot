@@ -183,6 +183,7 @@ export function sortItems(items, mode, jobs = new Map(), cards = {}) {
 }
 
 const CLOSED = 'closed';
+const NO_OPEN_TASKS = 'No open tasks. Choose State closed or All to see finished ones.';
 const DEFAULT_STATE = 'open';
 
 /** The open read with the closed items of the State filter (task 927) after it; the open cards win over a closed one of the same id. */
@@ -976,6 +977,8 @@ export async function render({ view, key, rest, go }) {
     const [open, runs, inbox, poolStatus, closed] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
       get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null),
       wantsClosed() ? get(`${base(key)}/tasks?state=closed`) : null, selected ? loadSteps(selected) : null]);
+    // No open item and no closed read yet: one closed read of a single row tells a project with finished work from an empty one (task 931).
+    const noTasks = !open.items.length && (closed ? !closed.total : !((await get(`${base(key)}/tasks?state=closed&pageSize=1`)).total));
     const tasks = withClosed(open, closed);
     closedIds = new Set(closed ? closed.items.map(i => String(i.id)) : []);
     const poolState = poolStateOf(poolStatus);
@@ -993,7 +996,7 @@ export async function render({ view, key, rest, go }) {
     order = stableOrder(order, sortedIds);
     const resort = () => { order = null; load().catch(e => toast(e.message, true)); };
 
-    if (!tasks.items.length) {
+    if (noTasks) {
       ui = null; shown = null;
       clear(holder);
       holder.append(h('div', { class: 'bar' }, h('div', { class: 'stats' })), h('div', { class: 'card' }, emptyState(
@@ -1112,7 +1115,7 @@ export async function render({ view, key, rest, go }) {
         const card = closedIds.has(id) ? quietCard(cardOf(tasks, item)) : cardOf(tasks, item);
         return compact ? listItem(key, item, card, opts) : tableRow(key, item, card, opts);
       });
-      const empty = rows.length ? null : emptyState(filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
+      const empty = rows.length ? null : emptyState(!openItems.length && !wantsClosed() && !query && !filters.running ? NO_OPEN_TASKS : filters.running ? 'Nothing runs right now.' : 'No work item matches these filters.', null, 'Nothing to show');
       list.className = compact ? 'plist panel compact' : 'plist panel';
       clear(list);
       list.append(compact ? h('div', { class: 'list-head' }, h('span', {}, 'Task'), h('span', {}, 'Updated')) : ui.head, ...built, ...(empty ? [empty] : []));

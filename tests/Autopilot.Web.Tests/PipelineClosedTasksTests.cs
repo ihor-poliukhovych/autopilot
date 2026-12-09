@@ -84,9 +84,9 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         }
         """;
 
-    private JsonElement? Page(string rest, string body) => node.RunJson($$"""
+    private JsonElement? Page(string rest, string body, string? routes = null) => node.RunJson($$"""
         const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
-        const e = env.install({ routes: [{{Routes}}, env.tasksRoutes({ key: 'demo' }), env.poolRoutes()] });
+        const e = env.install({ routes: [{{routes ?? Routes}}, env.tasksRoutes({ key: 'demo' }), env.poolRoutes()] });
         const page = await import('{{NodeRunner.Wwwroot("js/pipeline.js")}}');
         const view = e.element('div');
         const stop = await page.render({ view, key: 'demo', rest: {{rest}}, project: {}, state: {}, go() {}, refreshState() {} });
@@ -223,5 +223,57 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         if (r is not { } o) return;
         Assert.Equal("This task was closed without a pool run.", o.GetProperty("empty").GetString());
         Assert.DoesNotContain("No run yet", o.GetProperty("panel").GetString()!);
+    }
+
+    // Task 931: no open task. closedTotal is what the server reports for the closed tasks.
+    private static string NoOpenRoutes(int closedTotal) => $$"""
+        (method, path, body, full) => {
+          if (method !== 'GET') return undefined;
+          if (path === '/projects/demo/runs') return { jobs: [], runs: [] };
+          if (path === '/projects/demo/inbox') return [];
+          const card = { dots: [{ step: 'Done', id: 'done', state: 'done' }], stages: [{ step: 'Done', id: 'done', state: 'done', subSteps: [] }],
+            detail: { meta: [], result: 'merged', note: '-' }, outsideAutopilot: false, actionDue: false, labels: [] };
+          const done = { id: '2', title: 'Finished two', state: 'closed', triage: null, lastRun: null, inPool: false };
+          const list = (items, total) => ({ page: 1, pageSize: 50, total, items, cards: items.length ? { 2: card } : {}, counts: { all: items.length, needsHuman: 0, agentReady: 0, notTriaged: 0, stale: 0 },
+            status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false });
+          const closed = {{closedTotal}} > 0;
+          if (full === '/projects/demo/tasks?state=closed&pageSize=1') { globalThis.probes = (globalThis.probes || 0) + 1; return list(closed ? [done] : [], {{closedTotal}}); }
+          if (full === '/projects/demo/tasks?state=closed') return list(closed ? [done] : [], {{closedTotal}});
+          if (full === '/projects/demo/tasks') return list([], 0);
+          return undefined;
+        }
+        """;
+
+    [Fact]
+    public void With_no_open_tasks_and_some_closed_ones_the_Pipeline_page_keeps_the_State_filter_and_closed_lists_them()
+    {
+        var r = Page("[]", """
+            out.filter = !!view.querySelector('[data-filter="state"]');
+            out.firstRun = view.querySelector('.empty h2') ? text(view.querySelector('.empty h2')) : '';
+            out.message = text(view.querySelector('[data-part="pipeline-list"]'));
+            out.before = rows();
+            await pickClosed();
+            out.after = rows();
+            """, NoOpenRoutes(1));
+        if (r is not { } o) return;
+        Assert.True(o.GetProperty("filter").GetBoolean());
+        Assert.Equal("Nothing to show", o.GetProperty("firstRun").GetString());
+        Assert.Contains("No open tasks. Choose State closed or All", o.GetProperty("message").GetString());
+        Assert.Empty(o.GetProperty("before").EnumerateArray());
+        Assert.Equal(["2"], o.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void With_no_tasks_at_all_the_Pipeline_page_still_shows_the_first_run_empty_state()
+    {
+        var r = Page("[]", """
+            out.filter = !!view.querySelector('[data-filter="state"]');
+            out.title = text(view.querySelector('.empty h2'));
+            out.add = text(view.querySelector('.empty a'));
+            """, NoOpenRoutes(0));
+        if (r is not { } o) return;
+        Assert.False(o.GetProperty("filter").GetBoolean());
+        Assert.Equal("Nothing in the pipeline yet", o.GetProperty("title").GetString());
+        Assert.Equal("Add your first task", o.GetProperty("add").GetString());
     }
 }
