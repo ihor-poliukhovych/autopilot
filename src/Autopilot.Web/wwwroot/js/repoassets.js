@@ -62,7 +62,7 @@ function drawView(box, draft, view) {
         h('span', { class: 'ra-count muted' }, files.length ? `${files.length} file${files.length === 1 ? '' : 's'}, ${formatSize(groupSize(group))}` : 'none found'),
         locked ? h('span', { class: 'badge warn' }, 'locked') : null),
       h('p', { class: 'hint' }, SWITCH_HINTS[group.switch] || ''),
-      files.length ? h('ul', { class: 'ra-files' }, files.map(f => fileRow(draft, f, locked || empty)))) : null));
+      files.length ? h('ul', { class: 'ra-files' }, files.map(f => fileRow(draft, f, locked || empty))) : null));
   }
 }
 
