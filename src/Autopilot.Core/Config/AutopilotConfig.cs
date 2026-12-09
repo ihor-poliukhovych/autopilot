@@ -115,6 +115,12 @@ public sealed record AutopilotConfig
     public string RepoAssets { get; init; } = Config.RepoAssets.None;
 
     /// <summary>
+    /// Whether the agent prompts also get the workspace home folder (<c>~/.autopilot/home/</c>, ADR 0129) after the
+    /// project's own knowledge. Set <c>"home": false</c> to opt a project out.
+    /// </summary>
+    public bool Home { get; init; } = true;
+
+    /// <summary>
     /// Repository agent files chosen one by one: repository-relative paths (forward slashes) of files the detector finds as
     /// rules or skills, for example <c>.claude/rules/code-style.md</c>. Nothing is selected by default. A listed file is given to
     /// the agent whatever <see cref="RepoAssets"/> says; MCP config and settings files are never given. See docs/REPO-ASSETS.md.
