@@ -182,6 +182,19 @@ export function sortItems(items, mode, jobs = new Map(), cards = {}) {
   });
 }
 
+const CLOSED = 'closed';
+
+/** The open read with the closed items of the State filter (task 927) after it; the open cards win over a closed one of the same id. */
+export function withClosed(open, closed) {
+  if (!closed || !closed.items.length) return open;
+  const known = new Set(open.items.map(i => String(i.id)));
+  const extra = closed.items.filter(i => !known.has(String(i.id)));
+  return { ...open, items: [...open.items, ...extra], cards: { ...(closed.cards || {}), ...(open.cards || {}) } };
+}
+
+/** A closed task has no Task tab (its form edits the task): the panel opens on Pipeline instead. */
+export const readOnlyTab = (readOnly, tab) => (readOnly && tab === 'task' ? 'progress' : tab);
+
 /** Keeps the current row order across a refresh: known ids keep their place, vanished ids drop, new ids go last (in sorted order). */
 export function stableOrder(previous, sortedIds) {
   const present = new Set(sortedIds);
@@ -819,6 +832,15 @@ export async function questionBlock(key, item, onAnswered) {
   return { element, stop: typeof stop === 'function' ? stop : () => {} };
 }
 
+/** The bar of a closed task: how it ended, in words, with no button (task 927). */
+function closedNote(item, c, jobs, facts) {
+  const model = barModel(barFacts(item, c, jobs, facts));
+  const root = h('div', { class: 'nstep', 'data-part': 'next-step' },
+    h('div', { class: 'nb-text', 'data-part': 'closed-note' }, h('b', {}, model.say || 'Closed'), model.line ? h('span', { class: 'muted' }, ` ${model.line}`) : null));
+  root.model = model;
+  return root;
+}
+
 /**
  * The one detail panel of the Tasks and the Pipeline page (D-036): the task number and title, the meta line, then the
  * tabs Task, Pipeline and System diff. `opts.from` ('pipeline' or 'tasks') picks the first tab; `opts.taskTab` is the
@@ -837,8 +859,9 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const taskBranch = item.lastRun && item.lastRun.branch;
   if (taskBranch) meta.push(h('span', { 'data-row': 'task-branch', title: 'The branch of this task' }, 'Branch ', h('code', {}, taskBranch)));
   const { result, note } = d;
-  const tabs = panelTabs(item, c, steps, jobs);
-  const active = resolveTab(item, c, tabState.tab, from, steps, jobs);
+  const readOnly = !!opts.readOnly; // a closed task: nothing to run, answer or edit (task 927)
+  const tabs = panelTabs(item, c, steps, jobs).filter(t => !(readOnly && t === 'task'));
+  const active = readOnlyTab(readOnly, resolveTab(item, c, tabState.tab, from, steps, jobs));
   const choose = id => { tabState.tab = id; if (hashOf) replaceHash(hashOf(item.id, id)); repaint(); };
   const inPipeline = hasPipeline(item, c, steps, jobs);
   const empty = { progress: !inPipeline, diff: !hasDiff(item) };
@@ -872,7 +895,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const facts = { pool: opts.pool, running: opts.running, failure: implementFailure(steps), questions: steps && steps.questions, place: opts.place || null, tab: active };
   // A group has its own panel and actions (the group panel of panel-actions.md): the task bar is not drawn for it.
   const isGroup = labelsOf(item, c).includes('group');
-  const bar = isGroup ? null : nextStep({ key, item, card: c, jobs, ...facts, prUrl: prUrlOf(log), question, reload, choose, edit, reveal, openLog: () => reveal('open-log') });
+  const bar = isGroup ? null : readOnly ? closedNote(item, c, jobs, facts) : nextStep({ key, item, card: c, jobs, ...facts, prUrl: prUrlOf(log), question, reload, choose, edit, reveal, openLog: () => reveal('open-log') });
   const model = (bar && bar.model) || barModel(barFacts(item, c, jobs, facts));
   const working = model.state === 'running' || model.state === 'triaging';
   let body;
@@ -891,7 +914,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
       h('h2', {}, h('a', { class: 'train pdetail-id', href: taskHash(key, item.id, null) }, `#${item.id}`),
         h('span', { class: 'title pdetail-title', title: item.title }, item.title)),
       // ✎ by the title on every tab opens the Task tab's edit form. Nothing to edit under a running agent, and a group has its own panel.
-      !working && !isGroup ? h('div', { class: 'acts' },
+      !working && !isGroup && !readOnly ? h('div', { class: 'acts' },
         h('button', { type: 'button', class: 'bt i pico', 'data-action': 'edit-task', title: 'Edit the task', 'aria-label': 'Edit the task', onclick: edit }, '✎')) : null),
     meta.length ? h('div', { class: 'meta pdetail-meta' }, meta) : null,
     bar,
@@ -938,11 +961,17 @@ export async function render({ view, key, rest, go }) {
   let order = null; // row order; null means "sort on the next load" (page load or a column header)
   const picks = { state: [], step: [], next: [], label: [], owner: [] };
   let query = '';
+  const wantsClosed = () => picks.state.includes(CLOSED);
+  let closedIds = new Set(); // the closed tasks on the page now: their panel is read only
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    const [tasks, runs, inbox, poolStatus] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
-      get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null), selected ? loadSteps(selected) : null]);
+    // Closed work items are read only when the State filter asks for them (task 927): the default read stays the open items.
+    const [open, runs, inbox, poolStatus, closed] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
+      get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null),
+      wantsClosed() ? get(`${base(key)}/tasks?state=closed`) : null, selected ? loadSteps(selected) : null]);
+    const tasks = withClosed(open, closed);
+    closedIds = new Set(closed ? closed.items.map(i => String(i.id)) : []);
     const poolState = poolStateOf(poolStatus);
     jobs = runs.jobs;
     const running = runningOf(tasks, runs.jobs);
@@ -970,8 +999,14 @@ export async function render({ view, key, rest, go }) {
 
     const first = !ui;
     const options = filterOptions(tasks.items, tasks.cards, running);
+    const openItems = tasks.items.filter(i => !closedIds.has(String(i.id)));
     if (first) {
-      const chip = (name, label) => filterChip({ key: name, label, options: options[name], selected: picks[name], onChange: v => { picks[name] = v; paintList(); } });
+      const chip = (name, label) => filterChip({ key: name, label, options: options[name], selected: picks[name], onChange: v => {
+        const before = wantsClosed();
+        picks[name] = v;
+        // Choosing or leaving the closed state changes what is read: the closed items come with the next load.
+        if (before !== wantsClosed()) { order = null; load().catch(e => toast(e.message, true)); } else paintList();
+      } });
       const search = h('input', { type: 'search', placeholder: '#id or words in the title', 'aria-label': 'Search the tasks' });
       search.addEventListener('input', () => { query = search.value; paintList(); });
       ui = {
@@ -986,7 +1021,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(tasks.items, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
+    ui.stats.replaceChildren(...statsOf(openItems, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.
@@ -994,7 +1029,8 @@ export async function render({ view, key, rest, go }) {
       const sel = selected && tasks.items.find(i => String(i.id) === String(selected));
       const c = sel ? cardOf(tasks, sel) : null;
       if (ui.layout) ui.layout.className = `app-layout ${sel ? 'pipe-split' : 'pipe-wide'}`;
-      const tab = sel ? resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs) : null;
+      const readOnly = !!sel && closedIds.has(String(sel.id));
+      const tab = sel ? readOnlyTab(readOnly, resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs)) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
       if (!force && tab === 'diff' && sel.lastRun && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
       // The Task tab holds a form: a refresh leaves it alone, so typing and focus stay.
@@ -1002,8 +1038,8 @@ export async function render({ view, key, rest, go }) {
       shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' && sel.lastRun ? sel.lastRun.id : null } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
-      if (sel && !needsAnswer(sel, c)) dropQuestion();
-      if (sel && needsAnswer(sel, c) && (!question || question.id !== String(sel.id))) {
+      if (sel && (readOnly || !needsAnswer(sel, c))) dropQuestion();
+      if (sel && !readOnly && needsAnswer(sel, c) && (!question || question.id !== String(sel.id))) {
         dropQuestion();
         const id = String(sel.id);
         question = { id, element: null, stop: () => {} };
@@ -1023,7 +1059,7 @@ export async function render({ view, key, rest, go }) {
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
         { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, place: queuePlace(tasks.items, sel.id), taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close,
-          tracker: tasks.localTasks === false }));
+          tracker: tasks.localTasks === false, readOnly }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
       if (sel && revealLog) {
         revealLog = false;

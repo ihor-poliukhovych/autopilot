@@ -24,9 +24,12 @@ public sealed record WorkItemListEntry(
 /// <summary>Lists the open work items of a project (the CLI's <c>list</c> and the web UI both call this).</summary>
 public sealed class WorkItemListService(IWorkItemSource source, TriageStore triage, PoolService? pool = null, RunStore? runs = null, Autopilot.Core.Config.ReleaseCatalog? releases = null)
 {
-    public async Task<IReadOnlyList<WorkItemListEntry>> ListAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<WorkItemListEntry>> ListAsync(CancellationToken ct) =>
+        await ListAsync(await source.ListOpenAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>The entries of the given items (triage, last run, pool position), for items the caller read itself, such as closed ones.</summary>
+    public async Task<IReadOnlyList<WorkItemListEntry>> ListAsync(IReadOnlyList<WorkItem> items, CancellationToken ct)
     {
-        var items = await source.ListOpenAsync(ct).ConfigureAwait(false);
         var inPool = (pool?.List() ?? []).ToDictionary(e => e.WorkItemId, e => e.Position, StringComparer.Ordinal);
         var lastRuns = runs?.LastRuns() ?? new Dictionary<string, RunRecord>();
         var entries = new List<WorkItemListEntry>();
