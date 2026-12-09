@@ -104,7 +104,7 @@ public enum CommentKind
 /// A comment the module writes. <see cref="Key"/> makes it unique: the same kind and key is posted once
 /// (null key: the key is a hash of the text, so only identical text is skipped).
 /// </summary>
-public sealed record AutopilotComment(CommentKind Kind, string BodyHtml, string? Key = null);
+public sealed record AutopilotComment(CommentKind Kind, string BodyHtml, string? Key = null, bool Signed = true);
 
 /// <summary>What a write-back call did. Nothing is ever hidden: a call that changed nothing lists why in <see cref="Unchanged"/>.</summary>
 public sealed record WriteBackResult(IReadOnlyList<string> Changed, IReadOnlyList<string> Unchanged)

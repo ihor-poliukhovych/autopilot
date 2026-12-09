@@ -13,6 +13,9 @@ namespace Autopilot.Core.Tasks;
 /// </summary>
 public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null);
 
+/// <summary>What the <c>released</c> event keeps of the finished work for the final comment (ADR 0138): what was done, how to check it, the changed files.</summary>
+public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Testing, IReadOnlyList<string>? Files);
+
 /// <summary>
 /// Finds the open tasks whose work already reached the base branch (main) and closes them (task 623). A task is done
 /// when its work is in main, not when the pool merges it into the pool branch: the test is that the tip of the task's
@@ -22,7 +25,8 @@ public sealed record ReleasedTask(int Number, string Title, string Branch, strin
 public sealed class MergedTaskCloser(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, GitClient git, string baseBranch,
     Func<IReadOnlySet<string>>? running = null, GitHubIssueCloseOnMerge? issueCloser = null,
-    Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null)
+    Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null,
+    Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null)
 {
     /// <summary>Why the last pull request lookup fell back to the ancestor rule, or null (it worked or was not asked for).</summary>
     public string? PullRequestNote { get; private set; }
@@ -111,9 +115,13 @@ public sealed class MergedTaskCloser(
             // ADR 0110: "released" is written before "closed(released)"; a second call for the same commit records nothing new.
             var pullRequest = FinalPullRequest();
             var key = task.Sha.Length > 0 ? task.Sha : task.PullRequestUrl ?? string.Empty;
+            var detail = await DetailsAsync(task, ct).ConfigureAwait(false);
             tasks.Events.Record(TaskEventNames.Released, task.Number, key,
                 e => e with
                 {
+                    Summary = detail?.Summary,
+                    Testing = detail?.Testing is { Count: > 0 } testing ? testing : null,
+                    Files = detail?.Files is { Count: > 0 } files ? files : null,
                     Commit = task.Sha.Length == 0 ? null : task.Sha,
                     BaseBranch = baseBranch,
                     Branch = task.Branch.Length == 0 ? null : task.Branch,
@@ -133,6 +141,24 @@ public sealed class MergedTaskCloser(
     /// <summary>Finds and closes in one step (the pool calls it after a fetch).</summary>
     public async Task<int> CloseReleasedAsync(CancellationToken ct = default) =>
         await CloseAsync(await FindAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+
+    /// <summary>The details for the final comment; null when none are wanted or reading them failed. Never stops the task from closing.</summary>
+    private async Task<ReleasedDetails?> DetailsAsync(ReleasedTask task, CancellationToken ct)
+    {
+        if (details is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return await details(task, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>The final pull request into the base branch, when it is known and is a link.</summary>
     private string? FinalPullRequest()

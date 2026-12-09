@@ -50,6 +50,24 @@ public class WriteBackConnectorTests
     }
 
     [Fact]
+    public async Task An_unsigned_comment_has_no_tool_marker_and_is_still_found_again_by_its_reference()
+    {
+        var first = Handler(Batch());
+        var action = new TrackerWriteBackAction("42", Key, "released", "What was done:\n\nFixed it.", null, "Resolved", null, Signed: false);
+
+        await Connector(first).ApplyAsync(action, default);
+
+        var comment = PostedComment(first);
+        Assert.DoesNotContain("Autopilot", comment, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Fixed it.", comment, StringComparison.Ordinal);
+        Assert.Contains("ref:event:0123456789abcdef<", comment, StringComparison.Ordinal);
+        var second = Handler(Batch("Resolved"), JsonSerializer.Serialize(new { comments = new[] { new { id = 9, text = comment } } }));
+        var said = await Connector(second).ApplyAsync(action, default);
+        Assert.DoesNotContain(second.Requests, r => r.Method == HttpMethod.Patch || IsCommentPost(r));
+        Assert.Equal("event comment already posted", said[0]);
+    }
+
+    [Fact]
     public async Task Applying_the_same_event_again_changes_nothing()
     {
         var first = Handler(Batch());

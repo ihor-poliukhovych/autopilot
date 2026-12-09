@@ -82,7 +82,7 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
         }
 
         var body = new StringBuilder();
-        if (!comment.BodyHtml.Contains(CommentMarker, StringComparison.Ordinal))
+        if (comment.Signed && !comment.BodyHtml.Contains(CommentMarker, StringComparison.Ordinal))
         {
             body.Append("<p><b>").Append(WebUtility.HtmlEncode(CommentMarker)).Append("</b></p>");
         }

@@ -11,7 +11,7 @@ namespace Autopilot.Core.Sync;
 /// One write to one tracker item: the parts that are null are left alone. <see cref="Key"/> is the idempotency key of
 /// the event; a connector uses it so that a repeated call posts no second comment.
 /// </summary>
-public sealed record TrackerWriteBackAction(string ExternalId, string Key, string Event, string? Comment, string? Tag, string? State, string? Close = null, IReadOnlyList<string>? PastStates = null);
+public sealed record TrackerWriteBackAction(string ExternalId, string Key, string Event, string? Comment, string? Tag, string? State, string? Close = null, IReadOnlyList<string>? PastStates = null, bool Signed = true);
 
 /// <summary>
 /// The write tier of a tracker connector for <c>sync.writeBack</c> (ADR 0073, ADR 0110): it can add one comment, add one tag,
@@ -42,7 +42,8 @@ public sealed record WriteBackPayload(
     string IdempotencyKey,
     DateTimeOffset Time,
     string? Close = null,
-    bool FromEventLog = false)
+    bool FromEventLog = false,
+    bool Unsigned = false)
 {
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
 
@@ -123,6 +124,9 @@ public static partial class WriteBackTemplate
             "commit" => evt.Commit ?? string.Empty,
             "baseBranch" => evt.BaseBranch ?? string.Empty,
             "integrationBranch" => evt.IntegrationBranch ?? string.Empty,
+            "summary" => evt.Summary?.Trim() ?? string.Empty,
+            "testing" => string.Join("\n\n", evt.Testing ?? []),
+            "files" => string.Join("\n", evt.Files ?? []),
             _ => m.Value,
         });
         return text.ReplaceLineEndings("\n").TrimEnd();
@@ -247,10 +251,12 @@ public sealed class TrackerWriteBackService(
         try
         {
             var settings = config();
-            if (evt.TaskNumber is not { } number || settings.RuleFor(evt.Event) is not { } rule || !rule.MatchesReason(evt.Reason))
+            if (evt.TaskNumber is not { } number || settings.Resolve(evt.Event) is not { } resolved || !resolved.Rule.MatchesReason(evt.Reason))
             {
                 return nothing;
             }
+
+            var rule = resolved.Rule;
 
             var externalId = evt.ExternalId ?? string.Empty;
             var eventName = evt.Event.ToLowerInvariant();
@@ -270,14 +276,16 @@ public sealed class TrackerWriteBackService(
             }
 
             var title = evt.Title ?? string.Empty;
-            var comment = string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, title, evt);
+            var comment = resolved.BuiltInComment ? FinalCommentText.Build(evt, title, settings.FinalComment.Language, settings.FinalComment.Signature)
+                : string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, title, evt);
             if (skip is null && WriteBackTemplate.UsesPullRequest(rule.Comment) && string.IsNullOrWhiteSpace(evt.PullRequest ?? evt.MergedPullRequest))
             {
                 skip = "the event has no link to the pull request for {pullRequest}";
             }
 
             var payload = new WriteBackPayload(number, externalId, eventName, title, string.IsNullOrWhiteSpace(comment) ? null : comment, Blank(rule.Tag),
-                Blank(rule.State), settings.Preview, key, _clock.GetUtcNow(), Blank(rule.Close), FromEventLog: true);
+                Blank(rule.State), resolved.Preview, key, _clock.GetUtcNow(), Blank(rule.Close), FromEventLog: true,
+                Unsigned: resolved.BuiltInComment && !FinalCommentText.Signs(settings.FinalComment.Signature));
             if (skip is not null)
             {
                 var skipped = payload with { Comment = null };
@@ -371,7 +379,7 @@ public sealed class TrackerWriteBackService(
                         return written;
                     }
 
-                    if (!settings.Enabled || settings.Preview)
+                    if (!string.Equals(settings.ModeFor(payload.Event), WriteBackModes.On, StringComparison.OrdinalIgnoreCase))
                     {
                         return written; // Kept for when it is on again.
                     }
@@ -437,7 +445,7 @@ public sealed class TrackerWriteBackService(
             var past = config().PastStatesFor(payload.Event);
             var result = await tracker.ApplyAsync(
                 new TrackerWriteBackAction(payload.ExternalId, payload.IdempotencyKey, payload.Event, payload.Comment, payload.Tag, payload.TargetState, payload.Close,
-                    past.Count == 0 ? null : past), ct).ConfigureAwait(false);
+                    past.Count == 0 ? null : past, !payload.Unsigned), ct).ConfigureAwait(false);
             Audit(payload.TaskNumber,
                 $"Write-back for \"{payload.Event}\" to {payload.ExternalId} ({tracker.Name}): {(result.Count == 0 ? "nothing to change" : string.Join("; ", result))}.",
                 payload.Comment);

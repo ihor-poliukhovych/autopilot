@@ -173,6 +173,20 @@ project settings, never in an automation, so an agent cannot create a write to a
   `azure-devops`) and `reason`. More placeholders: `{commit}`, `{baseBranch}`, `{integrationBranch}`.
 - `github:owner/repo#N` goes to `gh` (comment with a `ref:event:<key>` line, then close), only for the repository of
   `intake.github.repository`; a closed issue gets no write. An Azure DevOps work item goes through the existing client.
+- More placeholders: `{summary}` (what was done, from the run's self-review), `{testing}` (the tests that prove it, one paragraph
+  each) and `{files}` (files of the released commit). They are filled for `released` events and empty when not known.
+- **The final comment** (ADR 0138): `sync.writeBack.finalComment` gives a `released` item one built-in comment with what was done,
+  the pull request, the commit, the changed files and how to check, one paragraph per line. `mode` is `off` (default), `preview`
+  or `on`; `language` is `en` (default), `pl`, `uk` or `ru`; `signature` is `none` (default: no mention of the tool, an agent or
+  its internals, and no marker line on Azure DevOps) or `autopilot` (adds "Written by Autopilot"). It applies when the project's
+  `released` rule has no comment of its own; the tag, state (also the one `states.doneOn` sets when it is `released`) and close of that rule (when `sync.writeBack.mode` is on) go in the
+  same write, after the comment. The `source-writeback` automation sends it; it is stored once per task and commit, so a rerun, a
+  restart or a second `close-merged` adds no second comment. A comment with a secret-looking string is refused.
+
+  ```json
+  { "sync": { "writeBack": { "mode": "on", "events": { "released": { "state": "Resolved" } },
+    "finalComment": { "mode": "on", "language": "en", "signature": "none" } } } }
+  ```
 - A task with no external id, or from another source, is skipped once and the run's report says why. A failed write shows in the
   run's report (the run counts as failed), is tried again on the next run and given up after three tries; the task history says so.
 - `intake.github.closeOnMerge: true` is read as `mode: on` with the rule above (when the project has no `released` rule of its

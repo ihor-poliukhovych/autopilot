@@ -144,6 +144,15 @@ public sealed record TaskEvent
     /// <summary><c>merged</c>, <c>done</c>: the pool's integration branch.</summary>
     public string? IntegrationBranch { get; init; }
 
+    /// <summary><c>released</c>: what was done, in the implementer's words, when the task's run kept it.</summary>
+    public string? Summary { get; init; }
+
+    /// <summary><c>released</c>: how to check the change (the tests that prove it), when the run kept them.</summary>
+    public IReadOnlyList<string>? Testing { get; init; }
+
+    /// <summary><c>released</c>: the files the released commit changed, when they could be read.</summary>
+    public IReadOnlyList<string>? Files { get; init; }
+
     /// <summary><c>needs-human</c>, <c>failed</c>, <c>parked</c>, <c>closed</c>: why. For <c>closed</c> one of <see cref="TaskEventNames.CloseReasons"/>.</summary>
     public string? Reason { get; init; }
 
