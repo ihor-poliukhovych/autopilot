@@ -470,8 +470,8 @@ them again. What is kept and what is repeated, per stage: [docs/POOL.md](docs/PO
 `simple`; the other one is `full`):
 
 ```text
+simple  Simple
   Triage the item, run the builder once, review the change (a second build round and review when the reviewer asks for changes), approve it with the gate (build and tests) and publish a draft pull request. The default.
-  Triage the item, run the implementer once, review the change (a second implementer round and review when the reviewer asks for changes), check it with the gate (build and tests) and publish a draft pull request. The default.
   steps: triage > spec > code > goal-check > review > approve > draft-pr
 ```
 
