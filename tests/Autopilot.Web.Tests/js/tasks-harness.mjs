@@ -114,6 +114,7 @@ globalThis.__api = {
         triage: { label: 'needs-human', risk: 'high', reason: 'Which tool first?', stale: false, triagedAt: at, acceptanceCriteria: state.criteria }, triageJob: null,
         comments: [{ author: 'ipoli', body: 'Split first.', createdAt: at }], history: [{ summary: 'Task created.', createdAt: at }] };
     }
+    if (state.closed && path.endsWith('/tasks/tree')) return [{ id: 1, title: 'Task 1', status: 'done', closed: true, children: [] }, { id: 2, title: 'Task 2', status: 'done', closed: true, children: [] }];
     if (state.empty && path.endsWith('/tasks/tree')) return [];
     if (state.empty && (path.includes('/tasks?') || path.endsWith('/tasks'))) {
       return { page: 1, pageSize: 200, total: 0, items: [], counts: { all: 0, needsHuman: 0, agentReady: 0, notTriaged: 0, stale: 0 },
@@ -270,6 +271,34 @@ switch (scenario) {
     const refreshButtons = view.querySelectorAll('.tb-btn').filter(b => b.textContent === 'Refresh').length;
     stop();
     result = { chips, all, withClosed, needsPerson, set, shown, cleared, p2, flat, searched, statPick, live, refreshButtons, listsBefore, listsAfter: lists() };
+    break;
+  }
+  case 'all-closed': {
+    // Task 932: every task closed and the default filter shows a friendly card; its button lists the closed tasks.
+    state.closed = true;
+    const { view, stop } = await mount([]);
+    const text = () => view.querySelectorAll('.empty').map(e => e.textContent).join('|');
+    const showBtns = () => walk(view).filter(e => e.getAttribute('data-action') === 'show-closed');
+    const open = { text: text(), button: showBtns().map(b => b.textContent), rows: ids(view) };
+    const listsBefore = lists();
+    showBtns()[0].fire('click'); await settle();
+    const after = { text: text(), rows: ids(view), shown: view.querySelectorAll('.tb-shown')[0]?.textContent,
+      state: view.querySelectorAll('.dd-btn').filter(b => b.hasClass('set')).map(b => b.textContent), clearHidden: view.querySelectorAll('.tb-clear')[0].hidden };
+    view.querySelectorAll('.tb-clear')[0].fire('click'); await settle();
+    const cleared = text();
+    // A changed filter that matches nothing keeps the old message.
+    const search = view.querySelectorAll('.tb-search')[0];
+    search.value = 'zzz'; search.fire('input'); await settle();
+    const searched = text();
+    stop();
+    result = { open, after, cleared, searched, listsBefore, listsAfter: lists() };
+    break;
+  }
+  case 'open-only': {
+    const { view, stop } = await mount([]);
+    const text = view.querySelectorAll('.empty').map(e => e.textContent).join('|');
+    stop();
+    result = { text, rows: ids(view) };
     break;
   }
   case 'look-tasktab': {
