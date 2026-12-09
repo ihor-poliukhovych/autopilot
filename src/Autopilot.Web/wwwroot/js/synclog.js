@@ -17,10 +17,10 @@ export function syncLogBlock(key) {
       h('tbody', {}, ...entries.map(e => h('tr', {},
         h('td', {}, new Date(e.time).toLocaleString()),
         h('td', {}, e.event),
-        h('td', {}, e.taskNumber == null ? '-' : `#${e.taskNumber}`),
+        h('td', { style: 'white-space: nowrap' }, (e.displayNumber ?? e.taskNumber) == null ? '-' : `#${e.displayNumber ?? e.taskNumber}`),
         h('td', {}, e.exitCode == null ? '-' : String(e.exitCode)),
         h('td', { title: e.error || '' }, e.result)))));
-    list.append(table);
+    list.append(h('div', { style: 'overflow-x: auto' }, table));
   }, () => { clear(list); list.append(h('div', { class: 'muted' }, 'The deliveries could not be read.')); });
   return card;
 }

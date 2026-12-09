@@ -13,7 +13,8 @@ public sealed record SyncLogEntry(
     string Result,
     int Attempts,
     string? Error,
-    string IdempotencyKey);
+    string IdempotencyKey,
+    string? DisplayNumber = null);
 
 /// <summary>Reads the last deliveries of the sync command from the outbox. The command's output and the payload text are never shown.</summary>
 public static class SyncLog
@@ -23,11 +24,15 @@ public static class SyncLog
     public const string Failing = "failing";
 
     /// <summary>The last <paramref name="limit"/> deliveries, newest first. The time is the delivery, else the creation.</summary>
-    public static IReadOnlyList<SyncLogEntry> Last(SyncOutbox outbox, int limit = 20) =>
+    /// <remarks>With <paramref name="tasks"/> each entry gets the number the project shows for its task (ADR 0132).</remarks>
+    public static IReadOnlyList<SyncLogEntry> Last(SyncOutbox outbox, int limit = 20, Autopilot.Core.Tasks.LocalTaskService? tasks = null) =>
         outbox.All()
             .Select(Entry)
             .OrderByDescending(e => e.Time)
             .Take(Math.Max(1, limit))
+            .Select(e => e.TaskNumber is { } n
+                ? e with { DisplayNumber = (tasks?.Get(n) is { } task ? tasks.DisplayNumber(task) : null) ?? n.ToString(CultureInfo.InvariantCulture) }
+                : e)
             .ToList();
 
     public static SyncLogEntry Entry(OutboxItem item)
@@ -64,7 +69,8 @@ public static class SyncLog
         var lines = new List<string> { "TIME (UTC)           EVENT         TASK  EXIT  RESULT" };
         foreach (var e in entries)
         {
-            var task = e.TaskNumber is { } n ? "#" + n.ToString(CultureInfo.InvariantCulture) : "-";
+            var shown = e.DisplayNumber ?? e.TaskNumber?.ToString(CultureInfo.InvariantCulture);
+            var task = shown is null ? "-" : "#" + shown;
             var exit = e.ExitCode is { } code ? code.ToString(CultureInfo.InvariantCulture) : "-";
             var line = string.Create(CultureInfo.InvariantCulture,
                 $"{e.Time.UtcDateTime:yyyy-MM-dd HH:mm:ss}  {e.Event,-12}  {task,-5} {exit,-5} {e.Result}");

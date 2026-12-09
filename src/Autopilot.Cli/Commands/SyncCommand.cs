@@ -15,7 +15,8 @@ public static class SyncCommand
         {
             var target = projectOption.Resolve(parse);
             var outbox = new SyncOutbox(ProjectPaths.SyncOutboxFolder(target.RepoRoot, target.DataFolder));
-            var entries = SyncLog.Last(outbox, parse.GetValue(limit));
+            var entries = SyncLog.Last(outbox, parse.GetValue(limit),
+                target is { Project: { } project, Workspace: { } workspace } ? new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key) : null);
             await context.Out.WriteLineAsync(SyncLog.Format(entries)).ConfigureAwait(false);
             return ExitCodes.Ok;
         });
