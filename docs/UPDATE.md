@@ -69,7 +69,9 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    `dotnet tool update` always sees a change.
 6. **Keeps the running version:** the package of the running version is copied from the .NET tool
    store to `updates/previous/`.
-7. **Installs:** `dotnet tool update --global Autopilot --version <new> --add-source <updates/version>`.
+7. **Installs:** `dotnet tool update --global Autopilot --version <new> --add-source <updates/version> --allow-downgrade`.
+   The flag is needed because a build installed from the README is plain `0.1.0`, which ranks above
+   `0.1.0-main.N`; without it the first update would be refused as a downgrade.
 8. **Rolls back on failure.** It checks `dotnet tool list --global`. If the old version is still there,
    it says so. If not, it installs the kept package again. If that fails too, the message gives the exact command.
 9. **Restarts** the UI so the page runs the new build, and shows the progress and the log.
