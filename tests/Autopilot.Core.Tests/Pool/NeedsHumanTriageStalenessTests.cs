@@ -135,7 +135,7 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
     {
         var setup = await CreateAsync(integrationOn);
         await MoveAsync(setup);
-        await setup.Tasks.AnswerAsync(Id, "Use option 1.", CancellationToken.None);
+        await setup.Tasks.AnswerAsync(Id, MasterGuard.AnswerLine(new MasterAnswer(true, 1, string.Empty, string.Empty, PoolCategories.Other, true), "Fits the code.", ["First"]), CancellationToken.None);
 
         Assert.Equal(PoolTriageState.NeedsHuman, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
     }
@@ -144,7 +144,19 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
     public async Task An_answer_older_than_the_triage_does_not_keep_it_current()
     {
         var setup = await CreateAsync(integrationOn: false);
-        setup.State.AddNote(Id, "An old answer.", DateTimeOffset.UtcNow.AddDays(-1));
+        setup.State.AddNote(Id, "Answer: option 1 (pool master) Reason: old.", DateTimeOffset.UtcNow.AddDays(-1));
+        await MoveAsync(setup);
+
+        Assert.Equal(PoolTriageState.Missing, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+    }
+
+    [Theory]
+    [InlineData("Carrying task T-1 (merged earlier into an integration branch that never reached main) into integration/y failed: conflict. The task is back in the pool.")]
+    [InlineData("The self-check saw a failing build: fix it first.")]
+    public async Task A_note_that_is_not_an_answer_does_not_keep_the_triage_current(string note)
+    {
+        var setup = await CreateAsync(integrationOn: false);
+        setup.State.AddNote(Id, note, DateTimeOffset.UtcNow.AddMinutes(1));
         await MoveAsync(setup);
 
         Assert.Equal(PoolTriageState.Missing, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);

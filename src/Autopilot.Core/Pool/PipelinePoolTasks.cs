@@ -113,11 +113,11 @@ public sealed class PipelinePoolTasks(
         };
     }
 
-    // A person or the pool master answered the question of a tracker task after the triage: the pool keeps such an
-    // answer as a note with its time. (An answer written into a workspace task changes its text, which already
+    // The pool master answered the question of a tracker task after the triage: the pool keeps such an answer as a
+    // note with its time. Other notes (a failed carry, a self-check, a retry hint) are not answers. (An answer written into a workspace task changes its text, which already
     // makes the triage out of date.)
     private bool AnsweredAfter(string workItemId, DateTimeOffset triagedAt) =>
-        state is not null && state.NoteTimes(workItemId).Any(at => at > triagedAt);
+        state is not null && state.AnswerNoteTimes(workItemId).Any(at => at > triagedAt);
 
     public async Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) =>
         await Evidence().CollectAsync(workItemId, RunFolder(workItemId), ct).ConfigureAwait(false);

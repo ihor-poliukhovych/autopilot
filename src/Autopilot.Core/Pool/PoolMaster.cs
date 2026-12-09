@@ -200,7 +200,7 @@ public static class MasterGuard
     /// <summary>The text written into the task: <c>Answer: option N (pool master)</c> with the reason.</summary>
     public static string AnswerLine(MasterAnswer answer, string reason, IReadOnlyList<string>? options = null)
     {
-        var head = answer.Option is { } n ? $"Answer: option {n} (pool master)" : "Answer: (pool master)";
+        var head = answer.Option is { } n ? $"{PoolStateStore.AnswerNotePrefix} option {n} (pool master)" : $"{PoolStateStore.AnswerNotePrefix} (pool master)";
         var text = new StringBuilder(head);
         if (!string.IsNullOrWhiteSpace(answer.Answer))
         {

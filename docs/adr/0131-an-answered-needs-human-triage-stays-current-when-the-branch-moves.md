@@ -19,7 +19,9 @@ it. The message also named an integration branch that the project did not have (
 ## Decision
 
 - A needs-human triage is not treated as out of date when its question was answered after the triage. The pool keeps
-  the answer to a tracker task as a note with its time; a note newer than the triage counts as the answer. An answer
+  the answer to a tracker task as a note with its time; an answer note (one that starts with "Answer:", as the pool
+  master's answer line does, also in notes written earlier) newer than the triage counts. Other notes, such as a failed
+  carry into a new integration branch or a self-check note, are not answers and do not count. An answer
   written into a workspace task changes the task text, which already makes the triage out of date.
 - A needs-human triage that is not answered keeps the rule: it is out of date once the branch moved.
 - The message names the branch that was compared: "The base branch moved since the task was triaged." when no
