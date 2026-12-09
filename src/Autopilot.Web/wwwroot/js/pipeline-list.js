@@ -160,7 +160,19 @@ export function statsOf(items, cards, running, inboxCount = null, gate = null) {
   ];
 }
 
-const withClosedOption = options => (options.some(o => o.value === 'closed') ? options : [...options, { value: 'closed', text: 'closed' }]);
+/**
+ * The State options: "open" (every state but closed, the default view) first, the tracker's own states, then "closed". "closed" is
+ * always offered: the closed items are read only when it is chosen or when nothing is (All), so it has no count before that.
+ */
+const stateOptions = items => {
+  const counts = countBy(items, i => [i.state || 'open']);
+  const open = items.filter(i => (i.state || 'open') !== 'closed').length;
+  const others = [...counts].filter(([k]) => k !== 'open' && k !== 'closed').map(([value, count]) => ({ value, text: value, count }));
+  return [{ value: 'open', text: 'open', count: open }, ...others, ...(counts.has('closed') ? [{ value: 'closed', text: 'closed', count: counts.get('closed') }] : [{ value: 'closed', text: 'closed' }])];
+};
+
+/** A closed task needs nothing from a person: its list card shows no "needs you" mark and no action button (task 930). */
+export const quietCard = c => (c && (c.actionDue || c.actionLabel) ? { ...c, actionDue: false, actionLabel: null } : c);
 
 const NOBODY = 'Nobody';
 const countBy = (items, keyOf) => {
@@ -178,14 +190,16 @@ export function filterOptions(items, cards, running) {
   const ordered = (counts, first, last) => [...(first ? [[first, counts.get(first) || 0]] : []),
     ...[...counts].filter(([k]) => k !== first && k !== last), ...(last && counts.has(last) ? [[last, counts.get(last)]] : [])];
   return {
-    // "closed" is always offered: the closed items are read only when it is chosen, so there is no count before that.
-    state: withClosedOption(opt(countBy(items, i => [i.state || 'open']))),
+    state: stateOptions(items),
     step: stageNamesOf(cards).map(s => ({ value: s, text: s, count: steps.get(s) || 0 })),
     next: ordered(next, 'Running', 'None').map(([value, count]) => ({ value, text: value, count })),
     label: opt(countBy(items, i => i.labels || card(i).labels || [])).sort((a, b) => b.count - a.count || a.text.localeCompare(b.text)),
     owner: ordered(countBy(items, i => [i.assignedTo || NOBODY]), null, NOBODY).map(([value, count]) => ({ value, text: value, count })),
   };
 }
+
+/** "open" stands for every state but closed (a tracker has more than one open state); nothing chosen is All: open and closed. */
+const stateMatches = (list, state) => !list || !list.length || list.map(String).includes(String(state)) || (list.includes('open') && state !== 'closed');
 
 /** True when the task passes every chosen filter (an empty choice passes all) and the search text. */
 export function matchesFilters(item, c, f, running) {
@@ -195,7 +209,7 @@ export function matchesFilters(item, c, f, running) {
   const q = String(f.q || '').trim().toLowerCase();
   const words = q.replace(/^#/, '');
   return (!f.running || !!run)
-    && pick(f.state, item.state || 'open')
+    && stateMatches(f.state, item.state || 'open')
     // A saved filter or an address that holds an old step name (Qualify, Implement...) selects the step it is now.
     && pick((f.step || []).map(currentName), stageOf(c))
     && pick(f.next, nextOf(c, run))
