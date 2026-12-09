@@ -3,8 +3,8 @@ namespace Autopilot.Core.Tasks;
 /// <summary>Counts of one import. <see cref="DryRun"/> says nothing was written.</summary>
 public sealed record TrackerImportReport(int Created, int Updated, int Unchanged, bool DryRun);
 
-/// <summary>What one <see cref="TrackerImportService.Follow"/> changed in the copies.</summary>
-public sealed record TrackerFollowReport(int Created, int Updated, int Closed);
+/// <summary>What one <see cref="TrackerImportService.Follow"/> changed in the copies. <paramref name="Warning"/> is set when an empty list kept the open copies.</summary>
+public sealed record TrackerFollowReport(int Created, int Updated, int Closed, string? Warning = null);
 
 /// <summary>
 /// Turns the work items of a tracker (read only) into local tasks, matched by the
@@ -85,6 +85,15 @@ public sealed class TrackerImportService(LocalTaskService tasks)
         if (groups is null)
         {
             keep.UnionWith(tasks.List(label: GroupLabel).Select(t => t.ExternalId!));
+        }
+
+        // An empty list while copies are open is more likely a wrong sign-in than an empty query: keep the copies
+        // (ADR 0140). The next non-empty read closes the ones that left.
+        if (listed.Count == 0 && tasks.List().Count(t => t.ExternalId is not null) is > 0 and var open)
+        {
+            tasks.MarkTrackerRead(now);
+            return new TrackerFollowReport(created, updated, 0,
+                $"The tracker returned an empty list; the {open} open tracker copies were kept, not closed.");
         }
 
         var closed = tasks.CloseTrackerCopiesExcept(keep);
