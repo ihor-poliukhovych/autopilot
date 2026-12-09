@@ -1,8 +1,11 @@
 using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Process;
+using Autopilot.Core.Runs;
+using Autopilot.Core.Triage;
 using Microsoft.Data.Sqlite;
 using Ws = Autopilot.Core.Workspace.Workspace;
 
@@ -126,6 +129,105 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
 
         Assert.Equal(PoolTriageState.Missing, triage.State);
         Assert.Equal("The integration branch moved since the task was triaged.", triage.Detail);
+    }
+
+    [Fact]
+    public async Task With_integration_off_and_a_stored_integration_branch_the_base_branch_is_compared()
+    {
+        var setup = await CreateAsync(integrationOn: true);
+        var off = new AutopilotConfig
+        {
+            BaseBranch = "main",
+            Pool = new PoolConfig { Integration = new IntegrationConfig { Enabled = false, Branch = "integration/x" } },
+        };
+        var integration = new IntegrationService(new Ws(Path.Combine(_temp, "ws")), "demo", setup.Git, off, Path.Combine(_temp, "worktrees"), (_, _) => Task.FromResult((true, string.Empty)));
+        Assert.NotNull(integration.CurrentBranch());
+        var tasks = new PipelinePoolTasks(null!, new OneItem(_item), new TriageStore(setup.Root, Path.Combine(_temp, "data")), null, setup.Git, off, integration, setup.State);
+        await new TriageStore(setup.Root, Path.Combine(_temp, "data")).SaveBaseCommitAsync(Id, (await setup.Git.ResolveBranchAsync("main"))!.Commit, CancellationToken.None);
+        Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+
+        await GitAsync(setup.Root, "update-ref", "refs/heads/main", await GitAsync(setup.Root, "commit-tree", "main^{tree}", "-p", "main", "-m", "unrelated"));
+        var triage = await tasks.TriageStateAsync(Id, CancellationToken.None);
+
+        Assert.Equal(PoolTriageState.Missing, triage.State);
+        Assert.True(triage.BranchMoved);
+        Assert.Equal("The base branch moved since the task was triaged.", triage.Detail);
+    }
+
+    [Fact]
+    public async Task A_triage_recorded_at_origin_base_is_current_while_local_base_is_behind_it()
+    {
+        var setup = await CreateAsync(integrationOn: false);
+        await GitAsync(setup.Root, "remote", "add", "origin", Path.Combine(_temp, "nowhere"));
+        var ahead = await GitAsync(setup.Root, "commit-tree", "main^{tree}", "-p", "main", "-m", "merged on the remote");
+        await GitAsync(setup.Root, "update-ref", "refs/remotes/origin/main", ahead);
+        await new TriageStore(setup.Root, Path.Combine(_temp, "data")).SaveBaseCommitAsync(Id, ahead, CancellationToken.None);
+
+        Assert.Equal(PoolTriageState.NeedsHuman, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+    }
+
+    // The real tasks, except that the triage agent is played here: it reads the base commit when it starts, the branch
+    // moves while it runs (first time only), and it stores its result at the commit it read.
+    private sealed class MovingTriageTasks(Setup setup, WorkItem item, Func<Task> move) : IPoolTasks
+    {
+        public int Triages { get; private set; }
+
+        public Task<PoolTaskInfo?> DescribeAsync(string id, CancellationToken ct) =>
+            Task.FromResult<PoolTaskInfo?>(new PoolTaskInfo(item.Title, item.Body, ["src/**"], []));
+
+        public Task<PoolTriage> TriageStateAsync(string id, CancellationToken ct) => setup.Tasks.TriageStateAsync(id, ct);
+
+        public Task AnswerAsync(string id, string text, CancellationToken ct) => Task.CompletedTask;
+
+        public async Task<PoolTriage> RetriageAsync(string id, CancellationToken ct)
+        {
+            var store = new TriageStore(setup.Root, Path.Combine(Path.GetDirectoryName(setup.Root)!, "data"));
+            var readAt = (await setup.Git.ResolveBranchAsync("main"))!.Commit;
+            if (++Triages == 1)
+            {
+                await move();
+            }
+
+            var label = Triages == 1 ? TriageLabel.NeedsHuman : TriageLabel.AgentReady;
+            await store.SaveAsync(item, new TriageResult(label, "Still unclear.", [], RiskLevel.Low), ct);
+            await store.SaveBaseCommitAsync(id, readAt, ct);
+            return await setup.Tasks.TriageStateAsync(id, ct);
+        }
+
+        public Task PrepareRetryAsync(string id, CancellationToken ct) => Task.CompletedTask;
+
+        public Task<string> CreateBugAsync(string title, string body, CancellationToken ct) => Task.FromResult("bug");
+
+        public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null) =>
+            Task.FromResult<IntegrationResult?>(null);
+    }
+
+    [Fact]
+    public async Task A_needs_human_task_whose_base_branch_moves_during_its_triage_is_triaged_again_and_runs_not_parked()
+    {
+        var setup = await CreateAsync(integrationOn: false);
+        await MoveAsync(setup); // the stored needs-human result is stale, so the pool triages
+        var tasks = new MovingTriageTasks(setup, _item, () => MoveAsync(setup));
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var pool = new PoolService(workspace, "demo");
+        pool.Add(Id);
+        var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
+            (task, _) => Task.FromResult(new ImplementResult(task, ImplementOutcome.Published, "ok", "autopilot/" + task)),
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Unattended = true },
+                Master = new FakeMaster(),
+                Tasks = tasks,
+                State = setup.State,
+                TaskLock = new TaskRunLock(workspace, _ => false),
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            });
+
+        var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Equal(2, tasks.Triages);
+        Assert.Single(result.Done);
+        Assert.Empty(setup.State.Parked());
     }
 
     [Theory]

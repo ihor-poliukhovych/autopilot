@@ -442,6 +442,39 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_triage_that_went_stale_because_the_branch_moved_is_run_again_and_not_parked()
+    {
+        Add("1");
+        _tasks.Untriaged.Add("1");
+        var triages = 0;
+        _tasks.Retriage = _ => ++triages == 1
+            ? new PoolTriage(PoolTriageState.Missing, "The base branch moved since the task was triaged.") { BranchMoved = true }
+            : new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Single(result.Done);
+        Assert.Empty(result.Parked);
+        Assert.Equal(2, _tasks.Triaged.Count);
+        Assert.Equal(3, result.AgentRuns); // triage, triage again, implement
+    }
+
+    [Fact]
+    public async Task A_branch_that_keeps_moving_stops_the_triage_after_a_fixed_number_of_runs_with_a_clear_reason()
+    {
+        Add("1");
+        _tasks.Untriaged.Add("1");
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The base branch moved since the task was triaged.") { BranchMoved = true };
+
+        var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
+
+        Assert.Empty(result.Done);
+        Assert.Equal(4, _tasks.Triaged.Count);
+        Assert.Equal(4, result.AgentRuns);
+        Assert.Contains("kept moving", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_untriaged_task_with_a_question_goes_to_the_master_after_its_triage()
     {
         Add("1");

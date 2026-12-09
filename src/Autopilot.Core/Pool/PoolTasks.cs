@@ -60,6 +60,9 @@ public sealed record PoolTriage(PoolTriageState State, string Detail)
     /// <summary>Triage found that what the task asks for exists already.</summary>
     public bool AlreadyDone { get; init; }
 
+    /// <summary>The state is Missing only because the branch the code is read from moved since the triage ran.</summary>
+    public bool BranchMoved { get; init; }
+
     /// <summary>The answers triage listed for its question, in order (numbered from 1 for the master); null or empty when it listed none.</summary>
     public IReadOnlyList<string>? Options { get; init; }
 
