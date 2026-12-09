@@ -586,6 +586,8 @@ async function renderList(ctx, sel, select) {
     if (!data.localTasks && !data.legacyTaskFiles) {
       notes.append(h('p', { class: 'muted small', 'data-part': 'tracker-note' }, 'Tasks come from the tracker; edit them there.'));
     }
+    // The list is not live (the tracker could not be read): say why, as an error above the kept copies.
+    if (data.trackerNotice) notes.append(h('div', { class: 'banner bad', role: 'alert', 'data-part': 'tracker-notice' }, data.trackerNotice));
     if (data.legacyTaskFiles) {
       notes.append(h('div', { class: 'banner' }, 'This project still has task files in its folder. Run ', h('code', {}, 'autopilot task import-files'), ' to move them into the workspace so you can edit them here.'));
     }

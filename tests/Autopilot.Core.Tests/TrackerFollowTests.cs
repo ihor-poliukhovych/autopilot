@@ -113,4 +113,18 @@ public sealed class TrackerFollowTests : IDisposable
 
         Assert.Equal(new TrackerFollowReport(0, 0, 2), report);
     }
+
+    [Fact]
+    public void The_iteration_of_a_listed_item_is_kept_and_dropped_when_it_has_none()
+    {
+        var tasks = TrackerProject();
+        var follow = new TrackerImportService(tasks);
+
+        follow.Follow([Item("701") with { Iteration = "P/2027/8.1" }, Item("702")], Now);
+        Assert.Equal("P/2027/8.1", tasks.Iterations()["701"]);
+        Assert.False(tasks.Iterations().ContainsKey("702"));
+
+        follow.Follow([Item("701") with { Iteration = "P/2027/8.2" }, Item("702")], Now);
+        Assert.Equal("P/2027/8.2", tasks.Iterations()["701"]);
+    }
 }

@@ -12,7 +12,32 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
 {
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _notices = new(StringComparer.Ordinal);
     private readonly object _gate = new();
+
+    /// <summary>Why the list of this key is not live (the tracker could not be read and the kept copies are shown); null when it is live.</summary>
+    public string? NoticeFor(string key)
+    {
+        lock (_gate)
+        {
+            return _notices.GetValueOrDefault(key);
+        }
+    }
+
+    internal void SetNotice(string key, string? notice)
+    {
+        lock (_gate)
+        {
+            if (notice is null)
+            {
+                _notices.Remove(key);
+            }
+            else
+            {
+                _notices[key] = notice;
+            }
+        }
+    }
 
     public bool Enabled => ttl > TimeSpan.Zero;
 
@@ -33,7 +58,8 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
                 _entries[key] = entry;
                 served = entry.Task;
             }
-            else if (entry.Task.IsCompletedSuccessfully && _clock() - entry.At > ttl && !entry.Refreshing)
+            // A list that stands in for an unreadable tracker is never fresh: every call asks the tracker again in the background.
+            else if (entry.Task.IsCompletedSuccessfully && (_clock() - entry.At > ttl || _notices.ContainsKey(key)) && !entry.Refreshing)
             {
                 entry.Refreshing = true;
                 var previous = entry;
@@ -149,8 +175,12 @@ public sealed class CachedWorkItemSource(IWorkItemSource inner, WorkItemCache ca
                 throw;
             }
 
+            var reason = (ex.Message ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? ex.GetType().Name;
+            cache.SetNotice(key, "The tracker could not be read, so the last kept copies are shown: " + (reason.Length > 300 ? reason[..300] + "..." : reason));
             return stored;
         }
+
+        cache.SetNotice(key, null);
 
         if (Fetched is { } fetched)
         {

@@ -25,7 +25,8 @@ public sealed record TaskListView(
     TaskCounts Counts,
     IReadOnlyDictionary<string, JobRecord> TriageJobs,
     IReadOnlyDictionary<string, PipelineCard>? Cards = null,
-    IReadOnlyDictionary<string, PoolRunningView>? PoolRunning = null);
+    IReadOnlyDictionary<string, PoolRunningView>? PoolRunning = null,
+    string? TrackerNotice = null);
 
 /// <summary>A task the pool runs now: its stage, attempt and since when it is in that stage.</summary>
 public sealed record PoolRunningView(string? Stage, int? Attempt, DateTimeOffset Since, string? Slot = null);
@@ -358,7 +359,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var budgets = BudgetTexts(scope);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
             items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id)), StringComparer.Ordinal),
-            PoolRunning(scope));
+            PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
     }
 
     /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-044).</summary>
