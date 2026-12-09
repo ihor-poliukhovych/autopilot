@@ -94,6 +94,19 @@ public sealed class SlicePlanParserTests
     }
 
     [Fact]
+    public void A_plan_larger_than_the_gate_multiplier_is_refused_with_the_reason()
+    {
+        var run = Verdict("agent-ready", Enumerable.Range(1, 5).Select(i => Slice($"feature {i} end to end")).ToArray());
+
+        Assert.True(OutputParser.TryParseTriage(run, out _, out _));
+        Assert.False(OutputParser.TryParseTriage(run, out _, out var error, null, maxSlices: 4));
+        Assert.StartsWith(OutputParser.SlicePlanRefused, error, StringComparison.Ordinal);
+        Assert.Contains("at most 4", error, StringComparison.Ordinal);
+        Assert.Contains("gate.maxSliceMultiplier", error, StringComparison.Ordinal);
+        Assert.True(OutputParser.TryParseTriage(Verdict("agent-ready", Enumerable.Range(1, 4).Select(i => Slice($"feature {i} end to end")).ToArray()), out _, out _, null, maxSlices: 4));
+    }
+
+    [Fact]
     public void More_than_six_slices_are_refused()
     {
         var run = Verdict("agent-ready", Enumerable.Range(1, 7).Select(i => Slice($"feature {i} end to end")).ToArray());

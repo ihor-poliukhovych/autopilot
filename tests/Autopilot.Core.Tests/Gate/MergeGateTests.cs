@@ -588,11 +588,33 @@ public class MergeGateTests
     }
 
     [Fact]
-    public void Docs_still_count_toward_the_size_limits()
+    public void Docs_do_not_count_toward_the_size_limits()
     {
-        var config = DocsWritable with { Gate = DocsWritable.Gate with { MaxSourceLinesChanged = 10 } };
+        var config = DocsWritable with { Gate = DocsWritable.Gate with { MaxSourceLinesChanged = 10, MaxFilesChanged = 1 } };
 
-        Single(Run(Clean([Doc("docs/AUDIT.md")]), config), "scope.source-lines");
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Source(added: 5, removed: 0), Test(), Doc("docs/AUDIT.md"), Doc("docs/OTHER.md")]), config).Outcome);
+    }
+
+    [Fact]
+    public void The_tasks_own_mockup_does_not_count_even_when_doc_paths_are_narrowed()
+    {
+        var config = Config with { Gate = Config.Gate with { DocPaths = ["notes/**"] }, WritablePaths = ["src/**", "tests/**", "docs/**"] };
+        var mockup = new FileChange("docs/design/task-42-mockup.html", FileChangeKind.Added, 310, 0);
+
+        Assert.Equal(GateOutcome.Passed, Run(Clean([Source(), Test(), mockup]), config).Outcome);
+
+        // Another task's mockup is not the harness's file for this task: it counts.
+        var other = new FileChange("docs/design/task-43-mockup.html", FileChangeKind.Added, 310, 0);
+        Single(Run(Clean([Source(), Test(), other]), config), "scope.source-lines");
+    }
+
+    [Fact]
+    public void The_source_lines_message_lists_each_counted_file_with_its_lines()
+    {
+        var finding = Single(Run(Clean([Source("src/Big.cs", 200, 0), Source("src/Small.cs", 20, 5), Test(), Doc("docs/AUDIT.md")])), "scope.source-lines");
+
+        Assert.Contains("src/Big.cs 200, src/Small.cs 25", finding.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("AUDIT", finding.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -119,8 +119,8 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 
 | Rule | Fails when | High risk |
 |---|---|---|
-| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files do not count | |
-| `scope.source-lines` | added + removed lines outside tests above `gate.maxSourceLinesChanged` (150); test lines have no limit. `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
+| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files, documentation (`gate.docPaths`) and the task's own design mockup do not count (ADR 0136); the message lists the counted files | |
+| `scope.source-lines` | added + removed lines outside tests, documentation (`gate.docPaths`) and the task's own design mockup above `gate.maxSourceLinesChanged` (150); test lines have no limit; the message lists each counted file with its lines (ADR 0136). `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
 | `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |

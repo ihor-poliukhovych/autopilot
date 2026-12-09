@@ -45,18 +45,22 @@ public static class MergeGate
         warnings.AddRange(limits.Warnings.Select(w => new GateFinding(OverrideRule, w)));
         string Slices(string source) =>
             limits.Multiplier > 1 && source != GateLimitResolver.TaskSource ? $" ({limits.Multiplier} slices)" : string.Empty;
-        var sourceFiles = changes.Count(c => !IsTest(c.Path));
+        // Neither does what the pipeline wrote itself (the task's own design mockup) or documentation (gate.docPaths) (ADR 0136).
+        var counted = changes
+            .Where(c => !IsTest(c.Path) && !TaskScope.IsOwnMockup(c.Path, input.Evidence?.WorkItemId) && !GlobMatcher.IsMatch(c.Path, gate.DocPaths ?? []))
+            .ToList();
+        var sourceFiles = counted.Count;
         if (sourceFiles > limits.MaxFilesChanged)
         {
             findings.Add(new("scope.files",
-                $"{sourceFiles} files changed outside tests; the limit is {limits.MaxFilesChanged}{Slices(limits.FilesSource)}. Plan the work as vertical slices, or make it smaller."));
+                $"{sourceFiles} files changed outside tests and documentation; the limit is {limits.MaxFilesChanged}{Slices(limits.FilesSource)}. Counted: {CountedLines(counted)}. Plan the work as vertical slices, or make it smaller."));
         }
 
-        var sourceLines = changes.Where(c => !IsTest(c.Path)).Sum(c => c.AddedLines + c.RemovedLines);
+        var sourceLines = counted.Sum(c => c.AddedLines + c.RemovedLines);
         if (sourceLines > limits.MaxSourceLinesChanged)
         {
             findings.Add(new("scope.source-lines",
-                $"{sourceLines} lines changed outside tests; the limit is {limits.MaxSourceLinesChanged}{Slices(limits.SourceLinesSource)}."));
+                $"{sourceLines} lines changed outside tests and documentation; the limit is {limits.MaxSourceLinesChanged}{Slices(limits.SourceLinesSource)}. Counted: {CountedLines(counted)}."));
         }
 
         var testLines = changes.Where(c => IsTest(c.Path)).Sum(c => c.AddedLines);
@@ -372,6 +376,14 @@ public static class MergeGate
     {
         return GlobMatcher.Normalize(path).EndsWith(".css", StringComparison.OrdinalIgnoreCase)
             || GlobMatcher.IsMatch(path, docPaths);
+    }
+
+    // Each counted file with its lines, the biggest first, so a person sees what to cut.
+    private static string CountedLines(IReadOnlyList<FileChange> counted)
+    {
+        var ordered = counted.OrderByDescending(c => c.AddedLines + c.RemovedLines).ThenBy(c => c.Path, StringComparer.Ordinal).ToList();
+        var shown = string.Join(", ", ordered.Take(MaxNamesInMessage).Select(c => $"{GlobMatcher.Normalize(c.Path)} {c.AddedLines + c.RemovedLines}"));
+        return ordered.Count > MaxNamesInMessage ? $"{shown} and {ordered.Count - MaxNamesInMessage} more" : shown;
     }
 
     private static string Names(IReadOnlyList<string> paths)

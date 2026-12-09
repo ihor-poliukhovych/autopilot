@@ -11,7 +11,7 @@ namespace Autopilot.Core.Prompts;
 /// </summary>
 public static class OutputParser
 {
-    public static bool TryParseTriage(AgentRunResult run, [NotNullWhen(true)] out TriageResult? result, out string error, IReadOnlyList<string>? acceptanceTests = null)
+    public static bool TryParseTriage(AgentRunResult run, [NotNullWhen(true)] out TriageResult? result, out string error, IReadOnlyList<string>? acceptanceTests = null, int maxSlices = MaxSlices)
     {
         result = null;
         if (!TryGetObject(run, out var json, out error))
@@ -73,7 +73,7 @@ public static class OutputParser
         if (parsedLabel == TriageLabel.AgentReady)
         {
             var plan = ReadSlices(json);
-            if (SlicePlanProblem(plan) is { } problem)
+            if (SlicePlanProblem(plan, maxSlices) is { } problem)
             {
                 error = SlicePlanRefused + problem;
                 return false;
@@ -129,12 +129,14 @@ public static class OutputParser
     /// A plan has at most <see cref="MaxSlices"/> slices, each with a title, and no slice may be a bare layer
     /// such as "models", "API" or "UI": each must be a thin end-to-end change.
     /// </summary>
-    public static string? SlicePlanProblem(IReadOnlyList<TriageSlice> plan)
+    public static string? SlicePlanProblem(IReadOnlyList<TriageSlice> plan, int maxSlices = MaxSlices)
     {
         ArgumentNullException.ThrowIfNull(plan);
-        if (plan.Count > MaxSlices)
+        maxSlices = Math.Clamp(maxSlices, 1, MaxSlices);
+        if (plan.Count > maxSlices)
         {
-            return $"the plan has {plan.Count} slices; at most {MaxSlices} are allowed. Make the slices bigger, or keep the task smaller.";
+            var why = maxSlices < MaxSlices ? $" (gate.maxSliceMultiplier is {maxSlices}, and the merge gate never allows more than that many times its size limits)" : string.Empty;
+            return $"the plan has {plan.Count} slices; at most {maxSlices} are allowed{why}. Make the slices bigger, or keep the task smaller.";
         }
 
         if (plan.Count < MinSlices)

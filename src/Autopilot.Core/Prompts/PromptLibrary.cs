@@ -313,10 +313,10 @@ public static class PromptLibrary
     public static string SliceLabel(int number, int count, string title) => $"slice {number} of {count}: {title}";
 
     /// <summary>Added to the triage prompt when the first answer's slice plan was refused, with the reason.</summary>
-    public static string SlicePlanRefusedNote(string error) =>
+    public static string SlicePlanRefusedNote(string error, int maxSlices = OutputParser.MaxSlices) =>
         "## Your slice plan was refused\n\n" +
         $"Your previous answer was refused: {error}\n" +
-        "Answer again. Give a plan of 2 to 6 vertical slices, each a thin end-to-end change that builds, passes its tests and adds behaviour a test proves, or no plan when the item fits in one round.";
+        $"Answer again. Give a plan of 2 to {maxSlices} vertical slices, each a thin end-to-end change that builds, passes its tests and adds behaviour a test proves, or no plan when the item fits in one round.";
 
     /// <summary>Added to implementer prompts of a task after a run that was stopped while it repeated the test suite.</summary>
     public const string FilteredTestsNote =
