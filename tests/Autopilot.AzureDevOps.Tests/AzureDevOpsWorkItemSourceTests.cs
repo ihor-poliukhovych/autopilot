@@ -152,6 +152,42 @@ public class AzureDevOpsWorkItemSourceTests
     }
 
     [Fact]
+    public void A_bug_shows_its_repro_steps_and_the_images_of_its_fields()
+    {
+        var item = new AdoWorkItem(7, 1, new Dictionary<string, JsonElement>
+        {
+            ["System.Title"] = JsonDocument.Parse("\"T\"").RootElement,
+            ["System.Description"] = JsonDocument.Parse("\"<p>Broken</p>\"").RootElement,
+            ["Microsoft.VSTS.TCM.ReproSteps"] = JsonDocument.Parse("\"<ol><li>Open</li></ol><img src=\\\"https://dev.azure.com/contoso/p/_apis/wit/attachments/9?fileName=s.png\\\">\"").RootElement,
+        });
+
+        var body = AzureDevOpsWorkItemSource.ToWorkItem(item).Body;
+
+        Assert.Equal("Broken\n\n## Repro steps\n\n1. Open\n\n![image](https://dev.azure.com/contoso/p/_apis/wit/attachments/9?fileName=s.png)", body);
+    }
+
+    [Theory]
+    [InlineData("https://dev.azure.com/contoso/p/_apis/wit/attachments/1?fileName=a.png", true)]
+    [InlineData("http://dev.azure.com/contoso/p/_apis/wit/attachments/1", false)]
+    [InlineData("https://evil.example.com/contoso/p/_apis/wit/attachments/1", false)]
+    [InlineData("https://dev.azure.com/contoso/p/_apis/wit/workitems/1", false)]
+    [InlineData("/_apis/wit/attachments/1", false)]
+    [InlineData(null, false)]
+    public void Only_attachment_addresses_of_the_organization_host_are_fetched(string? url, bool expected) =>
+        Assert.Equal(expected, Ado.Client(new FakeHandler()).IsAttachmentAddress(url));
+
+    [Fact]
+    public async Task An_address_outside_the_tracker_is_never_requested()
+    {
+        var handler = new FakeHandler();
+
+        var image = await Ado.Client(handler).ReadImageAsync("https://evil.example.com/_apis/wit/attachments/1", default);
+
+        Assert.Null(image);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
     public void Iteration_path_is_carried_to_the_work_item()
     {
         var item = new AdoWorkItem(6, 1, new Dictionary<string, JsonElement>

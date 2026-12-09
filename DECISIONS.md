@@ -1705,6 +1705,9 @@ in the next-step bar (D-087). The first tab rule of D-036 is unchanged.
 
 Consequences: an address ending in `/diff` opens System diff also for a task with no run. On a phone the tab bar scrolls
 sideways when it is too narrow, one more exception to "pages scroll as one document".
+
+Changed by #402: the hollow ring is gone. It wrapped under the label in a narrow panel and made the tabs uneven. An empty
+tab is the faint label with its title and hidden " (empty)" text.
 ## D-116 Triage does not ask the pool master again what it answered, and a person's step after the merge is not a blocker (accepted, 2026-12-06)
 
 Context: tasks 763 and 766 looped needs-human, master answer, put-back, needs-human (pool decisions 627 to 630) because

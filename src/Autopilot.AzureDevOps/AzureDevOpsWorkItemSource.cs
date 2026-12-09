@@ -12,7 +12,7 @@ namespace Autopilot.AzureDevOps;
 /// <c>&lt;prefix&gt;needs-human</c>) and one comment, unless <c>recordTriage</c> is <c>local</c>.
 /// An item whose state is one of <c>doneStates</c> is not in the list; asked for by id it comes back marked finished.
 /// </summary>
-public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDevOpsSettings settings) : IWorkItemSource, IWorkItemGroups
+public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDevOpsSettings settings) : IWorkItemSource, IWorkItemGroups, ITrackerImages
 {
     public const string AgentReadyTag = "agent-ready";
     public const string NeedsHumanTag = "needs-human";
@@ -113,17 +113,9 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
     public static WorkItem ToWorkItem(AdoWorkItem item, AzureDevOpsSettings? settings = null, IReadOnlyList<AdoComment>? comments = null)
     {
         ArgumentNullException.ThrowIfNull(item);
-        var body = new StringBuilder(HtmlText.ToPlainText(item.GetString(WorkItemFields.Description)));
-        var criteria = HtmlText.ToPlainText(item.GetString(WorkItemFields.AcceptanceCriteria));
-        if (criteria.Length > 0)
-        {
-            if (body.Length > 0)
-            {
-                body.Append("\n\n");
-            }
-
-            body.Append("## Acceptance criteria\n\n").Append(criteria);
-        }
+        var body = new StringBuilder(HtmlText.ToPlainText(item.GetString(WorkItemFields.Description), keepImages: true));
+        AppendSection(body, "## Repro steps", HtmlText.ToPlainText(item.GetString(WorkItemFields.ReproSteps), keepImages: true));
+        AppendSection(body, "## Acceptance criteria", HtmlText.ToPlainText(item.GetString(WorkItemFields.AcceptanceCriteria), keepImages: true));
 
         AppendComments(body, comments);
 
@@ -142,6 +134,23 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
             ItemType = item.GetString(WorkItemFields.WorkItemType)?.Trim().ToLowerInvariant(),
         };
     }
+
+    private static void AppendSection(StringBuilder body, string heading, string text)
+    {
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        if (body.Length > 0)
+        {
+            body.Append("\n\n");
+        }
+
+        body.Append(heading).Append("\n\n").Append(text);
+    }
+
+    public Task<TrackerImage?> ReadImageAsync(string url, CancellationToken ct) => client.ReadImageAsync(url, ct);
 
     /// <summary>
     /// Adds the comments of other people as quoted, sanitized data (comments are written by anyone). Comments Autopilot wrote
