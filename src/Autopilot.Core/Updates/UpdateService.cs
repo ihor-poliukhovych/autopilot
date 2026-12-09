@@ -153,7 +153,7 @@ public sealed class UpdateService
 
     /// <summary>The command that installs a packed version from a folder.</summary>
     public static string CommandFor(string version, string folder) =>
-        $"dotnet tool update --global Autopilot --version {version} --add-source {Quote(folder)}";
+        $"dotnet tool update --global Autopilot --version {version} --add-source {Quote(folder)} --allow-downgrade";
 
     /// <summary>
     /// Does by program what a person does by hand: <c>git pull</c> of main in the clone, <c>dotnet pack</c>, then
@@ -307,7 +307,7 @@ public sealed class UpdateService
     // ---------- steps ----------
 
     private static string[] UpdateArguments(string version, string folder) =>
-        ["tool", "update", "--global", "Autopilot", "--version", version, "--add-source", folder];
+        ["tool", "update", "--global", "Autopilot", "--version", version, "--add-source", folder, "--allow-downgrade"];
 
     /// <summary>Copies the package of the running version out of the tool store, so a failed update can go back to it.</summary>
     private (string Version, string Folder)? SavePrevious(string version, Action<string> log)
@@ -419,7 +419,7 @@ public sealed class UpdateService
         }
 
         text.AppendLine($">>\"%LOG%\" echo Running: {CommandFor(version, folder)}");
-        text.AppendLine($"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" >>\"%LOG%\" 2>&1");
+        text.AppendLine($"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
         text.AppendLine("if errorlevel 1 goto failed");
         text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}updated Autopilot {version} is installed.");
         text.AppendLine("goto restart");
@@ -427,7 +427,7 @@ public sealed class UpdateService
         if (previous is { } back)
         {
             text.AppendLine($">>\"%LOG%\" echo The update failed. Putting {back.Version} back.");
-            text.AppendLine($"dotnet tool update --global Autopilot --version {back.Version} --add-source \"{back.Folder}\" >>\"%LOG%\" 2>&1");
+            text.AppendLine($"dotnet tool update --global Autopilot --version {back.Version} --add-source \"{back.Folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
             text.AppendLine("if errorlevel 1 goto lost");
             text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}rollback The update failed and Autopilot {back.Version} is installed again.");
             text.AppendLine("goto restart");

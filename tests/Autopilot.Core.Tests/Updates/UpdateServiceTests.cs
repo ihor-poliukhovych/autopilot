@@ -398,7 +398,7 @@ public sealed class UpdateServiceTests : IDisposable
                 ["git", "pull", "--ff-only", "origin", "main"],
                 ["git", "rev-list", "--count", "HEAD"],
                 ["dotnet", "pack", Path.Combine("src", "Autopilot.Cli"), "-c", "Release", "-o", folder, "-p:Version=0.9.0-main.1234"],
-                ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--add-source", folder],
+                ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--add-source", folder, "--allow-downgrade"],
             ],
             _runner.Calls);
         var progress = Service(workspace).ReadProgress();
@@ -604,7 +604,7 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Equal(UpdateState.RolledBack, result.State);
         var previous = Path.Combine(UpdatesFolder(workspace), "previous");
-        Assert.Equal(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0", "--add-source", previous], _runner.Calls.Last());
+        Assert.Equal(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0", "--add-source", previous, "--allow-downgrade"], _runner.Calls.Last());
         Assert.True(File.Exists(Path.Combine(previous, "Autopilot.0.9.0.nupkg")));
         Assert.StartsWith("rollback ", Service(workspace).ReadProgress().Result, StringComparison.Ordinal);
     }
@@ -624,6 +624,7 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Equal(UpdateState.Failed, result.State);
         Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0", result.Message, StringComparison.Ordinal);
+        Assert.Contains("--allow-downgrade", result.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -662,6 +663,7 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Contains("taskkill /PID 31 /T /F", script, StringComparison.Ordinal);
         Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0-main.1234 --add-source", script, StringComparison.Ordinal);
         Assert.Contains("dotnet tool update --global Autopilot --version 0.9.0 --add-source", script, StringComparison.Ordinal);
+        Assert.Equal(2, script.Split('\n').Count(l => l.StartsWith("dotnet tool update", StringComparison.Ordinal) && l.Contains("--allow-downgrade", StringComparison.Ordinal)));
         Assert.Contains("start \"\" C:\\tools\\autopilot.exe ui --no-open", script, StringComparison.Ordinal);
         Assert.Contains("RESULT updated", script, StringComparison.Ordinal);
         Assert.Contains("RESULT rollback", script, StringComparison.Ordinal);
