@@ -14,7 +14,7 @@ public sealed class PipelineRunningFilterTests
 
     private const string Script = """
         class FakeEl {
-          constructor(tag) { this.tag = tag; this.attrs = {}; this.listeners = {}; this.set = new Set(); this.kids = []; }
+          constructor(tag) { this.tag = tag; this.attrs = {}; this.listeners = {}; this.set = new Set(); this.kids = []; this.style = {}; }
           setAttribute(k, v) { this.attrs[k] = v; }
           addEventListener(t, f) { this.listeners[t] = f; }
           set className(v) { this.set = new Set(String(v).split(' ').filter(Boolean)); }
