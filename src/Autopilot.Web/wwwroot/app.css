@@ -185,7 +185,7 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .ps-name { flex: 1; min-width: 0; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ps-source { display: inline-flex; align-items: center; flex: none; color: var(--muted); }
 .ps-counts { display: inline-flex; align-items: center; flex: none; gap: 4px; }
-.ps-count { flex: none; box-sizing: border-box; display: inline-block; width: 24px; height: 18px; min-width: 20px; padding: 0 6px; overflow: hidden; border-radius: 999px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); }
+.ps-count { flex: none; box-sizing: border-box; display: inline-block; min-width: 24px; height: 18px; padding: 0 6px; border-radius: 999px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); }
 .ps-count.has.ps-inbox { color: var(--red); background: var(--red-soft); }
 .ps-count.has.ps-running { color: var(--green); background: var(--green-soft); }
 .ps-check { flex: none; width: 14px; line-height: 18px; text-align: center; color: var(--link); font-weight: 700; }
@@ -536,7 +536,7 @@ td.actions { white-space: nowrap; text-align: right; }
 .wizard .steps .step-tab { display: inline; width: auto; min-height: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
 .wizard .steps li.current .step-tab { font-weight: 600; }
 /* The generic .loading rule (flex, tall padding) must not reach the count badges: a loading badge is the same box as a loaded one (task 950). */
-.ps-count.loading { display: inline-block; gap: 0; margin: 0; padding: 0 6px; width: 24px; height: 18px; font: 600 11.5px/18px var(--mono); color: var(--faint); background: var(--raised); opacity: .7; }
+.ps-count.loading { display: inline-block; gap: 0; margin: 0; padding: 0 6px; min-width: 24px; height: 18px; font: 600 11.5px/18px var(--mono); text-align: center; color: var(--faint); background: var(--raised); opacity: .7; }
 .ps-legend { display: flex; flex-wrap: wrap; gap: var(--sp-4) var(--sp-12); padding: var(--sp-6) var(--sp-8) 0; font-size: var(--fs-sm); color: var(--muted); }
 .ps-legend > span { display: inline-flex; align-items: center; gap: var(--sp-4); }
 

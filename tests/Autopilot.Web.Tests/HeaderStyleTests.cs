@@ -203,11 +203,16 @@ public sealed class HeaderStyleTests
     {
         var badge = Rule(".ps-count");
         var loading = Rule(".ps-count.loading");
-        foreach (var size in new[] { "width: 24px", "height: 18px", "padding: 0 6px", "font: 600 11.5px/18px" })
+        foreach (var size in new[] { "min-width: 24px", "height: 18px", "text-align: center", "padding: 0 6px", "font: 600 11.5px/18px" })
         {
             Assert.Contains(size, badge);
             Assert.Contains(size, loading);
         }
+        // A count of 3+ digits must grow the badge, never be cut off.
+        Assert.DoesNotMatch(@"(^|[; ])width:", badge);
+        Assert.DoesNotMatch(@"(^|[; ])width:", loading);
+        Assert.DoesNotContain("overflow", badge);
+        Assert.DoesNotContain("overflow", loading);
         Assert.Contains("display: inline-block", loading);
         Assert.Contains("margin: 0", loading);
         // The generic .loading rule (flex, tall padding) is overridden for the badge.
