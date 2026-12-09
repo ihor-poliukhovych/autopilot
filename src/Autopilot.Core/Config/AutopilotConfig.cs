@@ -176,6 +176,9 @@ public sealed record AutopilotConfig
     /// <summary>The optional model step that words the review guide of a draft pull request.</summary>
     public ReviewGuideConfig ReviewGuide { get; init; } = new();
 
+    /// <summary>Where the gate's build and test commands run. Default: as the current user.</summary>
+    public SandboxConfig Sandbox { get; init; } = new();
+
     public ModulesConfig Modules { get; init; } = new();
 
     /// <summary>The optional second-opinion reviewer: off by default.</summary>
@@ -570,6 +573,17 @@ public enum AgentRole
     Research,
     Spec,
     ReviewGuide,
+}
+
+/// <summary>
+/// The opt-in sandbox seam of the merge gate. <see cref="RunAs"/> names a Windows account; the gate then starts
+/// <c>commands.build</c> and <c>commands.test</c> as that account, with its password read from Windows Credential
+/// Manager under <c>autopilot-sandbox/&lt;account&gt;</c>. Absent: the current user, as before.
+/// </summary>
+public sealed record SandboxConfig
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunAs { get; init; }
 }
 
 /// <summary>The review-guide wording step. Off by default; the guide's files and facts are always chosen by code.</summary>

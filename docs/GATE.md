@@ -216,6 +216,28 @@ Two gates with the same base share one build and test of it; the second waits. T
 27 min for the other task"), the wait is stored as a step of its own (`gate-wait`), and it does not count against the
 task's hours (`pool.budget.taskHours`).
 
+## Run the build and test as another Windows account
+
+Optional and off by default. With `sandbox.runAs` the gate starts `commands.build` and `commands.test` through a
+process launcher that runs them as a separate Windows account, so code under test cannot read the person's profile:
+
+```json
+"sandbox": { "runAs": "agent" }
+```
+
+- Absent (the default): the commands run as the current user, exactly as before.
+- The account's password is read from Windows Credential Manager (generic credential) under the target name
+  `autopilot-sandbox/<account>`; store it once with `cmdkey /generic:autopilot-sandbox/agent /user:agent /pass:<password>`.
+  The password is never put in the environment, written to disk, logged or shown in an error.
+- The clean environment allow-list still applies (`ANTHROPIC_*` and `AUTOPILOT_*` are never passed). The variables that
+  point into the person's own profile (`USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `USERNAME`, ...)
+  are left out and the account's profile is loaded instead.
+- `autopilot doctor` reports an error when `sandbox.runAs` is set and no credential `autopilot-sandbox/<account>`
+  exists (and on a platform without Credential Manager, where the setting cannot work).
+- Windows only. Only the gate's build and test commands use it; the agents themselves still run as the current user.
+  The account needs read and write on the gate's checkouts and the toolchain installed for it. This seam was not
+  tried against a real second account yet; ADR 0109 stays `proposed`.
+
 ## A gate command that times out
 
 When the setup, build or a test run on a clean checkout does not finish in `gate.commandTimeoutMinutes` (default 30), the

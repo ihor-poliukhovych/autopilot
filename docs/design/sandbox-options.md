@@ -1,6 +1,7 @@
 # Sandbox options for agent runs on Windows
 
 Status: proposal. The decision record is [ADR 0109](../adr/0109-agents-and-gate-commands-run-as-a-separate-local-windows-user.md), still `proposed`.
+Update: the merge gate now starts its build and test commands through a process launcher, and the setting `sandbox.runAs` makes it run them as a separate Windows account (an opt-in seam, off by default; see [GATE.md](../GATE.md#run-the-build-and-test-as-another-windows-account)). Agents themselves are not covered yet, and the decision stays open.
 Roadmap item: [Agents as a separate operating-system user](../ROADMAP.md#agents-as-a-separate-operating-system-user).
 
 ## The problem

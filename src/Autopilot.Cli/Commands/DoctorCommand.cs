@@ -87,6 +87,9 @@ public sealed record DoctorOptions
 
     /// <summary>Checks one sign-in with a real Claude Code call. Null uses <see cref="Autopilot.ClaudeCode.ClaudeAuth.StatusAsync"/>.</summary>
     public Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? SignInChecker { get; init; }
+
+    /// <summary>Where doctor looks for the <c>sandbox.runAs</c> credential. Null uses Windows Credential Manager.</summary>
+    public Autopilot.Core.Process.ICredentialStore? CredentialStore { get; init; }
 }
 
 /// <summary><c>autopilot doctor [--skip-build] [--in-place]</c>: checks every part of the setup.</summary>
@@ -382,6 +385,10 @@ public static partial class DoctorCommand
             await Report(NamingCheck(config)).ConfigureAwait(false);
             await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
+            if (SandboxCheck(config, options.CredentialStore ?? new Autopilot.Core.Process.CredentialStore()) is { } sandboxCheck)
+            {
+                await Report(sandboxCheck).ConfigureAwait(false);
+            }
         }
 
         foreach (var id in options.CloseMergedSchedules)
@@ -700,6 +707,35 @@ public static partial class DoctorCommand
         return previewOnly is null
             ? new CheckResult(CheckStatus.Ok, "naming", detail)
             : new CheckResult(CheckStatus.Warn, "naming", detail, "Clear branchTemplate, or change branchPrefix to set the task branch names.");
+    }
+
+    /// <summary>
+    /// FAIL when <c>sandbox.runAs</c> is set but Credential Manager holds no <c>autopilot-sandbox/&lt;account&gt;</c> entry
+    /// (or there is no Credential Manager on this platform). Null when the setting is absent. Never shows the password.
+    /// </summary>
+    public static CheckResult? SandboxCheck(AutopilotConfig config, Autopilot.Core.Process.ICredentialStore store)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(store);
+        if (string.IsNullOrWhiteSpace(config.Sandbox?.RunAs))
+        {
+            return null;
+        }
+
+        var account = config.Sandbox!.RunAs!;
+        var target = Autopilot.Core.Process.SandboxCredential.TargetFor(account);
+        if (store.UnavailableReason is { } unavailable)
+        {
+            return new CheckResult(CheckStatus.Fail, "sandbox",
+                $"sandbox.runAs is \"{account}\", which needs the credential \"{target}\", but {unavailable}",
+                "Remove sandbox.runAs on this machine, or run the gate on Windows.");
+        }
+
+        return string.IsNullOrEmpty(store.Read(target))
+            ? new CheckResult(CheckStatus.Fail, "sandbox",
+                $"sandbox.runAs is \"{account}\" but Windows Credential Manager has no credential \"{target}\"",
+                $"Store the account's password: cmdkey /generic:{target} /user:{account} /pass:<password>")
+            : new CheckResult(CheckStatus.Ok, "sandbox", $"build and test run as \"{account}\" (credential \"{target}\" found)");
     }
 
     /// <summary>Name of the doctor line about raw API commands in the roles' allowedCommands.</summary>
