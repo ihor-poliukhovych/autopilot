@@ -307,12 +307,12 @@ public sealed class PipelineLiveStepsTests
         var heads = v.GetProperty("heads").EnumerateArray().ToArray();
         Assert.Equal(2, heads.Length);
         // Owner, 6 Dec: the header names no reason, only its colour says how the attempt ended; the reason is the tooltip.
-        Assert.Equal("Attempt 1", heads[0].GetProperty("text").GetString());
+        Assert.Equal("Round 1", heads[0].GetProperty("text").GetString());
         Assert.DoesNotContain("timed out", heads[0].GetProperty("all").GetString(), StringComparison.Ordinal);
         Assert.Equal("attempt-head paused", heads[0].GetProperty("cls").GetString());
         Assert.Equal("gate timed out, not judged", heads[0].GetProperty("title").GetString());
         Assert.Equal("false", heads[0].GetProperty("open").GetString());
-        Assert.Equal("Attempt 2", heads[1].GetProperty("text").GetString());
+        Assert.Equal("Round 2", heads[1].GetProperty("text").GetString());
         Assert.Equal("attempt-head current", heads[1].GetProperty("cls").GetString());
         Assert.Equal("true", heads[1].GetProperty("open").GetString());
 
@@ -483,17 +483,17 @@ public sealed class PipelineLiveStepsTests
         if (r is not { } v) return;
         Assert.Equal(0, v.GetProperty("triageHeads").GetInt32());
         Assert.Equal(["Triage", "spec", "Triage"], v.GetProperty("triageChips").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal(["Attempt 1", "Attempt 2"], v.GetProperty("heads").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Round 1", "Round 2"], v.GetProperty("heads").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["attempt-head problem", "attempt-head current"], v.GetProperty("headCls").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["Implementer 1", "Review 1", "Implementer 2", "Gate", "Publish"], v.GetProperty("second").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["▸", "▾"], v.GetProperty("before").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["▾", "▾"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
 
-        // The header wraps in the narrow column instead of running over it, without cutting words.
+        // Owner, 9 Dec: the header stays on one line and is cut with an ellipsis on its text.
         var css = File.ReadAllText(WwwrootFiles.FullPath("app.css"));
         var rule = css[css.IndexOf(".substeps .attempt-head {", StringComparison.Ordinal)..];
         rule = rule[..rule.IndexOf('}', StringComparison.Ordinal)];
-        Assert.Contains("white-space: normal", rule, StringComparison.Ordinal);
+        Assert.Contains("white-space: nowrap", rule, StringComparison.Ordinal);
         Assert.Contains("display: block", rule, StringComparison.Ordinal); // a pill like a sub-step, starting on the left (not a centred flex button)
         Assert.Contains("text-align: left", rule, StringComparison.Ordinal);
         Assert.Contains(".substeps .attempt-head.problem {", css, StringComparison.Ordinal);

@@ -315,9 +315,22 @@ export function poolStateOf(status) {
  * green pill, failed a red pill, paused (usage limit, gate timeout) amber. The times are only in the tooltips. A stage
  * that ran more than one attempt groups its pills under a small header per attempt; only the last one is open.
  */
+/**
+ * A stage's sub-steps as drawn: a skipped pill next to a pill of the same name that ran is dropped, and a stage whose sub-steps
+ * all ran (done, none pending, running or failed) is done even when its data still says pending (#413).
+ */
+export function tidyStage(s) {
+  const subs = s.subSteps || [];
+  const ran = new Set(subs.filter(x => x.state !== 'off').map(x => baseName(x.name)));
+  const kept = subs.filter(x => x.state !== 'off' || !ran.has(baseName(x.name)));
+  const shown = kept.filter(x => x.state !== 'off');
+  const allDone = shown.length > 0 && shown.every(x => x.state === 'done');
+  return { ...s, subSteps: kept, state: allDone && s.state === 'pending' ? 'done' : s.state };
+}
+
 function stepper(allStages, models, reason = null, ctx = null, visible = null) {
   // Only the stages the project's pipeline runs are drawn (#413): the server's visible list when it sends one, else every stage that is not marked hidden.
-  const stages = allStages.filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
+  const stages = allStages.map(tidyStage).filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
   let viewer = null;
   let openChip = null;
@@ -332,11 +345,12 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
     openChip = li;
     li.setAttribute('aria-expanded', 'true');
   };
-  const ol = h('ol', { class: 'stepper', style: `--mid: ${Math.max(stages.length - 2, 1)}`, 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
+  const ol = h('ol', { class: 'stepper', 'data-mid': Math.min(Math.max(stages.length - 2, 1), 7), 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
     // Only Build is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
     // Review and Approve show the last attempt's chips as one plain list (an earlier attempt is the Build step's folded group).
-    const lastOnly = ATTEMPT_IDS.includes(s.id) && s.id !== BUILD_ID ? attemptGroups(s.subSteps).slice(-1) : null;
-    const groups = s.id === BUILD_ID ? attemptGroups(s.subSteps)
+    // Build and Review are split into rounds (earlier folded, the last open); Approve shows the last round's chips as one list.
+    const lastOnly = ATTEMPT_IDS.includes(s.id) && s.id !== BUILD_ID && s.id !== 'review' ? attemptGroups(s.subSteps).slice(-1) : null;
+    const groups = s.id === BUILD_ID || s.id === 'review' ? attemptGroups(s.subSteps)
       : lastOnly ? lastOnly.map(g => ({ ...g, attempt: 1 }))
         : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
     const chip = (x, folded) => {
@@ -371,7 +385,7 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
           chevron.textContent = open ? '▾' : '▸';
           for (const p of pills) { if (open) p.removeAttribute('hidden'); else p.setAttribute('hidden', ''); }
         } },
-        chevron, h('span', { class: 'attempt-text' }, `Attempt ${g.attempt}`),
+        chevron, h('span', { class: 'attempt-text' }, `Round ${g.attempt}`),
         h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[g.state] || g.state})`));
       return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
     }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
