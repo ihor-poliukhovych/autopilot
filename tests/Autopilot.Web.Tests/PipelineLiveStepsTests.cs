@@ -498,7 +498,9 @@ public sealed class PipelineLiveStepsTests
         Assert.Contains("text-align: left", rule, StringComparison.Ordinal);
         Assert.Contains(".substeps .attempt-head.problem {", css, StringComparison.Ordinal);
         Assert.Contains(".substeps .attempt-head.paused {", css, StringComparison.Ordinal);
-        Assert.DoesNotContain("anywhere", css[css.IndexOf(".substeps .attempt-text", StringComparison.Ordinal)..].Split('\n')[0], StringComparison.Ordinal);
+        var textRule = css[css.IndexOf(".substeps .attempt-text", StringComparison.Ordinal)..].Split('\n')[0];
+        Assert.DoesNotContain("anywhere", textRule, StringComparison.Ordinal);
+        Assert.Contains("text-overflow: ellipsis", textRule, StringComparison.Ordinal);
     }
 
     internal static JsonElement? RunNode(string body, string? api = null)
