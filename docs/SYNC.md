@@ -192,3 +192,26 @@ project settings, never in an automation, so an agent cannot create a write to a
 - `intake.github.closeOnMerge: true` is read as `mode: on` with the rule above (when the project has no `released` rule of its
   own); the Settings page writes the new keys when its mode is saved. Off by default for every project; `preview` stores the exact
   text and sends nothing.
+
+### The triaged comment (ADR 0137)
+
+After triage the tracker item can get one comment with how the task was understood, what is planned and how to test it:
+
+```json
+{ "sync": { "writeBack": { "mode": "on", "language": "en", "events": { "triaged": {} } } } }
+```
+
+- An empty `triaged` rule writes the built-in text ("How we understand the task", "What we plan to do", "How to test"; a
+  needs-human item gets its question instead of the plan). Give the rule a `comment` to use your own text with the placeholders
+  `{understanding}`, `{plan}`, `{testing}`, `{acceptance}`, `{verdict}`, `{risk}` and `{reason}`; a list is one line per item.
+- `language`: `en` (default), `pl`, `ru`, `uk`. `signature`: `none` (default) or one first line; with `none` the comment does not
+  name a tool or an agent, and only the small `ref:` line stays. `onlyVerdict`: `agent-ready`, `needs-human` or `both` (default).
+- The same result is written once, also after a restart; a changed result adds one new comment. A tracker error leaves triage done
+  and the write pending. `preview` shows the text on the task history and sends nothing.
+- Migration: a project with no `sync.writeBack` in its settings keeps the old fixed Azure DevOps triage comment. A project that sets
+  it, `mode: off` too, no longer gets that comment: only this rule writes (the triage tag is still set).
+- `language` and `signature` here belong to the `triaged` comment only. The final comment on `released` has its own
+  `finalComment.language` and `finalComment.signature`; the two do not inherit from each other. `{testing}` is shared: how to
+  test for `triaged`, the tests that proved the change for `released`.
+- The triage result may carry `understanding`, `plan` and `testing`; without them the reason, the slice titles and the acceptance
+  tests are used.

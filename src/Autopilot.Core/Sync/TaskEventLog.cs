@@ -123,6 +123,15 @@ public sealed record TaskEvent
     /// <summary><c>triaged</c>: the risk, such as <c>low</c>.</summary>
     public string? Risk { get; init; }
 
+    /// <summary><c>triaged</c>: how the task was understood (ADR 0137).</summary>
+    public string? Understanding { get; init; }
+
+    /// <summary><c>triaged</c>: the planned steps (ADR 0137).</summary>
+    public IReadOnlyList<string>? Plan { get; init; }
+
+    /// <summary><c>triaged</c>: the acceptance criteria (ADR 0137).</summary>
+    public IReadOnlyList<string>? Acceptance { get; init; }
+
     /// <summary><c>queued</c>: <c>person</c>, <c>master</c> or <c>auto-queue</c>, when known.</summary>
     public string? By { get; init; }
 

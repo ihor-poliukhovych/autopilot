@@ -78,7 +78,7 @@ public sealed class AzureDevOpsReader(AzureDevOpsClient client, AzureDevOpsSetti
                 HtmlText.ToPlainText(c.Html),
                 c.Author,
                 c.CreatedAt,
-                c.Html.Contains(AzureDevOpsWriteback.CommentMarker, StringComparison.Ordinal))).ToList(),
+                AzureDevOpsWorkItemSource.IsOwnComment(c.Html))).ToList(),
             relations.Select(ToLink).ToList());
     }
 

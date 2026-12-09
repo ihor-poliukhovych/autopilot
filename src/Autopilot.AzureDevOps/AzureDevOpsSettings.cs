@@ -117,13 +117,21 @@ public sealed record AzureDevOpsSettings
     /// </summary>
     public TriageRecording RecordTriage { get; init; } = TriageRecording.Remote;
 
+    /// <summary>
+    /// True (default) when triage also posts the fixed triage comment. False for a project that has a <c>sync.writeBack</c> setting:
+    /// the tag is still set, and the comment is the one of the <c>triaged</c> write-back rule, or none (ADR 0137). Not read from the module block.
+    /// </summary>
+    public bool LegacyTriageComment { get; init; } = true;
+
     /// <summary>True when the query is the built-in one, so <see cref="DefaultQueryTag"/> is the tag that selects items.</summary>
     public bool UsesDefaultQuery => string.Equals(Query, QueryForTag(QueryTag), StringComparison.Ordinal);
 
     /// <summary>One line for doctor: where triage results go.</summary>
     public string RecordTriageDescription => RecordTriage == TriageRecording.Local
         ? "local: triage results stay in .autopilot/out/triage/; nothing is written to Azure DevOps"
-        : $"remote: triage adds a {TagPrefix}agent-ready or {TagPrefix}needs-human tag and a comment to each work item (set \"recordTriage\": \"local\" to write nothing)";
+        : LegacyTriageComment
+            ? $"remote: triage adds a {TagPrefix}agent-ready or {TagPrefix}needs-human tag and a comment to each work item (set \"recordTriage\": \"local\" to write nothing)"
+            : $"remote: triage adds a {TagPrefix}agent-ready or {TagPrefix}needs-human tag; the comment is the one of sync.writeBack (events.triaged), none when it is off (set \"recordTriage\": \"local\" to write nothing)";
 
     /// <summary>
     /// Reads and checks the settings block. Every problem is listed in one

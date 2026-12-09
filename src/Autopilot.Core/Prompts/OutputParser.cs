@@ -91,6 +91,9 @@ public static class OutputParser
         {
             // A question is held as needs-human until its investigation has run, whatever label the model gave.
             Kind = isQuestion ? TaskKind.Investigate : TaskKind.Change,
+            Understanding = Blank(ReadString(json, "understanding")),
+            Plan = BlankList(ReadList(json, "plan")),
+            Testing = BlankList(ReadList(json, "testing")),
         };
         if (isQuestion)
         {
@@ -575,6 +578,11 @@ public static class OutputParser
             .ToList();
         return projects.Any(p => p.Length > 0) ? projects : null;
     }
+
+    private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    /// <summary>A list for the tracker text: null when empty, at most ten items.</summary>
+    private static IReadOnlyList<string>? BlankList(IReadOnlyList<string> items) => items.Count == 0 ? null : items.Take(10).ToList();
 
     private static IReadOnlyList<string> ReadList(JsonElement json, string name)
     {

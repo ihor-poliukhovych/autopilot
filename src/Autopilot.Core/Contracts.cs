@@ -99,6 +99,21 @@ public sealed record TriageResult(
     public TaskKind Kind { get; init; }
 
     /// <summary>
+    /// How the task was understood, in plain words for a person who reads the tracker item (ADR 0137). Optional: a result without it
+    /// is shown with <see cref="Reason"/> in its place.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Understanding { get; init; }
+
+    /// <summary>What is planned, a short list of steps (ADR 0137). Optional: the titles of the slice plan stand in for it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Plan { get; init; }
+
+    /// <summary>How to check the result by hand or by test, a short list (ADR 0137). Optional: the acceptance tests, then the criteria, stand in for it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Testing { get; init; }
+
+    /// <summary>
     /// Set by code, never read from the model as is (ADR 0056): the hash of the task text that had passed the gate, when
     /// triage was shown that text and answered that this one asks for the same scope. Null in every other case.
     /// </summary>

@@ -212,7 +212,9 @@ public static class ProjectServices
         {
             // Both modules read the same settings block; the publisher's wins when both are set.
             var module = adoForPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
-            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher, projectRemote: config.Remote);
+            // A project with a sync.writeBack setting keeps no fixed triage comment: the triaged write-back rule writes it, or nothing does (ADR 0137).
+            var options = new AzureDevOpsModuleOptions { LegacyTriageComment = !config.Sync.WriteBack.IsConfigured };
+            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher, options, config.Remote);
             if (adoForItems)
             {
                 workItems = ado.WorkItems;

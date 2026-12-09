@@ -18,6 +18,40 @@ public sealed record SyncWriteBackConfig
     /// <summary>One of <see cref="WriteBackModes.All"/>.</summary>
     public string Mode { get; init; } = WriteBackModes.Off;
 
+    /// <summary>
+    /// Language of the built-in comment text of the <c>triaged</c> event, one of <see cref="WriteBackLanguages.All"/>. Null: English,
+    /// because a project has no language setting of its own (ADR 0137).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Language { get; init; }
+
+    /// <summary>
+    /// The first line of a <c>triaged</c> comment. Null, blank or <c>none</c>: no first line, and the comment does not say that a tool
+    /// or an agent wrote it (ADR 0137).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Signature { get; init; }
+
+    /// <summary>Which verdicts get a <c>triaged</c> comment: <c>agent-ready</c>, <c>needs-human</c> or <c>both</c>. Null: both.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? OnlyVerdict { get; init; }
+
+    /// <summary>
+    /// Set by <see cref="ConfigLoader.Parse"/> when the project's settings file has a <c>sync.writeBack</c> block, <c>mode: off</c>
+    /// included. The defaults are merged under the file, so the values alone cannot tell (ADR 0137).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Declared { get; init; }
+
+    /// <summary>
+    /// True when the project sets <c>sync.writeBack</c>, <c>mode: off</c> included. A project without it keeps the old fixed triage
+    /// comment of its tracker connector; a project with it gets only what this block says (ADR 0137).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsConfigured =>
+        Declared || !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) || Events is { Count: > 0 }
+        || Language is not null || Signature is not null || OnlyVerdict is not null;
+
     /// <summary>The rule of each event; the key is one of <see cref="SyncEvents.All"/>. An event without a rule writes nothing.</summary>
     public IReadOnlyDictionary<string, WriteBackRule> Events { get; init; } = new Dictionary<string, WriteBackRule>();
 
@@ -88,13 +122,15 @@ public sealed record SyncWriteBackConfig
             return null;
         }
 
-        var rule = Events?.FirstOrDefault(e => string.Equals(e.Key, syncEvent, StringComparison.OrdinalIgnoreCase)).Value;
+        var found = Events?.FirstOrDefault(e => string.Equals(e.Key, syncEvent, StringComparison.OrdinalIgnoreCase)) ?? default;
+        var rule = found.Value;
         if (States.StateFor(syncEvent) is { } state && string.IsNullOrWhiteSpace(rule?.State))
         {
             rule = (rule ?? new WriteBackRule()) with { State = state };
         }
 
-        return rule is { IsEmpty: false } ? rule : null;
+        // An empty rule of the triaged event is "write the built-in comment" (ADR 0137); an empty rule of another event writes nothing.
+        return rule is { IsEmpty: false } || (rule is not null && string.Equals(found.Key, SyncEvents.Triaged, StringComparison.OrdinalIgnoreCase)) ? rule : null;
     }
 
     /// <summary>The state names that count as past <c>states.done</c>, so an item in one of them is never moved back to <c>states.started</c>. Empty when no done state is set.</summary>
@@ -264,7 +300,26 @@ public static class WriteBackModes
 /// <summary>The placeholders a write-back comment may use, written in braces: <c>{pullRequest}</c>.</summary>
 public static class WriteBackPlaceholders
 {
-    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason", "commit", "baseBranch", "integrationBranch", "summary", "testing", "files"];
+    public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason", "commit", "baseBranch", "integrationBranch", "summary", "testing", "files",
+        "understanding", "plan", "acceptance", "verdict", "risk"];
+}
+
+/// <summary>The values of <c>sync.writeBack.language</c>: the languages of the built-in <c>triaged</c> comment.</summary>
+public static class WriteBackLanguages
+{
+    public const string English = "en";
+
+    public static IReadOnlyList<string> All { get; } = [English, "pl", "ru", "uk"];
+}
+
+/// <summary>The values of <c>sync.writeBack.onlyVerdict</c>.</summary>
+public static class WriteBackVerdicts
+{
+    public const string AgentReady = "agent-ready";
+    public const string NeedsHuman = "needs-human";
+    public const string Both = "both";
+
+    public static IReadOnlyList<string> All { get; } = [AgentReady, NeedsHuman, Both];
 }
 
 /// <summary>

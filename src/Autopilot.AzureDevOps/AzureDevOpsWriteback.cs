@@ -44,6 +44,12 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
             return ops;
         }, ct).ConfigureAwait(false);
 
+        if (!settings.LegacyTriageComment)
+        {
+            // The project has a sync.writeBack setting: its triaged rule writes the comment, or nothing does (ADR 0137).
+            return patched;
+        }
+
         var comment = await PostCommentAsync(id, new AutopilotComment(CommentKind.Triage, AzureDevOpsWorkItemSource.TriageComment(result)), ct).ConfigureAwait(false);
         return new WriteBackResult([.. patched.Changed, .. comment.Changed], [.. patched.Unchanged, .. comment.Unchanged]);
     }

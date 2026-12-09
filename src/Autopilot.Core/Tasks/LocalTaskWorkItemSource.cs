@@ -26,8 +26,22 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
         var verdict = TriageStore.Label(result.Label);
         var risk = result.Risk.ToString().ToLowerInvariant();
         var textHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(item.Title + '\n' + item.Body)))[..16];
-        tasks.Events.Record(Autopilot.Core.Sync.TaskEventNames.Triaged, int.Parse(item.Id, CultureInfo.InvariantCulture), $"{verdict}|{textHash}",
-            e => e with { Verdict = verdict, Risk = risk });
+
+        // The event carries what a person reads on the tracker item (ADR 0137). A changed result is a new event, so a changed comment is
+        // written once; the same result for the same task text is not recorded again.
+        var (understanding, plan, testing) = Autopilot.Core.Sync.TriagedComment.Summarize(result);
+        tasks.Events.Record(Autopilot.Core.Sync.TaskEventNames.Triaged, int.Parse(item.Id, CultureInfo.InvariantCulture),
+            $"{verdict}|{textHash}|{Autopilot.Core.Sync.TriagedComment.ContentHash(result)}",
+            e => e with
+            {
+                Verdict = verdict,
+                Risk = risk,
+                Reason = result.Reason,
+                Understanding = understanding,
+                Plan = plan.Count == 0 ? null : plan,
+                Testing = testing.Count == 0 ? null : testing,
+                Acceptance = result.AcceptanceCriteria.Count == 0 ? null : result.AcceptanceCriteria,
+            });
     }
 
     private WorkItem ToItemWithImages(LocalTask task) => ToItem(task) with { Images = tasks.Attachments.ImagesIn(task.Body) };

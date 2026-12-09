@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Text;
+using System.Text.RegularExpressions;
 using Autopilot.Core;
 using Autopilot.Core.Intake;
 
@@ -12,7 +13,7 @@ namespace Autopilot.AzureDevOps;
 /// <c>&lt;prefix&gt;needs-human</c>) and one comment, unless <c>recordTriage</c> is <c>local</c>.
 /// An item whose state is one of <c>doneStates</c> is not in the list; asked for by id it comes back marked finished.
 /// </summary>
-public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDevOpsSettings settings) : IWorkItemSource, IWorkItemGroups, ITrackerImages
+public sealed partial class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDevOpsSettings settings) : IWorkItemSource, IWorkItemGroups, ITrackerImages
 {
     public const string AgentReadyTag = "agent-ready";
     public const string NeedsHumanTag = "needs-human";
@@ -164,7 +165,7 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
         }
 
         var people = comments
-            .Where(c => !c.Html.Contains(CommentMarker, StringComparison.Ordinal))
+            .Where(c => !IsOwnComment(c.Html))
             .Select(c => (Comment: c, Text: HtmlText.ToPlainText(c.Html)))
             .Where(c => c.Text.Trim().Length > 0)
             .TakeLast(MaxCommentsInBody)
@@ -210,6 +211,16 @@ public sealed class AzureDevOpsWorkItemSource(AzureDevOpsClient client, AzureDev
         kept.Add(prefix + (label == TriageLabel.AgentReady ? AgentReadyTag : NeedsHumanTag));
         return string.Join("; ", kept.Distinct(StringComparer.OrdinalIgnoreCase));
     }
+
+    [GeneratedRegex(@"ref:(triage|needs-human|run-summary|event|pull-request):[A-Za-z0-9_-]+")]
+    private static partial Regex ReferenceLine();
+
+    /// <summary>
+    /// True for a comment Autopilot wrote: it has the marker line, or, when the project asked for no signature (ADR 0137), only the
+    /// small <c>ref:</c> line that every comment of the write-back carries.
+    /// </summary>
+    public static bool IsOwnComment(string html) =>
+        html.Contains(CommentMarker, StringComparison.Ordinal) || ReferenceLine().IsMatch(html);
 
     /// <summary>The comment body (HTML, since work item comments are HTML). Every value is encoded.</summary>
     public static string TriageComment(TriageResult result)

@@ -19,6 +19,12 @@ public sealed record AzureDevOpsModuleOptions
     public Func<TimeSpan, CancellationToken, Task>? Delay { get; init; }
 
     public IGitPusher? Pusher { get; init; }
+
+    /// <summary>
+    /// False when the project has a <c>sync.writeBack</c> setting: triage then no longer posts the fixed triage comment, and the
+    /// comment of the <c>triaged</c> write-back rule is the only one (ADR 0137). Default true: a project without the setting is unchanged.
+    /// </summary>
+    public bool LegacyTriageComment { get; init; } = true;
 }
 
 /// <summary>
@@ -107,7 +113,7 @@ public sealed class AzureDevOpsModule : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(branchPrefix);
         options ??= new AzureDevOpsModuleOptions();
 
-        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote);
+        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote) with { LegacyTriageComment = options.LegacyTriageComment };
         var http = options.Handler is null
             ? new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true)
             : new HttpClient(options.Handler, disposeHandler: false);
