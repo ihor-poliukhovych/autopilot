@@ -2348,8 +2348,9 @@ public sealed class PoolRunner(
                 }
             }
 
-            // Triage comes first: implementing a task that has no triage only wastes an agent run.
-            if (gatedEarlier is null && master is not null && _options.Tasks is { } preparing)
+            // Triage comes first: implementing a task that has no triage only wastes an agent run. Task 928: this holds with
+            // or without a pool master; without one (attended pool) the task is only triaged, no question is answered.
+            if (gatedEarlier is null && _options.Tasks is { } preparing)
             {
                 Stage(PoolStages.Triage);
                 if (await PrepareAsync(master, config, preparing).ConfigureAwait(false) is { } unready)
@@ -2810,7 +2811,7 @@ public sealed class PoolRunner(
 
         // Makes the task ready to implement: reads the stored triage, triages when there is none, lets the pool
         // master answer a needs-human question and triages again. Null when the task is agent-ready.
-        async Task<Processed?> PrepareAsync(IPoolMaster master, PoolConfig config, IPoolTasks tasks)
+        async Task<Processed?> PrepareAsync(IPoolMaster? master, PoolConfig config, IPoolTasks tasks)
         {
             // A background triage of this task may be running: wait for it, so the task is not triaged twice.
             await aheadWait(id).ConfigureAwait(false);
@@ -2857,6 +2858,13 @@ public sealed class PoolRunner(
             if (triage.State == PoolTriageState.AgentReady)
             {
                 return null;
+            }
+
+            if (master is null)
+            {
+                // Task 928: no pool master to answer the question. The task goes to "Needs a person" as before, but only
+                // after it was triaged, and no implementer run is reserved for it.
+                return new Processed(BucketNeedsHuman, new ImplementResult(id, ImplementOutcome.NotReady, $"Triage marked {id} as needs-human: {triage.Detail}"), null, false);
             }
 
             if (AlreadyDonePark(triage, config) is { } done)
