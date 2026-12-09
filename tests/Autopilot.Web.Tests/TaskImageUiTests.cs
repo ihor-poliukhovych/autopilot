@@ -97,6 +97,18 @@ public sealed class TaskImageUiTests
     }
 
     [Fact]
+    public void A_tracker_attachment_is_shown_through_the_server_and_other_remote_images_stay_links()
+    {
+        var r = Run("""
+            const att = 'https://dev.azure.com/o/p/_apis/wit/attachments/1?fileName=a.png';
+            const root = m.descriptionNodes(`![shot](${att}) ![r](https://example.com/p.png) ![h](http://dev.azure.com/o/_apis/wit/attachments/2)`, 'my app')[0];
+            console.log(JSON.stringify([tags(root, 'img').map(i => i.attrs.src), m.trackerImageUrl('demo', 'https://example.com/_apis/wit/workitems/1'), m.trackerImageUrl('demo', 'nope')]));
+            """);
+        if (r is null) return;
+        Assert.Equal("""[["/api/projects/my%20app/tracker-image?url=https%3A%2F%2Fdev.azure.com%2Fo%2Fp%2F_apis%2Fwit%2Fattachments%2F1%3FfileName%3Da.png"],null,null]""", r);
+    }
+
+    [Fact]
     public void Picked_images_are_uploaded_in_order_written_at_the_caret_and_previewed()
     {
         var r = Run("""

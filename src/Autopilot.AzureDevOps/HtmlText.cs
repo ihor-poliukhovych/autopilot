@@ -21,7 +21,12 @@ public static class HtmlText
         "script", "style", "head", "title", "template", "noscript",
     };
 
-    public static string ToPlainText(string? html)
+    /// <param name="html">The HTML of the field.</param>
+    /// <param name="keepImages">
+    /// Writes an <c>img</c> tag with an http or https address as a Markdown image <c>![alt](address)</c> instead of dropping it,
+    /// so the web UI can show it. Anything else about the tag is dropped.
+    /// </param>
+    public static string ToPlainText(string? html, bool keepImages = false)
     {
         if (string.IsNullOrWhiteSpace(html))
         {
@@ -69,6 +74,7 @@ public static class HtmlText
             }
 
             var (name, closing) = ReadTagName(html, i + 1, tagEnd);
+            var tagStart = i + 1;
             i = tagEnd + 1;
             if (name.Length == 0)
             {
@@ -95,6 +101,19 @@ public static class HtmlText
             {
                 case "br":
                     output.Append('\n');
+                    break;
+                case "img":
+                    if (keepImages && !closing && ImageMarkdown(html, tagStart, tagEnd) is { } image)
+                    {
+                        TrimTrailingSpaces(output);
+                        if (output.Length > 0 && output[^1] != '\n')
+                        {
+                            output.Append(' ');
+                        }
+
+                        output.Append(image);
+                    }
+
                     break;
                 case "li":
                     if (!closing)
@@ -156,6 +175,92 @@ public static class HtmlText
         }
 
         return Normalize(output.ToString());
+    }
+
+    /// <summary>The Markdown image of an <c>img</c> tag, or null when it has no http or https <c>src</c>.</summary>
+    private static string? ImageMarkdown(string html, int start, int end)
+    {
+        var src = Attribute(html, start, end, "src");
+        if (!Uri.TryCreate(src, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https"))
+        {
+            return null;
+        }
+
+        var alt = new string((Attribute(html, start, end, "alt") ?? string.Empty).Where(c => c is not ('[' or ']' or '(' or ')') && !char.IsControl(c)).ToArray()).Trim();
+        var address = uri.AbsoluteUri.Replace("(", "%28", StringComparison.Ordinal).Replace(")", "%29", StringComparison.Ordinal);
+        return $"![{(alt.Length == 0 ? "image" : alt)}]({address})";
+    }
+
+    /// <summary>The decoded value of one attribute inside a tag (between <paramref name="start"/> and <paramref name="end"/>), or null.</summary>
+    private static string? Attribute(string html, int start, int end, string name)
+    {
+        var j = start;
+        while (j < end && !char.IsWhiteSpace(html[j]))
+        {
+            j++;
+        }
+
+        while (j < end)
+        {
+            while (j < end && (char.IsWhiteSpace(html[j]) || html[j] == '/'))
+            {
+                j++;
+            }
+
+            var nameStart = j;
+            while (j < end && !char.IsWhiteSpace(html[j]) && html[j] is not ('=' or '/'))
+            {
+                j++;
+            }
+
+            var found = html[nameStart..j];
+            while (j < end && char.IsWhiteSpace(html[j]))
+            {
+                j++;
+            }
+
+            if (j >= end || html[j] != '=')
+            {
+                continue;
+            }
+
+            j++;
+            while (j < end && char.IsWhiteSpace(html[j]))
+            {
+                j++;
+            }
+
+            string value;
+            if (j < end && html[j] is '"' or '\'')
+            {
+                var quote = html[j];
+                var close = html.IndexOf(quote, j + 1);
+                if (close < 0 || close > end)
+                {
+                    close = end;
+                }
+
+                value = html[(j + 1)..close];
+                j = close + 1;
+            }
+            else
+            {
+                var valueStart = j;
+                while (j < end && !char.IsWhiteSpace(html[j]))
+                {
+                    j++;
+                }
+
+                value = html[valueStart..j];
+            }
+
+            if (found.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return WebUtility.HtmlDecode(value).Trim();
+            }
+        }
+
+        return null;
     }
 
     private static int FindTagEnd(string html, int start)

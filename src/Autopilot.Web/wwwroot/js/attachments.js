@@ -16,6 +16,18 @@ const IN_TEXT = () => new RegExp(`!\\[([^\\]\\n]*)\\]\\(attachment:(${NAME})\\)`
 /** The stored name of "attachment:<name>", or null for any other address. */
 export const attachmentName = reference => REFERENCE.exec(String(reference ?? ''))?.[1] ?? null;
 
+/**
+ * The page's address of an image that lives in the tracker (the attachment endpoint of a work item), or null for any other
+ * address. The server fetches it with the tracker's own sign-in, so the browser never asks the tracker and holds no token.
+ */
+export const trackerImageUrl = (key, reference) => {
+  try {
+    const url = new URL(String(reference ?? ''));
+    if (url.protocol !== 'https:' || !/\/_apis\/wit\/attachments\//i.test(url.pathname)) return null;
+    return `/api/projects/${encodeURIComponent(key)}/tracker-image?url=${encodeURIComponent(url.href)}`;
+  } catch { return null; }
+};
+
 export const attachmentUrl = (key, name) => `/api/projects/${encodeURIComponent(key)}/attachments/${name}`;
 
 /** The images a text shows: [{ alt, name }], in order. */
@@ -32,8 +44,8 @@ export function imageLink(key, { alt, name }) {
  * A stored image as a square tile (cropped to fill, the name on a shade). A click or Enter opens the viewer in the
  * page for `images` (the list the description fills in as it renders); the link keeps the address for a new tab.
  */
-export function imageTile(key, { alt, name }, images = []) {
-  const url = attachmentUrl(key, name);
+export function imageTile(key, { alt, name, url: given }, images = []) {
+  const url = given ?? attachmentUrl(key, name);
   const entry = { alt: alt || 'image', name, url };
   images.push(entry);
   const tile = h('a', { class: 'desc-image desc-tile', href: url, target: '_blank', rel: 'noopener noreferrer', title: 'View the image', 'data-part': 'image-tile' },
@@ -73,7 +85,12 @@ export function mockupPreview(key, path) {
 export function descriptionNodes(text, key) {
   const images = [];
   const nodes = renderMarkdownNodes(text, {
-    image: (alt, reference) => { const name = attachmentName(reference); return name ? imageTile(key, { alt, name }, images) : null; },
+    image: (alt, reference) => {
+      const name = attachmentName(reference);
+      if (name) return imageTile(key, { alt, name }, images);
+      const url = trackerImageUrl(key, reference);
+      return url ? imageTile(key, { alt, name: alt, url }, images) : null;
+    },
     block: target => mockupPreview(key, target),
   });
   return [h('div', { class: 'md desc-md', 'data-part': 'description' }, ...nodes)];

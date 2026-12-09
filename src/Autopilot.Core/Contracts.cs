@@ -116,6 +116,19 @@ public interface IWorkItemSource
     Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct);
 }
 
+/// <summary>An image read from the tracker: its bytes and the type the bytes show (never what the server said).</summary>
+public sealed record TrackerImage(byte[] Content, string ContentType);
+
+/// <summary>
+/// A source that can read the images of its items' descriptions. The images need the tracker's sign-in, so the browser never
+/// asks the tracker itself: the web UI asks the source, which sends the credential only to the tracker's own host.
+/// </summary>
+public interface ITrackerImages
+{
+    /// <summary>The image at <paramref name="url"/>, or null when the address is not an image of this tracker.</summary>
+    Task<TrackerImage?> ReadImageAsync(string url, CancellationToken ct);
+}
+
 /// <summary>
 /// A source that knows the parents of its items (ADR 0094). The parents are read only and never listed as open work:
 /// they only become group rows of the task tree.

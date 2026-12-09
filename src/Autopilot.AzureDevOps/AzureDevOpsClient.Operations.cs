@@ -10,6 +10,71 @@ public sealed partial class AzureDevOpsClient
 {
     private const string ZeroObjectId = "0000000000000000000000000000000000000000";
 
+    // ---------- Work item images ----------
+
+    /// <summary>Most bytes of one image read from the tracker.</summary>
+    public const int MaxImageBytes = 5 * 1024 * 1024;
+
+    /// <summary>
+    /// True for an address the credential may be sent to for an image: https on the organization's host and the attachment
+    /// endpoint of work items. Nothing else is ever fetched, so the web UI cannot be used to reach another address.
+    /// </summary>
+    public bool IsAttachmentAddress(string? url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && string.Equals(uri.Host, OrganizationUrl.Host, StringComparison.OrdinalIgnoreCase)
+        && uri.AbsolutePath.Contains("/_apis/wit/attachments/", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Reads one image of a work item description with the module's credential. Null when the address is not an attachment
+    /// address, the answer is not a success, the image is larger than <see cref="MaxImageBytes"/> or the bytes are not PNG,
+    /// JPEG, GIF or WebP (so SVG and HTML are never passed on). The credential goes only to the organization's host; a
+    /// redirect is not followed.
+    /// </summary>
+    public async Task<Autopilot.Core.TrackerImage?> ReadImageAsync(string url, CancellationToken ct)
+    {
+        if (!IsAttachmentAddress(url))
+        {
+            return null;
+        }
+
+        var credential = await _tokens.GetCredentialAsync(ct).ConfigureAwait(false);
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        Autopilot.Core.Net.OutboundHostGuard.EnsureAllowed(request.RequestUri!, "Azure DevOps token", OrganizationUrl.Host);
+        request.Headers.Authorization = credential.ToAuthorizationHeader();
+        try
+        {
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+            Autopilot.Core.Net.OutboundHostGuard.EnsureNotRedirected(response, "Azure DevOps token");
+            if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxImageBytes)
+            {
+                return null;
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[81920];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+            {
+                if (buffer.Length + read > MaxImageBytes)
+                {
+                    return null;
+                }
+
+                buffer.Write(chunk, 0, read);
+            }
+
+            var bytes = buffer.ToArray();
+            var extension = Autopilot.Core.Tasks.TaskAttachments.DetectExtension(bytes);
+            return extension is null ? null : new Autopilot.Core.TrackerImage(bytes, Autopilot.Core.Tasks.TaskAttachments.ContentType("x" + extension));
+        }
+        catch (HttpRequestException)
+        {
+            return null;
+        }
+    }
+
     // ---------- Work items ----------
 
     /// <summary>Creates a work item and returns its id, revision and the fields that were set.</summary>

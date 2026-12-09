@@ -9,6 +9,8 @@ public static class WorkItemFields
     public const string Title = "System.Title";
     public const string Description = "System.Description";
     public const string AcceptanceCriteria = "Microsoft.VSTS.Common.AcceptanceCriteria";
+    /// <summary>The steps of a bug (rich text); a bug often has this and no description.</summary>
+    public const string ReproSteps = "Microsoft.VSTS.TCM.ReproSteps";
     public const string Tags = "System.Tags";
     public const string State = "System.State";
     public const string AssignedTo = "System.AssignedTo";
@@ -19,7 +21,7 @@ public static class WorkItemFields
     /// <summary>The id of the parent work item: the target of the link type <c>System.LinkTypes.Hierarchy-Reverse</c>.</summary>
     public const string Parent = "System.Parent";
 
-    public static IReadOnlyList<string> All { get; } = [Id, Title, Description, AcceptanceCriteria, Tags, State, WorkItemType, AssignedTo, IterationPath, Parent];
+    public static IReadOnlyList<string> All { get; } = [Id, Title, Description, AcceptanceCriteria, ReproSteps, Tags, State, WorkItemType, AssignedTo, IterationPath, Parent];
 }
 
 /// <summary>A work item as returned by the batch endpoint: id, revision and the requested fields.</summary>

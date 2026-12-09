@@ -276,8 +276,7 @@ public sealed class SharedTaskPanelTests
         Assert.Equal("var(--faint)", css.Value(".rp .ptabs .ptab.empty", "color"));
         Assert.Equal("var(--muted)", css.Value(".rp .ptabs .ptab.empty.active", "color"));
         Assert.Equal("var(--text)", css.Value(".rp .ptabs .ptab.empty:hover", "color"));
-        Assert.Equal("6px", css.Value(".rp .ptabs .ptab.empty::after", "width"));
-        Assert.Equal("1.5px solid currentColor", css.Value(".rp .ptabs .ptab.empty::after", "border"));
+        Assert.Empty(css.Where(sel => sel.Contains(".ptab.empty::after", StringComparison.Ordinal))); // no ring under the label (#402)
         Assert.Equal("var(--h-tab)", css.Value(".rp .ptabs .ptab", "min-height"));
         Assert.Equal("2px solid var(--blue)", css.Value(".rp .ptabs .ptab:focus-visible", "outline"));
         Assert.Equal("1px dashed var(--line)", css.Value(".pdetail-empty.tab-empty", "border"));

@@ -994,9 +994,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .rp .ptabs .ptab:hover { color: var(--text); background: none; }
 .rp .ptabs .ptab.active { color: var(--text); border-bottom-color: var(--blue); }
 .rp .ptabs .ptab:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
-/* An empty tab stays in the bar (D-123): a faint label and a hollow ring. */
+/* An empty tab stays in the bar (D-123): a faint label, no marker; its title and screen reader text say it is empty. */
 .rp .ptabs .ptab.empty { color: var(--faint); }
-.rp .ptabs .ptab.empty::after { content: ""; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border: 1.5px solid currentColor; border-radius: 50%; vertical-align: 1px; }
 .rp .ptabs .ptab.empty.active { color: var(--muted); }
 .rp .ptabs .ptab.empty:hover { color: var(--text); }
 .pdetail-empty.tab-empty { margin: 16px 0 0; padding: 14px 16px; border: 1px dashed var(--line); border-radius: var(--radius-panel); font-size: 13px; color: var(--muted); }

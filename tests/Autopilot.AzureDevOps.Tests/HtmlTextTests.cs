@@ -65,4 +65,19 @@ public class HtmlTextTests
     [Fact]
     public void Unclosed_tag_is_kept_as_text() =>
         Assert.Equal("broken <b", HtmlText.ToPlainText("broken <b"));
+
+    [Fact]
+    public void Images_are_kept_as_markdown_only_when_asked_and_only_with_an_http_address()
+    {
+        const string html = "<p>See <img src=\"https://dev.azure.com/o/p/_apis/wit/attachments/1?fileName=a(1).png\" alt=\"shot [1]\"> and <img src=\"data:image/png;base64,AA\"><img src=\"javascript:alert(1)\"> end</p>";
+
+        Assert.Equal("See and end", HtmlText.ToPlainText(html));
+        Assert.Equal(
+            "See ![shot 1](https://dev.azure.com/o/p/_apis/wit/attachments/1?fileName=a%281%29.png) and end",
+            HtmlText.ToPlainText(html, keepImages: true));
+    }
+
+    [Fact]
+    public void An_image_without_alt_text_gets_a_name_and_single_quoted_attributes_are_read() =>
+        Assert.Equal("![image](https://example.com/x.png)", HtmlText.ToPlainText("<img src='https://example.com/x.png'/>", keepImages: true));
 }

@@ -260,6 +260,9 @@ internal static class Endpoints
         project.MapGet("/attachments/{name}", (string key, string name, HttpContext context, ProjectScopes p) =>
             AttachmentEndpoints.Serve(p.Get(key), name, context));
 
+        project.MapGet("/tracker-image", (string key, string? url, HttpContext context, ProjectScopes p, CancellationToken ct) =>
+            TrackerImageEndpoint.ServeAsync(p.Get(key), url, context, ct));
+
         // ----- tasks -----
         var tasks = project.MapGroup("/tasks");
         tasks.MapGet("/", (string key, string? state, string? q, int? page, int? pageSize, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
