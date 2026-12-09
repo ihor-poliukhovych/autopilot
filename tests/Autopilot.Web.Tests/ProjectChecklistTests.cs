@@ -223,6 +223,21 @@ public sealed class ProjectChecklistTests
         Assert.Contains("could not decide", view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == "repo-assets").GetProperty("detail").GetString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_repoAssets_value_a_person_set_later_wins_over_the_old_needs_a_person_decision()
+    {
+        await using var ui = new UiFixture { BaseCommit = "c1" };
+        File.WriteAllText(Path.Combine(ui.RepoFolder, "CLAUDE.md"), "token ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+        await ui.PostAsync("/api/projects", Draft(ui));
+        var data = ui.Workspace.ProjectFolder("demo");
+        Core.Config.ConfigLoader.Save(Core.Config.ConfigLoader.Load(ui.RepoFolder, data) with { RepoAssets = Core.Config.RepoAssets.Rules }, ui.RepoFolder, data);
+
+        var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        Assert.Equal("done", StateOf(view, "repo-assets"));
+        Assert.DoesNotContain("could not decide", DetailOf(view, "repo-assets"), StringComparison.Ordinal);
+    }
+
     private static string DetailOf(JsonElement view, string id) =>
         view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id).GetProperty("detail").GetString()!;
 

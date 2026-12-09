@@ -152,6 +152,35 @@ public sealed class ProjectAutoSetupTests
         Assert.DoesNotContain("ghp_", d.Reason);
     }
 
+    [Theory]
+    [InlineData("Secrets: never commit them.")]
+    [InlineData("Garmin tokens and passwords are never stored on a server.")]
+    [InlineData("Password: ask the owner")]
+    [InlineData("token = changeme")]
+    [InlineData("API key: see the vault")]
+    public void Prose_about_secrets_is_not_a_secret(string text)
+    {
+        Assert.False(ProjectAutoSetup.HoldsSecret(text));
+        var result = Decide(null, [Rule("AGENTS.md")], new() { ["AGENTS.md"] = text });
+        Assert.Equal(RepoAssets.Rules, result.Config.RepoAssets);
+    }
+
+    [Theory]
+    [InlineData("Deploy with ghp_abcdefghijklmnopqrstuvwxyz0123456789 please.")]
+    [InlineData("-----BEGIN RSA PRIVATE KEY-----\nMIIabc\n-----END RSA PRIVATE KEY-----")]
+    [InlineData("Server=db;Database=x;User ID=sa;Password=abc;")]
+    [InlineData("postgres://user:hunter2@db/x")]
+    [InlineData("password = Xk29fjQ81mZpL0aa7")]
+    [InlineData("api_key: \"A1b2C3d4E5f6G7h8I9\"")]
+    [InlineData("Authorization: Bearer abc.def")]
+    public void Real_secret_values_are_still_caught(string text)
+    {
+        Assert.True(ProjectAutoSetup.HoldsSecret(text));
+        var result = Decide(null, [Rule("AGENTS.md")], new() { ["AGENTS.md"] = text });
+        Assert.Equal(RepoAssets.None, result.Config.RepoAssets);
+        Assert.Equal(AutoSetupOutcomes.NeedsPerson, Of(result, ProjectAutoSetup.RepoAssetsItem).Outcome);
+    }
+
     [Fact]
     public void Too_many_rule_bytes_need_a_person()
     {
