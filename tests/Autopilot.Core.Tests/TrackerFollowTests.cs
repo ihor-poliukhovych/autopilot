@@ -103,7 +103,7 @@ public sealed class TrackerFollowTests : IDisposable
     }
 
     [Fact]
-    public void An_empty_list_closes_every_copy()
+    public void An_empty_list_keeps_the_open_copies_with_a_warning_and_the_next_read_closes_the_ones_that_left()
     {
         var tasks = TrackerProject();
         var follow = new TrackerImportService(tasks);
@@ -111,7 +111,29 @@ public sealed class TrackerFollowTests : IDisposable
 
         var report = follow.Follow([], Now);
 
-        Assert.Equal(new TrackerFollowReport(0, 0, 2), report);
+        Assert.Equal(0, report.Closed);
+        Assert.Contains("empty list", report.Warning);
+        Assert.Contains("kept", report.Warning);
+        Assert.False(tasks.FindByExternalId("701")!.Closed);
+        Assert.False(tasks.FindByExternalId("702")!.Closed);
+        Assert.DoesNotContain(tasks.Show(tasks.FindByExternalId("702")!.Number)!.History, h => h.Summary.StartsWith("Closed", StringComparison.Ordinal));
+
+        var next = follow.Follow([Item("701")], Now);
+
+        Assert.Equal(1, next.Closed);
+        Assert.Null(next.Warning);
+        Assert.True(tasks.FindByExternalId("702")!.Closed);
+    }
+
+    [Fact]
+    public void An_empty_list_with_no_open_copies_changes_nothing_and_does_not_warn()
+    {
+        var tasks = TrackerProject();
+        var follow = new TrackerImportService(tasks);
+
+        var report = follow.Follow([], Now);
+
+        Assert.Equal(new TrackerFollowReport(0, 0, 0), report);
     }
 
     [Fact]

@@ -7,6 +7,7 @@ using Autopilot.Core.Runs;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
+using Microsoft.Extensions.Logging;
 
 namespace Autopilot.Web;
 
@@ -36,6 +37,9 @@ public sealed class ProjectScope
             LocalTasks = LegacyTaskFiles ? null : service;
         }
     }
+
+    /// <summary>The log of the web host; set at start-up.</summary>
+    public static ILogger Logger { get; set; } = Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance;
 
     public WebUiOptions Options { get; }
 
@@ -75,7 +79,14 @@ public sealed class ProjectScope
             // shows the same items, text and state as the list next to it.
             var copies = new TrackerImportService(new LocalTaskService(Workspace, Project.Key));
             source = new CachedWorkItemSource(source, Options.ListCache, Project.Key) {
-                Fetched = (items, groups) => copies.Follow(items, Options.Clock.GetUtcNow(), null, groups),
+                Fetched = (items, groups) =>
+                {
+                    var report = copies.Follow(items, Options.Clock.GetUtcNow(), null, groups);
+                    if (report.Warning is { } warning)
+                    {
+                        Logger.LogWarning("Project {Project}: {Warning}", Project.Key, warning);
+                    }
+                },
                 StoredList = () => StoredCopies(new LocalTaskService(Workspace, Project.Key)),
             };
         }

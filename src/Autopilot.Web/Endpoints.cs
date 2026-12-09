@@ -72,6 +72,7 @@ internal static class Endpoints
 {
     public static void Map(WebApplication app)
     {
+        ProjectScope.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Autopilot.Web.Tracker");
         KbUpdateFlow.Logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Autopilot.Web.Knowledge");
         var api = app.MapGroup("/api");
 
