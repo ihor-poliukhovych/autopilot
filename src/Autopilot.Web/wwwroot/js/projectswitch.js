@@ -87,12 +87,22 @@ function phoneExtras(close) {
 export function projectSwitch(host, { onPick, onAdd, loadCounts }) {
   let projects = [];
   let counts = {};
-  async function readCounts() {
+  // Each project's count redraws the rows as it arrives, so one slow project (a tracker call that takes long)
+  // does not keep the other rows on the loading placeholder. Counts that arrive together share one redraw.
+  let redrawQueued = false;
+  function queueRedraw() {
+    if (redrawQueued) return;
+    redrawQueued = true;
+    queueMicrotask(() => { redrawQueued = false; if (isOpen()) redrawKeepingFocus(); });
+  }
+  function readCounts() {
     if (!loadCounts) return;
-    await Promise.all(projects.map(async (p) => {
-      try { counts[p.key] = await loadCounts(p.key); } catch { /* keep the last count */ }
-    }));
-    if (isOpen()) redrawKeepingFocus();
+    for (const p of projects) {
+      (async () => {
+        try { counts[p.key] = await loadCounts(p.key); } catch { return; /* keep the last count */ }
+        queueRedraw();
+      })();
+    }
   }
   function redrawKeepingFocus() {
     const key = document.activeElement?.dataset?.key;
