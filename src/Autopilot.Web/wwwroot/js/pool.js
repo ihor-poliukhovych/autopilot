@@ -3,14 +3,14 @@ import { releaseUrl, releaseName, runReleaseControl, releaseBranch } from './rel
 import { ensureStepRegistry } from './stepnames.js';
 import { openSettingsDialog, saveSession } from './pooleditor.js';
 import { RESUMED } from './nextbar.js';
-import { h, clear, put, toast, undoToast, emptyState, ask, liveIndicator, mountLive } from './dom.js';
+import { h, clear, put, toast, undoToast, emptyState, ask, busy, liveIndicator, mountLive } from './dom.js';
 import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
 import { signalLinkText, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
-import { signInButton, signInGuide } from './claudeaccount.js';
+import { signInButton, signInGuide, cachedAccount, startAddSignIn } from './claudeaccount.js';
 import { finalPrControl, releaseFinalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
 import { poolBanner } from './settingsautopilot.js';
 import { insightsPanel } from './poolinsights.js';
@@ -19,7 +19,7 @@ import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
-  poolStateLine,
+  poolStateLine, poolAccountLine, SIGN_IN_ANOTHER,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -150,9 +150,69 @@ export async function render({ view, key, rest = [] }) {
   }
 
   // ----- the state bar (#858): title, state chip, one sentence and the one step; Pause and a quiet ⋯ while a run works -----
-  // The sign-in guide stays open across redraws; the state line's Sign in fills it.
+  // The sign-in guide stays open across redraws in every state, until Check again finds the account or Close (#913).
   const guide = h('div', { class: 'pool-signin-guide', 'data-part': 'pool-signin-guide', hidden: true });
   let headMenuOpen = false;
+
+  // #913: the account line. The button is made once, so a redraw during its request keeps it disabled. It only starts
+  // the sign-in: no pool request, running agents are left alone. The account name is read on open and on Check again.
+  let account = null;
+  let lineState = '';
+  const accountLine = h('div', { class: 'pool-account', 'data-part': 'pool-account' });
+  const accountButton = signInButton('bt', SIGN_IN_ANOTHER, start => {
+    openGuide(start);
+    // A disabled button loses the focus; give it back once it is enabled again.
+    setTimeout(() => { if (!document.activeElement || document.activeElement === document.body) accountButton.focus(); }, 0);
+  }, 'sign-in-another', startAddSignIn);
+  cachedAccount().then(a => { account = a; if (status) accountView(); }, () => { /* the line names no account; the button works */ });
+
+  function accountView() {
+    const a = poolAccountLine(lineState, account);
+    const focused = document.activeElement === accountButton;
+    const at = a.button ? a.who.indexOf(': ') : -1;
+    clear(accountLine);
+    put(accountLine,
+      h('span', { class: 'pool-account-who' }, at < 0 ? a.who : [a.who.slice(0, at + 2), h('b', {}, a.who.slice(at + 2))]),
+      a.button ? accountButton : null,
+      h('span', { class: 'pool-account-note' }, a.note));
+    if (focused) accountButton.focus();
+  }
+
+  function openGuide(start) {
+    const check = h('button', { type: 'button', class: 'bt', 'data-action': 'check-again' }, 'Check again');
+    check.addEventListener('click', () => busy(check, async () => {
+      try { account = await cachedAccount({ force: true }); }
+      catch (e) { toast(e.message, true); return; }
+      accountView();
+      if (account?.loggedIn !== true) { toast(account?.problem || 'Claude Code is not signed in yet.', true); return; }
+      toast(`Signed in as ${account.email || 'unknown email'}.`);
+      closeGuide();
+    }));
+    const close = h('button', { type: 'button', class: 'bt g', 'data-action': 'close-guide', onclick: () => closeGuide() }, 'Close');
+    clear(guide);
+    put(guide, signInGuide(start), h('div', { class: 'pool-signin-acts' }, check, close));
+    guide.hidden = false;
+    noticesView();
+  }
+
+  function closeGuide() {
+    guide.hidden = true;
+    clear(guide);
+    noticesView();
+    (lineState === 'signed-out' ? top.querySelector('[data-action="sign-in"]') : accountButton)?.focus();
+  }
+
+  function noticesView() {
+    const focused = document.activeElement && guide.contains(document.activeElement) ? document.activeElement : null;
+    clear(notices);
+    const failureText = status?.busy ? null : agentFailureText(status);
+    // The failure says what broke; its Sign in is the state line's (one Sign in on the page).
+    put(notices,
+      failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' }, h('p', {}, failureText)) : null,
+      guide.hidden ? null : guide);
+    notices.hidden = notices.childElementCount === 0;
+    focused?.focus();
+  }
 
   // A pause has a way back (task 674): Undo calls POST pool/resume. The toast shows only after the pause request succeeded.
   const pauseUndo = text => undoToast(text, () => post(`${base(key)}/pool/resume`), { done: RESUMED, after: () => refresh(true) });
@@ -185,7 +245,7 @@ export async function render({ view, key, rest = [] }) {
       const cls = x.kind === 'p' ? 'bt p' : 'bt';
       if (x.action === 'pick-tasks') return h('a', { class: cls, href: `#/p/${encodeURIComponent(key)}/tasks`, 'data-action': x.action }, x.label);
       if (x.action === 'inbox') return h('a', { class: cls, href: inboxHref(), 'data-action': x.action }, x.label);
-      if (x.action === 'sign-in') return signInButton(cls, x.label, start => { clear(guide); guide.hidden = false; guide.append(signInGuide(start)); });
+      if (x.action === 'sign-in') return signInButton(cls, x.label, openGuide, x.action);
       return h('button', { type: 'button', class: cls, 'data-action': x.action, onclick: ev => busyRun(ev.currentTarget, () => headAction(x.action)) }, x.label);
     };
     put(top,
@@ -198,16 +258,11 @@ export async function render({ view, key, rest = [] }) {
         line.pause ? h('button', { type: 'button', class: 'bt', 'data-action': 'pause', title: 'Started tasks finish; no new ones start',
           onclick: ev => busyRun(ev.currentTarget, () => headAction('pause')) }, 'Pause') : null,
         line.step ? stepOf(line.step) : null,
-        line.menu.length ? moreMenu(line.menu, a => headAction(a), { open: headMenuOpen, onToggle: on => { headMenuOpen = on; }, part: 'pool-head-menu' }) : null));
-    if (line.state !== 'signed-out') { guide.hidden = true; clear(guide); }
-
-    clear(notices);
-    const failureText = status?.busy ? null : agentFailureText(status);
-    // The failure says what broke; its Sign in is the state line's (one Sign in on the page).
-    put(notices,
-      failureText ? h('div', { class: 'pool-agent-failed', role: 'alert', 'data-part': 'pool-agent-failed' }, h('p', {}, failureText)) : null,
-      guide.hidden ? null : guide);
-    notices.hidden = notices.childElementCount === 0;
+        line.menu.length ? moreMenu(line.menu, a => headAction(a), { open: headMenuOpen, onToggle: on => { headMenuOpen = on; }, part: 'pool-head-menu' }) : null),
+      accountLine);
+    lineState = line.state;
+    accountView();
+    noticesView();
   }
 
   /** Disables the button while its action runs, so a second click does not post twice. */

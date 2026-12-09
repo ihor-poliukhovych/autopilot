@@ -234,6 +234,90 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
         Assert.False(css.Where(s => s.Contains("pool-kebab", StringComparison.Ordinal)).Any());
     }
 
+    private const string SignIns = """
+        const signIns = () => view.querySelectorAll('[data-action="sign-in"], [data-action="sign-in-another"]')
+          .map(b => [b.getAttribute('data-action'), text(b), b.className, !!b.closest('[data-part="pool-account"]')]);
+        """;
+
+    [Theory]
+    [InlineData("{ status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '11', title: 'First', state: 'running' }] }")]
+    [InlineData("{ status: 'Planned', busy: false }")]
+    [InlineData("{ status: 'Paused', busy: false, pause: { reason: 'Paused by a person', retryAt: null } }")]
+    [InlineData("{ status: 'Running', busy: false, pause: { reason: 'usage', isUsageLimit: true, accountProblem: true, retryAt: null } }")]
+    public void The_pool_page_offers_the_sign_in_with_another_account_exactly_once(string status)
+    {
+        var r = Page(SignIns + "out.signIns = signIns();", $$"""{ status: {{status}} }""");
+        if (r is null) return;
+        Assert.Equal("""[["sign-in-another","Add a sign-in","bt",true]]""", r.Value.GetProperty("signIns").GetRawText());
+    }
+
+    [Fact]
+    public void A_signed_out_pause_shows_one_sign_in_button()
+    {
+        var r = Page(SignIns + "out.signIns = signIns();", "{ status: { status: 'Running', busy: false, pause: { reason: 'Claude Code is not signed in.', accountProblem: true } } }");
+        if (r is null) return;
+        Assert.Equal("""[["sign-in","Sign in","bt p",false]]""", r.Value.GetProperty("signIns").GetRawText());
+    }
+
+    [Fact]
+    public void The_account_sign_in_posts_only_the_login_and_its_guide_stays_until_closed_or_signed_in()
+    {
+        var script = $$"""
+            const env = await import('{{NodeRunner.TestFile("js/page-env.mjs")}}');
+            let loggedIn = false;
+            let runs = 0;
+            const pool_ = env.poolRoutes({ status: { status: 'Running', subStatus: 'Working', busy: true, slots: [{ id: '11', title: 'First', state: 'running' }] } });
+            const e = env.install({ routes: [(method, path, body, full) => {
+              if (path === '/claude/sign-ins') return { signIn: { name: 'Second' }, login: { started: true, url: 'https://claude.example/login' } };
+              if (path === '/claude/account') return { loggedIn, email: 'me@example.com' };
+              // Every read differs, so every poll draws the page again.
+              if (path === '/projects/demo/pool/status') return { ...pool_(method, path, body, full), agentRunsToday: ++runs };
+              return undefined;
+            }, pool_] });
+            const pool = await import('{{NodeRunner.Wwwroot("js/pool.js")}}');
+            const view = e.element('div');
+            const stop = await pool.render({ view, key: 'demo', rest: [] });
+            await e.settle();
+            const find = s => view.querySelector(s);
+            const guide = () => find('[data-part="pool-signin-guide"]');
+            const running = () => [find('[data-part="pool-say"]').textContent, find('[data-part="pool-slots"] .pool-slot').getAttribute('data-id')].join('|');
+            const out = {};
+            const before = running();
+            await find('[data-action="sign-in-another"]').click();
+            await e.settle();
+            await e.tick();
+            out.sent = e.sent.map(s => s.method + ' ' + s.path);
+            out.unchanged = running() === before;
+            out.link = guide()?.querySelector('a').textContent;
+            out.accountReads = e.count('GET /claude/account');
+            await guide().querySelector('[data-action="check-again"]').click();
+            await e.settle();
+            out.stillOpen = !!guide();
+            loggedIn = true;
+            await guide().querySelector('[data-action="check-again"]').click();
+            await e.settle();
+            out.closedBySignIn = !guide();
+            out.who = find('.pool-account-who').textContent;
+            await find('[data-action="sign-in-another"]').click();
+            await e.settle();
+            guide().querySelector('[data-action="close-guide"]').click();
+            out.closed = !guide();
+            out.focusBack = e.document.activeElement === find('[data-action="sign-in-another"]');
+            stop();
+            console.log(JSON.stringify(out));
+            """;
+        if (node.RunJson(script) is not { } o) return;
+        Assert.Equal("""["POST /claude/sign-ins"]""", o.GetProperty("sent").GetRawText());
+        Assert.True(o.GetProperty("unchanged").GetBoolean());
+        Assert.Equal("Open the sign-in page", o.GetProperty("link").GetString());
+        Assert.Equal(1, o.GetProperty("accountReads").GetInt32());
+        Assert.True(o.GetProperty("stillOpen").GetBoolean());
+        Assert.True(o.GetProperty("closedBySignIn").GetBoolean());
+        Assert.Equal("Claude Code: me@example.com", o.GetProperty("who").GetString());
+        Assert.True(o.GetProperty("closed").GetBoolean());
+        Assert.True(o.GetProperty("focusBack").GetBoolean());
+    }
+
     [Fact]
     public void Run_dialog_uses_the_existing_start_request_with_a_trapped_focus()
     {
