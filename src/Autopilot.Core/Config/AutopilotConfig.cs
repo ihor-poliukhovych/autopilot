@@ -341,7 +341,7 @@ public sealed record GateConfig
 
     /// <summary>
     /// Glob patterns that mark a file as documentation. A change that touches only tests and documentation does not
-    /// need a new test line (<see cref="RequireTestChange"/>); size limits and path rules still count these files.
+    /// need a new test line (<see cref="RequireTestChange"/>), and the size limits do not count it (ADR 0136); path rules still see these files.
     /// </summary>
     public IReadOnlyList<string> DocPaths { get; init; } = ["docs/**", "**/*.md", "*.md"];
 

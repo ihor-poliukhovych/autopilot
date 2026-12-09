@@ -1285,18 +1285,20 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
         }
 
-        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error, tests);
+        // A plan the merge gate could not hold is refused here, in code, before any agent time is spent on it (ADR 0136).
+        var maxSlices = Math.Min(OutputParser.MaxSlices, Math.Max(1, _config.Gate.MaxSliceMultiplier));
+        var parsed = OutputParser.TryParseTriage(run, out var triage, out var error, tests, maxSlices);
         if (!parsed && error.StartsWith(OutputParser.SlicePlanRefused, StringComparison.Ordinal))
         {
             // A plan of layers (or too many slices) is refused once with the reason; triage answers again.
             Write($"{item.Id}: {error}; asking triage once more");
-            run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt + "\n\n" + PromptLibrary.SlicePlanRefusedNote(error), [], ct, images: images).ConfigureAwait(false);
+            run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt + "\n\n" + PromptLibrary.SlicePlanRefusedNote(error, maxSlices), [], ct, images: images).ConfigureAwait(false);
             if (!run.Succeeded)
             {
                 return new TriageItemResult(item.Id, item.Title, null, $"The triage agent failed: {run.Error}");
             }
 
-            parsed = OutputParser.TryParseTriage(run, out triage, out error, tests);
+            parsed = OutputParser.TryParseTriage(run, out triage, out error, tests, maxSlices);
         }
 
         // A question a person already answered is not asked again: triage gets the answer and judges the item once more.
