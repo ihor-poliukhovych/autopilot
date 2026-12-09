@@ -160,6 +160,8 @@ export function statsOf(items, cards, running, inboxCount = null, gate = null) {
   ];
 }
 
+const withClosedOption = options => (options.some(o => o.value === 'closed') ? options : [...options, { value: 'closed', text: 'closed' }]);
+
 const NOBODY = 'Nobody';
 const countBy = (items, keyOf) => {
   const counts = new Map();
@@ -176,7 +178,8 @@ export function filterOptions(items, cards, running) {
   const ordered = (counts, first, last) => [...(first ? [[first, counts.get(first) || 0]] : []),
     ...[...counts].filter(([k]) => k !== first && k !== last), ...(last && counts.has(last) ? [[last, counts.get(last)]] : [])];
   return {
-    state: opt(countBy(items, i => [i.state || 'open'])),
+    // "closed" is always offered: the closed items are read only when it is chosen, so there is no count before that.
+    state: withClosedOption(opt(countBy(items, i => [i.state || 'open']))),
     step: stageNamesOf(cards).map(s => ({ value: s, text: s, count: steps.get(s) || 0 })),
     next: ordered(next, 'Running', 'None').map(([value, count]) => ({ value, text: value, count })),
     label: opt(countBy(items, i => i.labels || card(i).labels || [])).sort((a, b) => b.count - a.count || a.text.localeCompare(b.text)),

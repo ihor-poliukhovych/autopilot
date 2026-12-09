@@ -37,7 +37,14 @@ public sealed record TaskCounts(int All, int NeedsHuman, int AgentReady, int Not
 public sealed record TaskQuery(string? State = null, string? Search = null, int Page = 1, int? PageSize = null, string? Release = null)
 {
     public const int MaxPageSize = 200;
-    public static readonly string[] States = ["needs-human", "agent-ready", "not-triaged", "stale"];
+
+    /// <summary>How many closed tasks one read returns when no page size is given: the most recently closed (task 927).</summary>
+    public const int ClosedPageSize = 50;
+
+    /// <summary>The state that lists finished work instead of open work (task 927); every other state filters the open list.</summary>
+    public const string ClosedState = "closed";
+
+    public static readonly string[] States = ["needs-human", "agent-ready", "not-triaged", "stale", ClosedState];
 
     public bool Matches(WorkItemListEntry item)
     {
@@ -280,6 +287,11 @@ public sealed class TaskOperations(WebUiOptions options)
             throw new ArgumentException($"The state must be one of: {string.Join(", ", TaskQuery.States)}.");
         }
 
+        if (query.State == TaskQuery.ClosedState)
+        {
+            return await ClosedListAsync(scope, query, ct).ConfigureAwait(false);
+        }
+
         // The release selection narrows the list before anything is counted, so the counters follow it.
         var all = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).Where(e => ReleaseCatalog.Matches(query.Release, e.Release)).ToList();
         var jobs = scope.Jobs.List();
@@ -299,13 +311,52 @@ public sealed class TaskOperations(WebUiOptions options)
         var pages = Math.Max(1, (matching.Count + pageSize - 1) / pageSize);
         var page = Math.Clamp(query.Page, 1, pages);
         var items = matching.Skip((page - 1) * pageSize).Take(pageSize).ToList();
+        return ViewOf(scope, items, matching.Count, page, pageSize, active, counts, triageJobs);
+    }
+
+    /// <summary>
+    /// The closed tasks, most recently closed first, for the Pipeline page's State "closed" (task 927). The open list never holds
+    /// them (a work item source lists open work only), so they come from the workspace copies of the tasks: the local tasks of a
+    /// local project, the imported copies of a tracker project (their id is the tracker id, as everywhere else). One read
+    /// returns at most <see cref="TaskQuery.ClosedPageSize"/> of them unless a page size is given, and the triage and the card
+    /// are read for those only. The page asks for them only when the person picks the state, so the default read stays as small
+    /// as before. The release selection does not narrow them: a copy keeps no iteration to match.
+    /// </summary>
+    private async Task<TaskListView> ClosedListAsync(ProjectScope scope, TaskQuery query, CancellationToken ct)
+    {
+        var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
+        var service = scope.LocalTasks ?? new LocalTaskService(scope.Workspace, scope.Project.Key);
+        var search = query.Search?.Trim();
+        var matching = service.List(includeClosed: true)
+            .Where(t => t.Closed)
+            .Where(t => string.IsNullOrEmpty(search)
+                || t.Title.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || (tracker ? t.ExternalId ?? t.Id : t.Id).Equals(search.TrimStart('#'), StringComparison.Ordinal))
+            .OrderByDescending(t => t.ClosedAt ?? t.UpdatedAt)
+            .ThenByDescending(t => t.Number)
+            .ToList();
+        var pageSize = Math.Clamp(query.PageSize ?? TaskQuery.ClosedPageSize, 1, TaskQuery.MaxPageSize);
+        var pages = Math.Max(1, (matching.Count + pageSize - 1) / pageSize);
+        var page = Math.Clamp(query.Page, 1, pages);
+        var shown = matching.Skip((page - 1) * pageSize).Take(pageSize)
+            .Select(t => LocalTaskWorkItemSource.ToItem(t) with { Id = tracker ? t.ExternalId ?? t.Id : t.Id }).ToList();
+        var items = await scope.CreateList().ListAsync(shown, ct).ConfigureAwait(false);
+        var triageJobs = scope.Jobs.List().Where(j => j.Kind == JobKinds.Triage).GroupBy(j => j.WorkItemId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+        var counts = new TaskCounts(matching.Count, 0, 0, 0, 0);
+        return ViewOf(scope, items, matching.Count, page, pageSize, new Dictionary<string, string>(StringComparer.Ordinal), counts, triageJobs);
+    }
+
+    private static TaskListView ViewOf(ProjectScope scope, IReadOnlyList<WorkItemListEntry> items, int total, int page, int pageSize,
+        IReadOnlyDictionary<string, string> active, TaskCounts counts, IReadOnlyDictionary<string, JobRecord> triageJobs)
+    {
         // A task the pool worked on is merged by the final PR, not by a person per task (D-051).
         var byPool = new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().ToHashSet(StringComparer.Ordinal);
         var costs = scope.AgentRuns.CostByTask();
         var facts = PipelineFacts.Read(scope);
         var eventCounts = scope.Runs.List().GroupBy(r => r.WorkItemId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var budgets = BudgetTexts(scope);
-        return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), matching.Count, page, pageSize, counts, triageJobs,
+        return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
             items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id)), StringComparer.Ordinal),
             PoolRunning(scope));
     }
