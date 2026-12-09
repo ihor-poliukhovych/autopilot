@@ -102,8 +102,9 @@ export async function startAddSignIn() {
 }
 
 /** A button that starts the given sign-in start and shows the guide (the pause banner and the Inbox use it). */
-export function signInButton(className = '', label = 'Sign in again', onStart = null, starter = startSignIn) {
+export function signInButton(className = '', label = 'Sign in with another account', onStart = null, action = null, starter = startSignIn) {
   const button = h('button', { type: 'button', class: className }, label);
+  if (action) button.setAttribute('data-action', action);
   button.addEventListener('click', () => busy(button, async () => {
     try { const start = await starter(); if (onStart) onStart(start); } catch (e) { toast(e.message, true); }
   }));
@@ -111,7 +112,7 @@ export function signInButton(className = '', label = 'Sign in again', onStart = 
 }
 
 /** "Add a sign-in": adds one more sign-in with its own folder and opens its login. It never replaces the current login. */
-export const addSignInButton = (className = '', label = 'Add a sign-in', onStart = null) => signInButton(className, label, onStart, startAddSignIn);
+export const addSignInButton = (className = '', label = 'Add a sign-in', onStart = null) => signInButton(className, label, onStart, null, startAddSignIn);
 
 /** A banner for an agent failure that says Claude Code is not signed in, with the way to sign in again. */
 export function notSignedInBanner(message) {

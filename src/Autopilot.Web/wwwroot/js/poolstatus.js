@@ -672,6 +672,20 @@ export function poolStateLine(status, ctx = {}) {
   return m;
 }
 
+// The account line's one control (#913). Task 850 (ADR 0074) changes the label and the note here, not adds a control.
+export const SIGN_IN_ANOTHER = 'Add a sign-in';
+const ACCOUNT_NOTE = 'Nothing running is touched; the new sign-in joins the turn after you sign in.';
+
+/**
+ * The account line under the state bar (#913). Pure: lineState is poolStateLine(...).state, account the answer of
+ * GET /claude/account or null. While signed out the state bar's Sign in is the page's one button.
+ */
+export function poolAccountLine(lineState, account) {
+  if (lineState === 'signed-out') return { who: 'Claude Code: signed out', button: false, note: `Use Sign in above. ${ACCOUNT_NOTE}` };
+  const email = account?.loggedIn === true ? account.email : null;
+  return { who: email ? `Claude Code: ${email}` : 'Claude Code account', button: true, note: ACCOUNT_NOTE };
+}
+
 /**
  * True when nothing has ever run in this project's pool (#624): no queue, no events, nothing merged or running, no
  * agent runs. The page then says so in one sentence instead of showing a row of zeros.
