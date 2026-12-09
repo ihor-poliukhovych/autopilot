@@ -85,7 +85,11 @@ public static class ProjectAutoSetup
     private static readonly Regex AzureMerge = new(@"^Merged PR \d+:\s*(.+)$", RegexOptions.Compiled);
     private static readonly Regex SquashSuffix = new(@"^(.+?)\s+\(#\d+\)$", RegexOptions.Compiled);
     private static readonly Regex ConventionalMention = new(@"conventional\s*commits|conventionalcommits\.org", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly string[] SecretMarks = [SecretRedactor.Token, SecretRedactor.PrivateKey, SecretRedactor.Secret, SecretRedactor.ConnectionString, SecretRedactor.Credentials];
+    // Marks that mean a real secret on their own. SecretRedactor.Secret (a key=value pair) is left out: it also fires on
+    // prose such as "Secrets: never commit them", so it is judged by the value instead (see HoldsSecret).
+    private static readonly string[] SecretMarks = [SecretRedactor.Token, SecretRedactor.PrivateKey, SecretRedactor.ConnectionString, SecretRedactor.Credentials];
+
+    private static readonly Regex KeyValue = new(@"(?:password|passwd|pwd|passphrase|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|account[_-]?key|credential)[\w.-]{0,40}[""']?[ \t]*[:=][ \t]*(?<val>""[^""\r\n]{0,4000}""?|'[^'\r\n]{0,4000}'?|[^\s,;&""'}\]]+)", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
 
     public static AutoSetupResult Decide(AutopilotConfig config, AutoSetupInput input)
     {
@@ -268,7 +272,7 @@ public static class ProjectAutoSetup
             return (config, new(RepoAssetsItem, AutoSetupOutcomes.Kept, "repoAssets stays \"none\".", $"The repository has no rule files. {off}".Trim()));
         }
 
-        var secrets = rules.Where(r => read(r.RelativePath) is { } text && SecretMarks.Any(SecretRedactor.Redact(text).Contains)).Select(r => r.RelativePath).ToList();
+        var secrets = rules.Where(r => read(r.RelativePath) is { } text && HoldsSecret(text)).Select(r => r.RelativePath).ToList();
         if (secrets.Count > 0)
         {
             return (config, new(RepoAssetsItem, AutoSetupOutcomes.NeedsPerson, "repoAssets stays \"none\".",
@@ -286,6 +290,35 @@ public static class ProjectAutoSetup
         var names = string.Join(", ", rules.Take(5).Select(r => r.RelativePath)) + (rules.Count > 5 ? $" and {rules.Count - 5} more" : string.Empty);
         return (config, new(RepoAssetsItem, AutoSetupOutcomes.Applied, $"repoAssets is \"{Config.RepoAssets.Rules}\": the agent reads {names}.",
             $"These are the repository's own instructions ({total / 1024} KB) and none looks like it holds a secret. {off} Review changes to these files like code: they steer the agent.".Replace("  ", " ")));
+    }
+
+    /// <summary>
+    /// True when a rule file holds a token, key, connection string or credential rule, or a key=value pair whose value is
+    /// secret-shaped (no spaces, 16 or more characters, letters and digits). Words such as "secret" or "token" in prose do not count.
+    /// Fails closed: a pattern that times out counts as a secret.
+    /// </summary>
+    internal static bool HoldsSecret(string text)
+    {
+        try
+        {
+            var redacted = SecretRedactor.Redact(text);
+            if (SecretMarks.Any(redacted.Contains) || redacted.Contains(SecretRedactor.Unprocessable, StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            return KeyValue.Matches(text).Any(m => SecretShaped(m.Groups["val"].Value));
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            return true;
+        }
+    }
+
+    private static bool SecretShaped(string value)
+    {
+        var v = value.Trim('"', '\'');
+        return v.Length >= 16 && !v.Any(char.IsWhiteSpace) && v.Any(char.IsLetter) && v.Any(char.IsDigit);
     }
 
     private static string OffText(int skills, int settings)

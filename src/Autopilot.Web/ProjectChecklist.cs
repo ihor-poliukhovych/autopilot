@@ -78,7 +78,7 @@ public static class ProjectChecklist
             Item(Conventions, "Conventions confirmed", skipped, Auto(auto, Conventions) ?? ConventionsState(config), scope.Project.Key, "settings"),
             // The Knowledge page shows its proposals queue first, so the link of a waiting proposal is the page itself.
             style.State == Open ? style with { ProposalId = proposal } : style,
-            Item(RepoAssetsReviewed, "Repository assets reviewed", skipped, Auto(auto, RepoAssetsReviewed) ?? RepoAssetsState(scope, config), scope.Project.Key, "settings"),
+            Item(RepoAssetsReviewed, "Repository assets reviewed", skipped, RepoAssetsAuto(auto, config) ?? RepoAssetsState(scope, config), scope.Project.Key, "settings"),
             Item(DoctorPasses, "Doctor passes", skipped, DoctorState(scope, configProblem), scope.Project.Key, null),
         };
         // The summary of the auto setup stays until a person closes it, even when nothing is left to do.
@@ -233,6 +233,16 @@ public static class ProjectChecklist
         record?.DecisionFor(id) is not { } d ? null
         : d.Outcome == AutoSetupOutcomes.NeedsPerson ? (false, $"Auto setup could not decide: {d.Reason}")
         : (true, $"Set up automatically. {d.Summary} {d.Reason}");
+
+    /// <summary>
+    /// The auto setup's decision for the repository assets item. A "needs a person" decision is old once a person has
+    /// set <c>repoAssets</c> to something other than none, so the derived state counts then.
+    /// </summary>
+    private static (bool, string)? RepoAssetsAuto(AutoSetupRecord? record, AutopilotConfig? config) =>
+        record?.DecisionFor(RepoAssetsReviewed) is { Outcome: AutoSetupOutcomes.NeedsPerson }
+        && config is not null && config.RepoAssets != Autopilot.Core.Config.RepoAssets.None
+            ? null
+            : Auto(record, RepoAssetsReviewed);
 
     internal static (bool, string) ConventionsState(AutopilotConfig? config)
     {
