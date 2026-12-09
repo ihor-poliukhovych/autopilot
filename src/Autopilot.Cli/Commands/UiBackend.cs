@@ -13,20 +13,27 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     /// <summary>The same program name the agent runs start (see <c>ClaudeCodeRunnerOptions</c>).</summary>
     private const string ClaudeExecutable = "claude";
 
-    public async Task<ClaudeAccountView> StatusAsync(CancellationToken ct)
+    public async Task<ClaudeAccountView> StatusAsync(CancellationToken ct, string? configFolder = null)
     {
-        var status = await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync(ClaudeExecutable, ct).ConfigureAwait(false);
+        var status = await Autopilot.ClaudeCode.ClaudeAuth.StatusAsync(ClaudeExecutable, ct, configFolder: configFolder).ConfigureAwait(false);
         var setup = Autopilot.ClaudeCode.ClaudeAuth.Setup(ClaudeExecutable);
         return new ClaudeAccountView(status.LoggedIn, status.Email, status.Subscription, status.Plan, status.Problem,
-            setup.Executable, setup.ConfigFolder, setup.ConfigFolderVariable, setup.SignInCommand);
+            setup.Executable, configFolder ?? setup.ConfigFolder, configFolder is null ? setup.ConfigFolderVariable : null, SignInCommandFor(setup, configFolder));
     }
 
-    public ClaudeLoginStart StartLogin()
+    public ClaudeLoginStart StartLogin(string? configFolder = null)
     {
-        var login = Autopilot.ClaudeCode.ClaudeAuth.StartLogin(ClaudeExecutable);
-        var command = Autopilot.ClaudeCode.ClaudeAuth.Setup(ClaudeExecutable).SignInCommand;
+        var login = Autopilot.ClaudeCode.ClaudeAuth.StartLogin(ClaudeExecutable, configFolder: configFolder);
+        var command = SignInCommandFor(Autopilot.ClaudeCode.ClaudeAuth.Setup(ClaudeExecutable), configFolder);
         return new ClaudeLoginStart(login.Started, command, login.Problem, login.Url, login.Hint);
     }
+
+    /// <summary>The command a person runs by hand to sign in: for this process's folder, or for one sign-in folder.</summary>
+    private static string SignInCommandFor(Autopilot.ClaudeCode.ClaudeAccountSetup setup, string? configFolder) =>
+        configFolder is null
+            ? setup.SignInCommand
+            : Autopilot.ClaudeCode.ClaudeAuth.SignInCommand(setup.Executable ?? ClaudeExecutable, Autopilot.ClaudeCode.ClaudeAuth.CurrentPlatform,
+                Autopilot.ClaudeCode.ClaudeAuth.ForConfigFolder(configFolder));
 
     public async Task<IReadOnlyList<CheckLine>> RunAsync(SetupCheckRequest request, CancellationToken ct)
     {

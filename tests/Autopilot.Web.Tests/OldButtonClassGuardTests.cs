@@ -23,7 +23,6 @@ public sealed class OldButtonClassGuardTests
         "intakepanel.js",
         "naming.js",
         "notifypanel.js",
-        "pausebanner.js",
         "pooleditor.js",
         "poolintegration.js",
         "poolunattended.js",

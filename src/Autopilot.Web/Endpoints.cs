@@ -91,6 +91,13 @@ internal static class Endpoints
         api.MapPost("/claude/login", (WebUiOptions o) =>
             o.ClaudeAccount?.StartLogin() ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem));
 
+        // ----- the sign-ins of the workspace (ADR 0074): list, add (own config folder), sign in again, check, remove -----
+        api.MapGet("/claude/sign-ins", (SignInOperations o) => o.List());
+        api.MapPost("/claude/sign-ins", (AddSignInBody? b, SignInOperations o) => o.Add(b?.Name));
+        api.MapPost("/claude/sign-ins/{name}/login", (string name, SignInOperations o) => o.Login(name));
+        api.MapPost("/claude/sign-ins/{name}/check", (string name, SignInOperations o, CancellationToken ct) => o.CheckAsync(name, ct));
+        api.MapDelete("/claude/sign-ins/{name}", (string name, SignInOperations o) => o.Remove(name));
+
         // ----- the pools paused because of the account, for the banner in the site header -----
         api.MapGet("/pauses", (WebUiOptions o, ProjectScopes p, CancellationToken ct) => AccountPauses.ListAsync(o, p, ct));
 

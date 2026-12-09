@@ -2,7 +2,7 @@ import { get, post } from './api.js';
 import { releaseUrl } from './release.js';
 import { h, clear, put, toast, undoToast, ask, emptyState, liveIndicator, mountLive, clock } from './dom.js';
 import { answerText, readDraft, writeDraft, triageAndWait } from './needs.js';
-import { signInButton } from './claudeaccount.js';
+import { addSignInButton } from './claudeaccount.js';
 import { pipelineTaskHref } from './pipelinelink.js';
 import { segmented } from './buttons.js';
 import { renderMarkdownNodes } from './markdown.js';
@@ -572,9 +572,9 @@ export async function render({ view, key }) {
     undoToast(message, () => post(`${base(key)}/tasks/${encodeURIComponent(id)}/reopen`), { done: `#${id} is open again.`, after: () => load() });
   }
 
-  /** The one step of a pause: Sign in when signed out; Resume now (quiet) when it resumes by itself; Resume otherwise. */
+  /** The one step of a pause: Add a sign-in when signed out; Resume now (quiet) when it resumes by itself; Resume otherwise. */
   function pauseStep(pause) {
-    if (pause.accountProblem) return signInButton('bt p', 'Sign in');
+    if (pause.accountProblem) return addSignInButton('bt p', 'Add a sign-in');
     const later = !!pause.retryAt && new Date(pause.retryAt).getTime() > Date.now();
     return h('button', { type: 'button', class: later ? 'bt' : 'bt p', 'data-action': 'resume', onclick: async () => {
       try { const r = await post(`${base(key)}/pool/resume`); toast(r?.message || 'Pause lifted.'); await load(); } catch (e) { toast(e.message, true); }

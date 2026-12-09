@@ -1,9 +1,9 @@
 import { get, post } from './api.js';
 import { h, put, clear, toast, busy } from './dom.js';
-import { signInButton, signInGuide } from './claudeaccount.js';
+import { addSignInButton, signInGuide } from './claudeaccount.js';
 
 // The banner under the site header while a pool is paused because of the Claude Code account (D-063): the account,
-// the reset time as HH:mm, a countdown, "Resume now" and "Sign in with another account". Hidden otherwise.
+// the reset time as HH:mm, a countdown, "Resume now" and "Add a sign-in". Hidden otherwise.
 // A usage limit ends at a known time. A sign-in error has no countdown: it waits for a person.
 // The Pool page hides it (#858): its state line already says the pause and holds the one Resume and the one Sign in.
 
@@ -62,7 +62,7 @@ export function pauseBannerView({ entry, onPage = true, now = () => new Date(), 
   guide.hidden = true;
   const resume = h('button', { type: 'button', class: 'sm', 'data-action': 'resume-now' }, 'Resume now');
   resume.addEventListener('click', () => busy(resume, async () => { if (onResume) await onResume(); }));
-  const signIn = signInButton('sm primary', 'Sign in with another account', start => {
+  const signIn = addSignInButton('sm bt p', 'Add a sign-in', start => {
     clear(guide);
     guide.hidden = false;
     const check = h('button', { type: 'button', class: 'sm', 'data-action': 'check-account' }, 'Check again');

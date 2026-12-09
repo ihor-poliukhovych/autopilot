@@ -63,9 +63,11 @@ public sealed record ClaudeLoginStart(bool Started, string Command, string? Prob
 /// <summary>Reads the Claude Code sign-in and opens a new sign-in. The command line project supplies it.</summary>
 public interface IClaudeAccount
 {
-    Task<ClaudeAccountView> StatusAsync(CancellationToken ct);
+    /// <summary>The sign-in of the default config folder, or of <paramref name="configFolder"/> (one sign-in of ADR 0074).</summary>
+    Task<ClaudeAccountView> StatusAsync(CancellationToken ct, string? configFolder = null);
 
-    ClaudeLoginStart StartLogin();
+    /// <summary>Opens the login for this process's folder, or for <paramref name="configFolder"/>, leaving every other sign-in as it is.</summary>
+    ClaudeLoginStart StartLogin(string? configFolder = null);
 }
 
 /// <summary>

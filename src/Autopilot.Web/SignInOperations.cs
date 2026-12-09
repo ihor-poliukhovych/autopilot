@@ -1,0 +1,128 @@
+using Autopilot.Core.Workspace;
+
+namespace Autopilot.Web;
+
+/// <summary>
+/// One row of the Settings list of Claude Code sign-ins (ADR 0074): <paramref name="State"/> is <c>ready</c>, <c>limit</c>
+/// (at its usage limit until <paramref name="Until"/>) or <c>signed-out</c>. <paramref name="DeletesFolder"/> is true when removing
+/// it also deletes its folder (a folder Autopilot made inside its sign-ins root).
+/// </summary>
+public sealed record SignInView(
+    string Name, bool IsDefault, string? ConfigFolder, string State, DateTimeOffset? Until, string? Reason, DateTimeOffset? LastUse, bool CanRemove, bool DeletesFolder);
+
+/// <summary>The answer to "Add a sign-in": the new row and how the login started in its own folder.</summary>
+public sealed record SignInAdded(SignInView SignIn, ClaudeLoginStart Login);
+
+/// <summary>The answer to "Check" on one sign-in: its row and the account the real call found.</summary>
+public sealed record SignInChecked(SignInView SignIn, ClaudeAccountView Account);
+
+/// <summary>The answer to removing a sign-in: <paramref name="FolderDeleted"/> is true only for a folder Autopilot made inside its own sign-ins root.</summary>
+public sealed record SignInRemoved(string Name, bool FolderDeleted);
+
+/// <summary>The sign-ins of the workspace as the Settings page shows and changes them (task 850, ADR 0074 part 4).</summary>
+public sealed class SignInOperations(WebUiOptions options)
+{
+    private readonly Workspace _workspace = options.Workspace;
+
+    private ClaudeSignIns Store => new(new WorkspaceSettings(_workspace));
+
+    private ClaudeSignInRotation Rotation => new(_workspace);
+
+    /// <summary>Every sign-in in use, with its state and last use. With none added, the one default sign-in.</summary>
+    public IReadOnlyList<SignInView> List()
+    {
+        var rotation = Rotation;
+        var folders = new ClaudeSignInFolders(_workspace);
+        var marks = rotation.Out();
+        var last = rotation.LastUse();
+        return [.. rotation.List().Select(s => View(s, marks, last, folders))];
+    }
+
+    /// <summary>
+    /// Creates a new config folder inside the sign-ins root, adds the sign-in and opens the login in that folder. The other
+    /// sign-ins are not touched: the default one stays in the rotation, and the new one stays out of it until it is signed in.
+    /// </summary>
+    public SignInAdded Add(string? name)
+    {
+        var store = Store;
+        var folders = new ClaudeSignInFolders(_workspace);
+        var wanted = string.IsNullOrWhiteSpace(name)
+            ? ClaudeSignInFolders.NextName(store.List().Select(s => s.Name))
+            : name.Trim();
+        var added = store.AddKeepingDefault(wanted, folders.FolderFor(wanted));
+        Directory.CreateDirectory(added.ConfigFolder!);
+        var rotation = Rotation;
+        rotation.MarkLost(added.Name, "Not signed in yet: finish the sign-in, then press Check.");
+        var login = options.ClaudeAccount?.StartLogin(added.ConfigFolder)
+            ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem);
+        return new SignInAdded(Row(added.Name), login);
+    }
+
+    /// <summary>Opens the login again for one sign-in, in its own folder.</summary>
+    public ClaudeLoginStart Login(string name)
+    {
+        var signIn = Find(name);
+        return options.ClaudeAccount?.StartLogin(signIn.ConfigFolder)
+            ?? new ClaudeLoginStart(false, "claude auth login", ClaudeAccountView.NotAvailable.Problem);
+    }
+
+    /// <summary>A real Claude call in the sign-in's folder: signed in puts it back in the rotation, not signed in takes it out.</summary>
+    public async Task<SignInChecked> CheckAsync(string name, CancellationToken ct)
+    {
+        var signIn = Find(name);
+        var account = options.ClaudeAccount is { } reader
+            ? await reader.StatusAsync(ct, signIn.ConfigFolder).ConfigureAwait(false)
+            : ClaudeAccountView.NotAvailable;
+        var rotation = Rotation;
+        if (account.LoggedIn)
+        {
+            rotation.ClearLostLogin(signIn.Name);
+        }
+        else
+        {
+            rotation.MarkLost(signIn.Name, account.Problem ?? "Not signed in.");
+        }
+
+        return new SignInChecked(Row(signIn.Name), account);
+    }
+
+    /// <summary>
+    /// Removes a sign-in from the list. Its folder is deleted only when Autopilot made it inside the sign-ins root; the
+    /// default sign-in and a folder given by hand are never deleted (the default one cannot be removed at all).
+    /// </summary>
+    public SignInRemoved Remove(string name)
+    {
+        var signIn = Find(name);
+        if (signIn.ConfigFolder is null)
+        {
+            throw new ArgumentException("The default sign-in cannot be removed: it is the Claude Code login of this computer.");
+        }
+
+        Store.Remove(signIn.Name);
+        Rotation.MarkWorking(signIn.Name);
+        var deleted = new ClaudeSignInFolders(_workspace).TryDelete(signIn.ConfigFolder);
+        return new SignInRemoved(signIn.Name, deleted);
+    }
+
+    private ClaudeSignIn Find(string name) =>
+        Rotation.List().FirstOrDefault(s => s.Name == name) ?? throw new ArgumentException($"There is no sign-in named \"{name}\".");
+
+    private SignInView Row(string name)
+    {
+        var rotation = Rotation;
+        return View(Find(name), rotation.Out(), rotation.LastUse(), new ClaudeSignInFolders(_workspace));
+    }
+
+    private static SignInView View(
+        ClaudeSignIn signIn, IReadOnlyDictionary<string, ClaudeSignInRotation.OutMark> marks, IReadOnlyDictionary<string, DateTimeOffset> last, ClaudeSignInFolders folders)
+    {
+        marks.TryGetValue(signIn.Name, out var mark);
+        var state = mark is null ? "ready" : mark.LostLogin ? "signed-out" : "limit";
+        return new SignInView(signIn.Name, signIn.ConfigFolder is null, signIn.ConfigFolder, state, mark?.Until, mark?.Reason,
+            last.TryGetValue(signIn.Name, out var at) ? at : null, signIn.ConfigFolder is not null,
+            signIn.ConfigFolder is not null && folders.IsOwned(signIn.ConfigFolder));
+    }
+}
+
+/// <summary>The optional body of "Add a sign-in": a name; without one the next free <c>account-N</c> is used.</summary>
+public sealed record AddSignInBody(string? Name);

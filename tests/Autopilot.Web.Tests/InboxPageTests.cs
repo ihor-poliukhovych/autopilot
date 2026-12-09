@@ -84,7 +84,7 @@ public sealed class InboxPageTests
               openText: text(open[0]),
               options: find(open[0], e => e.attrs['data-option']).length,
               answerButtons: find(view, e => e.tag === 'button' && text(e) === 'Answer').length,
-              signIn: find(paused, e => e.tag === 'button' && text(e) === 'Sign in').length,
+              signIn: find(paused, e => e.tag === 'button' && text(e) === 'Add a sign-in').length,
               parkedText: text(parked),
               live: find(liveSlot, e => e.attrs['data-part'] === 'live').length,
               answered: find(view, e => has(e, 'dec')).map(text),
@@ -377,7 +377,7 @@ public sealed class InboxPageTests
         string[] At(int step, string id) => cards.Single(c => c.GetProperty("step").GetInt32() == step && c.GetProperty("id").GetString() == id).GetProperty("texts")
             .EnumerateArray().Select(x => x.GetString()!).ToArray();
         string[] Texts(string id) => cards.First(c => c.GetProperty("id").GetString() == id).GetProperty("texts").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(["Sign in"], Texts("pool"));
+        Assert.Equal(["Add a sign-in"], Texts("pool"));
         Assert.Equal(["Resume"], Texts("pool2"));
         Assert.Equal(["Resume now"], Texts("pool3"));
         Assert.Equal(["Dismiss"], Texts("s1"));

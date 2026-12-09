@@ -141,7 +141,7 @@ is working, start it with **Run pool**.
 **What you see while it lasts** (D-063). A step the limit ended reads "Paused: usage limit, resumes at 19:00" in
 amber, not "failed", and uses no retry. The pause event and the report give the length ("until 19:00, 158
 minutes"). Every page has a banner under the header with the account, the reset time, a countdown, **Resume now**
-and **Sign in with another account**. It says a start is scheduled only when the job exists. A lost sign-in shows
+and **Add a sign-in** (a new login in its own config folder; the logins that exist stay as they are). It says a start is scheduled only when the job exists. A lost sign-in shows
 the same banner without a countdown. The Pool page shows no banner: its state line says the same, with one
 **Resume now** or one **Sign in**.
 

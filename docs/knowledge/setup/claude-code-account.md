@@ -34,5 +34,7 @@ variables, so a sign-in that lives only in such a variable is not seen. See D-06
 When the account hits its usage limit ("You've hit your 5-hour limit", "weekly limit") or loses its sign-in,
 the pool pauses at the first agent that meets the error, whether it is triage, the implementer or the pool
 master. The task keeps its place in the queue and no retry is used; the pool waits until the reset time in the
-message. The Inbox shows one "paused" item for the whole pause, and both that item and the pause block on the
-Pool page offer "Sign in with another account". See D-040 and D-041.
+message. The Inbox shows one "paused" item for the whole pause; that item and the banner offer "Add a sign-in", which
+opens a new login in its own config folder and leaves the others as they are (ADR 0074). Settings, Sign-ins, lists every
+sign-in with its state (ready, at limit until HH:mm, signed out) and last use, and removes one after a confirmation.
+See D-040 and D-041.

@@ -71,12 +71,13 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
     /// <summary>The sign-ins of the list that are out now, by name. Empty when none was added.</summary>
     public IReadOnlyDictionary<string, OutMark> Out()
     {
-        var names = _signIns.Configured().Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
         var result = new Dictionary<string, OutMark>(StringComparer.Ordinal);
-        if (names.Count == 0)
+        if (!HasConfigured)
         {
             return result;
         }
+
+        var names = _signIns.List().Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
 
         var now = _clock.GetUtcNow();
         using var connection = workspace.Open();
@@ -88,6 +89,27 @@ public sealed class ClaudeSignInRotation(Workspace workspace, TimeProvider? cloc
             {
                 result[mark.Name] = mark;
             }
+        }
+
+        return result;
+    }
+
+    /// <summary>When each sign-in last ran an agent (the start of its latest run), by name. Empty before the first run.</summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> LastUse()
+    {
+        var result = new Dictionary<string, DateTimeOffset>(StringComparer.Ordinal);
+        try
+        {
+            using var connection = workspace.Open();
+            foreach (var (name, at) in Db.Query(connection, r => (r.GetString(0), r.GetString(1)),
+                "SELECT sign_in, MAX(started_at) FROM agent_runs WHERE sign_in IS NOT NULL GROUP BY sign_in"))
+            {
+                result[name] = Db.ParseStamp(at);
+            }
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // No run was recorded yet: the table is created with the first one.
         }
 
         return result;

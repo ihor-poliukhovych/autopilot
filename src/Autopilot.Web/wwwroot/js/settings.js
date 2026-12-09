@@ -1,6 +1,7 @@
 import { get, put, post } from './api.js';
 import { TRUST_DEFAULT, rulesOf, defaultFor, defaultText, detectedFrom, isDetectedValue, canReset, riskWarnings, confirmGate } from './settingsrules.js';
 import { claudeAccountBlock } from './claudeaccount.js';
+import { signInsBlock } from './signins.js';
 import { h, clear, toast, busy, badge, ask } from './dom.js';
 import { importPanel } from './importpanel.js';
 import { connectAzureDevOps } from './connect.js';
@@ -358,6 +359,7 @@ export async function render({ view, key, refreshState }) {
     rare.append(notifyPanel({ url: `${base(key)}/notifications` }));
     rare.append(syncLogBlock(key));
     rare.append(claudeAccountBlock(key));
+    rare.append(signInsBlock());
     rare.append(updateBlock());
     const area = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'Advanced settings as JSON' });
     area.value = model.rawJson();

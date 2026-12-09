@@ -25,6 +25,12 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
     /// <summary>The workspace setting that holds the list as JSON.</summary>
     public const string SettingName = "claude.signIns";
 
+    /// <summary>
+    /// Set when the first sign-in was added from the UI while the default one was in use: the default sign-in then stays in
+    /// the rotation next to the added ones, so adding a sign-in never signs out the existing one (task 850).
+    /// </summary>
+    public const string IncludeDefaultSetting = "claude.signIns.includeDefault";
+
     /// <summary>The added sign-ins only, in the order they were added.</summary>
     public IReadOnlyList<ClaudeSignIn> Configured()
     {
@@ -43,8 +49,29 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
         }
     }
 
-    /// <summary>The sign-ins in use: the added ones, or the default one when none was added.</summary>
-    public IReadOnlyList<ClaudeSignIn> List() => Configured() is { Count: > 0 } added ? added : [ClaudeSignIn.Default];
+    /// <summary>True when the default sign-in is kept in the rotation next to the added ones.</summary>
+    public bool IncludesDefault => Configured().Count > 0 && settings.GetBool(IncludeDefaultSetting);
+
+    /// <summary>The sign-ins in use: the added ones (and the default one when it was kept), or the default one when none was added.</summary>
+    public IReadOnlyList<ClaudeSignIn> List() => Configured() is { Count: > 0 } added
+        ? (settings.GetBool(IncludeDefaultSetting) ? [ClaudeSignIn.Default, .. added] : added)
+        : [ClaudeSignIn.Default];
+
+    /// <summary>
+    /// Adds a sign-in the way the UI does: when none was added yet, the default sign-in stays in the rotation, so the login that
+    /// works now is not dropped. Same checks and errors as <see cref="Add"/>.
+    /// </summary>
+    public ClaudeSignIn AddKeepingDefault(string name, string configFolder)
+    {
+        var first = Configured().Count == 0;
+        var added = Add(name, configFolder);
+        if (first)
+        {
+            settings.Set(IncludeDefaultSetting, "true");
+        }
+
+        return added;
+    }
 
     /// <summary>Adds a sign-in with its own config folder. Throws <see cref="ArgumentException"/> with a sentence a person can act on.</summary>
     public ClaudeSignIn Add(string name, string configFolder)
@@ -95,6 +122,7 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
         if (current.Count == 0)
         {
             settings.Remove(SettingName);
+            settings.Remove(IncludeDefaultSetting);
         }
         else
         {
@@ -103,6 +131,9 @@ public sealed partial class ClaudeSignIns(WorkspaceSettings settings)
 
         return true;
     }
+
+    /// <summary>True when the text is a valid sign-in name (the rule of <see cref="Add"/>).</summary>
+    public static bool IsValidName(string? name) => NamePattern().IsMatch(name ?? string.Empty);
 
     private static bool SameFolder(string? a, string b) =>
         string.Equals(a, b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
