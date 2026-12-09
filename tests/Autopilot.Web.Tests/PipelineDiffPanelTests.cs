@@ -117,7 +117,7 @@ public sealed class PipelineDiffPanelTests
         // the whole page: render, then (non-forced) refreshes, with a fake server
         const tick = () => new Promise(r => setTimeout(r, 0));
         const serve = hasSystemDiff => {
-          globalThis.fakeGet = async url => url.includes('/diff') ? scoped(null) : (url.endsWith('/tasks')
+          globalThis.fakeGet = async url => url.includes('state=closed') ? { items: [], total: 0, cards: {} } : url.includes('/diff') ? scoped(null) : (url.endsWith('/tasks')
             ? { items: [{ id: 7, title: 't', lastRun: { id: 'r9' } }], cards: { 7: { detail: { meta: [], result: '-', note: '-' }, stages: [], dots: dots('done'), hasSystemDiff } } }
             : { jobs: [], status: { busy: false } });
         };
