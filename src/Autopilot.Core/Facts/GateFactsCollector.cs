@@ -44,6 +44,21 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         ["UseSharedCompilation"] = "false",
     };
 
+    /// <summary>Starts the build and test commands when <c>sandbox.runAs</c> is not set. Null: the current user (<see cref="DefaultProcessLauncher"/>).</summary>
+    public IProcessLauncher? Launcher { get; init; }
+
+    /// <summary>Makes the launcher for <c>sandbox.runAs</c> (the account name). Null: <see cref="RunAsProcessLauncher"/> with Windows Credential Manager.</summary>
+    public Func<string, IProcessLauncher>? RunAsLauncherFactory { get; init; }
+
+    private IProcessLauncher CommandLauncher =>
+        config.Sandbox?.RunAs is { } account && !string.IsNullOrWhiteSpace(account)
+            ? (RunAsLauncherFactory ?? (name => new RunAsProcessLauncher(name, new CredentialStore())))(account)
+            : Launcher ?? DefaultProcessLauncher.Instance;
+
+    /// <summary>Runs one build or test command through the launcher the project's sandbox setting picks.</summary>
+    private Task<ProcessResult> Shell(string command, string workingDirectory, CancellationToken ct) =>
+        CommandLauncher.RunShellAsync(new ShellLaunch(command, workingDirectory, CommandTimeout, CommandEnvironment, config.PassEnvironment), ct);
+
     public async Task<GateInput> CollectAsync(string workItemId, string baseCommit, string headCommit, Evidence evidence, CancellationToken ct)
     {
         var changes = await git.GetChangesAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
@@ -203,7 +218,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             }
 
             log.AppendLine($"== gate-basetests: {config.Commands.Build}");
-            var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
+            var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, build);
             if (!build.Succeeded)
             {
@@ -219,7 +234,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             var command = TrxTestCounts.WithTrxLogger($"{plain} --filter \"{filter}\"", results)!;
             log.AppendLine($"== gate-basetests: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
-            var test = await Tracked("gate-basetests", "test", command, () => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
+            var test = await Tracked("gate-basetests", "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
             if (test.TimedOut)
             {
@@ -583,7 +598,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             }
 
             log.AppendLine($"== {label} ({commit[..Math.Min(12, commit.Length)]}): {config.Commands.Build}");
-            var build = await Tracked(label, "build", config.Commands.Build, () => ShellRunner.RunAsync(config.Commands.Build, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
+            var build = await Tracked(label, "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, build);
             if (!build.Succeeded)
             {
@@ -598,7 +613,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 {
                     var extraCommand = BuildCoverage.BuildCommandFor(config.Commands.Build, project);
                     log.AppendLine($"== {label}: {project} is not covered by the configured build, building it: {extraCommand}");
-                    var extraBuild = await Tracked(label, "build", extraCommand, () => ShellRunner.RunAsync(extraCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
+                    var extraBuild = await Tracked(label, "build", extraCommand, () => Shell(extraCommand, path, ct), Outcome).ConfigureAwait(false);
                     AppendLog(log, extraBuild);
                     if (!extraBuild.Succeeded)
                     {
@@ -647,7 +662,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var started = DateTime.UtcNow.AddSeconds(-2);
                 // Report files already in the checkout (committed to the repo) are not this run's result.
                 var before = TestReportCounts.Snapshot(path, config.Gate.TestReport ?? new TestReportConfig());
-                var test = await Tracked(label, "test", testCommand, () => ShellRunner.RunAsync(testCommand, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
+                var test = await Tracked(label, "test", testCommand, () => Shell(testCommand, path, ct), Outcome).ConfigureAwait(false);
                 AppendLog(log, test);
                 if (test.TimedOut)
                 {
@@ -772,7 +787,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     }
 
     private Func<string, CancellationToken, Task<ProcessResult>> InCheckout(string path) =>
-        (command, ct) => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment);
+        (command, ct) => Shell(command, path, ct);
 
     /// <summary>
     /// The plan for the checks after a slice or a resolved conflict (ADR 0071): the gate's selection, with the same fallbacks to the
@@ -869,7 +884,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project), folder)!;
             log.AppendLine($"== {label}: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
-            var test = await Tracked(label, "test", command, () => ShellRunner.RunAsync(command, path, CommandTimeout, CommandEnvironment, ct, config.PassEnvironment), Outcome).ConfigureAwait(false);
+            var test = await Tracked(label, "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, test);
             last = test;
             if (test.TimedOut)

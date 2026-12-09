@@ -353,6 +353,11 @@ public static class ConfigLoader
 
         ValidateSecondOpinion(config, problems);
 
+        if (config.Sandbox?.RunAs is { } runAs && string.IsNullOrWhiteSpace(runAs))
+        {
+            problems.Add("sandbox.runAs is empty. Name a Windows account such as \"agent\", or remove the key to run as the current user.");
+        }
+
         foreach (var name in config.PassEnvironment ?? [])
         {
             if (string.IsNullOrWhiteSpace(name))
