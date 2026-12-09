@@ -184,7 +184,6 @@ export function sortItems(items, mode, jobs = new Map(), cards = {}) {
 
 const CLOSED = 'closed';
 const NO_OPEN_TASKS = 'No open tasks. Choose State closed or All to see finished ones.';
-const DEFAULT_STATE = 'open';
 
 /** The open read with the closed items of the State filter (task 927) after it; the open cards win over a closed one of the same id. */
 export function withClosed(open, closed) {
@@ -984,9 +983,9 @@ export async function render({ view, key, rest, go }) {
   const sort = { mode: readSort(key) };
   let colSort = readColumnSort(key); // { key, dir } from a column header, or null for the activity order
   let order = null; // row order; null means "sort on the next load" (page load or a column header)
-  const picks = { state: [DEFAULT_STATE], step: [], next: [], label: [], owner: [] };
+  const picks = { state: [], step: [], next: [], label: [], owner: [] };
   let query = '';
-  // Closed items are read when State is closed or All (nothing chosen); the default is "open" only.
+  // Closed items are read when State is closed or All (nothing chosen); the default is All, so the closed read happens on the first load.
   const wantsClosed = () => !picks.state.length || picks.state.includes(CLOSED);
   // The list painter of the latest read: the chips, the search and the toggle live on past the read that made them, so they call this one.
   let repaint = () => {};
@@ -994,7 +993,7 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    // Closed work items are read only when the State filter asks for them (task 927): the default read stays the open items.
+    // Closed work items are read when the State filter asks for them (task 927): All, the default, and closed.
     const [open, runs, inbox, poolStatus, closed] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
       get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null),
       wantsClosed() ? get(`${base(key)}/tasks?state=closed`) : null, selected ? loadSteps(selected) : null]);
@@ -1143,10 +1142,10 @@ export async function render({ view, key, rest, go }) {
     };
     const clearAll = () => {
       const wasClosed = wantsClosed();
-      for (const name of Object.keys(picks)) { picks[name] = name === 'state' ? [DEFAULT_STATE] : []; ui.chips[name].choose(picks[name]); }
+      for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose(picks[name]); }
       query = ''; ui.search.value = '';
       if (filters.running) { filters.running = false; saveRunning(key, false); }
-      if (wasClosed) { order = null; load().catch(e => toast(e.message, true)); } else repaint();
+      if (wasClosed !== wantsClosed()) { order = null; load().catch(e => toast(e.message, true)); } else repaint();
       ui.filterBar.replaceWith(ui.filterBar = filtersRow());
     };
     const filtersRow = () => h('div', { class: 'filters pipeline-filters', role: 'group', 'aria-label': 'Filters' },

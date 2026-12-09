@@ -73,6 +73,7 @@ public sealed class LiveIndicatorTests
         const card = { dots: [], stages: [], detail: { meta: [], result: '-', note: '-' }, outsideAutopilot: false, labels: [] };
         export let reads = 0;
         export const get = async url => {
+          if (url.includes('state=closed')) return { items: [], total: 0, cards: {} };
           if (url.endsWith('/tasks')) { reads++; return { items, cards: Object.fromEntries(items.map(i => [i.id, card])), localTasks: true }; }
           if (url.endsWith('/runs')) return { jobs: [], status: { busy: false } };
           return { log: [], cost: { rows: [] }, stages: [], live: false, questions: [] };
