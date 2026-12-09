@@ -95,6 +95,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             WaitStarted = before.WaitStarted,
             TestNamesBefore = before.TestNames,
             TestNamesAfter = after.TestNames,
+            ReportedTestsAfter = after.Counts.Reported,
             FailedTestsBefore = before.Counts.FailedNames,
             FailedTestsAfter = after.Counts.FailedNames,
             // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.

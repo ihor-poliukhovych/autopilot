@@ -51,6 +51,12 @@ public sealed record TestFacts(
     /// <summary>The full names of the tests that ran on the branch; null when they could not be read.</summary>
     public IReadOnlyList<string>? TestNamesAfter { get; init; }
 
+    /// <summary>
+    /// The tests of the branch's Jest or Vitest report with status; null when the report has none. Used only to match
+    /// the acceptance tests the reviewer cited by their test name (not by the added and removed test rules).
+    /// </summary>
+    public IReadOnlyList<Facts.ReportedTest>? ReportedTestsAfter { get; init; }
+
     /// <summary>The tests that failed on the base; null when their names are unknown.</summary>
     public IReadOnlyList<string>? FailedTestsBefore { get; init; }
 

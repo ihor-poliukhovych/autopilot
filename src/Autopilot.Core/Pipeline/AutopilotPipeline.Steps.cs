@@ -841,10 +841,11 @@ public sealed partial class AutopilotPipeline
                 await RunCheckpoint.UpdateAsync(run.RunFolder, c => c.ImplementedHead is null ? c : c with { ImplementedHead = head }, ct).ConfigureAwait(false);
                 var acceptanceTests = run.Triage.AcceptanceTests is { Count: > 0 } given ? given : Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(run.Item.Body).Items;
                 IReadOnlyList<AtResult>? atResults = null;
+                var atDiff = string.Empty;
                 if (acceptanceTests.Count > 0)
                 {
                     // The reviewer's status wins; a passed or failed whose test is in neither the diff nor the repo becomes not-covered.
-                    var atDiff = await p._git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
+                    atDiff = await p._git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
                     atResults = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree));
                 }
 
@@ -884,6 +885,18 @@ public sealed partial class AutopilotPipeline
                         }
 
                         progress.Note("gate commands ended");
+                        // The gate's own report names the tests that ran: an acceptance test cited by its Jest title is covered by it.
+                        if (atResults is not null && atResults.Any(r => r.Status == AtStatus.NotCovered) && input.Tests.ReportedTestsAfter is { Count: > 0 } ran)
+                        {
+                            var again = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree), ran);
+                            if (again is not null && !again.SequenceEqual(atResults))
+                            {
+                                atResults = again;
+                                evidence = evidence with { AcceptanceTestResults = again };
+                                input = input with { Evidence = evidence };
+                            }
+                        }
+
                         await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
                         p.RecordGateWait(id, input.Tests);
                         if (input.Tests.TestsCutOff && (await RunCheckpoint.LoadAsync(run.RunFolder, ct).ConfigureAwait(false))?.GateCutOffs is 0)
