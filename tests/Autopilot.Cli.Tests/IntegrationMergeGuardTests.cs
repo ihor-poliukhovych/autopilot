@@ -39,10 +39,19 @@ public sealed class IntegrationMergeGuardTests : IDisposable
     }
 
     /// <summary>A fake git/gh: the PR head is the integration branch tip (as if pushed), and every call is recorded.</summary>
-    private static Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> Fake(TestRepo repo, List<IReadOnlyList<string>> calls, int mergeExit = 0) =>
+    private static Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> Fake(TestRepo repo, List<IReadOnlyList<string>> calls, int mergeExit = 0, bool draft = false, int readyExit = 0) =>
         async (file, args, _) =>
         {
             calls.Add([file, .. args]);
+            if (file == "gh" && args[0] == "pr" && args[1] == "view" && args.Contains("isDraft"))
+            {
+                return new ProcessResult(0, draft ? "true\n" : "false\n", string.Empty, string.Empty, false, TimeSpan.Zero);
+            }
+
+            if (file == "gh" && args[0] == "pr" && args[1] == "ready")
+            {
+                return new ProcessResult(readyExit, string.Empty, readyExit == 0 ? string.Empty : "not allowed", string.Empty, false, TimeSpan.Zero);
+            }
             if (file == "gh" && args[0] == "pr" && args[1] == "view")
             {
                 var tip = (await repo.GitAsync("rev-parse", "refs/heads/integration/night")).Trim();
@@ -155,6 +164,71 @@ public sealed class IntegrationMergeGuardTests : IDisposable
         Assert.Contains(expected, body, StringComparison.Ordinal);
         Assert.Contains("A person still merges.", body, StringComparison.Ordinal);
         Assert.Contains("--draft", create);
+    }
+
+    private static bool IsGhReady(IReadOnlyList<string> call) => call.Count > 2 && call[0] == "gh" && call[1] == "pr" && call[2] == "ready";
+
+    [Fact]
+    public async Task Merging_a_draft_final_pr_at_the_reviewed_head_marks_it_ready_and_then_merges()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, _, _) = await OpenedFinalPrAsync(repo);
+        var calls = new List<IReadOnlyList<string>>();
+        var run = Fake(repo, calls, draft: true);
+        await service.RecordReviewAsync(run, default);
+
+        var result = await service.MergeFinalPrAsync(run, default);
+
+        Assert.True(result.Merged, result.Message);
+        var ready = calls.FindIndex(c => IsGhReady(c));
+        var merge = calls.FindIndex(c => IsGhMerge(c));
+        Assert.True(ready >= 0 && merge > ready, "gh pr ready must run before gh pr merge");
+        Assert.Contains("--match-head-commit", calls[merge]);
+    }
+
+    [Fact]
+    public async Task A_final_pr_that_is_already_ready_is_not_marked_ready_again()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, calls, run) = await OpenedFinalPrAsync(repo);
+        await service.RecordReviewAsync(run, default);
+
+        Assert.True((await service.MergeFinalPrAsync(run, default)).Merged);
+        Assert.DoesNotContain(calls, IsGhReady);
+    }
+
+    [Fact]
+    public async Task A_moved_head_is_refused_before_the_draft_is_marked_ready()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, _, _) = await OpenedFinalPrAsync(repo);
+        var calls = new List<IReadOnlyList<string>>();
+        var run = Fake(repo, calls, draft: true);
+        await service.RecordReviewAsync(run, default);
+        await TaskBranchAsync(repo, "autopilot/8", "src/eight.cs", "class Eight {}\n");
+        Assert.True((await service.MergeAsync("8", "autopilot/8", default)).Merged);
+
+        var result = await service.MergeFinalPrAsync(run, default);
+
+        Assert.False(result.Merged);
+        Assert.DoesNotContain(calls, IsGhReady);
+        Assert.DoesNotContain(calls, IsGhMerge);
+    }
+
+    [Fact]
+    public async Task When_gh_pr_ready_fails_the_message_tells_the_person_to_run_it_and_nothing_is_merged()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var (service, _, _) = await OpenedFinalPrAsync(repo);
+        var calls = new List<IReadOnlyList<string>>();
+        var run = Fake(repo, calls, draft: true, readyExit: 1);
+        await service.RecordReviewAsync(run, default);
+
+        var result = await service.MergeFinalPrAsync(run, default);
+
+        Assert.False(result.Merged);
+        Assert.Contains("gh pr ready https://example.test/pr/9", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(calls, IsGhMerge);
     }
 
     [Fact]

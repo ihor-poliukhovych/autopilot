@@ -535,9 +535,10 @@ With `integration.enabled` (the default) the pool does not send each task to the
    frees the other agents sooner.
 4. When you are ready, `autopilot pool integration pr` (or the button on the Pool page) pushes the
    integration branch and opens one **draft** PR into the base branch with the `gh` program. You
-   mark it ready, run `autopilot pool integration review` (records and prints the head commit you
-   review) and then `autopilot pool integration merge`, which merges only at that commit and refuses
-   when the branch changed since (see [GATE.md](GATE.md)).
+   run `autopilot pool integration review` (records and prints the head commit you
+   review) and then `autopilot pool integration merge`, which checks the head is still that commit
+   (it refuses when the branch changed since), marks the draft ready with `gh pr ready` and merges only at that commit
+   (if `gh pr ready` fails, run it yourself and merge again) (see [GATE.md](GATE.md)).
 
 The pool refuses to use the base branch, `main` or `master` as the integration branch, and it never
 marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
