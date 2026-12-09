@@ -1433,7 +1433,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             {
                 // Work an earlier attempt left on the branch (a "not finished" commit of this slice) counts when the build and tests above pass (D-069).
                 var onBranch = (number == first && retry is not null)
-                    || await _git.HasCommitMessageAsync(branch, "^" + Regex.Escape(step.Label) + @" \(not finished", ct).ConfigureAwait(false);
+                    || await _git.HasCommitMessageAsync(branch, "^" + Regex.Escape(NamingTemplates.OneLine(step.Label)) + @" \(not finished", ct).ConfigureAwait(false);
                 if (!onBranch)
                 {
                     // Nothing left to do is not a failure when the implementer says so with evidence that code re-checks, and the
@@ -1786,16 +1786,18 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     /// <summary>
-    /// The commit of one slice: the task's commit message with the slice label in its body and, when the slice is done
-    /// (its build and tests pass), the <see cref="SliceMarker"/> line a retry looks for.
+    /// The commit of one slice: the first line from the slice title, the task title and the slice label in the body and,
+    /// when the slice is done (its build and tests pass), the <see cref="SliceMarker"/> line a retry looks for.
     /// </summary>
     private string SliceCommitMessage(WorkItem item, PromptLibrary.SliceStep step, bool done, SliceAlreadyDone? alreadyDone = null)
     {
-        var message = NamingTemplates.Commit(_config, item, 1);
+        var message = NamingTemplates.SliceCommit(_config, item, step.Plan[step.Number - 1].Title);
         var split = message.IndexOf("\n\n", StringComparison.Ordinal);
         var header = split >= 0 ? message[..split] : message;
         var footer = split >= 0 ? message[(split + 2)..] + "\n" : string.Empty;
-        var body = done ? step.Label : $"{step.Label} (not finished: the run or its build and tests failed)";
+        // One line each: a retry searches for the label at the start of a line.
+        var label = NamingTemplates.OneLine(step.Label);
+        var body = $"Task: {NamingTemplates.OneLine(item.Title)}\n\n{label}{(done ? string.Empty : " (not finished: the run or its build and tests failed)")}";
         if (alreadyDone is not null)
         {
             body += $"\n\nAlready done by an earlier slice, no changes: {string.Join(", ", alreadyDone.Evidence.Take(MaxEvidenceShown).Select(e => $"{e.File}:{e.Line}"))}";

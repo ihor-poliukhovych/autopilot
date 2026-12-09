@@ -41,6 +41,33 @@ public static class NamingTemplates
         return Render(config.CommitTemplate, item, round == 1 ? OneLine(item.Title) : ReviewSubject);
     }
 
+    /// <summary>
+    /// The message of a slice commit. Its first line comes from the slice title (<c>{subject}</c> in a
+    /// <c>commitTemplate</c>), else from the task title when the slice has none, and is never longer than
+    /// <see cref="CommitMessages.MaxFirstLine"/>.
+    /// </summary>
+    public static string SliceCommit(AutopilotConfig config, WorkItem item, string? sliceTitle)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(item);
+        // Every run of white space, line breaks included, becomes one space.
+        var title = string.Join(' ', (sliceTitle ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        if (title.Length == 0)
+        {
+            title = OneLine(item.Title);
+        }
+
+        if (string.IsNullOrWhiteSpace(config.CommitTemplate))
+        {
+            return CommitMessages.Slice(config.CommitStyle, item, title);
+        }
+
+        var room = CommitMessages.MaxFirstLine - Render(config.CommitTemplate, item, string.Empty).Split('\n')[0].Length;
+        var lines = Render(config.CommitTemplate, item, room > 0 ? CommitMessages.CutAtWord(title, room) : title).Split('\n');
+        lines[0] = CommitMessages.CutAtWord(lines[0].TrimEnd('\r'), CommitMessages.MaxFirstLine);
+        return string.Join('\n', lines);
+    }
+
     public static string PullRequestTitle(AutopilotConfig config, WorkItem item)
     {
         ArgumentNullException.ThrowIfNull(config);
@@ -182,6 +209,6 @@ public static class NamingTemplates
         return problems;
     }
 
-    private static string OneLine(string? text) =>
+    internal static string OneLine(string? text) =>
         string.Join(' ', (text ?? string.Empty).Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
 }

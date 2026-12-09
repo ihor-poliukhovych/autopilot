@@ -31,6 +31,30 @@ public static class CommitMessages
         return Message(style, item.Id, TypeFor(item.Labels), ScopeFor(item.Labels), title, fit: true);
     }
 
+    /// <summary>
+    /// The message of a slice commit: like round 1 of <see cref="Build"/>, with the first line made from
+    /// <paramref name="title"/> (one line, the slice's title). The plain style is cut to <see cref="MaxFirstLine"/> too.
+    /// </summary>
+    public static string Slice(string? style, WorkItem item, string title)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        return IsPlain(style)
+            ? CutAtWord($"{item.Id}: {title}", MaxFirstLine)
+            : Message(style, item.Id, TypeFor(item.Labels), ScopeFor(item.Labels), title, fit: true);
+    }
+
+    /// <summary>A line no longer than <paramref name="max"/>, cut at a word when one is near enough.</summary>
+    internal static string CutAtWord(string line, int max)
+    {
+        if (line.Length <= max)
+        {
+            return line;
+        }
+
+        var cut = line.LastIndexOf(' ', max);
+        return (cut >= max / 2 ? line[..cut] : line[..max]).TrimEnd(' ', '.', ',', ';', ':', '-', '(', '[');
+    }
+
     /// <summary>The message of the commit that keeps what an agent had not committed when its run stopped.</summary>
     public static string Unfinished(string? style, string workItemId) =>
         IsPlain(style) ? $"{workItemId}: save unfinished work" : Message(style, workItemId, "chore", null, "save unfinished work", fit: false);
@@ -148,13 +172,7 @@ public static class CommitMessages
         }
 
         line = start < line.Length ? char.ToLowerInvariant(line[start]) + line[(start + 1)..] : "update";
-        if (line.Length > max)
-        {
-            var cut = line.LastIndexOf(' ', max);
-            line = cut >= max / 2 ? line[..cut] : line[..max];
-        }
-
-        line = line.TrimEnd(' ', '.', ',', ';', ':', '-', '(', '[');
+        line = CutAtWord(line, max).TrimEnd(' ', '.', ',', ';', ':', '-', '(', '[');
         return line.Length == 0 ? "update" : line;
     }
 

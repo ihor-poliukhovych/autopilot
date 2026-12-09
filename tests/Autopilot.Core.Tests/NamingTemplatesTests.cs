@@ -116,6 +116,35 @@ public sealed class NamingTemplatesTests
         Assert.Equal("feat: address review findings #185", NamingTemplates.Commit(config, Item(), 2));
     }
 
+    /// <summary>The slice title makes the first line in every style; a multi-line one becomes one line, an empty one falls back.</summary>
+    [Theory]
+    [InlineData("id-conventional", null, "Add the\r\n list ", "#185 fix(core): add the list")]
+    [InlineData("conventional", null, "Add the list", "fix(core): add the list\n\nRefs: #185")]
+    [InlineData("plain", null, "Add the list", "185: Add the list")]
+    [InlineData("plain", null, "  \n ", "185: Fix the parser")]
+    [InlineData("id-conventional", null, "", "#185 fix(core): fix the parser")]
+    [InlineData("plain", "#{id} {subject}", "Add the list", "#185 Add the list")]
+    public void Slice_commit_first_line_comes_from_the_slice_title(string style, string? template, string slice, string expected)
+    {
+        var config = new AutopilotConfig { CommitStyle = style, CommitTemplate = template };
+        Assert.Equal(expected, NamingTemplates.SliceCommit(config, Item("Fix the parser", "bug", "scope:core"), slice));
+    }
+
+    [Theory]
+    [InlineData("id-conventional", null)]
+    [InlineData("conventional", null)]
+    [InlineData("plain", null)]
+    [InlineData("plain", "{type}: {subject} (#{id})")]
+    public void Slice_commit_first_line_is_cut_at_a_word(string style, string? template)
+    {
+        var config = new AutopilotConfig { CommitStyle = style, CommitTemplate = template };
+        var first = NamingTemplates.SliceCommit(config, Item(), string.Join(' ', Enumerable.Repeat("words", 30))).Split('\n')[0];
+
+        Assert.True(first.Length <= CommitMessages.MaxFirstLine, first);
+        Assert.Contains("ords words", first, StringComparison.Ordinal);
+        Assert.EndsWith(template is null ? "words" : "words (#185)", first, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Pull_request_title_override_renders_the_template_over_the_commit_style()
     {

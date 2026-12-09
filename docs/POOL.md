@@ -218,6 +218,8 @@ its verdict, an ordered list of 2 to 6 slices, each with a `title` and a `descri
   and test commands; the next slice starts only when both pass. A `dotnet test` run that fails on 10 tests
   or fewer runs those tests once more, alone, as the gate does; when they pass, the check passes and the run
   log names them as flaky (D-061). The check after a fix (the green-test step) does the same.
+  The first line of a slice commit is made from the slice title in the project's commit style (`{subject}` of a
+  `commitTemplate`); the task title is in the body.
 - **One review, one gate, one merge.** The reviewer reads the whole change after the last slice, or
   after each slice when `reviewEachSlice` is `true`. Then the task gets exactly one gate and one merge. A slice is
   committed before its review. A review or fix that a stop or a usage limit interrupted is not lost: without an
