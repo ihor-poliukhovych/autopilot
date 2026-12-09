@@ -310,6 +310,72 @@ public sealed class ReleaseRunTests : IDisposable
         Assert.Null(IntegrationService.ForRelease(_workspace, "demo", git, config, worktrees, "C"));
     }
 
+    [Theory]
+    [InlineData("M", "main")]
+    [InlineData("O", " origin/main ")]
+    [InlineData("D", "release/b")]
+    public async Task The_final_pr_of_a_release_is_refused_for_the_main_branch_or_another_releases_branch(string name, string branch)
+    {
+        var config = new AutopilotConfig
+        {
+            Releases = new ReleasesConfig { Items = [.. Releases.Items, new ReleaseConfig { Name = name, Branch = branch }] },
+        };
+        var service = IntegrationService.ForRelease(_workspace, "demo", new GitClient(_dir), config, Path.Combine(_dir, "wt4"), name)!;
+        var commands = new List<string>();
+        Task<ProcessResult> Run(string file, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            commands.Add(file);
+            return Task.FromResult(new ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+        }
+
+        Assert.True(service.IsReleaseScoped);
+        await Assert.ThrowsAsync<GitException>(() => service.OpenFinalPrAsync(Run, CancellationToken.None));
+        await Assert.ThrowsAsync<GitException>(() => service.MergeFinalPrAsync(Run, CancellationToken.None));
+        Assert.Empty(commands);
+    }
+
+    [Theory]
+    [InlineData("version 2 final")]
+    [InlineData("team/v2//x/")]
+    [InlineData("1..2...3")]
+    [InlineData("a~b^c:d")]
+    [InlineData("Überraschung-é")]
+    [InlineData("v1.lock")]
+    [InlineData("v1.lock.lock.")]
+    [InlineData(".hidden@{1}")]
+    public async Task The_branch_name_of_any_release_name_is_accepted_by_git(string name)
+    {
+        Directory.CreateDirectory(_dir);
+
+        await GitAsync(_dir, "check-ref-format", "--branch", IntegrationService.ReleaseBranchName(name, _clock.GetUtcNow()));
+    }
+
+    [Theory]
+    [InlineData("///")]
+    [InlineData("...")]
+    public void A_release_name_with_nothing_safe_in_it_gets_the_fallback(string name) =>
+        Assert.EndsWith("-release-release", IntegrationService.ReleaseBranchName(name, _clock.GetUtcNow()), StringComparison.Ordinal);
+
+    [Fact]
+    public void A_workspace_with_only_the_old_integration_row_keeps_it_as_the_branch_without_a_release()
+    {
+        using (var connection = _workspace.Open())
+        {
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ('demo', 'integration/old', 'main', '2026-12-01T00:00:00Z')";
+            command.ExecuteNonQuery();
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pool_integration_release'";
+            Assert.Equal(0L, command.ExecuteScalar());
+        }
+
+        foreach (var name in new[] { null, "none" })
+        {
+            var service = IntegrationService.ForRelease(_workspace, "demo", new GitClient(_dir), new AutopilotConfig(), Path.Combine(_dir, "wt5"), name)!;
+            Assert.False(service.IsReleaseScoped);
+            Assert.Equal("integration/old", service.CurrentBranch());
+        }
+    }
+
     [Fact]
     public async Task A_second_start_reuses_the_stored_branch_of_the_release()
     {

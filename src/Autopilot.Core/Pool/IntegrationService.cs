@@ -155,7 +155,24 @@ public sealed class IntegrationService(
     /// <summary>The name of a release's integration branch: <c>integration/&lt;date&gt;-release-&lt;name&gt;</c>.</summary>
     public static string ReleaseBranchName(string releaseName, DateTimeOffset now)
     {
-        var safe = new string([.. releaseName.Trim().Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '-')]).Trim('.', '-');
+        var safe = new string([.. releaseName.Trim().Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-' ? c : '-')]);
+        // The other rules of git check-ref-format: no "..", no "." at the end, no ".lock" ending.
+        while (safe.Contains("..", StringComparison.Ordinal))
+        {
+            safe = safe.Replace("..", "-", StringComparison.Ordinal);
+        }
+
+        safe = safe.Trim('.', '-');
+        while (safe.EndsWith(".lock", StringComparison.Ordinal))
+        {
+            safe = safe[..^".lock".Length].Trim('.', '-');
+        }
+
+        if (safe.Length == 0)
+        {
+            safe = "release";
+        }
+
         return IntegrationConfig.BranchPrefix + now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "-release-" + safe;
     }
 
@@ -998,6 +1015,7 @@ public sealed class IntegrationService(
     /// </summary>
     public async Task<string> OpenFinalPrAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run, CancellationToken ct)
     {
+        GuardFinalPrTarget();
         var info = Info();
         if (info.Branch is null || info.Merges.Count == 0)
         {
@@ -1075,10 +1093,11 @@ public sealed class IntegrationService(
     /// </summary>
     public async Task<FinalMergeResult> MergeFinalPrAsync(Func<string, IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run, CancellationToken ct)
     {
+        GuardFinalPrTarget();
         var info = Info();
         if (info.Branch is null)
         {
-            return new FinalMergeResult(false, "There is no integration branch yet, so there is nothing to merge.");
+            return new FinalMergeResult(false,"There is no integration branch yet, so there is nothing to merge.");
         }
 
         Guard(info.Branch);
@@ -1142,6 +1161,38 @@ public sealed class IntegrationService(
         if (!branch.StartsWith(IntegrationConfig.BranchPrefix, StringComparison.Ordinal) || IsProtected(branch))
         {
             throw new GitException($"\"{branch}\" cannot be the integration branch. It must look like integration/<name> and never be the base branch.");
+        }
+    }
+
+    /// <summary>
+    /// The final PR of a release goes into that release's own branch: never into the project's main branch, and never into
+    /// the branch of another release.
+    /// </summary>
+    private void GuardFinalPrTarget()
+    {
+        if (!IsReleaseScoped)
+        {
+            return;
+        }
+
+        static string Plain(string branch)
+        {
+            var name = branch.Trim();
+            return name.StartsWith("origin/", StringComparison.Ordinal) ? name["origin/".Length..] : name;
+        }
+
+        var target = Plain(BaseBranch);
+        if (string.Equals(target, Plain(config.BaseBranch), StringComparison.Ordinal))
+        {
+            throw new GitException($"The branch of release \"{Release}\" is the main branch \"{config.BaseBranch}\", so no final PR is opened or merged. Give the release its own branch in the settings.");
+        }
+
+        var other = config.Releases.Items.FirstOrDefault(r =>
+            !string.Equals(r.Name.Trim(), Release, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Plain(r.Branch), target, StringComparison.Ordinal));
+        if (other is not null)
+        {
+            throw new GitException($"The branch \"{BaseBranch}\" of release \"{Release}\" is also the branch of release \"{other.Name}\", so no final PR is opened or merged. Give each release its own branch in the settings.");
         }
     }
 
