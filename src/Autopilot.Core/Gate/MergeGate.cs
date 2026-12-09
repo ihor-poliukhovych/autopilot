@@ -163,7 +163,21 @@ public static class MergeGate
 
             if (!tests.TestsSucceeded)
             {
-                findings.Add(new("tests.pass", "Tests failed on a clean checkout of the branch. See the gate log."));
+                // Tests that fail on the base too are not the change's failures (ADR 0130).
+                if (SplitFailures(tests) is { OnBase.Count: > 0 } split)
+                {
+                    warnings.Add(new(BaseFailingRule,
+                        $"{split.OnBase.Count} test(s) fail on the branch and on the base, so they do not reject the change: {string.Join(", ", split.OnBase)}."));
+                    if (split.New.Count > 0)
+                    {
+                        findings.Add(new("tests.pass",
+                            $"Tests failed on a clean checkout of the branch that do not fail on the base: {string.Join(", ", split.New)}. See the gate log."));
+                    }
+                }
+                else
+                {
+                    findings.Add(new("tests.pass", "Tests failed on a clean checkout of the branch. See the gate log."));
+                }
             }
 
             if (!tests.TestCountsKnown)
@@ -310,6 +324,26 @@ public static class MergeGate
         return delta.Earlier.FirstOrDefault(r => r.Review.Verdict != Core.ReviewVerdict.Approve) is { } open
             ? new(ReviewRule, $"The review read only the part since an earlier head, and the earlier review of {open.Head} said {open.Review.Verdict}, not Approve.")
             : null;
+    }
+
+    /// <summary>The rule id of the warning about tests that fail on the base as well.</summary>
+    public const string BaseFailingRule = "tests.base-failing";
+
+    /// <summary>The failed tests of the branch: those the base does not have, and those it has too.</summary>
+    public sealed record FailureSplit(IReadOnlyList<string> New, IReadOnlyList<string> OnBase);
+
+    /// <summary>Null when no comparison can be made: no build, the failed names of a side are unknown, or the branch names none.</summary>
+    public static FailureSplit? SplitFailures(TestFacts tests)
+    {
+        ArgumentNullException.ThrowIfNull(tests);
+        if (!tests.BuildSucceeded || tests.FailedTestsBefore is not { } before || tests.FailedTestsAfter is not { Count: > 0 } after)
+        {
+            return null;
+        }
+
+        var onBase = new HashSet<string>(before, StringComparer.Ordinal);
+        var failed = after.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        return new FailureSplit([.. failed.Where(n => !onBase.Contains(n))], [.. failed.Where(onBase.Contains)]);
     }
 
     /// <summary>The rule of a branch test run that was cut off. It is not <c>tests.pass</c>: nothing failed, the run did not finish.</summary>

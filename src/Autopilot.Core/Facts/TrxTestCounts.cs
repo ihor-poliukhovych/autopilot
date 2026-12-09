@@ -17,6 +17,12 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     /// </summary>
     public IReadOnlyList<string>? Names { get; init; }
 
+    /// <summary>
+    /// The full names of the failed tests, theory arguments included, each once. Null when they are unknown (a report
+    /// without names, or failures it counts and does not name), never "none" for that.
+    /// </summary>
+    public IReadOnlyList<string>? FailedNames { get; init; }
+
     // The names are extra detail about the counts, not part of them: two results with the same counts are equal.
     public bool Equals(TrxCounts? other) =>
         other is not null && Files == other.Files && Total == other.Total && Skipped == other.Skipped && Failed == other.Failed;
@@ -33,6 +39,19 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
         }
 
         all.UnionWith(file.Names);
+    }
+
+    /// <summary><see cref="Collect"/> for the failed names; a file without failures needs none.</summary>
+    internal static void CollectFailed(SortedSet<string> all, ref bool complete, TrxCounts file)
+    {
+        if (file.FailedNames is { } names)
+        {
+            all.UnionWith(names);
+        }
+        else if (file.Failed > 0)
+        {
+            complete = false;
+        }
     }
 }
 
@@ -92,6 +111,8 @@ public static class TrxTestCounts
         int files = 0, total = 0, skipped = 0, failed = 0;
         var names = new SortedSet<string>(StringComparer.Ordinal);
         var complete = true;
+        var failedNames = new SortedSet<string>(StringComparer.Ordinal);
+        var failedComplete = true;
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -101,13 +122,18 @@ public static class TrxTestCounts
 
             var counts = ReadFile(file);
             TrxCounts.Collect(names, ref complete, counts);
+            TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
             failed += counts.Failed;
         }
 
-        return new TrxCounts(files, total, skipped, failed) { Names = complete && files > 0 ? [.. names] : null };
+        return new TrxCounts(files, total, skipped, failed)
+        {
+            Names = complete && files > 0 ? [.. names] : null,
+            FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
+        };
     }
 
     /// <summary>
@@ -219,6 +245,8 @@ public static class TrxTestCounts
         }
 
         var names = new SortedSet<string>(StringComparer.Ordinal);
+        var failedNames = new SortedSet<string>(StringComparer.Ordinal);
+        var failedResults = 0;
         foreach (var result in document.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"))
         {
             if (result.Attribute("testName")?.Value is { } name)
@@ -228,15 +256,29 @@ public static class TrxTestCounts
                 if (full.Length > 0)
                 {
                     var testId = result.Attribute("testId")?.Value;
-                    names.Add(!full.Contains('.') && testId is not null && classes.TryGetValue(testId, out var owner)
-                        ? $"{owner}.{full}"
-                        : full);
+                    var prefix = !full.Contains('.') && testId is not null && classes.TryGetValue(testId, out var owner)
+                        ? owner + "."
+                        : string.Empty;
+                    names.Add(prefix + full);
+                    if (result.Attribute("outcome")?.Value is { } outcome
+                        && (outcome.Equals("Failed", StringComparison.OrdinalIgnoreCase) || outcome.Equals("Error", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        // With the arguments: another case of a theory that fails on the base is a new failure.
+                        failedNames.Add(prefix + name.Trim());
+                        failedResults++;
+                    }
                 }
             }
         }
 
         // A file that counts tests but names none: the names are unknown, not empty.
-        return new TrxCounts(1, total, skipped, failed) { Names = names.Count > 0 || total == 0 ? [.. names] : null };
+        // A timed out or aborted test, or a counted failure without a result, cannot be named.
+        var allNamed = failedResults >= failed && (Attribute(counters, "timeout") ?? 0) == 0 && (Attribute(counters, "aborted") ?? 0) == 0;
+        return new TrxCounts(1, total, skipped, failed)
+        {
+            Names = names.Count > 0 || total == 0 ? [.. names] : null,
+            FailedNames = allNamed ? [.. failedNames] : null,
+        };
     }
 
     private static int? Attribute(XElement element, string name)

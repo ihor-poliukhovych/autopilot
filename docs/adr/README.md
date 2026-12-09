@@ -145,6 +145,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0127](0127-a-usage-limit-pauses-the-whole-pool-before-any-step-start-and-does-not-count-against-the-budget.md) | A usage limit pauses the whole pool before any step start and does not count against the budget | accepted | 2026-12-08 |
 | [0128](0128-repository-agent-files-can-be-chosen-one-by-one.md) | Repository agent files can be chosen one by one | accepted | 2026-12-08 |
 | [0129](0129-the-workspace-home-folder-is-read-into-agent-prompts-after-project-knowledge.md) | The workspace home folder is read into agent prompts after project knowledge | accepted | 2026-12-09 |
+| [0130](0130-tests-that-fail-on-the-base-too-do-not-reject-a-change.md) | Tests that fail on the base too do not reject a change | accepted | 2026-12-08 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

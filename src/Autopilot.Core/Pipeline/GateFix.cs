@@ -29,6 +29,17 @@ public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed, IR
             .ToList();
 
     /// <summary>
+    /// What the implementer is told about failed tests. When some of them fail on the base too, the log would name those
+    /// as well, so only the new failures are given; otherwise <paramref name="logTail"/>.
+    /// </summary>
+    public static string TestFailureOutput(TestFacts tests, string logTail) =>
+        MergeGate.SplitFailures(tests) is { OnBase.Count: > 0, New.Count: > 0 } split
+            ? "These tests fail on your branch and not on the base commit. Fix them (run them with --filter to see why):\n"
+                + string.Concat(split.New.Select(n => $"- {n}\n"))
+                + "Other tests already fail on the base commit. Those failures are out of scope: do not fix them and change no file for them."
+            : logTail;
+
+    /// <summary>
     /// A rejection that is only the reviewer's request for changes, a failed build or failed tests can be fixed in one round.
     /// Size, paths, risk, a deleted or skipped test, a missing triage or review and the like end the attempt as before.
     /// A gate with <paramref name="acceptanceGaps"/> gets a round for them too, even when it passed: publishing would refuse

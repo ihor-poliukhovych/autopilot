@@ -127,7 +127,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
 | `tests.build` | the branch does not build | |
-| `tests.pass` | the branch's tests fail | |
+| `tests.pass` | the branch's tests fail; tests that also fail on the base do not count (see `tests.base-failing` below) | |
 | `tests.count` | fewer tests than on the base (a warning instead, with a person's `consolidation` label: see below) | |
 | `tests.cut-off` | the branch's test run ended without complete results, for the second time in a run (see below) | |
 | `tests.skips` | tests newly skipped | |
@@ -148,6 +148,13 @@ A warning never rejects a change. It is written to the `warnings` list in `gate.
 |---|---|
 | `tests.count` | the test count is unknown, or it dropped on a task with the `consolidation` label (see below) |
 | `tests.budget` | more lines were added to test files than `gate.maxTestLinesAdded` (default 400; 0 or less turns it off). Extend existing tests instead of adding new ones |
+| `tests.base-failing` | tests that fail on the branch also fail on the base; it names them (ADR 0130) |
+
+With `tests.base-failing`, `tests.pass` names only the tests that fail on the branch and not on the base, and there is
+none when there is no such test. The gate's fix round gets only those names. The comparison uses the full test names,
+theory arguments included, and the base cache stores them. When the names are not known to be complete (an older cache
+entry, a Jest report, a counted failure without a name, an aborted run, a failed test command chained with `&&`), every
+failure counts as `tests.pass`.
 
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).

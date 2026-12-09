@@ -319,6 +319,44 @@ public class MergeGateTests
         Single(Run(Clean(tests: GoodTests() with { TestsSucceeded = false })), "tests.pass");
     }
 
+    [Theory]
+    [InlineData("A,B", "A,B", null, "A, B")] // the same failures: only a warning
+    [InlineData("A", "A,C", "C", "A")] // only the new one rejects
+    [InlineData("", "A", "A", null)] // the base passes
+    [InlineData(null, "A", "", null)] // base names unknown: as before
+    [InlineData("A", null, "", null)] // branch names unknown
+    [InlineData("A", "", "", null)] // the branch run names no failure
+    public void Tests_that_fail_on_the_base_too_do_not_reject(string? before, string? after, string? rejected, string? warned)
+    {
+        static string[]? Split(string? names) => names?.Split(',', StringSplitOptions.RemoveEmptyEntries);
+
+        var decision = Run(Clean(tests: GoodTests() with { TestsSucceeded = false, FailedTestsBefore = Split(before), FailedTestsAfter = Split(after) }));
+
+        if (rejected is null)
+        {
+            Assert.DoesNotContain("tests.pass", Rules(decision));
+        }
+        else
+        {
+            var expected = warned is null
+                ? "Tests failed on a clean checkout of the branch. See the gate log."
+                : $"Tests failed on a clean checkout of the branch that do not fail on the base: {rejected}. See the gate log.";
+            Assert.Equal(expected, Single(decision, "tests.pass").Message);
+        }
+
+        if (warned is null)
+        {
+            Assert.DoesNotContain(decision.Warnings, w => w.RuleId == "tests.base-failing");
+        }
+        else
+        {
+            Assert.EndsWith($": {warned}.", Assert.Single(decision.Warnings, w => w.RuleId == "tests.base-failing").Message, StringComparison.Ordinal);
+        }
+
+        // Base failures alone start no test fix round.
+        Assert.Equal(rejected is not null, Autopilot.Core.Pipeline.GateFix.Classify(decision, null)?.TestsFailed == true);
+    }
+
     [Fact]
     public void Dropping_test_count_is_rejected()
     {
