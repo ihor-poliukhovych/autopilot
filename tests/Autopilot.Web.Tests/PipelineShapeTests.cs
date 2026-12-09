@@ -133,4 +133,30 @@ public sealed class PipelineShapeTests
         Assert.Equal(["Pool branch", "Merged"], PipelineLiveSteps.DefaultsOf("merge", None, true));
         Assert.Equal(["Merged"], PipelineLiveSteps.DefaultsOf("merge", None, false));
     }
+
+    [Fact]
+    public void Spec_is_one_sub_step_when_it_ran_and_no_stage_when_it_did_not()
+    {
+        var skipped = new AgentRunRecord(2, "7", "run-1", AgentRunRoles.Spec, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "not a UI task");
+        var ran = PipelineLiveSteps.StagesOf([Run(1, AgentRunRoles.Spec, 0), skipped], null).Single(s => s.Id == "spec");
+        Assert.Equal(["Spec:done"], ran.SubSteps.Select(c => $"{c.Name}:{c.State}"));
+        Assert.Equal("done", ran.State);
+
+        Assert.DoesNotContain(PipelineLiveSteps.StagesOf([skipped], null), s => s.Id == "spec");
+        Assert.DoesNotContain(PipelineLiveSteps.StagesOf([], null, specApplies: false), s => s.Id == "spec");
+    }
+
+    [Fact]
+    public void Review_chips_carry_their_round_even_when_the_run_stores_none()
+    {
+        var stages = PipelineLiveSteps.StagesOf([
+            Run(1, AgentRunRoles.Implementer, 0),
+            Run(2, AgentRunRoles.Reviewer, 2),
+            Run(3, AgentRunRoles.Implementer, 4),
+            Run(4, AgentRunRoles.Reviewer, 6, ok: null),
+        ], null);
+
+        Assert.Equal([1, 2], stages.Single(s => s.Id == "review").SubSteps.Select(c => c.Round));
+        Assert.Equal([1, 2], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Round));
+    }
 }

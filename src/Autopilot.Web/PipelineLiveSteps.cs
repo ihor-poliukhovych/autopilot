@@ -101,7 +101,7 @@ public static class PipelineLiveSteps
     /// stored step runs (an older pool stores none), and "waiting to merge", which has no stored step. Verify is only
     /// listed when <paramref name="labels"/> are given: its two chips read the verified labels, and the card holds them.
     /// </summary>
-    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false)
+    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null)
     {
         shape ??= PipelineShape.Legacy;
         // Test-first when the pipeline is full and Red test was not skipped, or when a Red test ran anyway.
@@ -141,7 +141,10 @@ public static class PipelineLiveSteps
             // A review round that was followed by another implementer round of the same pipeline run asked for a fix.
             var needsFix = run.Role == AgentRunRoles.Reviewer && ordered.Skip(at + 1).Any(r => r.Role == AgentRunRoles.Implementer && r.PipelineRunId == run.PipelineRunId);
             var chip = Chip(run, implName, needsFix);
-            round = run.Role is AgentRunRoles.Implementer or AgentRunRoles.Reviewer ? run.Round ?? 1 : run.Role == AgentRunRoles.RedTest ? 1 : round;
+            // A run with no stored round is numbered by its place among the same role's runs of its pipeline run.
+            round = run.Role is AgentRunRoles.Implementer or AgentRunRoles.Reviewer
+                ? run.Round ?? ordered.Take(at).Count(r => r.Role == run.Role && r.PipelineRunId == run.PipelineRunId) + 1
+                : run.Role == AgentRunRoles.RedTest ? 1 : round;
             chip = chip with { Round = stage is Build or Review ? round : null };
             if (AttemptAware(stage))
             {
@@ -190,6 +193,9 @@ public static class PipelineLiveSteps
 
         // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
         // a new attempt starts again at the first Build chip, so the chips of an earlier attempt do not count here.
+        // A pending Build or Review chip belongs to the latest round of the Build chips so far.
+        int? PendingRound(string stage) => stage is Build or Review ? Math.Max(1, chips[Build].Select(c => c.Round ?? 1).DefaultIfEmpty(1).Max()) : null;
+
         foreach (var stage in DefaultStages)
         {
             var defaults = DefaultsOf(stage, shape, byPool, testFirst).ToList();
@@ -197,10 +203,18 @@ public static class PipelineLiveSteps
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
             var reached = list.Count == 0 ? -1 : list.Max(c => defaults.IndexOf(Slot(Base(c.Name), implName)));
             chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n))
-                .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = AttemptFor(stage) }));
+                .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = AttemptFor(stage), Round = PendingRound(stage) }));
         }
 
         chips[Verify].AddRange(VerifyChips(labels, verifyDue, shape));
+
+        // Spec is one sub-step: the run that did something, else (nothing ran) the pending default.
+        var specChips = chips[PipelineDisplaySteps.Spec];
+        var specRan = specChips.Any(c => c.State != Off && c.State != DotState.Pending);
+        if (specRan) specChips.RemoveAll(c => c.State is Off or DotState.Pending);
+        specChips.RemoveRange(Math.Min(1, specChips.Count), Math.Max(0, specChips.Count - 1));
+        specApplies ??= true;
+        var showSpec = shape.Spec && (specRan || specApplies == true && !runs.Any(r => r.Role == AgentRunRoles.Spec));
 
         // A step of Build, Review or Approve that failed and was not run again successfully (the latest chip of that name is a
         // problem) makes that step the problem step and keeps Merge pending: the work never reached the merge (task 626, owner 2 Dec).
@@ -213,12 +227,13 @@ public static class PipelineLiveSteps
         string? StateFor(string stage) =>
             chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
             : stage is Build or Review or Approve && Failed(stage) ? DotState.Problem
+            : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
             : stage == Merge && anyProblem ? DotState.Pending
             : null;
 
         // Verify reads the labels, which the caller must give; without them the card's own chips stay. A project that verifies nothing has no Verify,
         // and Spec is listed only when the project has it.
-        return ChipStages.Where(s => (s != Verify || (labels is not null && shape.HasVerify)) && (s != PipelineDisplaySteps.Spec || shape.Spec))
+        return ChipStages.Where(s => (s != Verify || (labels is not null && shape.HasVerify)) && (s != PipelineDisplaySteps.Spec || showSpec))
             .Select(s => new PipelineStage(PipelineDisplaySteps.NameOf(s)!, StateFor(s), chips[s], s)).ToList();
     }
 
