@@ -315,9 +315,24 @@ export function poolStateOf(status) {
  * green pill, failed a red pill, paused (usage limit, gate timeout) amber. The times are only in the tooltips. A stage
  * that ran more than one attempt groups its pills under a small header per attempt; only the last one is open.
  */
-function stepper(stages, models, reason = null) {
+function stepper(allStages, models, reason = null, ctx = null, visible = null) {
+  // Only the stages the project's pipeline runs are drawn (#413): the server's visible list when it sends one, else every stage that is not marked hidden.
+  const stages = allStages.filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
-  return h('ol', { class: 'stepper', 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
+  let viewer = null;
+  let openChip = null;
+  // A sub-step with a log folder opens the log viewer under the stepper; a second click closes it (#411).
+  const toggleLog = async (x, li) => {
+    const was = openChip;
+    if (viewer) { viewer.remove(); viewer = null; openChip.setAttribute('aria-expanded', 'false'); openChip = null; }
+    if (was === li) return;
+    const { logViewer } = await import('./logviewer.js');
+    viewer = logViewer({ key: ctx.key, taskId: ctx.taskId, dir: x.logDir, title: x.base, time: x.time });
+    ol.after(viewer);
+    openChip = li;
+    li.setAttribute('aria-expanded', 'true');
+  };
+  const ol = h('ol', { class: 'stepper', style: `--mid: ${Math.max(stages.length - 2, 1)}`, 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
     // Only Build is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
     // Review and Approve show the last attempt's chips as one plain list (an earlier attempt is the Build step's folded group).
     const lastOnly = ATTEMPT_IDS.includes(s.id) && s.id !== BUILD_ID ? attemptGroups(s.subSteps).slice(-1) : null;
@@ -331,11 +346,16 @@ function stepper(stages, models, reason = null) {
         ? `${x.base}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
         : `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
       // A chip that waits for a person is amber (the existing paused look) and says so in words.
-      return h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}`, title,
-          'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded },
+      const canOpen = !!(x.logDir && ctx && ctx.key);
+      const li = h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}${canOpen ? ' has-log' : ''}`, title,
+          'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded,
+          role: canOpen ? 'button' : null, tabindex: canOpen ? '0' : null, 'aria-expanded': canOpen ? 'false' : null,
+          onclick: canOpen ? () => toggleLog(x, li) : null,
+          onkeydown: canOpen ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleLog(x, li); } } : null },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
         h('span', { class: 'sname' }, x.hint && x.note ? `${x.base} · ${x.note}` : x.base),
         h('span', { class: 'sr-only' }, ` (${x.person ? 'needs a person' : CHIP_LABEL[state] || state})`));
+      return li;
     };
     const items = groups.length > 1 ? groups.flatMap((g, i) => {
       const folded = i < groups.length - 1;
@@ -365,6 +385,7 @@ function stepper(stages, models, reason = null) {
       stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
       list);
   }));
+  return ol;
 }
 
 const ATTEMPT_SUFFIX = /^(.*?)\s*\(attempt (\d+)\)$/;
@@ -924,7 +945,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     bar,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(log, note),
-      stepper(stages, steps && steps.models, stepReason(model)),
+      stepper(stages, steps && steps.models, stepReason(model), { key, taskId: item.id }, steps && steps.visibleStages),
       pipelineEmpty(item, steps, jobs, readOnly),
       questionsBlock(steps && steps.questions, null, { key, taskId: item.id, onChanged: reload, openInBar: !!question || needsAnswer(item, c) }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),

@@ -16,7 +16,8 @@ const WORDS = { done: 'passed', run: 'running', turn: 'waiting', wait: 'needs a 
  * Returns { dots: [{ step, cls, state, title }], note } where note is the text for the whole strip (the reason a dot waits).
  */
 export function dotStates(card, job = null, waitsFor = null) {
-  const dots = (card && card.dots) || [];
+  // A stage the project's pipeline does not run is not drawn (#413).
+  const dots = ((card && card.dots) || []).filter(d => !d.hidden);
   const status = card && card.status;
   const merged = !!(status && status.pill === 'Merged');
   const parked = status && /^Parked/.test(status.text || '') ? status.text : null;

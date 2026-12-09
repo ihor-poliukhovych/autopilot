@@ -1018,7 +1018,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .rp .pdetail-cost h4.sec .c b { color: var(--text); }
 .rp .pdetail-task > .stack > .page-head { margin-top: 0; }
 /* the steps: nine stations on one track, sub-steps as pills under each */
-.stepper { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); list-style: none; margin: 4px 0 6px; padding: 0; }
+.stepper { display: grid; grid-template-columns: minmax(0, .7fr) repeat(var(--mid, 7), minmax(0, 1fr)) minmax(0, .7fr); column-gap: 0; list-style: none; margin: 4px 0 6px; padding: 0; }
 .stepper .stage { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .stepper .stage-name { order: -1; height: 16px; margin: 0 0 6px; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .stepper .stage.current .stage-name, .stepper .stage.problem .stage-name, .stepper .stage.paused .stage-name { font-weight: 800; color: var(--text); }
@@ -1035,10 +1035,13 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stepper .stage.paused .node { background: var(--amber); border-color: var(--amber); }
 .stepper .stage-model { margin-top: 4px; max-width: 100%; font-size: 11px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sub-steps sit left-aligned under their stage, one chip per line at the width of the column (owner, 30 Nov). */
-.substeps { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 4px; list-style: none; margin: 0; padding: 10px 6px 0; }
+.substeps { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 4px; list-style: none; margin: 0; padding: 10px 4px 0; }
 /* A narrow column wraps the chip text instead of cutting the name; the dot stays on the first line. */
-.substeps .sub { position: relative; display: block; max-width: 100%; padding: 2px 8px 2px 19px; border-radius: 10px; background: var(--raised); font-size: 11.5px; line-height: 1.4; color: var(--muted); overflow-wrap: break-word; }
-.substeps .sdot { position: absolute; left: 5px; top: 6px; }
+.substeps .sub { position: relative; display: block; max-width: 100%; padding: 2px 6px 2px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--raised); font-size: 11.5px; line-height: 1.4; color: var(--muted); white-space: nowrap; }
+.substeps .sub .sname { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.substeps .sub.has-log { cursor: pointer; }
+.substeps .sub.has-log:hover { filter: brightness(1.15); }
+.substeps .sdot { position: absolute; left: 4px; top: 6px; }
 .substeps .sdot { flex: none; width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
 .substeps .sub.done { color: var(--text); font-weight: 600; }
 .substeps .sub.done .sdot { background: var(--green); border-color: var(--green); }
@@ -1053,15 +1056,18 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* A stage that ran several attempts: a header per attempt shaped like a sub-step pill, with the arrow in the place of the
    dot and the colour of how the attempt ended (no reason: open the attempt to see it). The pills of a folded attempt are hidden. */
 .substeps .attempt { list-style: none; }
-.substeps .attempt-head { position: relative; display: block; width: 100%; min-height: 0; height: auto; margin-top: 4px; padding: 2px 8px 2px 19px; border: 0; border-radius: 10px; background: var(--raised); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.4; text-align: left; white-space: normal; cursor: pointer; }
+.substeps .attempt-head { position: relative; display: block; width: 100%; min-height: 0; height: auto; margin-top: 4px; padding: 2px 6px 2px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--raised); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.4; text-align: left; white-space: nowrap; cursor: pointer; }
 .substeps .attempt:first-child .attempt-head { margin-top: 0; }
 .substeps .attempt-head:hover:not(:disabled) { border-color: transparent; filter: brightness(1.15); }
 .substeps .attempt-head.done { color: var(--text); }
 .substeps .attempt-head.current { background: color-mix(in srgb, var(--green) 16%, transparent); color: var(--green); }
 .substeps .attempt-head.problem { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
 .substeps .attempt-head.paused { background: var(--amber-soft); color: var(--amber-text); }
-.substeps .attempt-chevron { position: absolute; left: 4px; top: 2px; width: 11px; font-size: 10px; text-align: center; }
-.substeps .attempt-text { min-width: 0; overflow-wrap: break-word; }
+.substeps .attempt-chevron { position: absolute; left: 3px; top: 2px; width: 11px; font-size: 10px; text-align: center; }
+.substeps .attempt-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A narrow panel (not only a narrow window) folds the stepper to five columns, like the phone rule below (#413). */
+.pdetail-pipeline { container-type: inline-size; }
+@container (max-width: 620px) { .stepper { grid-template-columns: repeat(5, minmax(0, 1fr)); row-gap: 14px; } }
 /* questions: one line per answered question, the open one expanded in amber */
 .qa { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line-soft); font-size: 13px; }
