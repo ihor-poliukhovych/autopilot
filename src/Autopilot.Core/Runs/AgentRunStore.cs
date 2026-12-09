@@ -38,6 +38,9 @@ public static class AgentRunRoles
     /// <summary>The Spec step: requirements, UX and UI requirements and the mockup of a task, before the implementer.</summary>
     public const string Spec = "spec";
 
+    /// <summary>The read-only investigation of a task that is a question (ADR 0133).</summary>
+    public const string Investigate = "investigate";
+
     /// <summary>The goal check (D-071): Autopilot runs the command a person stored on the task; one step per round, no agent.</summary>
     public const string GoalCheck = "goal-check";
 

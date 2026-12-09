@@ -47,6 +47,7 @@ public static class CliApp
         root.Subcommands.Add(InitCommand.Create(projectOption, context));
         root.Subcommands.Add(DoctorCommand.Create(projectOption, context));
         root.Subcommands.Add(PipelineCommands.CreateTriage(projectOption, context));
+        root.Subcommands.Add(PipelineCommands.CreateInvestigate(projectOption, context));
         root.Subcommands.Add(PipelineCommands.CreateImplement(projectOption, context));
         root.Subcommands.Add(PipelineCommands.CreateRun(projectOption, context));
         root.Subcommands.Add(EvalCommand.Create(projectOption, context));

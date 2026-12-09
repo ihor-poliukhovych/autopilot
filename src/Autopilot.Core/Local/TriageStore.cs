@@ -71,7 +71,8 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         var body = item.Body ?? string.Empty;
         var notes = body.IndexOf(Pool.PoolNotesWorkItemSource.Marker, StringComparison.Ordinal);
         // The Spec step writes its own section into the text; it is not what a person wrote, so it does not make triage stale.
-        var written = Spec.SpecSection.Strip(notes >= 0 ? body[..notes] : body);
+        // The brief an investigation derived is added in memory for the implementer; it is not what a person wrote either.
+        var written = Spec.SpecSection.Strip(Investigate.InvestigationStore.StripBrief(notes >= 0 ? body[..notes] : body));
         var text = (item.Title ?? string.Empty) + "\n" + written;
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
     }

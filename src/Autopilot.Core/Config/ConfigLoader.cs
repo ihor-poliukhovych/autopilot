@@ -352,6 +352,7 @@ public static class ConfigLoader
         }
 
         ValidateSecondOpinion(config, problems);
+        ValidateInvestigate(config, problems);
 
         if (config.Sandbox?.RunAs is { } runAs && string.IsNullOrWhiteSpace(runAs))
         {
@@ -425,6 +426,40 @@ public static class ConfigLoader
             else if (knownProjects is not null && !knownProjects.Contains(key, StringComparer.Ordinal))
             {
                 problems.Add($"related names \"{key}\", which is not a project of this workspace. Run 'autopilot project list' for the keys.");
+            }
+        }
+    }
+
+    private static void ValidateInvestigate(AutopilotConfig config, List<string> problems)
+    {
+        var investigate = config.Investigate;
+        if (investigate is null)
+        {
+            problems.Add("investigate is missing. Remove the \"investigate\" key to use the defaults.");
+            return;
+        }
+
+        AddIfNotPositive(problems, "investigate.timeoutMinutes", investigate.TimeoutMinutes);
+        AddIfNotPositive(problems, "investigate.maxToolCalls", investigate.MaxToolCalls);
+        if (investigate.MaxCostUsd is <= 0)
+        {
+            problems.Add("investigate.maxCostUsd must be above 0. Remove it for no cap.");
+        }
+
+        foreach (var (server, tools) in investigate.Mcp ?? new Dictionary<string, IReadOnlyList<string>>())
+        {
+            if (string.IsNullOrWhiteSpace(server) || server.Contains("__", StringComparison.Ordinal))
+            {
+                problems.Add($"investigate.mcp has the server name \"{server}\". Use a name of the project's .mcp.json without \"__\".");
+            }
+
+            if (tools is null || tools.Count == 0)
+            {
+                problems.Add($"investigate.mcp.{server} lists no tool. Name each tool the investigation may call, or remove the server.");
+            }
+            else if (tools.Any(t => string.IsNullOrWhiteSpace(t) || t.Contains('*', StringComparison.Ordinal) || t.Contains("__", StringComparison.Ordinal)))
+            {
+                problems.Add($"investigate.mcp.{server} has a tool that is empty, has a wildcard or has \"__\". Name each tool exactly, as the server calls it.");
             }
         }
     }

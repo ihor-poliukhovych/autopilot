@@ -55,7 +55,7 @@ export function moreItems({ tracker = false } = {}) {
  * `tracker` adds Open in tracker (a link to `trackerUrl`). `markers` adds error / changed markers per section.
  * Returns { top, body, bar, sheet, sections, openSheet(), closeSheet(), sync() }.
  */
-export function phoneLayout({ head, store, editor, panel, history, comments, spec = null, tracker = false, trackerUrl = null,
+export function phoneLayout({ head, store, editor, panel, history, comments, spec = null, investigation = null, tracker = false, trackerUrl = null,
   onBack, markers = {} } = {}) {
   const p = head.parts;
   const back = h('button', { type: 'button', class: 'te-back', 'data-part': 'te-back', 'aria-label': 'Back to the task list',
@@ -81,7 +81,8 @@ export function phoneLayout({ head, store, editor, panel, history, comments, spe
   sections.History = section({ label: 'History', body: history });
   sections.Comments = section({ label: 'Comments', body: comments });
   if (spec) sections.Spec = section({ label: 'Spec', body: spec });
-  const second = h('div', { class: 'te-accordion', 'data-part': 'te-accordion-2' }, ...(spec ? [sections.Spec] : []), sections.History, sections.Comments);
+  if (investigation) sections.Investigation = section({ label: 'Investigation', body: investigation });
+  const second = h('div', { class: 'te-accordion', 'data-part': 'te-accordion-2' }, ...(spec ? [sections.Spec] : []), ...(investigation ? [sections.Investigation] : []), sections.History, sections.Comments);
   const body = h('div', { class: 'te-phone-body' }, titleRow, accordion, second);
 
   const more = h('button', { type: 'button', class: 'te-more', 'data-part': 'te-more', 'aria-haspopup': 'dialog', 'aria-expanded': 'false' }, 'More');

@@ -2,6 +2,7 @@
   "type": "object",
   "properties": {
     "label": { "type": "string", "enum": ["agent-ready", "needs-human"] },
+    "kind": { "type": "string", "enum": ["change", "investigate"] },
     "reason": { "type": "string" },
     "acceptanceCriteria": { "type": "array", "items": { "type": "string" } },
     "risk": { "type": "string", "enum": ["low", "medium", "high"] },
@@ -28,6 +29,6 @@
     "alreadyDone": { "type": "boolean" },
     "sameScope": { "type": "boolean" }
   },
-  "required": ["label", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "taskPaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
+  "required": ["label", "kind", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "taskPaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
   "additionalProperties": false
 }

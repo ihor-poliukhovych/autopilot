@@ -98,6 +98,9 @@ public static class PoolStages
     /// <summary>The research agent has answered; its proposals become tasks in the feature's group.</summary>
     public const string ResearchProposals = "research, adding proposals";
     public const string Spec = "spec";
+
+    /// <summary>The read-only investigation of a task that is a question (ADR 0133).</summary>
+    public const string Investigate = "investigate";
     public const string MergeWait = "waiting to merge";
     public const string Merging = "merging";
 

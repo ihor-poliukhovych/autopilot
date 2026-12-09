@@ -1,0 +1,22 @@
+{
+  "type": "object",
+  "properties": {
+    "answer": { "type": "string" },
+    "evidence": { "type": "array", "items": { "type": "string" } },
+    "scope": { "type": "string" },
+    "solutionOptions": { "type": "array", "items": { "type": "string" } },
+    "draftReply": { "type": "string" },
+    "outcome": { "type": "string", "enum": ["needs-human", "close", "agent-ready"] },
+    "question": { "type": "string" },
+    "decisionOptions": { "type": "array", "items": { "type": "string" } },
+    "recommended": { "type": "integer" },
+    "closeReason": { "type": "string" },
+    "brief": { "type": "string" },
+    "acceptanceCriteria": { "type": "array", "items": { "type": "string" } },
+    "writePaths": { "type": "array", "items": { "type": "string" } },
+    "risk": { "type": "string", "enum": ["low", "medium", "high"] },
+    "unavailable": { "type": "array", "items": { "type": "string" } }
+  },
+  "required": ["answer", "evidence", "scope", "solutionOptions", "draftReply", "outcome", "question", "decisionOptions", "recommended", "closeReason", "brief", "acceptanceCriteria", "writePaths", "risk", "unavailable"],
+  "additionalProperties": false
+}

@@ -41,6 +41,89 @@ public static class PipelineCommands
     }
 
     /// <summary>
+    /// <c>investigate &lt;id&gt;</c> (ADR 0133): a read-only agent investigates a task that is a question and writes a report; the
+    /// outcome is a decision for a person, a close, or an agent-ready task. Prints the report. Runs again on request, also for a
+    /// task triage did not call a question.
+    /// </summary>
+    public static Command CreateInvestigate(ProjectOptions projectOption, CliContext context)
+    {
+        var id = new Argument<string>("id") { Description = "Work item id of the question to investigate." };
+        var source = SourceOption();
+        var job = new Option<string?>("--job") { Description = "Used by the web UI: the job this process reports to.", Hidden = true };
+        var flags = new ModelFlags();
+        var command = new Command("investigate", "Investigate a task that is a question: a read-only agent reads the code, the git history and the allowed tools, and writes a report. Exit code 0 when the report was written.") { id, source, job };
+        flags.AddTo(command);
+        command.SetAction(async (parse, ct) =>
+        {
+            var ctx = flags.Apply(parse, context);
+            var target = projectOption.Resolve(parse);
+            var itemId = parse.GetRequiredValue(id);
+            if (parse.GetValue(job) is { } jobId)
+            {
+                return await InvestigateAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
+            }
+
+            return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
+            {
+                var result = await pipeline.InvestigateAsync(itemId, ct).ConfigureAwait(false);
+                await PrintInvestigationAsync(ctx.Out, result).ConfigureAwait(false);
+                return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
+            }, onIntegrationBranch: true).ConfigureAwait(false);
+        });
+        return command;
+    }
+
+    private static async Task<int> InvestigateAsJobAsync(ProjectTarget target, string itemId, string jobId, string? source, CliContext context, CancellationToken ct)
+    {
+        var (project, workspace) = target.RequireRegistered();
+        var jobs = new JobService(workspace, project.Key, context.IsProcessAlive);
+        var job = jobs.Get(jobId) ?? throw new UsageException($"There is no job \"{jobId}\" in project {project.Key}.");
+        using var log = new JobLogWriter(job.LogPath, step => jobs.SetStep(jobId, step));
+        var jobContext = context with { Out = log, Error = log };
+        jobs.MarkRunning(jobId, Environment.ProcessId);
+        try
+        {
+            var exit = await WithPipelineAsync(target, source, jobContext, ct, async pipeline =>
+            {
+                var result = await pipeline.InvestigateAsync(itemId, ct).ConfigureAwait(false);
+                await PrintInvestigationAsync(log, result).ConfigureAwait(false);
+                jobs.Finish(jobId, result.Succeeded ? JobStatus.Succeeded : JobStatus.Failed, result.Succeeded ? "Investigation done." : result.Error ?? "The investigation failed.");
+                return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
+            }, onIntegrationBranch: true).ConfigureAwait(false);
+
+            jobs.Finish(jobId, JobStatus.Failed, "The investigation could not start; see the log.");
+            return exit;
+        }
+        catch (OperationCanceledException)
+        {
+            jobs.Finish(jobId, JobStatus.Cancelled, "Cancelled.");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await log.WriteLineAsync($"Error: {ex.Message}").ConfigureAwait(false);
+            jobs.Finish(jobId, JobStatus.Failed, ex.Message);
+            return ExitCodes.Failure;
+        }
+    }
+
+    internal static async Task PrintInvestigationAsync(TextWriter output, InvestigateItemResult result)
+    {
+        if (result.Report is null || result.Triage is null)
+        {
+            await output.WriteLineAsync($"  {result.WorkItemId}  ERROR        {result.Title}").ConfigureAwait(false);
+            await output.WriteLineAsync($"        {result.Error}").ConfigureAwait(false);
+            return;
+        }
+
+        await output.WriteLineAsync().ConfigureAwait(false);
+        await output.WriteLineAsync($"Investigation of {result.WorkItemId}: {result.Title}").ConfigureAwait(false);
+        await output.WriteLineAsync().ConfigureAwait(false);
+        await output.WriteLineAsync(result.Report.ToMarkdown()).ConfigureAwait(false);
+        await output.WriteLineAsync($"Now {TriageStore.Label(result.Triage.Label)}. Report in the task's run folder (investigation.md).").ConfigureAwait(false);
+    }
+
+    /// <summary>
     /// Runs the triage the web UI started: the job row says running, then succeeded or failed with the error
     /// text, so the page that started it can show what happened.
     /// </summary>
