@@ -108,7 +108,7 @@ public sealed class ReleaseSelectorApiTests
         var at = DateTimeOffset.UtcNow.AddHours(-1);
         foreach (var (task, input) in new[] { (a, 100), (b, 20), (loose, 3) })
         {
-            var step = steps.Start(task.Id, AgentRunRoles.Implementer, 1, 1, "pool-" + task.Id, at);
+            var step = steps.Start(task.Id, AgentRunRoles.Builder, 1, 1, "pool-" + task.Id, at);
             steps.Finish(step, at.AddMinutes(1), true, new TokenUsage(input, 0, 0, 0), input / 100m, "model-" + task.Id, null);
             var run = runs.Record(new ImplementResult(task.Id, ImplementOutcome.Published, "done"), at);
             runs.RecordDecision(run.Id, HumanDecision.Merged);

@@ -22,8 +22,8 @@ public sealed class PipelineLiveStepsTests
 
     private static PipelineStage GateStage(string? outcome, string? details, bool ok, string? error = null)
     {
-        var gate = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.Gate, null, 1, T0.AddMinutes(5), T0.AddMinutes(9), ok, TokenUsage.Zero, 0m, null, error, outcome, details);
-        return ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1), gate], null))["Approve"];
+        var gate = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.Approve, null, 1, T0.AddMinutes(5), T0.AddMinutes(9), ok, TokenUsage.Zero, 0m, null, error, outcome, details);
+        return ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), gate], null))["Approve"];
     }
 
     [Theory]
@@ -68,9 +68,9 @@ public sealed class PipelineLiveStepsTests
     {
         var stages = ByStep(PipelineRunView.StagesOf([
             Run(1, AgentRunRoles.Triage, 0),
-            Run(2, AgentRunRoles.Implementer, 2, 1, length: 5),
+            Run(2, AgentRunRoles.Builder, 2, 1, length: 5),
             Run(3, AgentRunRoles.Reviewer, 8, 1),
-            Run(4, AgentRunRoles.Implementer, 10, 2, ok: false),
+            Run(4, AgentRunRoles.Builder, 10, 2, ok: false),
             Run(5, AgentRunRoles.Reviewer, 13, 2, ok: null),
         ], null));
 
@@ -106,25 +106,25 @@ public sealed class PipelineLiveStepsTests
         var done = ByStep(PipelineRunView.StagesOf([
             Run(1, AgentRunRoles.Triage, 0),
             Run(2, AgentRunRoles.RedTest, 2),
-            Run(3, AgentRunRoles.Implementer, 5, 1),
+            Run(3, AgentRunRoles.Builder, 5, 1),
         ], null));
         Assert.Equal(["Red test:done", "Fix:done", "Green test:pending"], Chips(done["Build"]));
 
         // A skipped step ended with no result; its reason is in the error column and it is not a problem.
         var skipped = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.RedTest, null, 1, T0.AddMinutes(2), T0.AddMinutes(2), null, TokenUsage.Zero, null, null, "nothing testable");
-        var stages = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Triage, 0), skipped, Run(3, AgentRunRoles.Implementer, 5, 1)], null));
+        var stages = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Triage, 0), skipped, Run(3, AgentRunRoles.Builder, 5, 1)], null));
         Assert.Equal("Red test:off", Chips(stages["Build"])[0]);
     }
     [Fact]
     public void A_second_attempt_numbers_its_chips_and_conflicts_publish_and_merge_are_shown()
     {
         var stages = ByStep(PipelineRunView.StagesOf([
-            Run(1, AgentRunRoles.Implementer, 0, 1),
-            Run(2, AgentRunRoles.Gate, 3, ok: false),
-            Run(3, AgentRunRoles.Implementer, 5, 1, attempt: 2),
+            Run(1, AgentRunRoles.Builder, 0, 1),
+            Run(2, AgentRunRoles.Approve, 3, ok: false),
+            Run(3, AgentRunRoles.Builder, 5, 1, attempt: 2),
             Run(4, AgentRunRoles.Conflicts, 7, attempt: 2),
-            Run(5, AgentRunRoles.Gate, 8, attempt: 2),
-            Run(6, AgentRunRoles.Publish, 9, attempt: 2),
+            Run(5, AgentRunRoles.Approve, 8, attempt: 2),
+            Run(6, AgentRunRoles.DraftPr, 9, attempt: 2),
             Run(7, AgentRunRoles.Merge, 10, attempt: 2),
         ], null));
 
@@ -136,14 +136,14 @@ public sealed class PipelineLiveStepsTests
     [Fact]
     public void Without_stored_steps_the_pool_slot_lights_its_stage_and_the_steps_before_it_are_done()
     {
-        var gate = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Gate, 9)));
+        var gate = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Approve, 9)));
         Assert.Equal(["Triage:done"], Chips(gate["Triage"]));
         Assert.Equal(["Code:done"], Chips(gate["Build"]));
         Assert.Equal(["Review:done"], Chips(gate["Review"]));
         Assert.Equal(["Gate:current", "Draft PR:pending"], Chips(gate["Approve"]));
         Assert.Equal(T0.AddMinutes(9), gate["Approve"].SubSteps[0].Since);
 
-        var review = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Reviewer(2), 9)));
+        var review = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Review(2), 9)));
         Assert.Equal(["Code:done"], Chips(review["Build"]));
         Assert.Equal(["Review:current"], Chips(review["Review"]));
         Assert.Equal(["Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(review["Approve"]));
@@ -160,10 +160,10 @@ public sealed class PipelineLiveStepsTests
     [Fact]
     public void A_waiting_to_merge_slot_is_added_after_the_stored_steps_and_a_running_record_is_not_doubled()
     {
-        var waiting = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1), Run(2, AgentRunRoles.Publish, 4)], Slot(PoolStages.MergeWait, 6)));
+        var waiting = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), Run(2, AgentRunRoles.DraftPr, 4)], Slot(PoolStages.MergeWait, 6)));
         Assert.Equal(["Pool branch:current", "Merged:pending"], Chips(waiting["Merge"]));
 
-        var running = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1, ok: null)], Slot(PoolStages.Implementer, 0)));
+        var running = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1, ok: null)], Slot(PoolStages.Build, 0)));
         Assert.Equal(["Code:current"], Chips(running["Build"]));
         Assert.Equal(["Review:pending"], Chips(running["Review"]));
     }
@@ -184,8 +184,8 @@ public sealed class PipelineLiveStepsTests
         // The pool stores a running implementer round per slice: that chip names the slice too.
         var stored = ByStep(PipelineRunView.StagesOf([
             Run(1, AgentRunRoles.Triage, 0),
-            Run(2, AgentRunRoles.Implementer, 2, 1),
-            Run(3, AgentRunRoles.Implementer, 5, 2, ok: null),
+            Run(2, AgentRunRoles.Builder, 2, 1),
+            Run(3, AgentRunRoles.Builder, 5, 2, ok: null),
         ], Slot(stage, 5)));
         Assert.Equal(["Code:done", "Code (slice 2 of 4: Filter the list by state):current"], Chips(stored["Build"]));
     }
@@ -200,7 +200,7 @@ public sealed class PipelineLiveStepsTests
         var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 3)));
         Assert.Equal($"Code (slice {number} of {count}: {title}):current", Chips(slotOnly["Build"])[0]);
 
-        var stored = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, number, ok: null)], Slot(stage, 0)));
+        var stored = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Builder, 0, number, ok: null)], Slot(stage, 0)));
         Assert.Equal($"Code (slice {number} of {count}: {title}):current", Chips(stored["Build"])[0]);
         Assert.Equal("current", stored["Build"].State);
     }
@@ -369,11 +369,11 @@ public sealed class PipelineLiveStepsTests
     public void A_timed_out_gate_is_paused_with_a_note_not_a_problem_and_the_next_attempt_gets_its_pending_chips()
     {
         var timeout = Autopilot.Core.Facts.GateTimeout.Message(TimeSpan.FromMinutes(60), "the task branch");
-        var timedOutGate = new AgentRunRecord(3, "7", "pool-1", AgentRunRoles.Gate, null, 1, T0.AddMinutes(4), T0.AddMinutes(64), false, TokenUsage.Zero, null, null, timeout);
+        var timedOutGate = new AgentRunRecord(3, "7", "pool-1", AgentRunRoles.Approve, null, 1, T0.AddMinutes(4), T0.AddMinutes(64), false, TokenUsage.Zero, null, null, timeout);
         var failedGate = timedOutGate with { Error = "Tests failed: 3 of 120." };
 
         var stages = ByStep(PipelineRunView.StagesOf([
-            Run(1, AgentRunRoles.Implementer, 0, 1),
+            Run(1, AgentRunRoles.Builder, 0, 1),
             Run(2, AgentRunRoles.Reviewer, 2, 1),
             timedOutGate,
         ], null));
@@ -385,7 +385,7 @@ public sealed class PipelineLiveStepsTests
         Assert.NotEqual(DotState.Pending, stages["Merge"].State);
 
         // A gate that judged the change and failed it stays a problem.
-        var failed = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1), failedGate], null));
+        var failed = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), failedGate], null));
         Assert.Equal(DotState.Problem, failed["Approve"].SubSteps.Single(c => c.Name == "Gate").State);
         Assert.Null(failed["Approve"].SubSteps.Single(c => c.Name == "Gate").Note);
         Assert.Equal(DotState.Problem, failed["Approve"].State);
@@ -394,10 +394,10 @@ public sealed class PipelineLiveStepsTests
 
         // Attempt 2 restarts at Implementer 1: Review 1, Gate and Publish are pending for it, and attempt 1's failed review does not fail it.
         var second = ByStep(PipelineRunView.StagesOf([
-            Run(1, AgentRunRoles.Implementer, 0, 1),
+            Run(1, AgentRunRoles.Builder, 0, 1),
             Run(2, AgentRunRoles.Reviewer, 2, 1, ok: false),
             timedOutGate,
-            Run(4, AgentRunRoles.Implementer, 70, 1, attempt: 2),
+            Run(4, AgentRunRoles.Builder, 70, 1, attempt: 2),
         ], null));
         Assert.Equal(["Code:done", "Code (attempt 2):done"], Chips(second["Build"]));
         Assert.Equal(["Review:problem", "Review:pending"], Chips(second["Review"]));
@@ -415,14 +415,14 @@ public sealed class PipelineLiveStepsTests
 
         var stages = ByStep(PipelineRunView.StagesOf([
             R(1, "run-a", AgentRunRoles.Triage, 0, attempt: null),
-            R(2, "run-b", AgentRunRoles.Implementer, 10, 1),
+            R(2, "run-b", AgentRunRoles.Builder, 10, 1),
             R(3, "run-b", AgentRunRoles.Reviewer, 20, 1),
-            R(4, "run-b", AgentRunRoles.Implementer, 22, 2),
+            R(4, "run-b", AgentRunRoles.Builder, 22, 2),
             R(5, "run-b", AgentRunRoles.Reviewer, 30, 2),
             R(6, "run-b", AgentRunRoles.Conflicts, 32),
-            R(7, "run-b", AgentRunRoles.Gate, 40, ok: false, error: timeout),
+            R(7, "run-b", AgentRunRoles.Approve, 40, ok: false, error: timeout),
             R(8, "run-c", AgentRunRoles.Conflicts, 120),
-            R(9, "run-c", AgentRunRoles.Implementer, 150, 1, ok: null),
+            R(9, "run-c", AgentRunRoles.Builder, 150, 1, ok: null),
         ], null));
 
         Assert.Equal(["Code:done", "Code:done", "Conflicts:done", "Conflicts:done", "Code:current"], Chips(stages["Build"]));
@@ -436,14 +436,14 @@ public sealed class PipelineLiveStepsTests
 
         // Several pool runs, each with attempts 1 and 2 (task 769): a group per (run, attempt) pair, in the order they ran.
         var many = ByStep(PipelineRunView.StagesOf([
-            R(1, "run-a", AgentRunRoles.Implementer, 0, 1),
-            R(2, "run-a", AgentRunRoles.Implementer, 5, 2, ok: false),
-            R(3, "run-b", AgentRunRoles.Implementer, 10, 1),
-            R(4, "run-b", AgentRunRoles.Publish, 15, ok: false, error: "not published"),
-            R(5, "run-b", AgentRunRoles.Implementer, 20, 1, attempt: 2),
-            R(6, "run-b", AgentRunRoles.Publish, 25, attempt: 2, ok: false, error: "not published"),
-            R(7, "run-c", AgentRunRoles.Implementer, 30, 1),
-            R(8, "run-c", AgentRunRoles.Gate, 35, ok: null),
+            R(1, "run-a", AgentRunRoles.Builder, 0, 1),
+            R(2, "run-a", AgentRunRoles.Builder, 5, 2, ok: false),
+            R(3, "run-b", AgentRunRoles.Builder, 10, 1),
+            R(4, "run-b", AgentRunRoles.DraftPr, 15, ok: false, error: "not published"),
+            R(5, "run-b", AgentRunRoles.Builder, 20, 1, attempt: 2),
+            R(6, "run-b", AgentRunRoles.DraftPr, 25, attempt: 2, ok: false, error: "not published"),
+            R(7, "run-c", AgentRunRoles.Builder, 30, 1),
+            R(8, "run-c", AgentRunRoles.Approve, 35, ok: null),
         ], null));
         Assert.Equal([1, 1, 2, 3, 4], many["Build"].SubSteps.Select(c => c.Attempt ?? 0));
         Assert.Equal([2, 3, 4, 4], many["Approve"].SubSteps.Select(c => c.Attempt ?? 0));

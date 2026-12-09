@@ -16,7 +16,7 @@ public sealed class RunningOnlyTests
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "Two", body = "Do it." });
         var state = new PoolStateStore(ui.Workspace, "demo");
         state.SetSlot("1", "running", "slot 1", T0);
-        state.SetStage("1", PoolStages.Reviewer(1), 2, T0.AddMinutes(4));
+        state.SetStage("1", PoolStages.Review(1), 2, T0.AddMinutes(4));
         state.SetSlot("2", "waiting", "shares a path with 1", T0);
         state.Beat(LivePid, DateTimeOffset.UtcNow); // a live pool owns the slots (#575)
         ui.AliveProcesses.Add(LivePid);
@@ -43,7 +43,7 @@ public sealed class RunningOnlyTests
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "Two", body = "Do it." });
         var state = new PoolStateStore(ui.Workspace, "demo");
         state.SetSlot("1", "running", "slot 1", T0);
-        state.SetStage("1", PoolStages.Gate, 1, T0.AddMinutes(4));
+        state.SetStage("1", PoolStages.Approve, 1, T0.AddMinutes(4));
         state.SetSlot("2", "running", "slot 2", T0);
         return (ui, state);
     }

@@ -1973,7 +1973,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// </summary>
     private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null, string? runFolder = null)
     {
-        ReportStage(item.Id, Pool.PoolStages.Reviewer(round));
+        ReportStage(item.Id, Pool.PoolStages.Review(round));
         // From the second round on the reviewer sees the findings still open from earlier rounds, with their ids, and gives each a status.
         IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding> earlier = runFolder is null
             ? []
@@ -2057,7 +2057,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var model = setting.Model.Trim();
         try
         {
-            ReportStage(id, Pool.PoolStages.Reviewer(run.ReviewRound));
+            ReportStage(id, Pool.PoolStages.Review(run.ReviewRound));
             Write($"{id}: second opinion ({model}), risk {run.Triage.Risk}");
             var diff = await _git.GetDiffAsync(run.BaseCommit, run.Branch, ct).ConfigureAwait(false);
             var readOnly = new RoleConfig { MaxToolCalls = RoleConfig.ReviewerDefault.MaxToolCalls, AllowedTools = ["Read", "Grep", "Glob"], TimeoutMinutes = _config.Roles.Reviewer.TimeoutMinutes };

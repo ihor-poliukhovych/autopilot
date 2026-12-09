@@ -30,9 +30,9 @@ public sealed class NonUnitReproductionTests : IDisposable
     private PipelineRun ImplementingRun()
     {
         var run = _store.Create("472", T0);
-        _store.Transition(run.Id, RunState.Qualifying, T0.AddMinutes(1));
-        _store.Transition(run.Id, RunState.Qualified, T0.AddMinutes(2));
-        return _store.Transition(run.Id, RunState.Implementing, T0.AddMinutes(3), "branch: autopilot/472");
+        _store.Transition(run.Id, RunState.Triaging, T0.AddMinutes(1));
+        _store.Transition(run.Id, RunState.Triaged, T0.AddMinutes(2));
+        return _store.Transition(run.Id, RunState.Building, T0.AddMinutes(3), "branch: autopilot/472");
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class NonUnitReproductionTests : IDisposable
         Assert.Contains("1. Open the order page on dev and click Pay 3 times (safe on prod)", result.PullRequestSection);
         Assert.Contains("2. Replay the failed payment webhook (not safe on prod)", result.PullRequestSection);
         Assert.Equal("dev: page froze after 3 clicks", step.SavedEvidence(run.Id));
-        Assert.Equal(RunState.Implementing, _store.Get(run.Id)!.State);
+        Assert.Equal(RunState.Building, _store.Get(run.Id)!.State);
     }
 
     [Fact]

@@ -11,17 +11,17 @@ export const stageNamesOf = stepNames;
 
 /**
  * The pool's slot stage as the stepper's step name and sub-step ("gate" → Approve · Gate). The step comes from the server's
- * alias map (a stage with a tail, such as "reviewer round 2", reads by its first word); an unknown stage stays in Build.
+ * alias map (a stage with a tail, such as "review round 2", reads by its first word); an unknown stage stays in Build.
  */
 export function poolStep(stage) {
   const s = String(stage || '');
   const id = stepIdOf(s) || 'build';
-  const round = /^reviewer round (\d+)$/.exec(s);
+  const round = /^review round (\d+)$/.exec(s);
   const chip = round ? `Review ${round[1]}`
     : s === 'triage' ? 'Triage'
       : s === 'spec' ? 'Spec'
-        : s === 'implementer' ? 'Implementer 1'
-          : s === 'gate' ? 'Gate'
+        : s === 'build' ? 'Implementer 1'
+          : s === 'approve' ? 'Gate'
             : s === 'waiting to merge' ? 'Waiting to merge'
               : s === 'merging' ? 'Merge into pool branch'
                 : s || 'running';

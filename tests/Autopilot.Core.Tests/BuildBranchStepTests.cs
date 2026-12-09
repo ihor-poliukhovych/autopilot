@@ -5,14 +5,14 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-public sealed class ImplementBranchStepTests : IDisposable
+public sealed class BuildBranchStepTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly string _repo;
     private readonly PipelineRunStore _store;
     private static readonly DateTimeOffset T0 = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
-    public ImplementBranchStepTests()
+    public BuildBranchStepTests()
     {
         _repo = Path.Combine(_temp, "repo");
         Directory.CreateDirectory(_repo);
@@ -53,8 +53,8 @@ public sealed class ImplementBranchStepTests : IDisposable
     private PipelineRun QualifiedRun(string taskId = "42")
     {
         var run = _store.Create(taskId, T0);
-        _store.Transition(run.Id, RunState.Qualifying, T0.AddMinutes(1));
-        return _store.Transition(run.Id, RunState.Qualified, T0.AddMinutes(2));
+        _store.Transition(run.Id, RunState.Triaging, T0.AddMinutes(1));
+        return _store.Transition(run.Id, RunState.Triaged, T0.AddMinutes(2));
     }
 
     [Fact]
@@ -63,20 +63,20 @@ public sealed class ImplementBranchStepTests : IDisposable
         var git = await RepoWithBaseAsync("release/1.0");
         var run = QualifiedRun();
 
-        var result = await new ImplementBranchStep(git, _store, "release/1.0").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
+        var result = await new BuildBranchStep(git, _store, "release/1.0").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
 
         Assert.True(result.Succeeded);
         Assert.Equal("autopilot/42", result.Branch);
-        Assert.Equal(RunState.Implementing, result.Run.State);
+        Assert.Equal(RunState.Building, result.Run.State);
         Assert.Equal(await git.GetCommitAsync("release/1.0"), await git.GetCommitAsync("autopilot/42"));
-        Assert.Equal("autopilot/42", new ImplementBranchStep(git, _store, "release/1.0").RecordedBranch(run.Id));
+        Assert.Equal("autopilot/42", new BuildBranchStep(git, _store, "release/1.0").RecordedBranch(run.Id));
     }
 
     [Fact]
     public void Branch_name_is_deterministic_and_safe()
     {
-        Assert.Equal(ImplementBranchStep.BranchNameFor("576"), ImplementBranchStep.BranchNameFor("576"));
-        Assert.Equal("autopilot/a-b-c", ImplementBranchStep.BranchNameFor("a b/c"));
+        Assert.Equal(BuildBranchStep.BranchNameFor("576"), BuildBranchStep.BranchNameFor("576"));
+        Assert.Equal("autopilot/a-b-c", BuildBranchStep.BranchNameFor("a b/c"));
     }
 
     [Fact]
@@ -85,7 +85,7 @@ public sealed class ImplementBranchStepTests : IDisposable
         var git = await RepoWithBaseAsync("main");
         var run = QualifiedRun();
 
-        var result = await new ImplementBranchStep(git, _store, "release/9.9").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
+        var result = await new BuildBranchStep(git, _store, "release/9.9").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
 
         Assert.False(result.Succeeded);
         Assert.Contains("release/9.9", result.Error);
@@ -100,10 +100,10 @@ public sealed class ImplementBranchStepTests : IDisposable
         await git.CreateBranchAsync("autopilot/42", "main");
         var run = QualifiedRun();
 
-        var result = await new ImplementBranchStep(git, _store, "main").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
+        var result = await new BuildBranchStep(git, _store, "main").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
 
         Assert.True(result.Succeeded);
-        Assert.Equal(RunState.Implementing, result.Run.State);
+        Assert.Equal(RunState.Building, result.Run.State);
     }
 
     [Fact]
@@ -115,7 +115,7 @@ public sealed class ImplementBranchStepTests : IDisposable
         await GitAsync(_repo, "checkout", "-q", "main");
         var run = QualifiedRun();
 
-        var result = await new ImplementBranchStep(git, _store, "main").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
+        var result = await new BuildBranchStep(git, _store, "main").RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
 
         Assert.False(result.Succeeded);
         Assert.Contains("already exists", result.Error);
@@ -127,13 +127,13 @@ public sealed class ImplementBranchStepTests : IDisposable
     {
         var git = await RepoWithBaseAsync("main");
         var run = QualifiedRun();
-        var step = new ImplementBranchStep(git, _store, "main");
+        var step = new BuildBranchStep(git, _store, "main");
 
         await step.RunAsync(run.Id, T0.AddMinutes(3), CancellationToken.None);
         var again = await step.RunAsync(run.Id, T0.AddMinutes(4), CancellationToken.None);
 
         Assert.True(again.Succeeded);
-        Assert.Equal(1, _store.Events(run.Id).Count(e => e.ToState == RunState.Implementing));
+        Assert.Equal(1, _store.Events(run.Id).Count(e => e.ToState == RunState.Building));
     }
 
     [Fact]
@@ -143,6 +143,6 @@ public sealed class ImplementBranchStepTests : IDisposable
         var run = _store.Create("42", T0);
 
         await Assert.ThrowsAsync<IllegalTransitionException>(() =>
-            new ImplementBranchStep(git, _store, "main").RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None));
+            new BuildBranchStep(git, _store, "main").RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None));
     }
 }

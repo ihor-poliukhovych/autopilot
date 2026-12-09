@@ -125,7 +125,7 @@ public sealed class PoolUpdateCoordinatorTests : IDisposable
         new ProjectRunLock(_workspace, _alive.Contains, () => PoolPid).Acquire("shop", PoolUpdateCoordinator.PoolRunOwner);
         for (var i = 1; i <= agents; i++)
         {
-            State.SetSlot(i.ToString(), "running", null, _clock, i == 1 && mergeTicks > 0 ? PoolStages.Merging : PoolStages.Implementer);
+            State.SetSlot(i.ToString(), "running", null, _clock, i == 1 && mergeTicks > 0 ? PoolStages.Merging : PoolStages.Build);
         }
 
         if (recordCommand)

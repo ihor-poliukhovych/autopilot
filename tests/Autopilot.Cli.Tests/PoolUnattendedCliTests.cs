@@ -619,7 +619,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var now = DateTimeOffset.UtcNow;
         state.Beat(Environment.ProcessId, now);
         state.SetSlot("7", "running", "slot 1", now.AddMinutes(-50));
-        state.SetStage("7", PoolStages.Gate, 1, now.AddMinutes(-45));
+        state.SetStage("7", PoolStages.Approve, 1, now.AddMinutes(-45));
         state.SetStep("7", new GateStepNote("test", now.AddMinutes(-42).AddSeconds(-5), 120));
 
         var text = (await Cli("pool", "status", "--project", "demo")).Out;

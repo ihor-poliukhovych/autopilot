@@ -139,10 +139,10 @@ public static class PipelineLiveSteps
             var stage = StageOf(run.Role) ?? previous ?? Triage;
             previous = stage;
             // A review round that was followed by another implementer round of the same pipeline run asked for a fix.
-            var needsFix = run.Role == AgentRunRoles.Reviewer && ordered.Skip(at + 1).Any(r => r.Role == AgentRunRoles.Implementer && r.PipelineRunId == run.PipelineRunId);
+            var needsFix = run.Role == AgentRunRoles.Reviewer && ordered.Skip(at + 1).Any(r => r.Role == AgentRunRoles.Builder && r.PipelineRunId == run.PipelineRunId);
             var chip = Chip(run, implName, needsFix);
             // A run with no stored round is numbered by its place among the same role's runs of its pipeline run.
-            round = run.Role is AgentRunRoles.Implementer or AgentRunRoles.Reviewer
+            round = run.Role is AgentRunRoles.Builder or AgentRunRoles.Reviewer
                 ? run.Round ?? ordered.Take(at).Count(r => r.Role == run.Role && r.PipelineRunId == run.PipelineRunId) + 1
                 : run.Role == AgentRunRoles.RedTest ? 1 : round;
             chip = chip with { Round = stage is Build or Review ? round : null };
@@ -160,7 +160,7 @@ public static class PipelineLiveSteps
             }
 
             // A gate that passed is its checks: Compile, Tests, Security (full only), Size and Paths all passed.
-            if (run.Role == AgentRunRoles.Gate && chip.State == DotState.Done)
+            if (run.Role == AgentRunRoles.Approve && chip.State == DotState.Done)
             {
                 var checks = DefaultsOf(Approve, shape, byPool).TakeWhile(n => n != DraftPr).ToList();
                 chips[stage].AddRange(checks.Select((n, k) => k == 0 ? chip with { Name = n } : new PipelineSubStep(n, DotState.Done) { Attempt = chip.Attempt }));
@@ -168,7 +168,7 @@ public static class PipelineLiveSteps
             }
 
             // Task 565: the running implementer round of a slice plan names its slice.
-            chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Implementer ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
+            chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Builder ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }
 
         if (live is not null && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live, implName) is ({ } liveStage, var name, var liveRound))
@@ -257,15 +257,15 @@ public static class PipelineLiveSteps
             AgentRunRoles.Spec => "Spec",
             AgentRunRoles.Setup => Setup,
             AgentRunRoles.RedTest => RedTest,
-            AgentRunRoles.Implementer => implName,
+            AgentRunRoles.Builder => implName,
             AgentRunRoles.GreenTest => GreenTest,
             // The reviewer's verdict: a round the next implementer round followed asked for a fix; a round that passed approved.
             AgentRunRoles.Reviewer => run.Running || run.Succeeded != true ? ReviewName : needsFix ? NeedsFix : Approved,
             AgentRunRoles.SecondOpinion => SecondOpinion,
             AgentRunRoles.Conflicts => Conflicts,
             AgentRunRoles.GoalCheck => GoalCheck,
-            AgentRunRoles.Gate => "Gate",
-            AgentRunRoles.Publish => DraftPr,
+            AgentRunRoles.Approve => "Gate",
+            AgentRunRoles.DraftPr => DraftPr,
             AgentRunRoles.Merge => PoolBranch,
             AgentRunRoles.Master => "Pool master",
             _ => run.Role,
@@ -281,7 +281,7 @@ public static class PipelineLiveSteps
         var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
             : run.StoppedByUsageLimit || timedOut ? DotState.Paused : DotState.Problem;
         string? note = timedOut ? GateTimedOutNote : null, hint = null;
-        if (run.Role == AgentRunRoles.Gate && !run.Running && !timedOut)
+        if (run.Role == AgentRunRoles.Approve && !run.Running && !timedOut)
         {
             (state, note, hint) = GateNote(run, state);
         }
@@ -326,7 +326,7 @@ public static class PipelineLiveSteps
 
     /// <summary>A finished gate run that ended by <c>gate.commandTimeoutMinutes</c> rather than by a verdict.</summary>
     private static bool GateTimedOut(AgentRunRecord run) =>
-        run.Role == AgentRunRoles.Gate && run.Succeeded == false && Autopilot.Core.Facts.GateTimeout.Reason(run.Error) is not null;
+        run.Role == AgentRunRoles.Approve && run.Succeeded == false && Autopilot.Core.Facts.GateTimeout.Reason(run.Error) is not null;
 
     /// <summary>The attempt of a chip from its name: N for "Gate (attempt N)", 1 without the suffix.</summary>
     private static int AttemptOf(string name)
@@ -352,12 +352,12 @@ public static class PipelineLiveSteps
     {
         PoolStages.Triage => (Triage, "Triage", null),
         PoolStages.Spec => (PipelineDisplaySteps.Spec, "Spec", null),
-        PoolStages.Implementer => (Build, implName, 1),
+        PoolStages.Build => (Build, implName, 1),
         _ when SliceOf(stage) is { } slice => (Build, implName + " (" + slice + ")", 1),
-        PoolStages.Gate => (Approve, "Gate", null),
+        PoolStages.Approve => (Approve, "Gate", null),
         PoolStages.MergeWait => (Merge, PoolBranch, null),
         PoolStages.Merging => (Merge, PoolBranch, null),
-        _ when stage.StartsWith("reviewer round ", StringComparison.Ordinal) => (Review, ReviewName, int.TryParse(stage["reviewer round ".Length..], out var n) ? n : null),
+        _ when stage.StartsWith("review round ", StringComparison.Ordinal) => (Review, ReviewName, int.TryParse(stage["review round ".Length..], out var n) ? n : null),
         // A stage written with an old step name reads as the step it is now.
         _ when PipelineDisplaySteps.IdOf(stage) is { } id && DefaultChips.TryGetValue(id, out var chips) => (id, chips[0], null),
         _ => (null, stage, null),
@@ -365,7 +365,7 @@ public static class PipelineLiveSteps
 
     /// <summary>"slice K of N: title" of a slot stage written by <see cref="PoolStages.Slice"/>, or null for any other stage.</summary>
     private static string? SliceOf(string? stage) =>
-        stage is not null && stage.StartsWith(PoolStages.Implementer + ", slice ", StringComparison.Ordinal) ? stage[(PoolStages.Implementer.Length + 2)..] : null;
+        stage is not null && stage.StartsWith(PoolStages.Build + ", slice ", StringComparison.Ordinal) ? stage[(PoolStages.Build.Length + 2)..] : null;
 
     /// <summary>The default chip a stored chip stands for: a conflict round is a fix round, every review verdict is the review, a passed gate is its checks.</summary>
     private static string Slot(string name, string implName) =>

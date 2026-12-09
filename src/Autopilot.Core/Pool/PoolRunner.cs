@@ -2386,7 +2386,7 @@ public sealed class PoolRunner(
 
                     reservedKind = firstAttempt ? "implement" : "retry";
                     firstAttempt = false;
-                    Stage(PoolStages.Implementer, attempts + 1);
+                    Stage(PoolStages.Build, attempts + 1);
                     try
                     {
                         result = await implement(id, ct).ConfigureAwait(false);

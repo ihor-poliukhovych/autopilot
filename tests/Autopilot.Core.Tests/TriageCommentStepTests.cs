@@ -5,13 +5,13 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-public sealed class QualifyCommentStepTests : IDisposable
+public sealed class TriageCommentStepTests : IDisposable
 {
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
     private readonly PipelineRunStore _store;
     private static readonly DateTimeOffset T0 = new(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
 
-    public QualifyCommentStepTests()
+    public TriageCommentStepTests()
     {
         _store = new PipelineRunStore(new Ws(Path.Combine(_temp, "ws")), "demo");
     }
@@ -45,14 +45,14 @@ public sealed class QualifyCommentStepTests : IDisposable
         }
     }
 
-    private async Task<(PipelineRun Run, MemoryTracker Tracker, QualifyCommentStep Step)> DecidedAsync(string description)
+    private async Task<(PipelineRun Run, MemoryTracker Tracker, TriageCommentStep Step)> DecidedAsync(string description)
     {
         var tracker = new MemoryTracker(new TrackerItem("1", "Add login", description, [], false));
         var run = _store.Create("1", T0);
-        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
-        var decide = new QualifyDecideStep(_store);
+        await new TriageReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        var decide = new TriageDecideStep(_store);
         decide.Run(run.Id, T0.AddMinutes(2));
-        return (run, tracker, new QualifyCommentStep(tracker, _store, decide));
+        return (run, tracker, new TriageCommentStep(tracker, _store, decide));
     }
 
     [Theory]
@@ -61,7 +61,7 @@ public sealed class QualifyCommentStepTests : IDisposable
     [InlineData("   \n ")]
     public void The_checker_rejects_an_empty_comment(string? text)
     {
-        Assert.Contains("empty", QualifyCommentStep.Check(text));
+        Assert.Contains("empty", TriageCommentStep.Check(text));
     }
 
     [Theory]
@@ -69,7 +69,7 @@ public sealed class QualifyCommentStepTests : IDisposable
     [InlineData("Autopilot state:\nsomething")]
     public void The_checker_rejects_a_comment_without_a_state_line(string text)
     {
-        Assert.Contains("state line", QualifyCommentStep.Check(text));
+        Assert.Contains("state line", TriageCommentStep.Check(text));
     }
 
     [Theory]
@@ -78,7 +78,7 @@ public sealed class QualifyCommentStepTests : IDisposable
     [InlineData("Autopilot state: needs-human (run r1)\nAKIAABCDEFGHIJKLMNOP is the key.")]
     public void The_checker_rejects_a_comment_with_a_secret_looking_string(string text)
     {
-        Assert.Contains("secret", QualifyCommentStep.Check(text));
+        Assert.Contains("secret", TriageCommentStep.Check(text));
     }
 
     [Fact]
@@ -95,7 +95,7 @@ public sealed class QualifyCommentStepTests : IDisposable
     [Fact]
     public void The_checker_accepts_a_comment_with_a_state_line()
     {
-        Assert.Null(QualifyCommentStep.Check("Autopilot state: qualified (run r1)\nReason."));
+        Assert.Null(TriageCommentStep.Check("Autopilot state: qualified (run r1)\nReason."));
     }
 
     [Fact]
@@ -159,10 +159,10 @@ public sealed class QualifyCommentStepTests : IDisposable
     {
         var tracker = new NoCommentTracker(new TrackerItem("1", "Add login", "Users need a login page with email and password.", [], false));
         var run = _store.Create("1", T0);
-        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
-        var decide = new QualifyDecideStep(_store);
+        await new TriageReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        var decide = new TriageDecideStep(_store);
         decide.Run(run.Id, T0.AddMinutes(2));
-        var step = new QualifyCommentStep(tracker, _store, decide);
+        var step = new TriageCommentStep(tracker, _store, decide);
 
         var first = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(3));
         var second = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(4));
@@ -178,15 +178,15 @@ public sealed class QualifyCommentStepTests : IDisposable
     {
         var tracker = new NoCommentTracker(new TrackerItem("1", "Add login", " ", [], false));
         var run = _store.Create("1", T0);
-        var decide = new QualifyDecideStep(_store);
-        var step = new QualifyCommentStep(tracker, _store, decide);
+        var decide = new TriageDecideStep(_store);
+        var step = new TriageCommentStep(tracker, _store, decide);
 
-        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        await new TriageReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
         decide.Run(run.Id, T0.AddMinutes(2));
         await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(3));
 
-        // The run goes back to Qualifying and decides again with the same outcome: the state line text is identical.
-        await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(4), CancellationToken.None);
+        // The run goes back to Triaging and decides again with the same outcome: the state line text is identical.
+        await new TriageReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(4), CancellationToken.None);
         decide.Run(run.Id, T0.AddMinutes(5));
         var again = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(6));
         var repeat = await step.RunAsync(run.Id, CancellationToken.None, at: T0.AddMinutes(7));
@@ -206,7 +206,7 @@ public sealed class QualifyCommentStepTests : IDisposable
         var tracker = new FileTaskTracker(source);
         var run = _store.Create("file:7", T0);
 
-        var read = await new QualifyReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
+        var read = await new TriageReadStep(tracker, _store).RunAsync(run.Id, T0.AddMinutes(1), CancellationToken.None);
 
         Assert.True(read.Succeeded);
         Assert.Empty(read.Task!.Comments);
@@ -231,7 +231,7 @@ public sealed class QualifyCommentStepTests : IDisposable
     {
         var tracker = new MemoryTracker(new TrackerItem("1", "T", "d", [], false));
         var run = _store.Create("1", T0);
-        var step = new QualifyCommentStep(tracker, _store, new QualifyDecideStep(_store));
+        var step = new TriageCommentStep(tracker, _store, new TriageDecideStep(_store));
 
         var result = await step.RunAsync(run.Id, CancellationToken.None);
 

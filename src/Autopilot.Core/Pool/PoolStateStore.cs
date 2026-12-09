@@ -87,12 +87,12 @@ public sealed record BudgetEndUndo(string Outcome, string? Title, string? Body, 
 /// <summary>How a task stood before a put-back: its park, its counted failures and the note the put-back added.</summary>
 public sealed record PutBackUndo(string? Category, string Reason, int Failures, string? Note, string? Code = null);
 
-/// <summary>The stage words a running slot carries. A reviewer stage reads "reviewer round N".</summary>
+/// <summary>The stage words a running slot carries. A review stage reads "review round N".</summary>
 public static class PoolStages
 {
     public const string Triage = "triage";
-    public const string Implementer = "implementer";
-    public const string Gate = "gate";
+    public const string Build = "build";
+    public const string Approve = "approve";
     public const string Research = "research";
 
     /// <summary>The research agent has answered; its proposals become tasks in the feature's group.</summary>
@@ -104,10 +104,10 @@ public static class PoolStages
     public const string MergeWait = "waiting to merge";
     public const string Merging = "merging";
 
-    public static string Reviewer(int round) => $"reviewer round {round}";
+    public static string Review(int round) => $"review round {round}";
 
-    /// <summary>The implementer working on one slice of a slice plan: "implementer, slice 2 of 4: title".</summary>
-    public static string Slice(string label) => $"{Implementer}, {label}";
+    /// <summary>The builder working on one slice of a slice plan: "build, slice 2 of 4: title".</summary>
+    public static string Slice(string label) => $"{Build}, {label}";
 }
 
 /// <summary>A task the running pool works on ("running") or holds back ("waiting", with the reason).</summary>

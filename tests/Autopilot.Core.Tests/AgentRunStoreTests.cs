@@ -53,7 +53,7 @@ public sealed class AgentRunStoreTests : IDisposable
     [Fact]
     public void A_started_run_without_an_end_is_running_and_has_no_cost()
     {
-        _store.Start("12", AgentRunRoles.Implementer, null, null, null, T0);
+        _store.Start("12", AgentRunRoles.Builder, null, null, null, T0);
 
         var run = Assert.Single(_store.ForTask("12"));
         Assert.True(run.Running);
@@ -61,18 +61,18 @@ public sealed class AgentRunStoreTests : IDisposable
         Assert.Null(run.Succeeded);
         Assert.Null(run.CostUsd);
         Assert.Equal(TokenUsage.Zero, run.Usage);
-        Assert.Equal("implementer", run.Name);
+        Assert.Equal("builder", run.Name);
     }
 
     [Fact]
     public void Runs_come_back_oldest_first_per_task_and_project_and_pipeline_run()
     {
-        _store.Start("12", AgentRunRoles.Gate, null, 1, "run-a", T0.AddMinutes(5));
+        _store.Start("12", AgentRunRoles.Approve, null, 1, "run-a", T0.AddMinutes(5));
         _store.Start("12", AgentRunRoles.Triage, null, null, "run-a", T0);
         _store.Start("13", AgentRunRoles.Triage, null, null, "run-b", T0);
         new AgentRunStore(_workspace, "other").Start("12", AgentRunRoles.Triage, null, null, "run-a", T0);
 
-        Assert.Equal([AgentRunRoles.Triage, AgentRunRoles.Gate], _store.ForTask("12").Select(r => r.Role));
+        Assert.Equal([AgentRunRoles.Triage, AgentRunRoles.Approve], _store.ForTask("12").Select(r => r.Role));
         Assert.Equal(["12", "12"], _store.ForPipelineRun("run-a").Select(r => r.TaskId));
         Assert.Empty(_store.ForTask("99"));
     }
@@ -82,7 +82,7 @@ public sealed class AgentRunStoreTests : IDisposable
     {
         var a = _store.Start("12", AgentRunRoles.Triage, null, null, null, T0);
         _store.Finish(a, T0.AddMinutes(1), true, new TokenUsage(100, 50, 10, 5), 0.25m, null, null);
-        var b = _store.Start("12", AgentRunRoles.Implementer, 1, 1, null, T0.AddMinutes(1));
+        var b = _store.Start("12", AgentRunRoles.Builder, 1, 1, null, T0.AddMinutes(1));
         _store.Finish(b, T0.AddMinutes(9), false, new TokenUsage(1000, 500, 100, 50), null, null, "boom");
 
         var totals = AgentRunStore.Total(_store.ForTask("12"));
@@ -102,19 +102,19 @@ public sealed class AgentRunStoreTests : IDisposable
         using var connection = _workspace.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(version) FROM schema_version";
-        Assert.Equal(35L, Convert.ToInt64(command.ExecuteScalar()));
-        Assert.Equal(35, Ws.LatestVersion);
+        Assert.Equal(37L, Convert.ToInt64(command.ExecuteScalar()));
+        Assert.Equal(37, Ws.LatestVersion);
     }
 
     [Fact]
     public void A_step_with_no_usage_is_stored_as_unknown_and_adds_nothing_to_the_totals_which_say_they_are_incomplete()
     {
         var recorder = new AgentRunRecorder(_store);
-        var known = recorder.Begin("12", AgentRunRoles.Implementer, 1, slice: 1);
+        var known = recorder.Begin("12", AgentRunRoles.Builder, 1, slice: 1);
         known.End(new AgentRunResult(true, "ok", null, 1, new TokenUsage(100, 50, 10, 5), TimeSpan.Zero, "m", null, 0.5m, ContextTokens: 42_000));
-        var unknown = recorder.Begin("12", AgentRunRoles.Implementer, 2, slice: 1);
+        var unknown = recorder.Begin("12", AgentRunRoles.Builder, 2, slice: 1);
         unknown.End(new AgentRunResult(true, "ok", null, 1, TokenUsage.Zero, TimeSpan.Zero, "m", null));
-        recorder.Begin("12", AgentRunRoles.Gate).End(true, null);
+        recorder.Begin("12", AgentRunRoles.Approve).End(true, null);
 
         var runs = _store.ForTask("12");
 
@@ -141,7 +141,7 @@ public sealed class AgentRunStoreTests : IDisposable
     public void A_green_test_step_uses_no_agent_and_does_not_make_the_total_incomplete()
     {
         var recorder = new AgentRunRecorder(_store);
-        recorder.Begin("13", AgentRunRoles.Implementer, 1, slice: 1)
+        recorder.Begin("13", AgentRunRoles.Builder, 1, slice: 1)
             .End(new AgentRunResult(true, "ok", null, 1, new TokenUsage(100, 50, 10, 5), TimeSpan.Zero, "m", null));
         recorder.Begin("13", AgentRunRoles.GreenTest).End(true, null);
 
@@ -185,9 +185,9 @@ public sealed class AgentRunStoreTests : IDisposable
         Assert.Null(runs[0].Slice);
         Assert.True(runs[1].UsageUnknown); // an old agent step with no tokens at all is unknown, not zero
         Assert.False(runs[2].UsageUnknown);
-        Assert.Equal(35, Ws.LatestVersion);
+        Assert.Equal(37, Ws.LatestVersion);
 
-        var id = _store.Start("12", AgentRunRoles.Implementer, 1, null, null, T0, slice: 3);
+        var id = _store.Start("12", AgentRunRoles.Builder, 1, null, null, T0, slice: 3);
         _store.Finish(id, T0.AddMinutes(1), true, new TokenUsage(1, 2, 3, 4), null, null, null, contextTokens: 9);
         var added = _store.ForTask("12").Single(r => r.Id == id);
         Assert.Equal(3, added.Slice);
@@ -198,7 +198,7 @@ public sealed class AgentRunStoreTests : IDisposable
     public void The_recorder_never_throws_and_writes_start_and_end()
     {
         var recorder = new AgentRunRecorder(_store) { PipelineRunId = () => "run-x", Attempt = _ => 2 };
-        var scope = recorder.Begin("12", AgentRunRoles.Implementer, 1);
+        var scope = recorder.Begin("12", AgentRunRoles.Builder, 1);
         Assert.True(Assert.Single(_store.ForTask("12")).Running);
 
         scope.End(new AgentRunResult(true, "ok", null, 1, new TokenUsage(1, 2, 3, 4), TimeSpan.Zero, "m", null, 0.5m));
@@ -213,6 +213,6 @@ public sealed class AgentRunStoreTests : IDisposable
         var file = Path.Combine(_temp, "not-a-folder");
         File.WriteAllText(file, "x");
         var broken = new AgentRunRecorder(new AgentRunStore(new Ws(file), "demo"));
-        broken.Begin("12", AgentRunRoles.Gate).End(true, null);
+        broken.Begin("12", AgentRunRoles.Approve).End(true, null);
     }
 }

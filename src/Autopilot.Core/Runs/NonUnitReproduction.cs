@@ -33,7 +33,7 @@ public sealed class NonUnitReproduction(PipelineRunStore store)
         string runId, string evidence, IReadOnlyList<PostDeployCheckStep> checks, DateTimeOffset at)
     {
         var run = store.Get(runId) ?? throw new KeyNotFoundException($"No pipeline run {runId}.");
-        if (run.State != RunState.Implementing)
+        if (run.State != RunState.Building)
         {
             throw new InvalidOperationException($"Run {runId} is {run.State}; the reproduction is recorded while it is Implementing.");
         }

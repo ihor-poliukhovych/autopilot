@@ -27,12 +27,12 @@ public sealed class PipelineRegistryTests
     }
 
     [Fact]
-    public void Simple_has_the_six_steps_and_the_goal_check_after_implement()
+    public void Simple_has_the_steps_and_the_goal_check_after_code()
     {
         var steps = PipelineRegistry.Get("simple").Steps.ToList();
-        Assert.Equal(["triage", "spec", "implement", "goal-check", "review", "gate", "publish"], steps.Select(s => s.Id));
+        Assert.Equal(["triage", "spec", "code", "goal-check", "review", "approve", "draft-pr"], steps.Select(s => s.Id));
         Assert.Equal("2", steps.Single(s => s.Id == "review").Parameters["rounds"]);
-        Assert.Equal("build,tests", steps.Single(s => s.Id == "gate").Parameters["checks"]);
+        Assert.Equal("build,tests", steps.Single(s => s.Id == "approve").Parameters["checks"]);
     }
 
     [Fact]
@@ -40,10 +40,10 @@ public sealed class PipelineRegistryTests
     {
         var full = PipelineRegistry.Get("full");
         Assert.Equal(
-            ["triage", "spec", "red-test", "fix", "green-test", "goal-check", "review-1", "review-2", "gate", "merge-pool-branch", "post-merge-check"],
+            ["triage", "spec", "red-test", "fix", "green-test", "goal-check", "review-1", "review-2", "approve", "pool-branch", "recheck"],
             full.Steps.Select(s => s.Id));
-        Assert.Equal(["red-test", "fix", "green-test", "goal-check"], full.Stages.Single(s => s.Id == "test-first").Steps.Select(s => s.Id));
-        Assert.Contains("security-detectors", full.Steps.Single(s => s.Id == "gate").Parameters["checks"], StringComparison.Ordinal);
+        Assert.Equal(["red-test", "fix", "green-test", "goal-check"], full.Stages.Single(s => s.Id == "build").Steps.Select(s => s.Id));
+        Assert.Contains("security-detectors", full.Steps.Single(s => s.Id == "approve").Parameters["checks"], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -91,13 +91,13 @@ public sealed class PipelineRegistryTests
         var config = ConfigLoader.Parse($$"""
             { "pipeline": "{{id}}", "gate": { "maxFilesChanged": 3, "maxSourceLinesChanged": 50, "requireTestChange": false, "scope": "affected" } }
             """);
-        var gate = PipelineRegistry.Resolve(config).Steps.Single(s => s.Id == "gate").Parameters;
+        var gate = PipelineRegistry.Resolve(config).Steps.Single(s => s.Id == "approve").Parameters;
         Assert.Equal("3", gate["maxFilesChanged"]);
         Assert.Equal("50", gate["maxSourceLinesChanged"]);
         Assert.Equal("false", gate["requireTestChange"]);
         Assert.Equal("affected", gate["scope"]);
 
         // The built-in definition itself is not changed.
-        Assert.Equal("6", PipelineRegistry.Get(id).Steps.Single(s => s.Id == "gate").Parameters["maxFilesChanged"]);
+        Assert.Equal("6", PipelineRegistry.Get(id).Steps.Single(s => s.Id == "approve").Parameters["maxFilesChanged"]);
     }
 }

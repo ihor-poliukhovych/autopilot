@@ -344,7 +344,7 @@ public sealed class PipelineTests
             Assert.Equal(new TokenUsage(100, 50, 10, 5), triage.Usage);
             Assert.Null(triage.ContextTokens);
 
-            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Implementer).ToList();
+            var implementers = runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Builder).ToList();
             Assert.Equal(2, implementers.Count);
             Assert.All(implementers, r => { Assert.False(r.UsageKnown); Assert.True(r.UsageUnknown); Assert.Null(r.ContextTokens); });
 

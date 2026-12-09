@@ -364,7 +364,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var config = scope.Settings.Read().Config;
         var shape = PipelineShape.Of(config);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Implementer), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
     }
 
@@ -428,7 +428,7 @@ public sealed class TaskOperations(WebUiOptions options)
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
             scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, facts.ParkReasonOf(id), facts.MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
             history.ShapeOf(PipelineShape.Of(config), id), history.HasHistory(id), history.SpecApplies(config.Spec, item),
-            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Implementer), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)));
+            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)));
     }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
@@ -442,7 +442,7 @@ public sealed class TaskOperations(WebUiOptions options)
 
         /// <summary>Spec shows for a task it ran for, or, before the task is built or closed, for a UI task (by the task's title, labels and the project's spec settings).</summary>
         public bool SpecApplies(Autopilot.Core.Config.SpecConfig spec, WorkItemListEntry item) =>
-            SpecRan.Contains(item.Id) || (!SpecAny.Contains(item.Id) && !Has(item.Id, Autopilot.Core.Runs.AgentRunRoles.Implementer) && !Autopilot.Core.Tasks.TrackerDoneStates.IsDone(item.State) && Autopilot.Core.Spec.UiTaskDetector.IsUiTask(spec, item.Title, null, item.Labels));
+            SpecRan.Contains(item.Id) || (!SpecAny.Contains(item.Id) && !Has(item.Id, Autopilot.Core.Runs.AgentRunRoles.Builder) && !Autopilot.Core.Tasks.TrackerDoneStates.IsDone(item.State) && Autopilot.Core.Spec.UiTaskDetector.IsUiTask(spec, item.Title, null, item.Labels));
     }
 
     private static TaskHistory HistoryOf(ProjectScope scope)
@@ -1546,7 +1546,7 @@ public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, s
 public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? MasterEnabled, int? BudgetStopPercent, bool? IntegrationEnabled);
 
 /// <param name="Since">When the task started (its total start).</param>
-/// <param name="Stage">What the task does now (triage, implementer, reviewer round N, gate, merging); null when unknown.</param>
+/// <param name="Stage">What the task does now (triage, build, review round N, approve, merging); null when unknown.</param>
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
 /// <param name="StepText">What the running slot does now, e.g. "gate: test, 42 min (timeout 120 min)" (task 919); null when it has no stage.</param>

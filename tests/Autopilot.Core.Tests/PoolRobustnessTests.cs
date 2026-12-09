@@ -451,7 +451,7 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Single(result.Done);
         Assert.NotNull(seen);
         Assert.Equal("running", seen!.State);
-        Assert.Equal(PoolStages.Implementer, seen.Stage);
+        Assert.Equal(PoolStages.Build, seen.Stage);
         Assert.Equal(1, seen.Attempt);
         Assert.NotNull(seen.StageSince);
         Assert.Equal(_clock.GetUtcNow(), seen.Since);
@@ -467,9 +467,9 @@ public sealed class PoolRobustnessTests : IDisposable
         Assert.Null(old.Attempt);
         Assert.Null(old.StageSince);
 
-        _state.SetStage("7", PoolStages.Reviewer(2), 1, start.AddMinutes(13));
+        _state.SetStage("7", PoolStages.Review(2), 1, start.AddMinutes(13));
         var now = Assert.Single(_state.Slots());
-        Assert.Equal("reviewer round 2", now.Stage);
+        Assert.Equal("review round 2", now.Stage);
         Assert.Equal(1, now.Attempt);
         Assert.Equal(start.AddMinutes(13), now.StageSince);
         Assert.Equal(start, now.Since);
@@ -489,9 +489,9 @@ public sealed class PoolRobustnessTests : IDisposable
         runner = Runner(async id =>
         {
             Note();
-            runner!.ReportStage(id, PoolStages.Reviewer(1));
+            runner!.ReportStage(id, PoolStages.Review(1));
             Note();
-            runner.ReportStage(id, PoolStages.Gate);
+            runner.ReportStage(id, PoolStages.Approve);
             Note();
             // The merging stage is written by the runner after implement returns; the fake integration reads it.
             return Result(id, ImplementOutcome.Published);
@@ -502,7 +502,7 @@ public sealed class PoolRobustnessTests : IDisposable
 
         Assert.Single(result.Done);
         Assert.Equal(
-            [(PoolStages.Implementer, (int?)1), ("reviewer round 1", 1), (PoolStages.Gate, 1), (PoolStages.Merging, 1)],
+            [(PoolStages.Build, (int?)1), ("review round 1", 1), (PoolStages.Approve, 1), (PoolStages.Merging, 1)],
             seen.ToArray());
         Assert.Empty(_state.Slots());
     }
@@ -517,7 +517,7 @@ public sealed class PoolRobustnessTests : IDisposable
         runner = Runner(id =>
         {
             // The pipeline's own records go under the pool run too.
-            recorder.Begin(id, AgentRunRoles.Implementer, 1).End(true, null);
+            recorder.Begin(id, AgentRunRoles.Builder, 1).End(true, null);
             return Task.FromResult(Result(id, ImplementOutcome.Published));
         }, agentRuns: recorder);
         _tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
@@ -525,7 +525,7 @@ public sealed class PoolRobustnessTests : IDisposable
         await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
 
         var runs = store.ForTask("1");
-        Assert.Equal([AgentRunRoles.Implementer, AgentRunRoles.Merge], runs.Select(r => r.Role));
+        Assert.Equal([AgentRunRoles.Builder, AgentRunRoles.Merge], runs.Select(r => r.Role));
         Assert.All(runs, r => Assert.Equal(runner.CurrentRunId, r.PipelineRunId));
         Assert.NotNull(runner.CurrentRunId);
         Assert.All(runs, r => Assert.Equal(1, r.Attempt));
@@ -551,10 +551,10 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
-    public void LatestVersion_is_35_and_an_old_database_opens_with_the_new_stage_columns()
+    public void LatestVersion_is_37_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(35, Ws.LatestVersion);
+        Assert.Equal(37, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);

@@ -290,7 +290,7 @@ public sealed class TaskBudgetTests : IDisposable
     private void Step(string id, DateTimeOffset from, TimeSpan took)
     {
         var steps = new AgentRunStore(_workspace, "demo");
-        var step = steps.Start(id, AgentRunRoles.Implementer, null, null, null, from);
+        var step = steps.Start(id, AgentRunRoles.Builder, null, null, null, from);
         steps.Finish(step, from + took, true, TokenUsage.Zero, null, null, null);
     }
 

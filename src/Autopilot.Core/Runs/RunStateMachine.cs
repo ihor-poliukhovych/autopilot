@@ -4,25 +4,25 @@ namespace Autopilot.Core.Runs;
 public enum RunState
 {
     Created,
-    Qualifying,
-    Qualified,
+    Triaging,
+    Triaged,
     NeedsHuman,
-    Implementing,
-    Implemented,
+    Building,
+    Built,
     Failed,
 }
 
 /// <summary>What the pipeline does next for a run in a given state.</summary>
 public enum NextStep
 {
-    /// <summary>Run (or resume) the Qualify stage.</summary>
-    Qualify,
+    /// <summary>Run (or resume) the Triage stage.</summary>
+    Triage,
 
     /// <summary>Nothing to run: a person has to answer first.</summary>
     WaitForPerson,
 
-    /// <summary>Run (or resume) the Implement stage.</summary>
-    Implement,
+    /// <summary>Run (or resume) the Build stage.</summary>
+    Build,
 
     /// <summary>The run is over.</summary>
     None,
@@ -42,12 +42,12 @@ public static class RunStateMachine
 {
     private static readonly IReadOnlyDictionary<RunState, RunState[]> Moves = new Dictionary<RunState, RunState[]>
     {
-        [RunState.Created] = [RunState.Qualifying, RunState.Failed],
-        [RunState.Qualifying] = [RunState.Qualified, RunState.NeedsHuman, RunState.Failed],
-        [RunState.Qualified] = [RunState.Implementing, RunState.Failed],
-        [RunState.NeedsHuman] = [RunState.Qualifying, RunState.Failed],
-        [RunState.Implementing] = [RunState.Implemented, RunState.NeedsHuman, RunState.Failed],
-        [RunState.Implemented] = [],
+        [RunState.Created] = [RunState.Triaging, RunState.Failed],
+        [RunState.Triaging] = [RunState.Triaged, RunState.NeedsHuman, RunState.Failed],
+        [RunState.Triaged] = [RunState.Building, RunState.Failed],
+        [RunState.NeedsHuman] = [RunState.Triaging, RunState.Failed],
+        [RunState.Building] = [RunState.Built, RunState.NeedsHuman, RunState.Failed],
+        [RunState.Built] = [],
         [RunState.Failed] = [],
     };
 
@@ -64,10 +64,10 @@ public static class RunStateMachine
     /// <summary>The same state always gives the same step.</summary>
     public static NextStep NextStepFor(RunState state) => state switch
     {
-        RunState.Created or RunState.Qualifying => NextStep.Qualify,
+        RunState.Created or RunState.Triaging => NextStep.Triage,
         RunState.NeedsHuman => NextStep.WaitForPerson,
-        RunState.Qualified or RunState.Implementing => NextStep.Implement,
-        RunState.Implemented or RunState.Failed => NextStep.None,
+        RunState.Triaged or RunState.Building => NextStep.Build,
+        RunState.Built or RunState.Failed => NextStep.None,
         _ => throw new ArgumentOutOfRangeException(nameof(state), state, null),
     };
 }

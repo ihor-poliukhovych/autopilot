@@ -158,7 +158,7 @@ public sealed class PipelineRunLeaseTests : IDisposable
     public void A_run_with_no_heartbeat_past_the_timeout_is_stalled()
     {
         var run = NewRun();
-        _store.Transition(run.Id, RunState.Qualifying, _clock.GetUtcNow());
+        _store.Transition(run.Id, RunState.Triaging, _clock.GetUtcNow());
         _store.TryTakeLease(run.Id, "worker-a", _clock.GetUtcNow(), Lease);
 
         _clock.Advance(Timeout);
@@ -194,7 +194,7 @@ public sealed class PipelineRunLeaseTests : IDisposable
         _store.Transition(done.Id, RunState.Failed, _clock.GetUtcNow());
 
         var waiting = NewRun();
-        _store.Transition(waiting.Id, RunState.Qualifying, _clock.GetUtcNow());
+        _store.Transition(waiting.Id, RunState.Triaging, _clock.GetUtcNow());
         _store.TryTakeLease(waiting.Id, "worker-a", _clock.GetUtcNow(), Lease);
         _store.Transition(waiting.Id, RunState.NeedsHuman, _clock.GetUtcNow());
 

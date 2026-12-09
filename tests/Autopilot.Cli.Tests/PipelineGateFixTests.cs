@@ -218,10 +218,10 @@ public sealed class PipelineGateFixTests
         // third implementer run. The gate builds and tests once, on the head the reviewer approved (ADR 0052).
         Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "implementer 3", "reviewer 3", "gate"], world.Events);
         Assert.Contains("tests/CalcTests.cs:1: add a negative case", world.ImplementerPrompts[2], StringComparison.Ordinal);
-        var gate = store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        var gate = store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve);
         Assert.Equal("fixed-after-review", gate.Outcome);
         Assert.Equal("1 round", gate.Details);
-        Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve);
     }
 
     [Fact]
@@ -236,7 +236,7 @@ public sealed class PipelineGateFixTests
         Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "gate"], world.Events);
         Assert.Contains("The test command failed", world.ImplementerPrompts[1], StringComparison.Ordinal);
         Assert.Contains("expected 5 but got 4", world.ImplementerPrompts[1], StringComparison.Ordinal);
-        Assert.Equal("fixed-after-tests", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
+        Assert.Equal("fixed-after-tests", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve).Outcome);
     }
 
     [Fact]
@@ -286,7 +286,7 @@ public sealed class PipelineGateFixTests
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "implementer 3", "reviewer 3"], world.Events);
-        Assert.Equal("rejected-after-fix", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Outcome);
+        Assert.Equal("rejected-after-fix", store.ForTask("001").Single(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve).Outcome);
     }
 
     [Fact]
@@ -389,7 +389,7 @@ public sealed class PipelineGateFixTests
         Assert.False(gate.RootElement.GetProperty("buildSucceeded").GetBoolean());
         Assert.Contains(notBuilt, world.Log.ToString(), StringComparison.Ordinal);
         Assert.Contains(notBuilt, File.ReadAllText(Path.Combine(runFolder, "REJECTED.md")), StringComparison.Ordinal);
-        Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve);
     }
 
     [Fact]
@@ -530,7 +530,7 @@ public sealed class PipelineGateFixTests
         Assert.Equal(["implementer 1", "reviewer 1", "gate"], world.Events);
         var runFolder = ProjectPaths.RunFolder(repo.Root, "001");
         Assert.Equal(1, (await RunCheckpoint.LoadAsync(runFolder))!.GateCutOffs);
-        Assert.StartsWith("The gate's test run was cut off", store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate).Error, StringComparison.Ordinal);
+        Assert.StartsWith("The gate's test run was cut off", store.ForTask("001").Last(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve).Error, StringComparison.Ordinal);
 
         // The pool sets the branch aside and runs the task again: it goes on from the finished review, straight to the gate.
         // A second cut-off is a finding, and still not a count drop.
@@ -557,7 +557,7 @@ public sealed class PipelineGateFixTests
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal([("001", WaitStarted, TimeSpan.FromMinutes(27))], world.Waits);
         Assert.Contains("001: the gate waited 27 min for another task's build and test of the same base", world.Log.ToString(), StringComparison.Ordinal);
-        var wait = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.GateWait);
+        var wait = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.ApproveWait);
         Assert.Equal(WaitStarted, wait.StartedAt);
         Assert.Equal(WaitStarted.AddMinutes(27), wait.EndedAt);
         Assert.True(wait.Succeeded);
@@ -625,7 +625,7 @@ public sealed class PipelineGateFixTests
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
         Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
         Assert.Contains($"Acceptance test not-covered: {AcceptanceTest}", world.ImplementerPrompts[1], StringComparison.Ordinal);
-        var gate = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Gate);
+        var gate = Assert.Single(store.ForTask("001"), r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Approve);
         Assert.Equal("fixed-after-acceptance", gate.Outcome);
     }
 

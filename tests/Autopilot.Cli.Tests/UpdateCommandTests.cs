@@ -247,7 +247,7 @@ public sealed class UpdateCommandTests : IDisposable
         var state = new PoolStateStore(workspace, "shop");
         _alive.Add(4321);
         state.Beat(4321, DateTimeOffset.UtcNow);
-        state.SetSlot("7", "running", null, DateTimeOffset.UtcNow, PoolStages.Implementer);
+        state.SetSlot("7", "running", null, DateTimeOffset.UtcNow, PoolStages.Build);
         if (recordCommand)
         {
             PoolRunCommandStore.Save(workspace, "shop", new PoolRunCommand(4321, "autopilot", ["pool", "run", "--project", "shop"], repo));

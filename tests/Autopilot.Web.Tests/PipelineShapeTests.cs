@@ -100,10 +100,10 @@ public sealed class PipelineShapeTests
 
         var stages = PipelineLiveSteps.StagesOf([
             Run(1, AgentRunRoles.RedTest, 0),
-            Run(2, AgentRunRoles.Implementer, 2, round: 1),
+            Run(2, AgentRunRoles.Builder, 2, round: 1),
             Run(3, AgentRunRoles.GreenTest, 4),
             Run(4, AgentRunRoles.Reviewer, 6, round: 1),
-            Run(5, AgentRunRoles.Implementer, 8, round: 2),
+            Run(5, AgentRunRoles.Builder, 8, round: 2),
             Run(6, AgentRunRoles.GreenTest, 10),
             Run(7, AgentRunRoles.Reviewer, 12, round: 2),
         ], null, shape: full);
@@ -118,7 +118,7 @@ public sealed class PipelineShapeTests
     public void A_skipped_red_test_makes_the_implementer_step_Code()
     {
         var skipped = new AgentRunRecord(1, "7", "run-1", AgentRunRoles.RedTest, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "nothing testable");
-        var stages = PipelineLiveSteps.StagesOf([skipped, Run(2, AgentRunRoles.Implementer, 2, round: 1)], null, shape: new PipelineShape(true, false, false, false, false, false));
+        var stages = PipelineLiveSteps.StagesOf([skipped, Run(2, AgentRunRoles.Builder, 2, round: 1)], null, shape: new PipelineShape(true, false, false, false, false, false));
 
         Assert.Equal(["Red test:off", "Code:done"], stages.Single(s => s.Id == "build").SubSteps.Select(c => $"{c.Name}:{c.State}"));
     }
