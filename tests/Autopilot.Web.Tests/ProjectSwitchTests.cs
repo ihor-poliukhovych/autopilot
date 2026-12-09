@@ -158,6 +158,16 @@ public sealed class ProjectSwitchTests
     }
 
     [Fact]
+    public void One_project_that_never_answers_does_not_keep_the_other_rows_loading()
+    {
+        if (Run("slowcount", Dom) is not { } r) return;
+        var rows = r.GetProperty("shown").EnumerateArray().Select(x => x.EnumerateArray().Select(v => v.GetString()!).ToArray()).ToArray();
+        Assert.Equal(["dev", "4", "1"], rows[0]);
+        Assert.Equal(["shop-site", "…", "…"], rows[1]);
+        Assert.Equal(["blog", "5", "1"], rows[2]);
+    }
+
+    [Fact]
     public void Add_project_is_a_button_below_a_divider_and_not_a_list_option()
     {
         if (Run("popover", Dom) is not { } r) return;

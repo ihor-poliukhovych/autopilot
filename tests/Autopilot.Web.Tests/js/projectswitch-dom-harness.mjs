@@ -142,3 +142,14 @@ if (scenario === 'startup') {
   const gone = k.startRedirect('', store, projects);
   console.log(JSON.stringify({ none, bare, withHash, gone }));
 }
+
+if (scenario === 'slowcount') {
+  // The Azure DevOps project never answers; the other rows must show their numbers anyway.
+  const slowHost = new FakeElement('div');
+  const slow = projectSwitch(slowHost, { onPick() {}, onAdd() {}, loadCounts: key => key === 'shop-site' ? new Promise(() => {}) : Promise.resolve({ inbox: key === 'dev' ? 4 : 5, running: 1 }) });
+  slow.update(projects, 'dev');
+  slowHost.querySelector('.ps-btn').click();
+  await tick();
+  const shown = slowHost.querySelectorAll('[role="option"]').map(r => [r.getAttribute('data-key'), r.querySelector('.ps-inbox').textContent, r.querySelector('.ps-running').textContent]);
+  console.log(JSON.stringify({ shown }));
+}
