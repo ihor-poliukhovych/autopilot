@@ -102,6 +102,17 @@ public sealed record AzureDevOpsSettings
         ? $"not set: the built-in states ({string.Join(", ", Autopilot.Core.Tasks.TrackerDoneStates.BuiltIn)}) are finished and are not listed as open (set \"doneStates\", for example [\"Closed\", \"Removed\", \"Resolved\", \"Rejected\"], to name your own)"
         : $"items in state {string.Join(", ", DoneStates)} are finished: they are not listed as open, not triaged and not run";
 
+    /// <summary>
+    /// The Azure CLI config folder (<c>azureConfigDir</c>), passed to every az run as AZURE_CONFIG_DIR. An absolute path, with a
+    /// leading ~ already expanded. Null (the default): az uses ~/.azure.
+    /// </summary>
+    public string? AzureConfigDir { get; init; }
+
+    /// <summary>One line for doctor: the Azure CLI config folder in use.</summary>
+    public string AzureConfigDirDescription => AzureConfigDir is null
+        ? $"default {Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".azure")} (set \"azureConfigDir\" to give this project its own az sign-in)"
+        : $"{AzureConfigDir} (sign in with: set AZURE_CONFIG_DIR to it, then az login)";
+
     public string TokenVariable { get; init; } = DefaultTokenVariable;
 
     /// <summary>For <see cref="AzureDevOpsAuth.ServicePrincipal"/>: names of the variables, never their values.</summary>
@@ -137,7 +148,7 @@ public sealed record AzureDevOpsSettings
     /// Reads and checks the settings block. Every problem is listed in one
     /// <see cref="AzureDevOpsSettingsException"/>, in plain words.
     /// </summary>
-    public static AzureDevOpsSettings FromModule(ModuleConfig module, bool requireRepository, string? projectRemote = null)
+    public static AzureDevOpsSettings FromModule(ModuleConfig module, bool requireRepository, string? projectRemote = null, string? projectRoot = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -193,6 +204,8 @@ public sealed record AzureDevOpsSettings
                 problems.Add($"\"auth\" must be \"pat\" (token from a user environment variable), \"az\" (Azure CLI sign-in) or \"service-principal\" (Entra client credentials); got \"{Get("auth")}\".");
                 break;
         }
+
+        var azureConfigDir = ParseAzureConfigDir(Get("azureConfigDir"), projectRoot, problems);
 
         var tokenVariable = Get("tokenVariable") ?? DefaultTokenVariable;
         if (!tokenVariable.StartsWith(RequiredTokenVariablePrefix, StringComparison.Ordinal)
@@ -285,7 +298,49 @@ public sealed record AzureDevOpsSettings
             MaxItems = maxItems,
             StateMap = stateMap,
             DoneStates = doneStates,
+            AzureConfigDir = azureConfigDir,
         };
+    }
+
+    /// <summary>
+    /// Reads <c>azureConfigDir</c>: a leading ~ becomes the user's home folder, the rest must be an absolute path outside the
+    /// project folder (so the az token cache never lands in the repository).
+    /// </summary>
+    internal static string? ParseAzureConfigDir(string? text, string? projectRoot, List<string> problems)
+    {
+        if (text is null)
+        {
+            return null;
+        }
+
+        var expanded = text;
+        if (text == "~" || text.StartsWith("~/", StringComparison.Ordinal) || text.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            expanded = home.TrimEnd('/', '\\') + text[1..];
+        }
+
+        if (!Path.IsPathFullyQualified(expanded))
+        {
+            problems.Add($"\"azureConfigDir\" must be an absolute folder path (a leading ~ is the home folder), for example \"~/.azure-shop\"; got \"{text}\".");
+            return null;
+        }
+
+        var full = Path.GetFullPath(expanded).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!string.IsNullOrWhiteSpace(projectRoot))
+        {
+            var root = Path.GetFullPath(projectRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (string.Equals(full, root, comparison)
+                || full.StartsWith(root + Path.DirectorySeparatorChar, comparison)
+                || full.StartsWith(root + Path.AltDirectorySeparatorChar, comparison))
+            {
+                problems.Add($"\"azureConfigDir\" must be outside the project folder, so the az token cache never lands in the repository; got \"{text}\".");
+                return null;
+            }
+        }
+
+        return full;
     }
 
     /// <summary>

@@ -44,9 +44,19 @@ public static class AzureCliLauncher
         return null;
     }
 
-    public static AzureCliLaunch Build(string fullPath)
+    /// <summary>The variable that names the Azure CLI's config folder (its sign-in and token cache).</summary>
+    public const string ConfigDirVariable = "AZURE_CONFIG_DIR";
+
+    /// <param name="fullPath">The full path of az.</param>
+    /// <param name="configDir">The project's Azure CLI config folder; null or empty leaves the variable out, so the default ~/.azure is used.</param>
+    public static AzureCliLaunch Build(string fullPath, string? configDir = null)
     {
         var environment = new Dictionary<string, string?> { ["AZURE_CORE_ONLY_SHOW_ERRORS"] = "true" };
+        if (!string.IsNullOrWhiteSpace(configDir))
+        {
+            environment[ConfigDirVariable] = configDir;
+        }
+
         foreach (var variable in PythonVariables)
         {
             environment[variable] = null;
@@ -63,7 +73,7 @@ public static class AzureCliLauncher
     }
 
     /// <summary>Starts az with the full path resolved from the real PATH.</summary>
-    public static Task<ProcessResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct)
+    public static Task<ProcessResult> RunAsync(IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken ct, string? configDir = null)
     {
         var path = Resolve(OperatingSystem.IsWindows(), System.Environment.GetEnvironmentVariable("PATH"), File.Exists);
         if (path is null)
@@ -72,7 +82,7 @@ public static class AzureCliLauncher
             return Task.FromResult(new ProcessResult(-1, string.Empty, message, message, false, TimeSpan.Zero));
         }
 
-        var launch = Build(path);
+        var launch = Build(path, configDir);
         return ProcessRunner.RunAsync(launch.FileName, arguments, System.Environment.CurrentDirectory, timeout, launch.Environment, ct);
     }
 }

@@ -137,20 +137,32 @@ public sealed class AzureCliTokenProvider : IAzureDevOpsTokenProvider
 
     private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(60);
 
-    private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> _run;
+    private readonly Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run;
+    private readonly string? _configDir;
 
     /// <param name="run">For tests: runs az with the given arguments.</param>
     public AzureCliTokenProvider(Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null)
+        : this(null, run is null ? null : (args, _, ct) => run(args, ct))
     {
+    }
+
+    /// <param name="configDir">The project's Azure CLI config folder (AZURE_CONFIG_DIR); null: the default ~/.azure.</param>
+    /// <param name="run">For tests: runs az with the given arguments and config folder.</param>
+    public AzureCliTokenProvider(string? configDir, Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null)
+    {
+        _configDir = string.IsNullOrWhiteSpace(configDir) ? null : configDir;
         _run = run ?? RunAzAsync;
     }
+
+    /// <summary>The config folder passed to az, or null for the default.</summary>
+    public string? ConfigDir => _configDir;
 
     public static IReadOnlyList<string> Arguments { get; } =
         ["account", "get-access-token", "--resource", AzureDevOpsResource, "--query", "accessToken", "-o", "tsv"];
 
     public async Task<AzureDevOpsCredential> GetCredentialAsync(CancellationToken ct)
     {
-        var result = await _run(Arguments, ct).ConfigureAwait(false);
+        var result = await _run(Arguments, _configDir, ct).ConfigureAwait(false);
         var token = result.StandardOutput.Trim();
         if (!result.Succeeded || token.Length == 0)
         {
@@ -164,7 +176,9 @@ public sealed class AzureCliTokenProvider : IAzureDevOpsTokenProvider
             throw new AzureDevOpsAuthException(
                 "The Azure CLI did not return a token for Azure DevOps (exit code " + result.ExitCode + ")" +
                 (reason.Length > 0 ? ": " + reason : ".") + " " +
-                "Install the Azure CLI, run 'az login' as the agent identity and try again.");
+                (_configDir is null
+                    ? "Install the Azure CLI, run 'az login' as the agent identity and try again."
+                    : $"The Azure CLI config folder in use is {_configDir}. Sign in with that folder: set AZURE_CONFIG_DIR to it, then run 'az login'."));
         }
 
         return AzureDevOpsCredential.FromBearer(token);
@@ -172,8 +186,8 @@ public sealed class AzureCliTokenProvider : IAzureDevOpsTokenProvider
 
     public string Describe() => "Azure CLI sign-in (az account get-access-token)";
 
-    private static Task<ProcessResult> RunAzAsync(IReadOnlyList<string> arguments, CancellationToken ct) =>
-        AzureCliLauncher.RunAsync(arguments, Timeout, ct);
+    private static Task<ProcessResult> RunAzAsync(IReadOnlyList<string> arguments, string? configDir, CancellationToken ct) =>
+        AzureCliLauncher.RunAsync(arguments, Timeout, ct, configDir);
 }
 
 /// <summary>

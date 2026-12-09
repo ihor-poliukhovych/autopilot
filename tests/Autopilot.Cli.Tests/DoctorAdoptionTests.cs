@@ -273,6 +273,38 @@ public sealed class DoctorAdoptionTests
     }
 
     [Fact]
+    public async Task Auth_az_shows_the_azure_cli_config_folder_in_use_and_other_auth_shows_none()
+    {
+        using var repo = await RepoAsync();
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-az-" + Guid.NewGuid().ToString("N"));
+        AutopilotConfig WithSettings(params (string Key, string Value)[] extra)
+        {
+            var config = AzureItems("remote");
+            var settings = new Dictionary<string, string>(config.Modules.WorkItems.Settings);
+            foreach (var (key, value) in extra)
+            {
+                settings[key] = value;
+            }
+
+            return config with { Modules = config.Modules with { WorkItems = config.Modules.WorkItems with { Settings = settings } } };
+        }
+
+        Save(repo, WithSettings(("auth", "az")));
+        var withDefault = Check(await RunAsync(repo, skipBuild: true), "azure devops: Azure CLI config folder");
+
+        Save(repo, WithSettings(("auth", "az"), ("azureConfigDir", folder)));
+        var configured = Check(await RunAsync(repo, skipBuild: true), "azure devops: Azure CLI config folder");
+
+        Save(repo, AzureItems("remote"));
+        var pat = await RunAsync(repo, skipBuild: true);
+
+        Assert.StartsWith("default ", withDefault.Detail, StringComparison.Ordinal);
+        Assert.Contains(".azure", withDefault.Detail, StringComparison.Ordinal);
+        Assert.StartsWith(folder, configured.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain(pat, r => r.Name == "azure devops: Azure CLI config folder");
+    }
+
+    [Fact]
     public async Task Source_local_reads_task_files_while_work_items_are_remote()
     {
         Assert.Null(Environment.GetEnvironmentVariable(UnsetToken));

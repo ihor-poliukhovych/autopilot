@@ -155,6 +155,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0138](0138-a-finished-task-gets-one-built-in-final-comment-on-its-tracker-item.md) | A finished task gets one built-in final comment on its tracker item | accepted | 2026-12-09 |
 | [0137](0137-a-triaged-task-gets-one-tracker-comment-with-the-understanding-the-plan-and-how-to-test.md) | A triaged task gets one tracker comment with the understanding, the plan and how to test | accepted | 2026-12-09 |
 | [0140](0140-an-empty-tracker-list-keeps-the-open-copies.md) | An empty tracker list keeps the open copies | accepted | 2026-12-09 |
+| [0141](0141-a-project-can-have-its-own-azure-cli-config-folder.md) | A project can have its own Azure CLI config folder | accepted | 2026-12-09 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
