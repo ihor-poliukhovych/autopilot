@@ -2,6 +2,7 @@ using System.Net;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 using Autopilot.TestSupport;
@@ -92,6 +93,44 @@ public sealed class PerformanceTests
         // The next page comes from the cache: a page that asked the held tracker again would never be answered.
         tracker.Hold();
         await LoadPageAsync(ui);
+        Assert.Equal(1, tracker.ListCalls);
+    }
+
+    [Fact]
+    public async Task The_counts_of_a_tracker_project_never_wait_for_the_tracker()
+    {
+        var tracker = new SlowTracker();
+        await using var ui = new UiFixture(sources: tracker, cacheTtl: TimeSpan.FromDays(1));
+        await AddTrackerProjectAsync(ui);
+        var item = new WorkItem("101", "From the tracker", "Body", [], null, "Active");
+        await new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("azure")).SaveAsync(item,
+            new TriageResult(TriageLabel.NeedsHuman, "Which? (A) a, (B) b.", [], RiskLevel.Low, ["a", "b"], 0), CancellationToken.None);
+
+        // The workspace holds a copy of item 101, and the pool runs it.
+        new LocalTaskService(ui.Workspace, "azure").Import(new TaskImport("101", "From the tracker", "Body", [], false));
+        var state = new PoolStateStore(ui.Workspace, "azure");
+        state.Beat(Environment.ProcessId, DateTimeOffset.UtcNow); // a live run owns the slots
+        state.SetSlot("101", "running", null, DateTimeOffset.UtcNow, "implementer", 1);
+
+        // No list in the cache and a tracker that never answers: the counts still answer, from the stored copies,
+        // and release=current resolves from the settings without a call. One background read is started.
+        ui.Options.ListCache.Invalidate("azure");
+        tracker.ListCalls = 0;
+        tracker.Hold();
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var first = await Wait.ForAsync(ui.GetAsync("/api/projects/azure/counts?release=current"), "the counts to answer while the tracker is held");
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"took {watch.Elapsed}");
+        Assert.Equal(1, first.Body.GetProperty("inbox").GetInt32());
+        Assert.Equal(1, first.Body.GetProperty("running").GetInt32());
+        await Wait.ForAsync(tracker.Asked, "the background refresh to ask the tracker");
+        var again = await Wait.ForAsync(ui.GetAsync("/api/projects/azure/counts"), "the counts to answer while the refresh runs");
+        Assert.Equal(1, again.Body.GetProperty("inbox").GetInt32());
+        Assert.Equal(1, tracker.ListCalls);
+
+        // A later request shows the refreshed list.
+        tracker.Release();
+        await Wait.UntilAsync(async () => (await ui.GetAsync("/api/projects/azure/counts")).Body.GetProperty("inbox").GetInt32() == 1, "the refreshed list to be counted");
+        Assert.Equal(1, (await ui.GetAsync("/api/projects/azure/counts")).Body.GetProperty("running").GetInt32());
         Assert.Equal(1, tracker.ListCalls);
     }
 

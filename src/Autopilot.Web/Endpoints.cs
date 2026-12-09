@@ -361,8 +361,9 @@ internal static class Endpoints
             var scope = p.Get(key);
             // The switcher sends each project's own selection; "current" and an unknown name are resolved here.
             var selected = t.ResolveRelease(scope, release);
-            var inbox = await t.InboxAsync(scope, ct, selected).ConfigureAwait(false);
-            return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct).ConfigureAwait(false) };
+            // Never waits for the tracker: the cached list or the stored copies answer, and a missing list is read in the background.
+            var inbox = await t.InboxAsync(scope, ct, selected, withoutWaiting: true).ConfigureAwait(false);
+            return new { inbox = inbox.Count, running = await t.PoolRunningInReleaseAsync(scope, selected, ct, withoutWaiting: true).ConfigureAwait(false) };
         });
         // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
         project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
