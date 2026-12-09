@@ -296,7 +296,7 @@ internal static class Endpoints
         tasks.MapPost("/{number:int}/close", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, true) });
         tasks.MapPost("/{number:int}/reopen", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, false) });
         tasks.MapGet("/{id}/card", (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.CardAsync(p.Get(key), id, ct));
-        tasks.MapGet("/{id}/steps", (string key, string id, ProjectScopes p) =>
+        tasks.MapGet("/{id}/steps", async (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
             var scope = p.Get(key);
             var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
@@ -307,14 +307,26 @@ internal static class Endpoints
             var runFolder = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
                 : null;
-            return PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
+            // The card's dots lay over the chips; a tracker that cannot be read leaves the chips as they are.
+            PipelineCard? card = null;
+            try
+            {
+                card = await t.FindCardAsync(scope, id, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+            }
+
+            var steps = PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
                 new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause(),
-                PipelineShape.Of(scope.Settings.Read().Config),
-                new Autopilot.Core.Pool.PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal)) with
+                PipelineShape.Of(scope.Settings.Read().Config).ForTask(scope.AgentRuns.ForTask(id).Select(r => r.Role)),
+                new Autopilot.Core.Pool.PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
+                scope.AgentRuns.ForTask(id).Any(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped)) with
             {
                 Questions = TaskQuestions.For(scope, id),
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
+            return card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
         });
         tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
             new { labels = await t.VerifyAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false) });

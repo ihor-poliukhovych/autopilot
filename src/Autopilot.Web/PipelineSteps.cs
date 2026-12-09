@@ -32,7 +32,9 @@ public sealed record PipelineInput(
     string? MergedInto = null,
     string? RunMessage = null,
     bool HasHistory = false,
-    bool SpecApplies = true);
+    bool SpecApplies = true,
+    bool HistoryBuilt = false,
+    bool HistoryReviewed = false);
 
 /// <summary>Tones of the status line under the steps: the colour rule is red = failure, hold = waits for a person (amber), ok = merged or done.</summary>
 public static class StatusTone
@@ -109,6 +111,15 @@ public static class PipelineSteps
         }).ToList();
     }
 
+    /// <summary>
+    /// Lays the card's dots over live stages: a stage whose dot is done has nothing left to wait for, so its pending chips show as done
+    /// (an old task has no stored step for them, such as a draft merged by hand or a project that kept no agent runs).
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> WithDots(IReadOnlyList<PipelineStage> stages, IReadOnlyList<PipelineDot> dots) =>
+        [.. stages.Select(s => dots.FirstOrDefault(d => d.Id == s.Id)?.State == DotState.Done && s.SubSteps.Any(c => c.State == DotState.Pending)
+            ? s with { SubSteps = [.. s.SubSteps.Select(c => c.State == DotState.Pending ? c with { State = DotState.Done } : c)] }
+            : s)];
+
     /// <summary>The step names in order, read from the Core registry (<see cref="PipelineDisplaySteps"/>).</summary>
     public static readonly string[] Steps = [.. PipelineDisplaySteps.All.Select(s => s.Name)];
 
@@ -123,14 +134,14 @@ public static class PipelineSteps
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
     /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true)
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true, bool historyBuilt = false, bool historyReviewed = false)
     {
         shape ??= PipelineShape.Legacy;
         var run = item.LastRun;
         var input = new PipelineInput(
             item.State, item.Labels, item.Triage?.Label, run is not null, run?.Outcome, run?.GateVerdict,
             run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool, run?.StoppedByUsageLimit == true,
-            parkReason, mergedInto, run?.Message, hasHistory, specApplies);
+            parkReason, mergedInto, run?.Message, hasHistory, specApplies, historyBuilt, historyReviewed);
         var dots = Dots(input, shape);
         var visible = shape.VisibleSteps(specApplies);
         var (due, label) = ActionDue(dots, item.Labels);
@@ -274,10 +285,11 @@ public static class PipelineSteps
             if (worked)
             {
                 // Closed without a merge, but Autopilot worked on it: light what the task's history shows, leave Merge and what follows unlit.
+                // Each stage lights only when the history shows it: a task the pool only triaged has no Build.
                 closedStates[PipelineDisplaySteps.Triage] = DotState.Done;
-                closedStates[PipelineDisplaySteps.Spec] = DotState.Done;
-                closedStates[PipelineDisplaySteps.Build] = DotState.Done;
-                closedStates[PipelineDisplaySteps.Review] = DotState.Done;
+                closedStates[PipelineDisplaySteps.Spec] = i.SpecApplies && (hasRun || i.HistoryBuilt) ? DotState.Done : DotState.Pending;
+                closedStates[PipelineDisplaySteps.Build] = hasRun || i.HistoryBuilt ? DotState.Done : DotState.Pending;
+                closedStates[PipelineDisplaySteps.Review] = i.HistoryReviewed || draftMade ? DotState.Done : DotState.Pending;
             }
 
             // Finished outside Autopilot (nothing worked on it): only Intake and Done are done, and no step waits for a person.

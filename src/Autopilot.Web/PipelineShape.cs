@@ -1,5 +1,6 @@
 using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
+using Autopilot.Core.Runs;
 
 namespace Autopilot.Web;
 
@@ -25,6 +26,18 @@ public sealed record PipelineShape(bool Full, bool Spec, bool Dev, bool Prod, bo
         config.Verify?.Checks(VerifyConfig.Prod) == true,
         config.SecondOpinion?.Enabled == true,
         !string.IsNullOrWhiteSpace(config.Commands?.Setup));
+
+    /// <summary>
+    /// The shape of one task's pipeline. A project may have switched to <c>full</c> after a task ran: a task that was built (an implementer
+    /// ran) with no Red test, Green test or goal check step on record ran the simple pipeline, and shows as that.
+    /// </summary>
+    public PipelineShape ForTask(IEnumerable<string> roles)
+    {
+        if (!Full) return this;
+        var list = roles.ToList();
+        var testFirst = list.Any(r => r is AgentRunRoles.RedTest or AgentRunRoles.GreenTest or AgentRunRoles.GoalCheck or AgentRunRoles.SecondOpinion);
+        return list.Contains(AgentRunRoles.Implementer) && !testFirst ? this with { Full = false } : this;
+    }
 
     /// <summary>True when the project verifies at least one environment: only then is there a Verify step.</summary>
     public bool HasVerify => Dev || Prod;
