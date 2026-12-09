@@ -39,9 +39,9 @@ public sealed class StepLogsTests : IDisposable
         var log = PipelineRunView.LogOf(runs, StepLogs.Map(RunFolder, "7", runs));
 
         var lines = log.SelectMany(g => g.Lines).ToDictionary(l => l.Actor!, l => l.LogDir);
-        Assert.Equal("runs/7/1-implementer", lines["implementer"]);
+        Assert.Equal("runs/7/1-implementer", lines["builder"]);
         Assert.Null(lines["reviewer"]);
-        Assert.Null(lines["gate"]);
+        Assert.Null(lines["approve"]);
         Assert.Null(lines["merge"]);
     }
 

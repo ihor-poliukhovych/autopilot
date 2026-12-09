@@ -102,10 +102,10 @@ public sealed class PoolPageLookTests
     }
 
     [Theory]
-    [InlineData("implementer", 0, "Build")]
+    [InlineData("build", 0, "Build")]
     [InlineData("triage", 0, "Triage")]
-    [InlineData("reviewer round 2", 1, "Review 2")]
-    [InlineData("gate", 2, "Gate")]
+    [InlineData("review round 2", 1, "Review 2")]
+    [InlineData("approve", 2, "Gate")]
     [InlineData("waiting to merge", 3, "Waiting to merge")]
     [InlineData("merging", 3, "Merge")]
     public void Each_running_slot_has_its_own_small_stepper(string stage, int at, string label)

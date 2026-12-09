@@ -57,7 +57,7 @@ public sealed class PoolLiveStatusTests
         var (_, body) = await ui.GetAsync("/api/projects/demo/pool/status");
         var slots = body.GetProperty("slots").EnumerateArray().ToList();
 
-        Assert.Equal("gate: test, 42 min (timeout 120 min)", slots.Single(s => s.GetProperty("id").GetString() == "1").GetProperty("stepText").GetString());
+        Assert.Equal("approve: test, 42 min (timeout 120 min)", slots.Single(s => s.GetProperty("id").GetString() == "1").GetProperty("stepText").GetString());
         Assert.Equal(JsonValueKind.Null, slots.Single(s => s.GetProperty("id").GetString() == "2").GetProperty("stepText").ValueKind);
     }
 
@@ -69,7 +69,7 @@ public sealed class PoolLiveStatusTests
             return; // no node on this machine
         }
 
-        Assert.Equal("#5 Title: gate: test, attempt 1", Line("{id:'5',title:'Title',stage:'gate',attempt:1,step:{name:'test'}}"));
+        Assert.Equal("#5 Title: approve: test, attempt 1", Line("{id:'5',title:'Title',stage:'approve',attempt:1,step:{name:'test'}}"));
     }
 
     [Fact]
@@ -81,11 +81,11 @@ public sealed class PoolLiveStatusTests
         state.Beat(Environment.ProcessId, DateTimeOffset.UtcNow);
         var start = new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero);
         state.SetSlot("1", "running", "slot 1", start);
-        state.SetStage("1", "reviewer round 2", 1, start.AddMinutes(13));
+        state.SetStage("1", "review round 2", 1, start.AddMinutes(13));
 
         var (_, body) = await ui.GetAsync("/api/projects/demo/pool/status");
         var slot = body.GetProperty("slots").EnumerateArray().Single();
-        Assert.Equal("reviewer round 2", slot.GetProperty("stage").GetString());
+        Assert.Equal("review round 2", slot.GetProperty("stage").GetString());
         Assert.Equal(1, slot.GetProperty("attempt").GetInt32());
         Assert.Equal(start.AddMinutes(13), slot.GetProperty("stageSince").GetDateTimeOffset());
         Assert.Equal(start, slot.GetProperty("since").GetDateTimeOffset());
@@ -94,15 +94,15 @@ public sealed class PoolLiveStatusTests
     [Fact]
     public void Stage_line_reads_number_title_stage_attempt_and_both_elapsed_times()
     {
-        Assert.Equal("#12 Title: reviewer round 2, attempt 1, 4 min in this stage, 17 min total",
-            Line("{ id: '12', title: 'Title', state: 'running', stage: 'reviewer round 2', attempt: 1, stageSince: '2026-11-28T12:13:00Z', since: '2026-11-28T12:00:00Z' }"));
+        Assert.Equal("#12 Title: review round 2, attempt 1, 4 min in this stage, 17 min total",
+            Line("{ id: '12', title: 'Title', state: 'running', stage: 'review round 2', attempt: 1, stageSince: '2026-11-28T12:13:00Z', since: '2026-11-28T12:00:00Z' }"));
     }
 
     [Theory]
     [InlineData("triage")]
-    [InlineData("implementer")]
-    [InlineData("reviewer round 3")]
-    [InlineData("gate")]
+    [InlineData("build")]
+    [InlineData("review round 3")]
+    [InlineData("approve")]
     [InlineData("waiting to merge")]
     [InlineData("merging")]
     public void Stage_line_shows_each_stage(string stage)
@@ -121,8 +121,8 @@ public sealed class PoolLiveStatusTests
     [Fact]
     public void Elapsed_time_is_less_than_a_minute_minutes_or_hours()
     {
-        Assert.Equal("#1 A: gate, less than 1 min in this stage, 1 h 17 min total",
-            Line("{ id: '1', title: 'A', stage: 'gate', stageSince: '2026-11-28T12:16:30Z', since: '2026-11-28T11:00:00Z' }"));
+        Assert.Equal("#1 A: approve, less than 1 min in this stage, 1 h 17 min total",
+            Line("{ id: '1', title: 'A', stage: 'approve', stageSince: '2026-11-28T12:16:30Z', since: '2026-11-28T11:00:00Z' }"));
     }
 
     [Fact]

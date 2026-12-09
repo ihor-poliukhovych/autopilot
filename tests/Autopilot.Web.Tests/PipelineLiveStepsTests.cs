@@ -173,7 +173,7 @@ public sealed class PipelineLiveStepsTests
     public void A_slice_stage_shows_slice_k_of_n_and_its_title_on_the_implementer_chip()
     {
         var stage = PoolStages.Slice(Autopilot.Core.Prompts.PromptLibrary.SliceLabel(2, 4, "Filter the list by state"));
-        Assert.Equal("implementer, slice 2 of 4: Filter the list by state", stage);
+        Assert.Equal("build, slice 2 of 4: Filter the list by state", stage);
 
         // An older pool stores no step: the slot's stage alone makes the chip.
         var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 9)));

@@ -59,7 +59,7 @@ public sealed class PipelineDesignServerTests
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks");
 
         var one = body.GetProperty("poolRunning").GetProperty("1");
-        Assert.Equal("gate", one.GetProperty("stage").GetString());
+        Assert.Equal("approve", one.GetProperty("stage").GetString());
         Assert.Equal("slot 2", one.GetProperty("slot").GetString());
     }
 }

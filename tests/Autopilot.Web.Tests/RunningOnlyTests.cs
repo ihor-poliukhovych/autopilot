@@ -25,7 +25,7 @@ public sealed class RunningOnlyTests
 
         var running = body.GetProperty("poolRunning");
         var one = running.GetProperty("1");
-        Assert.Equal("reviewer round 1", one.GetProperty("stage").GetString());
+        Assert.Equal("review round 1", one.GetProperty("stage").GetString());
         Assert.Equal(2, one.GetProperty("attempt").GetInt32());
         Assert.Equal(T0.AddMinutes(4), one.GetProperty("since").GetDateTimeOffset());
         Assert.False(running.TryGetProperty("2", out _));
@@ -93,7 +93,7 @@ public sealed class RunningOnlyTests
 
         var running = TaskOperations.PoolRunning(ScopeOf(ui));
         Assert.Equal(["1", "2"], running.Keys.Order());
-        Assert.Equal("gate", running["1"].Stage);
+        Assert.Equal("approve", running["1"].Stage);
         Assert.Equal(1, running["1"].Attempt);
         Assert.Equal(T0.AddMinutes(4), running["1"].Since);
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks");
@@ -153,7 +153,7 @@ public sealed class RunningOnlyTests
             const pm = await import('./pipeline.js');
             const tasks = {
               items: [{ id: 337 }, { id: 340 }, { id: 12 }, { id: 9 }],
-              poolRunning: { 337: { stage: 'reviewer round 1', attempt: 1, since: '2026-11-29T09:58:00Z' }, 340: { stage: 'gate', since: '2026-11-29T09:59:00Z' } },
+              poolRunning: { 337: { stage: 'review round 1', attempt: 1, since: '2026-11-29T09:58:00Z' }, 340: { stage: 'approve', since: '2026-11-29T09:59:00Z' } },
             };
             const jobs = [{ job: { workItemId: 12, isActive: true, step: 'implement', startedAt: '2026-11-29T09:00:00Z' } }, { job: { workItemId: 9, isActive: false } }];
             const running = pm.runningOf(tasks, jobs);
@@ -164,7 +164,7 @@ public sealed class RunningOnlyTests
         if (r is not { } v) return;
         Assert.Equal(["337", "340", "12"], v.GetProperty("ids").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([337, 340, 12], v.GetProperty("shown").EnumerateArray().Select(x => x.GetInt32()));
-        Assert.Equal("reviewer round 1", v.GetProperty("stage").GetString());
+        Assert.Equal("review round 1", v.GetProperty("stage").GetString());
         Assert.Equal("implement", v.GetProperty("job").GetString());
     }
 }
