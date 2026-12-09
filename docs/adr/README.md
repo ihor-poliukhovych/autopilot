@@ -147,6 +147,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0129](0129-the-workspace-home-folder-is-read-into-agent-prompts-after-project-knowledge.md) | The workspace home folder is read into agent prompts after project knowledge | accepted | 2026-12-09 |
 | [0130](0130-tests-that-fail-on-the-base-too-do-not-reject-a-change.md) | Tests that fail on the base too do not reject a change | accepted | 2026-12-08 |
 | [0131](0131-an-answered-needs-human-triage-stays-current-when-the-branch-moves.md) | An answered needs-human triage stays current when the branch moves | accepted | 2026-12-09 |
+| [0132](0132-tracker-copies-can-be-named-by-the-trackers-number.md) | Tracker copies can be named by the tracker's number | accepted | 2026-12-09 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

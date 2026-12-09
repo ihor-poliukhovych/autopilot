@@ -45,7 +45,7 @@ public static class TaskCommand
         var set = new Command("set", "Store the goal check of a task. Replaces an earlier one.") { setId, commandText, rounds, minutes, spend, json };
         set.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(setId));
+            var number = Resolve(options, parse, parse.GetRequiredValue(setId));
             var target = options.Resolve(parse);
             var service = Service(options, parse);
             if (service.Get(number) is null)
@@ -81,7 +81,7 @@ public static class TaskCommand
         var show = new Command("show", "Show the goal check of a task.") { showId, json };
         show.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(showId));
+            var number = Resolve(options, parse, parse.GetRequiredValue(showId));
             var check = Service(options, parse).GoalChecks.Get(number);
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(check, Json) : check is null ? $"Task {number} has no goal check." : $"Task {number} goal check: {GoalCheckText(check)}").ConfigureAwait(false);
             return ExitCodes.Ok;
@@ -91,7 +91,7 @@ public static class TaskCommand
         var clear = new Command("clear", "Remove the goal check of a task.") { clearId };
         clear.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(clearId));
+            var number = Resolve(options, parse, parse.GetRequiredValue(clearId));
             var service = Service(options, parse);
             var removed = service.GoalChecks.Clear(number);
             if (removed)
@@ -265,6 +265,9 @@ public static class TaskCommand
         return new LocalTaskService(workspace, project.Key);
     }
 
+    // The number a person typed, as the copy's own number (a tracker id is accepted when the project asks for tracker numbers).
+    private static int Resolve(ProjectOptions options, ParseResult parse, string id) => Service(options, parse).ResolveNumber(Number(id));
+
     private static int Number(string id) =>
         LocalTaskService.TryParseNumber(id, out var number) ? number : throw new UsageException($"\"{id}\" is not a task number. Use a number such as 12.");
 
@@ -314,7 +317,7 @@ public static class TaskCommand
         command.SetAction(async (parse, ct) =>
         {
             var service = Service(options, parse);
-            var parentNumber = parse.GetValue(parent) is { } given ? Number(given) : (int?)null;
+            var parentNumber = parse.GetValue(parent) is { } given ? Resolve(options, parse, given) : (int?)null;
             // Checked before anything (an image too) is stored, with the same error SetParent gives.
             if (parentNumber is { } wanted && service.Get(wanted) is null)
             {
@@ -368,7 +371,8 @@ public static class TaskCommand
         var command = new Command("list", "List open tasks.") { all, label, json };
         command.SetAction(async (parse, _) =>
         {
-            var tasks = Service(options, parse).List(parse.GetValue(all), parse.GetValue(label));
+            var service = Service(options, parse);
+            var tasks = service.List(parse.GetValue(all), parse.GetValue(label));
             if (parse.GetValue(json))
             {
                 var (project, workspace) = options.Resolve(parse).RequireRegistered();
@@ -385,7 +389,7 @@ public static class TaskCommand
             foreach (var t in tasks)
             {
                 var labels = t.Labels.Count == 0 ? string.Empty : "  [" + string.Join(", ", t.Labels) + "]";
-                await Print(context, $"{t.Number,-5} {t.State,-7} {t.Title}{labels}").ConfigureAwait(false);
+                await Print(context, $"{service.DisplayNumber(t),-5} {t.State,-7} {t.Title}{labels}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;
@@ -400,7 +404,7 @@ public static class TaskCommand
         var command = new Command("show", "Show a task with its comments and history.") { id, json };
         command.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(id));
+            var number = Resolve(options, parse, parse.GetRequiredValue(id));
             var service = Service(options, parse);
             var detail = service.Show(number) ?? throw new UsageException($"There is no task {number}.");
             var references = TaskAttachments.ReferencedNames(detail.Task.Body)
@@ -497,7 +501,7 @@ public static class TaskCommand
         var command = new Command("comment", "Add a comment to a task.") { id, text };
         command.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(id));
+            var number = Resolve(options, parse, parse.GetRequiredValue(id));
             Service(options, parse).Comment(number, string.Join(' ', parse.GetRequiredValue(text)));
             await Print(context, $"Commented on task {number}.").ConfigureAwait(false);
             return ExitCodes.Ok;
@@ -521,7 +525,7 @@ public static class TaskCommand
         var command = new Command("update", "Change the title, description or acceptance tests of an existing task that is waiting or parked. Refused for a missing, merged or running task.") { id, title, description, descriptionFile, at, atFile, addAt, removeAt, clearAt, by, json };
         command.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(id));
+            var number = Resolve(options, parse, parse.GetRequiredValue(id));
             var newTitle = parse.GetValue(title);
             var newDescription = parse.GetValue(description);
             var file = parse.GetValue(descriptionFile);
@@ -583,7 +587,7 @@ public static class TaskCommand
         var command = new Command(name, description) { id };
         command.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(id));
+            var number = Resolve(options, parse, parse.GetRequiredValue(id));
             var service = Service(options, parse);
             var changed = close ? service.Close(number) : service.Reopen(number);
             await Print(context, changed ? $"Task {number} {(close ? "closed" : "reopened")}." : $"Task {number} was already {(close ? "closed" : "open")}.").ConfigureAwait(false);
@@ -652,7 +656,7 @@ public static class TaskCommand
         var command = new Command("label", "Add or remove labels on a task.") { id, add, remove, json };
         command.SetAction(async (parse, _) =>
         {
-            var number = Number(parse.GetRequiredValue(id));
+            var number = Resolve(options, parse, parse.GetRequiredValue(id));
             var toAdd = parse.GetValue(add);
             var toRemove = parse.GetValue(remove);
             if ((toAdd is null || toAdd.Length == 0) && (toRemove is null || toRemove.Length == 0))
