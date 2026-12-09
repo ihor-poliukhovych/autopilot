@@ -48,7 +48,7 @@ public sealed partial class AzureDevOpsWriteBackConnector(IAzureDevOpsWriteback 
 
         if (action.State is { Length: > 0 } state)
         {
-            Add(await writeback.SetStateAsync(id, state, ct).ConfigureAwait(false));
+            Add(await writeback.SetStateAsync(id, state, action.PastStates ?? [], ct).ConfigureAwait(false));
         }
 
         return said;

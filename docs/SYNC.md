@@ -95,6 +95,15 @@ write on the task's history. `autopilot sync write-back` lists the last ones. Th
 is the first connector; for another tracker the write stays pending with the reason until its connector exists, so use
 `sync.onChange` there. Both can be on at once.
 
+## Tracker states in one place (`sync.writeBack.states`)
+
+`sync.writeBack.states` names the in-progress and the done state of the tracker item once: `started` (alias `inProgress`),
+`done` and `doneOn` (`pull-request`, `merged` or `released`, default `released`). It fills the `state` of the `started` event
+and of the `doneOn` event, so it needs `mode` `preview` or `on` and uses the same outbox, preview, retries and history as
+`events`. A `state` written by hand in `events` wins. It moves an item forward only. Azure DevOps uses it; GitHub ignores it.
+Details and the `stateMap` conflict are in [AZURE-DEVOPS.md](AZURE-DEVOPS.md#one-setting-for-the-in-progress-and-done-states-syncwritebackstates)
+and ADR 0135.
+
 ## Security notes
 
 - The command is **trusted configuration**. It runs with the permissions of the user that runs Autopilot. Only the

@@ -107,9 +107,12 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
         }, ct).ConfigureAwait(false);
     }
 
-    public async Task<WriteBackResult> SetStateAsync(int id, string state, CancellationToken ct)
+    public Task<WriteBackResult> SetStateAsync(int id, string state, CancellationToken ct) => SetStateAsync(id, state, [], ct);
+
+    public async Task<WriteBackResult> SetStateAsync(int id, string state, IReadOnlyList<string> pastStates, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(state);
+        ArgumentNullException.ThrowIfNull(pastStates);
         var target = state.Trim();
         return await PatchAsync(id, (item, changed, unchanged) =>
         {
@@ -123,6 +126,12 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
             if (current is not null && FinishedStates.Contains(current, StringComparer.OrdinalIgnoreCase))
             {
                 unchanged.Add($"state \"{current}\" is finished, left alone");
+                return [];
+            }
+
+            if (current is not null && pastStates.Contains(current, StringComparer.OrdinalIgnoreCase))
+            {
+                unchanged.Add($"state \"{current}\" is past \"{target}\", left alone");
                 return [];
             }
 

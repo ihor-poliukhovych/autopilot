@@ -21,7 +21,10 @@ public sealed record SyncWriteBackConfig
     /// <summary>The rule of each event; the key is one of <see cref="SyncEvents.All"/>. An event without a rule writes nothing.</summary>
     public IReadOnlyDictionary<string, WriteBackRule> Events { get; init; } = new Dictionary<string, WriteBackRule>();
 
-    public bool Enabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && Events is { Count: > 0 };
+    /// <summary><c>sync.writeBack.states</c>: the tracker's in-progress and done states in one place (ADR 0135). It fills the <c>state</c> of the <c>started</c> event and of the <c>doneOn</c> event; a <c>state</c> set by hand in <c>events</c> wins.</summary>
+    public WriteBackStates States { get; init; } = new();
+
+    public bool Enabled => !string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase) && (Events is { Count: > 0 } || States.Any);
 
     public bool Preview => string.Equals(Mode, WriteBackModes.Preview, StringComparison.OrdinalIgnoreCase);
 
@@ -56,8 +59,70 @@ public sealed record SyncWriteBackConfig
             return null;
         }
 
-        var rule = Events.FirstOrDefault(e => string.Equals(e.Key, syncEvent, StringComparison.OrdinalIgnoreCase)).Value;
+        var rule = Events?.FirstOrDefault(e => string.Equals(e.Key, syncEvent, StringComparison.OrdinalIgnoreCase)).Value;
+        if (States.StateFor(syncEvent) is { } state && string.IsNullOrWhiteSpace(rule?.State))
+        {
+            rule = (rule ?? new WriteBackRule()) with { State = state };
+        }
+
         return rule is { IsEmpty: false } ? rule : null;
+    }
+
+    /// <summary>The state names that count as past <c>states.done</c>, so an item in one of them is never moved back to <c>states.started</c>. Empty when no done state is set.</summary>
+    public IReadOnlyList<string> PastStatesFor(string syncEvent) =>
+        string.Equals(syncEvent, SyncEvents.Started, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(States.Done)
+            ? [States.Done.Trim()]
+            : [];
+}
+
+/// <summary>
+/// <c>sync.writeBack.states</c>: <c>started</c> (alias <c>inProgress</c>) is the state set when work starts; <c>done</c> is the state
+/// set at the event <c>doneOn</c> names (<c>pull-request</c>, <c>merged</c> or <c>released</c>, default <c>released</c>).
+/// State names are the tracker's exact strings. Only a tracker with a generic state change (Azure DevOps) uses them.
+/// </summary>
+public sealed record WriteBackStates
+{
+    public const string DefaultDoneOn = SyncEvents.Released;
+
+    public static IReadOnlyList<string> DoneOnEvents { get; } = [SyncEvents.PullRequest, SyncEvents.Merged, SyncEvents.Released];
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Started { get; init; }
+
+    /// <summary>Alias of <see cref="Started"/>; <see cref="Started"/> wins.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? InProgress { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Done { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DoneOn { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Any => !string.IsNullOrWhiteSpace(StartedState) || !string.IsNullOrWhiteSpace(Done);
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? StartedState => string.IsNullOrWhiteSpace(Started) ? InProgress : Started;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveDoneOn => string.IsNullOrWhiteSpace(DoneOn) ? DefaultDoneOn : DoneOn.Trim().ToLowerInvariant();
+
+    /// <summary>The state this setting gives to an event, or null.</summary>
+    public string? StateFor(string syncEvent)
+    {
+        string? state = null;
+        if (string.Equals(syncEvent, SyncEvents.Started, StringComparison.OrdinalIgnoreCase))
+        {
+            state = StartedState;
+        }
+
+        if (string.IsNullOrWhiteSpace(state) && string.Equals(syncEvent, EffectiveDoneOn, StringComparison.OrdinalIgnoreCase))
+        {
+            state = Done;
+        }
+
+        return string.IsNullOrWhiteSpace(state) ? null : state.Trim();
     }
 }
 
