@@ -134,7 +134,7 @@ public sealed class WorkspaceTests : IDisposable
             command.ExecuteNonQuery();
         }
 
-        Assert.Throws<WorkspaceException>(() => workspace.Open());
+        Assert.Throws<WorkspaceTooNewException>(() => workspace.Open());
     }
 
     [Fact]
@@ -253,8 +253,10 @@ public sealed class WorkspaceTests : IDisposable
             Exec(connection, $"INSERT INTO schema_version (version, name, applied_at) VALUES ({unknown}, 'from-a-branch', 'x')");
         }
 
-        var error = Assert.Throws<WorkspaceException>(() => workspace.Open());
-        Assert.Contains("from-a-branch", error.Message, StringComparison.Ordinal);
+        var error = Assert.Throws<WorkspaceTooNewException>(() => workspace.Open());
+        Assert.Equal(unknown, error.DatabaseVersion);
+        Assert.Equal(Workspace.Workspace.LatestVersion, error.LatestVersion);
+        Assert.Equal($"This Autopilot (version {error.BuildVersion}) is older than the workspace database (migration {unknown}). Update with: autopilot update", error.Message);
 
         using var check = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False");
         check.Open();

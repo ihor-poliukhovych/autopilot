@@ -27,6 +27,11 @@ public static class UpdateCommand
 
             var status = await service.StatusAsync(force: true, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Autopilot {status.Current.Display}").ConfigureAwait(false);
+            if (service.Settings.DatabaseTooNew)
+            {
+                await context.Out.WriteLineAsync("The workspace database is newer than this build, so its settings and pool state cannot be read; running pools are not checked.").ConfigureAwait(false);
+            }
+
             if (status.Latest is not { } latest)
             {
                 await context.Out.WriteLineAsync(status.Outcome == UpdateOutcome.Unknown

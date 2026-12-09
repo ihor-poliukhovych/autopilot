@@ -15,7 +15,18 @@ public static class UpdateGuard
         var alive = isAlive ?? ProjectRunLock.IsAlive;
         var time = now ?? DateTimeOffset.UtcNow;
         var busy = new List<BusyProject>();
-        foreach (var project in new ProjectRegistry(workspace).List())
+        IReadOnlyList<ProjectRecord> projects;
+        try
+        {
+            projects = new ProjectRegistry(workspace).List();
+        }
+        catch (WorkspaceTooNewException)
+        {
+            // Pool state lives in the database this older build cannot read; the caller says so. Nothing to report as busy.
+            return busy;
+        }
+
+        foreach (var project in projects)
         {
             var key = project.Key;
             if (new ProjectRunLock(workspace, alive).Holder(key) is { } holder)

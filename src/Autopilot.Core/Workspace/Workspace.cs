@@ -219,6 +219,12 @@ public sealed class Workspace
     public static void CheckAppliedMigrations(IReadOnlyList<(int Version, string Name)> applied, IReadOnlyList<(int Version, string Name)> known, string? databasePath)
     {
         var byVersion = known.ToDictionary(k => k.Version, k => k.Name);
+        var latest = known.Count == 0 ? 0 : known.Max(k => k.Version);
+        if (applied.Count > 0 && applied.Max(a => a.Version) > latest)
+        {
+            throw new WorkspaceTooNewException(Updates.AppVersion.Current().Number, applied.Max(a => a.Version), latest);
+        }
+
         foreach (var (version, name) in applied)
         {
             if (!byVersion.TryGetValue(version, out var expected))
@@ -269,4 +275,17 @@ public sealed class Workspace
 }
 
 /// <summary>The workspace cannot be used; the message says why.</summary>
-public sealed class WorkspaceException(string message) : Exception(message);
+public class WorkspaceException(string message) : Exception(message);
+
+/// <summary>The workspace database has a migration newer than this build knows: this build is the older one and must be updated.</summary>
+public sealed class WorkspaceTooNewException(string buildVersion, int databaseVersion, int latestVersion)
+    : WorkspaceException($"This Autopilot (version {buildVersion}) is older than the workspace database (migration {databaseVersion}). Update with: autopilot update")
+{
+    public string BuildVersion { get; } = buildVersion;
+
+    /// <summary>The highest migration applied in the database.</summary>
+    public int DatabaseVersion { get; } = databaseVersion;
+
+    /// <summary>The highest migration this build has.</summary>
+    public int LatestVersion { get; } = latestVersion;
+}

@@ -113,6 +113,12 @@ public sealed class UpdateService
             var check = await _feed.CheckAsync(Current, ct).ConfigureAwait(false);
             _settings.Record(check, now);
             outcome = check.Outcome;
+            if (_settings.DatabaseTooNew)
+            {
+                // The finding could not be stored; answer from the check itself.
+                var (path, source) = ResolveClone();
+                return new UpdateStatus(Current, _settings.Enabled, now, check.Outcome == UpdateOutcome.Available ? check.Latest : null, Install(), outcome, path, source);
+            }
         }
 
         return Snapshot(outcome);
