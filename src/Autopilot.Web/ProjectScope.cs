@@ -69,7 +69,21 @@ public sealed class ProjectScope
 
     public bool LegacyTaskFiles { get; }
 
-    public WorkItemListService CreateList()
+    /// <summary>A list that never waits for the tracker: the cached list or the kept copies (see <see cref="CachedWorkItemSource.ListOpenWithoutWaiting"/>). For the small counters.</summary>
+    public WorkItemListService CreateCachedList() => CreateList(withoutWaiting: true);
+
+    private sealed class NoWaitSource(CachedWorkItemSource inner) : IWorkItemSource
+    {
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => Task.FromResult(inner.ListOpenWithoutWaiting());
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => inner.RecordTriageAsync(id, result, ct);
+    }
+
+    public WorkItemListService CreateList() => CreateList(withoutWaiting: false);
+
+    private WorkItemListService CreateList(bool withoutWaiting)
     {
         var config = ConfigLoader.Load(Project.RepositoryFolder, DataFolder);
         var source = Options.Sources.Create(Project.RepositoryFolder, config, DataFolder, LocalTasks);
@@ -78,7 +92,7 @@ public sealed class ProjectScope
             // The copies in the workspace follow every list read from the tracker (ADR 0080), so the task panel
             // shows the same items, text and state as the list next to it.
             var copies = new TrackerImportService(new LocalTaskService(Workspace, Project.Key));
-            source = new CachedWorkItemSource(source, Options.ListCache, Project.Key) {
+            var cached = new CachedWorkItemSource(source, Options.ListCache, Project.Key) {
                 Fetched = (items, groups) =>
                 {
                     var report = copies.Follow(items, Options.Clock.GetUtcNow(), null, groups);
@@ -89,6 +103,7 @@ public sealed class ProjectScope
                 },
                 StoredList = () => StoredCopies(new LocalTaskService(Workspace, Project.Key)),
             };
+            source = withoutWaiting ? new NoWaitSource(cached) : cached;
         }
 
         return new WorkItemListService(source, Triage, Pool, Runs, ReleaseCatalog.For(config.Releases, Project.RepositoryFolder, Options.RemoteBranches));

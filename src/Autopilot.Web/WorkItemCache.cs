@@ -75,6 +75,41 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
         return served.WaitAsync(ct);
     }
 
+    /// <summary>
+    /// The cached list of the key, or null when there is none to give at once (no entry, or the first fetch is still running).
+    /// Never waits for the tracker: a missing entry starts one background fetch, and a stale one is refreshed in the
+    /// background as in <see cref="GetAsync"/>. Null as well when the cache is switched off.
+    /// </summary>
+    public IReadOnlyList<WorkItem>? TryGetNow(string key, Func<CancellationToken, Task<IReadOnlyList<WorkItem>>> fetch)
+    {
+        if (!Enabled)
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(key, out var entry) || entry.Task.IsFaulted || entry.Task.IsCanceled)
+            {
+                _entries[key] = new Entry { Task = Start(key, fetch), At = _clock() };
+                return null;
+            }
+
+            if (!entry.Task.IsCompletedSuccessfully)
+            {
+                return null;
+            }
+
+            if ((_clock() - entry.At > ttl || _notices.ContainsKey(key)) && !entry.Refreshing)
+            {
+                entry.Refreshing = true;
+                _ = Refresh(key, entry, fetch);
+            }
+
+            return entry.Task.Result;
+        }
+    }
+
     public void Invalidate(string key)
     {
         lock (_gate)
@@ -209,6 +244,13 @@ public sealed class CachedWorkItemSource(IWorkItemSource inner, WorkItemCache ca
 
         return items;
     }
+
+    /// <summary>
+    /// The list for a small counter that must answer at once: the cached list, else the kept copies of the workspace
+    /// (one background read of the tracker starts, so a later call shows it). Makes no tracker call itself.
+    /// </summary>
+    public IReadOnlyList<WorkItem> ListOpenWithoutWaiting() =>
+        cache.TryGetNow(key, ReadListAsync) ?? StoredList?.Invoke() ?? [];
 
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => inner.GetAsync(id, ct);
 

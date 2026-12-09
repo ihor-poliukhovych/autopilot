@@ -562,7 +562,7 @@ public sealed class TaskOperations(WebUiOptions options)
     public string? ResolveRelease(ProjectScope scope, string? selection) => ReleasesOf(scope).Resolve(selection);
 
     /// <summary>How many of the tasks the pool runs now belong to the selected release (null: all of them).</summary>
-    public async Task<int> PoolRunningInReleaseAsync(ProjectScope scope, string? release, CancellationToken ct)
+    public async Task<int> PoolRunningInReleaseAsync(ProjectScope scope, string? release, CancellationToken ct, bool withoutWaiting = false)
     {
         var running = PoolRunning(scope);
         if (release is null || running.Count == 0)
@@ -570,7 +570,7 @@ public sealed class TaskOperations(WebUiOptions options)
             return running.Count;
         }
 
-        var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var entries = (await (withoutWaiting ? scope.CreateCachedList() : scope.CreateList()).ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         return running.Keys.Count(id => entries.TryGetValue(id, out var e) && ReleaseCatalog.Matches(release, e.Release));
     }
 
@@ -918,13 +918,18 @@ public sealed class TaskOperations(WebUiOptions options)
     }
 
     /// <summary>Everything that waits for a person: needs-human questions and parked tasks, oldest first.</summary>
-    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct, string? release = null)
+    public async Task<IReadOnlyList<InboxItem>> InboxAsync(ProjectScope scope, CancellationToken ct, string? release = null, bool withoutWaiting = false)
     {
-        var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var items = await (withoutWaiting ? scope.CreateCachedList() : scope.CreateList()).ListAsync(ct).ConfigureAwait(false);
         var titles = items.ToDictionary(i => i.Id, i => i.Title, StringComparer.Ordinal);
         var urls = items.ToDictionary(i => i.Id, i => i.Url, StringComparer.Ordinal);
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
-        store.PruneParked(titles.Keys.ToHashSet(StringComparer.Ordinal));
+        // Parked records are pruned only against a live list: a withoutWaiting list can be the stored copies or empty.
+        if (!withoutWaiting)
+        {
+            store.PruneParked(titles.Keys.ToHashSet(StringComparer.Ordinal));
+        }
+
         var parkedEntries = store.Parked();
         var reasons = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var p in parkedEntries) reasons[p.WorkItemId] = p.Reason;
