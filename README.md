@@ -495,6 +495,8 @@ is needed; the full list of settings is in [docs/POOL.md](docs/POOL.md)):
 ```
 
 - `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`).
+- `verify.environments`: the environments a person verifies after a merge, `["dev"]`, `["prod"]` or both (labels `verified:dev`, `verified:prod`).
+  The Pipeline stepper shows a Verify stage only for these; the default `[]` means no Verify stage.
 - `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,
   `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`); `retries` is 0 to 3 and
   `waitMinutes`, at least 1, is how long the pool pauses when no reset time is known. A kind without a row uses

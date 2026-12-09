@@ -351,6 +351,22 @@ public static class ConfigLoader
             problems.Add("spec.uiPaths and spec.uiWords must be lists. Remove them to use the defaults, or use [] for none.");
         }
 
+        if (config.Verify is null)
+        {
+            problems.Add("verify is missing. Remove the \"verify\" key to verify no environment.");
+        }
+        else if (config.Verify.Environments is null)
+        {
+            problems.Add("verify.environments must be a list. Use [\"dev\"], [\"dev\", \"prod\"] or [] for none.");
+        }
+        else
+        {
+            foreach (var environment in config.Verify.Environments.Where(e => !string.Equals(e?.Trim(), VerifyConfig.Dev, StringComparison.OrdinalIgnoreCase) && !string.Equals(e?.Trim(), VerifyConfig.Prod, StringComparison.OrdinalIgnoreCase)))
+            {
+                problems.Add($"verify.environments has \"{environment}\". Use \"dev\" or \"prod\".");
+            }
+        }
+
         ValidateSecondOpinion(config, problems);
         ValidateInvestigate(config, problems);
 

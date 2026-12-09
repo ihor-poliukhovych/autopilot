@@ -32,7 +32,9 @@ public sealed class PipelineLiveStepsTests
     public void A_gate_fixed_in_a_round_is_a_done_chip_with_a_note_and_does_not_fail_Approve(string outcome, string note, string hint)
     {
         var stage = GateStage(outcome, "1 round", ok: true);
-        var gate = stage.SubSteps.Single(c => c.Name == "Gate");
+        // A gate that passed shows as its checks; the note sits on the first one.
+        var gate = stage.SubSteps.Single(c => c.Name == "Compile");
+        Assert.All(stage.SubSteps.Where(c => c.Name is "Tests" or "Size" or "Paths"), c => Assert.Equal("done", c.State));
         Assert.Equal("done", gate.State);
         Assert.Equal(note, gate.Note);
         Assert.Equal(hint, gate.Hint);
@@ -55,7 +57,7 @@ public sealed class PipelineLiveStepsTests
     [Fact]
     public void A_gate_without_an_outcome_has_no_note()
     {
-        var gate = GateStage(null, null, ok: true).SubSteps.Single(c => c.Name == "Gate");
+        var gate = GateStage(null, null, ok: true).SubSteps.Single(c => c.Name == "Compile");
         Assert.Null(gate.Note);
         Assert.Null(gate.Hint);
         Assert.Equal("done", gate.State);
@@ -74,15 +76,15 @@ public sealed class PipelineLiveStepsTests
 
         Assert.Equal(["Triage", "Spec", "Build", "Review", "Approve", "Merge"], PipelineRunView.StagesOf([], null).Select(s => s.Step));
         Assert.Equal(["Triage:done"], Chips(stages["Triage"]));
-        Assert.Equal(["Implementer 1:done", "Implementer 2:problem"], Chips(stages["Build"]));
-        Assert.Equal(["Review 1:done", "Review 2:current"], Chips(stages["Review"]));
-        Assert.Equal(["Gate:pending", "Publish:pending"], Chips(stages["Approve"]));
+        Assert.Equal(["Code:done", "Code:problem"], Chips(stages["Build"]));
+        Assert.Equal(["Needs fix:done", "Review:current"], Chips(stages["Review"]));
+        Assert.Equal(["Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(stages["Approve"]));
         Assert.Equal("5 min", stages["Build"].SubSteps[0].Time);
         Assert.Equal(T0.AddMinutes(13), stages["Review"].SubSteps[1].Since);
         Assert.Equal("problem", stages["Build"].State);
         Assert.Equal("current", stages["Review"].State);
         Assert.Null(stages["Triage"].State);
-        Assert.Equal(["Waiting to merge:pending", "Merge into pool branch:pending"], Chips(stages["Merge"]));
+        Assert.Equal(["Merged:pending"], Chips(stages["Merge"]));
     }
 
     [Theory]
@@ -106,12 +108,12 @@ public sealed class PipelineLiveStepsTests
             Run(2, AgentRunRoles.RedTest, 2),
             Run(3, AgentRunRoles.Implementer, 5, 1),
         ], null));
-        Assert.Equal(["Red Test:done", "Implementer 1:done"], Chips(done["Build"]));
+        Assert.Equal(["Red test:done", "Fix:done", "Green test:pending"], Chips(done["Build"]));
 
         // A skipped step ended with no result; its reason is in the error column and it is not a problem.
         var skipped = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.RedTest, null, 1, T0.AddMinutes(2), T0.AddMinutes(2), null, TokenUsage.Zero, null, null, "nothing testable");
         var stages = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Triage, 0), skipped, Run(3, AgentRunRoles.Implementer, 5, 1)], null));
-        Assert.Equal("Red Test:off", Chips(stages["Build"])[0]);
+        Assert.Equal("Red test:off", Chips(stages["Build"])[0]);
     }
     [Fact]
     public void A_second_attempt_numbers_its_chips_and_conflicts_publish_and_merge_are_shown()
@@ -126,9 +128,9 @@ public sealed class PipelineLiveStepsTests
             Run(7, AgentRunRoles.Merge, 10, attempt: 2),
         ], null));
 
-        Assert.Equal(["Implementer 1:done", "Implementer 1 (attempt 2):done", "Conflicts (attempt 2):done"], Chips(stages["Build"]));
-        Assert.Equal(["Gate:problem", "Gate (attempt 2):done", "Publish (attempt 2):done"], Chips(stages["Approve"]).Where(c => !c.EndsWith(":pending", StringComparison.Ordinal)));
-        Assert.Equal(["Waiting to merge:done", "Merge into pool branch:done"], Chips(stages["Merge"]));
+        Assert.Equal(["Code:done", "Code (attempt 2):done", "Conflicts (attempt 2):done"], Chips(stages["Build"]));
+        Assert.Equal(["Gate:problem", "Compile:done", "Tests:done", "Size:done", "Paths:done", "Draft PR (attempt 2):done"], Chips(stages["Approve"]).Where(c => !c.EndsWith(":pending", StringComparison.Ordinal)));
+        Assert.Equal(["Pool branch:done", "Merged:pending"], Chips(stages["Merge"]));
     }
 
     [Fact]
@@ -136,34 +138,34 @@ public sealed class PipelineLiveStepsTests
     {
         var gate = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Gate, 9)));
         Assert.Equal(["Triage:done"], Chips(gate["Triage"]));
-        Assert.Equal(["Implementer 1:done"], Chips(gate["Build"]));
-        Assert.Equal(["Review 1:done"], Chips(gate["Review"]));
-        Assert.Equal(["Gate:current", "Publish:pending"], Chips(gate["Approve"]));
+        Assert.Equal(["Code:done"], Chips(gate["Build"]));
+        Assert.Equal(["Review:done"], Chips(gate["Review"]));
+        Assert.Equal(["Gate:current", "Draft PR:pending"], Chips(gate["Approve"]));
         Assert.Equal(T0.AddMinutes(9), gate["Approve"].SubSteps[0].Since);
 
         var review = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Reviewer(2), 9)));
-        Assert.Equal(["Implementer 1:done"], Chips(review["Build"]));
-        Assert.Equal(["Review 1:done", "Review 2:current"], Chips(review["Review"]));
-        Assert.Equal(["Gate:pending", "Publish:pending"], Chips(review["Approve"]));
+        Assert.Equal(["Code:done"], Chips(review["Build"]));
+        Assert.Equal(["Review:current"], Chips(review["Review"]));
+        Assert.Equal(["Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(review["Approve"]));
 
         var waiting = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.MergeWait, 20)));
-        Assert.Equal(["Waiting to merge:current", "Merge into pool branch:pending"], Chips(waiting["Merge"]));
+        Assert.Equal(["Pool branch:current", "Merged:pending"], Chips(waiting["Merge"]));
         Assert.All(new[] { "Build", "Review", "Approve" }.SelectMany(s => waiting[s].SubSteps), x => Assert.Equal("done", x.State));
         Assert.Equal("current", waiting["Merge"].State);
 
         var merging = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Merging, 21)));
-        Assert.Equal(["Waiting to merge:done", "Merge into pool branch:current"], Chips(merging["Merge"]));
+        Assert.Equal(["Pool branch:current", "Merged:pending"], Chips(merging["Merge"]));
     }
 
     [Fact]
     public void A_waiting_to_merge_slot_is_added_after_the_stored_steps_and_a_running_record_is_not_doubled()
     {
         var waiting = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1), Run(2, AgentRunRoles.Publish, 4)], Slot(PoolStages.MergeWait, 6)));
-        Assert.Equal(["Waiting to merge:current", "Merge into pool branch:pending"], Chips(waiting["Merge"]));
+        Assert.Equal(["Pool branch:current", "Merged:pending"], Chips(waiting["Merge"]));
 
         var running = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, 1, ok: null)], Slot(PoolStages.Implementer, 0)));
-        Assert.Equal(["Implementer 1:current"], Chips(running["Build"]));
-        Assert.Equal(["Review 1:pending"], Chips(running["Review"]));
+        Assert.Equal(["Code:current"], Chips(running["Build"]));
+        Assert.Equal(["Review:pending"], Chips(running["Review"]));
     }
 
     [Fact]
@@ -175,7 +177,7 @@ public sealed class PipelineLiveStepsTests
 
         // An older pool stores no step: the slot's stage alone makes the chip.
         var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 9)));
-        Assert.Equal(["Implementer (slice 2 of 4: Filter the list by state):current"], Chips(slotOnly["Build"]));
+        Assert.Equal(["Code (slice 2 of 4: Filter the list by state):current"], Chips(slotOnly["Build"]));
         Assert.Equal(T0.AddMinutes(9), slotOnly["Build"].SubSteps[0].Since);
         Assert.Equal(["Triage:done"], Chips(slotOnly["Triage"]));
 
@@ -185,7 +187,7 @@ public sealed class PipelineLiveStepsTests
             Run(2, AgentRunRoles.Implementer, 2, 1),
             Run(3, AgentRunRoles.Implementer, 5, 2, ok: null),
         ], Slot(stage, 5)));
-        Assert.Equal(["Implementer 1:done", "Implementer 2 (slice 2 of 4: Filter the list by state):current"], Chips(stored["Build"]));
+        Assert.Equal(["Code:done", "Code (slice 2 of 4: Filter the list by state):current"], Chips(stored["Build"]));
     }
 
     [Theory]
@@ -196,10 +198,10 @@ public sealed class PipelineLiveStepsTests
         var stage = PoolStages.Slice(Autopilot.Core.Prompts.PromptLibrary.SliceLabel(number, count, title));
 
         var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 3)));
-        Assert.Equal($"Implementer (slice {number} of {count}: {title}):current", Chips(slotOnly["Build"])[0]);
+        Assert.Equal($"Code (slice {number} of {count}: {title}):current", Chips(slotOnly["Build"])[0]);
 
         var stored = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Implementer, 0, number, ok: null)], Slot(stage, 0)));
-        Assert.Equal($"Implementer {number} (slice {number} of {count}: {title}):current", Chips(stored["Build"])[0]);
+        Assert.Equal($"Code (slice {number} of {count}: {title}):current", Chips(stored["Build"])[0]);
         Assert.Equal("current", stored["Build"].State);
     }
 
@@ -228,7 +230,7 @@ public sealed class PipelineLiveStepsTests
         Assert.True(body.GetProperty("live").GetBoolean());
         var merge = body.GetProperty("stages").EnumerateArray().Single(s => s.GetProperty("step").GetString() == "Merge");
         Assert.Equal("current", merge.GetProperty("state").GetString());
-        Assert.Equal("Waiting to merge", merge.GetProperty("subSteps")[0].GetProperty("name").GetString());
+        Assert.Equal("Pool branch", merge.GetProperty("subSteps")[0].GetProperty("name").GetString());
 
         var (_, idle) = await ui.GetAsync("/api/projects/demo/tasks/8/steps");
         Assert.False(idle.GetProperty("live").GetBoolean());
@@ -397,9 +399,9 @@ public sealed class PipelineLiveStepsTests
             timedOutGate,
             Run(4, AgentRunRoles.Implementer, 70, 1, attempt: 2),
         ], null));
-        Assert.Equal(["Implementer 1:done", "Implementer 1 (attempt 2):done"], Chips(second["Build"]));
-        Assert.Equal(["Review 1:problem", "Review 1:pending"], Chips(second["Review"]));
-        Assert.Equal(["Gate:paused", "Gate:pending", "Publish:pending"], Chips(second["Approve"]));
+        Assert.Equal(["Code:done", "Code (attempt 2):done"], Chips(second["Build"]));
+        Assert.Equal(["Review:problem", "Review:pending"], Chips(second["Review"]));
+        Assert.Equal(["Gate:paused", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(second["Approve"]));
         Assert.Null(second["Review"].State);
     }
 
@@ -423,12 +425,12 @@ public sealed class PipelineLiveStepsTests
             R(9, "run-c", AgentRunRoles.Implementer, 150, 1, ok: null),
         ], null));
 
-        Assert.Equal(["Implementer 1:done", "Implementer 2:done", "Conflicts:done", "Conflicts:done", "Implementer 1:current"], Chips(stages["Build"]));
+        Assert.Equal(["Code:done", "Code:done", "Conflicts:done", "Conflicts:done", "Code:current"], Chips(stages["Build"]));
         Assert.Equal([1, 1, 1, 2, 2], stages["Build"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal(["Review 1:done", "Review 2:done", "Review 1:pending"], Chips(stages["Review"]));
+        Assert.Equal(["Needs fix:done", "Approved:done", "Review:pending"], Chips(stages["Review"]));
         Assert.Equal([1, 1, 2], stages["Review"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal(["Gate:paused", "Gate:pending", "Publish:pending"], Chips(stages["Approve"]));
-        Assert.Equal([1, 2, 2], stages["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
+        Assert.Equal(["Gate:paused", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(stages["Approve"]));
+        Assert.Equal([1, 2, 2, 2, 2, 2], stages["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
         Assert.All(stages["Triage"].SubSteps, c => Assert.Null(c.Attempt));
         Assert.Equal("current", stages["Build"].State);
 
@@ -445,7 +447,7 @@ public sealed class PipelineLiveStepsTests
         ], null));
         Assert.Equal([1, 1, 2, 3, 4], many["Build"].SubSteps.Select(c => c.Attempt ?? 0));
         Assert.Equal([2, 3, 4, 4], many["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal(["Gate:current", "Publish:pending"], Chips(many["Approve"])[^2..]);
+        Assert.Equal(["Gate:current", "Draft PR:pending"], Chips(many["Approve"])[^2..]);
     }
 
     [Fact]
