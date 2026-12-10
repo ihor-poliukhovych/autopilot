@@ -494,7 +494,7 @@ is needed; the full list of settings is in [docs/POOL.md](docs/POOL.md)):
 }
 ```
 
-- `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`).
+- `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`). `full` writes a failing test first, reviews in two deep rounds, runs the security detectors in the gate and hands the published branch to the pool merge and its check ([ADR 0152](docs/adr/0152-the-full-pipeline-runs-two-review-rounds-security-detectors-and-hands-off-to-the-pool-merge.md)).
 - `verify.environments`: the environments a person verifies after a merge, `["dev"]`, `["prod"]` or both (labels `verified:dev`, `verified:prod`).
   The Pipeline stepper shows a Verify stage only for these; the default `[]` means no Verify stage.
 - `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,

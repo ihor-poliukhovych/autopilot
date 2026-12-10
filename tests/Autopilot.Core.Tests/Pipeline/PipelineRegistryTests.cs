@@ -47,6 +47,29 @@ public sealed class PipelineRegistryTests
     }
 
     [Fact]
+    public void Every_registered_pipeline_uses_only_implemented_steps_so_any_choice_can_run()
+    {
+        Assert.All(PipelineRegistry.All, d =>
+        {
+            Assert.All(d.Steps, s => Assert.Contains(s.Id, AutopilotPipeline.ImplementedStepIds));
+            AutopilotPipeline.ValidateDefinition(d);
+            AutopilotPipeline.ValidateDefinition(PipelineRegistry.Resolve(new AutopilotConfig { Pipeline = d.Id }));
+        });
+    }
+
+    [Fact]
+    public void Full_splits_its_review_into_two_deep_rounds_and_its_gate_runs_the_security_detectors()
+    {
+        var steps = PipelineRegistry.Get("full").Steps.ToList();
+        var first = steps.Single(s => s.Id == "review-1").Parameters;
+        var second = steps.Single(s => s.Id == "review-2").Parameters;
+        Assert.Equal(("1", "2", "deep"), (first["round"], first["rounds"], first["reviewerDepth"]));
+        Assert.Equal(("2", "2", "deep"), (second["round"], second["rounds"], second["reviewerDepth"]));
+        Assert.True(Autopilot.Core.Gate.Detectors.SecurityDetectorGate.IsOn(steps.Single(s => s.Id == "approve").Parameters));
+        Assert.False(Autopilot.Core.Gate.Detectors.SecurityDetectorGate.IsOn(PipelineRegistry.Get("simple").Steps.Single(s => s.Id == "approve").Parameters));
+    }
+
+    [Fact]
     public void Missing_pipeline_key_resolves_to_simple()
     {
         var config = ConfigLoader.Parse("{}");

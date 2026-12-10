@@ -249,8 +249,11 @@ public sealed class GoalCheckStepTests
             Assert.Contains(definition.Steps, s => s.Id == AutopilotPipeline.GoalCheckStepId);
         }
 
-        // The full pipeline has other steps that are not implemented yet; the simple one is the one that runs.
-        AutopilotPipeline.ValidateDefinition(PipelineRegistry.Get(PipelineRegistry.Simple));
+        // Both built-in pipelines run (issue 473).
+        foreach (var definition in PipelineRegistry.All)
+        {
+            AutopilotPipeline.ValidateDefinition(definition);
+        }
     }
 
     private static string RunFolderOf(string root) => Autopilot.Core.Local.ProjectPaths.RunFolder(root, "001");

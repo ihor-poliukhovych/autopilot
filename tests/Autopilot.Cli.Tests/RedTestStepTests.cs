@@ -90,10 +90,10 @@ public sealed class RedTestStepTests
             ResolvePipeline = c => redTest ? WithRedTest(PipelineRegistry.Resolve(c)) : PipelineRegistry.Resolve(c),
         });
 
-    // The full pipeline cannot run yet (its fix and green-test steps are tasks 454 and 455), so a test builds the simple one with the red-test step in front of the implementer.
+    // The simple pipeline with the red-test step in front of the implementer: the red-test step alone, without the rest of "full".
     private static PipelineDefinition WithRedTest(PipelineDefinition simple) => simple with
     {
-        Stages = [.. simple.Stages.SelectMany(s => s.Id == "implement" ? new[] { new PipelineStage("red-test", "Red test", [new PipelineStep("red-test", "Red test")]), s } : [s])],
+        Stages = [.. simple.Stages.SelectMany(s => s.Id == "build" ? new[] { new PipelineStage("red-test", "Red test", [new PipelineStep("red-test", "Red test")]), s } : [s])],
     };
 
     [Fact]
