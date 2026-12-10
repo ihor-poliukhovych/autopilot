@@ -247,33 +247,31 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
 
     // ---------- Project and repository ----------
 
+    /// <summary>The user the token belongs to (<c>_apis/connectionData</c>).</summary>
+    public async Task<AdoIdentity> GetSignedInUserAsync(CancellationToken ct)
+    {
+        // The endpoint exists only as a preview version.
+        var url = $"{_organization}/_apis/connectionData?api-version={ApiVersion}-preview.1";
+        using var doc = await SendJsonAsync("read who is signed in", HttpMethod.Get, url, null, ct).ConfigureAwait(false);
+        var user = doc.RootElement.TryGetProperty("authenticatedUser", out var found) ? found : default;
+        var name = String(user, "customDisplayName") ?? String(user, "providerDisplayName");
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, "Anonymous", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new AzureDevOpsException("Azure DevOps did not say who is signed in.", null);
+        }
+
+        string? Property(string property) =>
+            user.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object
+            && properties.TryGetProperty(property, out var value) && String(value, "$value") is { Length: > 0 } text ? text : null;
+        return new AdoIdentity(name, Property("Account") ?? Property("Mail"), String(user, "subjectDescriptor"));
+    }
+
     public async Task<AdoProject> GetProjectAsync(CancellationToken ct)
     {
         var url = $"{_organization}/_apis/projects/{Uri.EscapeDataString(_project)}?api-version={ApiVersion}";
         using var doc = await SendJsonAsync($"read project \"{_project}\"", HttpMethod.Get, url, null, ct).ConfigureAwait(false);
         var root = doc.RootElement;
         return new AdoProject(String(root, "id") ?? string.Empty, String(root, "name") ?? _project);
-    }
-
-    /// <summary>The account Azure DevOps sees behind the token (a person or a service principal).</summary>
-    public async Task<AdoIdentity> GetSignedInIdentityAsync(CancellationToken ct)
-    {
-        var url = $"{_organization}/_apis/connectionData?api-version=7.1-preview.1";
-        using var doc = await SendJsonAsync("read the signed-in account", HttpMethod.Get, url, null, ct).ConfigureAwait(false);
-        if (!doc.RootElement.TryGetProperty("authenticatedUser", out var user) || user.ValueKind != JsonValueKind.Object)
-        {
-            throw new AzureDevOpsException("Azure DevOps did not say which account the token belongs to.", null);
-        }
-
-        string? account = null;
-        if (user.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object
-            && props.TryGetProperty("Account", out var acc) && acc.ValueKind == JsonValueKind.Object)
-        {
-            account = String(acc, "$value");
-        }
-
-        var name = String(user, "providerDisplayName") ?? String(user, "customDisplayName") ?? account ?? "(unnamed account)";
-        return new AdoIdentity(name, account, String(user, "subjectDescriptor"));
     }
 
     public async Task<AdoRepository> GetRepositoryAsync(string repository, CancellationToken ct)

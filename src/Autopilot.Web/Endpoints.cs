@@ -135,6 +135,7 @@ internal static class Endpoints
         api.MapGet("/pipeline/steps", () => PipelineSteps.Registry());
         api.MapGet("/models/known", () => Autopilot.Core.Models.KnownModels.Default.Ids);
         api.MapPost("/wizard/azure-devops/preview", (PreviewBody b, SetupService s, CancellationToken ct) => s.PreviewAsync(b.Draft, b.Skip ?? 0, ct));
+        api.MapPost("/wizard/azure-devops/account", (ProjectDraft draft, SetupService s, CancellationToken ct) => s.AccountAsync(draft, ct));
         api.MapPost("/projects", async (ProjectDraft draft, SetupService s, OnboardingOperations ops, ProjectScopes p, CancellationToken ct) =>
         {
             var created = await s.CreateAsync(draft, ct).ConfigureAwait(false);

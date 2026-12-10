@@ -70,18 +70,16 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
             return results;
         }
 
-        // 2b. The account Azure DevOps sees (task 968): doctor names it, and does not tell a person to lock themselves out.
+        // The account Azure DevOps sees (task 968): doctor names it, and does not tell a person to lock themselves out.
         AdoIdentity? identity = null;
         try
         {
-            identity = await client.GetSignedInIdentityAsync(ct).ConfigureAwait(false);
-            results.Add(Ok("Signed-in account", identity.IsPerson
-                ? $"{identity.Label}, a person"
-                : $"{identity.Label}, not a person (service identity)"));
+            identity = await client.GetSignedInUserAsync(ct).ConfigureAwait(false);
+            results.Add(Ok("Azure DevOps account", identity.IsPerson ? $"{identity.SignedInText}, a person" : identity.SignedInText));
         }
         catch (AzureDevOpsException ex)
         {
-            results.Add(Skip("Signed-in account", $"could not read which account the token belongs to ({ex.Message})"));
+            results.Add(Skip("Azure DevOps account", $"could not read who is signed in: {ex.Message}"));
         }
 
         // 3. Query
@@ -249,6 +247,7 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
 
     private static void SkipRest(List<AzureDevOpsCheck> results, string reason)
     {
+        results.Add(Skip("Azure DevOps account", reason));
         results.Add(Skip("Work item query", reason));
         results.Add(Skip("Azure DevOps repository", reason));
         SkipRepositoryChecks(results, reason);

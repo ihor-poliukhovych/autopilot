@@ -159,6 +159,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0142](0142-a-path-pattern-can-take-matches-back-with-an-exclamation-mark.md) | A path pattern can take matches back with an exclamation mark | accepted | 2026-12-10 |
 | [0149](0149-doctor-names-the-signed-in-account-and-saves-its-last-result.md) | Doctor names the signed-in account and saves its last result | accepted | 2026-12-10 |
 | [0148](0148-task-close-records-the-merged-pull-request.md) | Task close records the merged pull request, and a closed task never waits | accepted | 2026-12-10 |
+| [0143](0143-azure-devops-default-tag-per-project-and-a-resolved-assigned-to-query.md) | Azure DevOps gets a default tag per project and an "assigned to" query with the resolved identity | accepted | 2026-12-10 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

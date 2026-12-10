@@ -4,6 +4,7 @@ import { h, clear, put, field, badge, toast, busy } from './dom.js';
 import { contextPicker } from './contextpicker.js';
 import { notWritableText } from './writablepaths.js';
 import { pipelineField } from './pipelinechoice.js';
+import { adoQuery } from './adoquery.js';
 
 const getPath = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
 function setPath(obj, path, value) {
@@ -401,8 +402,13 @@ export const STEPS = [
             field('Client secret variable', text(draft, 'ado.clientSecretVariable', { mono: true }), 'Names only. The values stay in your environment.'));
           else authFields.append(h('p', { class: 'muted' }, 'Uses the account you are signed in with in the Azure CLI ("az login"). No variable needed.'));
         };
-        auth.addEventListener('change', () => { draft.ado.auth = auth.value; drawAuth(); });
+        const query = adoQuery(draft);
+        // The account is read again when something that decides the sign-in changes.
+        const reads = input => { input.addEventListener('change', query.load); return input; };
+        auth.addEventListener('change', () => { draft.ado.auth = auth.value; drawAuth(); query.load(); });
         drawAuth();
+        authFields.addEventListener('change', query.load);
+        query.load();
         const showPage = async (button, skip) => {
           await busy(button, async () => {
             clear(preview);
@@ -411,7 +417,7 @@ export const STEPS = [
               const page = await post('/wizard/azure-devops/preview', { draft, skip });
               clear(preview);
               if (!page.items.length) {
-                preview.append(h('p', { class: 'banner' }, 'The connection works but the query returned no open items. Check the query, or tag an item "autopilot".'));
+                preview.append(h('p', { class: 'banner' }, `The connection works but the query returned no open items. Check the query, or tag an item "${query.tag}".`));
                 return;
               }
               const last = page.skip + page.items.length;
@@ -426,12 +432,12 @@ export const STEPS = [
         };
         const previewBtn = h('button', { type: 'button', onclick: ev => showPage(ev.currentTarget, 0) }, 'Preview work items');
         adoBox.append(h('div', { class: 'form-grid' },
-          field('Organization address', text(draft, 'ado.organizationUrl', { mono: true, placeholder: 'https://dev.azure.com/your-organization' })),
-          field('Azure DevOps project', text(draft, 'ado.project')),
+          field('Organization address', reads(text(draft, 'ado.organizationUrl', { mono: true, placeholder: 'https://dev.azure.com/your-organization' }))),
+          field('Azure DevOps project', reads(text(draft, 'ado.project'))),
           field('Git repository name', text(draft, 'ado.repository'), 'Where draft pull requests are opened.'),
-          field('Authentication', auth)),
+          field('Authentication', h('div', { class: 'stack' }, auth, query.account))),
           authFields,
-          field('Query (optional)', text(draft, 'ado.query', { mono: true, placeholder: 'Leave empty: open items tagged autopilot' }), 'A WIQL query. Empty uses the built-in one.'),
+          query.query,
           h('div', {}, previewBtn), preview);
       };
       // One choice. When the analysis found an Azure DevOps remote, that option says "detected" and where; local stays the default.

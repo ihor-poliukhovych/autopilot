@@ -43,22 +43,25 @@ public sealed record AdoWorkItem(int Id, int Rev, IReadOnlyDictionary<string, Js
 public sealed record AdoProject(string Id, string Name);
 
 /// <summary>
-/// The account Azure DevOps sees behind the token (the connection data call). The descriptor tells a person
-/// (<c>aad.</c>, <c>msa.</c>, <c>win.</c>) from a service principal (<c>aadsp.</c>) or a service identity (<c>svc.</c>).
+/// The signed-in user. <paramref name="UniqueName"/> is the account (usually an address) and can be missing for an app identity.
+/// <paramref name="Descriptor"/> tells a person (<c>aad.</c>, <c>msa.</c>, <c>win.</c>) from a service principal (<c>aadsp.</c>) or a service identity (<c>svc.</c>).
 /// </summary>
-public sealed record AdoIdentity(string DisplayName, string? Account, string? Descriptor)
+public sealed record AdoIdentity(string DisplayName, string? UniqueName, string? Descriptor = null)
 {
+    /// <summary>What a WIQL query compares <c>System.AssignedTo</c> with.</summary>
+    public string QueryValue => UniqueName ?? DisplayName;
+
+    public string SignedInText => UniqueName is null ? $"Signed in as {DisplayName}" : $"Signed in as {DisplayName} ({UniqueName})";
+
+    /// <summary>The name and the account, for advice text.</summary>
+    public string Label => UniqueName is null ? DisplayName : $"{DisplayName} ({UniqueName})";
+
     /// <summary>True only when the descriptor says a person; an unknown descriptor is not treated as a person.</summary>
     public bool IsPerson =>
         Descriptor is { } d
         && (d.StartsWith("aad.", StringComparison.OrdinalIgnoreCase)
             || d.StartsWith("msa.", StringComparison.OrdinalIgnoreCase)
             || d.StartsWith("win.", StringComparison.OrdinalIgnoreCase));
-
-    /// <summary>The name for a doctor line: the display name, with the sign-in name when it adds something.</summary>
-    public string Label => string.IsNullOrWhiteSpace(Account) || string.Equals(Account, DisplayName, StringComparison.OrdinalIgnoreCase)
-        ? DisplayName
-        : $"{DisplayName} ({Account})";
 }
 
 public sealed record AdoRepository(string Id, string Name, string ProjectId, string? WebUrl, string? RemoteUrl, string? DefaultBranch);

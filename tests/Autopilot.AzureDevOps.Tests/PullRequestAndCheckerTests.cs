@@ -134,6 +134,18 @@ public class PullRequestAndCheckerTests
     }
 
     [Fact]
+    public async Task The_sign_in_check_names_the_account()
+    {
+        var handler = new FakeHandler()
+            .On(HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", Ado.ProjectJson)
+            .On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", Ado.ConnectionDataJson);
+
+        var result = await Checker(handler).CheckSignInAsync(default);
+
+        Assert.StartsWith("Signed in as Ada Agent (ada@contoso.com)", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_sign_in_fix_depends_on_the_auth_method()
     {
         var handler = new FakeHandler().On(HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", "{\"message\":\"bad\"}", HttpStatusCode.Unauthorized);

@@ -16,7 +16,7 @@ public class AzureDevOpsDoctorTests
         granted ??= new HashSet<int>(Required);
         var handler = new FakeHandler()
             .On(HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", Ado.ProjectJson)
-            .On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", connectionJson ?? Connection("aadsp.agent", "Agent Bot"))
+            .On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", connectionJson ?? Ado.ConnectionDataJson)
             .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(3, 2, 1))
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/shop-api", Ado.RepositoryJson)
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations",
@@ -45,6 +45,7 @@ public class AzureDevOpsDoctorTests
 
         Assert.All(checks, c => Assert.Equal(AzureDevOpsCheckStatus.Ok, c.Status));
         Assert.Contains(checks, c => c.Name == "Work item query" && c.Detail == "3 item(s) match (default query, tag \"autopilot\")");
+        Assert.Contains(checks, c => c.Name == "Azure DevOps account" && c.Detail == "Signed in as Ada Agent (ada@contoso.com)");
         Assert.Equal(5 + AzureDevOpsDoctor.RequiredPermissions.Count + AzureDevOpsDoctor.ForbiddenPermissions.Count + 1, checks.Count);
         var permissionRequest = handler.Requests.First(r => r.Uri.AbsolutePath.StartsWith("/contoso/_apis/permissions/", StringComparison.Ordinal));
         Assert.Contains($"tokens=repoV2%2F{Ado.ProjectId}%2F{Ado.RepoId}", permissionRequest.Uri.Query, StringComparison.Ordinal);
@@ -76,7 +77,7 @@ public class AzureDevOpsDoctorTests
     {
         var checks = await Run(Healthy(connectionJson: Connection("aadsp.agent", "Agent Bot")));
 
-        var account = Assert.Single(checks, c => c.Name == "Signed-in account");
+        var account = Assert.Single(checks, c => c.Name == "Azure DevOps account");
         Assert.Equal(AzureDevOpsCheckStatus.Ok, account.Status);
         Assert.Contains("Agent Bot (pat@example.org)", account.Detail, StringComparison.Ordinal);
     }
