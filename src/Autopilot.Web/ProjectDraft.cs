@@ -10,6 +10,10 @@ public sealed record AdoDraft
     public string Repository { get; init; } = string.Empty;
     public string Query { get; init; } = string.Empty;
     public string Auth { get; init; } = "pat";
+
+    /// <summary>The stored tag of the built-in query, so the page can show it. Read only: saving ignores it. Empty before Azure DevOps is set up.</summary>
+    public string QueryTag { get; init; } = string.Empty;
+
     public string TokenVariable { get; init; } = "AUTOPILOT_ADO_PAT";
     public string TenantVariable { get; init; } = "AUTOPILOT_ADO_TENANT_ID";
     public string ClientIdVariable { get; init; } = "AUTOPILOT_ADO_CLIENT_ID";
@@ -118,6 +122,7 @@ public sealed record ProjectDraft
                 Repository = Get("repository"),
                 Query = Get("query"),
                 Auth = Get("auth", "pat"),
+                QueryTag = taskSource == ProjectRegistry.AzureDevOpsSource ? Get("queryTag", "autopilot") : string.Empty,
                 TokenVariable = Get("tokenVariable", "AUTOPILOT_ADO_PAT"),
                 TenantVariable = Get("tenantVariable", "AUTOPILOT_ADO_TENANT_ID"),
                 ClientIdVariable = Get("clientIdVariable", "AUTOPILOT_ADO_CLIENT_ID"),
@@ -195,10 +200,21 @@ public sealed record ProjectDraft
                 settings["query"] = Ado.Query.Trim();
             }
 
-            // Keep settings the page does not show (remote, tagPrefix, recordTriage, ...).
+            // Keep settings the page does not show (remote, tagPrefix, recordTriage, ...). The query is on the page: empty
+            // means the built-in one, so a saved text is not brought back.
             foreach (var (name, value) in current.Modules.WorkItems.Settings)
             {
-                settings.TryAdd(name, value);
+                if (!name.Equals("query", StringComparison.OrdinalIgnoreCase))
+                {
+                    settings.TryAdd(name, value);
+                }
+            }
+
+            // A project that is only now set up gets its own tag; a set-up one keeps what it stores (or the code default).
+            var setUp = current.Modules.WorkItems.Type?.ToLowerInvariant() is "azure-devops" or "azuredevops" or "ado";
+            if (!setUp && Key.Length > 0)
+            {
+                settings.TryAdd("queryTag", "autopilot-" + Key);
             }
 
             workItems = new ModuleConfig { Type = "azure-devops", Settings = settings };

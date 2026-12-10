@@ -70,6 +70,47 @@ public class ReaderTests
     }
 
     [Fact]
+    public async Task The_preview_counts_what_the_import_would_read()
+    {
+        var handler = new FakeHandler()
+            .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(1, 2, 3))
+            .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/workitemsbatch", $"{{\"count\":3,\"value\":[{Item(1)},{Item(2, state: "Closed")},{Item(3)}]}}")
+            .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/wit/workItems/", "{\"comments\":[]}");
+
+        var preview = await Reader(handler).PreviewAsync(new WorkItemPreviewRequest(Take: 1, AsImport: true), default);
+        var import = await new AzureDevOpsWorkItemSource(Ado.Client(handler), Ado.Settings()).ListOpenAsync(default);
+
+        Assert.Equal(2, preview.Total);
+        Assert.Equal(import.Count, preview.Total);
+        Assert.All(handler.Requests.Where(r => r.Uri.AbsolutePath.EndsWith("wiql", StringComparison.Ordinal)),
+            r => Assert.Contains($"$top={AzureDevOpsSettings.DefaultMaxItems}", r.Uri.Query, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_signed_in_user_is_read_from_connection_data()
+    {
+        var handler = new FakeHandler().On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", Ado.ConnectionDataJson);
+
+        var user = await Ado.Client(handler).GetSignedInUserAsync(default);
+
+        Assert.Equal(new AdoIdentity("Ada Agent", "ada@contoso.com"), user);
+        Assert.Equal("Signed in as Ada Agent (ada@contoso.com)", user.SignedInText);
+    }
+
+    [Fact]
+    public void Each_preset_query_leaves_out_the_finished_states()
+    {
+        const string Start = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.State] NOT IN (";
+        const string End = " ORDER BY [System.CreatedDate] DESC";
+
+        Assert.Equal(Start + "'Closed', 'Done', 'Removed', 'Resolved', 'Completed') AND [System.Tags] CONTAINS 'autopilot-shop'" + End,
+            AzureDevOpsSettings.QueryForTag(AzureDevOpsSettings.QueryTagFor("shop")));
+        Assert.Equal(Start + "'Rejected') AND [System.AssignedTo] = 'o''neil@contoso.com'" + End,
+            AzureDevOpsSettings.QueryForAssignee("o'neil@contoso.com", ["Rejected"]));
+        Assert.DoesNotContain("@Me", AzureDevOpsSettings.QueryForAssignee("ada@contoso.com"), StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Load_returns_fields_comments_and_links()
     {
         var handler = new FakeHandler()

@@ -180,6 +180,38 @@ public sealed class ProjectAndWizardTests
     }
 
     [Fact]
+    public async Task A_new_Azure_DevOps_project_gets_its_own_tag_and_a_set_up_one_keeps_what_it_stores()
+    {
+        await using var ui = new UiFixture();
+        var ado = new { organizationUrl = "https://dev.azure.com/acme", project = "Shop", repository = "shop", auth = "az" };
+        var (_, account) = await ui.PostAsync("/api/wizard/azure-devops/account", ui.Draft("shop", "azure-devops", ado));
+        Assert.Equal("Ada Agent", account.GetProperty("displayName").GetString());
+        Assert.Equal("autopilot-shop", ui.Ado.Seen!.Settings["queryTag"]);
+
+        await ui.PostAsync("/api/projects", ui.Draft("shop", "azure-devops", ado));
+        var folder = ui.Workspace.ProjectFolder("shop");
+        IReadOnlyDictionary<string, string> Stored() => ConfigLoader.Load(ui.RepoFolder, folder).Modules.WorkItems.Settings;
+        Assert.Equal("autopilot-shop", Stored()["queryTag"]);
+        Assert.False(Stored().ContainsKey("query"));
+
+        // An older project: another stored tag stays, and a query the page empties is not brought back.
+        var config = ConfigLoader.Load(ui.RepoFolder, folder);
+        var settings = new Dictionary<string, string>(config.Modules.WorkItems.Settings) { ["queryTag"] = "old-tag", ["query"] = "SELECT [System.Id] FROM WorkItems" };
+        var module = config.Modules.WorkItems with { Settings = settings };
+        ConfigLoader.Save(config with { Modules = config.Modules with { WorkItems = module, Publisher = module } }, ui.RepoFolder, folder);
+        var (status, saved) = await ui.SendAsync(HttpMethod.Put, "/api/projects/shop/setup", ui.Draft("shop", "azure-devops", ado));
+
+        Assert.True(status == HttpStatusCode.OK, saved.ToString());
+        Assert.Equal("old-tag", saved.GetProperty("ado").GetProperty("queryTag").GetString());
+        Assert.Equal("old-tag", Stored()["queryTag"]);
+        Assert.False(Stored().ContainsKey("query"));
+
+        // The preview reads on top of the saved settings, as the import does.
+        await ui.PostAsync("/api/wizard/azure-devops/preview", new { draft = ui.Draft("shop", "azure-devops", ado) });
+        Assert.Equal("old-tag", ui.Ado.Seen.Settings["queryTag"]);
+    }
+
+    [Fact]
     public async Task Import_needs_an_Azure_DevOps_connection_and_names_the_next_step()
     {
         await using var ui = new UiFixture();
