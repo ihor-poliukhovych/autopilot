@@ -86,6 +86,18 @@ public sealed class MergedTaskCloserTests : IDisposable
     private MergedTaskCloser Closer(IReadOnlySet<string>? running = null) =>
         new(_tasks, _runs, _state, _pool, _git, "main", running is null ? null : () => running);
 
+    [Fact]
+    public async Task With_a_remote_not_named_origin_the_base_is_that_remotes_branch()
+    {
+        // The task is on upstream/main only: local main is behind and no origin exists.
+        var task = Task("only on the remote", merge: false);
+        Git("update-ref", "refs/remotes/upstream/main", $"autopilot/{task.Number}");
+
+        var withUpstream = new MergedTaskCloser(_tasks, _runs, _state, _pool, _git, "main", remote: "upstream");
+        Assert.Equal([task.Number], (await withUpstream.FindAsync(lookupPullRequests: false)).Select(t => t.Number));
+        Assert.Empty(await Closer().FindAsync(lookupPullRequests: false));
+    }
+
     private sealed class FakeCloser : IGitHubIssueCloser
     {
         public List<string> Calls { get; } = [];

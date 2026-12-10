@@ -26,6 +26,31 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public async Task The_remote_is_the_file_then_the_module_then_the_tracked_remote_then_origin_and_only_a_chosen_one_is_saved()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        await repo.GitAsync("config", "branch.main.remote", "upstream");
+        ConfigLoader.Save(new AutopilotConfig(), repo.Root);
+        var path = ConfigLoader.ConfigPath(repo.Root);
+
+        // Nobody chose a remote: the tracked one is used, and a save does not write it (nor origin).
+        var loaded = ConfigLoader.Load(repo.Root);
+        Assert.Equal("upstream", loaded.Remote);
+        ConfigLoader.Save(loaded, repo.Root);
+        Assert.DoesNotContain("\"remote\"", File.ReadAllText(path), StringComparison.Ordinal);
+
+        // A module remote wins over the tracked one; the file's remote wins over both and is written back unchanged.
+        var module = ConfigLoader.Parse("""{ "modules": { "workItems": { "type": "azure-devops", "settings": { "remote": "ado" } } } }""");
+        Assert.Equal("ado", module.Remote);
+        var chosen = ConfigLoader.Parse("""{ "remote": "upstream", "modules": { "workItems": { "type": "azure-devops", "settings": { "remote": "ado" } } } }""");
+        Assert.Equal("upstream", chosen.Remote);
+        Assert.Contains("\"remote\": \"upstream\"", ConfigLoader.Serialize(chosen), StringComparison.Ordinal);
+
+        // No remote anywhere: origin.
+        Assert.Equal("origin", ConfigLoader.Parse("{}").Remote);
+    }
+
+    [Fact]
     public void Gate_defaults_are_unchanged_and_no_preset_is_chosen()
     {
         var gate = ConfigLoader.Parse("{}").Gate;

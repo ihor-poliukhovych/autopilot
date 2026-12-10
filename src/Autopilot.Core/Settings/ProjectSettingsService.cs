@@ -37,7 +37,7 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
 
         var text = File.ReadAllText(Path);
         var raw = ParseObject(text, Path);
-        var config = ConfigLoader.Parse(text, Path);
+        var config = ConfigLoader.WithTrackedRemote(ConfigLoader.Parse(text, Path), repositoryRoot);
         return new ProjectSettingsView(Path, config, raw, Validate(config));
     }
 

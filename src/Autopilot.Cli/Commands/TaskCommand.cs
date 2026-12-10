@@ -675,7 +675,7 @@ public static class TaskCommand
                 () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                     Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
                 await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
-                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)));
+                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote);
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
             if (closer.PullRequestNote is { } note)
             {

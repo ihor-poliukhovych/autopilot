@@ -25,6 +25,12 @@ public sealed record ProjectAnalysis
 
     public IReadOnlyList<RemoteInfo> Remotes { get; init; } = [];
 
+    /// <summary>
+    /// The remote the analysis used (ADR 0145): the one the base branch tracks, else origin, else the only remote.
+    /// It is saved in the settings only when it is not origin.
+    /// </summary>
+    public string Remote { get; init; } = "origin";
+
     /// <summary>The repository's git <c>user.name</c> and <c>user.email</c>, offered as the agent's commit author. Null when either is unset.</summary>
     public Autopilot.Core.Git.GitIdentity? GitAuthor { get; init; }
 

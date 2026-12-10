@@ -39,6 +39,10 @@ public sealed record ProjectDraft
     public string DisplayName { get; init; } = string.Empty;
     public string RepositoryFolder { get; init; } = string.Empty;
     public string BaseBranch { get; init; } = "main";
+
+    /// <summary>The remote the person set (config key <c>remote</c>). Null or empty keeps the saved value: a save never writes a remote nobody chose (ADR 0145).</summary>
+    public string? Remote { get; init; }
+
     public string BuildCommand { get; init; } = string.Empty;
     public string TestCommand { get; init; } = string.Empty;
     public IReadOnlyList<string> WritablePaths { get; init; } = [];
@@ -107,6 +111,7 @@ public sealed record ProjectDraft
             DisplayName = displayName,
             RepositoryFolder = repositoryFolder,
             BaseBranch = config.BaseBranch,
+            Remote = config.RemoteSetting,
             BuildCommand = config.Commands.Build,
             TestCommand = config.Commands.Test,
             WritablePaths = config.WritablePaths,
@@ -297,6 +302,7 @@ public sealed record ProjectDraft
         return current with
         {
             BaseBranch = BaseBranch.Trim(),
+            RemoteSetting = string.IsNullOrWhiteSpace(Remote) ? current.RemoteSetting : Remote.Trim(),
             Commands = current.Commands with { Build = BuildCommand.Trim(), Test = TestCommand.Trim() },
             WritablePaths = Clean(WritablePaths),
             RiskPaths = Clean(RiskPaths),

@@ -29,6 +29,11 @@ public static class AnalysisApplier
             Context = [],
         };
 
+        if (!string.IsNullOrWhiteSpace(analysis.Remote) && analysis.Remote != "origin")
+        {
+            config = config with { RemoteSetting = analysis.Remote };
+        }
+
         if (analysis.AgentCommands.Count > 0)
         {
             // The red-test role writes and runs tests like the implementer, and the reviewer runs the build and the tests: all three
