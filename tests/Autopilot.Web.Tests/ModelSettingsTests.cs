@@ -47,6 +47,79 @@ public sealed class ModelSettingsTests
         Assert.Equal(config.Pool.Master.StayHuman, saved.Pool.Master.StayHuman);
     }
 
+    private static readonly Dictionary<string, string> Connection = new()
+    {
+        ["organizationUrl"] = "https://dev.azure.com/o", ["project"] = "P", ["repository"] = "R", ["auth"] = "pat",
+        ["tokenVariable"] = "AUTOPILOT_ADO_PAT", ["tenantVariable"] = "AUTOPILOT_ADO_TENANT_ID",
+        ["clientIdVariable"] = "AUTOPILOT_ADO_CLIENT_ID", ["clientSecretVariable"] = "AUTOPILOT_ADO_CLIENT_SECRET",
+    };
+
+    private static AutopilotConfig Saved(string publisher) => new()
+    {
+        Identity = new IdentityConfig { Name = "Bot", Email = "bot@example.com" },
+        Pool = new PoolConfig { Concurrency = 3, Master = new PoolMasterConfig { Model = "claude-sonnet-5-5" } },
+        Commands = new CommandsConfig { Setup = "npm ci", Build = "npx nx build", Test = "npx nx test", FullTestsInGateOnly = true },
+        Roles = new RolesConfig
+        {
+            RedTest = RoleConfig.RedTestDefault with { Model = "claude-haiku-5-5", MaxToolCalls = 9, AllowedCommands = ["npm ci", "npx jest"] },
+            Spec = RoleConfig.SpecDefault with { MaxToolCalls = 5 },
+        },
+        Modules = new ModulesConfig
+        {
+            WorkItems = new ModuleConfig { Type = "azure-devops", Settings = new Dictionary<string, string>(Connection) { ["remote"] = "origin" } },
+            Publisher = publisher == "local"
+                ? new ModuleConfig { Type = "local" }
+                : new ModuleConfig { Type = publisher, Settings = new Dictionary<string, string>(Connection) { ["tagPrefix"] = "x" } },
+        },
+    };
+
+    [Fact]
+    public void Saving_the_unchanged_form_returns_the_saved_config_and_keeps_commands_roles_and_publisher()
+    {
+        var config = Saved("local");
+        var draft = ProjectDraft.FromConfig(config, "web", "Web", "C:/code/web", "azure-devops");
+        var back = draft.ApplyTo(config);
+
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(config), System.Text.Json.JsonSerializer.Serialize(back));
+        Assert.Equal("npm ci", back.Commands.Setup);
+        Assert.Equal(["npm ci", "npx jest"], back.Roles.RedTest.AllowedCommands);
+        Assert.Equal(9, back.Roles.RedTest.MaxToolCalls);
+        Assert.Equal("local", back.Modules.Publisher.Type);
+    }
+
+    [Fact]
+    public void The_task_source_never_changes_the_saved_publisher()
+    {
+        var local = Saved("local");
+        var draft = ProjectDraft.FromConfig(local, "web", "Web", "C:/code/web", "azure-devops");
+        var toLocal = (draft with { TaskSource = "local" }).ApplyTo(local);
+        Assert.Equal("local", toLocal.Modules.Publisher.Type);
+        Assert.Equal("local", (draft with { TaskSource = "azure-devops" }).ApplyTo(toLocal).Modules.Publisher.Type);
+
+        var remote = Saved("azure-devops");
+        var kept = (ProjectDraft.FromConfig(remote, "web", "Web", "C:/code/web", "azure-devops") with { TaskSource = "local" }).ApplyTo(remote);
+        Assert.Equal("azure-devops", kept.Modules.Publisher.Type);
+        Assert.Equal("x", kept.Modules.Publisher.Settings["tagPrefix"]);
+    }
+
+    [Fact]
+    public void A_publisher_change_needs_an_explicit_value_and_a_connection_and_unknown_values_are_refused()
+    {
+        var local = Saved("local") with { Modules = new ModulesConfig() };
+        var draft = ProjectDraft.FromConfig(local, "web", "Web", "C:/code/web", "local") with { Publisher = "azure-devops" };
+        Assert.Equal("Connect Azure DevOps first: pushing drafts there needs the organization, project and repository.", draft.PublisherProblem(local));
+
+        var withSource = draft with { TaskSource = "azure-devops", Ado = new AdoDraft { OrganizationUrl = "https://dev.azure.com/o", Project = "P", Repository = "R" } };
+        Assert.Null(withSource.PublisherProblem(local));
+        var applied = withSource.ApplyTo(local);
+        Assert.Equal("azure-devops", applied.Modules.Publisher.Type);
+        Assert.Equal("R", applied.Modules.Publisher.Settings["repository"]);
+
+        var unknown = (draft with { Publisher = "ftp" }).PublisherProblem(local);
+        Assert.Contains("local", unknown);
+        Assert.Contains("azure-devops", unknown);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("")]

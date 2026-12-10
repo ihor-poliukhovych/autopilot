@@ -41,6 +41,9 @@ public sealed record ProjectDraft
     public IReadOnlyList<string> RiskPaths { get; init; } = [];
     public IReadOnlyList<string> Context { get; init; } = [];
     public string TaskSource { get; init; } = ProjectRegistry.LocalSource;
+
+    /// <summary>modules.publisher.type: local or azure-devops. Null keeps the saved publisher; the task source never sets it.</summary>
+    public string? Publisher { get; init; }
     public AdoDraft Ado { get; init; } = new();
     public IdentityDraft Identity { get; init; } = new("Autopilot", "autopilot@localhost");
     public RoleDraft Triage { get; init; } = new(null, RoleConfig.TriageDefault.MaxToolCalls, null, RoleConfig.DefaultStallCalls, RoleConfig.DefaultTimeoutMinutes(AgentRole.Triage));
@@ -106,6 +109,7 @@ public sealed record ProjectDraft
             RiskPaths = config.RiskPaths,
             Context = config.Context,
             TaskSource = taskSource,
+            Publisher = config.Modules.Publisher.Type,
             Ado = new AdoDraft
             {
                 OrganizationUrl = Get("organizationUrl"),
@@ -159,7 +163,75 @@ public sealed record ProjectDraft
         });
     }
 
-    /// <summary>Applies the draft onto <paramref name="current"/>; settings the draft does not cover are kept.</summary>
+    public const string LocalPublisher = "local";
+    public const string AzureDevOpsPublisher = "azure-devops";
+
+    private static readonly string[] ConnectionKeys =
+        ["organizationUrl", "project", "repository", "auth", "tokenVariable", "tenantVariable", "clientIdVariable", "clientSecretVariable"];
+
+    private static bool SameType(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>True when the saved publisher already holds Azure DevOps connection settings.</summary>
+    public static bool HasAzureDevOpsPublisher(AutopilotConfig config) =>
+        SameType(config.Modules.Publisher.Type, AzureDevOpsPublisher) && config.Modules.Publisher.Settings.ContainsKey("organizationUrl");
+
+    /// <summary>Why a save with this publisher must be refused, or null. Nothing is written when it is not null.</summary>
+    public string? PublisherProblem(AutopilotConfig current)
+    {
+        if (Publisher is null || SameType(Publisher, current.Modules.Publisher.Type))
+        {
+            return null;
+        }
+
+        if (!SameType(Publisher, LocalPublisher) && !SameType(Publisher, AzureDevOpsPublisher))
+        {
+            return $"The publisher must be \"{LocalPublisher}\" or \"{AzureDevOpsPublisher}\".";
+        }
+
+        return SameType(Publisher, AzureDevOpsPublisher) && TaskSource != ProjectRegistry.AzureDevOpsSource && !HasAzureDevOpsPublisher(current)
+            ? "Connect Azure DevOps first: pushing drafts there needs the organization, project and repository."
+            : null;
+    }
+
+    /// <summary>The saved publisher stays unless the person picked another type; the connection keys follow the edited connection.</summary>
+    private ModuleConfig PublisherOf(ModuleConfig saved, Dictionary<string, string>? connection)
+    {
+        if (string.IsNullOrWhiteSpace(Publisher) || SameType(Publisher, saved.Type))
+        {
+            if (!SameType(saved.Type, AzureDevOpsPublisher) || connection is null)
+            {
+                return saved;
+            }
+
+            var kept = new Dictionary<string, string>(saved.Settings, StringComparer.Ordinal);
+            foreach (var key in ConnectionKeys)
+            {
+                kept[key] = connection[key];
+            }
+
+            return saved with { Settings = kept };
+        }
+
+        if (!SameType(Publisher, AzureDevOpsPublisher))
+        {
+            return SameType(Publisher, LocalPublisher) ? new ModuleConfig { Type = LocalPublisher } : saved;
+        }
+
+        var settings = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var key in ConnectionKeys.Where(_ => connection is not null))
+        {
+            settings[key] = connection![key];
+        }
+
+        foreach (var (name, value) in saved.Settings)
+        {
+            settings.TryAdd(name, value);
+        }
+
+        return new ModuleConfig { Type = AzureDevOpsPublisher, Settings = settings };
+    }
+
+    /// <summary>Applies the draft onto<paramref name="current"/>; settings the draft does not cover are kept.</summary>
     public AutopilotConfig ApplyTo(AutopilotConfig current)
     {
         static string? Model(string? m) => string.IsNullOrWhiteSpace(m) ? null : m.Trim();
@@ -171,7 +243,7 @@ public sealed record ProjectDraft
             [.. lines.Select(l => l.Trim()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal)];
 
         ModuleConfig workItems;
-        ModuleConfig publisher;
+        Dictionary<string, string>? connection = null;
         if (TaskSource == ProjectRegistry.AzureDevOpsSource)
         {
             var settings = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -185,6 +257,7 @@ public sealed record ProjectDraft
                 ["clientIdVariable"] = Ado.ClientIdVariable.Trim(),
                 ["clientSecretVariable"] = Ado.ClientSecretVariable.Trim(),
             };
+            connection = new Dictionary<string, string>(settings, StringComparer.Ordinal);
             if (!string.IsNullOrWhiteSpace(Ado.Query))
             {
                 settings["query"] = Ado.Query.Trim();
@@ -197,18 +270,18 @@ public sealed record ProjectDraft
             }
 
             workItems = new ModuleConfig { Type = "azure-devops", Settings = settings };
-            publisher = new ModuleConfig { Type = "azure-devops", Settings = settings };
         }
         else
         {
             workItems = new ModuleConfig { Type = "local" };
-            publisher = new ModuleConfig { Type = "local" };
         }
+
+        var publisher = PublisherOf(current.Modules.Publisher, connection);
 
         return current with
         {
             BaseBranch = BaseBranch.Trim(),
-            Commands = new CommandsConfig { Build = BuildCommand.Trim(), Test = TestCommand.Trim() },
+            Commands = current.Commands with { Build = BuildCommand.Trim(), Test = TestCommand.Trim() },
             WritablePaths = Clean(WritablePaths),
             RiskPaths = Clean(RiskPaths),
             Context = Clean(Context),
@@ -226,7 +299,7 @@ public sealed record ProjectDraft
                 RequireTestChange = RequireTestChange,
                 TestPaths = TestPaths is null ? current.Gate.TestPaths : Clean(TestPaths),
             },
-            Roles = new RolesConfig
+            Roles = current.Roles with
             {
                 Triage = current.Roles.Triage with { Model = Model(Triage.Model), MaxToolCalls = Triage.MaxToolCalls, StallCalls = Triage.StallCalls is > 0 ? Triage.StallCalls.Value : current.Roles.Triage.StallCalls, TimeoutMinutes = Timeout(Triage.TimeoutMinutes, AgentRole.Triage, current.Roles.Triage.TimeoutMinutes), AllowedCommands = Triage.AllowedCommands is null ? current.Roles.Triage.AllowedCommands : Clean(Triage.AllowedCommands) },
                 Implementer = current.Roles.Implementer with { Model = Model(Implementer.Model), MaxToolCalls = Implementer.MaxToolCalls, StallCalls = Implementer.StallCalls is > 0 ? Implementer.StallCalls.Value : current.Roles.Implementer.StallCalls, TimeoutMinutes = Timeout(Implementer.TimeoutMinutes, AgentRole.Implementer, current.Roles.Implementer.TimeoutMinutes), AllowedCommands = Implementer.AllowedCommands is null ? current.Roles.Implementer.AllowedCommands : Clean(Implementer.AllowedCommands) },

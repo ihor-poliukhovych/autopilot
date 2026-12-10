@@ -5,6 +5,7 @@ import { signInsBlock } from './signins.js';
 import { h, clear, toast, busy, badge, ask } from './dom.js';
 import { importPanel } from './importpanel.js';
 import { connectAzureDevOps } from './connect.js';
+import { publisherCard } from './publishercard.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
 import { syncLogBlock } from './synclog.js';
@@ -402,6 +403,7 @@ export async function render({ view, key, refreshState }) {
           connectAzureDevOps(draft, { onSourceChange: () => open(id) })));
       }
     }
+    if (id === 'tasks') body.append(publisherCard(draft, () => model.saved().publisher));
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'tasks' && draft.taskSource === 'local') body.append(intakePanel({ url: `${base(key)}/intake-github` }));

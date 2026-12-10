@@ -9,6 +9,7 @@ export const LABELS = {
   buildCommand: 'Build command', testCommand: 'Test command',
   writablePaths: 'Writable paths', riskPaths: 'Risk paths', testPaths: 'Test files', context: 'Context documents', trust: 'Trust level',
   taskSource: 'Task source (local or Azure DevOps)',
+  publisher: 'Where drafts go (this computer or Azure DevOps)',
   'ado.organizationUrl': 'Azure DevOps organization URL', 'ado.project': 'Azure DevOps project', 'ado.repository': 'Azure DevOps repository',
   'ado.auth': 'Azure DevOps sign-in method', 'ado.query': 'Azure DevOps query',
   'ado.tokenVariable': 'Token variable (PAT)', 'ado.tenantVariable': 'Tenant variable', 'ado.clientIdVariable': 'Client id variable',
