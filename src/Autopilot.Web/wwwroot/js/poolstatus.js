@@ -674,6 +674,8 @@ export function poolStateLine(status, ctx = {}) {
 
 // The account line's one control (#913). Task 850 (ADR 0074) changes the label and the note here, not adds a control.
 export const SIGN_IN_ANOTHER = 'Add a sign-in';
+/** The Settings page opened on its "Claude sign-in" section (settings.js reads the section from the address). */
+export const signInSettingsHref = key => `#/p/${encodeURIComponent(key)}/settings/signin`;
 const ACCOUNT_NOTE = 'Nothing running is touched; the new sign-in joins the turn after you sign in.';
 
 /**

@@ -19,7 +19,7 @@ import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
   readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
-  poolStateLine, poolAccountLine, SIGN_IN_ANOTHER,
+  poolStateLine, poolAccountLine, SIGN_IN_ANOTHER, signInSettingsHref,
 } from './poolstatus.js';
 
 // The Pool page in the GoOps look (#574, D-054): the state bar with the live indicator and Pause pool, the Autopilot
@@ -174,6 +174,7 @@ export async function render({ view, key, rest = [] }) {
     put(accountLine,
       h('span', { class: 'pool-account-who' }, at < 0 ? a.who : [a.who.slice(0, at + 2), h('b', {}, a.who.slice(at + 2))]),
       a.button ? accountButton : null,
+      a.button ? h('a', { href: signInSettingsHref(key), 'data-action': 'sign-in-again' }, 'Sign in again') : null,
       h('span', { class: 'pool-account-note' }, a.note));
     if (focused) accountButton.focus();
   }
@@ -239,7 +240,7 @@ export async function render({ view, key, rest = [] }) {
     const line = poolStateLine(status, { queued: items.length, signInFailure: !status?.busy && !!status?.agentFailure?.signIn });
     const sub = p.tone === 'run' && chips[0] ? ` · ${chips[0].text}` : '';
     const linkOf = x => x.action === 'account-settings'
-      ? h('a', { href: `#/p/${encodeURIComponent(key)}/settings`, 'data-action': x.action }, x.label)
+      ? h('a', { href: signInSettingsHref(key), 'data-action': x.action }, x.label)
       : h('a', { href: x.href, target: '_blank', rel: 'noopener noreferrer', 'data-action': x.action }, x.label);
     const stepOf = x => {
       const cls = x.kind === 'p' ? 'bt p' : 'bt';

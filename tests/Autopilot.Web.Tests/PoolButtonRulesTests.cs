@@ -69,7 +69,7 @@ public sealed class PoolButtonRulesTests
     public void Settings_and_Add_tasks_are_plain_anchors_with_an_href_and_no_button_class()
     {
         var pool = Pool;
-        Assert.Contains("h('a', { href: `#/p/${encodeURIComponent(key)}/settings`, 'data-action': x.action }, x.label)", pool);
+        Assert.Contains("h('a', { href: signInSettingsHref(key), 'data-action': x.action }, x.label)", pool);
         Assert.Contains("h('a', { href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')", pool);
     }
 

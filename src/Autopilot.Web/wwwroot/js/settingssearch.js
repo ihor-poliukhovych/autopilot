@@ -39,6 +39,7 @@ export function buildIndex(draft = {}) {
   for (const s of SECTIONS) for (const p of s.fields) add(p, LABELS[p] || spaced(p), s.id);
   for (const f of POOL_FIELDS) add(`pool.${f.key}`, f.label, 'pool');
   add('schedule', 'Pool schedule', 'pool');
+  add('claudeSignIn', 'Claude sign-in: sign in again, login, account', 'signin');
   const claimed = new Set(SECTIONS.flatMap(s => s.fields.map(p => p.split('.')[0])));
   for (const k of Object.keys(draft)) if (!claimed.has(k)) add(k, LABELS[k] || spaced(k), 'advanced');
   return out;

@@ -32,13 +32,14 @@ const CHIP_KIND = { ok: 'ok', attention: 'warn', notset: '' };
  * No Save shows before something changed (#859): then one bar under the section names the changes, with a quiet
  * Discard and one blue Save, and each changed field gets a blue border. The project name is one of those changes.
  */
-export async function render({ view, key, refreshState }) {
+export async function render({ view, key, rest = [], refreshState }) {
   const draft = await get(`${base(key)}/setup`);
   const model = createSettingsModel(draft);
   const original = { ...draft };
   let knownModels = null;
   let detected = null; // filled only when "Detect from the repository" is pressed
-  let current = SECTIONS[0].id;
+  // #/p/<key>/settings/<section> opens that section (the Pool header's "Sign in again" link).
+  let current = sectionById(rest?.[0]) ? rest[0] : SECTIONS[0].id;
   let poolModel = null; // the pool settings are read only when the Pool section is first opened
   const isDirty = id => (id === 'pool' ? !!poolModel && poolModel.isDirty() : model.isDirty(id));
 
@@ -390,8 +391,6 @@ export async function render({ view, key, refreshState }) {
       settingsNamingBlock(draft, { projectKey: key })));
     rare.append(notifyPanel({ url: `${base(key)}/notifications` }));
     rare.append(syncLogBlock(key));
-    rare.append(claudeAccountBlock(key));
-    rare.append(signInsBlock());
     rare.append(updateBlock());
     const area = h('textarea', { class: 'mono', rows: 14, spellcheck: 'false', 'aria-label': 'Advanced settings as JSON' });
     area.value = model.rawJson();
@@ -455,6 +454,7 @@ export async function render({ view, key, refreshState }) {
     if (id === 'releases') {
       try { await releasesBody(body, key); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The releases could not be read: ${e.message}`)); }
     }
+    if (id === 'signin') body.append(claudeAccountBlock(key), signInsBlock());
     if (id === 'context') await contextBody(body);
     if (id === 'advanced') advancedBody(body);
   }
