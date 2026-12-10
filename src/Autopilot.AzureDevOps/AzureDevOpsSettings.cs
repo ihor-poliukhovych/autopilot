@@ -45,15 +45,30 @@ public sealed record AzureDevOpsSettings
     public const string DefaultQueryTag = "autopilot";
 
     /// <summary>Open items in the project tagged "autopilot", newest first. The client asks for at most 50.</summary>
-    public const string DefaultQuery =
-        "SELECT [System.Id] FROM WorkItems " +
-        "WHERE [System.TeamProject] = @project " +
-        "AND [System.State] NOT IN ('Closed', 'Done', 'Removed') " +
-        "AND [System.Tags] CONTAINS '" + DefaultQueryTag + "' " +
-        "ORDER BY [System.CreatedDate] DESC";
+    public static string DefaultQuery => QueryForTag(DefaultQueryTag);
 
-    /// <summary>The built-in query for the given tag (<c>queryTag</c> setting).</summary>
-    public static string QueryForTag(string tag) => DefaultQuery.Replace("'" + DefaultQueryTag + "'", "'" + tag + "'", StringComparison.Ordinal);
+    /// <summary>The tag a newly set-up Azure DevOps project stores as <c>queryTag</c>, so two projects on one Azure DevOps project never share items.</summary>
+    public static string QueryTagFor(string projectKey) => DefaultQueryTag + "-" + projectKey;
+
+    /// <summary>The built-in query for the given tag (<c>queryTag</c> setting), without the finished states.</summary>
+    public static string QueryForTag(string tag, IReadOnlyCollection<string>? doneStates = null) =>
+        OpenItemsQuery("[System.Tags] CONTAINS " + Quote(tag), doneStates);
+
+    /// <summary>The open items assigned to one identity, written out (never <c>@Me</c>), so another sign-in selects the same items.</summary>
+    public static string QueryForAssignee(string identity, IReadOnlyCollection<string>? doneStates = null) =>
+        OpenItemsQuery("[System.AssignedTo] = " + Quote(identity), doneStates);
+
+    private static string OpenItemsQuery(string condition, IReadOnlyCollection<string>? doneStates)
+    {
+        var states = doneStates is { Count: > 0 } ? doneStates : Autopilot.Core.Tasks.TrackerDoneStates.BuiltIn;
+        return "SELECT [System.Id] FROM WorkItems " +
+            "WHERE [System.TeamProject] = @project " +
+            "AND [System.State] NOT IN (" + string.Join(", ", states.Select(Quote)) + ") " +
+            "AND " + condition + " " +
+            "ORDER BY [System.CreatedDate] DESC";
+    }
+
+    private static string Quote(string value) => "'" + value.Replace("'", "''", StringComparison.Ordinal) + "'";
 
     /// <summary>For example <c>https://dev.azure.com/contoso</c>, without a trailing slash.</summary>
     public required Uri OrganizationUrl { get; init; }
@@ -135,7 +150,7 @@ public sealed record AzureDevOpsSettings
     public bool LegacyTriageComment { get; init; } = true;
 
     /// <summary>True when the query is the built-in one, so <see cref="DefaultQueryTag"/> is the tag that selects items.</summary>
-    public bool UsesDefaultQuery => string.Equals(Query, QueryForTag(QueryTag), StringComparison.Ordinal);
+    public bool UsesDefaultQuery => string.Equals(Query, QueryForTag(QueryTag, DoneStates), StringComparison.Ordinal);
 
     /// <summary>One line for doctor: where triage results go.</summary>
     public string RecordTriageDescription => RecordTriage == TriageRecording.Local
@@ -286,7 +301,7 @@ public sealed record AzureDevOpsSettings
             Project = project!,
             Repository = repository,
             Remote = remote,
-            Query = Get("query") ?? QueryForTag(queryTag),
+            Query = Get("query") ?? QueryForTag(queryTag, doneStates),
             QueryTag = queryTag,
             TagPrefix = tagPrefix,
             Auth = auth,

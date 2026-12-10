@@ -75,6 +75,18 @@ public sealed class SettingsSaveBarTests
     }
 
     [Fact]
+    public void An_unsaved_query_says_the_import_uses_the_saved_one_until_it_is_saved()
+    {
+        var r = Run("ado-query");
+        Assert.Equal("Signed in as Ada Agent (ada@contoso.com)", r.GetProperty("account").GetString());
+        Assert.True(r.GetProperty("before").GetBoolean());
+        Assert.False(r.GetProperty("changed").GetProperty("hidden").GetBoolean());
+        Assert.StartsWith("Not saved yet: the import still uses the saved query", r.GetProperty("changed").GetProperty("text").GetString());
+        Assert.True(r.GetProperty("after").GetBoolean());
+        Assert.Equal("MINE", r.GetProperty("savedQuery").GetString());
+    }
+
+    [Fact]
     public void Check_and_Detect_from_the_repository_are_quiet_helpers()
     {
         var r = Run("bar");
