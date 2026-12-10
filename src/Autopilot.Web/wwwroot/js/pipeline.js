@@ -243,10 +243,10 @@ export function personStages(stages, c) {
   });
 }
 
-const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending' };
+const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending', skipped: 'skipped' };
 
 /** The five status words of a step (the strip uses the same ones); a usage-limit pause keeps its own text. */
-const STAGE_WORD = { done: 'passed', current: 'running', pending: 'waiting', problem: 'failed', paused: 'paused: usage limit' };
+const STAGE_WORD = { done: 'passed', current: 'running', pending: 'waiting', skipped: 'skipped', problem: 'failed', paused: 'paused: usage limit' };
 const stageWord = s => (s.person ? 'needs a person' : STAGE_WORD[s.state] || s.state);
 
 /** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */

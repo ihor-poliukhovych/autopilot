@@ -90,6 +90,65 @@ public sealed class TaskCommandTests : IDisposable
         return repo;
     }
 
+    private sealed class FakePullRequests(Autopilot.Core.Tasks.TaskPullRequestListing listing) : Autopilot.Core.Tasks.ITaskPullRequestSource
+    {
+        public int Calls { get; private set; }
+
+        public Task<Autopilot.Core.Tasks.TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct)
+        {
+            Calls++;
+            return Task.FromResult(listing);
+        }
+    }
+
+    private async Task<(int Exit, string Out, string Err)> CloseAsync(FakePullRequests source, params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var context = new CliContext(TextReader.Null, output, error) { DoctorChecksTools = false, PullRequests = source };
+        var exit = await CliApp.RunAsync(["task", "close", .. args, "--project", "demo", "--workspace", _temp.Combine("ws")], context);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    private IReadOnlyList<Autopilot.Core.Sync.TaskEvent> Released(int number) =>
+        [.. Autopilot.Core.Sync.TaskEventLog.For(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo").OfTask(number)
+            .Where(e => e.Event == Autopilot.Core.Sync.TaskEventNames.Released)];
+
+    [Fact]
+    public async Task Close_records_the_merged_pull_request_found_or_given_and_closes_plainly_without_proof()
+    {
+        using var repo = await AddProjectAsync();
+        foreach (var title in new[] { "One", "Two", "Three", "Four", "Five" })
+        {
+            Assert.Equal(0, (await RunAsync("task", "add", title, "--project", "demo")).Exit);
+        }
+
+        const string url = "https://github.com/acme/widgets/pull/9";
+        var found = new FakePullRequests(new([new("#1 One", "https://github.com/acme/widgets/pull/8", "OPEN"), new("#1 One", url, "MERGED", "abc1234567")], null));
+        // An open pull request with the same title means the work is not merged yet.
+        Assert.Equal("Task 1 closed.", (await CloseAsync(found, "1")).Out.Trim());
+        Assert.Empty(Released(1));
+
+        var merged = new FakePullRequests(new([new("#2 Two", url, "MERGED", "abc1234567"), new("#22 Other", "https://x/y/pull/1", "MERGED")], null));
+        Assert.Equal($"Task 2 closed (merged pull request {url}).", (await CloseAsync(merged, "2")).Out.Trim());
+        Assert.Equal(url, Assert.Single(Released(2)).MergedPullRequest);
+
+        var unused = new FakePullRequests(new([], null));
+        Assert.Equal("Task 3 closed (merged pull request https://example.com/pr/3).", (await CloseAsync(unused, "3", "--pr", "https://example.com/pr/3")).Out.Trim());
+        Assert.Equal(0, unused.Calls);
+        Assert.Equal("https://example.com/pr/3", Assert.Single(Released(3)).MergedPullRequest);
+
+        var bad = await CloseAsync(unused, "4", "--pr", "not-a-url");
+        Assert.Equal(2, bad.Exit);
+        Assert.Contains("http", bad.Err);
+        Assert.Empty(Released(4));
+        Assert.Contains("Task 4 closed.", (await CloseAsync(new FakePullRequests(new([], null)), "4")).Out);
+
+        var failed = await CloseAsync(new FakePullRequests(Autopilot.Core.Tasks.TaskPullRequestListing.Failed("gh is not available")), "5");
+        Assert.Equal(["Pull request lookup skipped: gh is not available.", "Task 5 closed."], failed.Out.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        Assert.Empty(Released(5));
+    }
+
     [Fact]
     public async Task Add_list_show_comment_close_reopen_and_label_work_end_to_end()
     {

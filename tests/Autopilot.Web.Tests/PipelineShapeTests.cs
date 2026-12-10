@@ -64,9 +64,9 @@ public sealed class PipelineShapeTests
         var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "notready", HasHistory: true, HistoryBuilt: true, HistoryReviewed: true);
         var dots = PipelineSteps.Dots(input, None);
 
-        Assert.Equal(["done", "done", "done", "done", "done", "pending", "pending", "pending", "done"], dots.Select(d => d.State));
+        Assert.Equal(["done", "done", "done", "done", "done", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State));
         var status = PipelineSteps.StatusOf(input, dots)!;
-        Assert.Equal("Closed without merge", status.Text);
+        Assert.Equal("Closed", status.Text);
         Assert.Null(status.Pill);
         Assert.False(PipelineSteps.IsOutsideAutopilot(input));
     }
@@ -78,7 +78,7 @@ public sealed class PipelineShapeTests
         var dots = PipelineSteps.Dots(input, None);
 
         Assert.Equal("done", State(dots, "merge"));
-        Assert.Equal("Done", PipelineSteps.StatusOf(input, dots)!.Text);
+        Assert.Equal("Done · merged", PipelineSteps.StatusOf(input, dots)!.Text);
     }
 
     [Fact]
@@ -87,7 +87,7 @@ public sealed class PipelineShapeTests
         var input = new PipelineInput(TrackerState: "Closed");
         var dots = PipelineSteps.Dots(input, None);
 
-        Assert.Equal(["done", "pending", "pending", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State));
+        Assert.Equal(["done", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State));
         Assert.StartsWith("Finished outside Autopilot", PipelineSteps.StatusOf(input, dots)!.Text, StringComparison.Ordinal);
     }
 
@@ -166,7 +166,7 @@ public sealed class PipelineShapeTests
         var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasHistory: true);
         var dots = PipelineSteps.Dots(input, None);
 
-        Assert.Equal(["done", "done", "pending", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State));
+        Assert.Equal(["done", "done", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State));
     }
 
     [Fact]
@@ -177,8 +177,8 @@ public sealed class PipelineShapeTests
         var dots = PipelineSteps.Dots(input, None);
 
         Assert.Equal("done", State(dots, "build"));
-        Assert.Equal("pending", State(dots, "merge"));
-        Assert.Equal("Closed without merge", PipelineSteps.StatusOf(input, dots)!.Text);
+        Assert.Equal("skipped", State(dots, "merge"));
+        Assert.Equal("Closed", PipelineSteps.StatusOf(input, dots)!.Text);
     }
 
     [Fact]

@@ -55,6 +55,8 @@ export function nextPill(card, running = null, item = null, waitsFor = null) {
   const dots = (card && card.dots) || [];
   const problem = dots.some(d => d.state === 'problem');
   const status = card && card.status;
+  // A closed task says in words how it ended ("Done · merged", "Closed", ...), never a pending step (#439).
+  if (item && item.state === 'closed' && status && status.text) return { text: status.text, tone: 'mu' };
   if (card && card.actionDue) {
     const label = card.actionLabel ? (ACTION_TEXT[card.actionLabel] || card.actionLabel) : 'Needs you';
     return { text: label, tone: problem ? 'rd' : '' };

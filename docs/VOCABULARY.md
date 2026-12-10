@@ -96,7 +96,7 @@ task's whole history (stored steps, pool events, earlier runs), not from the las
 | Build | Round 1: Red test, Fix, Green test (the `full` pipeline; Code when there is no Red test, or in `simple`); later rounds: Fix, Green test. Setup only with `commands.setup`; Goal check and Conflicts only when they ran. |
 | Review | The verdict of each round: Needs fix (the next round followed) or Approved; 2nd opinion only with `secondOpinion.enabled`. |
 | Approve | Compile, Tests, Security (`full` only), Size, Paths, then Draft PR. A gate that is running, stopped or failed shows as Gate. |
-| Merge | Pool branch (when the pool merges the task), Recheck (`full` only, after the merge), Merged. A task closed with no merge says "Closed without merge". |
+| Merge | Pool branch (when the pool merges the task), Recheck (`full` only, after the merge), Merged. A task closed with no provable merge says "Closed" and its steps that did not run are skipped. |
 | Verify | Dev and Prod, only the configured environments. |
 
 ## Places
