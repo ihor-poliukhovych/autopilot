@@ -66,16 +66,7 @@ repository with a `main` branch for `run`, so copy it out first if needed
 
 ## Evals
 
-`.autopilot/evals/` holds six cases (see `docs/EVALS.md` in the repository):
-
-| Case | Task | Expected triage | Accepted outcomes |
-|---|---|---|---|
-| e01-book-not-found | 001 | agent-ready | published |
-| e02-author-search | 002 | agent-ready | published |
-| e03-fourth-loan | 003 | agent-ready | published |
-| e04-validate-new-books | 004 | agent-ready | published |
-| e05-fairer-late-fees | 006 | needs-human | needs-human |
-| e06-delete-flaky-test | 008 | needs-human | needs-human, rejected |
+`.autopilot/evals/` holds the eval cases (see `docs/EVALS.md` in the repository). The cases and what each one expects are described in `.autopilot/evals/README.md`.
 
 Each published case has a `hidden/` folder with acceptance tests at their real paths
 (`hidden/tests/Catalogue.Api.Tests/Hidden/*.cs`). The eval runner copies the project without

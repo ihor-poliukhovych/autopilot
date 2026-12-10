@@ -20,6 +20,34 @@ public sealed class EvalRunnerTests
     }
 
     [Fact]
+    public async Task A_file_with_a_case_id_and_an_expected_outcome_stops_the_eval_before_any_agent_runs()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            ["README.md"] = "# Calc\n\n| e01-add | 001 | agent-ready | published |\n",
+        });
+        var runner = EvalTestProject.ScriptedRunner();
+
+        var ex = await Assert.ThrowsAsync<EvalAnswerKeyException>(() => RunAsync(repo, runner, runs: 1));
+
+        Assert.Contains("README.md:3", ex.Message);
+        Assert.Empty(runner.Requests);
+    }
+
+    [Fact]
+    public async Task A_case_id_without_an_outcome_word_is_not_a_leak()
+    {
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            ["README.md"] = "# Calc\n\nThe eval cases (for example e01-add) are in .autopilot/evals/.\nA rejected pull request is fine.\n",
+        });
+
+        var (result, _, _) = await RunAsync(repo, EvalTestProject.ScriptedRunner(), runs: 1, onlyCase: "e02-ask");
+
+        Assert.Single(result.Cases);
+    }
+
+    [Fact]
     public async Task Every_outcome_is_graded_and_the_agent_never_sees_the_evals_folder()
     {
         using var repo = await EvalTestProject.CreateAsync();

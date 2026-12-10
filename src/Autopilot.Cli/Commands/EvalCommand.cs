@@ -125,7 +125,17 @@ public static class EvalCommand
             CreatePipeline = (root, worktreeRoot, token) => ProjectServices.CreatePipelineAsync(root, context with { WorktreeRoot = worktreeRoot }, token),
         });
 
-        var result = await runner.RunAsync(cases, runs, ct).ConfigureAwait(false);
+        EvalResult result;
+        try
+        {
+            result = await runner.RunAsync(cases, runs, ct).ConfigureAwait(false);
+        }
+        catch (EvalAnswerKeyException ex)
+        {
+            await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
+            return ExitCodes.Failure;
+        }
+
         await EvalReport.WriteAsync(result, output, ct, baseline).ConfigureAwait(false);
         await context.Out.WriteAsync(EvalReport.ConsoleSummary(result, output)).ConfigureAwait(false);
         if (keep)
