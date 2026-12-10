@@ -58,7 +58,18 @@ public sealed class AzureDevOpsConnectionChecker(AzureDevOpsClient client, Azure
         try
         {
             var project = await client.GetProjectAsync(ct).ConfigureAwait(false);
-            return new ConnectionCheckResult(SignInId, Title, CheckOutcome.Ok, $"Signed in with {client.TokenSource}; project \"{project.Name}\" is reachable.");
+            string who;
+            try
+            {
+                who = (await client.GetSignedInUserAsync(ct).ConfigureAwait(false)).SignedInText + " with ";
+            }
+            catch (AzureDevOpsException)
+            {
+                // The project answered, so the sign-in works; only the name is unknown.
+                who = "Signed in with ";
+            }
+
+            return new ConnectionCheckResult(SignInId, Title, CheckOutcome.Ok, $"{who}{client.TokenSource}; project \"{project.Name}\" is reachable.");
         }
         catch (AzureDevOpsException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
         {

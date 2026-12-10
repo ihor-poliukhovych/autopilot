@@ -152,7 +152,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `repository` | for the publisher | | Repository name or id |
 | `remote` | no | the project's top-level `remote` in `autopilot.json` (default `origin`) | The git remote that points to that repository. The project-level `remote` is also the remote that base resolution and doctor's freshness check compare the base branch with; a value set here wins for this module |
 | `query` | no | see below | WIQL query that lists the items the agent may look at |
-| `queryTag` | no | `autopilot` | Tag the default query selects. Ignored when `query` is set. A project registered before the rename may store `dev-autopilot` here to keep its items |
+| `queryTag` | no | `autopilot` | Tag the default query selects. Ignored when `query` is set. A project set up in the UI stores `autopilot-<project key>` (ADR 0143). A project registered before the rename may store `dev-autopilot` here to keep its items |
 | `tagPrefix` | no | `autopilot:` | Prefix of the triage tag |
 | `recordTriage` | no | `remote` | `remote`: triage writes a tag and a comment on the work item. `local`: results stay in `.autopilot/out/triage/` and nothing is written to Azure DevOps (read-only) |
 | `auth` | no | `pat` | `pat` (environment variable), `az` (Azure CLI) or `service-principal` (Entra client credentials, see option C) |
@@ -162,13 +162,13 @@ The work item source and the publisher read the same settings block. Copy it int
 | `azureConfigDir` | no | empty: the Azure CLI's default `~/.azure` | A folder for this project's own `az` sign-in (ADR 0141). An absolute path; a leading `~` is your home folder. It is passed as `AZURE_CONFIG_DIR` to every `az` run for the project (token, import, `autopilot ado mcp`). It must be outside the project folder. Sign in to it once: set `AZURE_CONFIG_DIR` to the folder, then run `az login`. `autopilot doctor` shows the folder in use for `"auth": "az"` |
 | `doneStates` | no | built-in: Closed, Done, Removed, Resolved, Completed | Work item states that mean the work is finished, as a list: `["Closed", "Removed", "Resolved"]`. An item in one of them is not listed as open, whatever the query returns; a list replaces the built-in one. See "Done states" below |
 
-Default query: open items of the project (state not Closed, Done or Removed) that have
-the tag `autopilot`, newest first, at most 50:
+Default query: open items of the project (state not one of `doneStates`, or of the built-in
+list) that have the tag of `queryTag`, newest first, at most `maxItems`:
 
 ```sql
 SELECT [System.Id] FROM WorkItems
 WHERE [System.TeamProject] = @project
-  AND [System.State] NOT IN ('Closed', 'Done', 'Removed')
+  AND [System.State] NOT IN ('Closed', 'Done', 'Removed', 'Resolved', 'Completed')
   AND [System.Tags] CONTAINS 'autopilot'
 ORDER BY [System.CreatedDate] DESC
 ```
@@ -180,7 +180,11 @@ field `release` in `POST /api/projects/{key}/azure-devops/import`. When the rele
 (for example `Shop\2026\7.14`). A release without an iteration changes nothing; an unknown
 name is an error and imports nothing.
 
-So a person decides which items the agent may look at by adding the tag `autopilot`.
+Settings > Tasks and tracker and the setup wizard show who is signed in and offer three queries: items with the
+project's tag (default), items assigned to the signed-in account (written out, never `@Me`) and custom WIQL.
+`autopilot doctor` prints the signed-in account too.
+
+So a person decides which items the agent may look at by adding the project's tag.
 The name is chosen so that it does not start with the triage tag prefix `autopilot:`.
 
 ### Groups: epic and feature (read only)

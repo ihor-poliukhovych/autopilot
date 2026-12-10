@@ -379,6 +379,19 @@ public sealed partial class SetupService(WebUiOptions options)
     /// <summary>Shows items from Azure DevOps for the draft's settings, so a person sees the query finds the right work.</summary>
     public async Task<WorkItemPreviewPage> PreviewAsync(ProjectDraft draft, int skip, CancellationToken ct)
     {
+        var (probe, module, folder) = ProbeFor(draft);
+        return await probe.PreviewAsync(module, folder, Math.Max(0, skip), PreviewPageSize, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The account the draft's sign-in is, and the built-in queries.</summary>
+    public async Task<AdoAccount> AccountAsync(ProjectDraft draft, CancellationToken ct)
+    {
+        var (probe, module, folder) = ProbeFor(draft);
+        return await probe.AccountAsync(module, folder, ct).ConfigureAwait(false);
+    }
+
+    private (IAzureDevOpsProbe Probe, ModuleConfig Module, string Folder) ProbeFor(ProjectDraft draft)
+    {
         if (options.AzureDevOps is null)
         {
             throw new ConflictException("Azure DevOps is not available in this build.");
@@ -392,8 +405,9 @@ public sealed partial class SetupService(WebUiOptions options)
 
         var folder = SafeFolder(draft.RepositoryFolder) ?? throw new ArgumentException("Choose the repository folder first (step 1).");
         var config = draft with { TaskSource = ProjectRegistry.AzureDevOpsSource };
-        var module = config.ApplyTo(new AutopilotConfig()).Modules.WorkItems;
-        return await options.AzureDevOps.PreviewAsync(module, folder, Math.Max(0, skip), PreviewPageSize, ct).ConfigureAwait(false);
+        // On top of the saved settings, so the keys the page does not show (queryTag, doneStates, maxItems) count as they do for the import.
+        var module = config.ApplyTo(TryLoadExisting(draft.Key) ?? new AutopilotConfig()).Modules.WorkItems;
+        return (options.AzureDevOps, module, folder);
     }
 
     /// <summary>

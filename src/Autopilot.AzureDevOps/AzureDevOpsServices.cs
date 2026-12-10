@@ -37,8 +37,11 @@ public static class WorkflowEvents
 
 // ---------- Reading ----------
 
-/// <summary>A page of the items a query would read. <see cref="Query"/> null means the configured query.</summary>
-public sealed record WorkItemPreviewRequest(string? Query = null, int Skip = 0, int Take = WorkItemPreviewRequest.DefaultTake)
+/// <summary>
+/// A page of the items a query would read. <see cref="Query"/> null means the configured query. With <see cref="AsImport"/>
+/// the list is the one an import reads: at most <c>maxItems</c> items, without the finished ones.
+/// </summary>
+public sealed record WorkItemPreviewRequest(string? Query = null, int Skip = 0, int Take = WorkItemPreviewRequest.DefaultTake, bool AsImport = false)
 {
     public const int DefaultTake = 25;
     public const int MaxTake = 100;
