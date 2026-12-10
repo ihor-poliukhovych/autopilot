@@ -21,6 +21,8 @@ froze there.
 - The analysis applier gives the red-test and reviewer roles the same stack commands as the implementer (the reviewer
   adds `git log` and `git show`). A .NET project gets exactly the old lists. For a recognised stack that is not .NET,
   `spec.uiPaths` holds the UI files of that stack (Node: html, css, scss, tsx, jsx, vue) or is empty.
+- The built-in `spec.uiPaths` default is empty and stack-neutral. Autopilot's own project must list its
+  `src/Autopilot.Web/wwwroot/**` paths in its settings; a person adds them, since `.autopilot/**` is protected.
 - `ConfigLoader.Save` and `SaveFile` write only what was set: a value equal to its built-in default is left out unless
   the file already holds that key. Reading the sparse file with `Parse` gives the same config, because `Parse` merges
   the file over the defaults.

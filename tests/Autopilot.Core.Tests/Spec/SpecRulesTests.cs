@@ -9,7 +9,8 @@ namespace Autopilot.Core.Tests.Spec;
 /// <summary>The Spec step's rules: UI task detection, the "## Spec" section, the plan, and the mockup file check.</summary>
 public sealed class SpecRulesTests
 {
-    private static readonly SpecConfig Default = new();
+    // Autopilot's own project settings: the built-in uiPaths are empty (ADR 0150), so this project lists its own.
+    private static readonly SpecConfig Default = new() { UiPaths = ["src/Autopilot.Web/wwwroot/**", "**/app.css"] };
 
     private static WorkItem Item(string title, string body = "", params string[] labels) => new("7", title, body, labels);
 
