@@ -394,8 +394,9 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
     return h('li', { class: `stage ${s.person ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
       h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
       h('div', { class: 'stage-name' }, s.step),
+      // The model line sits in the header, above the dot line, in every column (empty when no model ran), so the chips of all columns start on one line.
+      h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelText(models, s.step) ? stageModelTitle(models, s.step) : null }, stageModelText(models, s.step)),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
-      stageModelText(models, s.step) ? h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelTitle(models, s.step) }, stageModelText(models, s.step)) : null,
       list);
   }));
   return ol;

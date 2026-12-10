@@ -30,6 +30,7 @@ public static class PipelineLiveSteps
     public const string Size = "Size";
     public const string Paths = "Paths";
     public const string DraftPr = "Draft PR";
+    public const string GateWait = "Waiting";
     public const string PoolBranch = "Pool branch";
     public const string Recheck = "Recheck";
     public const string MergedName = "Merged";
@@ -265,6 +266,7 @@ public static class PipelineLiveSteps
             AgentRunRoles.Conflicts => Conflicts,
             AgentRunRoles.GoalCheck => GoalCheck,
             AgentRunRoles.Approve => "Gate",
+            AgentRunRoles.ApproveWait => GateWait,
             AgentRunRoles.DraftPr => DraftPr,
             AgentRunRoles.Merge => PoolBranch,
             AgentRunRoles.Master => "Pool master",
