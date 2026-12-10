@@ -248,7 +248,7 @@ public sealed class UpdateService
             }
 
             var count = (await Run("git", ["rev-list", "--count", "HEAD"], clone).ConfigureAwait(false)).Output.Trim();
-            var version = $"{Current.BaseNumber}-main.{(count.Length > 0 && count.All(char.IsAsciiDigit) ? count : "0")}";
+            var version = $"{CloneBaseNumber(clone)}-main.{(count.Length > 0 && count.All(char.IsAsciiDigit) ? count : "0")}";
             var folder = Path.Combine(UpdatesFolder, version);
             if (Directory.Exists(folder))
             {
@@ -463,6 +463,34 @@ public sealed class UpdateService
         }
 
         return text.ToString().ReplaceLineEndings("\r\n");
+    }
+
+    /// <summary>
+    /// The base number from <c>Directory.Build.props</c> of the pulled clone, so an install that started at 0.1.0 follows the
+    /// number the repository now has. Falls back to the running build's number when the file has none.
+    /// </summary>
+    private string CloneBaseNumber(string clone)
+    {
+        try
+        {
+            var props = Path.Combine(clone, "Directory.Build.props");
+            if (File.Exists(props))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(props), @"<Version[^>]*>\s*(\d+\.\d+\.\d+)\s*</Version>");
+                if (match.Success)
+                {
+                    return match.Groups[1].Value;
+                }
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return Current.BaseNumber;
     }
 
     private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
