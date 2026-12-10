@@ -1,6 +1,12 @@
 # 0143. Azure DevOps gets a default tag per project and an "assigned to" query with the resolved identity
 
-Status: accepted
+## Status
+
+accepted
+
+## Date
+
+2026-12-10
 
 ## Context
 
@@ -22,9 +28,22 @@ person's items. Two Autopilot projects on one Azure DevOps project took the same
 
 ## Consequences
 
+Good:
+
 - A stored "assigned to" query keeps naming the same person when the sign-in changes.
+- Two Autopilot projects on one Azure DevOps project do not take each other's items by default.
+
+Bad:
+
 - A project with no stored `query` and its own `doneStates` now sends those states in the WIQL instead of
   `Closed`, `Done`, `Removed`.
 - The preview shows no more than `maxItems` items, where it used to count up to 200.
 - Showing the account sends the token to the `organizationUrl` host as soon as the Azure DevOps fields are filled in,
   not only on a button press.
+
+## Alternatives considered
+
+- Keep `@Me` in the "assigned to" query: not chosen, because its meaning changes with the sign-in of the process.
+- Keep one default tag `autopilot` for every project: not chosen, because two projects would take the same items.
+- Change the code default tag for existing projects too: not chosen, because it would silently change which items they
+  import.
