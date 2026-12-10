@@ -364,7 +364,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var config = scope.Settings.Read().Config;
         var shape = PipelineShape.Of(config);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(i), facts.IsGroup(i.Id)), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
     }
 
@@ -428,7 +428,7 @@ public sealed class TaskOperations(WebUiOptions options)
         return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
             scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, facts.ParkReasonOf(id), facts.MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
             history.ShapeOf(PipelineShape.Of(config), id), history.HasHistory(id), history.SpecApplies(config.Spec, item),
-            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer)));
+            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(item), facts.IsGroup(id)));
     }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>

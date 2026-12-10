@@ -293,7 +293,18 @@ internal static class Endpoints
         });
         tasks.MapPost("/{number:int}/comments", (string key, int number, TextBody b, ProjectScopes p, TaskOperations t) =>
             t.Comment(p.Get(key), number, b.Text ?? string.Empty));
-        tasks.MapPost("/{number:int}/close", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, true) });
+        tasks.MapPost("/{number:int}/close", async (string key, int number, ProjectScopes p, TaskOperations t, MergedTaskOperations m, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            if (await m.CloseTaskAsync(scope, number, ct).ConfigureAwait(false) is not { } changed)
+            {
+                return new { changed = t.SetClosed(scope, number, true) };
+            }
+
+            // A closed task leaves the pool too, so its Inbox card does not come back (D-069).
+            scope.Pool.Remove(number.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return new { changed };
+        });
         tasks.MapPost("/{number:int}/reopen", (string key, int number, ProjectScopes p, TaskOperations t) => new { changed = t.SetClosed(p.Get(key), number, false) });
         tasks.MapGet("/{id}/card", (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.CardAsync(p.Get(key), id, ct));
         tasks.MapGet("/{id}/steps", async (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

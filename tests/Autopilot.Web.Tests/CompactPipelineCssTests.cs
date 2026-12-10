@@ -76,6 +76,6 @@ public sealed class CompactPipelineCssTests
         Assert.Contains("role: canOpen ? 'button' : null", pipeline);
         Assert.Contains("onclick: canOpen ? () => toggleLog(x, li) : null", pipeline);
         Assert.Contains("!s.hidden", pipeline);
-        Assert.Contains(".filter(d => !d.hidden)", Js("stepdots.js"));
+        // The dots follow card.visibleSteps now (#439); the harness test in StepDotsTests runs that rule, not this text.
     }
 }

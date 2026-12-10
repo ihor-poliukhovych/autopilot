@@ -17,7 +17,9 @@ const WORDS = { done: 'passed', run: 'running', turn: 'waiting', wait: 'needs a 
  */
 export function dotStates(card, job = null, waitsFor = null) {
   // A stage the project's pipeline does not run is not drawn (#413).
-  const dots = ((card && card.dots) || []).filter(d => !d.hidden);
+  // Only the steps the card says are visible are drawn, like the detail stepper; an older card without the list draws every dot.
+  const visible = card && Array.isArray(card.visibleSteps) ? card.visibleSteps : null;
+  const dots = ((card && card.dots) || []).filter(d => !visible || visible.includes(d.id));
   const status = card && card.status;
   const merged = !!(status && status.pill === 'Merged');
   const parked = status && /^Parked/.test(status.text || '') ? status.text : null;
@@ -48,7 +50,9 @@ export function stepDots(card, job = null, { waitsFor = null, className = '' } =
   const label = dots.map(d => d.title).join(', ');
   const parts = [];
   dots.forEach((d, i) => {
-    if (i) parts.push(h('b', { class: `sd-l${dots[i].cls === 'done' || (dots[i - 1].cls === 'done' && dots[i].cls) ? ' done' : ''}`, 'aria-hidden': 'true' }));
+    // The line is green up to the last done step before a skipped one, then unlit until Done.
+    const lit = dots[i] && i && (dots[i].cls === 'done' ? dots[i - 1].cls !== 'skip' : dots[i - 1].cls === 'done' && dots[i].cls && dots[i].cls !== 'skip');
+    if (i) parts.push(h('b', { class: `sd-l${lit ? ' done' : ''}`, 'aria-hidden': 'true' }));
     parts.push(h('i', { class: `sd-d${d.cls ? ' ' + d.cls : ''}`, 'data-step': d.step, 'data-id': d.id, 'data-state': d.cls || 'none', title: d.title }));
   });
   return h('span', { class: `sd${className ? ' ' + className : ''}`, 'data-part': 'step-dots', role: 'img', 'aria-label': label || 'No steps', title: note || null }, parts);

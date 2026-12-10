@@ -14,6 +14,9 @@ public static class DotState
 
     /// <summary>Stopped by a usage limit or a gate timeout (the machine, not the task): shown in the amber pause style, not as a problem.</summary>
     public const string Paused = "paused";
+
+    /// <summary>A step of a closed task that did not run and never will: drawn with the skip style, never as waiting.</summary>
+    public const string Skipped = "skipped";
 }
 
 /// <summary>What the dot-state function needs to know about one work item. Plain values, so it is easy to test.</summary>
@@ -34,7 +37,9 @@ public sealed record PipelineInput(
     bool HasHistory = false,
     bool SpecApplies = true,
     bool HistoryBuilt = false,
-    bool HistoryReviewed = false);
+    bool HistoryReviewed = false,
+    bool Released = false,
+    bool IsGroup = false);
 
 /// <summary>Tones of the status line under the steps: the colour rule is red = failure, hold = waits for a person (amber), ok = merged or done.</summary>
 public static class StatusTone
@@ -107,7 +112,8 @@ public static class PipelineSteps
                 ? PipelineLiveSteps.VerifyChips(labels, state == DotState.Current, shape)
                 : PipelineLiveSteps.DefaultsOf(step.Id, shape, byPool)
                     .Select(n => new PipelineSubStep(n, DotState.Pending)).ToList();
-            return new PipelineStage(step.Name, state, chips, step.Id);
+            IReadOnlyList<PipelineSubStep> shown = state == DotState.Skipped ? [.. chips.Select(c => c with { State = DotState.Skipped })] : chips;
+            return new PipelineStage(step.Name, state, shown, step.Id);
         }).ToList();
     }
 
@@ -134,14 +140,14 @@ public static class PipelineSteps
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
     /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true, bool historyBuilt = false, bool historyReviewed = false)
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true, bool historyBuilt = false, bool historyReviewed = false, bool released = false, bool isGroup = false)
     {
         shape ??= PipelineShape.Legacy;
         var run = item.LastRun;
         var input = new PipelineInput(
             item.State, item.Labels, item.Triage?.Label, run is not null, run?.Outcome, run?.GateVerdict,
             run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool, run?.StoppedByUsageLimit == true,
-            parkReason, mergedInto, run?.Message, hasHistory, specApplies, historyBuilt, historyReviewed);
+            parkReason, mergedInto, run?.Message, hasHistory, specApplies, historyBuilt, historyReviewed, released, isGroup);
         var dots = Dots(input, shape);
         var visible = shape.VisibleSteps(specApplies);
         var (due, label) = ActionDue(dots, item.Labels);
@@ -246,7 +252,7 @@ public static class PipelineSteps
     /// A finished tracker state alone proves no step of ours (ADR 0078). An item in such a state that Autopilot never
     /// worked on (no run, no stored step, no pool entry, no running job, no merge, no verified label) has only Intake and Done done:
     /// nothing in between is claimed and no step waits for a person. One it worked on but never merged (no draft, a rejected one)
-    /// lights the steps its history shows and leaves Merge unlit ("Closed without merge"). With a <see cref="PipelineShape"/> that
+    /// lights the steps its history shows and leaves Merge unlit (status "Closed"; its unlit steps are <c>skipped</c>). With a <see cref="PipelineShape"/> that
     /// verifies no environment, Verify is never current and Done does not wait for it.
     /// </para>
     /// <para>An item with no run and no triage is outside autopilot; see <see cref="IsOutsideAutopilot"/>.</para>
@@ -273,6 +279,7 @@ public static class PipelineSteps
         // task was then closed (the pull request was merged by hand). A closed task whose work never reached a draft was closed without a merge.
         var draftMade = hasRun && RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict);
         var merged = string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase) || dev || !string.IsNullOrEmpty(i.MergedInto)
+            || (closed && i.Released)
             || (closed && draftMade && !string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase));
         if (closed && !merged)
         {
@@ -292,8 +299,9 @@ public static class PipelineSteps
                 closedStates[PipelineDisplaySteps.Review] = i.HistoryReviewed || draftMade ? DotState.Done : DotState.Pending;
             }
 
-            // Finished outside Autopilot (nothing worked on it): only Intake and Done are done, and no step waits for a person.
-            return PipelineDisplaySteps.All.Select(step => new PipelineDot(step.Name, closedStates[step.Id], step.Id)).ToList();
+            // Finished outside Autopilot (nothing worked on it): only Intake and Done are done. A step that is not done will not run
+            // any more, so it is skipped, never waiting.
+            return PipelineDisplaySteps.All.Select(step => new PipelineDot(step.Name, closedStates[step.Id] == DotState.Done ? DotState.Done : DotState.Skipped, step.Id)).ToList();
         }
 
         var rejectedByPerson = string.Equals(i.HumanDecision, "rejected", StringComparison.OrdinalIgnoreCase) && !merged;
@@ -338,7 +346,7 @@ public static class PipelineSteps
         // The pool's merge into its branch is not a person's merge: nothing waits on Verify until the work reaches main and a person checks it.
         var poolOnly = !string.IsNullOrEmpty(i.MergedInto) && !closed && !dev && !string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase);
         // A project that verifies nothing has no Verify step: it stays pending, never current after the merge.
-        var verify = !shape.HasVerify ? DotState.Pending : verified ? DotState.Done : dev || (merged && !poolOnly) ? DotState.Current : DotState.Pending;
+        var verify = !shape.HasVerify ? DotState.Pending : verified || (closed && merged) ? DotState.Done : dev || (merged && !poolOnly) ? DotState.Current : DotState.Pending;
         var done = closed || verified ? DotState.Done : DotState.Pending;
 
         var states = new Dictionary<string, string>
@@ -365,11 +373,12 @@ public static class PipelineSteps
 
         if (closed && !merged)
         {
-            if (i.HasRun || i.JobActive || i.InPool || i.HasHistory) return new PipelineStatus("Closed without merge", StatusTone.Idle);
+            if (i.IsGroup) return new PipelineStatus("Group, all tasks closed", StatusTone.Idle);
+            if (i.HasRun || i.JobActive || i.InPool || i.HasHistory) return new PipelineStatus("Closed", StatusTone.Idle);
             return new PipelineStatus(string.IsNullOrWhiteSpace(i.TrackerState) ? "Finished outside Autopilot" : $"Finished outside Autopilot (state {i.TrackerState.Trim()})", StatusTone.Ok);
         }
 
-        if (closed) return new PipelineStatus("Done", StatusTone.Ok);
+        if (closed) return new PipelineStatus(TrackerDoneStates.IsDone(i.TrackerState) ? "Done · merged" : "Done", StatusTone.Ok);
         if (merged) return new PipelineStatus(string.IsNullOrWhiteSpace(i.MergedInto) ? "Merged" : FirstLine(i.MergedInto).TrimEnd('.'), StatusTone.Ok, "Merged");
         if (!string.IsNullOrWhiteSpace(i.ParkReason))
             return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}",

@@ -585,15 +585,70 @@ public static class TaskCommand
     {
         var id = IdArgument();
         var command = new Command(name, description) { id };
-        command.SetAction(async (parse, _) =>
+        var pr = new Option<string?>("--pr") { Description = "The merged pull request of the task (an http or https address). It is recorded as the merge; nothing is looked up." };
+        if (close)
+        {
+            command.Add(pr);
+        }
+
+        command.SetAction(async (parse, ct) =>
         {
             var number = Resolve(options, parse, parse.GetRequiredValue(id));
             var service = Service(options, parse);
-            var changed = close ? service.Close(number) : service.Reopen(number);
-            await Print(context, changed ? $"Task {number} {(close ? "closed" : "reopened")}." : $"Task {number} was already {(close ? "closed" : "open")}.").ConfigureAwait(false);
+            if (!close)
+            {
+                var reopened = service.Reopen(number);
+                await Print(context, reopened ? $"Task {number} reopened." : $"Task {number} was already open.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            var given = parse.GetValue(pr);
+            if (given is not null && !(Uri.TryCreate(given.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"))
+            {
+                throw new UsageException("--pr must be an absolute http or https address.");
+            }
+
+            var closer = await MergeCloserAsync(options, parse, context, service, given is null, ct).ConfigureAwait(false);
+            var result = await closer.CloseWithMergeAsync(number, given?.Trim(), null, ct).ConfigureAwait(false);
+            if (result.LookupSkipped is { } why)
+            {
+                await Print(context, $"Pull request lookup skipped: {why.TrimEnd('.')}.").ConfigureAwait(false);
+            }
+
+            await Print(context, !result.Changed ? $"Task {number} was already closed."
+                : result.MergedPullRequest is { } merged ? $"Task {number} closed (merged pull request {merged})."
+                : $"Task {number} closed.").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return command;
+    }
+
+    /// <summary>The closer <c>task close</c> uses (the rule of <c>task close-merged</c>). The pull request source is looked up only when asked for; a repository without git or GitHub has none.</summary>
+    private static async Task<MergedTaskCloser> MergeCloserAsync(ProjectOptions options, ParseResult parse, CliContext context, LocalTaskService tasks, bool lookup, CancellationToken ct)
+    {
+        var target = options.Resolve(parse);
+        var (project, workspace) = target.RequireRegistered();
+        var config = Autopilot.Core.Config.ConfigLoader.Load(target.RepoRoot, target.DataFolder);
+        var repoRoot = await Autopilot.Core.Git.GitClient.FindRepositoryRootAsync(target.RepoRoot, ct).ConfigureAwait(false) ?? target.RepoRoot;
+        Autopilot.Core.Tasks.ITaskPullRequestSource? source = null;
+        if (lookup)
+        {
+            try
+            {
+                source = context.PullRequests ?? await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                source = null;
+            }
+        }
+
+        return new MergedTaskCloser(tasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), new Autopilot.Core.Pool.PoolStateStore(workspace, project.Key),
+            new Autopilot.Core.Pool.PoolService(workspace, project.Key), new Autopilot.Core.Git.GitClient(repoRoot), config.BaseBranch, null,
+            new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, context.IssueCloser ?? new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
+            () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
+                Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
+            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)));
     }
 
     private static Command CreateCloseMerged(ProjectOptions options, CliContext context)

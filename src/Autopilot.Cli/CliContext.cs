@@ -97,6 +97,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Writes to GitHub issues for the write-back (comment, close). Null: gh. A test gives a fake, so no test calls GitHub.</summary>
     public Core.Intake.IGitHubIssueCloser? IssueCloser { get; init; }
 
+    /// <summary>Lists the pull requests for <c>task close</c> and <c>task close-merged</c>. Null: gh, when the remote is GitHub. A test gives a fake, so no test calls GitHub.</summary>
+    public Core.Tasks.ITaskPullRequestSource? PullRequests { get; init; }
+
     public static CliContext FromConsole() => new(Console.In, Console.Out, Console.Error);
 }
 

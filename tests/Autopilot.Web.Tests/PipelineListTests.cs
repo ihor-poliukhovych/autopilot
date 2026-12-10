@@ -69,6 +69,37 @@ public sealed class PipelineListTests
     }
 
     [Fact]
+    public void A_closed_row_says_how_it_ended_draws_skipped_steps_and_only_the_visible_steps()
+    {
+        var r = Run("""
+            const visibleSteps = ['intake', 'triage', 'build', 'review', 'approve', 'merge', 'done'];
+            const closed = (text, ...states) => card({ dots: dots(...states), status: { text, tone: 'idle' }, visibleSteps });
+            const skip = closed('Closed', 'done', 'done', 'skipped', 'done', 'done', 'skipped', 'skipped', 'skipped', 'done');
+            const merged = closed('Done · merged', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done', 'done');
+            const part = e => find(e, x => x.attrs && x.attrs['data-part'] === 'closed-status');
+            const rowOf = (item, c) => pl.tableRow('k', item, c, { now });
+            const closedRow = rowOf(items[3], skip);
+            console.log(JSON.stringify({
+              titles: find(closedRow, e => has(e, 'sd-d')).map(e => e.attrs.title),
+              closed: part(closedRow).map(e => cls(e) + '|' + text(e)),
+              merged: part(rowOf(items[3], merged)).map(e => cls(e) + '|' + text(e)),
+              open: part(rowOf(items[2], closed('Closed', 'done'))).length,
+              pill: text(find(pl.listItem('k', items[3], skip, { now }), e => has(e, 'cc-act'))[0]),
+            }));
+            """);
+        if (r is not { } v) return;
+        var titles = v.GetProperty("titles").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(7, titles.Length);
+        Assert.DoesNotContain(titles, t => t.StartsWith("Verify", StringComparison.Ordinal) || t.StartsWith("Spec", StringComparison.Ordinal));
+        Assert.DoesNotContain(titles, t => t.EndsWith("waiting", StringComparison.Ordinal));
+        Assert.Contains("Approve · skipped", titles);
+        Assert.Equal(["stg idle|Closed"], v.GetProperty("closed").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["stg done|Done · merged"], v.GetProperty("merged").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("open").GetInt32());
+        Assert.Equal("Closed", v.GetProperty("pill").GetString());
+    }
+
+    [Fact]
     public void A_wide_row_has_the_task_the_step_dots_and_the_time_and_the_compact_item_is_the_shared_card()
     {
         var r = Run("""
