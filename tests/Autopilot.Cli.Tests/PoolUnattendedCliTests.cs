@@ -710,6 +710,20 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Doctor_saves_the_time_and_the_failed_count_of_its_last_run_in_the_project_workspace()
+    {
+        using var repo = await AddProjectAsync();
+        var workspace = new Ws(WorkspacePath);
+        Assert.Null(Autopilot.Core.Workspace.DoctorLastRun.Load(workspace, "demo"));
+
+        var run = await Cli("doctor", "--skip-build", "--project", "demo");
+
+        var saved = Autopilot.Core.Workspace.DoctorLastRun.Load(workspace, "demo");
+        Assert.NotNull(saved);
+        Assert.Equal(run.Out.Split((char)10).Count(l => l.StartsWith("FAIL ", StringComparison.Ordinal)), saved.Failed);
+    }
+
+    [Fact]
     public async Task Doctor_fails_when_the_integration_branch_is_checked_out_in_another_folder_and_passes_for_a_detached_one()
     {
         using var repo = await AddProjectAsync();
