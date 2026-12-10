@@ -22,7 +22,8 @@ Pick one:
 - **A service principal**: an app registration in Microsoft Entra ID. Add it in
   *Organization settings > Users > Add users* (search for the app's name), access level
   **Basic**, project `Shop`, group **Contributors**. A service principal cannot have a
-  personal access token; sign in with the Azure CLI instead (step 4, option B).
+  personal access token; sign in with the Azure CLI instead (step 4, option B; also for
+  a certificate) or use a client secret (option C).
 
 Do not add the identity to *Project Administrators*, *Project Collection
 Administrators* or any group that can change policies or permissions.
@@ -95,10 +96,63 @@ in the settings and store the token under that name.
 ### Option B: Azure CLI (service principal or a user)
 
 Install the Azure CLI, sign in as the agent identity (`az login`, or
-`az login --service-principal ...` for a service principal) and set `"auth": "az"`.
+`az login --service-principal ...` for a service principal, see below) and set `"auth": "az"`.
 Autopilot then runs
 `az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798 --query accessToken -o tsv`
 for each command and sends the result as a Bearer token.
+
+#### Service principal with a certificate
+
+Use this when the service principal has a certificate instead of a client secret.
+The login stays in the project's own Azure CLI folder (`azureConfigDir`, ADR 0141), so it
+does not touch your own `az` sign-in.
+
+1. Put the certificate and its private key in one PEM file outside the project folder, for
+   example `~/.autopilot-az/shop/agent.pem`, readable only by you. Upload the public part
+   of the certificate to the app registration in Microsoft Entra ID (*Certificates &
+   secrets > Certificates*).
+2. In `autopilot.json`, set `"auth": "az"` and `azureConfigDir` in the settings block of
+   the work item source and of the publisher:
+
+   ```json
+   "settings": {
+     "organizationUrl": "https://dev.azure.com/contoso",
+     "project": "Shop",
+     "repository": "shop-api",
+     "auth": "az",
+     "azureConfigDir": "~/.autopilot-az/shop"
+   }
+   ```
+
+3. Sign in once, with `AZURE_CONFIG_DIR` set to that folder. In PowerShell:
+
+   ```powershell
+   $env:AZURE_CONFIG_DIR = "$HOME/.autopilot-az/shop"
+   az login --service-principal --username <application-client-id> --tenant <tenant-id> --password "$HOME/.autopilot-az/shop/agent.pem" --allow-no-subscriptions
+   ```
+
+   For a service principal the Azure CLI takes the path of the PEM file where it would
+   take a client secret: the `--password` value is a path to a file here, not the key
+   itself. `--allow-no-subscriptions` is for a principal that has no Azure subscription,
+   which is the usual case when it is used for Azure DevOps only.
+4. Check the login, still with `AZURE_CONFIG_DIR` set:
+
+   ```powershell
+   az account show
+   ```
+
+   `user.type` is `servicePrincipal` and `user.name` is the application id. Then run
+   `autopilot ado check --project shop`: its sign-in line names the same account.
+   Afterwards open a new terminal, or run `Remove-Item Env:AZURE_CONFIG_DIR`, so your own
+   `az` commands use `~/.azure` again.
+
+The certificate is read by the Azure CLI only. Autopilot never reads the PEM file and
+writes nothing about it to a setting, a log or a URL. When the certificate expires, upload
+a new one in Entra ID, replace the PEM file and run step 3 again.
+
+`"auth": "service-principal"` (option C) takes a client secret only, from the three
+environment variables; it cannot use a certificate today. For a certificate use
+`"auth": "az"` as above.
 
 ### Option C: service principal (client credentials)
 
@@ -159,7 +213,7 @@ The work item source and the publisher read the same settings block. Copy it int
 | `tokenVariable` | no | `AUTOPILOT_ADO_PAT` | Name of the environment variable; must start with `AUTOPILOT_` |
 | `maxItems` | no | `50` | Most items the query may return for a run (1 to 500) |
 | `stateMap` | no | none | Work item state to move to at a step, for example `agent-ready=Active; needs-human=New; in-progress=Active; draft-pr=Resolved`. A step that is not listed changes no state; items already Closed, Done, Removed or Completed are never moved |
-| `azureConfigDir` | no | empty: the Azure CLI's default `~/.azure` | A folder for this project's own `az` sign-in (ADR 0141). An absolute path; a leading `~` is your home folder. It is passed as `AZURE_CONFIG_DIR` to every `az` run for the project (token, import, `autopilot ado mcp`). It must be outside the project folder. Sign in to it once: set `AZURE_CONFIG_DIR` to the folder, then run `az login`. `autopilot doctor` shows the folder in use for `"auth": "az"` |
+| `azureConfigDir` | no | empty: the Azure CLI's default `~/.azure` | A folder for this project's own `az` sign-in (ADR 0141). An absolute path; a leading `~` is your home folder. It is passed as `AZURE_CONFIG_DIR` to every `az` run for the project (token, import, `autopilot ado mcp`). It must be outside the project folder. Sign in to it once: set `AZURE_CONFIG_DIR` to the folder, then run `az login` (for a service principal with a certificate: `az login --service-principal`, see option B) and check it with `az account show`. `autopilot doctor` shows the folder in use for `"auth": "az"` |
 | `doneStates` | no | built-in: Closed, Done, Removed, Resolved, Completed | Work item states that mean the work is finished, as a list: `["Closed", "Removed", "Resolved"]`. An item in one of them is not listed as open, whatever the query returns; a list replaces the built-in one. See "Done states" below |
 
 Default query: open items of the project (state not one of `doneStates`, or of the built-in
