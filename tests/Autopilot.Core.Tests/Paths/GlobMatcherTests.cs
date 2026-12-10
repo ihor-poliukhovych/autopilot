@@ -40,6 +40,38 @@ public class GlobMatcherTests
         Assert.Equal(expected, GlobMatcher.IsMatch(path, [pattern]));
     }
 
+    [Theory]
+    [InlineData("src/Reports/AuthorSummaryReport.cs", false)]
+    [InlineData("src/Catalogue/AuthorSearch.cs", false)]
+    [InlineData("src/Authors/AuthorList.cs", false)]
+    [InlineData("AuthorSearch.cs", false)]
+    [InlineData("src/Auth.cs", true)]
+    [InlineData("src/AuthService.cs", true)]
+    [InlineData("src/Users/UserAuthHandler.cs", true)]
+    [InlineData("src/AuthorizationHandler.cs", true)]
+    [InlineData("src/AuthoritySettings.cs", true)]
+    [InlineData("src/OAuthCallback.cs", true)]
+    [InlineData("src/AuthenticationOptions.cs", true)]
+    [InlineData("src/Auth/Login.cs", true)]
+    [InlineData("src/Authorization/Policies.cs", true)]
+    [InlineData("src/Authors/Security/Keys.cs", true)]
+    [InlineData("src/SecurityHelper.cs", true)]
+    public void Default_risk_paths_guard_authentication_but_not_authors(string path, bool expected)
+    {
+        Assert.Equal(expected, GlobMatcher.IsMatch(path, new Autopilot.Core.Config.AutopilotConfig().RiskPaths));
+    }
+
+    [Fact]
+    public void IsMatch_negated_pattern_takes_matches_back_and_a_later_include_wins()
+    {
+        string[] patterns = ["**/*Auth*.cs", "!**/*Author*.cs", "**/*Authoriz*.cs"];
+
+        Assert.True(GlobMatcher.IsMatch("src/AuthService.cs", patterns));
+        Assert.False(GlobMatcher.IsMatch("src/AuthorSearch.cs", patterns));
+        Assert.True(GlobMatcher.IsMatch("src/AuthorizationHandler.cs", patterns));
+        Assert.False(GlobMatcher.IsMatch("src/AuthorSearch.cs", ["!**/*.cs"]));
+    }
+
     [Fact]
     public void IsMatch_is_true_when_any_pattern_matches()
     {
