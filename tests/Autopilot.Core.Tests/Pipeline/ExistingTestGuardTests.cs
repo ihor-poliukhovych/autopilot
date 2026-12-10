@@ -65,6 +65,25 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void A_file_without_a_final_line_break_passes_when_unchanged()
+    {
+        var folder = Worktree(null);
+        try
+        {
+            // The file on disk has no line break at its end; git output read line by line always ends with one.
+            var onDisk = OldText.TrimEnd('\n');
+            File.WriteAllText(Path.Combine(folder, OldPath), onDisk);
+            var check = RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, onDisk + "\r\n")]), folder, []);
+
+            Assert.True(check.Passed, string.Join("; ", check.Findings.Select(f => f.Message)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_deleted_existing_test_file_fails_and_names_the_file()
     {
         var check = Check(null);
