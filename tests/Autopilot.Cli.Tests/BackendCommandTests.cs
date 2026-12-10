@@ -32,6 +32,7 @@ public sealed class BackendCommandTests : IDisposable
             JobLauncher = _launcher,
             ProcessKiller = _killer,
             IsProcessAlive = _ => true,
+            JoinPollInterval = TimeSpan.FromMilliseconds(20),
             Program = ("autopilot", []),
         };
         var exit = await CliApp.RunAsync([.. args, "--workspace", WorkspacePath], context);
@@ -246,6 +247,26 @@ public sealed class BackendCommandTests : IDisposable
         Assert.Equal(JobKinds.Triage, after.Kind);
         Assert.Contains("77", after.Message, StringComparison.Ordinal);
         Assert.Contains("not found", after.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_triage_job_whose_task_is_triaged_by_another_process_waits_for_it_and_ends_succeeded()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Faster", "--project", "demo")).Exit);
+        var workspace = new Autopilot.Core.Workspace.Workspace(WorkspacePath);
+        var jobs = new JobService(workspace, "demo", _ => true);
+        var job = jobs.Create("1", JobKinds.Triage);
+        var held = new Autopilot.Core.Pool.TaskRunLock(workspace, _ => true, () => 4242).AcquireTriage("demo", "1", "triage");
+        var release = Task.Run(async () => { await Task.Delay(300); held.Dispose(); });
+
+        var result = await RunAsync("triage", "1", "--job", job.Id, "--project", "demo");
+        await release;
+
+        Assert.Equal(0, result.Exit);
+        var after = jobs.Get(job.Id)!;
+        Assert.Equal(JobStatus.Succeeded, after.Status);
+        Assert.Equal("Joined the triage that was already running (process 4242).", after.Message);
     }
 
     [Fact]

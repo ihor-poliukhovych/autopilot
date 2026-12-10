@@ -18,8 +18,9 @@ public sealed class PipelineQuestionTests
         export const post = async (url, body) => {
           calls.push({ method: 'POST', url, body });
           answered = true;
-          return { triageJob: null, note: null };
+          return { triageJob: null, note: mock.note };
         };
+        export const mock = { note: null };
         export const put = async () => ({});
         """;
 
@@ -94,6 +95,32 @@ public sealed class PipelineQuestionTests
         Assert.Equal("Option A: Left", post.GetProperty("body").GetProperty("text").GetString());
         Assert.True(v.GetProperty("changed").GetInt32() >= 1);
         Assert.Equal([true, false, true], v.GetProperty("needs").EnumerateArray().Select(x => x.GetBoolean()));
+    }
+
+    [Fact]
+    public void Save_and_continue_while_the_same_task_is_already_triaging_sends_no_second_triage_and_no_red_toast()
+    {
+        var r = Run("""
+            const { questionBlock } = await import('./pipeline.js');
+            const api = await import('./api.js');
+            api.mock.note = 'Triage of #7 is already running (process 42); its result shows here when it ends.';
+            const q = await questionBlock('k', { id: 7, title: 'Seven', triage: { label: 'needs-human' } }, () => {});
+            await find(q.element, e => e.attrs['data-option'] === 'A')[0].listeners.click();
+            const save = find(q.element, e => e.tag === 'button' && /^Save/.test(text(e)))[0];
+            await save.listeners.click();
+            await new Promise(r => setImmediate(r));
+            const shown = find(document.getElementById('toasts'), e => has(e, 'toast'));
+            q.stop();
+            console.log(JSON.stringify({
+              triagePosts: api.calls.filter(c => c.method === 'POST' && c.url.endsWith('/triage')).length,
+              bad: shown.filter(e => has(e, 'bad')).length,
+              count: shown.length,
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("triagePosts").GetInt32());
+        Assert.Equal(0, v.GetProperty("bad").GetInt32());
+        Assert.True(v.GetProperty("count").GetInt32() >= 2);
     }
 
     [Fact]

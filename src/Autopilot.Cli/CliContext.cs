@@ -46,6 +46,9 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>Tells whether a process id is alive (stale locks, dead jobs). Null means ask the operating system.</summary>
     public Func<int, bool>? IsProcessAlive { get; init; }
 
+    /// <summary>How often a triage job that joined another triage looks at it. Null means 2 seconds.</summary>
+    public TimeSpan? JoinPollInterval { get; init; }
+
     /// <summary>The program that scheduled and detached runs start, as file and leading arguments. Null means this program.</summary>
     public (string File, IReadOnlyList<string> Arguments)? Program { get; init; }
 

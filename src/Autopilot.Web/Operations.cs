@@ -868,6 +868,12 @@ public sealed class TaskOperations(WebUiOptions options)
                 : throw new ConflictException($"Task {running.WorkItemId} is being triaged. Wait for it to end.");
         }
 
+        // A pool (or another process) triages this task already: a second process would only meet its lock.
+        if (new TaskRunLock(scope.Workspace, options.IsProcessAlive).TriageHolder(scope.Project.Key, id) is { } holder)
+        {
+            throw new ConflictException($"Triage of #{id} is already running (process {holder.Pid}); its result shows here when it ends.");
+        }
+
         return scope.Jobs.Start(
             id,
             options.Launcher,
