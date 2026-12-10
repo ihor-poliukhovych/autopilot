@@ -52,6 +52,20 @@ public sealed class PipelineChoiceTests
     }
 
     [Fact]
+    public async Task The_list_marks_the_full_pipeline_as_not_selectable_with_the_reason()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (_, body) = await ui.GetAsync("/api/projects/demo/pipelines");
+
+        var list = body.GetProperty("pipelines").EnumerateArray().ToDictionary(p => p.GetProperty("id").GetString()!);
+        Assert.True(list["simple"].GetProperty("selectable").GetBoolean());
+        Assert.False(list["full"].GetProperty("selectable").GetBoolean());
+        Assert.Contains("cannot run yet", list["full"].GetProperty("notSelectableReason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_list_without_a_project_marks_the_default_for_the_setup_form()
     {
         await using var ui = new UiFixture();
@@ -66,23 +80,20 @@ public sealed class PipelineChoiceTests
     // ----- saving -----
 
     [Fact]
-    public async Task Saving_a_valid_pipeline_writes_the_config_key_and_the_list_marks_it()
+    public async Task Saving_the_full_pipeline_is_refused_with_the_reason_and_the_config_is_unchanged()
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
-        var other = PipelineRegistry.Ids.First(id => id != PipelineRegistry.DefaultId);
+        var path = Path.Combine(ui.Workspace.ProjectFolder("demo"), "autopilot.json");
+        var before = File.ReadAllText(path);
         var draft = await LoadDraftAsync(ui);
-        Assert.Equal(PipelineRegistry.DefaultId, draft["pipeline"]!.GetValue<string>());
-        draft["pipeline"] = other;
+        draft["pipeline"] = PipelineRegistry.Full;
 
         var (status, body) = await ui.SendAsync(HttpMethod.Put, "/api/projects/demo/setup", draft);
 
-        Assert.True(status == HttpStatusCode.OK, body.ToString());
-        Assert.Equal(other, ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).Pipeline);
-        Assert.Contains("\"pipeline\"", File.ReadAllText(Path.Combine(ui.Workspace.ProjectFolder("demo"), "autopilot.json")), StringComparison.Ordinal);
-        var (_, list) = await ui.GetAsync("/api/projects/demo/pipelines");
-        Assert.Equal(other, list.GetProperty("current").GetString());
-        Assert.Equal(other, list.GetProperty("pipelines").EnumerateArray().Single(p => p.GetProperty("current").GetBoolean()).GetProperty("id").GetString());
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains(body.GetProperty("problems").EnumerateArray(), p => p.GetString()!.Contains("cannot run yet", StringComparison.Ordinal));
+        Assert.Equal(before, File.ReadAllText(path));
     }
 
     [Fact]
@@ -117,7 +128,7 @@ public sealed class PipelineChoiceTests
     }
 
     [Fact]
-    public async Task A_project_created_with_a_pipeline_stores_it()
+    public async Task A_project_created_with_the_full_pipeline_is_refused()
     {
         await using var ui = new UiFixture();
         var draft = JsonNode.Parse(System.Text.Json.JsonSerializer.Serialize(ui.Draft()))!.AsObject();
@@ -125,8 +136,8 @@ public sealed class PipelineChoiceTests
 
         var (status, body) = await ui.PostAsync("/api/projects", draft);
 
-        Assert.True(status == HttpStatusCode.Created, body.ToString());
-        Assert.Equal(PipelineRegistry.Full, ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).Pipeline);
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains(body.GetProperty("problems").EnumerateArray(), p => p.GetString()!.Contains("cannot run yet", StringComparison.Ordinal));
     }
 
     [Fact]

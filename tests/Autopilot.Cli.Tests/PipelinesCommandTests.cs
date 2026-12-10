@@ -21,6 +21,8 @@ public sealed class PipelinesCommandTests
         Assert.Contains("full", output, StringComparison.Ordinal);
         Assert.Contains("triage > spec > code > goal-check > review > approve > draft-pr", output, StringComparison.Ordinal);
         Assert.Contains("red-test", output, StringComparison.Ordinal);
+        Assert.Contains("not selectable: ", output, StringComparison.Ordinal);
+        Assert.Equal(1, output.Split("not selectable").Length - 1);
     }
 
     [Fact]

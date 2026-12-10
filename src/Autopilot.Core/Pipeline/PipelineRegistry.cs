@@ -23,6 +23,24 @@ public static class PipelineRegistry
     public static PipelineDefinition? Find(string? id) =>
         id is null ? null : All.FirstOrDefault(d => string.Equals(d.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// Why the pipeline cannot be chosen yet (its message from <see cref="AutopilotPipeline.ValidateDefinition"/>), or null
+    /// when every step of it has an implementation. A pipeline with a reason would park every run it starts.
+    /// </summary>
+    public static string? NotSelectableReason(PipelineDefinition definition)
+    {
+        ArgumentNullException.ThrowIfNull(definition);
+        try
+        {
+            AutopilotPipeline.ValidateDefinition(definition);
+            return null;
+        }
+        catch (PipelineDefinitionException e)
+        {
+            return e.Message;
+        }
+    }
+
     /// <summary>The definition with this id. Throws <see cref="ArgumentException"/> with the known ids when it is unknown.</summary>
     public static PipelineDefinition Get(string? id) =>
         Find(id) ?? throw new ArgumentException($"Unknown pipeline \"{id}\". Use one of: {string.Join(", ", Ids)}.", nameof(id));

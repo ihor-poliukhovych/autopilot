@@ -257,7 +257,13 @@ public static class ConfigLoader
             problems.Add($"commitStyle is \"{config.CommitStyle}\". Use one of: {string.Join(", ", CommitStyles.All)}.");
         }
 
-        if (Autopilot.Core.Pipeline.PipelineRegistry.Find(config.Pipeline) is null)
+        var chosenPipeline = Autopilot.Core.Pipeline.PipelineRegistry.Find(config.Pipeline);
+        if (chosenPipeline is not null && Autopilot.Core.Pipeline.PipelineRegistry.NotSelectableReason(chosenPipeline) is { } notSelectable)
+        {
+            problems.Add($"pipeline is \"{config.Pipeline}\". {notSelectable}");
+        }
+
+        if (chosenPipeline is null)
         {
             problems.Add($"pipeline is \"{config.Pipeline}\". Use one of: {string.Join(", ", Autopilot.Core.Pipeline.PipelineRegistry.Ids)}, or remove it to use \"{Autopilot.Core.Pipeline.PipelineRegistry.DefaultId}\".");
         }

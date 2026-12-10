@@ -14,6 +14,7 @@ export function pipelineById(pipelines, id) {
 export function pipelineDetails(pipeline) {
   if (!pipeline) return h('p', { class: 'muted small' }, 'This pipeline is not known. Choose one from the list.');
   return h('div', { class: 'pipeline-details', 'data-part': 'pipeline-details' },
+    pipeline.selectable === false ? h('p', { class: 'banner warn', 'data-part': 'pipeline-not-selectable' }, pipeline.notSelectableReason || 'This pipeline cannot be chosen yet.') : null,
     h('p', { class: 'pipeline-desc', 'data-part': 'pipeline-description' }, pipeline.description),
     h('ol', { class: 'pipeline-steps', 'data-part': 'pipeline-steps', 'aria-label': `Steps of ${pipeline.name}` },
       pipeline.steps.map(s => h('li', {}, s))));
@@ -35,7 +36,7 @@ export function pipelineField(draft, choices) {
     if (!draft.pipeline) draft.pipeline = answer.current || list[0]?.id || '';
     const known = pipelineById(list, draft.pipeline);
     if (!known && draft.pipeline) select.append(h('option', { value: draft.pipeline, selected: true }, `${draft.pipeline} (unknown)`));
-    for (const p of list) select.append(h('option', { value: p.id, selected: known?.id === p.id }, p.name));
+    for (const p of list) select.append(h('option', { value: p.id, selected: known?.id === p.id, disabled: p.selectable === false && known?.id !== p.id }, p.selectable === false ? `${p.name} (not available yet)` : p.name));
     if (known) draft.pipeline = known.id;
     show();
   };

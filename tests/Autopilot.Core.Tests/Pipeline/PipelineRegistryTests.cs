@@ -80,7 +80,26 @@ public sealed class PipelineRegistryTests
     {
         Assert.Contains(ConfigLoader.Validate(new AutopilotConfig { Pipeline = "turbo" }), p => p.Contains("pipeline is \"turbo\"", StringComparison.Ordinal));
         Assert.DoesNotContain(ConfigLoader.Validate(new AutopilotConfig()), p => p.StartsWith("pipeline", StringComparison.Ordinal));
-        Assert.DoesNotContain(ConfigLoader.Validate(new AutopilotConfig { Pipeline = "full" }), p => p.StartsWith("pipeline", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_full_pipeline_is_a_config_problem_while_its_steps_are_missing()
+    {
+        var problems = ConfigLoader.Validate(new AutopilotConfig { Pipeline = "full" });
+        var problem = Assert.Single(problems, p => p.StartsWith("pipeline", StringComparison.Ordinal));
+        Assert.Contains("cannot run yet", problem, StringComparison.Ordinal);
+        Assert.Contains("review-1", problem, StringComparison.Ordinal);
+        Assert.NotNull(PipelineRegistry.NotSelectableReason(PipelineRegistry.Get("full")));
+        Assert.Null(PipelineRegistry.NotSelectableReason(PipelineRegistry.Get("simple")));
+    }
+
+    [Fact]
+    public void Every_selectable_pipeline_has_all_its_steps_implemented()
+    {
+        foreach (var definition in PipelineRegistry.All.Where(d => PipelineRegistry.NotSelectableReason(d) is null))
+        {
+            Assert.All(definition.Steps, s => Assert.Contains(s.Id, AutopilotPipeline.ImplementedStepIds));
+        }
     }
 
     [Theory]

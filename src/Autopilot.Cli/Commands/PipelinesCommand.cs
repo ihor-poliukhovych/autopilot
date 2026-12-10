@@ -41,6 +41,11 @@ public static class PipelinesCommand
         foreach (var d in definitions)
         {
             text.AppendLine($"{d.Id}  {d.Name}");
+            if (PipelineRegistry.NotSelectableReason(d) is { } reason)
+            {
+                text.AppendLine($"  not selectable: {reason}");
+            }
+
             text.AppendLine($"  {d.Description}");
             text.AppendLine($"  steps: {string.Join(" > ", d.Steps.Select(s => s.Id))}");
         }
