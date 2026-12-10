@@ -660,8 +660,7 @@ public sealed class IntegrationService(
     /// </summary>
     private async Task PushNewBranchAsync(string branch, CancellationToken ct)
     {
-        var remotes = await git.ListRemotesAsync(ct).ConfigureAwait(false);
-        var remote = remotes.Contains("origin", StringComparer.Ordinal) ? "origin" : remotes.FirstOrDefault();
+        var remote = await ResolveRemoteAsync(git, config.Remote, ct).ConfigureAwait(false);
         if (remote is not null)
         {
             await GitClient.RunAsync(git.RepositoryPath, ["push", "--no-verify", "--set-upstream", remote, $"refs/heads/{branch}:refs/heads/{branch}"], ct).ConfigureAwait(false);
@@ -1024,7 +1023,7 @@ public sealed class IntegrationService(
 
         Guard(info.Branch);
         run ??= (file, args, token) => ProcessRunner.RunAsync(file, args, git.RepositoryPath, TimeSpan.FromMinutes(2), null, token);
-        var push = await run("git", ["push", "--set-upstream", "origin", info.Branch], ct).ConfigureAwait(false);
+        var push = await run("git", ["push", "--set-upstream", config.Remote, info.Branch], ct).ConfigureAwait(false);
         if (!push.Succeeded)
         {
             throw new GitException($"git push failed: {push.StandardError.Trim()}");

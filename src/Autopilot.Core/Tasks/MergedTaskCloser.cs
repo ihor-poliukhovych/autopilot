@@ -22,14 +22,14 @@ public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Tes
 /// <summary>
 /// Finds the open tasks whose work already reached the base branch (main) and closes them (task 623). A task is done
 /// when its work is in main, not when the pool merges it into the pool branch: the test is that the tip of the task's
-/// branch is an ancestor of <c>origin/&lt;base&gt;</c>, the gate passed, and the task is not parked, queued or running.
+/// branch is an ancestor of <c>&lt;remote&gt;/&lt;base&gt;</c>, the gate passed, and the task is not parked, queued or running.
 /// A draft that still waits for a person is never in the base, so it is never closed.
 /// </summary>
 public sealed class MergedTaskCloser(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, GitClient git, string baseBranch,
     Func<IReadOnlySet<string>>? running = null, GitHubIssueCloseOnMerge? issueCloser = null,
     Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null,
-    Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null)
+    Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null, string remote = "origin")
 {
     /// <summary>Why the last pull request lookup fell back to the ancestor rule, or null (it worked or was not asked for).</summary>
     public string? PullRequestNote { get; private set; }
@@ -252,8 +252,8 @@ public sealed class MergedTaskCloser(
 
     private async Task<string?> BaseRefAsync(CancellationToken ct)
     {
-        var origin = $"origin/{baseBranch}";
-        return await git.TryGetCommitAsync(origin, ct).ConfigureAwait(false) is not null ? origin
+        var tracking = $"{remote}/{baseBranch}";
+        return await git.TryGetCommitAsync(tracking, ct).ConfigureAwait(false) is not null ? tracking
             : await git.TryGetCommitAsync(baseBranch, ct).ConfigureAwait(false) is not null ? baseBranch : null;
     }
 
