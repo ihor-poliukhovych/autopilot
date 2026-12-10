@@ -1,5 +1,5 @@
 import { get, put, post } from './api.js';
-import { TRUST_DEFAULT, rulesOf, defaultFor, defaultText, detectedFrom, isDetectedValue, canReset, riskWarnings, confirmGate } from './settingsrules.js';
+import { TRUST_DEFAULT, rulesOf, defaultFor, defaultText, detectedFrom, isDetectedValue, canReset, riskWarnings, confirmGate, changedValues } from './settingsrules.js';
 import { claudeAccountBlock } from './claudeaccount.js';
 import { signInsBlock } from './signins.js';
 import { h, clear, toast, busy, badge, ask } from './dom.js';
@@ -44,6 +44,8 @@ export async function render({ view, key, refreshState }) {
 
   const right = h('div', { class: 'app-right settings-groups' });
   const barBox = h('div', { class: 'set-bar-box', 'aria-live': 'polite' });
+  const changesBox = h('div', { class: 'set-changes-box', 'aria-live': 'polite' });
+  let changesFor = null;
   const navButtons = {};
   const nav = h('nav', { class: 'card set-nav', 'aria-label': 'Settings sections' },
     ...SECTIONS.map(s => {
@@ -170,8 +172,12 @@ export async function render({ view, key, refreshState }) {
     const save = btn({ label: 'Save', kind: 'primary', attrs: { 'data-action': 'save-settings' } });
     save.addEventListener('click', () => busy(save, async () => {
       clear(result);
+      const paths = ['displayName', ...changedPaths(s.id)];
+      const snap = () => ({ ...model.saved(), displayName: original.displayName ?? '', pool: poolModel ? poolModel.saved() : {} });
+      const before = snap();
       if (nameChanged() && !await saveName(result)) return;
       if (isDirty(s.id)) await saveSection(s.id, result); else paintBar();
+      showChanges(s.id, changedValues(paths, before, snap(), p => (p === 'displayName' ? 'Project name' : labelOf(p))));
     }));
     const discard = btn({ label: 'Discard', kind: 'text', attrs: { 'data-action': 'discard-settings' }, onclick: () => {
       nameInput.value = original.displayName ?? '';
@@ -183,6 +189,16 @@ export async function render({ view, key, refreshState }) {
     const n = labels.length;
     barBox.append(h('div', { class: 'set-bar', role: 'group', 'aria-label': 'Unsaved changes', 'data-part': 'set-save-bar' },
       h('span', {}, `${n} unsaved ${n === 1 ? 'change' : 'changes'}: ${labels.join(', ')}`), discard, save), result);
+  }
+
+  /** After a save: every value that changed, with its old and new value. Nothing changed, no list. */
+  function showChanges(id, changes) {
+    clear(changesBox);
+    changesFor = id;
+    if (!changes.length) return;
+    changesBox.append(h('div', { class: 'card', 'data-part': 'saved-changes' },
+      h('b', {}, `Saved ${changes.length} ${changes.length === 1 ? 'change' : 'changes'}:`),
+      h('ul', {}, ...changes.map(c => h('li', { 'data-changed': c.path }, h('b', {}, c.label), `: ${c.old} → ${c.new}`)))));
   }
 
   async function saveSection(id, result) {
@@ -404,7 +420,8 @@ export async function render({ view, key, refreshState }) {
     clear(right);
     right.append(h('section', { class: 'set-group', 'aria-labelledby': `settings-${id}` },
       band, h('p', { class: 'set-sentence' }, s.sentence), body));
-    right.append(barBox);
+    right.append(barBox, changesBox);
+    if (changesFor !== id) clear(changesBox);
     paintBar();
     if (id === 'tasks') {
       const ado = draft.ado || {};

@@ -81,6 +81,15 @@ export const isWidePattern = p => WIDE.test(String(p).trim());
  */
 export function riskWarnings(sectionId, draft, saved) {
   const out = [];
+  if (sectionId === 'tasks') {
+    // The publisher follows the task source: a remote source sends drafts to that remote (ADR 0126).
+    const was = saved && saved.taskSource;
+    if (was === 'local' && draft.taskSource && draft.taskSource !== 'local') {
+      out.push({ id: 'publisher-remote', title: 'Drafts will leave this computer',
+        text: 'The publisher changes from local to a remote one: drafts will be pushed and opened as pull requests on the remote instead of staying on this computer.' });
+    }
+    return out;
+  }
   if (sectionId !== 'access') return out;
   const wide = list => (list || []).filter(isWidePattern);
   const newWide = wide(draft.writablePaths).filter(p => !wide(saved && saved.writablePaths).includes(p));
@@ -93,6 +102,26 @@ export function riskWarnings(sectionId, draft, saved) {
       text: 'High means only high-risk results need close review, so most drafts get a lighter look. It is stored now and not active yet. Keep Ask unless you have reviewed many drafts.' });
   }
   return out;
+}
+
+const pathValue = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
+
+/** One value as plain text for the list of changes. */
+export function valueText(v) {
+  if (v == null || v === '' || (Array.isArray(v) && v.length === 0)) return '(empty)';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (Array.isArray(v)) return v.join(', ');
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+
+/**
+ * The values that differ between two copies of the settings, after a save: `{ path, label, old, new }` for each
+ * path in `paths` whose value changed, and nothing for the others. `labelOf` names a path.
+ */
+export function changedValues(paths, before, after, labelOf) {
+  return paths
+    .filter(p => !same(pathValue(before, p), pathValue(after, p)))
+    .map(p => ({ path: p, label: labelOf(p), old: valueText(pathValue(before, p)), new: valueText(pathValue(after, p)) }));
 }
 
 /** Whether a save may go on: nothing risky, or the person confirmed. `ask` is the confirm dialog (dom.js). */
