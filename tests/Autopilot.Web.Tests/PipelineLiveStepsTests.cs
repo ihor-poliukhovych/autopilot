@@ -134,6 +134,28 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
+    public void In_the_full_pipeline_a_kept_merge_is_pool_branch_and_recheck_done_and_a_merge_the_check_undid_fails_recheck()
+    {
+        var full = new PipelineShape(true, false, false, false, false, false);
+        AgentRunRecord Merge(bool ok, string? error) =>
+            new(7, "7", "pool-1", AgentRunRoles.Merge, null, 1, T0.AddMinutes(10), T0.AddMinutes(12), ok, TokenUsage.Zero, 0m, null, error);
+        IReadOnlyList<AgentRunRecord> Runs(AgentRunRecord merge) => [Run(1, AgentRunRoles.Builder, 0, 1), Run(2, AgentRunRoles.Approve, 3), Run(3, AgentRunRoles.DraftPr, 8), merge];
+
+        var kept = ByStep(PipelineLiveSteps.StagesOf(Runs(Merge(true, null)), null, shape: full));
+        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:pending"], Chips(kept["Merge"]));
+
+        var undone = ByStep(PipelineLiveSteps.StagesOf(Runs(Merge(false, $"{IntegrationService.VerifyFailedPrefix} 7 into integration/x; the merge was undone. error CS1002")), null, shape: full));
+        Assert.Equal(["Pool branch:done", "Recheck:problem", "Merged:pending"], Chips(undone["Merge"]));
+        Assert.Contains("the merge was undone", undone["Merge"].SubSteps[1].Hint, StringComparison.Ordinal);
+
+        var conflict = ByStep(PipelineLiveSteps.StagesOf(Runs(Merge(false, "Task 7 conflicts with what is already in integration/x.")), null, shape: full));
+        Assert.Equal(["Pool branch:problem", "Recheck:pending", "Merged:pending"], Chips(conflict["Merge"]));
+
+        // The simple pipeline has no Recheck chip.
+        Assert.Equal(["Pool branch:done", "Merged:pending"], Chips(ByStep(PipelineLiveSteps.StagesOf(Runs(Merge(true, null)), null))["Merge"]));
+    }
+
+    [Fact]
     public void Without_stored_steps_the_pool_slot_lights_its_stage_and_the_steps_before_it_are_done()
     {
         var gate = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Approve, 9)));

@@ -3,7 +3,7 @@ using Autopilot.Core.Config;
 
 namespace Autopilot.Core.Pipeline;
 
-/// <summary>The built-in pipeline definitions and the lookup of a project's choice. The runner does not use it yet.</summary>
+/// <summary>The built-in pipeline definitions and the lookup of a project's choice. The runner runs the chosen one (<see cref="AutopilotPipeline"/>).</summary>
 public static class PipelineRegistry
 {
     public const string Simple = "simple";

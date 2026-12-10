@@ -55,6 +55,15 @@ internal sealed class StepRun(WorkItem item)
 
     /// <summary>The red test files as they were after the red-test step. Null when that step left none.</summary>
     public RedTestSnapshot? RedTests { get; set; }
+
+    /// <summary>
+    /// True when a review round of a split review (the "round" parameter, as in "full") ended with a fix round that no
+    /// reviewer has read yet: the next review round reads it.
+    /// </summary>
+    public bool ReviewFixUnread { get; set; }
+
+    /// <summary>The published result the pool-branch step handed off; the recheck step ends the run with it.</summary>
+    public ImplementResult? Published { get; set; }
 }
 
 /// <summary>One step of a pipeline. It returns a result to stop the run, or null to go on with the next step.</summary>
@@ -79,9 +88,27 @@ public sealed partial class AutopilotPipeline
         (GreenTestStepId, p => new GreenTestStep(p)),
         (GoalCheckStepId, p => new GoalCheckStep(p)),
         ("review", p => new ReviewStep(p)),
+        (ReviewRound1StepId, p => new ReviewStep(p)),
+        (ReviewRound2StepId, p => new ReviewStep(p)),
         (PipelineRegistry.GateStepId, p => new GateStep(p)),
         ("draft-pr", p => new PublishStep(p)),
+        (PoolBranchStepId, p => new PublishStep(p, handOff: true)),
+        (RecheckStepId, p => new RecheckStep(p)),
     ];
+
+    /// <summary>The two review rounds of the "full" pipeline: each is the review step with its "round" parameter (ADR 0152).</summary>
+    public const string ReviewRound1StepId = "review-1";
+
+    public const string ReviewRound2StepId = "review-2";
+
+    /// <summary>
+    /// The hand-off to the pool (ADR 0152): publishes the task branch as the draft-pr step does. The pool merges the
+    /// published branch into its integration branch, as it does for "simple".
+    /// </summary>
+    public const string PoolBranchStepId = "pool-branch";
+
+    /// <summary>The last step of "full": ends the run with the published result; the pool checks the merge result after the merge.</summary>
+    public const string RecheckStepId = "recheck";
 
     /// <summary>The ids of the fix and green-test sub-steps of the test-first stage; they are also the roles of their stored steps.</summary>
     public const string FixStepId = "fix";
@@ -682,6 +709,13 @@ public sealed partial class AutopilotPipeline
     /// <summary>
     /// The reviewer, up to <c>rounds</c> times: when it asks for changes and a round is left, one more implementer
     /// round (the fixes) follows and the change is reviewed again. <c>reviewerDepth</c> goes to the reviewer's prompt.
+    /// <para>
+    /// With a <c>round</c> parameter the review is split over several steps, one per round (the "full" pipeline, ADR 0152).
+    /// A round before the last reviews once; when the reviewer asks for changes, one fix round follows and the next round's
+    /// step reads it. The last round (<c>round</c> = <c>rounds</c>) works like the unsplit step: review, and on a request for
+    /// changes one fix round and the review again, so the gate gets a verdict on the final head. A later round whose head the
+    /// round before approved, with no change since, is skipped. Every fix round counts against the one cap (<see cref="FixRoundCap"/>).
+    /// </para>
     /// </summary>
     private sealed class ReviewStep(AutopilotPipeline p) : IPipelineStep
     {
@@ -691,6 +725,9 @@ public sealed partial class AutopilotPipeline
         {
             var id = run.Id;
             var rounds = IntParameter(definition, "rounds", 1);
+            var round = IntParameter(definition, "round", 0);
+            var split = round > 0;
+            var lastOfSplit = split && round >= rounds;
             var depth = definition.Parameters.TryGetValue("reviewerDepth", out var d) ? d : "standard";
             run.ReviewerDepth = depth;
             var writable = p._config.WritablePaths;
@@ -703,10 +740,27 @@ public sealed partial class AutopilotPipeline
                 return null;
             }
 
+            if (split && round > 1 && !run.ReviewFixUnread && run.Review is { Verdict: ReviewVerdict.Approve })
+            {
+                // The round before approved this very head: reading it again would only repeat that verdict.
+                p.Write($"{id}: review round {round} skipped: round {round - 1} approved this head and nothing changed since");
+                if (lastOfSplit)
+                {
+                    await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
+                }
+
+                return null;
+            }
+
+            // A round before the last of a split review fixes once and leaves the reading of the fix to the next round.
+            var reviews = split ? 2 : rounds;
+            var reviewAgain = !split || lastOfSplit;
+            run.ReviewFixUnread = false;
+
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
             await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
-            for (var done = 1; done < rounds && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
+            for (var done = 1; done < reviews && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
                 if (!await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
                 {
@@ -746,6 +800,13 @@ public sealed partial class AutopilotPipeline
 
                 reviewRound++;
                 await p.MarkImplementedAsync(run.Branch, run.RunFolder, run.SelfReview, reviewRound, ct).ConfigureAwait(false);
+                if (!reviewAgain)
+                {
+                    // The next review round reads this fix.
+                    run.ReviewFixUnread = true;
+                    break;
+                }
+
                 var asked = review.Findings;
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
@@ -759,13 +820,25 @@ public sealed partial class AutopilotPipeline
 
             run.Review = review;
             run.ReviewerFailed = review is null;
-            if (review is not null)
+            if (split)
+            {
+                // The next round, and a fix round at the gate, number their rounds after this one.
+                run.ReviewRound = reviewRound;
+            }
+
+            // A verdict on a head that has changed since is not kept: an interrupted run would skip the review that reads the fix.
+            if (review is not null && !run.ReviewFixUnread)
             {
                 await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
             }
 
             // Advice only: it runs after the review, changes neither the verdict nor the files, and its failure never fails the run.
-            await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
+            // A split review asks for it once, after its last round.
+            if (!split || lastOfSplit)
+            {
+                await p.RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
+            }
+
             return null;
         }
     }
@@ -931,6 +1004,11 @@ public sealed partial class AutopilotPipeline
                     throw;
                 }
 
+                if (Gate.Detectors.SecurityDetectorGate.IsOn(definition.Parameters))
+                {
+                    decision = await SecurityDetectorsAsync(run, decision, baseCommit, headCommit, ct).ConfigureAwait(false);
+                }
+
                 // A build and tests that passed on a clean checkout make this head the one a new attempt starts from.
                 if (input.Tests.BuildSucceeded && input.Tests.TestsSucceeded)
                 {
@@ -1001,6 +1079,21 @@ public sealed partial class AutopilotPipeline
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
             await SaveGatedAsync(run, headCommit, ct).ConfigureAwait(false);
             return null;
+        }
+
+        // The gate check "security-detectors" (ADR 0152): the built-in detectors read the lines the change adds. What they
+        // find is in the run log and the gate log; a secret outside the test paths rejects the change for a person.
+        private async Task<GateDecision> SecurityDetectorsAsync(StepRun run, GateDecision decision, string baseCommit, string headCommit, CancellationToken ct)
+        {
+            var diff = await p._git.GetDiffAsync(baseCommit, headCommit, ct).ConfigureAwait(false);
+            var checkedDecision = Gate.Detectors.SecurityDetectorGate.Apply(decision, diff, p._config.Gate.TestPaths);
+            var added = checkedDecision.Findings.Skip(decision.Findings.Count).Concat(checkedDecision.Warnings.Skip(decision.Warnings.Count)).ToList();
+            var summary = added.Count == 0
+                ? "security detectors: nothing found"
+                : "security detectors:" + string.Concat(added.Select(f => $"{Environment.NewLine}  [{f.RuleId}] {f.Message}"));
+            p.Write($"{run.Id}: {summary}");
+            await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), Environment.NewLine + summary + Environment.NewLine, ct).ConfigureAwait(false);
+            return checkedDecision;
         }
 
         // ADR 0056: the passed gate is kept as gated.json, with the review rounds it stands on, so a small change after
@@ -1125,8 +1218,12 @@ public sealed partial class AutopilotPipeline
         }
     }
 
-    /// <summary>Publishes the draft pull request of a change the gate passed. The last step: it always returns a result.</summary>
-    private sealed class PublishStep(AutopilotPipeline p) : IPipelineStep
+    /// <summary>
+    /// Publishes the draft pull request of a change the gate passed. As draft-pr it is the last step and always returns a
+    /// result. As pool-branch (<paramref name="handOff"/>, ADR 0152) it publishes the same way and keeps the result for the
+    /// recheck step; only a failure ends the run here. The pool merges the published branch into its integration branch.
+    /// </summary>
+    private sealed class PublishStep(AutopilotPipeline p, bool handOff = false) : IPipelineStep
     {
         public bool NeedsWorktree => true;
 
@@ -1154,7 +1251,14 @@ public sealed partial class AutopilotPipeline
                 return new ImplementResult(id, ImplementOutcome.Failed, $"The gate passed but publishing failed: {published.Error}", run.Branch, run.RunFolder, decision);
             }
 
-            return new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? run.Branch, published.Location, decision);
+            var result = new ImplementResult(id, ImplementOutcome.Published, "The gate passed. A draft is waiting for a person.", published.BranchName ?? run.Branch, published.Location, decision);
+            if (!handOff)
+            {
+                return result;
+            }
+
+            run.Published = result;
+            return null;
         }
 
         /// <summary>
@@ -1199,6 +1303,34 @@ public sealed partial class AutopilotPipeline
                 p.Write($"{id}: review guide wording failed, using the code wording: {ex.Message}");
                 return null;
             }
+        }
+    }
+
+    /// <summary>
+    /// The last step of "full" (ADR 0152): ends the run with the result the pool-branch step published. The check after the
+    /// merge is not run here, because the merge happens after the run: the pool merges the published branch into its
+    /// integration branch and builds and tests the merge result before it moves the branch (<c>pool.integration.verify</c>);
+    /// a failed check undoes the merge, and the post-merge-check.log in the run folder holds its output. The step says so in
+    /// the run log and in the result, so nothing claims a check that did not run.
+    /// </summary>
+    private sealed class RecheckStep(AutopilotPipeline p) : IPipelineStep
+    {
+        /// <summary>What the result of a run on "full" adds to the published message.</summary>
+        public const string Note = "A pool with an integration branch merges it there and builds and tests the merge result before it keeps the merge.";
+
+        public bool NeedsWorktree => false;
+
+        public Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
+        {
+            if (run.Published is not { } published)
+            {
+                // Only a definition without the pool-branch step before this one gets here.
+                return Task.FromResult<ImplementResult?>(new ImplementResult(run.Id, ImplementOutcome.Failed,
+                    $"The {RecheckStepId} step has nothing to hand over: the {PoolBranchStepId} step did not run before it.", run.Branch, run.RunFolder));
+            }
+
+            p.Write($"{run.Id}: recheck: {Note}");
+            return Task.FromResult<ImplementResult?>(published with { Message = $"{published.Message} {Note}" });
         }
     }
 }

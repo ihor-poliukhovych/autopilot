@@ -1,0 +1,215 @@
+using Autopilot.Core;
+using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Runs;
+using static Autopilot.Core.Tests.Pipeline.GreenTestStepTests;
+
+namespace Autopilot.Core.Tests.Pipeline;
+
+/// <summary>
+/// The "full" pipeline end to end (issue 473, ADR 0152): red test, fix, green test, two deep review rounds, the gate with
+/// the security detectors, the pool-branch hand-off and the recheck that ends the run with the published result.
+/// </summary>
+public sealed class FullPipelineTests
+{
+    private static readonly object Finding = new
+    {
+        severity = "major",
+        file = "src/Calc.cs",
+        line = 1,
+        text = "handle overflow",
+        scenario = "Add(int.MaxValue, 1) wraps around, so a caller gets a negative sum.",
+        fix = "Use checked arithmetic in Add.",
+    };
+
+    private static readonly AutopilotConfig Config = new()
+    {
+        Pipeline = PipelineRegistry.Full,
+        Commands = new CommandsConfig { Build = "fake build", Test = "fake test" },
+        WritablePaths = ["src/**", "tests/**"],
+    };
+
+    // The red check after the red-test step: one new test fails, so red is proven.
+    private sealed class RedRunner : ITestRunner
+    {
+        public Task<SliceCommandResult?> BuildAsync(string worktree, CancellationToken ct) => Task.FromResult<SliceCommandResult?>(new SliceCommandResult(true, "built"));
+
+        public Task<SliceCommandResult?> TestAsync(string worktree, CancellationToken ct) =>
+            Task.FromResult<SliceCommandResult?>(new SliceCommandResult(false, "  Failed NewTests.Add [3 ms]\nFailed!  - Failed: 1, Passed: 0, Skipped: 0, Total: 1"));
+    }
+
+    private sealed record Setup(Repo Repo, AutopilotPipeline Pipeline, List<AgentRunRequest> Requests, AgentRunStore Store);
+
+    /// <summary>
+    /// A project on "full". The reviewer answers from <paramref name="verdicts"/> in order (approve after the list); each
+    /// implementer round after the first writes one more line into src/Calc.cs, the first writes <paramref name="code"/>.
+    /// </summary>
+    private static async Task<Setup> CreateAsync(string[] verdicts, string code = "public static class Calc { public static int Add(int a, int b) => a + b; }\n", string codePath = "src/Calc.cs", Func<AutopilotConfig, PipelineDefinition>? resolve = null)
+    {
+        var repo = new Repo();
+        await repo.InitAsync(new Dictionary<string, string>
+        {
+            [".gitignore"] = ".autopilot/out/\n",
+            ["src/Calc.cs"] = "public static class Calc { }\n",
+        });
+        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
+
+        var requests = new List<AgentRunRequest>();
+        var reviews = 0;
+        var implementerRounds = 0;
+        var runner = new ScriptedAgent(request =>
+        {
+            requests.Add(request);
+            switch (request.Role)
+            {
+                case AgentRole.Triage:
+                    return ScriptedAgent.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "Add(2, 3) returns 5" }, risk = "low" });
+                case AgentRole.RedTest:
+                    Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "tests", "NewTests.cs"), "public class NewTests { [Fact] public void Add() => Assert.Equal(5, Calc.Add(2, 3)); }\n");
+                    return ScriptedAgent.Answer(new { summary = "Wrote the red test.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Array.Empty<string>() });
+                case AgentRole.Implementer:
+                    var path = Path.Combine([request.WorkingDirectory, .. (implementerRounds++ == 0 ? codePath : "src/Calc.cs").Split('/')]);
+                    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                    if (implementerRounds == 1)
+                    {
+                        File.WriteAllText(path, code);
+                    }
+                    else
+                    {
+                        File.AppendAllText(path, $"// fix round {implementerRounds}\n");
+                    }
+
+                    return ScriptedAgent.Answer(new { summary = "Added Calc.Add.", testsThatProveIt = new[] { "NewTests.Add" }, doubts = Array.Empty<string>() });
+                case AgentRole.Reviewer:
+                    var verdict = reviews < verdicts.Length ? verdicts[reviews] : "approve";
+                    reviews++;
+                    return verdict == "approve"
+                        ? ScriptedAgent.Answer(new { verdict = "approve", findings = Array.Empty<string>() })
+                        : ScriptedAgent.Answer(new { verdict = "request-changes", findings = new[] { Finding } });
+                default:
+                    return ScriptedAgent.Answer(new { verdict = "approve", findings = Array.Empty<string>() });
+            }
+        });
+
+        var store = new AgentRunStore(new Autopilot.Core.Workspace.Workspace(Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12])), "demo");
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = Config,
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new PassingFacts(),
+            WorktreeRoot = repo.WorktreeRoot,
+            // The gate passes on an approving review: what it adds on top is the security detectors' own finding.
+            EvaluateGate = (input, _) => input.Evidence.Review?.Verdict == ReviewVerdict.Approve
+                ? new GateDecision(GateOutcome.Passed, [])
+                : new GateDecision(GateOutcome.Rejected, [new GateFinding("evidence.review", "The reviewer did not approve.")]),
+            TestRunner = new RedRunner(),
+            RunSliceCommand = (_, _, _) => Task.FromResult(new SliceCommandResult(true, "ok")),
+            ResolvePipeline = resolve ?? PipelineRegistry.Resolve,
+        })
+        {
+            AgentRunRecorder = new AgentRunRecorder(store),
+        };
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        requests.Clear();
+        return new Setup(repo, pipeline, requests, store);
+    }
+
+    private static AgentRole[] Roles(Setup setup) => [.. setup.Requests.Select(r => r.Role)];
+
+    [Fact]
+    public async Task A_task_on_full_runs_red_fix_green_two_deep_review_rounds_the_gate_and_is_published_for_the_pool()
+    {
+        var setup = await CreateAsync(["request-changes"]);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal("autopilot/001", result.BranchName);
+        Assert.Contains("builds and tests the merge result", result.Message, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "PULL_REQUEST.md")));
+
+        // Round 1 asked for changes and its fix round followed; round 2 read the fix and approved. Both reviews are deep.
+        Assert.Equal([AgentRole.RedTest, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer], Roles(setup));
+        Assert.All(setup.Requests.Where(r => r.Role == AgentRole.Reviewer), r => Assert.Contains("Review in depth", r.Prompt, StringComparison.Ordinal));
+        Assert.Contains("handle overflow", setup.Requests[3].Prompt, StringComparison.Ordinal);
+
+        string[] shown = [AgentRunRoles.RedTest, AutopilotPipeline.FixStepId, AgentRunRoles.Builder, AgentRunRoles.GreenTest, AgentRunRoles.Reviewer, AgentRunRoles.Approve, AgentRunRoles.DraftPr];
+        Assert.Equal(
+            [AgentRunRoles.RedTest, AutopilotPipeline.FixStepId, AgentRunRoles.GreenTest, AgentRunRoles.Reviewer, AgentRunRoles.Builder, AgentRunRoles.Reviewer, AgentRunRoles.Approve, AgentRunRoles.DraftPr],
+            setup.Store.ForTask("001").Select(r => r.Role).Where(shown.Contains));
+        // The second round numbers its review after the fix round of the first.
+        Assert.Equal([1, 2], setup.Store.ForTask("001").Where(r => r.Role == AgentRunRoles.Reviewer).Select(r => r.Round ?? 0));
+    }
+
+    [Fact]
+    public async Task When_round_1_approves_round_2_does_not_read_the_same_head_again()
+    {
+        var setup = await CreateAsync([]);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal([AgentRole.RedTest, AgentRole.Implementer, AgentRole.Reviewer], Roles(setup));
+    }
+
+    [Fact]
+    public async Task When_round_2_still_asks_for_changes_it_gets_one_fix_round_and_reviews_again()
+    {
+        var setup = await CreateAsync(["request-changes", "request-changes"]);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(
+            [AgentRole.RedTest, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer],
+            Roles(setup));
+    }
+
+    [Fact]
+    public async Task A_secret_the_change_adds_outside_the_tests_makes_the_gate_reject_it_for_a_person()
+    {
+        var setup = await CreateAsync([], code: "public static class Settings { public const string Password = \"hunter2-real\"; }\n", codePath: "src/Settings.cs");
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        var finding = Assert.Single(result.Decision!.Findings);
+        Assert.Equal("security.secret", finding.RuleId);
+        Assert.True(finding.HighRisk);
+        Assert.Contains("security.secret", File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "gate-log.txt")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_recheck_step_without_a_pool_branch_step_before_it_fails_with_a_reason()
+    {
+        // The simple pipeline with its draft-pr step replaced by recheck: nothing was published to hand over.
+        static PipelineDefinition Broken(AutopilotConfig config)
+        {
+            var simple = PipelineRegistry.Resolve(config with { Pipeline = PipelineRegistry.Simple });
+            return simple with
+            {
+                Stages = [.. simple.Stages.Select(s => s with { Steps = [.. s.Steps.Select(st => st.Id == "draft-pr" ? new PipelineStep("recheck", "Recheck") : st)] })],
+            };
+        }
+
+        var setup = await CreateAsync([], resolve: Broken);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+        Assert.Contains("pool-branch", result.Message, StringComparison.Ordinal);
+    }
+}

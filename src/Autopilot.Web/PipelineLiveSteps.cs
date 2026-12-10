@@ -168,6 +168,23 @@ public static class PipelineLiveSteps
                 continue;
             }
 
+            // Full (ADR 0152): the pool's merge builds and tests the merge result before it keeps it, so its stored step is
+            // Pool branch and Recheck. A merge that was kept passed both; one the check after it undid merged but failed Recheck.
+            if (run.Role == AgentRunRoles.Merge && shape.Full && !run.Running)
+            {
+                if (chip.State == DotState.Done)
+                {
+                    chips[stage].AddRange([chip, new PipelineSubStep(Recheck, DotState.Done)]);
+                    continue;
+                }
+
+                if (chip.State == DotState.Problem && run.Error?.StartsWith(Autopilot.Core.Pool.IntegrationService.VerifyFailedPrefix, StringComparison.Ordinal) == true)
+                {
+                    chips[stage].AddRange([chip with { State = DotState.Done }, new PipelineSubStep(Recheck, DotState.Problem, chip.Time, null, chip.Seconds) { Hint = run.Error }]);
+                    continue;
+                }
+            }
+
             // Task 565: the running implementer round of a slice plan names its slice.
             chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Builder ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }

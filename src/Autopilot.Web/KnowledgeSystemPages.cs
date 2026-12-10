@@ -193,8 +193,8 @@ public static class KnowledgeSystemPages
         var s when s.StartsWith("review", StringComparison.Ordinal) => "Nothing. Reads the change and lists findings.",
         "approve" => "Nothing. Builds, runs the tests and checks the size limits.",
         "draft-pr" => "Pushes the branch and opens a draft pull request.",
-        "pool-branch" => "Merges the task branch into the pool branch.",
-        "recheck" => "Nothing. Builds and tests the merge result.",
+        "pool-branch" => "Pushes the branch and opens a draft pull request; the pool then merges it into the pool branch.",
+        "recheck" => "Nothing. The pool builds and tests the merge result and undoes a merge that fails.",
         _ => "-",
     };
 
