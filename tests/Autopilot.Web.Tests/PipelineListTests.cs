@@ -40,7 +40,7 @@ public sealed class PipelineListTests
             console.log(JSON.stringify(items.map(i => pl.stepLabel(cards[i.id], running.get(String(i.id))))));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Approve · Gate|now", "Triage · Answer the question|wait", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
+        Assert.Equal(["Approve · Gate|now", "Triage · Answer the question|hold", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
             v.EnumerateArray().Select(x => $"{x.GetProperty("text").GetString()}|{x.GetProperty("cls").GetString()}"));
     }
 
@@ -126,7 +126,7 @@ public sealed class PipelineListTests
         Assert.Equal("running", v.GetProperty("runText").GetString());
         Assert.Contains("is-running", v.GetProperty("runCls").GetString());
         // The compact item is the shared task card (task-row.js): #id and age, title, dots, next action.
-        Assert.Equal(["cc-meta", "cc-when", "cc-title", "cc-steps", "cc-act rd"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["cc-meta", "cc-when", "cc-title", "cc-steps", "cc-act am"], v.GetProperty("it").EnumerateArray().Select(x => x.GetString()));
         Assert.Contains("cc", v.GetProperty("itCls").GetString()!.Split(' '));
         Assert.Contains("cur", v.GetProperty("itCls").GetString()!.Split(' '));
         Assert.Equal("true", v.GetProperty("itCurrent").GetString());

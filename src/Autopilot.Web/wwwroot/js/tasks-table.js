@@ -2,7 +2,7 @@ import { h, clear, append } from './dom.js';
 import { canMoveTo, isUngrouped, foldKey } from './tree.js';
 import { sortHeader } from './ui.js';
 import { chevronEl, needChipEl, taskCard, groupNode, kidsEl, ageText, shortWhen, lastOf } from './task-row.js';
-import { stepDots } from './stepdots.js';
+import { stepDots, visibleDots, isTriageQuestion } from './stepdots.js';
 
 /**
  * The Tasks page list as one table (task 436): columns Task, Triage, Autopilot steps, Labels and Last.
@@ -38,10 +38,10 @@ export function triagePill(item) {
  * for its turn, red when it failed.
  */
 export function stepsOf(card, job) {
-  const dots = (card && card.dots) || [];
+  const dots = visibleDots(card);
   const cur = dots.find(d => d.state === 'problem') || dots.find(d => d.state === 'paused') || dots.find(d => d.state === 'current');
   const tone = !cur ? 'idle'
-    : cur.state === 'problem' ? 'bad'
+    : cur.state === 'problem' ? (isTriageQuestion(card, cur) ? 'wait' : 'bad')
       : job ? 'now'
       : cur.state === 'paused' ? 'hold'
         : card.actionDue ? 'wait'

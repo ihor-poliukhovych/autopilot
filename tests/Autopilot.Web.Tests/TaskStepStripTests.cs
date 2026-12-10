@@ -57,6 +57,36 @@ public sealed class TaskStepStripTests
     }
 
     [Fact]
+    public void Task_997_the_dots_follow_the_visible_steps_and_a_triage_question_is_amber_not_failed()
+    {
+        var r = Run(Setup + """
+            const { stepLabel } = await import('./pipeline-list.js');
+            const ids = box => find(box, e => has(e, 'sd-d')).map(e => e.attrs['data-id']);
+            const simple = ['intake', 'triage', 'build', 'review', 'approve', 'merge', 'done'];
+            const build = dots('done', 'done', 'pending', 'current');
+            const a = ids(draw({ dots: build, visibleSteps: simple }, false));
+            const b = ids(draw({ dots: build, stages: simple.map(id => ({ id })) }, false));
+            const hid = ids(draw({ dots: build.map(d => d.id === 'spec' ? { ...d, hidden: true } : d) }, false));
+            const q = { dots: dots('done', 'problem'), actionDue: true, actionLabel: 'Answer', visibleSteps: simple };
+            const qs = find(draw(q, false), e => has(e, 'sd-d'))[1].attrs;
+            const real = { dots: dots('done', 'done', 'done', 'problem'), actionDue: false };
+            console.log(JSON.stringify({ a, b, hid, qs: qs['data-state'] + '|' + qs.title, qPill: tr.nextPill(q), qLabel: stepLabel(q).cls,
+              realState: find(draw(real, false), e => has(e, 'sd-d'))[3].attrs['data-state'], realPill: tr.nextPill(real) }));
+            """);
+        if (r is not { } v) return;
+        string[] simple = ["intake", "triage", "build", "review", "approve", "merge", "done"];
+        Assert.Equal(simple, v.GetProperty("a").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(simple, v.GetProperty("b").EnumerateArray().Select(x => x.GetString()));
+        Assert.DoesNotContain("spec", v.GetProperty("hid").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("wait|Triage · needs a person", v.GetProperty("qs").GetString());
+        Assert.Equal("Answer the question", v.GetProperty("qPill").GetProperty("text").GetString());
+        Assert.Equal("am", v.GetProperty("qPill").GetProperty("tone").GetString());
+        Assert.Equal("hold", v.GetProperty("qLabel").GetString());
+        Assert.Equal("bad", v.GetProperty("realState").GetString());
+        Assert.Equal("rd", v.GetProperty("realPill").GetProperty("tone").GetString());
+    }
+
+    [Fact]
     public void A_group_row_shows_only_its_bar_with_n_of_m_done_as_tooltip_and_aria_valuetext_and_never_not_started()
     {
         var r = Run("""
@@ -131,7 +161,7 @@ public sealed class TaskStepStripTests
         if (r is not { } v) return;
         Assert.Equal("Running|mu", v.GetProperty("running").GetString());
         Assert.Equal("Review the draft|", v.GetProperty("draft").GetString());
-        Assert.Equal("Answer the question|rd", v.GetProperty("failed").GetString());
+        Assert.Equal("Answer the question|am", v.GetProperty("failed").GetString());
         Assert.Equal("Parked: waits for #568|am", v.GetProperty("parked").GetString());
         Assert.Equal("In the queue|mu", v.GetProperty("queue").GetString());
         Assert.Equal(JsonValueKind.Null, v.GetProperty("none").ValueKind);
