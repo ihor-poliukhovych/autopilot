@@ -182,6 +182,8 @@ public sealed partial class ProjectRegistry(Workspace workspace)
     /// </summary>
     public (ProjectRecord Project, string? ViaAlias)? Resolve(string key)
     {
+        // Keys are stored in lower case, so a key typed in another letter case selects the same project.
+        key = key?.Trim().ToLowerInvariant() ?? string.Empty;
         if (Get(key) is { } own)
         {
             return (own, null);

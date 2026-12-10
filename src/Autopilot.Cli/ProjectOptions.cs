@@ -85,7 +85,7 @@ public sealed class ProjectOptions
     public ProjectTarget Resolve(ParseResult parse)
     {
         var value = parse.GetValue(Project);
-        if (!string.IsNullOrWhiteSpace(value) && ProjectRegistry.IsValidKey(value))
+        if (!string.IsNullOrWhiteSpace(value) && ProjectRegistry.IsValidKey(value.Trim().ToLowerInvariant()))
         {
             var workspace = OpenWorkspace(parse);
             var resolved = new ProjectRegistry(workspace).Resolve(value);
@@ -107,7 +107,9 @@ public sealed class ProjectOptions
 
             if (!Directory.Exists(value))
             {
-                throw new UsageException($"There is no project \"{value}\" in the workspace {workspace.Root}. Run 'autopilot project list', or pass a repository folder.");
+                var keys = new ProjectRegistry(workspace).List().Select(p => p.Key).ToList();
+                var known = keys.Count == 0 ? "No projects are registered." : $"Registered projects: {string.Join(", ", keys)}.";
+                throw new UsageException($"There is no project \"{value}\" in the workspace {workspace.Root}. {known} Run 'autopilot project list', or pass a repository folder.");
             }
         }
 
