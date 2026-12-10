@@ -27,6 +27,13 @@ froze there.
 - `spec.uiPaths` never keeps an entry that starts with `src/Autopilot.` unless the project folder is Autopilot's own
   (it has `src/Autopilot.Web`), including when the file already holds one.
 
+## Alternatives considered
+
+- Keep writing the whole config and only fix the three wrong values. Rejected: untouched defaults would still freeze
+  in the file.
+- Write defaults in a separate file. Rejected: `Parse` already merges the file over the defaults, so a sparse file
+  needs no second file.
+
 ## Consequences
 
 - A later change of a built-in default reaches projects that never set that value.
