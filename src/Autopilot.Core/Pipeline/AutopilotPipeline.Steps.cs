@@ -517,7 +517,11 @@ public sealed partial class AutopilotPipeline
 
                 try
                 {
-                    files.Add(new(path, await p._git.ReadFileAtAsync(run.BaseCommit, path, ct).ConfigureAwait(false)));
+                    var content = await p._git.ReadFileAtAsync(run.BaseCommit, path, ct).ConfigureAwait(false);
+                    if (RedTestSnapshot.IsComparableText(content))
+                    {
+                        files.Add(new(path, content));
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
