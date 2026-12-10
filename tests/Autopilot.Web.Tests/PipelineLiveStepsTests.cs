@@ -265,6 +265,43 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
+    public void Every_stage_has_a_model_row_in_its_header_so_the_chips_of_all_columns_start_on_one_line()
+    {
+        var r = RunNode("""
+            const { detailPanel } = await import('./pipeline.js');
+            const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: ['Build', 'Review', 'Approve', 'Merge'].map(s => ({ step: s, id: s.toLowerCase(), state: 'pending', subSteps: [] })) };
+            const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] },
+              models: [{ stage: 'Build', role: 'implementer', model: 'claude-opus-5-5' }, { stage: 'Review', role: 'reviewer', model: 'claude-sonnet-5-5' }],
+              stages: [
+                { step: 'Build', id: 'build', state: 'done', subSteps: [{ name: 'Implementer 1', state: 'done' }] },
+                { step: 'Review', id: 'review', state: 'done', subSteps: [{ name: 'Approved', state: 'done' }] },
+                { step: 'Approve', id: 'approve', state: 'current', subSteps: [{ name: 'Waiting', state: 'current' }] },
+                { step: 'Merge', id: 'merge', state: 'pending', subSteps: [{ name: 'Pool branch', state: 'pending' }] }] };
+            const panel = detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps);
+            const stageEls = find(panel, e => e.tag === 'li' && e.attrs['data-stage'] !== undefined);
+            const rows = stageEls.map(s => { const m = find(s, e => e.attrs['data-part'] === 'stage-model'); return `${s.attrs['data-stage']}:${m.length}:${m.map(text).join('')}`; });
+            const chips = find(panel, e => e.tag === 'li' && has(e, 'sub')).map(text);
+            console.log(JSON.stringify({ rows, chips }));
+            """);
+        if (r is not { } v) return;
+        var rows = v.GetProperty("rows").EnumerateArray().Select(x => x.GetString()!).ToArray();
+        Assert.Equal(["Build:1:Opus 5.5", "Review:1:Sonnet 5.5", "Approve:1:", "Merge:1:"], rows);
+        Assert.All(v.GetProperty("chips").EnumerateArray().Select(x => x.GetString()!), c => Assert.DoesNotMatch(@"^[a-z]+-[a-z-]+$", c.Trim()));
+        // The row is lifted into the header, above the dot line, by the stylesheet.
+        var css = WwwrootFiles.Read("app.css");
+        Assert.Matches(@"\.stepper \.stage-model \{[^}]*order: -1;", css);
+    }
+
+    [Fact]
+    public void The_gate_wait_is_labelled_Waiting_not_by_its_raw_id()
+    {
+        var wait = new AgentRunRecord(2, "7", "pool-1", AgentRunRoles.ApproveWait, null, 1, T0.AddMinutes(5), T0.AddMinutes(9), true, TokenUsage.Zero, 0m, null, null);
+        var approve = ByStep(PipelineRunView.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), wait], null))["Approve"];
+        Assert.Contains(approve.SubSteps, c => c.Name == "Waiting");
+        Assert.DoesNotContain(approve.SubSteps, c => c.Name.Contains("approve-wait", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_stage_shows_short_model_names_once_and_the_roles_in_the_tooltip()
     {
         var r = RunNode("""
