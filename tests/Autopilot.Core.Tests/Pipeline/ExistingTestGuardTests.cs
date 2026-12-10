@@ -1,3 +1,4 @@
+using System.Text;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
@@ -81,6 +82,16 @@ public sealed class ExistingTestGuardTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    [Fact]
+    public void A_utf16_file_read_through_git_is_not_comparable_text()
+    {
+        // git output is read as UTF-8: a UTF-16 file comes back with a NUL after every ASCII character.
+        var utf16ReadAsUtf8 = Encoding.UTF8.GetString(Encoding.Unicode.GetBytes("[\r\n]"));
+
+        Assert.False(RedTestSnapshot.IsComparableText(utf16ReadAsUtf8));
+        Assert.True(RedTestSnapshot.IsComparableText(OldText));
     }
 
     [Fact]

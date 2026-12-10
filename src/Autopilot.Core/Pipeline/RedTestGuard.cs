@@ -84,6 +84,12 @@ public sealed class RedTestSnapshot
     internal static string Comparable(string content) =>
         WithoutByteOrderMark(content).Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
 
+    /// <summary>
+    /// False for content that git output cannot carry as text: a NUL character means a binary or UTF-16 file, which was
+    /// read as UTF-8 and cannot be compared with the file on disk. Such files are left out, as binary files are.
+    /// </summary>
+    public static bool IsComparableText(string content) => !content.Contains('\0', StringComparison.Ordinal);
+
     internal static string WithoutByteOrderMark(string content) => content.Length > 0 && content[0] == '\uFEFF' ? content[1..] : content;
 
     private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');
