@@ -31,7 +31,32 @@ public static class AnalysisApplier
 
         if (analysis.AgentCommands.Count > 0)
         {
-            config = config with { Roles = config.Roles with { Implementer = config.Roles.Implementer with { AllowedCommands = [.. analysis.AgentCommands.Select(c => c.Value)] } } };
+            // The red-test role writes and runs tests like the implementer, and the reviewer runs the build and the tests: all three
+            // get the commands of the detected stack, never the built-in .NET list (ADR 0150).
+            var commands = analysis.AgentCommands.Select(c => c.Value).ToList();
+            var reviewer = commands.Where(c => !c.StartsWith("git ", StringComparison.Ordinal)).Concat(["git diff", "git log", "git show", "git status"]).ToList();
+            config = config with
+            {
+                Roles = config.Roles with
+                {
+                    Implementer = config.Roles.Implementer with { AllowedCommands = commands },
+                    RedTest = config.Roles.RedTest with { AllowedCommands = commands },
+                    Reviewer = config.Roles.Reviewer with { AllowedCommands = reviewer },
+                },
+            };
+        }
+
+        // The built-in spec.uiPaths are Autopilot's own folders. A project with a recognised stack that is not .NET gets the
+        // UI files of that stack; the others get none, so the Spec step goes by the words alone.
+        if (analysis.Stacks.Count > 0 && analysis.Stacks.All(s => s.Kind != "dotnet"))
+        {
+            config = config with
+            {
+                Spec = config.Spec with
+                {
+                    UiPaths = analysis.Stacks.Any(s => s.Kind == "node") ? ["**/*.html", "**/*.css", "**/*.scss", "**/*.tsx", "**/*.jsx", "**/*.vue"] : [],
+                },
+            };
         }
 
         if (analysis.TestPaths.Count > 0)

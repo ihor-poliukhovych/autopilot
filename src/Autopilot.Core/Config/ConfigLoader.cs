@@ -108,11 +108,88 @@ public static class ConfigLoader
 
     public static string Serialize(AutopilotConfig config) => JsonSerializer.Serialize(config, JsonOptions);
 
-    public static void Save(AutopilotConfig config, string projectRoot, string? dataFolder = null) => SaveFile(config, ConfigPath(projectRoot, dataFolder));
+    public static void Save(AutopilotConfig config, string projectRoot, string? dataFolder = null) => SaveFile(config, ConfigPath(projectRoot, dataFolder), projectRoot);
 
-    public static void SaveFile(AutopilotConfig config, string path)
+    /// <summary>
+    /// Writes only what the person set (ADR 0150): a value equal to its built-in default is left out unless the file already holds
+    /// that key, so <see cref="Parse"/> gives the same config as the full file would. <c>spec.uiPaths</c> never keeps an Autopilot-own
+    /// folder in a project that is not Autopilot itself (<paramref name="projectRoot"/> null: not Autopilot).
+    /// </summary>
+    public static void SaveFile(AutopilotConfig config, string path, string? projectRoot = null)
     {
-        Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(path, Serialize(config) + Environment.NewLine);
+        if (!IsAutopilotRepository(projectRoot) && config.Spec?.UiPaths is { } ui && ui.Any(IsAutopilotOwnPath))
+        {
+            config = config with { Spec = config.Spec with { UiPaths = [.. ui.Where(p => !IsAutopilotOwnPath(p))] } };
+        }
+
+        var node = JsonSerializer.SerializeToNode(config, JsonOptions)!.AsObject();
+        var defaults = JsonSerializer.SerializeToNode(new AutopilotConfig(), JsonOptions)!.AsObject();
+        JsonObject? existing = null;
+        try
+        {
+            if (File.Exists(path))
+            {
+                existing = JsonNode.Parse(File.ReadAllText(path), nodeOptions: null, documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject;
+            }
+        }
+        catch (JsonException)
+        {
+            // An unreadable file holds no keys we must keep; it is replaced as before.
+        }
+
+        PruneDefaults(node, defaults, existing);
+        Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(path, node.ToJsonString(JsonOptions) + Environment.NewLine);
+    }
+
+    private static bool IsAutopilotRepository(string? projectRoot) =>
+        projectRoot is not null && Directory.Exists(Path.Combine(projectRoot, "src", "Autopilot.Web"));
+
+    private static bool IsAutopilotOwnPath(string pattern) =>
+        pattern.Trim().Replace('\\', '/').StartsWith("src/Autopilot.", StringComparison.OrdinalIgnoreCase);
+
+    private static JsonNode? Child(JsonObject? parent, string key)
+    {
+        if (parent is null)
+        {
+            return null;
+        }
+
+        var found = parent.Select(p => p.Key).FirstOrDefault(k => string.Equals(k, key, StringComparison.OrdinalIgnoreCase));
+        return found is null ? null : parent[found];
+    }
+
+    private static bool Has(JsonObject? parent, string key) =>
+        parent is not null && parent.Any(p => string.Equals(p.Key, key, StringComparison.OrdinalIgnoreCase));
+
+    private static void PruneDefaults(JsonObject node, JsonObject defaults, JsonObject? existing)
+    {
+        foreach (var (key, value) in node.ToList())
+        {
+            if (Has(existing, key) || !Has(defaults, key))
+            {
+                // A key the file holds stays, and so does a key with no default; objects still lose their untouched members below.
+                if (value is JsonObject kept && Child(defaults, key) is JsonObject keptDefaults && Has(existing, key) && Child(existing, key) is JsonObject keptExisting)
+                {
+                    PruneDefaults(kept, keptDefaults, keptExisting);
+                }
+
+                continue;
+            }
+
+            var def = Child(defaults, key);
+            if (value is JsonObject obj && def is JsonObject defObj)
+            {
+                PruneDefaults(obj, defObj, null);
+                if (obj.Count == 0)
+                {
+                    node.Remove(key);
+                }
+            }
+            else if (JsonNode.DeepEquals(value, def))
+            {
+                node.Remove(key);
+            }
+        }
     }
 
     private static void ValidateAdrPath(string? path, List<string> problems)
