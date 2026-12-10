@@ -246,9 +246,15 @@ public sealed class PoolStatusUiTests : IClassFixture<NodeRunner>
     [InlineData("{ status: 'Running', busy: false, pause: { reason: 'usage', isUsageLimit: true, accountProblem: true, retryAt: null } }")]
     public void The_pool_page_offers_the_sign_in_with_another_account_exactly_once(string status)
     {
-        var r = Page(SignIns + "out.signIns = signIns();", $$"""{ status: {{status}} }""");
+        var r = Page(SignIns + """
+            out.signIns = signIns();
+            const again = view.querySelectorAll('[data-action="sign-in-again"]');
+            out.again = again.map(a => [text(a), a.getAttribute('href'), !!a.closest('[data-part="pool-account"]')]);
+            """, $$"""{ status: {{status}} }""");
         if (r is null) return;
         Assert.Equal("""[["sign-in-another","Add a sign-in","bt",true]]""", r.Value.GetProperty("signIns").GetRawText());
+        // "Sign in again" next to the account opens Settings on the Claude sign-in section.
+        Assert.Equal("""[["Sign in again","#/p/demo/settings/signin",true]]""", r.Value.GetProperty("again").GetRawText());
     }
 
     [Fact]

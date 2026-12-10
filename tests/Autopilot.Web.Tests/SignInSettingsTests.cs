@@ -196,7 +196,13 @@ public sealed class SignInSettingsTests
     [Fact]
     public void Settings_lists_the_sign_ins_and_offers_Add_a_sign_in()
     {
-        Assert.Contains("rare.append(signInsBlock());", WwwrootFiles.Read("js/settings.js"));
+        var settings = WwwrootFiles.Read("js/settings.js");
+        // Its own section "Claude sign-in", not under the collapsed advanced settings; each block is drawn once.
+        Assert.Contains("if (id === 'signin') body.append(claudeAccountBlock(key), signInsBlock());", settings);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(settings, @"signInsBlock\(\)"));
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(settings, @"claudeAccountBlock\(key\)"));
+        Assert.Contains("title: 'Claude sign-in'", WwwrootFiles.Read("js/settingsmodel.js"));
+        Assert.Contains("sectionById(rest?.[0])", settings); // #/p/<key>/settings/signin opens it
         var js = WwwrootFiles.Read("js/signins.js");
         Assert.Contains("addSignInButton('bt p', 'Add a sign-in'", js);
         Assert.Contains("getJson('/claude/sign-ins')", js);

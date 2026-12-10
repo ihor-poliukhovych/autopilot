@@ -31,7 +31,10 @@ export const SECTIONS = [
       'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'gatePreset', 'requireTestChange'] },
   { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
     steps: [], fields: ['repoAssets', 'repoAssetFiles', 'kb.storage'], required: [] },
-  { id: 'advanced', title: 'Advanced', sentence: 'Everything rare: naming, notifications, account and updates. Collapsed until you open it.',
+  // The Claude Code account and sign-ins are read from the server (claudeaccount.js, signins.js): no draft fields here.
+  { id: 'signin', title: 'Claude sign-in', sentence: 'The Claude Code account the agents use, and its sign-ins. Sign in again at any time.',
+    steps: [], fields: [], required: [], signIn: true },
+  { id: 'advanced', title: 'Advanced', sentence: 'Everything rare: naming, notifications and updates. Collapsed until you open it.',
     steps: [], fields: [], required: [], rest: true },
 ];
 

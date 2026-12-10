@@ -23,7 +23,8 @@ public sealed class SettingsSearchTests
         const byLabel = keys.filter(k => { const e = index.find(x => x.id === k.id); return !search(index, e.label).some(x => x.id === k.id); }).map(k => k.id);
         const base = search(index, 'base branch')[0];
         const agents = search(index, 'agents at once')[0];
-        console.log(JSON.stringify({ missing, byLabel, count: keys.length, base: base.section, agents: agents.section, none: search(index, 'zzzz').length, empty: search(index, '').length }));
+        const signIn = ['login', 'sign in', 'account', 'claude'].map(q => search(index, q).some(e => e.section === 'signin'));
+        console.log(JSON.stringify({ signIn, missing, byLabel, count: keys.length, base: base.section, agents: agents.section, none: search(index, 'zzzz').length, empty: search(index, '').length }));
         """;
 
     private static string Wwwroot(string relative)
@@ -76,6 +77,7 @@ public sealed class SettingsSearchTests
         Assert.True(r.GetProperty("count").GetInt32() > 40);
         Assert.Empty(r.GetProperty("missing").EnumerateArray());
         Assert.Empty(r.GetProperty("byLabel").EnumerateArray());
+        Assert.All(r.GetProperty("signIn").EnumerateArray(), x => Assert.True(x.GetBoolean())); // login, sign in, account, claude
         Assert.Equal("general", r.GetProperty("base").GetString());
         Assert.Equal("pool", r.GetProperty("agents").GetString());
         Assert.Equal(0, r.GetProperty("none").GetInt32());
