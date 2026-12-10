@@ -65,7 +65,9 @@ The number of runs per case is `--runs N`, else `runs` in the optional
    except `bin/`, `obj/` and `.git/`), never `.autopilot/evals/` or `.autopilot/out/`. They are
    copied once at the start, hashed (SHA-256 over the sorted relative paths and the contents) and
    committed with `git init -b <baseBranch>` under a fixed author and date, so every run starts
-   from the same commit.
+   from the same commit. The runner refuses to start when a copied file has a line that names a case
+   id together with `agent-ready`, `needs-human`, `published` or `rejected`: keep expected outcomes
+   only under `.autopilot/evals/`.
 2. It runs triage and, when triage says `agent-ready`, implement for the case's work item.
 3. A run passes when:
    - the triage label equals `expect.triage`, and

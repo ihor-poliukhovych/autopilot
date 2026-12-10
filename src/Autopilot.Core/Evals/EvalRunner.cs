@@ -40,6 +40,9 @@ public sealed record EvalRunnerOptions
     public TextWriter? Log { get; init; }
 }
 
+/// <summary>The project's copied files contain the answer key of the eval cases.</summary>
+public sealed class EvalAnswerKeyException(string message) : InvalidOperationException(message);
+
 /// <summary>
 /// Runs eval cases as <c>docs/EVALS.md</c> describes: every run starts from the same pinned snapshot of
 /// the project (without <c>.autopilot/evals/</c>) in a fresh temporary git repository, runs triage and,
@@ -63,6 +66,22 @@ public sealed class EvalRunner(EvalRunnerOptions options)
         Directory.CreateDirectory(options.OutputFolder);
 
         var snapshot = await EvalSnapshot.CreateAsync(options.ProjectRoot, Path.Combine(sessionRoot, "snapshot"), ct).ConfigureAwait(false);
+        var leaks = snapshot.FindAnswerKeyLeaks(cases.Select(c => c.Id));
+        if (leaks.Count > 0)
+        {
+            try
+            {
+                Directory.Delete(sessionRoot, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+
+            throw new EvalAnswerKeyException(
+                "The project files the agent would see name eval cases together with expected outcomes: " + string.Join(", ", leaks)
+                + ". Move that text into .autopilot/evals/ (it is left out of the run copy) and run the eval again.");
+        }
+
         Write($"Snapshot: {snapshot.Files.Count} files ({snapshot.Source}), sha256 {snapshot.Hash[..12]}");
 
         var results = new List<EvalCaseResult>();

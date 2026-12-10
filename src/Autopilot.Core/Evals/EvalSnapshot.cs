@@ -67,6 +67,53 @@ public sealed class EvalSnapshot
         return new EvalSnapshot(Path.GetFullPath(stagingFolder), copied, ComputeHash(stagingFolder, copied), source);
     }
 
+    private static readonly string[] OutcomeWords = ["agent-ready", "needs-human", "published", "rejected"];
+    private const long MaxScanBytes = 2 * 1024 * 1024;
+
+    /// <summary>
+    /// The answer-key check: a snapshot file that has a line naming a case id together with an expected outcome
+    /// word (<c>agent-ready</c>, <c>needs-human</c>, <c>published</c>, <c>rejected</c>) would show the agent the
+    /// expected answers. Returns "path:line" for each such line. Binary and very large files are skipped.
+    /// </summary>
+    public IReadOnlyList<string> FindAnswerKeyLeaks(IEnumerable<string> caseIds)
+    {
+        var ids = caseIds.Where(i => i.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var leaks = new List<string>();
+        if (ids.Count == 0)
+        {
+            return leaks;
+        }
+
+        foreach (var relative in Files)
+        {
+            var path = Path.Combine(Folder, relative);
+            if (new FileInfo(path).Length > MaxScanBytes)
+            {
+                continue;
+            }
+
+            var bytes = File.ReadAllBytes(path);
+            if (Array.IndexOf(bytes, (byte)0) >= 0)
+            {
+                continue;
+            }
+
+            var lines = Encoding.UTF8.GetString(bytes).Split('\n');
+            for (var i = 0; i < lines.Length; i++)
+            {
+                var line = lines[i];
+                if (ids.Any(id => line.Contains(id, StringComparison.OrdinalIgnoreCase))
+                    && OutcomeWords.Any(w => line.Contains(w, StringComparison.OrdinalIgnoreCase)))
+                {
+                    leaks.Add($"{relative}:{i + 1}");
+                    break;
+                }
+            }
+        }
+
+        return leaks;
+    }
+
     /// <summary>True for paths that never go into a snapshot.</summary>
     public static bool IsExcluded(string relativePath)
     {
