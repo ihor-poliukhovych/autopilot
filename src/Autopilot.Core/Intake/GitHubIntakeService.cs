@@ -86,7 +86,7 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
             }
 
             var externalId = ExternalId(repository!, issue.Number);
-            if (tasks.FindByExternalId(externalId) is not null)
+            if (tasks.FindByExternalId(externalId) is not null || tasks.FindByIssueLink(repository!, issue.Number) is not null)
             {
                 already++;
                 continue;
