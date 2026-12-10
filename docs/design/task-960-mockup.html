@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 960 · Closed tasks on the Pipeline list</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and the dark block). */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --unlit: #c8c6c4; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --unlit: #605e5c; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+:root { --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, "Cascadia Mono", ui-monospace, monospace; }
+body { margin: 0; font: 14px/1.4 var(--sans); background: #8a8886; }
+.theme-light, .theme-dark { background: var(--page); color: var(--text); padding: 20px 24px 28px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 22px 0 8px; }
+.note { font-size: 12px; color: var(--muted); margin: 0 0 10px; max-width: 900px; }
+.note code { font-family: var(--mono); font-size: 11.5px; }
+
+/* ===== Pipeline list, as in app.css (.plist .prow.g, .wi, .num, .stg) ===== */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.plist { overflow: hidden; max-width: 900px; }
+.plist .sort-head, .plist .prow.g { display: grid; grid-template-columns: minmax(0, 1fr) 240px 70px; gap: 16px; align-items: center; }
+.plist .sort-head { padding: 9px 16px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.plist .prow.g { height: 52px; padding: 0 16px; border-bottom: 1px solid var(--line-soft); cursor: pointer; outline-offset: -2px; }
+.plist .prow:last-child { border-bottom: 0; }
+.plist .prow:hover { background: var(--raised); }
+.plist .prow.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }
+.plist .prow:focus-visible { outline: 2px solid var(--blue); }
+.plist .wi { min-width: 0; }
+.plist .wi .t { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.plist .wi .id { font-family: var(--mono); font-size: 13px; color: var(--link); flex: none; }
+.plist .wi .ttl { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plist .num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; white-space: nowrap; }
+.plist .steps { min-width: 0; }
+.stg { margin-top: 5px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stg.done { color: var(--text); }
+.stg.idle { color: var(--muted); font-weight: 400; }
+
+/* ===== The shared step dots (.sd, .sd-d, .sd-l), as in app.css ===== */
+.sd { display: flex; align-items: center; min-width: 0; }
+.plist .prow .sd { max-width: 240px; }
+.sd-d { flex: none; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--unlit); background: transparent; }
+.sd-l { flex: 1 1 6px; min-width: 6px; max-width: 28px; height: 2px; background: var(--unlit); }
+.sd-l.done { background: var(--green); }
+.sd-d.done { background: var(--green); border-color: var(--green); }
+.sd-d.skip { background: var(--unlit); border-color: var(--unlit); }
+.sd-d.turn { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 25%, transparent); }
+
+/* ===== Compact card (.cc) of the list beside the panel and of the phone, as in app.css ===== */
+.cc { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; column-gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line-soft); cursor: pointer; min-height: 44px; }
+.cc:first-child { border-top: 0; }
+.cc-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+.cc-n { color: var(--link); font-family: var(--mono); font-size: 12px; }
+.cc-when { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+.cc-title { grid-column: 1 / -1; font-weight: 700; font-size: 13px; line-height: 18px; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.cc.tt-closed .cc-title { color: var(--muted); font-weight: 500; }
+.cc-steps { grid-column: 1; min-width: 0; align-self: center; width: 150px; max-width: 100%; }
+.cc-act { grid-column: 2; justify-self: end; font: 600 12px/1 var(--sans); height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--blue); color: var(--link); display: inline-flex; align-items: center; white-space: nowrap; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.cc-act.mu { border-color: var(--line); color: var(--muted); }
+
+/* ===== Phone frame: 375px, the 900px rule of .plist .prow.g stacks the row ===== */
+.phone { width: 375px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--page); }
+.phone .plist .prow.g { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; height: auto; min-height: 52px; padding: 8px 12px; }
+.phone .plist .sort-head { display: none; }
+.phone .plist .prow .wi, .phone .plist .prow .steps { grid-column: 1 / -1; }
+.phone .plist .prow .num { grid-column: 1 / -1; text-align: left; }
+.phone .stg { white-space: normal; }
+
+/* Tooltip sample, drawn open for the mockup only */
+.tip { display: inline-block; font-size: 12px; background: var(--text); color: var(--surface); border-radius: 6px; padding: 4px 8px; margin-left: 8px; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.cols { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+</style>
+</head>
+<body>
+
+<!-- ================= LIGHT ================= -->
+<section class="theme-light" aria-label="Light theme">
+  <h1>Pipeline · closed tasks (task 960)</h1>
+  <p class="note">State = All. The project verifies no environment, so no row has a Verify dot; Spec shows only on a task Spec applies to (<code>card.visibleSteps</code>). A closed row says in words how it ended, under its dots. Open rows are unchanged.</p>
+
+  <h2>Desktop list</h2>
+  <div class="panel plist" role="table" aria-label="Pipeline">
+    <div class="sort-head" role="row"><span>Task</span><span>Steps</span><span style="text-align:right">Updated</span></div>
+
+    <!-- Open, unchanged: no words under the dots (only Build is current) -->
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#51</span><span class="ttl">Add a sort order to the export list</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+          <i class="sd-d done" title="Intake · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Triage · passed"></i><b class="sd-l"></b><i class="sd-d turn" title="Build · waiting"></i><b class="sd-l"></b><i class="sd-d" title="Review · waiting"></i><b class="sd-l"></b><i class="sd-d" title="Approve · waiting"></i><b class="sd-l"></b><i class="sd-d" title="Merge · waiting"></i><b class="sd-l"></b><i class="sd-d" title="Done · waiting"></i>
+        </span>
+      </span>
+      <span class="num">Dec 9</span>
+    </div>
+
+    <!-- 1. Closed, merged by a pull request titled "#48 " found when it was closed: every step green -->
+    <div class="prow g cur" role="row" tabindex="0" aria-current="true">
+      <span class="wi"><span class="t"><span class="id">#48</span><span class="ttl">Show the file size next to each attachment</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · passed, Review · passed, Approve · passed, Merge · passed, Done · passed">
+          <i class="sd-d done" title="Intake · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Triage · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Build · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Review · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Approve · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Merge · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Done · passed"></i>
+        </span>
+        <div class="stg done" data-part="closed-status">Done · merged</div>
+      </span>
+      <span class="num">Dec 8</span>
+    </div>
+
+    <!-- 1b. Closed, Spec applies, triage only, merge proven: Spec green too -->
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#45</span><span class="ttl">Settings page: group the advanced options</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Spec · passed, Build · passed, Review · passed, Approve · passed, Merge · passed, Done · passed">
+          <i class="sd-d done" title="Intake · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Triage · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Spec · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Build · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Review · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Approve · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Merge · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Done · passed"></i>
+        </span>
+        <div class="stg done" data-part="closed-status">Done · merged</div>
+      </span>
+      <span class="num">Dec 7</span>
+    </div>
+
+    <!-- 2. Closed, Autopilot worked on it, no merge proven: what ran is green, the rest skipped, the word is "Closed" -->
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#44</span><span class="ttl">Retry the upload when the network drops</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · passed, Review · skipped, Approve · skipped, Merge · skipped, Done · passed">
+          <i class="sd-d done" title="Intake · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Triage · passed"></i><b class="sd-l done"></b><i class="sd-d done" title="Build · passed"></i><b class="sd-l"></b><i class="sd-d skip" title="Review · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Approve · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Merge · skipped"></i><b class="sd-l"></b><i class="sd-d done" title="Done · passed"></i>
+        </span>
+        <div class="stg idle" data-part="closed-status">Closed</div>
+      </span>
+      <span class="num">Dec 6</span>
+    </div>
+
+    <!-- 3. Closed, never worked on by Autopilot -->
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#41</span><span class="ttl">Update the screenshots in the user guide</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · skipped, Build · skipped, Review · skipped, Approve · skipped, Merge · skipped, Done · passed">
+          <i class="sd-d done" title="Intake · passed"></i><b class="sd-l"></b><i class="sd-d skip" title="Triage · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Build · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Review · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Approve · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Merge · skipped"></i><b class="sd-l"></b><i class="sd-d done" title="Done · passed"></i>
+        </span>
+        <div class="stg idle" data-part="closed-status">Finished outside Autopilot</div>
+      </span>
+      <span class="num">Dec 5</span>
+    </div>
+
+    <!-- 4. Closed group: all its tasks closed -->
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#30</span><span class="ttl">Attachments (group)</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · skipped, Build · skipped, Review · skipped, Approve · skipped, Merge · skipped, Done · passed">
+          <i class="sd-d done" title="Intake · passed"></i><b class="sd-l"></b><i class="sd-d skip" title="Triage · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Build · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Review · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Approve · skipped"></i><b class="sd-l"></b><i class="sd-d skip" title="Merge · skipped"></i><b class="sd-l"></b><i class="sd-d done" title="Done · passed"></i>
+        </span>
+        <div class="stg idle" data-part="closed-status">Group, all tasks closed</div>
+      </span>
+      <span class="num">Dec 4</span>
+    </div>
+  </div>
+  <div class="legend">
+    <span><i class="sd-d done"></i> passed</span>
+    <span><i class="sd-d skip"></i> skipped (closed task, step did not run)</span>
+    <span><i class="sd-d turn"></i> waiting (open task only)</span>
+    <span>Hover on a skipped dot: <span class="tip">Merge · skipped</span></span>
+  </div>
+
+  <h2>Compact list beside the panel (shared task card)</h2>
+  <div class="panel" style="width:340px">
+    <div class="cc tt-closed" role="row" tabindex="0">
+      <div class="cc-meta"><span class="cc-n">#48</span></div><div class="cc-when">2d</div>
+      <div class="cc-title">Show the file size next to each attachment</div>
+      <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · passed, Review · passed, Approve · passed, Merge · passed, Done · passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i></span></div>
+      <span class="cc-act mu" data-part="next-action">Done · merged</span>
+    </div>
+    <div class="cc tt-closed" role="row" tabindex="0">
+      <div class="cc-meta"><span class="cc-n">#44</span></div><div class="cc-when">4d</div>
+      <div class="cc-title">Retry the upload when the network drops</div>
+      <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · passed, Review · skipped, Approve · skipped, Merge · skipped, Done · passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span></div>
+      <span class="cc-act mu" data-part="next-action">Closed</span>
+    </div>
+  </div>
+</section>
+
+<!-- ================= DARK ================= -->
+<section class="theme-dark" aria-label="Dark theme">
+  <h2 style="margin-top:0">Dark · desktop list</h2>
+  <div class="panel plist" role="table" aria-label="Pipeline">
+    <div class="sort-head" role="row"><span>Task</span><span>Steps</span><span style="text-align:right">Updated</span></div>
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#48</span><span class="ttl">Show the file size next to each attachment</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · passed, Review · passed, Approve · passed, Merge · passed, Done · passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i></span>
+        <div class="stg done">Done · merged</div>
+      </span>
+      <span class="num">Dec 8</span>
+    </div>
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#44</span><span class="ttl">Retry the upload when the network drops</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · passed, Review · skipped, Approve · skipped, Merge · skipped, Done · passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span>
+        <div class="stg idle">Closed</div>
+      </span>
+      <span class="num">Dec 6</span>
+    </div>
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#41</span><span class="ttl">Update the screenshots in the user guide</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · skipped, Build · skipped, Review · skipped, Approve · skipped, Merge · skipped, Done · passed"><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span>
+        <div class="stg idle">Finished outside Autopilot</div>
+      </span>
+      <span class="num">Dec 5</span>
+    </div>
+    <div class="prow g" role="row" tabindex="0">
+      <span class="wi"><span class="t"><span class="id">#30</span><span class="ttl">Attachments (group)</span></span></span>
+      <span class="steps">
+        <span class="sd" role="img" aria-label="Intake · passed, Triage · skipped, Build · skipped, Review · skipped, Approve · skipped, Merge · skipped, Done · passed"><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span>
+        <div class="stg idle">Group, all tasks closed</div>
+      </span>
+      <span class="num">Dec 4</span>
+    </div>
+  </div>
+
+  <h2>375px phone · light and dark</h2>
+  <p class="note">Below 900px the row stacks (existing rule): title, dots, the closed status, then the date. The whole row is the 44px+ touch target.</p>
+  <div class="cols">
+    <div class="phone theme-light" style="padding:0">
+      <div class="panel plist" style="border:0;border-radius:0" role="table" aria-label="Pipeline">
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#48</span><span class="ttl">Show the file size next to each attachment</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="all steps passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i></span><div class="stg done">Done · merged</div></span>
+          <span class="num">Dec 8</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#44</span><span class="ttl">Retry the upload when the network drops</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake, Triage, Build passed; Review, Approve, Merge skipped; Done passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span><div class="stg idle">Closed</div></span>
+          <span class="num">Dec 6</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#30</span><span class="ttl">Attachments (group)</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake passed; the rest skipped; Done passed"><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span><div class="stg idle">Group, all tasks closed</div></span>
+          <span class="num">Dec 4</span>
+        </div>
+      </div>
+    </div>
+    <div class="phone theme-dark" style="padding:0">
+      <div class="panel plist" style="border:0;border-radius:0" role="table" aria-label="Pipeline">
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#48</span><span class="ttl">Show the file size next to each attachment</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="all steps passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i></span><div class="stg done">Done · merged</div></span>
+          <span class="num">Dec 8</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#44</span><span class="ttl">Retry the upload when the network drops</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake, Triage, Build passed; Review, Approve, Merge skipped; Done passed"><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span><div class="stg idle">Closed</div></span>
+          <span class="num">Dec 6</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#41</span><span class="ttl">Update the screenshots in the user guide</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake passed; the rest skipped; Done passed"><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d skip"></i><b class="sd-l"></b><i class="sd-d done"></i></span><div class="stg idle">Finished outside Autopilot</div></span>
+          <span class="num">Dec 5</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+</body>
+</html>
