@@ -12,6 +12,7 @@ public class AzureDevOpsDoctorTests
         granted ??= new HashSet<int>(Required);
         var handler = new FakeHandler()
             .On(HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", Ado.ProjectJson)
+            .On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", Ado.ConnectionDataJson)
             .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(3, 2, 1))
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/shop-api", Ado.RepositoryJson)
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations",
@@ -40,7 +41,8 @@ public class AzureDevOpsDoctorTests
 
         Assert.All(checks, c => Assert.Equal(AzureDevOpsCheckStatus.Ok, c.Status));
         Assert.Contains(checks, c => c.Name == "Work item query" && c.Detail == "3 item(s) match (default query, tag \"autopilot\")");
-        Assert.Equal(4 + AzureDevOpsDoctor.RequiredPermissions.Count + AzureDevOpsDoctor.ForbiddenPermissions.Count + 1, checks.Count);
+        Assert.Contains(checks, c => c.Name == "Azure DevOps account" && c.Detail == "Signed in as Ada Agent (ada@contoso.com)");
+        Assert.Equal(5 + AzureDevOpsDoctor.RequiredPermissions.Count + AzureDevOpsDoctor.ForbiddenPermissions.Count + 1, checks.Count);
         var permissionRequest = handler.Requests.First(r => r.Uri.AbsolutePath.StartsWith("/contoso/_apis/permissions/", StringComparison.Ordinal));
         Assert.Contains($"tokens=repoV2%2F{Ado.ProjectId}%2F{Ado.RepoId}", permissionRequest.Uri.Query, StringComparison.Ordinal);
         var policyRequest = handler.Requests.Single(r => r.Uri.AbsolutePath.EndsWith("/policy/configurations", StringComparison.Ordinal));
@@ -167,6 +169,7 @@ public class AzureDevOpsDoctorTests
         foreach (var (method, prefix, json) in new[]
         {
             (HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", Ado.ProjectJson),
+            (HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", Ado.ConnectionDataJson),
             (HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(1)),
             (HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/shop-api", Ado.RepositoryJson),
             (HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations", AzureDevOpsClientTests.PolicyJson(7, true, true, 1, false)),

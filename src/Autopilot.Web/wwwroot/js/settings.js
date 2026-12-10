@@ -5,6 +5,7 @@ import { signInsBlock } from './signins.js';
 import { h, clear, toast, busy, badge, ask } from './dom.js';
 import { importPanel } from './importpanel.js';
 import { connectAzureDevOps } from './connect.js';
+import { queryNotSaved } from './adoquery.js';
 import { modelPanel } from './modelpanel.js';
 import { notifyPanel } from './notifypanel.js';
 import { syncLogBlock } from './synclog.js';
@@ -148,6 +149,8 @@ export async function render({ view, key, refreshState }) {
   let barKey = null;
   function paintBar() {
     paintNav();
+    const unsaved = right.querySelector('[data-part="ado-unsaved"]');
+    if (unsaved) unsaved.hidden = !queryNotSaved(draft, model.saved());
     const paths = changedPaths(current);
     markChanged(paths);
     const labels = [...new Set([...(nameChanged() ? ['Project name'] : []), ...paths.map(labelOf)])];
@@ -317,6 +320,17 @@ export async function render({ view, key, refreshState }) {
     return line;
   }
 
+  /** Says that the import reads the saved query while the page shows another; paintBar shows and hides it. */
+  function unsavedQueryNotice() {
+    const result = h('div');
+    const save = h('button', { type: 'button', class: 'bt', 'data-action': 'save-query' }, 'Save');
+    save.addEventListener('click', () => busy(save, () => saveSection('tasks', result)));
+    const notice = h('div', { class: 'banner warn', role: 'status', 'data-part': 'ado-unsaved' },
+      h('span', {}, 'Not saved yet: the import still uses the saved query. '), save, result);
+    notice.hidden = !queryNotSaved(draft, model.saved());
+    return notice;
+  }
+
   /** A step of the wizard as a card; its Check button runs only when pressed. */
   function stepCard(def, sectionId) {
     const results = h('div', { 'aria-live': 'polite' });
@@ -336,6 +350,7 @@ export async function render({ view, key, refreshState }) {
     return h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, def.purpose), body,
       def.id === 3 ? [trustField(draft), trustDefault(sectionId)] : null,
+      def.id === 4 ? unsavedQueryNotice() : null,
       h('div', { class: 'row' }, checkBtn, detectBtn), results);
   }
 

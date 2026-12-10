@@ -163,6 +163,9 @@ public static class Ado
         }
         """;
 
+    public const string ConnectionDataJson =
+        "{\"authenticatedUser\":{\"id\":\"1\",\"providerDisplayName\":\"Ada Agent\",\"properties\":{\"Account\":{\"$type\":\"System.String\",\"$value\":\"ada@contoso.com\"}}}}";
+
     public static string WiqlJson(params int[] ids) =>
         "{\"queryType\":\"flat\",\"asOf\":\"2026-11-25T10:00:00.000Z\",\"columns\":[{\"referenceName\":\"System.Id\",\"name\":\"ID\",\"url\":\"" + Org + "/_apis/wit/fields/System.Id\"}],\"workItems\":["
         + string.Join(",", ids.Select(id => $"{{\"id\":{id},\"url\":\"{Org}/_apis/wit/workItems/{id}\"}}"))

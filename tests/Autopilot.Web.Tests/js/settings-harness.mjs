@@ -22,7 +22,8 @@ const sent = [];
 globalThis.fetch = async (url, options = {}) => {
   const path = String(url).split('?')[0];
   if (options.method && options.method !== 'GET') sent.push({ method: options.method, path, body: options.body ? JSON.parse(options.body) : null });
-  const body = path.endsWith('/setup') ? draft : {};
+  const account = { displayName: 'Ada Agent', uniqueName: 'ada@contoso.com', tagQuery: 'TAG', assignedQuery: 'MINE' };
+  const body = path.endsWith('/setup') ? draft : path.endsWith('/azure-devops/account') ? account : {};
   return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(body) };
 };
 
@@ -32,6 +33,7 @@ const { join } = await import('node:path');
 const page = await import(pathToFileURL(join(jsDir, 'settings.js')).href);
 const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 
+if (scenario === 'ado-query') Object.assign(draft, { taskSource: 'azure-devops', ado: { organizationUrl: 'https://dev.azure.com/acme', project: 'Shop', auth: 'az', query: '' } });
 const view = new FakeElement('div');
 document.body.append(view);
 await page.render({ view, key: 'demo', refreshState: async () => {} });
@@ -72,6 +74,19 @@ switch (scenario) {
     await tick();
     const saved = { ...state(), sent: sent.map(s => `${s.method} ${s.path} ${s.body?.baseBranch ?? s.body?.displayName ?? ''}`) };
     result = { before, helpers, one, two, discarded, saved };
+    break;
+  }
+  case 'ado-query': {
+    view.querySelector('[data-section="tasks"]').click();
+    await tick();
+    const notice = () => view.querySelector('[data-part="ado-unsaved"]');
+    const account = view.querySelector('[data-part="ado-account"]').textContent;
+    const before = notice().hidden;
+    view.querySelectorAll('input').find(i => i.value === 'assigned').fire('change', {});
+    const changed = { hidden: notice().hidden, text: notice().textContent };
+    notice().querySelector('[data-action="save-query"]').click();
+    await tick();
+    result = { account, before, changed, after: notice().hidden, savedQuery: sent.find(s => s.method === 'PUT')?.body.ado.query };
     break;
   }
   case 'access': {

@@ -70,6 +70,17 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
             return results;
         }
 
+        // Who the token belongs to, so a person knows which account the sign-in is.
+        try
+        {
+            var user = await client.GetSignedInUserAsync(ct).ConfigureAwait(false);
+            results.Add(Ok("Azure DevOps account", user.SignedInText));
+        }
+        catch (AzureDevOpsException ex)
+        {
+            results.Add(Skip("Azure DevOps account", $"could not read who is signed in: {ex.Message}"));
+        }
+
         // 3. Query
         try
         {
@@ -232,6 +243,7 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
 
     private static void SkipRest(List<AzureDevOpsCheck> results, string reason)
     {
+        results.Add(Skip("Azure DevOps account", reason));
         results.Add(Skip("Work item query", reason));
         results.Add(Skip("Azure DevOps repository", reason));
         SkipRepositoryChecks(results, reason);
