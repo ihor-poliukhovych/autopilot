@@ -2,6 +2,8 @@
 // The one list is in Core (PipelineDisplaySteps); this module keeps no copy of it. It holds what the server sent: the cards'
 // own dots (each has an id and a name), or the answer of GET /api/pipeline/steps. Scripts compare steps by id.
 
+import { visibleDots } from './stepdots.js';
+
 let registry = { steps: [], aliases: {} };
 let loading = null;
 
@@ -31,7 +33,7 @@ export const stepName = id => { const s = registry.steps.find(x => x.id === id);
 
 /** The names in order: from the first card that has dots (the server's own), else from the registry. */
 export function stepNames(cards) {
-  for (const c of Object.values(cards || {})) if (c && c.dots && c.dots.length) return c.dots.map(d => d.step);
+  for (const c of Object.values(cards || {})) { const v = visibleDots(c); if (v.length) return v.map(d => d.step); }
   return registry.steps.map(s => s.name);
 }
 

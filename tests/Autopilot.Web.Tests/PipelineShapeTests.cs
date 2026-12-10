@@ -2,6 +2,7 @@ using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Runs;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
 
@@ -31,6 +32,17 @@ public sealed class PipelineShapeTests
         Assert.Equal(["intake", "triage", "build", "review", "approve", "merge", "done"], None.VisibleSteps(specApplies: true));
         Assert.Equal(["intake", "triage", "build", "review", "approve", "merge", "verify", "done"], DevOnly.VisibleSteps(specApplies: false));
         Assert.Contains("spec", DevOnly.VisibleSteps(specApplies: true));
+    }
+
+    [Fact]
+    public void The_card_of_a_simple_pipeline_carries_visible_steps_without_Spec_and_Verify_and_stages_that_match_them()
+    {
+        var entry = new WorkItemListEntry("7", "T", null, "Active", null, null, null, false, null, []);
+
+        var card = PipelineSteps.CardOf(entry, false, shape: None, specApplies: true);
+
+        Assert.Equal(["intake", "triage", "build", "review", "approve", "merge", "done"], card.VisibleSteps);
+        Assert.Equal(card.VisibleSteps, card.Stages!.Select(s => s.Id));
     }
 
     [Fact]

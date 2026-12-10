@@ -3,7 +3,7 @@
 import { h, ago } from './dom.js';
 import { statusDot } from './ui.js';
 import { taskCard, lastTime, ageText, ACTION_TEXT, shortWhen as dayShort, lastOf } from './task-row.js';
-import { stepDots } from './stepdots.js';
+import { stepDots, visibleDots, isTriageQuestion } from './stepdots.js';
 import { stepIdOf, stepName, stepNames, currentName } from './stepnames.js';
 
 /** The step names in order: the first card that has dots gives them (the server's own), else the registry the page loaded. */
@@ -28,7 +28,7 @@ export function poolStep(stage) {
   return [stepName(id), chip];
 }
 
-const dotsOf = c => (c && c.dots) || [];
+const dotsOf = visibleDots;
 const lastDot = c => { const d = dotsOf(c); return d.length ? d[d.length - 1] : null; };
 const isDone = c => { const d = lastDot(c); return !!d && d.id === 'done' && d.state === 'done'; };
 
@@ -61,7 +61,7 @@ export function stepLabel(c, running) {
   }
   if (isDone(c)) return { text: 'Done', cls: 'done' };
   const stage = stageOf(c);
-  const problem = dotsOf(c).some(x => x.state === 'problem');
+  const problem = dotsOf(c).some(x => x.state === 'problem' && !isTriageQuestion(c, x));
   const status = c && c.status;
   // Merged by the pool is done work (green); a parked task says why instead of a step it does not stand at.
   if (status && status.pill === 'Merged') return { text: 'Merged', cls: 'done' };

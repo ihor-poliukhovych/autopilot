@@ -1,5 +1,5 @@
 import { h, append } from './dom.js';
-import { stepDots } from './stepdots.js';
+import { stepDots, visibleDots, isTriageQuestion } from './stepdots.js';
 
 /**
  * The compact list of Tasks and Pipeline (task 646, frames 5 and 6): a tree of small cards.
@@ -52,14 +52,16 @@ export function ageText(item, now = new Date()) {
  */
 export function nextPill(card, running = null, item = null, waitsFor = null) {
   if (running) return { text: 'Running', tone: 'mu' };
-  const dots = (card && card.dots) || [];
-  const problem = dots.some(d => d.state === 'problem');
+  const dots = visibleDots(card);
+  // A triage question is not a failure: the pill stays amber.
+  const problem = dots.some(d => d.state === 'problem' && !isTriageQuestion(card, d));
+  const question = dots.some(d => isTriageQuestion(card, d));
   const status = card && card.status;
   // A closed task says in words how it ended ("Done · merged", "Closed", ...), never a pending step (#439).
   if (item && item.state === 'closed' && status && status.text) return { text: status.text, tone: 'mu' };
   if (card && card.actionDue) {
     const label = card.actionLabel ? (ACTION_TEXT[card.actionLabel] || card.actionLabel) : 'Needs you';
-    return { text: label, tone: problem ? 'rd' : '' };
+    return { text: label, tone: problem ? 'rd' : question ? 'am' : '' };
   }
   if (problem) return { text: 'Review the failure', tone: 'rd' };
   if (waitsFor) return { text: waitsFor, tone: 'am' };

@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 997 · Pipeline list dots follow the project's pipeline; a triage question is amber</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light, then dark under .dark). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --unlit: #c8c6c4; --sel: rgba(0, 120, 212, .08);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --unlit: #605e5c; --sel: rgba(79, 163, 227, .10);
+  color-scheme: dark;
+}
+:root { --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, "Cascadia Mono", ui-monospace, monospace; --h-touch: 44px; }
+body { margin: 0; font: 14px/1.4 var(--sans); background: #e9e7e5; color: #201f1e; }
+.doc { max-width: 1240px; margin: 0 auto; padding: 24px; }
+.doc > h1 { font-size: 20px; margin: 0 0 4px; }
+.doc > p { margin: 0 0 16px; color: #605e5c; }
+.frames { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.frame { background: var(--page); color: var(--text); border-radius: 8px; padding: 16px; border: 1px solid var(--line); }
+.frame.wide { flex: 1 1 560px; }
+.frame.phone { width: 375px; box-sizing: border-box; padding: 12px; }
+.cap { font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; }
+.note { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.note b { color: var(--text); }
+
+/* .panel / .plist / .prow.g: app.css lines 954-983 */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.plist .list-head { display: flex; justify-content: space-between; padding: 9px 12px; background: var(--raised); border-bottom: 1px solid var(--line); font: 800 11.5px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.plist .prow.g { display: grid; grid-template-columns: minmax(0, 1fr) 240px 70px; gap: 16px; align-items: center; height: 52px; padding: 0 16px; border-bottom: 1px solid var(--line-soft); cursor: pointer; }
+.plist .prow:last-child { border-bottom: 0; }
+.plist .prow.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }
+.plist .prow:focus-visible, .cc:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.plist .wi { min-width: 0; }
+.plist .wi .t { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
+.plist .wi .id { font-family: var(--mono); font-size: 13px; color: var(--link); flex: none; }
+.plist .wi .ttl { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plist .num { font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; white-space: nowrap; }
+
+/* The shared step dots: app.css .sd (line 2250) */
+.sd { display: flex; align-items: center; min-width: 0; }
+.sd-d { flex: none; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--unlit); background: transparent; }
+.sd-l { flex: 1 1 6px; min-width: 6px; max-width: 28px; height: 2px; background: var(--unlit); }
+.sd-l.done { background: var(--green); }
+.sd-d.done { background: var(--green); border-color: var(--green); }
+.sd-d.run, .sd-d.turn { border-color: var(--blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue) 25%, transparent); }
+.sd-d.bad { background: var(--red); border-color: var(--red); }
+.sd-d.wait { background: var(--amber); border-color: var(--amber); }
+
+/* The compact card: app.css .cc (line 2299) */
+.cc { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; column-gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line-soft); cursor: pointer; background: var(--surface); }
+.cc:first-child { border-top: 0; }
+.cc.cur { background: var(--sel); box-shadow: inset 3px 0 0 var(--blue); }
+.cc-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+.cc-n { color: var(--link); font-family: var(--mono); font-size: 12px; }
+.cc-tag { font-size: 11px; color: var(--muted); border: 1px dashed var(--line); border-radius: 999px; padding: 0 6px; }
+.cc-when { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap; }
+.cc-title { grid-column: 1 / -1; font-weight: 700; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+.cc-steps { grid-column: 1; min-width: 0; align-self: center; width: 150px; max-width: 100%; }
+.cc-act { grid-column: 2; justify-self: end; font: 600 12px/1 var(--sans); height: 26px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--blue); color: var(--link); display: inline-flex; align-items: center; white-space: nowrap; max-width: 190px; overflow: hidden; text-overflow: ellipsis; }
+.cc-act.am { border-color: var(--amber); color: var(--amber-text); }
+.cc-act.rd { border-color: var(--red); color: var(--red); }
+.cc-act.mu { border-color: var(--line); color: var(--muted); }
+.phone .cc { min-height: var(--h-touch); }
+
+/* Mockup only: the dot tooltip drawn as a label so the review can read it, and the "before" strip. */
+.tip { display: inline-block; margin-top: 4px; font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.before { opacity: .75; border: 1px dashed var(--line); border-radius: 8px; padding: 8px; margin-top: 12px; }
+.before .cap { color: var(--faint); }
+</style>
+</head>
+<body>
+<div class="doc">
+  <h1>Task 997: the list's step dots match the task panel, and a triage question is amber</h1>
+  <p>Project with the Simple pipeline (no Spec, no Verify): every list draws 7 dots, the same as the Pipeline panel. A triage question is amber ("needs a person"), never red.</p>
+
+  <div class="frames">
+    <!-- LIGHT · wide list and compact list -->
+    <section class="frame wide light" aria-label="Light, desktop">
+      <p class="cap">Light · Pipeline wide list (after)</p>
+      <div class="panel plist" role="table" aria-label="Pipeline">
+        <div class="list-head" role="row"><span>Task</span><span>Steps</span><span>Updated</span></div>
+        <div class="prow g cur" role="row" tabindex="0" aria-current="true">
+          <span class="wi"><span class="t"><span class="id">#204</span><span class="ttl">Add a retry limit to the export job</span></span></span>
+          <span class="steps">
+            <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · running, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+              <i class="sd-d done" title="Intake · passed"></i><b class="sd-l done"></b>
+              <i class="sd-d done" title="Triage · passed"></i><b class="sd-l"></b>
+              <i class="sd-d run" title="Build · running"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Review · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Approve · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Merge · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Done · waiting"></i>
+            </span>
+          </span>
+          <span class="num">running</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#205</span><span class="ttl">Which date format should the report use?</span></span></span>
+          <span class="steps">
+            <span class="sd" role="img" aria-label="Intake · passed, Triage · needs a person, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+              <i class="sd-d done" title="Intake · passed"></i><b class="sd-l"></b>
+              <i class="sd-d wait" title="Triage · needs a person"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Build · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Review · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Approve · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Merge · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Done · waiting"></i>
+            </span>
+            <span class="tip">Triage · needs a person</span>
+          </span>
+          <span class="num">13:02</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#198</span><span class="ttl">Fix the empty state of the settings page</span></span></span>
+          <span class="steps">
+            <span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · failed, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+              <i class="sd-d done" title="Intake · passed"></i><b class="sd-l done"></b>
+              <i class="sd-d done" title="Triage · passed"></i><b class="sd-l"></b>
+              <i class="sd-d bad" title="Build · failed"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Review · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Approve · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Merge · waiting"></i><b class="sd-l"></b>
+              <i class="sd-d" title="Done · waiting"></i>
+            </span>
+          </span>
+          <span class="num">27 Nov</span>
+        </div>
+      </div>
+      <p class="note"><b>Red stays for a real failure</b> (#198, Build failed). The question (#205) is amber like every step that waits for a person.</p>
+
+      <p class="cap" style="margin-top:16px">Light · compact list beside the panel (after)</p>
+      <div class="panel plist compact" style="max-width:360px">
+        <div class="cc it cur" role="row" tabindex="0" aria-current="true">
+          <div class="cc-meta"><span class="cc-n">#204</span></div>
+          <div class="cc-when">now</div>
+          <div class="cc-title">Add a retry limit to the export job</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · running, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d run"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act mu" data-part="next-action">Running</span>
+        </div>
+        <div class="cc it" role="row" tabindex="0">
+          <div class="cc-meta"><span class="cc-n">#205</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">1h 26m</div>
+          <div class="cc-title">Which date format should the report use?</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · needs a person, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d wait"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act am" data-part="next-action">Answer the question</span>
+        </div>
+        <div class="cc it" role="row" tabindex="0">
+          <div class="cc-meta"><span class="cc-n">#198</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">5d 1h</div>
+          <div class="cc-title">Fix the empty state of the settings page</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · failed, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d bad"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act rd" data-part="next-action">Review the failure</span>
+        </div>
+      </div>
+
+      <div class="before">
+        <p class="cap">Before (the bug, for reference only)</p>
+        <div class="panel plist">
+          <div class="prow g" role="row">
+            <span class="wi"><span class="t"><span class="id">#204</span><span class="ttl">Add a retry limit to the export job</span></span></span>
+            <span class="steps"><span class="sd" role="img" aria-label="9 dots with Spec and Verify">
+              <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d" title="Spec · waiting"></i><b class="sd-l"></b><i class="sd-d run"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d" title="Verify · waiting"></i><b class="sd-l"></b><i class="sd-d"></i></span>
+              <span class="tip">9 dots · dot 3 "Spec · waiting" leaves a gap</span></span>
+            <span class="num">running</span>
+          </div>
+          <div class="cc" role="row">
+            <div class="cc-meta"><span class="cc-n">#205</span><span class="cc-tag">needs you</span></div>
+            <div class="cc-when">1h 26m</div>
+            <div class="cc-title">Which date format should the report use?</div>
+            <div class="cc-steps"><span class="sd" role="img" aria-label="Triage failed">
+              <i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d bad"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+            <span class="cc-act rd">Answer the question</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DARK · wide list and compact list -->
+    <section class="frame wide dark" aria-label="Dark, desktop">
+      <p class="cap">Dark · Pipeline wide list (after)</p>
+      <div class="panel plist" role="table" aria-label="Pipeline">
+        <div class="list-head" role="row"><span>Task</span><span>Steps</span><span>Updated</span></div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#204</span><span class="ttl">Add a retry limit to the export job</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · running, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d run"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></span>
+          <span class="num">running</span>
+        </div>
+        <div class="prow g cur" role="row" tabindex="0" aria-current="true">
+          <span class="wi"><span class="t"><span class="id">#205</span><span class="ttl">Which date format should the report use?</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · needs a person, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d wait"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span>
+            <span class="tip">Triage · needs a person</span></span>
+          <span class="num">13:02</span>
+        </div>
+        <div class="prow g" role="row" tabindex="0">
+          <span class="wi"><span class="t"><span class="id">#198</span><span class="ttl">Fix the empty state of the settings page</span></span></span>
+          <span class="steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · failed, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d bad"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></span>
+          <span class="num">27 Nov</span>
+        </div>
+      </div>
+
+      <p class="cap" style="margin-top:16px">Dark · compact list (after)</p>
+      <div class="panel plist compact" style="max-width:360px">
+        <div class="cc it cur" role="row" tabindex="0" aria-current="true">
+          <div class="cc-meta"><span class="cc-n">#205</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">1h 26m</div>
+          <div class="cc-title">Which date format should the report use?</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · needs a person, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d wait"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act am" data-part="next-action">Answer the question</span>
+        </div>
+        <div class="cc it" role="row" tabindex="0">
+          <div class="cc-meta"><span class="cc-n">#198</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">5d 1h</div>
+          <div class="cc-title">Fix the empty state of the settings page</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · failed, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d bad"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act rd" data-part="next-action">Review the failure</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- PHONE 375px, light and dark -->
+    <section class="frame phone light" aria-label="Light, 375px phone">
+      <p class="cap">Light · 375px · compact list</p>
+      <div class="panel plist compact">
+        <div class="cc it" role="row" tabindex="0">
+          <div class="cc-meta"><span class="cc-n">#204</span></div>
+          <div class="cc-when">now</div>
+          <div class="cc-title">Add a retry limit to the export job</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · running, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d run"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act mu" data-part="next-action">Running</span>
+        </div>
+        <div class="cc it cur" role="row" tabindex="0" aria-current="true">
+          <div class="cc-meta"><span class="cc-n">#205</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">1h 26m</div>
+          <div class="cc-title">Which date format should the report use?</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · needs a person, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d wait"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act am" data-part="next-action">Answer the question</span>
+        </div>
+      </div>
+      <p class="note">Each card is at least 44px high and is the touch target; the pill is not a separate button. Seven dots fit in 150px.</p>
+    </section>
+
+    <section class="frame phone dark" aria-label="Dark, 375px phone">
+      <p class="cap">Dark · 375px · compact list</p>
+      <div class="panel plist compact">
+        <div class="cc it cur" role="row" tabindex="0" aria-current="true">
+          <div class="cc-meta"><span class="cc-n">#205</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">1h 26m</div>
+          <div class="cc-title">Which date format should the report use?</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · needs a person, Build · waiting, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d wait"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act am" data-part="next-action">Answer the question</span>
+        </div>
+        <div class="cc it" role="row" tabindex="0">
+          <div class="cc-meta"><span class="cc-n">#198</span><span class="cc-tag">needs you</span></div>
+          <div class="cc-when">5d 1h</div>
+          <div class="cc-title">Fix the empty state of the settings page</div>
+          <div class="cc-steps"><span class="sd" role="img" aria-label="Intake · passed, Triage · passed, Build · failed, Review · waiting, Approve · waiting, Merge · waiting, Done · waiting">
+            <i class="sd-d done"></i><b class="sd-l done"></b><i class="sd-d done"></i><b class="sd-l"></b><i class="sd-d bad"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i><b class="sd-l"></b><i class="sd-d"></i></span></div>
+          <span class="cc-act rd" data-part="next-action">Review the failure</span>
+        </div>
+      </div>
+    </section>
+  </div>
+</div>
+</body>
+</html>
