@@ -33,10 +33,19 @@ public sealed record WorkItemPreview(string Id, string Title, string? Type, stri
 /// <summary>One page of the preview: the items, how many the query matches and whether there is a next page.</summary>
 public sealed record WorkItemPreviewPage(IReadOnlyList<WorkItemPreview> Items, int Total, int Skip, int Take, bool HasMore, bool Truncated);
 
+/// <summary>
+/// The signed-in Azure DevOps account and the two built-in queries of the draft: <paramref name="TagQuery"/> selects the
+/// items tagged <paramref name="Tag"/>, <paramref name="AssignedQuery"/> the items assigned to this account.
+/// </summary>
+public sealed record AdoAccount(string DisplayName, string? UniqueName, string Tag, string TagQuery, string AssignedQuery);
+
 /// <summary>Reads work items from Azure DevOps for the wizard's preview, from the settings of the draft. Changes nothing.</summary>
 public interface IAzureDevOpsProbe
 {
     Task<WorkItemPreviewPage> PreviewAsync(ModuleConfig module, string repositoryFolder, int skip, int take, CancellationToken ct);
+
+    /// <summary>Who the sign-in of these settings is.</summary>
+    Task<AdoAccount> AccountAsync(ModuleConfig module, string repositoryFolder, CancellationToken ct);
 
     /// <summary>
     /// Runs the module's query (read only), narrowed to <paramref name="iteration"/> when one is given, and imports the

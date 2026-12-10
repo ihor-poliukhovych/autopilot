@@ -69,6 +69,12 @@ public sealed class FakeAdo : IAzureDevOpsProbe
         return Task.FromResult(new TrackerImportReport(3, 1, 2, dryRun));
     }
 
+    public Task<AdoAccount> AccountAsync(ModuleConfig module, string repositoryFolder, CancellationToken ct)
+    {
+        Seen = module;
+        return Task.FromResult(new AdoAccount("Ada Agent", "ada@contoso.com", "autopilot-shop", "tag query", "assigned query"));
+    }
+
     public Task<WorkItemPreviewPage> PreviewAsync(ModuleConfig module, string repositoryFolder, int skip, int take, CancellationToken ct)
     {
         Seen = module;

@@ -27,6 +27,16 @@ public sealed class AzureDevOpsReader(AzureDevOpsClient client, AzureDevOpsSetti
         var skip = Math.Max(0, request.Skip);
         var take = Math.Clamp(request.Take, 1, WorkItemPreviewRequest.MaxTake);
 
+        if (request.AsImport)
+        {
+            // The same read as AzureDevOpsWorkItemSource.ListOpenAsync, so both previews give the same count.
+            var wanted = await client.QueryWorkItemIdsAsync(query, settings.MaxItems, ct).ConfigureAwait(false);
+            var open = wanted.Count == 0
+                ? []
+                : (await client.GetWorkItemsAsync(wanted, ct).ConfigureAwait(false)).Where(i => !settings.IsDoneState(i.GetString(WorkItemFields.State))).ToList();
+            return new WorkItemPreviewPage([.. open.Skip(skip).Take(take).Select(ToPreview)], open.Count, skip, take, skip + take < open.Count, wanted.Count >= settings.MaxItems);
+        }
+
         // Ask for one more than the cap so we know whether the cap cut the list.
         var ids = await client.QueryWorkItemIdsAsync(query, WorkItemPreviewRequest.MaxTotal + 1, ct).ConfigureAwait(false);
         var truncated = ids.Count > WorkItemPreviewRequest.MaxTotal;

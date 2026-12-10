@@ -65,11 +65,32 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     {
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false);
-            var page = await ado.Reader.PreviewAsync(new WorkItemPreviewRequest(null, skip, take), ct).ConfigureAwait(false);
+            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false, options: context.AzureDevOps);
+            var page = await ado.Reader.PreviewAsync(new WorkItemPreviewRequest(null, skip, take, AsImport: true), ct).ConfigureAwait(false);
             return new Autopilot.Web.WorkItemPreviewPage(
                 [.. page.Items.Select(i => new Autopilot.Web.WorkItemPreview(i.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), i.Title, i.Type, i.State, i.AssignedTo, i.Url))],
                 page.Total, page.Skip, page.Take, page.HasMore, page.Truncated);
+        }
+        catch (AzureDevOpsSettingsException ex)
+        {
+            throw new ArgumentException(string.Join(" ", ex.Problems) + AdoFix, ex);
+        }
+        catch (Exception ex) when (ex is AzureDevOpsException or AzureDevOpsAuthException)
+        {
+            throw new ArgumentException(ex.Message + AdoFix, ex);
+        }
+    }
+
+    public async Task<AdoAccount> AccountAsync(ModuleConfig module, string repositoryFolder, CancellationToken ct)
+    {
+        try
+        {
+            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false, options: context.AzureDevOps);
+            var user = await ado.Client.GetSignedInUserAsync(ct).ConfigureAwait(false);
+            var settings = ado.Settings;
+            return new AdoAccount(user.DisplayName, user.UniqueName, settings.QueryTag,
+                AzureDevOpsSettings.QueryForTag(settings.QueryTag, settings.DoneStates),
+                AzureDevOpsSettings.QueryForAssignee(user.QueryValue, settings.DoneStates));
         }
         catch (AzureDevOpsSettingsException ex)
         {
@@ -85,7 +106,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
     {
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false);
+            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, "main", requireRepository: false, options: context.AzureDevOps);
             return await new TrackerImportService(tasks).ImportAsync(ado.WorkItemsIn(iteration), limit, dryRun, ct, ado.Settings.DoneStates).ConfigureAwait(false);
         }
         catch (AzureDevOpsSettingsException ex)
