@@ -26,7 +26,7 @@ public sealed class RedTestSnapshot
 
     public string ContentOf(string path) => _files[Normalize(path)];
 
-    /// <summary>SHA-256 of the content with line endings normalised, as hex.</summary>
+    /// <summary>SHA-256 of the content as <see cref="Comparable"/> gives it, as hex.</summary>
     public string HashOf(string path) => Hash(ContentOf(path));
 
     /// <summary>Reads the given files of a worktree. A path that does not exist is left out.</summary>
@@ -77,7 +77,12 @@ public sealed class RedTestSnapshot
     }
 
     internal static string Hash(string content) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(WithoutByteOrderMark(content).Replace("\r\n", "\n", StringComparison.Ordinal))));
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Comparable(content))));
+
+    // Text as the guard compares it: no byte order mark, LF line endings, no trailing line breaks. git output is read line
+    // by line and always ends with a line break, so a file without one at its end would otherwise count as changed.
+    internal static string Comparable(string content) =>
+        WithoutByteOrderMark(content).Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n');
 
     internal static string WithoutByteOrderMark(string content) => content.Length > 0 && content[0] == '\uFEFF' ? content[1..] : content;
 
