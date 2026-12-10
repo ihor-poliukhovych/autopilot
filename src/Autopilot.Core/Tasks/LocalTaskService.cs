@@ -119,8 +119,71 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
     /// Creates a task. In a local project with <c>tasks.autoGroup</c> on, a title with a Conventional Commits scope puts
     /// it in the group of that name (<see cref="TaskGrouping.PlaceNew"/>). Use <see cref="AddChild"/> to give a parent.
     /// </summary>
-    public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null) =>
-        AutoGroup(Create(RequireTitle(title), body ?? string.Empty, NormalizeLabels(labels), author ?? DefaultAuthor(), null, null, false, HistoryKind.Created, "Task created."));
+    public LocalTask Add(string title, string? body = null, IEnumerable<string>? labels = null, string? author = null)
+    {
+        var text = body ?? string.Empty;
+        var (externalId, url) = IntakeIssueOf(text);
+        return AutoGroup(Create(RequireTitle(title), text, NormalizeLabels(labels), author ?? DefaultAuthor(), externalId, url, false, HistoryKind.Created, "Task created."));
+    }
+
+    // A body that links an issue of the configured intake repository gives the task that issue's external id, so the
+    // intake does not import the same issue again. Unreadable settings, no repository or no link: no external id.
+    private (string? ExternalId, string? Url) IntakeIssueOf(string body)
+    {
+        if (!body.Contains("github.com", StringComparison.OrdinalIgnoreCase)
+            || new ProjectRegistry(workspace).Get(projectKey) is not { } project)
+        {
+            return (null, null);
+        }
+
+        string? repository;
+        try
+        {
+            repository = ConfigLoader.Load(project.RepositoryFolder, workspace.ProjectFolder(project.Key)).Intake.Github.Repository?.Trim();
+        }
+        catch (Exception ex) when (ex is ConfigException or IOException or UnauthorizedAccessException)
+        {
+            return (null, null);
+        }
+
+        if (!GithubIntakeConfig.IsRepository(repository))
+        {
+            return (null, null);
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(body, IssueLinkPattern(repository!, @"(\d+)"),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        var number = match.Success ? match.Groups[1].Value.TrimStart('0') : string.Empty;
+        if (number.Length == 0)
+        {
+            return (null, null);
+        }
+
+        var externalId = $"github:{repository!.ToLowerInvariant()}#{number}";
+        return FindByExternalId(externalId) is not null ? (null, null) : (externalId, $"https://github.com/{repository}/issues/{number}");
+    }
+
+    private static string IssueLinkPattern(string repository, string number) =>
+        @"https://github\.com/" + System.Text.RegularExpressions.Regex.Escape(repository) + "/issues/" + number + @"(?!\d)";
+
+    /// <summary>
+    /// A task without an external id (open or closed) whose body or link field holds the URL of this issue
+    /// (<c>https://github.com/owner/repo/issues/N</c>, any case, with or without a trailing slash), or null.
+    /// A longer number (45 against 453) or another repository does not match.
+    /// </summary>
+    public LocalTask? FindByIssueLink(string repository, int number)
+    {
+        var n = number.ToString(CultureInfo.InvariantCulture);
+        var regex = new System.Text.RegularExpressions.Regex(IssueLinkPattern(repository.Trim(), n),
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        using var connection = workspace.Open();
+        // The SQL filter only narrows the rows (LIKE ignores ASCII case, and _ is a wildcard); the regex decides.
+        var like = $"%github.com/{repository.Trim()}/issues/{n}%";
+        return Db.Query(connection, ReadTask,
+                $"{Select} WHERE project_key = $k AND external_id IS NULL AND (body LIKE $p OR external_url LIKE $p) ORDER BY number",
+                ("$k", projectKey), ("$p", like))
+            .FirstOrDefault(t => regex.IsMatch(t.Body) || (t.ExternalUrl is not null && regex.IsMatch(t.ExternalUrl)));
+    }
 
     internal const string GroupCreatedSummary = "Group created.";
 

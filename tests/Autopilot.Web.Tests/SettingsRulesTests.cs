@@ -54,7 +54,23 @@ public sealed class SettingsRulesTests
         const resetClean = { dirty: m3.dirtySections(), can: rules.canReset(baseRule, d3.baseBranch, null) };
         const moreLabels = rules.rulesOf('access').filter(r => r.more).map(r => r.label);
 
-        console.log(JSON.stringify({ wide, narrow, none, both, otherSection, savedWide, safeOk, askedSafe, declined, accepted, asked,
+        // publisher warning: only local -> remote in Tasks and tracker, and "no" blocks the save
+        const t = src => ({ taskSource: src, ado: {} });
+        const toRemote = rules.riskWarnings('tasks', t('azure-devops'), t('local')).map(w => w.id);
+        const toLocal = rules.riskWarnings('tasks', t('local'), t('azure-devops')).map(w => w.id);
+        const sameSource = rules.riskWarnings('tasks', t('local'), t('local')).map(w => w.id);
+        let askedPub = 0; const askNo = async o => { askedPub++; return false; };
+        const pubBlocked = await rules.confirmGate('tasks', t('azure-devops'), t('local'), askNo);
+        const localOk = await rules.confirmGate('tasks', t('local'), t('azure-devops'), askNo);
+
+        // changed values: label, old and new for each changed path only, Pool and project name included
+        const before = { baseBranch: 'main', writablePaths: ['src/**'], displayName: 'Old', pool: { concurrency: 1, unattended: false } };
+        const after = { baseBranch: 'develop', writablePaths: ['src/**'], displayName: 'New', pool: { concurrency: 3, unattended: false } };
+        const names = { baseBranch: 'Base branch', writablePaths: 'Writable paths', displayName: 'Project name', 'pool.concurrency': 'Agents at once', 'pool.unattended': 'Run without a person' };
+        const changes = rules.changedValues(['displayName', 'baseBranch', 'writablePaths', 'pool.concurrency', 'pool.unattended'], before, after, p => names[p]);
+        const noChanges = rules.changedValues(['baseBranch', 'writablePaths'], before, before, p => names[p]);
+
+        console.log(JSON.stringify({ toRemote, toLocal, sameSource, askedPub, pubBlocked, localOk, changes, noChanges, wide, narrow, none, both, otherSection, savedWide, safeOk, askedSafe, declined, accepted, asked,
           defaultsNoDetect, withDetect, badge, canBefore, canAfterEdit, resetClean, moreLabels, trust: rules.TRUST_DEFAULT }));
         """;
 
@@ -132,6 +148,28 @@ public sealed class SettingsRulesTests
         Assert.Equal(2, r.GetProperty("asked").GetInt32());
         Assert.Contains("confirm", File.ReadAllText(Wwwroot("js/settings.js")));
         Assert.Contains("await confirmGate(id, draft, model.saved(), ask)", File.ReadAllText(Wwwroot("js/settings.js")));
+    }
+
+    [Fact]
+    public void Changing_the_publisher_from_local_to_a_remote_warns_that_drafts_leave_this_computer_and_asks_a_confirm()
+    {
+        if (RunNode() is not { } r) return;
+        Assert.Equal(["publisher-remote"], Strings(r.GetProperty("toRemote")));
+        Assert.Empty(Strings(r.GetProperty("toLocal")));
+        Assert.Empty(Strings(r.GetProperty("sameSource")));
+        Assert.False(r.GetProperty("pubBlocked").GetBoolean()); // no is no save
+        Assert.Equal(1, r.GetProperty("askedPub").GetInt32()); // only the local-to-remote change asked
+        Assert.True(r.GetProperty("localOk").GetBoolean());
+    }
+
+    [Fact]
+    public void After_a_save_the_list_names_every_changed_value_with_its_label_and_old_and_new_value_and_only_those()
+    {
+        if (RunNode() is not { } r) return;
+        var changes = r.GetProperty("changes").EnumerateArray().Select(c =>
+            $"{c.GetProperty("label").GetString()}|{c.GetProperty("old").GetString()}|{c.GetProperty("new").GetString()}").ToArray();
+        Assert.Equal(["Project name|Old|New", "Base branch|main|develop", "Agents at once|1|3"], changes);
+        Assert.Equal(0, r.GetProperty("noChanges").GetArrayLength());
     }
 
     [Fact]

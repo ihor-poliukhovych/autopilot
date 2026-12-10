@@ -42,13 +42,26 @@ public sealed record AdoWorkItem(int Id, int Rev, IReadOnlyDictionary<string, Js
 
 public sealed record AdoProject(string Id, string Name);
 
-/// <summary>The signed-in user. <paramref name="UniqueName"/> is the account (usually an address) and can be missing for an app identity.</summary>
-public sealed record AdoIdentity(string DisplayName, string? UniqueName)
+/// <summary>
+/// The signed-in user. <paramref name="UniqueName"/> is the account (usually an address) and can be missing for an app identity.
+/// <paramref name="Descriptor"/> tells a person (<c>aad.</c>, <c>msa.</c>, <c>win.</c>) from a service principal (<c>aadsp.</c>) or a service identity (<c>svc.</c>).
+/// </summary>
+public sealed record AdoIdentity(string DisplayName, string? UniqueName, string? Descriptor = null)
 {
     /// <summary>What a WIQL query compares <c>System.AssignedTo</c> with.</summary>
     public string QueryValue => UniqueName ?? DisplayName;
 
     public string SignedInText => UniqueName is null ? $"Signed in as {DisplayName}" : $"Signed in as {DisplayName} ({UniqueName})";
+
+    /// <summary>The name and the account, for advice text.</summary>
+    public string Label => UniqueName is null ? DisplayName : $"{DisplayName} ({UniqueName})";
+
+    /// <summary>True only when the descriptor says a person; an unknown descriptor is not treated as a person.</summary>
+    public bool IsPerson =>
+        Descriptor is { } d
+        && (d.StartsWith("aad.", StringComparison.OrdinalIgnoreCase)
+            || d.StartsWith("msa.", StringComparison.OrdinalIgnoreCase)
+            || d.StartsWith("win.", StringComparison.OrdinalIgnoreCase));
 }
 
 public sealed record AdoRepository(string Id, string Name, string ProjectId, string? WebUrl, string? RemoteUrl, string? DefaultBranch);

@@ -25,7 +25,23 @@ public static class ConfigLoader
     public static bool Exists(string projectRoot, string? dataFolder = null) => File.Exists(ConfigPath(projectRoot, dataFolder));
 
     /// <summary>Loads the project's config. Throws <see cref="ConfigException"/> with a readable message.</summary>
-    public static AutopilotConfig Load(string projectRoot, string? dataFolder = null) => LoadFile(ConfigPath(projectRoot, dataFolder));
+    public static AutopilotConfig Load(string projectRoot, string? dataFolder = null) =>
+        WithTrackedRemote(LoadFile(ConfigPath(projectRoot, dataFolder)), projectRoot);
+
+    /// <summary>
+    /// Reads the remote the base branch tracks from the repository at <paramref name="projectRoot"/>, unless the file or a
+    /// module already names a remote (ADR 0145). The value is never written back.
+    /// </summary>
+    public static AutopilotConfig WithTrackedRemote(AutopilotConfig config, string projectRoot)
+    {
+        if (config.RemoteSetting is not null || config.TrackedRemote is not null
+            || config.Modules.WorkItems.Settings.ContainsKey("remote") || config.Modules.Publisher.Settings.ContainsKey("remote"))
+        {
+            return config;
+        }
+
+        return Git.TrackedRemote.Read(projectRoot, config.BaseBranch) is { } tracked ? config with { TrackedRemote = tracked } : config;
+    }
 
     public static AutopilotConfig LoadFile(string path)
     {
@@ -137,7 +153,7 @@ public static class ConfigLoader
         var problems = new List<string>();
         ValidateRelated(config, ownKey, knownProjects, problems);
 
-        if (string.IsNullOrWhiteSpace(config.Remote) || config.Remote.StartsWith('-'))
+        if (config.RemoteSetting is not null && string.IsNullOrWhiteSpace(config.RemoteSetting) || config.Remote.StartsWith('-'))
         {
             problems.Add("remote must be the name of a git remote, for example \"origin\".");
         }
