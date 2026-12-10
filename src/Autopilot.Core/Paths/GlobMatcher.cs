@@ -34,7 +34,12 @@ public static class GlobMatcher
         return path;
     }
 
-    /// <summary>True when the project-relative path matches any of the glob patterns (case-insensitive).</summary>
+    /// <summary>
+    /// True when the project-relative path matches the glob patterns (case-insensitive). A pattern starting with "!" takes
+    /// matches back: the last pattern that matches the path decides, so a later include wins over an earlier "!" pattern
+    /// (for example <c>**/*Auth*.cs</c>, <c>!**/*Author*.cs</c>, <c>**/*Authority*.cs</c>). A list without "!" patterns
+    /// is true when any pattern matches.
+    /// </summary>
     public static bool IsMatch(string relativePath, IEnumerable<string> patterns)
     {
         ArgumentNullException.ThrowIfNull(relativePath);
@@ -46,18 +51,38 @@ public static class GlobMatcher
             return false;
         }
 
+        var list = patterns.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()).ToList();
+        if (list.Count == 0)
+        {
+            return false;
+        }
+
+        if (!list.Any(p => p.StartsWith('!')))
+        {
+            return Matches(path, list);
+        }
+
+        var result = false;
+        foreach (var pattern in list)
+        {
+            var negated = pattern.StartsWith('!');
+            var glob = negated ? pattern[1..].Trim() : pattern;
+            if (glob.Length > 0 && Matches(path, [glob]))
+            {
+                result = !negated;
+            }
+        }
+
+        return result;
+    }
+
+    private static bool Matches(string path, IReadOnlyList<string> patterns)
+    {
         var matcher = new Matcher(StringComparison.OrdinalIgnoreCase);
-        var any = false;
         foreach (var raw in patterns)
         {
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                continue;
-            }
-
-            var pattern = Normalize(raw.Trim());
+            var pattern = Normalize(raw);
             matcher.AddInclude(pattern);
-            any = true;
 
             // "**/x" must also match "x" at the project root.
             while (pattern.StartsWith("**/", StringComparison.Ordinal))
@@ -70,6 +95,6 @@ public static class GlobMatcher
             }
         }
 
-        return any && matcher.Match(path).HasMatches;
+        return matcher.Match(path).HasMatches;
     }
 }

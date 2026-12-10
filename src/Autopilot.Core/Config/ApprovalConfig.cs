@@ -58,7 +58,9 @@ public sealed record ApprovalTierRule
                 // The policy file and the gate rules: always the most sensitive tier.
                 ".autopilot/**", "**/autopilot.json", "src/Autopilot.Core/Gate/**", "**/MergeGate*.cs",
                 "**/*Billing*/**", "**/*Billing*.*", "**/*Payment*/**", "**/*Payment*.*", "**/*Charge*.*",
-                "**/*Auth*/**", "**/*Auth*.*", "**/*Security*/**", "**/*Security*.*",
+                "**/*Auth*/**", "!**/*Author*/**", "**/*Authorit*/**", "**/*Authoriz*/**", "**/*Authoris*/**",
+                "**/*Auth*.*", "!**/*Author*.*", "**/*Authorit*.*", "**/*Authoriz*.*", "**/*Authoris*.*",
+                "**/*Security*/**", "**/*Security*.*",
                 "**/*Secret*/**", "**/*Secret*.*", "**/.env*",
                 "**/migrations/**", "**/Migrations/**", "**/*Migration*.*",
                 "**/contracts/**", "**/openapi*.*", "**/*.proto",

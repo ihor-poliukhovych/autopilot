@@ -90,7 +90,10 @@ public sealed record AutopilotConfig
     /// </summary>
     public IReadOnlyList<string> RiskPaths { get; init; } =
     [
-        "**/*Auth*/**", "**/*Auth*.cs", "**/*Security*/**", "**/*Security*.cs",
+        // Authentication code. "Auth" inside "Author" (AuthorSearch.cs) is not authentication; Authority and Authorization are.
+        "**/*Auth*/**", "!**/*Author*/**", "**/*Authorit*/**", "**/*Authoriz*/**", "**/*Authoris*/**",
+        "**/*Auth*.cs", "!**/*Author*.cs", "**/*Authorit*.cs", "**/*Authoriz*.cs", "**/*Authoris*.cs",
+        "**/*Security*/**", "**/*Security*.cs",
         "**/appsettings*.json", "**/*.csproj", "**/Directory.Build.*", "**/Directory.Packages.props",
         "**/*.props", "**/*.targets",
     ];

@@ -58,7 +58,8 @@ Open `.autopilot/autopilot.json` and check at least:
 - `context`: your project's rules for agents (see the next section).
 - `riskPaths`: files the agent may never change and that always go to a person,
   for example auth code, settings files, project and package files. The defaults
-  cover common .NET files; add your own.
+  cover common .NET files; add your own. A pattern starting with `!` takes matches back (the last matching
+  pattern wins; see ADR 0142): the auth default skips `Author*` files.
 - `gate`: limits on files and lines per change.
 - `commitStyle`: how the agent words its commits and the draft pull request title.
   `"conventional"` (the default) writes `type(scope): subject`, so a commit-msg hook that
