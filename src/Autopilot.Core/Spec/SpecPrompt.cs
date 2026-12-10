@@ -23,17 +23,13 @@ public static class SpecPrompt
             text.AppendLine();
         }
 
-        if (item.Images is { Count: > 0 })
+        if (item.Images is { Count: > 0 } || item.UnreadImages is { Count: > 0 })
         {
             text.AppendLine("## Images of this task");
             text.AppendLine();
             text.AppendLine("Open each file with the Read tool before you decide anything. They are outside the worktree: only read them.");
             text.AppendLine();
-            foreach (var image in item.Images)
-            {
-                text.AppendLine($"- `attachment:{image.Name}` is the file `{image.Path}`");
-            }
-
+            PromptLibrary.AppendImageList(text, item.Images, item.UnreadImages);
             text.AppendLine();
         }
 

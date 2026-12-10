@@ -10,6 +10,9 @@ public sealed class PoolNotesWorkItemSource(IWorkItemSource inner, PoolStateStor
 {
     public const string Marker = "\n\n--- Notes for the next attempt (pool master) ---\n";
 
+    /// <summary>The wrapped source, for what only it can do (reading the tracker's images).</summary>
+    public IWorkItemSource Inner => inner;
+
     public async Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) =>
         await inner.ListOpenAsync(ct).ConfigureAwait(false);
 

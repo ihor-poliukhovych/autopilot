@@ -78,6 +78,7 @@ public sealed partial class AutopilotPipeline
             return Failed(item.Id, item.Title, ContextMissingMessage(context));
         }
 
+        item = await WithTrackerImagesAsync(item, item.Id, ct).ConfigureAwait(false);
         var triage = await _triageStore.LoadAsync(item.Id, ct).ConfigureAwait(false);
         var access = InvestigateAccess.Resolve(_config.Investigate, _projectRoot);
         var prompt = Prompts.PromptLibrary.InvestigatePrompt(item, access.PromptSection(), context, triage?.Kind == TaskKind.Investigate ? triage.Reason : null);

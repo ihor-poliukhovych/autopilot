@@ -380,6 +380,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         // A task whose investigation derived an agent-ready change gets that brief added to the text it implements (ADR 0133).
         item = InvestigationStore.WithBrief(item, await InvestigationStore.LoadAsync(_projectRoot, item.Id, options.DataFolder, ct).ConfigureAwait(false));
         var id = item.Id;
+        item = await WithTrackerImagesAsync(item, id, ct).ConfigureAwait(false);
 
         // The steps of the project's chosen pipeline; only that definition is checked.
         List<(IPipelineStep Step, PipelineStep Definition)> steps;
@@ -1199,6 +1200,11 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return new RunSummary(triage, implemented, skipped);
     }
 
+    // The images of a tracker item, saved in the run folder of the task whose agents open them.
+    private Task<WorkItem> WithTrackerImagesAsync(WorkItem item, string runId, CancellationToken ct) =>
+        TrackerItemImages.FillAsync(item, options.WorkItems,
+            Path.Combine(ProjectPaths.RunFolder(_projectRoot, runId, options.DataFolder), TrackerItemImages.FolderName), ct);
+
     // The depends-on labels of the item (the same reading the pool uses) and whether each task is already in the base commit:
     // its task branch is an ancestor of it, or a merge commit for the task is in its history.
     private async Task<IReadOnlyList<PromptLibrary.TriageDependency>> ReadDependenciesAsync(WorkItem item, string baseCommit, CancellationToken ct)
@@ -1216,6 +1222,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 try
                 {
                     dependency = await options.WorkItems.GetAsync(id, ct).ConfigureAwait(false);
+                    dependency = dependency is null ? null : await WithTrackerImagesAsync(dependency, item.Id, ct).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -1223,7 +1230,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 }
             }
 
-            found.Add(new PromptLibrary.TriageDependency(id, merged, dependency?.Title, dependency?.Body, dependency?.Images));
+            found.Add(new PromptLibrary.TriageDependency(id, merged, dependency?.Title, dependency?.Body, dependency?.Images, dependency?.UnreadImages));
         }
 
         return found;
@@ -1267,6 +1274,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new TriageItemResult(item.Id, item.Title, needs, null);
         }
 
+        item = await WithTrackerImagesAsync(item, item.Id, ct).ConfigureAwait(false);
         var answered = EarlierAnswers.Answered(ReadEarlierQuestions(item.Id));
         // ADR 0056: a change for an earlier text of this item passed the gate. Triage is shown that text and says whether
         // this one asks for the same scope; only then the next attempt is a delta attempt on the gated head.
