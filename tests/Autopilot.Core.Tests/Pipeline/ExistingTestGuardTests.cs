@@ -47,6 +47,24 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void A_file_whose_base_version_has_a_byte_order_mark_passes_when_unchanged()
+    {
+        var folder = Worktree(null);
+        try
+        {
+            // git returns the mark as the first character; the worktree file is the same bytes, read back without it.
+            File.WriteAllText(Path.Combine(folder, OldPath), OldText.Replace("\n", "\r\n", StringComparison.Ordinal), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+            var check = RedTestGuard.CheckExisting(new RedTestSnapshot([new(OldPath, "\uFEFF" + OldText)]), folder, []);
+
+            Assert.True(check.Passed, string.Join("; ", check.Findings.Select(f => f.Message)));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
     public void A_deleted_existing_test_file_fails_and_names_the_file()
     {
         var check = Check(null);
