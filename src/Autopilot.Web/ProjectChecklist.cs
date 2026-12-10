@@ -317,8 +317,17 @@ public static class ProjectChecklist
             return (false, $"The project config has a problem: {configProblem}");
         }
 
-        return SetupWarning.ActiveTask(scope.Workspace, scope.Project) is { } task
-            ? (false, $"Build and test do not pass yet (task #{task}). Run \"autopilot doctor\" after it is merged.")
-            : (true, "The project config is valid and no build and test warning is on.");
+        if (SetupWarning.ActiveTask(scope.Workspace, scope.Project) is { } task)
+        {
+            return (false, $"Build and test do not pass yet (task #{task}). Run \"autopilot doctor\" after it is merged.");
+        }
+
+        // Task 968: the item is green only when the last saved doctor run had no failed checks.
+        return DoctorLastRun.Load(scope.Workspace, scope.Project.Key) switch
+        {
+            null => (false, "Doctor has not run yet. Run \"autopilot doctor\" for this project."),
+            { Failed: > 0 } run => (false, $"The last doctor run ({run.At:u}) had {run.Failed} failed check(s). Fix them and run \"autopilot doctor\" again."),
+            var run => (true, $"The last doctor run ({run.At:u}) had no failed checks."),
+        };
     }
 }

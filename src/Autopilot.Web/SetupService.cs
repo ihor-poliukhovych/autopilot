@@ -449,6 +449,11 @@ public sealed partial class SetupService(WebUiOptions options)
 
         var registry = new ProjectRegistry(options.Workspace);
         var problems = new List<string>(SecretProblems(draft));
+        if (draft.PublisherProblem(new AutopilotConfig()) is { } publisherProblem)
+        {
+            problems.Add(publisherProblem);
+        }
+
         var config = draft.ApplyTo(new AutopilotConfig());
         problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));
@@ -533,6 +538,11 @@ public sealed partial class SetupService(WebUiOptions options)
         var problems = new List<string>(SecretProblems(draft));
         var current = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder);
         problems.AddRange(GateLimitProblems(draft, current.Gate));
+        if (draft.PublisherProblem(current) is { } publisherProblem)
+        {
+            problems.Add(publisherProblem);
+        }
+
         var config = draft.ApplyTo(current);
         problems.AddRange(ModelProblems(config));
         problems.AddRange(ConfigLoader.Validate(config));

@@ -15,7 +15,7 @@ public static partial class ProjectAnalyzer
 {
     private static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(30);
 
-    public static async Task<ProjectAnalysis> AnalyzeAsync(string folder, CancellationToken ct = default, string remote = "origin")
+    public static async Task<ProjectAnalysis> AnalyzeAsync(string folder, CancellationToken ct = default, string? remote = null)
     {
         if (string.IsNullOrWhiteSpace(folder))
         {
@@ -33,8 +33,12 @@ public static partial class ProjectAnalyzer
         var isGit = gitRoot is not null;
         var remotes = isGit ? await ReadRemotesAsync(root, ct).ConfigureAwait(false) : [];
         var gitAuthor = isGit ? await ReadGitAuthorAsync(root, ct).ConfigureAwait(false) : null;
-        var (baseBranch, candidates) = isGit ? await ChooseBaseBranchAsync(root, ct).ConfigureAwait(false) : (new Detected("main", "This folder is not a git repository, so there is no branch yet; main is the usual name", Confidence.Low), []);
+        // ADR 0145: the remote of the analysis is the one given, else the one the base branch tracks, else origin, else the only remote.
+        var fallbackRemote = remote ?? remotes.FirstOrDefault()?.Name ?? "origin";
+        var (baseBranch, candidates) = isGit ? await ChooseBaseBranchAsync(root, fallbackRemote, ct).ConfigureAwait(false) : (new Detected("main", "This folder is not a git repository, so there is no branch yet; main is the usual name", Confidence.Low), []);
 
+        var tracked = isGit && remote is null ? TrackedRemote.Read(root, baseBranch.Value) : null;
+        remote = tracked is not null && remotes.Any(r => r.Name == tracked) ? tracked : fallbackRemote;
         var (index, readFrom) = isGit ? await IndexAsync(root, baseBranch.Value, remote, warnings, ct).ConfigureAwait(false) : (FolderIndex.Build(root), null);
         if (index.Truncated)
         {
@@ -111,6 +115,7 @@ public static partial class ProjectAnalyzer
             IsGitRepository = isGit,
             GitRoot = gitRoot,
             Remotes = remotes,
+            Remote = remote,
             GitAuthor = gitAuthor,
             BaseBranch = baseBranch,
             BaseBranchCandidates = candidates,
@@ -234,7 +239,7 @@ public static partial class ProjectAnalyzer
         return [.. remotes.OrderBy(r => r.Name == "origin" ? 0 : 1).ThenBy(r => r.Name, StringComparer.Ordinal)];
     }
 
-    private static async Task<(Detected Branch, IReadOnlyList<string> Candidates)> ChooseBaseBranchAsync(string root, CancellationToken ct)
+    private static async Task<(Detected Branch, IReadOnlyList<string> Candidates)> ChooseBaseBranchAsync(string root, string defaultRemote, CancellationToken ct)
     {
         var refs = await RunGitAsync(root, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"], ct).ConfigureAwait(false);
         var local = new HashSet<string>(StringComparer.Ordinal);
@@ -262,8 +267,8 @@ public static partial class ProjectAnalyzer
         var all = new HashSet<string>(local, StringComparer.Ordinal);
         all.UnionWith(remote);
 
-        var head = await RunGitAsync(root, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], ct).ConfigureAwait(false);
-        var originHead = head.Succeeded && head.StandardOutput.Trim().StartsWith("origin/", StringComparison.Ordinal) ? head.StandardOutput.Trim()["origin/".Length..] : null;
+        var head = await RunGitAsync(root, ["symbolic-ref", "--quiet", "--short", $"refs/remotes/{defaultRemote}/HEAD"], ct).ConfigureAwait(false);
+        var originHead = head.Succeeded && head.StandardOutput.Trim().StartsWith(defaultRemote + "/", StringComparison.Ordinal) ? head.StandardOutput.Trim()[(defaultRemote.Length + 1)..] : null;
         var current = await new GitClient(root).GetCurrentBranchAsync(ct).ConfigureAwait(false);
 
         var candidates = new List<string>();
@@ -289,7 +294,7 @@ public static partial class ProjectAnalyzer
         Add(current);
 
         string Where(string name) => local.Contains(name) ? "branch" : "remote branch";
-        string Ref(string name) => remote.Contains(name) ? $"origin/{name}" : name;
+        string Ref(string name) => remote.Contains(name) ? $"{defaultRemote}/{name}" : name;
 
         // Long-lived branches next to the default one: a team may integrate into develop while origin/HEAD is a release branch.
         var longLived = candidates.Where(c => LongLivedNames.Contains(c, StringComparer.Ordinal) || c == originHead).ToList();
@@ -322,7 +327,7 @@ public static partial class ProjectAnalyzer
 
         // A rules document of the repository that names the base branch wins: it is what the team wrote down.
         var docRef = originHead is not null ? Ref(originHead) : candidates.Count > 0 ? Ref(candidates[0]) : null;
-        if (docRef is not null && await BaseFromRulesAsync(root, docRef, all, ct).ConfigureAwait(false) is { } fromDoc)
+        if (docRef is not null && await BaseFromRulesAsync(root, docRef, all, defaultRemote, ct).ConfigureAwait(false) is { } fromDoc)
         {
             if (!candidates.Contains(fromDoc.Branch))
             {
@@ -338,10 +343,10 @@ public static partial class ProjectAnalyzer
             var busiest = merges.Where(m => m.Key != originHead).OrderByDescending(m => m.Value).FirstOrDefault();
             if (busiest.Key is not null && busiest.Value >= 3 && busiest.Value > 2 * merges.GetValueOrDefault(originHead))
             {
-                return (Choose(busiest.Key, $"{busiest.Key} has {busiest.Value} merges in 90 days, more than origin/HEAD ({originHead})", Confidence.Medium), candidates);
+                return (Choose(busiest.Key, $"{busiest.Key} has {busiest.Value} merges in 90 days, more than {defaultRemote}/HEAD ({originHead})", Confidence.Medium), candidates);
             }
 
-            return (Choose(originHead, $"origin/HEAD points to {originHead}", Confidence.High), candidates);
+            return (Choose(originHead, $"{defaultRemote}/HEAD points to {originHead}", Confidence.High), candidates);
         }
 
         foreach (var name in new[] { "main", "master" })
@@ -381,7 +386,7 @@ public static partial class ProjectAnalyzer
     private static readonly string[] RuleDocuments = ["CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", ".github/CONTRIBUTING.md", "docs/CONTRIBUTING.md", ".github/pull_request_template.md", "README.md"];
 
     /// <summary>The first existing branch a rules document names as the one to branch from or open pull requests into.</summary>
-    private static async Task<(string Branch, string File, string Quote)?> BaseFromRulesAsync(string root, string revision, HashSet<string> branches, CancellationToken ct)
+    private static async Task<(string Branch, string File, string Quote)?> BaseFromRulesAsync(string root, string revision, HashSet<string> branches, string remote, CancellationToken ct)
     {
         foreach (var file in RuleDocuments)
         {
@@ -394,9 +399,9 @@ public static partial class ProjectAnalyzer
             foreach (Match match in BaseSentence().Matches(shown.StandardOutput))
             {
                 var name = match.Groups["name"].Value.TrimEnd('.', ',', ';', ':', ')');
-                if (name.StartsWith("origin/", StringComparison.Ordinal))
+                if (name.StartsWith(remote + "/", StringComparison.Ordinal))
                 {
-                    name = name["origin/".Length..];
+                    name = name[(remote.Length + 1)..];
                 }
 
                 if (branches.Contains(name))

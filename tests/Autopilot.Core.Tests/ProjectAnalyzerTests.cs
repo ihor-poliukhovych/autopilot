@@ -540,6 +540,28 @@ public sealed class ProjectAnalyzerTests
     }
 
     [Fact]
+    public async Task A_base_branch_that_tracks_another_remote_saves_that_remote_and_origin_is_not_written()
+    {
+        using var folder = new AnalyzerFolder("checkout");
+        var repo = folder.Repository();
+        repo.Git("remote", "add", "origin", "https://example.invalid/other.git");
+        repo.Git("remote", "add", "upstream", "https://example.invalid/shop.git");
+        repo.Git("config", "branch.main.remote", "upstream");
+
+        var tracked = await folder.AnalyzeAsync();
+        Assert.Equal("upstream", tracked.Remote);
+        Assert.Equal("upstream", AnalysisApplier.ToConfig(tracked).RemoteSetting);
+        Assert.Contains("\"remote\": \"upstream\"", ConfigLoader.Serialize(AnalysisApplier.ToConfig(tracked)), StringComparison.Ordinal);
+
+        // No tracking: origin, and nothing is written for it.
+        repo.Git("config", "--unset", "branch.main.remote");
+        var untracked = await folder.AnalyzeAsync();
+        Assert.Equal("origin", untracked.Remote);
+        Assert.Null(AnalysisApplier.ToConfig(untracked).RemoteSetting);
+        Assert.DoesNotContain("\"remote\"", ConfigLoader.Serialize(AnalysisApplier.ToConfig(untracked)), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_github_remote_suggests_local_tasks_and_names_the_project_after_the_repository()
     {
         using var folder = new AnalyzerFolder("checkout");

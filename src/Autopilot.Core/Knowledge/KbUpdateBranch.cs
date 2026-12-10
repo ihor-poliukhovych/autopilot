@@ -51,7 +51,9 @@ public sealed record KbUpdateOutcome(string Mode, string? Branch, int? Number, s
 /// </summary>
 public sealed class KbUpdateBranch(string repositoryFolder, string dataFolder, AutopilotConfig config, IKbPullRequests? publisher)
 {
-    public const string Remote = "origin";
+    /// <summary>The project's remote (ADR 0145), not a fixed "origin".</summary>
+    private string Remote => config.Remote;
+
     public const string StateFile = "kb-updates.json";
     private const string Subject = "Knowledge base updates";
 

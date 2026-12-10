@@ -14,8 +14,35 @@ public sealed record AutopilotConfig
     /// <summary>Branch that agent branches start from and that draft PRs target.</summary>
     public string BaseBranch { get; init; } = "main";
 
-    /// <summary>Git remote that the base branch is compared with and published to. Default "origin".</summary>
-    public string Remote { get; init; } = "origin";
+    private readonly string? _remote;
+
+    /// <summary>
+    /// The top-level <c>remote</c> of the file: only what a person set. Null is not written (ADR 0145), so a save never
+    /// makes up a remote. <see cref="Remote"/> is the one to use.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonPropertyName("remote")]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RemoteSetting { get => _remote; init => _remote = value; }
+
+    /// <summary>The remote the base branch tracks (<c>branch.&lt;base&gt;.remote</c>), read from the repository by the loader. Never written.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? TrackedRemote { get; init; }
+
+    /// <summary>
+    /// The git remote that the base branch is compared with and published to. In order: the file's <c>remote</c>, the
+    /// <c>remote</c> of the work item or publisher module, the remote the base branch tracks, then "origin" (ADR 0145).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Remote
+    {
+        get => Clean(_remote) ?? Clean(ModuleRemote(Modules.WorkItems)) ?? Clean(ModuleRemote(Modules.Publisher)) ?? Clean(TrackedRemote) ?? "origin";
+        init => _remote = value;
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static string? ModuleRemote(ModuleConfig? module) =>
+        module?.Settings is { } settings && settings.TryGetValue("remote", out var remote) ? remote : null;
 
     /// <summary>
     /// Fetch <c>&lt;remote&gt;/&lt;baseBranch&gt;</c> (<c>git fetch &lt;remote&gt; &lt;base&gt;</c>) before triage, implement and a pool

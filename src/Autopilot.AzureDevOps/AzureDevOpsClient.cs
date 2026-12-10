@@ -263,7 +263,7 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
         string? Property(string property) =>
             user.TryGetProperty("properties", out var properties) && properties.ValueKind == JsonValueKind.Object
             && properties.TryGetProperty(property, out var value) && String(value, "$value") is { Length: > 0 } text ? text : null;
-        return new AdoIdentity(name, Property("Account") ?? Property("Mail"));
+        return new AdoIdentity(name, Property("Account") ?? Property("Mail"), String(user, "subjectDescriptor"));
     }
 
     public async Task<AdoProject> GetProjectAsync(CancellationToken ct)
