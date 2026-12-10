@@ -196,6 +196,24 @@ public sealed class NeedsAndPoolSettingsTests
     }
 
     [Fact]
+    public async Task Save_and_continue_starts_no_triage_when_the_triage_lock_of_the_task_is_held_but_still_saves_and_queues()
+    {
+        await using var ui = await WithTasksAsync();
+        ui.AliveProcesses.Add(4242);
+        using var held = new Autopilot.Core.Pool.TaskRunLock(ui.Workspace, _ => true, () => 4242).AcquireTriage("demo", "1", "triage");
+
+        var (status, result) = await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Go ahead." });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.True(result.GetProperty("inPool").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("triageJob").ValueKind);
+        Assert.StartsWith("Triage of #1 is already running (process 4242)", result.GetProperty("note").GetString(), StringComparison.Ordinal);
+        Assert.Empty(ui.Launcher.Launched);
+        var (_, pool) = await ui.GetAsync(Pool);
+        Assert.Equal("1", Assert.Single(pool.EnumerateArray()).GetProperty("id").GetString());
+    }
+
+    [Fact]
     public async Task Save_and_continue_refuses_an_empty_answer_and_changes_nothing()
     {
         await using var ui = await WithTasksAsync();

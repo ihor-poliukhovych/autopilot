@@ -177,11 +177,13 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
           const result = await post(path + 'answer-and-continue', index === null ? { text } : { text, option: index + 1 });
           writeDraft(key, item.id, ''); note.value = ''; chosen = null;
           toast('Answer saved. The task is in the pool.');
-          if (result.note) toast(result.note, true);
+          // A triage of this very task already runs: it ends on its own, so neither a red toast nor a second triage.
+          const sameRunning = !result.triageJob?.isActive && !!result.note && result.note.startsWith(`Triage of #${item.id} is already running`);
+          if (result.note) toast(result.note, !sameRunning);
           await refreshCard(item.id);
           working = false; paintButtons();
           if (result.triageJob?.isActive) await followTriage(result.triageJob);
-          else if (result.note) await triageLater();
+          else if (result.note && !sameRunning) await triageLater();
           return;
         }
         await post(path + 'answer', { text });

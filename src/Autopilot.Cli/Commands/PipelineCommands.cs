@@ -142,6 +142,12 @@ public static class PipelineCommands
                 var results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
                 await PrintTriageAsync(log, results).ConfigureAwait(false);
                 var errors = results.Where(r => !r.Succeeded).Select(r => r.Error).ToList();
+                if (itemId is not null && errors.Count > 0 && errors.All(e => e is not null && e.Contains(LockHeldText, StringComparison.Ordinal)))
+                {
+                    // Another process triages this task right now: wait for it instead of failing on its lock.
+                    return await JoinRunningTriageAsync(new TaskRunLock(workspace, context.IsProcessAlive), jobs, jobId, project.Key, itemId, log, context.JoinPollInterval ?? TimeSpan.FromSeconds(2), ct).ConfigureAwait(false);
+                }
+
                 jobs.Finish(jobId, errors.Count == 0 ? JobStatus.Succeeded : JobStatus.Failed, errors.Count == 0 ? "Triage done." : string.Join(' ', errors));
                 return errors.Count == 0 ? ExitCodes.Ok : ExitCodes.Failure;
             }, onIntegrationBranch: true).ConfigureAwait(false);
@@ -161,6 +167,41 @@ public static class PipelineCommands
             jobs.Finish(jobId, JobStatus.Failed, ex.Message);
             return ExitCodes.Failure;
         }
+    }
+
+    private const string LockHeldText = "already being worked on";
+
+    /// <summary>
+    /// The task's triage is run by another process: waits until it ends and finishes the job Succeeded without
+    /// triaging again. Fails plainly when the other triage outlasts the triage timeout.
+    /// </summary>
+    private static async Task<int> JoinRunningTriageAsync(TaskRunLock locks, JobService jobs, string jobId, string projectKey, string itemId, TextWriter log, TimeSpan poll, CancellationToken ct)
+    {
+        var timeout = TimeSpan.FromMinutes(RoleConfig.DefaultTimeoutMinutes(AgentRole.Triage));
+        var started = DateTimeOffset.UtcNow;
+        var first = locks.TriageHolder(projectKey, itemId);
+        var pid = first?.Pid;
+        while (locks.TriageHolder(projectKey, itemId) is { } holder)
+        {
+            pid = holder.Pid;
+            jobs.SetStep(jobId, $"Waiting for the triage already running (process {holder.Pid})");
+            if (DateTimeOffset.UtcNow - started > timeout)
+            {
+                var message = $"The other triage of #{itemId} did not end in time.";
+                await log.WriteLineAsync(message).ConfigureAwait(false);
+                jobs.Finish(jobId, JobStatus.Failed, message);
+                return ExitCodes.Failure;
+            }
+
+            await Task.Delay(poll, ct).ConfigureAwait(false);
+        }
+
+        var done = pid is { } p
+            ? $"Joined the triage that was already running (process {p})."
+            : "Joined the triage that was already running.";
+        await log.WriteLineAsync(done).ConfigureAwait(false);
+        jobs.Finish(jobId, JobStatus.Succeeded, done);
+        return ExitCodes.Ok;
     }
 
     public static Command CreateImplement(ProjectOptions projectOption, CliContext context)

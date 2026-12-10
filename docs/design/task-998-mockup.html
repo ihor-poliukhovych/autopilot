@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 998 · Save and continue starts one triage</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (docs/ui-tokens.md). */
+.light {
+  --page:#faf9f8; --surface:#ffffff; --raised:#f3f2f1; --log:#f3f2f1; --line:#e1dfdd; --line-soft:#edebe9;
+  --text:#201f1e; --muted:#605e5c; --faint:#6f6d6b; --blue:#0078d4; --blue-hover:#106ebe; --link:#0062ad;
+  --green:#107c10; --amber:#c87d0a; --amber-text:#8a5300; --red:#c4314b; --violet:#8764b8; --unlit:#c8c6c4; --track:#c8c6c4;
+  --q-bg:#fdf3e1; --sel:rgba(0,120,212,.08);
+  --green-soft:color-mix(in srgb, var(--green) 12%, transparent); --red-soft:color-mix(in srgb, var(--red) 12%, transparent);
+  --amber-soft:color-mix(in srgb, var(--amber) 14%, transparent); --blue-soft:color-mix(in srgb, var(--blue) 12%, transparent);
+  --pop:0 8px 24px rgba(0,0,0,.14);
+}
+.dark {
+  --page:#1e1e1e; --surface:#252423; --raised:#2d2c2b; --log:#1b1a19; --line:#3b3a39; --line-soft:#323130;
+  --text:#f3f2f1; --muted:#c8c6c4; --faint:#a19f9d; --blue:#4fa3e3; --blue-hover:#72b6ea; --link:#4fa3e3;
+  --green:#54b054; --amber:#f1a940; --amber-text:#f1a940; --red:#e05a52; --violet:#b4a0e5; --unlit:#605e5c; --track:#605e5c;
+  --q-bg:#3a3226; --sel:rgba(79,163,227,.10);
+  --green-soft:color-mix(in srgb, var(--green) 16%, transparent); --red-soft:color-mix(in srgb, var(--red) 16%, transparent);
+  --amber-soft:color-mix(in srgb, var(--amber) 16%, transparent); --blue-soft:color-mix(in srgb, var(--blue) 16%, transparent);
+  --pop:0 8px 24px rgba(0,0,0,.5);
+}
+:root { --sans: Overpass, "Segoe UI", system-ui, sans-serif; --mono: "Overpass Mono", Consolas, monospace;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --radius-sm:6px; --radius:8px; --fs-sm:12px; --fs-xs:10.5px; --h-control:32px; }
+* { box-sizing: border-box; }
+body { margin:0; font: 14px/1.45 var(--sans); background:#8a8886; }
+.doc { padding: 20px; display:grid; gap: 20px; }
+.doc > h1 { margin:0; font-size:18px; color:#fff; }
+.theme { background: var(--page); color: var(--text); padding: 16px; border-radius: 10px; display:grid; gap: 14px; }
+.theme > h2 { margin:0; font-size:13px; text-transform:uppercase; letter-spacing:.05em; color: var(--muted); }
+.row2 { display:grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+.frame { background: var(--surface); border:1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+.frame > .cap { font: 600 11px/1.3 var(--mono); color: var(--faint); margin: 0 0 8px; }
+.phone { width: 375px; max-width: 100%; }
+.phone .frame { padding: 10px; }
+.muted { color: var(--muted); } .small { font-size: var(--fs-sm); } .mono { font-family: var(--mono); }
+h3 { margin: 0; font-size: 14px; }
+.head { display:flex; align-items:center; gap:8px; }
+.head .t { flex:1; font-weight:700; }
+
+/* app.css: buttons */
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.g { border-color: transparent; background: transparent; color: var(--link); padding: 0 6px; }
+.bt.i { width: 28px; padding: 0; }
+.bt:disabled { opacity: .45; cursor: not-allowed; }
+.focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* app.css: next-step bar */
+.nstep { margin: var(--s3) 0 var(--s4); }
+.nbar { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.nstep.has-form .nbar { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.nb-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--unlit); align-self: flex-start; margin-top: 4px; }
+.nb-dot.amber { background: var(--amber); } .nb-dot.blue { background: var(--blue); } .nb-dot.violet { background: var(--violet); } .nb-dot.red { background: var(--red); }
+.nb-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nb-say { font-weight: 700; }
+.nb-line { font-size: var(--fs-sm); }
+.nb-acts { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
+.nb-form { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding: 10px 12px 12px; background: var(--q-bg); display:grid; gap: var(--s2); }
+.nb-form .question { margin: 0; font-weight: 600; }
+.row { display:flex; gap: var(--s2); flex-wrap: wrap; align-items:center; }
+
+/* app.css: options */
+.options { display: grid; gap: var(--s2); }
+button.option { display: flex; text-align: left; align-items: center; gap: var(--s3); width: 100%; min-height: 44px; padding: .6rem var(--s3); font: 500 13px/1.3 var(--sans); border:1px solid var(--line); border-radius:6px; background: var(--surface); color: var(--text); }
+button.option .key { flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--muted); font-weight: 700; font-size: var(--fs-sm); }
+button.option .text { flex: 1; }
+button.option.recommended { border: 2px solid var(--blue); background: var(--sel); font-weight: 600; }
+button.option.recommended .key, button.option.picked .key { background: var(--blue); color: var(--surface); }
+button.option.picked { outline: 3px solid var(--blue); outline-offset: 2px; }
+button.option:disabled { opacity: .6; }
+.badge { display: inline-flex; align-items: center; padding: .05rem .55rem; border-radius: 999px; font-size: var(--fs-xs); font-weight: 600; background: var(--raised); color: var(--muted); }
+.badge.info { background: var(--sel); color: var(--blue); }
+textarea { width:100%; font: 13px/1.4 var(--sans); padding: 6px 8px; border:1px solid var(--line); border-radius:6px; background: var(--surface); color: var(--text); }
+.spinner { width: 14px; height: 14px; border: 2px solid var(--track); border-top-color: var(--blue); border-radius: 50%; display: inline-block; vertical-align: -2px; }
+
+/* app.css: toasts and job section */
+.toast { background: var(--text); color: var(--page); padding: .6rem .9rem; border-radius: var(--radius-sm); font-size: 13px; }
+.toast.bad { background: var(--red); color: #fff; }
+.pdetail-job { border-top: 1px solid var(--line-soft); padding-top: 8px; display:grid; gap: 4px; }
+.pdetail-job p { margin: 0; font-size: 13px; }
+.logtail { margin:0; background: var(--log); border-radius:6px; padding: 6px 8px; font: 11.5px/1.4 var(--mono); white-space: pre-wrap; }
+.strike { text-decoration: line-through; opacity:.7; }
+.gone { border: 1px dashed var(--red); border-radius:6px; padding: 6px 8px; display:grid; gap:6px; }
+.gone > .cap { font: 600 11px var(--mono); color: var(--red); }
+
+@media (max-width: 640px), (pointer: coarse) {
+  .phone .bt { height: 44px; min-height: 44px; padding: 0 14px; font-size: 13px; }
+  .phone .bt.i { width: 44px; padding: 0; }
+  .phone .nb-acts { width: 100%; justify-content: stretch; }
+}
+.phone .bt { height: 44px; min-height: 44px; font-size: 13px; }
+.phone .bt.i { width: 44px; }
+.phone .nb-answer { flex-direction: column; align-items: stretch; }
+.phone .nb-answer .bt { width: 100%; }
+</style>
+</head>
+<body>
+<div class="doc">
+<h1>Task 998: "Save and continue" starts one triage, and a second request joins it</h1>
+
+<!-- ============ LIGHT ============ -->
+<section class="theme light" aria-label="Light theme">
+  <h2>Light · desktop · Pipeline tab of task #42</h2>
+  <div class="row2">
+
+    <div class="frame">
+      <p class="cap">1 · Question open, option B picked, note typed (unchanged)</p>
+      <div class="head"><span class="t">#42 Export the report as CSV</span><button class="bt i" aria-label="Edit task" title="Edit task">✎</button><button class="bt i" aria-label="Close the panel" title="Close the panel">✕</button></div>
+      <div class="nstep has-form">
+        <div class="nbar"><span class="nb-dot amber"></span>
+          <div class="nb-text"><span class="nb-say">The agent asks you one thing before it can go on</span><span class="nb-line muted">Pick an answer. With "Save and continue" the task goes back to triage and on by itself.</span></div>
+          <div class="nb-acts"><button class="bt i" aria-label="More actions" title="More actions">⋯</button></div></div>
+        <div class="nb-form">
+          <p class="question">Which separator should the CSV use?</p>
+          <div class="options" role="group" aria-label="Answers">
+            <button class="option recommended" aria-pressed="false"><span class="key">A</span><span class="text">Comma</span><span class="badge info">Recommended</span></button>
+            <button class="option picked" aria-pressed="true"><span class="key">B</span><span class="text">Semicolon</span></button>
+          </div>
+          <textarea rows="2" aria-label="Your answer or note">Our users open it in a spreadsheet that expects semicolons.</textarea>
+          <div class="row nb-answer">
+            <button class="bt p focus">Save and continue</button>
+            <button class="bt">Only save the answer</button>
+            <button class="bt g">Change the task text instead ✎</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="frame">
+      <p class="cap">2 · Right after the press: saving (buttons disabled, a second press does nothing)</p>
+      <div class="head"><span class="t">#42 Export the report as CSV</span><button class="bt i" aria-label="Edit task">✎</button><button class="bt i" aria-label="Close the panel">✕</button></div>
+      <div class="nstep has-form">
+        <div class="nbar"><span class="nb-dot amber"></span>
+          <div class="nb-text"><span class="nb-say">The agent asks you one thing before it can go on</span><span class="nb-line muted">Pick an answer. With "Save and continue" the task goes back to triage and on by itself.</span></div>
+          <div class="nb-acts"><button class="bt i" aria-label="More actions">⋯</button></div></div>
+        <div class="nb-form">
+          <p class="question">Which separator should the CSV use?</p>
+          <div class="options"><button class="option recommended" disabled><span class="key">A</span><span class="text">Comma</span><span class="badge info">Recommended</span></button>
+            <button class="option picked" disabled aria-pressed="true"><span class="key">B</span><span class="text">Semicolon</span></button></div>
+          <p class="muted small" role="status"><span class="spinner" aria-hidden="true"></span> Saving the answer…</p>
+          <div class="row nb-answer">
+            <button class="bt p" disabled aria-busy="true">Save and continue</button>
+            <button class="bt" disabled>Only save the answer</button>
+            <button class="bt g">Change the task text instead ✎</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="frame">
+      <p class="cap">3 · One triage runs (started here, or already running in the pool: joined)</p>
+      <div class="head"><span class="t">#42 Export the report as CSV</span><button class="bt i" aria-label="Edit task">✎</button><button class="bt i" aria-label="Close the panel">✕</button></div>
+      <div class="nstep">
+        <div class="nbar nb-triaging"><span class="nb-dot blue"></span>
+          <div class="nb-text"><span class="nb-say">Triaging · since 14:02 · nothing to press</span><span class="nb-line muted">The bar changes when triage has decided.</span></div></div>
+      </div>
+      <section class="pdetail-job" aria-label="Background job">
+        <h3>Background job <span class="mono small">j-7f3a</span></h3>
+        <p><span class="spinner" aria-hidden="true"></span> Current step: <b>Waiting for the triage already running (process 18244)</b> <span class="muted small">started 5 s ago</span></p>
+        <pre class="logtail">Triage of 42 is already running (triage, process 18244). Waiting for it to end…</pre>
+      </section>
+      <div class="toast" role="status" style="margin-top:10px">Answer saved. The task is in the pool.</div>
+    </div>
+
+    <div class="frame">
+      <p class="cap">4 · Triage done: one green result, no red toast, no failed job</p>
+      <div class="head"><span class="t">#42 Export the report as CSV</span><button class="bt i" aria-label="Edit task">✎</button><button class="bt i" aria-label="Close the panel">✕</button></div>
+      <div class="nstep">
+        <div class="nbar"><span class="nb-dot violet"></span>
+          <div class="nb-text"><span class="nb-say">In the pool queue · 2 of 3 · nothing to press</span><span class="nb-line muted">An agent takes it in about 6 min. You get a notice in the Inbox if it needs you.</span></div>
+          <div class="nb-acts"><button class="bt i" aria-label="More actions">⋯</button></div></div>
+      </div>
+      <section class="pdetail-job" aria-label="Background job">
+        <h3>Background job <span class="mono small">j-7f3a</span></h3>
+        <p>Status: <b>succeeded</b> <span class="muted small">started 1 min ago</span></p>
+        <pre class="logtail">Joined the triage that was already running (process 18244). Its result is stored: agent-ready.</pre>
+      </section>
+      <div class="toast" role="status" style="margin-top:10px">Triage of #42 done.</div>
+      <div class="gone" style="margin-top:10px">
+        <span class="cap">Not shown any more (today's bug)</span>
+        <div class="toast bad strike">Triage of #42 failed: Not triaged: Task @triage-42 of project "demo" is already being worked on (triage, process 18244).</div>
+        <div class="nbar strike"><span class="nb-dot red"></span><div class="nb-text"><span class="nb-say">Triage failed: Not triaged: Task @triage-42 …</span></div><button class="bt p" disabled>Triage again</button></div>
+      </div>
+    </div>
+
+  </div>
+</section>
+
+<!-- ============ DARK ============ -->
+<section class="theme dark" aria-label="Dark theme">
+  <h2>Dark · desktop</h2>
+  <div class="row2">
+    <div class="frame">
+      <p class="cap">3 · Triaging (joined)</p>
+      <div class="nstep">
+        <div class="nbar nb-triaging"><span class="nb-dot blue"></span>
+          <div class="nb-text"><span class="nb-say">Triaging · since 14:02 · nothing to press</span><span class="nb-line muted">The bar changes when triage has decided.</span></div></div>
+      </div>
+      <section class="pdetail-job" aria-label="Background job">
+        <h3>Background job <span class="mono small">j-7f3a</span></h3>
+        <p><span class="spinner" aria-hidden="true"></span> Current step: <b>Waiting for the triage already running (process 18244)</b> <span class="muted small">started 5 s ago</span></p>
+      </section>
+    </div>
+    <div class="frame">
+      <p class="cap">4 · Done</p>
+      <div class="nstep">
+        <div class="nbar"><span class="nb-dot violet"></span>
+          <div class="nb-text"><span class="nb-say">In the pool queue · 2 of 3 · nothing to press</span><span class="nb-line muted">An agent takes it in about 6 min. You get a notice in the Inbox if it needs you.</span></div>
+          <div class="nb-acts"><button class="bt i" aria-label="More actions">⋯</button></div></div>
+      </div>
+      <section class="pdetail-job" aria-label="Background job">
+        <h3>Background job <span class="mono small">j-7f3a</span></h3>
+        <p>Status: <b>succeeded</b> <span class="muted small">started 1 min ago</span></p>
+        <pre class="logtail">Joined the triage that was already running (process 18244). Its result is stored: agent-ready.</pre>
+      </section>
+      <div class="toast" role="status" style="margin-top:10px">Triage of #42 done.</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PHONE 375 ============ -->
+<div class="row2" style="grid-template-columns: repeat(auto-fit, 375px);">
+  <section class="theme light phone" aria-label="Phone light">
+    <h2>375px · light · saving</h2>
+    <div class="frame">
+      <div class="head"><span class="t">#42 Export the report as CSV</span><button class="bt i" aria-label="Close the panel">✕</button></div>
+      <div class="nstep has-form">
+        <div class="nbar"><span class="nb-dot amber"></span>
+          <div class="nb-text"><span class="nb-say">The agent asks you one thing before it can go on</span><span class="nb-line muted">Pick an answer. With "Save and continue" the task goes back to triage and on by itself.</span></div></div>
+        <div class="nb-form">
+          <p class="question">Which separator should the CSV use?</p>
+          <div class="options"><button class="option recommended" disabled><span class="key">A</span><span class="text">Comma</span><span class="badge info">Recommended</span></button>
+            <button class="option picked" disabled><span class="key">B</span><span class="text">Semicolon</span></button></div>
+          <p class="muted small" role="status"><span class="spinner" aria-hidden="true"></span> Saving the answer…</p>
+          <div class="row nb-answer">
+            <button class="bt p" disabled>Save and continue</button>
+            <button class="bt" disabled>Only save the answer</button>
+            <button class="bt g">Change the task text instead ✎</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="theme dark phone" aria-label="Phone dark">
+    <h2>375px · dark · triaging, then done</h2>
+    <div class="frame">
+      <div class="head"><span class="t">#42 Export the report as CSV</span><button class="bt i" aria-label="Close the panel">✕</button></div>
+      <div class="nstep">
+        <div class="nbar nb-triaging"><span class="nb-dot blue"></span>
+          <div class="nb-text"><span class="nb-say">Triaging · since 14:02 · nothing to press</span><span class="nb-line muted">The bar changes when triage has decided.</span></div></div>
+      </div>
+      <div class="nstep">
+        <div class="nbar"><span class="nb-dot violet"></span>
+          <div class="nb-text"><span class="nb-say">In the pool queue · 2 of 3 · nothing to press</span><span class="nb-line muted">An agent takes it in about 6 min.</span></div>
+          <div class="nb-acts"><button class="bt i" aria-label="More actions">⋯</button></div></div>
+      </div>
+      <div class="toast" role="status">Triage of #42 done.</div>
+    </div>
+  </section>
+</div>
+
+</div>
+</body>
+</html>
