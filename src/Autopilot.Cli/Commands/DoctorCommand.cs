@@ -923,6 +923,7 @@ public static partial class DoctorCommand
         await File.WriteAllTextAsync(testLog, test.Output, ct).ConfigureAwait(false);
         string countText;
         int? total;
+        var emptyRun = false;
         if (counts.Found)
         {
             countText = $", {counts.Total} .NET test{(counts.Total == 1 ? string.Empty : "s")} counted (only .NET TRX results are counted), {counts.Skipped} skipped";
@@ -931,7 +932,8 @@ public static partial class DoctorCommand
         else
         {
             var summary = TestSummaryParser.Parse(test.Output);
-            countText = summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found";
+            emptyRun = summary.EmptyRun;
+            countText = summary.EmptyRun ? ", nothing to test" : summary.Found ? $", {summary.Total} tests, {summary.Skipped} skipped" : ", no test summary found";
             total = summary.Found ? summary.Total : null;
         }
 
@@ -940,7 +942,7 @@ public static partial class DoctorCommand
         checks.Add(!test.Succeeded
             ? new CheckResult(CheckStatus.Fail, "test command", Cause(FailureDetail(config.Commands.Test, test, where, testLog)),
                 StaleFix("Make the tests pass on the base branch, or fix commands.test."))
-            : total is null or 0
+            : !emptyRun && total is null or 0
                 ? new CheckResult(CheckStatus.Warn, "test command", passedDetail + (total is 0 ? "; it ran no test" : "; nothing in the output says how many tests ran"),
                     $"Check that the test command finds the tests (full log: {testLog}). A command that runs no test passes like a green one.")
                 : new CheckResult(CheckStatus.Ok, "test command", passedDetail));
