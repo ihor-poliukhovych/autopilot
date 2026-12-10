@@ -21,6 +21,79 @@ public static class NamingTemplates
     public static string EffectiveBranchTemplate(AutopilotConfig config) =>
         string.IsNullOrWhiteSpace(config.BranchTemplate) ? config.BranchPrefix + "{id}" : config.BranchTemplate;
 
+    /// <summary>
+    /// The text before <c>{id}</c> when <c>branchTemplate</c> can name task branches: it is set, its only placeholder is
+    /// <c>{id}</c> (once), and something comes before it (so a branch never is just the id). Null otherwise.
+    /// </summary>
+    public static string? TemplatePrefix(string? template)
+    {
+        if (string.IsNullOrWhiteSpace(template))
+        {
+            return null;
+        }
+
+        var t = template.Trim();
+        var at = t.IndexOf("{id}", StringComparison.Ordinal);
+        if (at <= 0 || t.IndexOf("{id}", at + 4, StringComparison.Ordinal) >= 0)
+        {
+            return null;
+        }
+
+        var rest = t.Remove(at, 4);
+        return rest.Contains('{', StringComparison.Ordinal) || rest.Contains('}', StringComparison.Ordinal) ? null : t[..at];
+    }
+
+    /// <summary>Why <c>branchTemplate</c> is not applied (it is set but not of the form "text{id}text"), or null.</summary>
+    public static string? BranchTemplateNotAppliedReason(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return string.IsNullOrWhiteSpace(config.BranchTemplate) || TemplatePrefix(config.BranchTemplate) is not null
+            ? null
+            : $"branchTemplate \"{config.BranchTemplate}\" is not applied: only a template whose sole placeholder is {{id}}, with text before it (for example \"feat/{{id}}\"), names task branches; "
+              + $"{{slug}}, {{title}}, {{type}} and {{subject}} change with the task, so a branch could not be found again by its id. Task branches use branchPrefix \"{config.BranchPrefix}\" + id.";
+    }
+
+    /// <summary>The prefix every task branch of the project starts with: the template's text before {id}, else <c>branchPrefix</c>.</summary>
+    public static string TaskBranchPrefix(AutopilotConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        return TemplatePrefix(config.BranchTemplate) ?? config.BranchPrefix;
+    }
+
+    /// <summary>The task branch of a task: <c>branchTemplate</c> when only {id} is in it, else <c>branchPrefix</c> + id. The one place that names it.</summary>
+    public static string TaskBranch(AutopilotConfig config, string id)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(id);
+        return TemplatePrefix(config.BranchTemplate) is not null
+            ? config.BranchTemplate!.Trim().Replace("{id}", id, StringComparison.Ordinal)
+            : config.BranchPrefix + id;
+    }
+
+    /// <summary>
+    /// Names a task branch can have, the current one first: <see cref="TaskBranch"/>, then the old names a branch cut before
+    /// the template was set may have (<c>branchPrefix</c> + id, "autopilot/" + id). Use it to find a branch by task id.
+    /// </summary>
+    public static IReadOnlyList<string> TaskBranchNames(AutopilotConfig config, string id) =>
+        new[] { TaskBranch(config, id), config.BranchPrefix + id, LegacyPrefix + id }.Distinct(StringComparer.Ordinal).ToList();
+
+    /// <summary>The first of <see cref="TaskBranchNames"/> that exists, else the current name.</summary>
+    public static async Task<string> ExistingTaskBranchAsync(AutopilotConfig config, string id, Func<string, CancellationToken, Task<bool>> exists, CancellationToken ct)
+    {
+        var names = TaskBranchNames(config, id);
+        foreach (var name in names)
+        {
+            if (await exists(name, ct).ConfigureAwait(false))
+            {
+                return name;
+            }
+        }
+
+        return names[0];
+    }
+
+    public const string LegacyPrefix = "autopilot/";
+
     /// <summary>The pull request title template in effect: <c>prTitleTemplate</c>, else "[autopilot] {title}".</summary>
     public static string EffectivePrTitleTemplate(AutopilotConfig config) =>
         string.IsNullOrWhiteSpace(config.PrTitleTemplate) ? DefaultPrTitle : config.PrTitleTemplate;

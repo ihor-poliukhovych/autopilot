@@ -94,7 +94,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
         var failedBase = BaseCommit(runFolder);
         var changed = failedBase is null ? null : await ChangedOnTaskBranchAsync(workItemId, failedBase, ct).ConfigureAwait(false);
         var files = head is null ? [] : await FilesAtAsync(head, ct).ConfigureAwait(false);
-        var branchFiles = await FilesAtAsync("refs/heads/" + config.BranchPrefix + workItemId, ct).ConfigureAwait(false);
+        var branchFiles = await FilesAtAsync("refs/heads/" + await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
         var flaky = FlakyElsewhere(runFolder);
 
         var facts = new List<FailedTestFact>();
@@ -220,7 +220,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
             }
         }
 
-        var branch = "refs/heads/" + config.BranchPrefix + workItemId;
+        var branch = "refs/heads/" + await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         var branchFiles = await FilesAtAsync(branch, ct).ConfigureAwait(false);
         var head = (await git.ResolveBranchAsync(baseBranch(), ct).ConfigureAwait(false))?.Commit;
         var known = branchFiles.Count > 0 ? branchFiles : head is null ? [] : await FilesAtAsync(head, ct).ConfigureAwait(false);
@@ -437,7 +437,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
 
     private async Task<HashSet<string>?> ChangedOnTaskBranchAsync(string workItemId, string failedBase, CancellationToken ct)
     {
-        var branch = "refs/heads/" + config.BranchPrefix + workItemId;
+        var branch = "refs/heads/" + await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         var diff = await GitClient.RunAsync(git.RepositoryPath, ["diff", "--name-only", "--no-renames", $"{failedBase}...{branch}"], ct).ConfigureAwait(false);
         return diff.Succeeded ? Lines(diff.StandardOutput).ToHashSet(StringComparer.Ordinal) : null;
     }

@@ -30,7 +30,7 @@ public sealed class DoctorNamingCheckTests
     }
 
     [Fact]
-    public void A_branch_template_is_reported_as_preview_only_and_the_real_branch_is_shown()
+    public void A_branch_template_with_other_placeholders_falls_back_and_doctor_warns_why()
     {
         var config = new AutopilotConfig
         {
@@ -42,8 +42,19 @@ public sealed class DoctorNamingCheckTests
         var result = DoctorCommand.NamingCheck(config);
 
         Assert.Equal(CheckStatus.Warn, result.Status);
-        Assert.Contains("preview only", result.Detail, StringComparison.Ordinal);
+        Assert.Contains("is not applied", result.Detail, StringComparison.Ordinal);
+        Assert.Contains("sole placeholder is {id}", result.Detail, StringComparison.Ordinal);
         Assert.Contains("branch \"autopilot/42\"", result.Detail, StringComparison.Ordinal);
-        Assert.Contains("feature/42-add-retry-to-the-upload-client", result.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_branch_template_with_only_id_is_applied_and_doctor_shows_the_branch()
+    {
+        var config = new AutopilotConfig { BranchTemplate = "feat/{id}", CommitTemplate = "{type}: {title} #{id}", PrTitleTemplate = "{title} #{id}" };
+
+        var result = DoctorCommand.NamingCheck(config);
+
+        Assert.Equal(CheckStatus.Ok, result.Status);
+        Assert.Contains("branch \"feat/42\"", result.Detail, StringComparison.Ordinal);
     }
 }

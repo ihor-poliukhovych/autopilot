@@ -109,4 +109,17 @@ public sealed class RunLeftoversTests
 
         Assert.Null(await new RunLeftovers(repo.Git, "autopilot/", () => ["main"]).ReleaseAsync("7", default));
     }
+    [Fact]
+    public async Task With_a_template_that_has_only_id_the_template_branch_is_released_and_an_old_prefix_branch_still_is()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var config = new Autopilot.Core.Config.AutopilotConfig { BranchTemplate = "feat/{id}" };
+        await repo.Git.AddWorktreeAsync(Path.Combine(repo.WorktreeRoot, "7"), "feat/7", "main");
+        await repo.Git.AddWorktreeAsync(Path.Combine(repo.WorktreeRoot, "8"), "autopilot/8", "main");
+
+        var leftovers = new RunLeftovers(repo.Git, config, () => ["main"]);
+        Assert.Contains("Removed the branch feat/7", await leftovers.ReleaseAsync("7", default), StringComparison.Ordinal);
+        Assert.Contains("Removed the branch autopilot/8", await leftovers.ReleaseAsync("8", default), StringComparison.Ordinal);
+        Assert.False(await repo.Git.BranchExistsAsync("feat/7"));
+    }
 }
