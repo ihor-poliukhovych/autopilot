@@ -29,6 +29,11 @@ public static class AnalysisApplier
             Context = [],
         };
 
+        if (!string.IsNullOrWhiteSpace(analysis.Remote) && analysis.Remote != "origin")
+        {
+            config = config with { RemoteSetting = analysis.Remote };
+        }
+
         if (analysis.AgentCommands.Count > 0)
         {
             config = config with { Roles = config.Roles with { Implementer = config.Roles.Implementer with { AllowedCommands = [.. analysis.AgentCommands.Select(c => c.Value)] } } };
