@@ -16,7 +16,8 @@ public sealed class RedTestSnapshot
     public RedTestSnapshot(IEnumerable<KeyValuePair<string, string>> files)
     {
         ArgumentNullException.ThrowIfNull(files);
-        _files = files.ToDictionary(f => Normalize(f.Key), f => f.Value, StringComparer.OrdinalIgnoreCase);
+        // A file read from git keeps its UTF-8 byte order mark; File.ReadAllText drops it. Without the mark the two compare equal.
+        _files = files.ToDictionary(f => Normalize(f.Key), f => WithoutByteOrderMark(f.Value), StringComparer.OrdinalIgnoreCase);
     }
 
     public IReadOnlyCollection<string> Paths => _files.Keys;
@@ -76,7 +77,9 @@ public sealed class RedTestSnapshot
     }
 
     internal static string Hash(string content) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content.Replace("\r\n", "\n", StringComparison.Ordinal))));
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(WithoutByteOrderMark(content).Replace("\r\n", "\n", StringComparison.Ordinal))));
+
+    internal static string WithoutByteOrderMark(string content) => content.Length > 0 && content[0] == '\uFEFF' ? content[1..] : content;
 
     private static string Normalize(string path) => path.Replace('\\', '/').TrimStart('/');
 }
