@@ -1,4 +1,4 @@
-import { h, clear, badge } from './dom.js';
+import { h, clear, badge, put } from './dom.js';
 
 const LOCAL = 'local';
 const ADO = 'azure-devops';
@@ -32,7 +32,7 @@ export function publisherCard(draft, savedType) {
       ? h('label', { class: 'radio-line' }, h('input', { type: 'radio', checked: picked === saved, disabled: true, name: name + '-other' }),
         h('span', {}, h('b', {}, `Other: ${saved} (set in autopilot.json)`)))
       : null;
-    box.append(
+    put(box,
       h('div', { class: 'purpose' }, 'Where a finished draft goes when the gate passes. Changing the task source does not change this.'),
       h('fieldset', {}, h('legend', {}, 'Where drafts go'),
         option(LOCAL, 'Keep drafts on this computer', 'A local branch and a bundle under .autopilot/. Nothing is pushed.'),
