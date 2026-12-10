@@ -141,6 +141,25 @@ public static class ConfigLoader
         Autopilot.Core.Workspace.WorkspaceHistory.WriteSettings(path, node.ToJsonString(JsonOptions) + Environment.NewLine);
     }
 
+    /// <summary>Removes Autopilot-own folders from <c>spec.uiPaths</c> of a settings object unless the repository is Autopilot itself.</summary>
+    public static void DropAutopilotUiPaths(JsonObject settings, string? projectRoot)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (IsAutopilotRepository(projectRoot)
+            || Child(settings, "spec") is not JsonObject spec
+            || Child(spec, "uiPaths") is not JsonArray paths)
+        {
+            return;
+        }
+
+        var key = spec.Select(p => p.Key).First(k => string.Equals(k, "uiPaths", StringComparison.OrdinalIgnoreCase));
+        var kept = paths.Where(p => p is not JsonValue v || !v.TryGetValue<string>(out var s) || !IsAutopilotOwnPath(s)).Select(p => p?.DeepClone()).ToArray();
+        if (kept.Length != paths.Count)
+        {
+            spec[key] = new JsonArray(kept);
+        }
+    }
+
     private static bool IsAutopilotRepository(string? projectRoot) =>
         projectRoot is not null && Directory.Exists(Path.Combine(projectRoot, "src", "Autopilot.Web"));
 

@@ -72,6 +72,7 @@ public sealed class ProjectSettingsService(string repositoryRoot, string? dataFo
         }
 
         var merged = Merge(change);
+        ConfigLoader.DropAutopilotUiPaths(merged, repositoryRoot);
         WorkspaceHistory.WriteSettings(Path, merged.ToJsonString(Indented) + Environment.NewLine);
         return Read();
     }
