@@ -68,6 +68,37 @@ public sealed class StackProfileTests
         Assert.Equal(RoleConfig.ImplementerDefault.AllowedCommands, config.Roles.Implementer.AllowedCommands);
     }
 
+    [Fact]
+    public async Task A_node_project_without_a_solution_gets_npm_commands_for_every_role_and_no_dotnet_or_autopilot_ui_path()
+    {
+        using var folder = new AnalyzerFolder("site")
+            .File("package.json", """{ "scripts": { "build": "ng build", "test": "jest" }, "devDependencies": { "jest": "29.0.0" } }""")
+            .File("package-lock.json", "{}").File("src/index.ts").Repository();
+
+        var config = AnalysisApplier.ToConfig(await folder.AnalyzeAsync());
+
+        foreach (var role in new[] { config.Roles.RedTest, config.Roles.Reviewer, config.Roles.Implementer })
+        {
+            Assert.Contains("npm test", role.AllowedCommands);
+            Assert.Contains("npx jest", role.AllowedCommands);
+            Assert.DoesNotContain(role.AllowedCommands, c => c.StartsWith("dotnet", StringComparison.Ordinal));
+        }
+
+        Assert.Contains("git log", config.Roles.Reviewer.AllowedCommands);
+        Assert.DoesNotContain(config.Spec.UiPaths, p => p.Contains("Autopilot", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_dotnet_project_keeps_dotnet_commands_for_red_test_and_reviewer()
+    {
+        using var folder = Dotnet().Repository();
+
+        var config = AnalysisApplier.ToConfig(await folder.AnalyzeAsync());
+
+        Assert.Equal(RoleConfig.RedTestDefault.AllowedCommands, config.Roles.RedTest.AllowedCommands);
+        Assert.Equal(RoleConfig.ReviewerDefault.AllowedCommands, config.Roles.Reviewer.AllowedCommands);
+    }
+
     // #334
     [Fact]
     public async Task A_front_end_project_counts_specs_next_to_the_code_as_tests()

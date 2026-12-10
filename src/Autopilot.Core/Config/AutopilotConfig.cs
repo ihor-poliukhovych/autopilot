@@ -673,14 +673,14 @@ public sealed record ReviewGuideConfig
 }
 
 /// <summary>
-/// The Spec step. A task is a UI task when its paths touch <see cref="UiPaths"/> or its title or labels hold one of
+/// The Spec step. The built-in <see cref="UiPaths"/> is empty (stack-neutral): setup writes the UI files of the detected stack. A task is a UI task when its paths touch <see cref="UiPaths"/> or its title or labels hold one of
 /// <see cref="UiWords"/> (whole words). Only this setting decides it, never the text of a task. A project with no UI turns the step off.
 /// </summary>
 public sealed record SpecConfig
 {
     public bool Enabled { get; init; } = true;
 
-    public IReadOnlyList<string> UiPaths { get; init; } = ["src/Autopilot.Web/wwwroot/**", "**/app.css"];
+    public IReadOnlyList<string> UiPaths { get; init; } = [];
 
     public IReadOnlyList<string> UiWords { get; init; } = ["ui", "design", "page", "banner", "dialog", "wizard", "form", "screen"];
 }

@@ -644,6 +644,17 @@ public sealed class BackendServicesTests : IDisposable
         Assert.Contains("docs/rules.md", text);
     }
 
+    [Fact]
+    public void Save_drops_autopilots_own_ui_paths_a_file_already_holds()
+    {
+        var service = Settings("{ \"spec\": { \"uiPaths\": [\"src/Autopilot.Web/wwwroot/**\", \"web/**\"] } }");
+
+        var saved = service.Save(JsonNode.Parse("{ \"trust\": \"safe\" }")!.AsObject());
+
+        Assert.Equal(["web/**"], saved.Config.Spec!.UiPaths);
+        Assert.DoesNotContain("Autopilot.Web", File.ReadAllText(service.Path));
+    }
+
     [Theory]
     [InlineData("{ \"trust\": \"always\" }", "trust")]
     [InlineData("{ \"merge\": { \"by\": \"agent\" } }", "merge.by")]

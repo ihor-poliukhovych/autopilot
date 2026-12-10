@@ -158,6 +158,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0141](0141-a-project-can-have-its-own-azure-cli-config-folder.md) | A project can have its own Azure CLI config folder | accepted | 2026-12-09 |
 | [0142](0142-a-path-pattern-can-take-matches-back-with-an-exclamation-mark.md) | A path pattern can take matches back with an exclamation mark | accepted | 2026-12-10 |
 | [0149](0149-doctor-names-the-signed-in-account-and-saves-its-last-result.md) | Doctor names the signed-in account and saves its last result | accepted | 2026-12-10 |
+| [0150](0150-defaults-come-from-the-detected-stack-and-only-set-values-are-written.md) | Defaults come from the detected stack and only set values are written to autopilot.json | accepted | 2026-12-10 |
 | [0148](0148-task-close-records-the-merged-pull-request.md) | Task close records the merged pull request, and a closed task never waits | accepted | 2026-12-10 |
 | [0145](0145-the-configured-remote-is-used-everywhere-and-saved-only-when-chosen.md) | The configured remote is used everywhere and saved only when it was chosen | accepted | 2026-12-10 |
 | [0147](0147-the-publisher-in-the-settings-changes-only-by-an-explicit-choice.md) | The publisher in the settings changes only by an explicit choice | accepted | 2026-12-10 |

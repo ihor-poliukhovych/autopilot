@@ -273,6 +273,49 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void Save_writes_only_set_values_and_keeps_keys_the_file_holds()
+    {
+        using var temp = new TempFolder();
+        var config = new AutopilotConfig { BaseBranch = "trunk" };
+        config = config with { Spec = config.Spec with { UiPaths = [.. config.Spec.UiPaths.Where(p => !p.StartsWith("src/Autopilot.", StringComparison.Ordinal))] } };
+
+        ConfigLoader.Save(config, temp.Path);
+        var text = File.ReadAllText(ConfigLoader.ConfigPath(temp.Path));
+
+        Assert.Contains("\"baseBranch\": \"trunk\"", text);
+        Assert.DoesNotContain("uiWords", text);
+        Assert.DoesNotContain("triage", text);
+        Assert.DoesNotContain("maxFilesChanged", text);
+        Assert.Equal(ConfigLoader.Serialize(config), ConfigLoader.Serialize(ConfigLoader.Load(temp.Path)));
+
+        // A key the file holds stays, even when its value equals the default.
+        File.WriteAllText(ConfigLoader.ConfigPath(temp.Path), """{ "spec": { "uiWords": ["ui", "design", "page", "banner", "dialog", "wizard", "form", "screen"] } }""");
+        ConfigLoader.Save(ConfigLoader.Load(temp.Path) with { BaseBranch = "dev" }, temp.Path);
+        text = File.ReadAllText(ConfigLoader.ConfigPath(temp.Path));
+        Assert.Contains("uiWords", text);
+        Assert.Contains("\"baseBranch\": \"dev\"", text);
+    }
+
+    [Fact]
+    public void Save_never_writes_autopilots_own_ui_paths_into_another_project()
+    {
+        using var temp = new TempFolder();
+        Directory.CreateDirectory(Path.GetDirectoryName(ConfigLoader.ConfigPath(temp.Path))!);
+        File.WriteAllText(ConfigLoader.ConfigPath(temp.Path), """{ "spec": { "uiPaths": ["src/Autopilot.Web/wwwroot/**", "web/**"] } }""");
+
+        ConfigLoader.Save(ConfigLoader.Load(temp.Path), temp.Path);
+        var text = File.ReadAllText(ConfigLoader.ConfigPath(temp.Path));
+        Assert.DoesNotContain("Autopilot.Web", text);
+        Assert.Equal(["web/**"], ConfigLoader.Load(temp.Path).Spec.UiPaths);
+
+        // A new project holding the built-in default gets no Autopilot folder either.
+        using var fresh = new TempFolder();
+        ConfigLoader.Save(new AutopilotConfig(), fresh.Path);
+        Assert.DoesNotContain("Autopilot.Web", File.ReadAllText(ConfigLoader.ConfigPath(fresh.Path)));
+        Assert.DoesNotContain("src/Autopilot.", string.Join(",", ConfigLoader.Load(fresh.Path).Spec.UiPaths));
+    }
+
+    [Fact]
     public void Saved_file_keeps_quotes_and_plus_readable()
     {
         using var temp = new TempFolder();
