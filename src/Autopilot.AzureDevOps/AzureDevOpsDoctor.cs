@@ -70,11 +70,12 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
             return results;
         }
 
-        // Who the token belongs to, so a person knows which account the sign-in is.
+        // The account Azure DevOps sees (task 968): doctor names it, and does not tell a person to lock themselves out.
+        AdoIdentity? identity = null;
         try
         {
-            var user = await client.GetSignedInUserAsync(ct).ConfigureAwait(false);
-            results.Add(Ok("Azure DevOps account", user.SignedInText));
+            identity = await client.GetSignedInUserAsync(ct).ConfigureAwait(false);
+            results.Add(Ok("Azure DevOps account", identity.IsPerson ? $"{identity.SignedInText}, a person" : identity.SignedInText));
         }
         catch (AzureDevOpsException ex)
         {
@@ -132,8 +133,11 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
 
         foreach (var (bit, name, portal) in ForbiddenPermissions)
         {
-            results.Add(await PermissionCheckAsync(token, bit, $"Agent cannot {portal} ({name})", mustHave: false,
-                $"In {where}, set \"{portal}\" to Deny (also check the groups the identity belongs to, such as Project Administrators).", ct).ConfigureAwait(false));
+            var fix = identity is { IsPerson: true }
+                ? $"The signed-in account is {identity.Label}, a person, not a separate agent identity. Do not deny \"{portal}\" to this account: that would lock this person out. " +
+                  "Use a separate identity for the agent (a service principal with \"auth\": \"service-principal\", or a dedicated user) that has no such right, and sign in with it."
+                : $"In {where}, set \"{portal}\" to Deny (also check the groups the identity belongs to, such as Project Administrators).";
+            results.Add(await PermissionCheckAsync(token, bit, $"Agent cannot {portal} ({name})", mustHave: false, fix, ct).ConfigureAwait(false));
         }
 
         // 6. Branch policy
