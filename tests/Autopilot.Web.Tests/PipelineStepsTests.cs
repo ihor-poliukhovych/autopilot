@@ -171,7 +171,7 @@ public sealed class PipelineStepsTests
         var input = new PipelineInput(TrackerState: state);
         var dots = PipelineSteps.Dots(input);
 
-        Assert.Equal(["done", "pending", "pending", "pending", "pending", "pending", "pending", "pending", "done"], dots.Select(d => d.State).ToArray());
+        Assert.Equal(["done", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State).ToArray());
         Assert.False(PipelineSteps.ActionDue(dots).Due);
         Assert.Null(PipelineSteps.ActionDue(dots).Label);
         Assert.True(PipelineSteps.IsOutsideAutopilot(input));
@@ -186,7 +186,7 @@ public sealed class PipelineStepsTests
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TrackerState: "Resolved", TriageLabel: "needs-human"));
 
-        Assert.Equal("pending", dots[1].State);
+        Assert.Equal("skipped", dots[1].State);
         Assert.False(PipelineSteps.ActionDue(dots).Due);
     }
 
@@ -209,8 +209,38 @@ public sealed class PipelineStepsTests
         var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed");
         var dots = PipelineSteps.Dots(input);
 
-        Assert.Equal(["done", "done", "done", "done", "done", "done", "done", "current", "done"], dots.Select(d => d.State).ToArray());
-        Assert.Equal("Done", PipelineSteps.StatusOf(input, dots)!.Text);
+        Assert.Equal(["done", "done", "done", "done", "done", "done", "done", "done", "done"], dots.Select(d => d.State).ToArray());
+        Assert.Equal("Done · merged", PipelineSteps.StatusOf(input, dots)!.Text);
+    }
+
+    [Fact]
+    public void A_closed_task_with_a_released_event_is_merged_and_says_so_on_the_card_and_the_stepper()
+    {
+        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "notready", HasHistory: true, Released: true);
+        var dots = PipelineSteps.Dots(input);
+
+        Assert.All(dots, d => Assert.Equal("done", d.State));
+        Assert.All(PipelineSteps.Stages(dots), s => Assert.Equal("done", s.State));
+        var status = PipelineSteps.StatusOf(input, dots)!;
+        Assert.Equal("Done · merged", status.Text);
+        Assert.Equal(StatusTone.Ok, status.Tone);
+        // Open, the same event proves nothing.
+        Assert.NotEqual("done", PipelineSteps.Dots(input with { TrackerState = "Active" })[6].State);
+    }
+
+    [Theory]
+    [InlineData(true, false, "Closed")]
+    [InlineData(false, false, "Finished outside Autopilot (state Closed)")]
+    [InlineData(true, true, "Group, all tasks closed")]
+    public void A_closed_task_without_proof_of_a_merge_says_what_it_is_and_never_waits(bool worked, bool group, string text)
+    {
+        var input = new PipelineInput(TrackerState: "Closed", HasRun: worked, RunOutcome: worked ? "notready" : null, HasHistory: worked, IsGroup: group);
+        var dots = PipelineSteps.Dots(input);
+
+        Assert.Equal(text, PipelineSteps.StatusOf(input, dots)!.Text);
+        Assert.DoesNotContain(dots, d => d.State is "pending" or "current");
+        Assert.DoesNotContain("Closed without merge", text, StringComparison.Ordinal);
+        Assert.All(PipelineSteps.Stages(dots).Where(s => s.State == "skipped"), s => Assert.All(s.SubSteps, c => Assert.Equal("skipped", c.State)));
     }
 
     [Fact]
@@ -552,7 +582,7 @@ public sealed class PipelineStepsTests
     {
         var input = Run("published", "passed") with { TrackerState = "closed" };
         var status = PipelineSteps.StatusOf(input, PipelineSteps.Dots(input))!;
-        Assert.Equal("Done", status.Text);
+        Assert.Equal("Done · merged", status.Text);
         Assert.Equal(StatusTone.Ok, status.Tone);
     }
 

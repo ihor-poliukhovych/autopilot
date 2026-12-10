@@ -694,13 +694,11 @@ public static partial class DoctorCommand
         var commit = Autopilot.Core.Git.NamingTemplates.Commit(config, sample, 1).Split('\n')[0];
         var prTitle = Autopilot.Core.Git.NamingTemplates.PullRequestTitleOverride(config, sample)
             ?? Autopilot.Core.Git.NamingTemplates.PullRequestTitle(config, sample);
-        var detail = $"sample task 42: branch \"{config.BranchPrefix}42\", commit \"{commit}\", pull request title \"{prTitle}\"";
+        var detail = $"sample task 42: branch \"{Autopilot.Core.Git.NamingTemplates.TaskBranch(config, "42")}\", commit \"{commit}\", pull request title \"{prTitle}\"";
         var defaults = new List<string>();
         if (string.IsNullOrWhiteSpace(config.CommitTemplate)) { defaults.Add("commitTemplate"); }
         if (string.IsNullOrWhiteSpace(config.PrTitleTemplate)) { defaults.Add("prTitleTemplate"); }
-        var previewOnly = string.IsNullOrWhiteSpace(config.BranchTemplate)
-            ? null
-            : $"branchTemplate \"{config.BranchTemplate}\" is a preview only (it would give \"{Autopilot.Core.Git.NamingTemplates.Branch(config, sample)}\"); task branches are always branchPrefix + id";
+        var previewOnly = Autopilot.Core.Git.NamingTemplates.BranchTemplateNotAppliedReason(config);
         if (previewOnly is not null) { detail += "; " + previewOnly; }
         // A default was not checked against the repository's history, so it must not read as "ok".
         if (defaults.Count > 0)
@@ -711,7 +709,7 @@ public static partial class DoctorCommand
 
         return previewOnly is null
             ? new CheckResult(CheckStatus.Ok, "naming", detail)
-            : new CheckResult(CheckStatus.Warn, "naming", detail, "Clear branchTemplate, or change branchPrefix to set the task branch names.");
+            : new CheckResult(CheckStatus.Warn, "naming", detail, "Use a branchTemplate whose only placeholder is {id} (for example \"feat/{id}\"), or clear it and set branchPrefix.");
     }
 
     /// <summary>
@@ -1120,7 +1118,7 @@ public static partial class DoctorCommand
         var module = forPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: forPublisher, projectRemote: config.Remote);
+            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: forPublisher, projectRemote: config.Remote);
             var results = new List<CheckResult>();
             if (ado.Settings.Auth == AzureDevOpsAuth.AzureCli)
             {

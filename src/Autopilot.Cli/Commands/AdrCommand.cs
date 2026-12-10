@@ -24,7 +24,7 @@ public static class AdrCommand
             var target = projectOption.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
             var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
-            var allocator = new NumberAllocator(workspace, project.Key, target.RepoRoot, config.Adr.Path, config.BaseBranch);
+            var allocator = new NumberAllocator(workspace, project.Key, target.RepoRoot, config.Adr.Path, config.BaseBranch, taskBranchPrefix: Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config));
             var number = await allocator.NextAsync(parsed, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(NumberAllocator.Format(parsed, number)).ConfigureAwait(false);
             return ExitCodes.Ok;

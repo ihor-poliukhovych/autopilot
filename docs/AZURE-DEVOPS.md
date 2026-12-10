@@ -194,6 +194,13 @@ read moves it in the tree. An item without a known parent stays under "Ungrouped
 for this, and the groups cannot be changed in Autopilot (no Move, no New sub-group); "Run N open" for a group takes its
 open items.
 
+### Images of a work item
+
+When the pipeline reads a work item, it downloads the images of its description (and of the items it depends on) so the
+agents can open them. Only attachments of the organization's host that are PNG, JPEG, GIF or WebP, at most 5 MB each and
+20 per item, are read. The files go to the `images` folder of the task's run folder, outside the worktree. Any other
+image is named in the prompt as not read.
+
 ### Done states
 
 A team's process often has states that mean "the work is finished" which the query does not exclude: a

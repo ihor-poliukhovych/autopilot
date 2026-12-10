@@ -1,4 +1,5 @@
 using System.Globalization;
+using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 
 namespace Autopilot.Core.Pool;
@@ -10,12 +11,17 @@ namespace Autopilot.Core.Pool;
 /// then a branch whose commits are all in the base branch is deleted, and any other is renamed to
 /// <c>&lt;branch&gt;-attempt-N</c>, from which the next run continues.
 /// </summary>
-public sealed class RunLeftovers(GitClient git, string branchPrefix, Func<IReadOnlyList<string>> baseBranches, string? commitStyle = null)
+public sealed class RunLeftovers(GitClient git, AutopilotConfig config, Func<IReadOnlyList<string>> baseBranches, string? commitStyle = null)
 {
+    public RunLeftovers(GitClient git, string branchPrefix, Func<IReadOnlyList<string>> baseBranches, string? commitStyle = null)
+        : this(git, new AutopilotConfig { BranchPrefix = branchPrefix }, baseBranches, commitStyle)
+    {
+    }
+
     /// <summary>Returns a sentence about what was done, or null when nothing was left over.</summary>
     public async Task<string?> ReleaseAsync(string workItemId, CancellationToken ct)
     {
-        var branch = branchPrefix + workItemId;
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
             return null;

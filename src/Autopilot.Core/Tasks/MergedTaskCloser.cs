@@ -13,6 +13,9 @@ namespace Autopilot.Core.Tasks;
 /// </summary>
 public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null);
 
+/// <summary>The result of closing one task with a merge lookup: whether it changed, the merged pull request recorded (or null), why the lookup was skipped (or null).</summary>
+public sealed record CloseWithMergeResult(bool Changed, string? MergedPullRequest, string? LookupSkipped);
+
 /// <summary>What the <c>released</c> event keeps of the finished work for the final comment (ADR 0138): what was done, how to check it, the changed files.</summary>
 public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Testing, IReadOnlyList<string>? Files);
 
@@ -136,6 +139,57 @@ public sealed class MergedTaskCloser(
         }
 
         return closed;
+    }
+
+    /// <summary>
+    /// Closes one task and records its merge when it can be proven (#439): the merged pull request given in
+    /// <paramref name="pullRequestUrl"/> (no lookup), else a merged pull request titled "#&lt;number&gt; " found by the same rule as
+    /// <see cref="FindAsync"/>. The merge is written the way <see cref="CloseAsync"/> writes it (the <c>released</c> history line and
+    /// event, then the close). With no proof, or when the lookup fails, the task still closes, with no merge recorded.
+    /// </summary>
+    public async Task<CloseWithMergeResult> CloseWithMergeAsync(int number, string? pullRequestUrl, string? author, CancellationToken ct = default)
+    {
+        var task = tasks.Get(number);
+        if (task is null || task.Closed)
+        {
+            return new CloseWithMergeResult(tasks.Close(number, author), null, null);
+        }
+
+        ReleasedTask? proof = null;
+        string? skipped = null;
+        var branch = runs.LastRuns().TryGetValue(task.Id, out var last) ? last.Branch ?? string.Empty : string.Empty;
+        if (pullRequestUrl is not null)
+        {
+            proof = new ReleasedTask(number, task.Title, branch, string.Empty, pullRequestUrl);
+        }
+        else if (pullRequests is null)
+        {
+            skipped = "no GitHub remote";
+        }
+        else
+        {
+            var listing = await pullRequests.ListAsync(baseBranch, ct).ConfigureAwait(false);
+            if (listing.Failure is not null)
+            {
+                skipped = listing.Failure;
+            }
+            else
+            {
+                var mine = listing.PullRequests.Where(pr => pr.IsFor(number)).ToList();
+                if (!mine.Any(pr => pr.IsOpen) && mine.FirstOrDefault(pr => pr.IsMerged) is { } merged)
+                {
+                    proof = new ReleasedTask(number, task.Title, branch, merged.MergeCommit ?? string.Empty, merged.Url);
+                }
+            }
+        }
+
+        if (proof is null)
+        {
+            return new CloseWithMergeResult(tasks.Close(number, author), null, skipped);
+        }
+
+        var closed = await CloseAsync([proof], ct).ConfigureAwait(false) > 0;
+        return new CloseWithMergeResult(closed, proof.PullRequestUrl, null);
     }
 
     /// <summary>Finds and closes in one step (the pool calls it after a fetch).</summary>

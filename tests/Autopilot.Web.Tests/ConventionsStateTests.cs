@@ -20,9 +20,9 @@ public sealed class ConventionsStateTests
     }
 
     [Fact]
-    public void The_naming_part_for_the_branch_says_it_is_a_preview()
+    public void The_naming_part_for_the_branch_says_when_it_is_applied()
     {
         var view = NamingViews.Build(null, "task/{id}", null, null);
-        Assert.Contains("preview only", view.Parts[0].Label, StringComparison.Ordinal);
+        Assert.Contains("only placeholder", view.Parts[0].Label, StringComparison.Ordinal);
     }
 }

@@ -11,6 +11,10 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
     /// <summary>The stored images the description refers to (see <see cref="Tasks.TaskAttachments"/>); null or empty: none.</summary>
     public IReadOnlyList<WorkItemImage>? Images { get; init; }
 
+    /// <summary>The addresses of images of the description that could not be read from the tracker; null: none.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? UnreadImages { get; init; }
+
     /// <summary>
     /// True when the tracker says the work is finished: the item's state is one of the done states the project configured
     /// for its tracker (ADR 0078). Such an item can still be opened, but it is not triaged and the pool does not run it.
@@ -28,7 +32,16 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
-public sealed record WorkItemImage(string Name, string Path);
+public sealed record WorkItemImage(string Name, string Path)
+{
+    /// <summary>The address the description uses for the image, for a tracker's image; null for <c>attachment:&lt;name&gt;</c>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Address { get; init; }
+
+    /// <summary>What the description writes for this image.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Reference => Address ?? $"attachment:{Name}";
+}
 
 public enum TriageLabel
 {

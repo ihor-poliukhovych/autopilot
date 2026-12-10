@@ -88,7 +88,7 @@ export function namingBlock(draft, naming, { onValidity = () => {}, preview = bo
 export const PLACEHOLDERS = ['{id}', '{slug}', '{subject}', '{type}', '{title}'];
 
 const SETTINGS_FIELDS = [
-  { setting: 'branchTemplate', label: 'Branch name (preview only, not applied)', fallback: 'autopilot/{id} (the branch prefix and {id}; task branches always use it)' },
+  { setting: 'branchTemplate', label: 'Branch name (applied only when {id} is its only placeholder)', fallback: 'autopilot/{id} (the branch prefix and {id}; task branches use it unless the template has only {id})' },
   { setting: 'commitTemplate', label: 'Commit message', fallback: '(plain subject: the commit style)' },
   { setting: 'prTitleTemplate', label: 'Pull request title', fallback: '[autopilot] {title}' },
 ];

@@ -180,7 +180,7 @@ public static class PromptLibrary
         "Do not ask it again. Apply that answer and give your verdict for the item.";
 
     /// <summary>A task this work item declares with a <c>depends-on:N</c> label, and whether it is already in the base branch.</summary>
-    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null, IReadOnlyList<WorkItemImage>? Images = null);
+    public sealed record TriageDependency(string Id, bool Merged, string? Title = null, string? Body = null, IReadOnlyList<WorkItemImage>? Images = null, IReadOnlyList<string>? UnreadImages = null);
 
     /// <summary>The rule triage applies to a declared dependency that has not merged yet.</summary>
     public const string DependencyRule =
@@ -213,7 +213,7 @@ public static class PromptLibrary
             text.AppendLine();
             text.AppendLine(dependency.Body);
             text.AppendLine();
-            AppendImages(text, dependency.Images, $"### Images of task {dependency.Id}");
+            AppendImages(text, dependency.Images, dependency.UnreadImages, $"### Images of task {dependency.Id}");
         }
     }
 
@@ -829,7 +829,7 @@ public static class PromptLibrary
         text.AppendLine();
         text.AppendLine(string.IsNullOrWhiteSpace(story) ? "(no description)" : story.Trim());
         text.AppendLine();
-        AppendImages(text, item.Images, "## Images of this work item");
+        AppendImages(text, item.Images, item.UnreadImages, "## Images of this work item");
         if (item.Labels.Count > 0)
         {
             text.AppendLine($"Labels: {string.Join(", ", item.Labels)}");
@@ -872,23 +872,36 @@ public static class PromptLibrary
     public const string ImageRule =
         "These images are part of the description. Open each file with the Read tool (it shows you the picture) before you decide anything. The files are outside the worktree: only read them, and do not copy them into the repository.";
 
-    private static void AppendImages(StringBuilder text, IReadOnlyList<WorkItemImage>? images, string heading)
+    private static void AppendImages(StringBuilder text, IReadOnlyList<WorkItemImage>? images, IReadOnlyList<string>? unread, string heading)
     {
-        if (images is not { Count: > 0 })
+        if (images is not { Count: > 0 } && unread is not { Count: > 0 })
         {
             return;
         }
 
         text.AppendLine(heading);
         text.AppendLine();
-        text.AppendLine(ImageRule);
-        text.AppendLine();
-        foreach (var image in images)
+        if (images is { Count: > 0 })
         {
-            text.AppendLine($"- `attachment:{image.Name}` is the file `{image.Path}`");
+            text.AppendLine(ImageRule);
+            text.AppendLine();
         }
 
+        AppendImageList(text, images, unread);
         text.AppendLine();
+    }
+
+    internal static void AppendImageList(StringBuilder text, IReadOnlyList<WorkItemImage>? images, IReadOnlyList<string>? unread)
+    {
+        foreach (var image in images ?? [])
+        {
+            text.AppendLine($"- `{image.Reference}` is the file `{image.Path}`");
+        }
+
+        foreach (var address in unread ?? [])
+        {
+            text.AppendLine($"- `{address}` was not read: it is not an image attachment of the tracker, or it could not be downloaded. Do not guess what it shows.");
+        }
     }
 
     private static string ResourceBase(AgentRole role) => role switch

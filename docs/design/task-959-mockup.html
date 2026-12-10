@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 959 mockup: the empty Inbox says what the pool is doing</title>
+<style>
+/* Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and :root[data-theme="dark"]). */
+.light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25);
+  color-scheme: dark;
+}
+:root { --sans: "Segoe UI", system-ui, sans-serif; --mono: Consolas, ui-monospace, monospace; --s3: 12px; --s4: 16px; --s6: 32px; --radius-panel: 8px; --h-touch: 44px; }
+
+body { margin: 0; font: 14px/1.45 var(--sans); background: #888; color: #111; }
+.sheet { padding: 24px; display: grid; gap: 28px; }
+.caption { font: 600 13px/1.4 var(--sans); color: #fff; margin: 0 0 8px; }
+.caption small { font-weight: 400; opacity: .85; }
+.frame { background: var(--page); color: var(--text); padding: 20px 24px; border-radius: 6px; }
+.frame.phone { width: 375px; box-sizing: border-box; padding: 16px; }
+.row { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
+
+/* From app.css: .panel, .empty, .dot, .bt, .bt-seg, the Inbox block. */
+.dot { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--unlit); background: var(--surface); display: inline-block; flex: none; vertical-align: middle; box-sizing: border-box; }
+.dot.now { background: var(--green); border-color: var(--green); }
+.dot.paused { background: var(--amber); border-color: var(--amber); }
+.empty { text-align: center; padding: var(--s6) var(--s4); color: var(--muted); display: grid; gap: var(--s3); justify-items: center; }
+.empty h2 { margin: 0; color: var(--text); font-size: 20px; }
+.empty p { margin: 0; max-width: 34rem; }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+a.bt:hover { background: var(--raised); }
+.bt:focus-visible, .bt.focus { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.bt-seg-item { font: 600 12px/1 var(--sans); height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--text); white-space: nowrap; }
+.bt-seg-item:last-child { border-right: 0; }
+.bt-seg-item[aria-pressed="true"] { background: var(--sel); color: var(--link); }
+.bt-c { font-family: var(--mono); color: var(--muted); }
+.inbox-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; font-size: 12.5px; color: var(--muted); }
+.inbox-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.inbox .panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow); overflow: hidden; min-width: 0; }
+.inbox .w-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--raised); }
+.inbox .w-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.inbox .w-head .n { font-family: var(--mono); font-size: 12px; color: var(--muted); }
+.inbox .w-head .sub { margin-left: auto; font-size: 12px; color: var(--muted); }
+.dec-empty { margin: 0; padding: 14px 16px; color: var(--muted); font-size: 13px; }
+
+/* NEW (task 959): the pool line under the empty state's sentence. */
+.inbox-pool { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; font-size: 13px; color: var(--text); }
+.inbox-pool .dot { align-self: center; }
+.inbox-pool .why { color: var(--muted); }
+
+@media (max-width: 640px) { .inbox-cols { grid-template-columns: minmax(0, 1fr); } }
+.phone .inbox-cols { grid-template-columns: minmax(0, 1fr); }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); padding: 0 16px; }
+.phone .bt-seg-item { min-height: var(--h-touch); }
+.phone { font-size: 14px; }
+.note { font: 12px/1.5 var(--sans); color: #fff; max-width: 900px; margin: 0; }
+</style>
+</head>
+<body>
+<div class="sheet">
+
+  <section>
+    <p class="caption">1. Desktop, light: nothing waits, the pool runs <small>(green dot; counts from GET pool/status)</small></p>
+    <div class="frame light">
+      <div class="inbox">
+        <div class="inbox-bar">
+          <div class="bt-seg" role="group" aria-label="Show">
+            <button class="bt-seg-item" aria-pressed="true">Waits for you <span class="bt-c">0</span></button>
+            <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">0</span></button>
+            <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">0</span></button>
+            <button class="bt-seg-item" aria-pressed="false">Answered by the master <span class="bt-c">0</span></button>
+          </div>
+        </div>
+        <div class="inbox-cols">
+          <section class="panel" aria-label="Waits for you">
+            <div class="w-head"><h3>Waits for you</h3><span class="n">0</span><span class="sub">oldest first</span></div>
+            <div class="empty">
+              <h2>Nothing waits for you</h2>
+              <p>Questions for you and tasks the pool parked show up here.</p>
+              <p class="inbox-pool" role="status" data-part="pool-state"><span class="dot now" aria-hidden="true"></span><b>The pool is running.</b> <span class="why">2 tasks in progress, 3 queued.</span></p>
+              <a class="bt" href="#pool" data-action="open-pool">Open pool</a>
+            </div>
+          </section>
+          <section class="panel" aria-label="Answered by the master">
+            <div class="w-head"><h3>Answered by the master</h3><span class="n">0</span><span class="sub">newest first</span></div>
+            <p class="dec-empty">Nothing answered or put back by the master today.</p>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="caption">2. Desktop, dark: nothing waits, the pool is idle <small>(hollow grey dot; keyboard focus shown on Open pool)</small></p>
+    <div class="frame dark">
+      <div class="inbox">
+        <div class="inbox-bar">
+          <div class="bt-seg" role="group" aria-label="Show">
+            <button class="bt-seg-item" aria-pressed="true">Waits for you <span class="bt-c">0</span></button>
+            <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">0</span></button>
+            <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">0</span></button>
+            <button class="bt-seg-item" aria-pressed="false">Answered by the master <span class="bt-c">4</span></button>
+          </div>
+        </div>
+        <div class="inbox-cols">
+          <section class="panel" aria-label="Waits for you">
+            <div class="w-head"><h3>Waits for you</h3><span class="n">0</span><span class="sub">oldest first</span></div>
+            <div class="empty">
+              <h2>Nothing waits for you</h2>
+              <p>Questions for you and tasks the pool parked show up here.</p>
+              <p class="inbox-pool" role="status" data-part="pool-state"><span class="dot" aria-hidden="true"></span><b>The pool is idle.</b> <span class="why">Its queue is empty.</span></p>
+              <a class="bt focus" href="#pool" data-action="open-pool">Open pool</a>
+            </div>
+          </section>
+          <section class="panel" aria-label="Answered by the master">
+            <div class="w-head"><h3>Answered by the master</h3><span class="n">4</span><span class="sub">newest first</span></div>
+            <p class="dec-empty">(the four answers, unchanged)</p>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="caption">3. The other lines of the pool, light and dark <small>(only the line and dot change; the heading, sentence and Open pool stay)</small></p>
+    <div class="row">
+      <div class="frame light" style="flex:1;min-width:320px">
+        <div class="inbox"><section class="panel"><div class="empty">
+          <h2>Nothing waits for you</h2>
+          <p>Questions for you and tasks the pool parked show up here.</p>
+          <p class="inbox-pool" role="status"><span class="dot" aria-hidden="true"></span><b>The pool is idle.</b> <span class="why">1 task waits in its queue.</span></p>
+          <a class="bt" href="#pool">Open pool</a>
+        </div></section></div>
+      </div>
+      <div class="frame dark" style="flex:1;min-width:320px">
+        <div class="inbox"><section class="panel"><div class="empty">
+          <h2>Nothing waits for you</h2>
+          <p>Questions for you and tasks the pool parked show up here.</p>
+          <p class="inbox-pool" role="status"><span class="dot paused" aria-hidden="true"></span><b>The pool is paused.</b> <span class="why">Nothing runs until it runs again.</span></p>
+          <a class="bt" href="#pool">Open pool</a>
+        </div></section></div>
+      </div>
+      <div class="frame light" style="flex:1;min-width:320px">
+        <div class="inbox"><section class="panel"><div class="empty">
+          <h2>Nothing waits for you</h2>
+          <p>Questions for you and tasks the pool parked show up here.</p>
+          <p class="inbox-pool" role="status"><span class="why">The state of the pool could not be read.</span></p>
+          <a class="bt" href="#pool">Open pool</a>
+        </div></section></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <p class="caption">4. Phone, 375px, light and dark <small>(one column; Open pool is 44px high)</small></p>
+    <div class="row">
+      <div class="frame light phone">
+        <div class="inbox">
+          <div class="inbox-bar">
+            <div class="bt-seg" role="group" aria-label="Show">
+              <button class="bt-seg-item" aria-pressed="true">Waits for you <span class="bt-c">0</span></button>
+              <button class="bt-seg-item" aria-pressed="false">Parked <span class="bt-c">0</span></button>
+              <button class="bt-seg-item" aria-pressed="false">Open questions <span class="bt-c">0</span></button>
+              <button class="bt-seg-item" aria-pressed="false">Answered by the master <span class="bt-c">0</span></button>
+            </div>
+          </div>
+          <div class="inbox-cols">
+            <section class="panel">
+              <div class="w-head"><h3>Waits for you</h3><span class="n">0</span><span class="sub">oldest first</span></div>
+              <div class="empty">
+                <h2>Nothing waits for you</h2>
+                <p>Questions for you and tasks the pool parked show up here.</p>
+                <p class="inbox-pool" role="status"><span class="dot now" aria-hidden="true"></span><b>The pool is running.</b> <span class="why">1 task in progress, 0 queued.</span></p>
+                <a class="bt" href="#pool">Open pool</a>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div class="frame dark phone">
+        <div class="inbox">
+          <div class="inbox-cols">
+            <section class="panel">
+              <div class="w-head"><h3>Waits for you</h3><span class="n">0</span><span class="sub">oldest first</span></div>
+              <div class="empty">
+                <h2>Nothing waits for you</h2>
+                <p>Questions for you and tasks the pool parked show up here.</p>
+                <p class="inbox-pool" role="status"><span class="dot" aria-hidden="true"></span><b>The pool is idle.</b> <span class="why">2 tasks wait in its queue.</span></p>
+                <a class="bt" href="#pool">Open pool</a>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <p class="note">Not changed: the "Nothing here" empty state of the Parked and Open questions filters, every list with items, and the Answered by the master column. The "+" circle icon of the empty state is dropped here (icon: false, as in #859), because it looks like a button.</p>
+</div>
+</body>
+</html>

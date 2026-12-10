@@ -1,4 +1,5 @@
 using System.Text;
+using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 
 namespace Autopilot.Core.Runs;
@@ -14,12 +15,12 @@ public sealed record ImplementBranchResult(PipelineRun Run, string? Branch, stri
 /// records the branch name in the run's event log (the note of the move to Implementing). A missing base,
 /// or an existing branch that does not contain the base, moves the run to Failed with a clear note.
 /// </summary>
-public sealed class BuildBranchStep(GitClient git, PipelineRunStore store, string baseBranch)
+public sealed class BuildBranchStep(GitClient git, PipelineRunStore store, string baseBranch, AutopilotConfig? config = null)
 {
     private const string Prefix = "branch: ";
 
     /// <summary>The work branch of a task. The same task always gives the same name.</summary>
-    public static string BranchNameFor(string taskId)
+    public static string BranchNameFor(string taskId, AutopilotConfig? config = null)
     {
         var safe = new StringBuilder();
         foreach (var c in taskId.Trim())
@@ -27,7 +28,7 @@ public sealed class BuildBranchStep(GitClient git, PipelineRunStore store, strin
             safe.Append(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' ? c : '-');
         }
 
-        return safe.Length == 0 ? throw new ArgumentException("The task id is empty.", nameof(taskId)) : $"autopilot/{safe}";
+        return safe.Length == 0 ? throw new ArgumentException("The task id is empty.", nameof(taskId)) : NamingTemplates.TaskBranch(config ?? new AutopilotConfig(), safe.ToString());
     }
 
     public async Task<ImplementBranchResult> RunAsync(string runId, DateTimeOffset at, CancellationToken ct)
@@ -48,7 +49,7 @@ public sealed class BuildBranchStep(GitClient git, PipelineRunStore store, strin
             throw new IllegalTransitionException(run.State, RunState.Building);
         }
 
-        var branch = BranchNameFor(run.TaskId);
+        var branch = BranchNameFor(run.TaskId, config);
         var baseCommit = string.IsNullOrWhiteSpace(baseBranch) ? null : (await git.ResolveBranchAsync(baseBranch, ct).ConfigureAwait(false))?.Commit;
         if (baseCommit is null)
         {

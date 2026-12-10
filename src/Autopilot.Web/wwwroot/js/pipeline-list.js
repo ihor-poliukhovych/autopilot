@@ -125,7 +125,10 @@ export function tableRow(key, item, c, opts = {}) {
     h('span', { class: 'wi' },
       h('span', { class: 't' }, h('span', { class: 'id' }, `#${item.id}`), h('span', { class: 'ttl', title: meta ? `${item.title}
 ${meta}` : item.title }, item.title))),
-    h('span', { class: 'steps' }, dotsOf(c).length ? stepDots(c, running) : null),
+    h('span', { class: 'steps' }, dotsOf(c).length ? stepDots(c, running) : null,
+      // A closed row says how it ended under the dots; open rows are unchanged (#439).
+      item.state === 'closed' && c.status && c.status.text
+        ? h('div', { class: `stg ${c.status.text === 'Done · merged' ? 'done' : 'idle'}`, 'data-part': 'closed-status' }, c.status.text) : null),
     h('span', { class: 'num' }, running ? 'running' : dayShort(lastOf(item))));
 }
 

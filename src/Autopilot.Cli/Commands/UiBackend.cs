@@ -157,7 +157,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         var module = AdoModule(config) ?? throw new InvalidOperationException("This project does not use Azure DevOps.");
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, config.BaseBranch, config.BranchPrefix, requireRepository: true, context.AzureDevOps);
+            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: true, context.AzureDevOps);
             await ado.PullRequests.PostLineThreadAsync(pullRequestId, comment.File, comment.Line, comment.Side, comment.Text, comment.Id, ct).ConfigureAwait(false);
         }
         catch (AzureDevOpsSettingsException ex)

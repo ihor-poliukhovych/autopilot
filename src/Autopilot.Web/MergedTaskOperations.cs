@@ -27,6 +27,32 @@ public sealed class MergedTaskOperations
         return closer is null ? 0 : await closer.CloseReleasedAsync(ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Close task (#439): closes the task and records its merge when a merged pull request titled "#&lt;number&gt; " is found, through the same
+    /// <see cref="MergedTaskCloser"/> as <c>task close</c>. Null when the project cannot look (no local tasks, no repository): the caller closes plainly.
+    /// A failed lookup never stops the close.
+    /// </summary>
+    public async Task<bool?> CloseTaskAsync(ProjectScope scope, int number, CancellationToken ct)
+    {
+        MergedTaskCloser? closer;
+        try
+        {
+            (closer, _) = await CloserAsync(scope, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+
+        if (closer is null)
+        {
+            return null;
+        }
+
+        var result = await closer.CloseWithMergeAsync(number, null, LocalTaskService.DefaultAuthor(), ct).ConfigureAwait(false);
+        return result.Changed;
+    }
+
     private static async Task<(MergedTaskCloser? Closer, string BaseBranch)> CloserAsync(ProjectScope scope, CancellationToken ct)
     {
         var config = ConfigLoader.Load(scope.Project.RepositoryFolder, scope.DataFolder);

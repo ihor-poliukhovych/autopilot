@@ -64,7 +64,7 @@ public static partial class NamingViews
 
         var parts = new List<NamingPart>
         {
-            Part("branchTemplate", "Branch name (preview only, not applied)", branch, defaults.BranchPrefix + "{id}", detected.BranchTemplate,
+            Part("branchTemplate", "Branch name (applied only when {id} is its only placeholder)", branch, defaults.BranchPrefix + "{id}", detected.BranchTemplate,
                 hasHistory ? c!.BranchPattern : null, "branch names", preview.Parts[0]),
             Part("commitTemplate", "Commit message", commit, "(plain subject: the commit style)", detected.CommitTemplate,
                 hasHistory ? c!.CommitPattern : null, "commit subjects", preview.Parts[1]),

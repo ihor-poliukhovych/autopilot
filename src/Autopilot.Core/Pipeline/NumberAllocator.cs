@@ -20,10 +20,11 @@ public enum NumberKind
 /// (<c>autopilot/*</c>) and in the checkout, so a counter that is new, lost or behind never reissues a used number.
 /// <see cref="AdrNumberRepair"/> stays as the safety net for numbers taken by hand.
 /// </summary>
-public sealed partial class NumberAllocator(Ws workspace, string projectKey, string repositoryRoot, string adrPath, string baseBranch = "main", string decisionsFile = "DECISIONS.md")
+public sealed partial class NumberAllocator(Ws workspace, string projectKey, string repositoryRoot, string adrPath, string baseBranch = "main", string decisionsFile = "DECISIONS.md", string? taskBranchPrefix = null)
 {
-    /// <summary>Branch prefixes whose files count, besides the base branch.</summary>
-    private static readonly string[] BranchPrefixes = ["integration/", "autopilot/"];
+    /// <summary>Branch prefixes whose files count, besides the base branch: the integration branches, the task branches (the project's own prefix) and the old default prefix.</summary>
+    private readonly string[] _branchPrefixes = new[] { "integration/", NamingTemplates.LegacyPrefix, taskBranchPrefix }
+        .Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!).Distinct(StringComparer.Ordinal).ToArray();
 
     public static string KindName(NumberKind kind) => kind == NumberKind.Adr ? "adr" : "decision";
 
@@ -136,7 +137,7 @@ public sealed partial class NumberAllocator(Ws workspace, string projectKey, str
                 name = slash < 0 ? null : rest[(slash + 1)..];
             }
 
-            if (name is not null && (name == baseBranch || BranchPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal))))
+            if (name is not null && (name == baseBranch || _branchPrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal))))
             {
                 found.Add(line);
             }
