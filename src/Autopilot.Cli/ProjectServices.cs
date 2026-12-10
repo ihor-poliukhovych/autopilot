@@ -214,7 +214,7 @@ public static class ProjectServices
             var module = adoForPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
             // A project with a sync.writeBack setting keeps no fixed triage comment: the triaged write-back rule writes it, or nothing does (ADR 0137).
             var options = new AzureDevOpsModuleOptions { LegacyTriageComment = !config.Sync.WriteBack.IsConfigured };
-            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, config.BranchPrefix, requireRepository: adoForPublisher, options, config.Remote);
+            var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: adoForPublisher, options, config.Remote);
             if (adoForItems)
             {
                 workItems = ado.WorkItems;
@@ -256,7 +256,7 @@ public static class ProjectServices
 
             lock (gate)
             {
-                module ??= AzureDevOpsModule.Create(block, target.RepoRoot, current.BaseBranch, current.BranchPrefix,
+                module ??= AzureDevOpsModule.Create(block, target.RepoRoot, current.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(current),
                     requireRepository: false, context.AzureDevOps, current.Remote);
                 return new AzureDevOpsWriteBackConnector(module.Writeback);
             }

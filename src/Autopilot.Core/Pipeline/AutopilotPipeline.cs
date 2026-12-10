@@ -410,7 +410,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return new ImplementResult(id, ImplementOutcome.Failed, $"The project folder must be the git repository root ({repoRoot}).");
         }
 
-        var branch = _config.BranchPrefix + id;
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(_config, id, _git.BranchExistsAsync, ct).ConfigureAwait(false);
         var rework = !string.IsNullOrWhiteSpace(reworkInstruction);
         var branchExists = await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false);
         if (rework && !branchExists)
@@ -1186,7 +1186,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 continue;
             }
 
-            var branch = _config.BranchPrefix + entry.WorkItemId;
+            var branch = await NamingTemplates.ExistingTaskBranchAsync(_config, entry.WorkItemId, _git.BranchExistsAsync, ct).ConfigureAwait(false);
             if (await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
             {
                 skipped.Add($"{entry.WorkItemId}: branch {branch} already exists from an earlier run.");
@@ -1206,9 +1206,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var found = new List<PromptLibrary.TriageDependency>();
         foreach (var id in Pool.PoolTaskHints.DependenciesFrom(item.Labels).Distinct(StringComparer.Ordinal))
         {
+            var depBranch = await NamingTemplates.ExistingTaskBranchAsync(_config, id, _git.BranchExistsAsync, ct).ConfigureAwait(false);
             var merged = ProjectPaths.IsValidId(id)
-                && ((await _git.BranchExistsAsync(_config.BranchPrefix + id, ct).ConfigureAwait(false)
-                    && await _git.IsAncestorAsync(_config.BranchPrefix + id, baseCommit, ct).ConfigureAwait(false))
+                && ((await _git.BranchExistsAsync(depBranch, ct).ConfigureAwait(false)
+                    && await _git.IsAncestorAsync(depBranch, baseCommit, ct).ConfigureAwait(false))
                     || await _git.HasCommitMessageAsync(baseCommit, $"merge task {Regex.Escape(id)}([^0-9A-Za-z]|$)", ct).ConfigureAwait(false));
             WorkItem? dependency = null;
             if (!merged && ProjectPaths.IsValidId(id))
@@ -1239,7 +1240,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
     private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)
     {
-        var branch = _config.BranchPrefix + workItemId;
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(_config, workItemId, _git.BranchExistsAsync, ct).ConfigureAwait(false);
         if (!await _git.BranchExistsAsync(branch, ct).ConfigureAwait(false)
             || await _git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } resolved
             || await _git.IsAncestorAsync(resolved.Commit, baseCommit, ct).ConfigureAwait(false))

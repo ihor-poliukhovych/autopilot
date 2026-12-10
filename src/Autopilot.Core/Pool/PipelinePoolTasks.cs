@@ -58,7 +58,7 @@ public sealed class PipelinePoolTasks(
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>
-        new RunLeftovers(git, config.BranchPrefix, BaseBranches, config.CommitStyle).ReleaseAsync(workItemId, ct);
+        new RunLeftovers(git, config, BaseBranches, config.CommitStyle).ReleaseAsync(workItemId, ct);
 
     // The branches a task branch may have been merged into: the base branch and the integration branch.
     private IReadOnlyList<string> BaseBranches()
@@ -199,7 +199,8 @@ public sealed class PipelinePoolTasks(
     private async Task<(string? Evidence, string? Missing)> EvidenceAsync(LocalTask task, string group, string comment, CancellationToken ct)
     {
         // A task branch that is not merged may have an open pull request: the task is kept.
-        if (await git.BranchExistsAsync("autopilot/" + task.Id, ct).ConfigureAwait(false) && !await InMainAsync("autopilot/" + task.Id, ct).ConfigureAwait(false))
+        var taskBranch = await NamingTemplates.ExistingTaskBranchAsync(config, task.Id, git.BranchExistsAsync, ct).ConfigureAwait(false);
+        if (await git.BranchExistsAsync(taskBranch, ct).ConfigureAwait(false) && !await InMainAsync(taskBranch, ct).ConfigureAwait(false))
         {
             return (null, "the task has a branch that is not merged yet, so a pull request may be open.");
         }
@@ -331,7 +332,7 @@ public sealed class PipelinePoolTasks(
 
     public async Task PrepareRetryAsync(string workItemId, CancellationToken ct)
     {
-        var branch = config.BranchPrefix + workItemId;
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         if (!await git.BranchExistsAsync(branch, ct).ConfigureAwait(false))
         {
             return;
@@ -484,7 +485,7 @@ public sealed class PipelinePoolTasks(
             return null;
         }
 
-        var branch = config.BranchPrefix + workItemId;
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         await integration.RecordEarlierMergeAsync(workItemId, branch, ct).ConfigureAwait(false);
         RunCheckpoint.Delete(runFolder);
         GatedRecord.Delete(runFolder);
@@ -495,7 +496,7 @@ public sealed class PipelinePoolTasks(
 
     public async Task<ImplementResult?> IntegratedAsync(string workItemId, CancellationToken ct)
     {
-        var branch = config.BranchPrefix + workItemId;
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
         if (integration is null || await integration.BranchHoldingTaskAsync(workItemId, branch, ct).ConfigureAwait(false) is not { } target)
         {
             return null;
