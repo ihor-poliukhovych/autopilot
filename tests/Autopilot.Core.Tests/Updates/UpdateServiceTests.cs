@@ -381,6 +381,22 @@ public sealed class UpdateServiceTests : IDisposable
     // ---------- the update ----------
 
     [Fact]
+    public async Task The_update_takes_the_version_from_Directory_Build_props_of_the_pulled_clone()
+    {
+        File.WriteAllText(
+            Path.Combine(Clone, "Directory.Build.props"),
+            "<Project><PropertyGroup><Version Condition=\"'$(Version)' == ''\">1.0.0</Version></PropertyGroup></Project>");
+        var workspace = NewWorkspace();
+        StorePackage("0.9.0");
+
+        var result = await Service(workspace).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Contains(_runner.Calls, c => c[0] == "dotnet" && c[1] == "pack" && c.Contains("-p:Version=1.0.0-main.1234"));
+        Assert.Contains("Autopilot 1.0.0-main.1234 is installed", result.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_update_pulls_packs_and_installs_what_a_person_does_by_hand()
     {
         var workspace = NewWorkspace();
