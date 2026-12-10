@@ -201,6 +201,16 @@ export async function render({ view, key }) {
   const reviewBar = h('div', { class: 'inbox-review', style: 'margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap' }, reviewStatus, reviewButton);
 
   const stats = segmented({ items: [], label: 'Show', attrs: { class: 'bt-seg inbox-stats', 'data-part': 'filter' }, onPick: value => { filter = value; paint(); } });
+  // The order of "Waits for you": oldest first (the server's order) or newest first; remembered in this browser.
+  const ORDER_KEY = 'autopilot.inbox.order';
+  let order = 'oldest';
+  try { if (globalThis.localStorage?.getItem(ORDER_KEY) === 'newest') order = 'newest'; } catch { /* no storage: oldest first */ }
+  const orderSub = h('span', { class: 'sub' });
+  const orderToggle = segmented({ items: [], label: 'Order', attrs: { class: 'bt-seg inbox-order', 'data-part': 'order' }, onPick: value => {
+    order = value === 'newest' ? 'newest' : 'oldest';
+    try { globalThis.localStorage?.setItem(ORDER_KEY, order); } catch { /* not remembered */ }
+    paint();
+  } });
   const waitsCount = h('span', { class: 'n' });
   const waitsList = h('ul', { class: 'w-list' });
   const waitsBody = h('div', {}, waitsList);
@@ -329,7 +339,9 @@ export async function render({ view, key }) {
     paintReview();
     if (filter === 'signals' && !signals.length) filter = 'waits';
     paintStats();
-    const list = filtered();
+    const list = order === 'newest' ? [...filtered()].reverse() : filtered();
+    orderToggle.update([{ value: 'oldest', label: 'Oldest first', on: order === 'oldest' }, { value: 'newest', label: 'Newest first', on: order === 'newest' }]);
+    orderSub.textContent = order === 'newest' ? 'newest first' : 'oldest first';
     waitsCount.textContent = String(list.length);
     if (waitsSection) waitsSection.hidden = filter === 'answered' || filter === 'signals';
     if (answeredSection) answeredSection.hidden = filter === 'parked' || filter === 'questions' || filter === 'signals';
@@ -876,7 +888,7 @@ export async function render({ view, key }) {
   mountLive(live);
   live.start();
   waitsSection = h('section', { class: 'panel', 'data-part': 'waits', 'aria-label': 'Waits for you' },
-    h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, h('span', { class: 'sub' }, 'oldest first')),
+    h('div', { class: 'w-head' }, h('h3', {}, 'Waits for you'), waitsCount, orderSub, orderToggle),
     waitsBody);
   answeredSection = h('section', { class: 'panel', 'data-part': 'answered', 'aria-label': 'Answered by the master' },
     h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'newest first')),

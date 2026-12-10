@@ -89,7 +89,7 @@ public sealed class InboxPageTests
               live: find(liveSlot, e => e.attrs['data-part'] === 'live').length,
               answered: find(view, e => has(e, 'dec')).map(text),
               stats: find(view, e => has(e, 'inbox-stats')).map(text),
-              filter: find(view, e => has(e, 'bt-seg-item')).map(e => e.attrs['aria-pressed']),
+              filter: find(find(view, e => has(e, 'inbox-stats'))[0], e => has(e, 'bt-seg-item')).map(e => e.attrs['aria-pressed']),
             };
             stop();
             console.log(JSON.stringify(result));
@@ -113,6 +113,40 @@ public sealed class InboxPageTests
         Assert.Contains("Undo", dec, StringComparison.Ordinal);
         Assert.Contains("Waitsforyou4", Assert.Single(v.GetProperty("stats").EnumerateArray()).GetString()!.Replace(" ", "", StringComparison.Ordinal), StringComparison.Ordinal);
         Assert.Equal(["true", "false", "false", "false"], v.GetProperty("filter").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public void The_order_toggle_defaults_to_oldest_first_reverses_the_list_and_is_read_from_storage()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const mem = new Map([['autopilot.inbox.order', 'sideways']]);
+            globalThis.localStorage = { getItem: k => mem.has(k) ? mem.get(k) : null, setItem: (k, v) => mem.set(k, String(v)) };
+            """ + Setup + """
+            const ids = () => rows().map(e => e.attrs['data-id']);
+            const sub = () => text(find(view, e => has(e, 'sub'))[0]);
+            const pick = v => find(view, e => e.attrs['data-value'] === v && e.tag === 'button' && e.attrs['aria-pressed'] !== undefined && (e.attrs['data-value'] === 'oldest' || e.attrs['data-value'] === 'newest'))[0].listeners.click();
+            const out = { unknown: ids(), subUnknown: sub(), openUnknown: rows().filter(e => has(e, 'open')).map(e => e.attrs['data-id']) };
+            pick('newest'); await flush();
+            out.newest = ids(); out.subNewest = sub(); out.stored = mem.get('autopilot.inbox.order');
+            out.openNewest = rows().filter(e => has(e, 'open')).map(e => e.attrs['data-id']);
+            out.ages = rows().every(e => find(e, x => has(x, 'age')).length > 0);
+            stop();
+            const v2 = document.createElement('div');
+            const again = await inbox.render({ view: v2, key: 'k' });
+            out.reloaded = find(v2, e => e.tag === 'li' && e.attrs['data-kind']).map(e => e.attrs['data-id']);
+            again();
+            console.log(JSON.stringify(out));
+            """, Api);
+        if (r is not { } v) return;
+        string[] ids(string n) => [.. v.GetProperty(n).EnumerateArray().Select(x => x.GetString()!)];
+        Assert.Equal(["pool", "454", "297", "321"], ids("unknown"));
+        Assert.Equal("oldest first", v.GetProperty("subUnknown").GetString());
+        Assert.Equal(["321", "297", "454", "pool"], ids("newest"));
+        Assert.Equal("newest first", v.GetProperty("subNewest").GetString());
+        Assert.Equal("newest", v.GetProperty("stored").GetString());
+        Assert.Equal(["321", "297", "454", "pool"], ids("reloaded"));
+        Assert.Equal(ids("openUnknown"), ids("openNewest"));
+        Assert.True(v.GetProperty("ages").GetBoolean());
     }
 
     [Fact]
