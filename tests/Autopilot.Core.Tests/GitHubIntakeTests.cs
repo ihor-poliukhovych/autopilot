@@ -93,6 +93,73 @@ public sealed class GitHubIntakeTests : IDisposable
         Assert.Contains("1 already imported", tasks.LastIntake()!.Value.Note);
     }
 
+    [Theory]
+    [InlineData("See https://github.com/acme/widgets/issues/453 for details", true)]
+    [InlineData("See HTTPS://GITHUB.COM/Acme/Widgets/issues/453/ please", true)]
+    [InlineData("See https://github.com/acme/widgets/issues/45 only", false)]
+    [InlineData("See https://github.com/acme/widgets/issues/4531 only", false)]
+    [InlineData("See https://github.com/acme/widgets/issues/454", false)]
+    [InlineData("See https://github.com/other/widgets/issues/453", false)]
+    public async Task A_task_that_links_the_issue_blocks_the_import_only_for_that_issue(string body, bool blocks)
+    {
+        var tasks = Tasks();
+        tasks.Add("By hand", body);
+
+        var report = await new GitHubIntakeService(tasks, new FakeReader(Issue(453))).RunAsync(On(), default);
+
+        Assert.Equal(blocks ? 1 : 0, report.AlreadyImported);
+        Assert.Equal(blocks ? 0 : 1, report.CreatedTasks.Count);
+        Assert.Equal(blocks ? 1 : 2, tasks.List(includeClosed: true).Count);
+    }
+
+    [Fact]
+    public async Task A_closed_task_or_a_link_field_also_blocks_the_import()
+    {
+        var tasks = Tasks();
+        var done = tasks.Add("Done by hand", "https://github.com/acme/widgets/issues/7");
+        tasks.Close(done.Number);
+        tasks.Import(new TaskImport("jira:X-1", "Other", "text", [], false, "https://github.com/acme/widgets/issues/8"));
+
+        // A task with an external id is not a hand-made task; only the closed one blocks.
+        Assert.Null(tasks.FindByIssueLink(Repo, 8));
+        var report = await new GitHubIntakeService(tasks, new FakeReader(Issue(7))).RunAsync(On(), default);
+
+        Assert.Equal(1, report.AlreadyImported);
+        Assert.Empty(report.CreatedTasks);
+    }
+
+    [Fact]
+    public void A_task_added_with_a_link_to_the_intake_repository_gets_the_external_id()
+    {
+        var tasks = Tasks();
+        SaveIntakeRepository(tasks, Repo);
+
+        var linked = tasks.Add("By hand", "Fix https://github.com/Acme/Widgets/issues/453 now");
+        var other = tasks.Add("Other repo", "https://github.com/other/widgets/issues/453");
+        var plain = tasks.Add("Plain", "no link");
+
+        Assert.Equal("github:acme/widgets#453", linked.ExternalId);
+        Assert.Equal("https://github.com/acme/widgets/issues/453", linked.ExternalUrl);
+        Assert.Null(other.ExternalId);
+        Assert.Null(plain.ExternalId);
+    }
+
+    [Fact]
+    public void A_task_added_in_a_project_without_an_intake_repository_gets_no_external_id()
+    {
+        var tasks = Tasks();
+        SaveIntakeRepository(tasks, null);
+
+        Assert.Null(tasks.Add("By hand", "https://github.com/acme/widgets/issues/453").ExternalId);
+    }
+
+    private void SaveIntakeRepository(LocalTaskService tasks, string? repository)
+    {
+        var project = new ProjectRegistry(tasks.Workspace).Get("shop")!;
+        var config = new AutopilotConfig { Intake = new IntakeConfig { Github = new GithubIntakeConfig { Repository = repository } } };
+        ConfigLoader.Save(config, project.RepositoryFolder, tasks.Workspace.ProjectFolder("shop"));
+    }
+
     [Fact]
     public async Task An_issue_without_a_wanted_label_is_skipped()
     {
