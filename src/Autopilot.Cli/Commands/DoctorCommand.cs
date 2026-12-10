@@ -145,6 +145,11 @@ public static partial class DoctorCommand
             };
             var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
+            if (target.Project is { } doctorProject && target.Workspace is { } doctorWorkspace)
+            {
+                DoctorLastRun.Save(doctorWorkspace, doctorProject.Key, new DoctorLastRun(DateTimeOffset.UtcNow, failed));
+            }
+
             await context.Out.WriteLineAsync().ConfigureAwait(false);
             await context.Out.WriteLineAsync(Summary(results)).ConfigureAwait(false);
             await context.Out.WriteLineAsync(failed == 0

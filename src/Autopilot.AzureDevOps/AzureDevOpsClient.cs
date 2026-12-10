@@ -255,6 +255,27 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
         return new AdoProject(String(root, "id") ?? string.Empty, String(root, "name") ?? _project);
     }
 
+    /// <summary>The account Azure DevOps sees behind the token (a person or a service principal).</summary>
+    public async Task<AdoIdentity> GetSignedInIdentityAsync(CancellationToken ct)
+    {
+        var url = $"{_organization}/_apis/connectionData?api-version=7.1-preview.1";
+        using var doc = await SendJsonAsync("read the signed-in account", HttpMethod.Get, url, null, ct).ConfigureAwait(false);
+        if (!doc.RootElement.TryGetProperty("authenticatedUser", out var user) || user.ValueKind != JsonValueKind.Object)
+        {
+            throw new AzureDevOpsException("Azure DevOps did not say which account the token belongs to.", null);
+        }
+
+        string? account = null;
+        if (user.TryGetProperty("properties", out var props) && props.ValueKind == JsonValueKind.Object
+            && props.TryGetProperty("Account", out var acc) && acc.ValueKind == JsonValueKind.Object)
+        {
+            account = String(acc, "$value");
+        }
+
+        var name = String(user, "providerDisplayName") ?? String(user, "customDisplayName") ?? account ?? "(unnamed account)";
+        return new AdoIdentity(name, account, String(user, "subjectDescriptor"));
+    }
+
     public async Task<AdoRepository> GetRepositoryAsync(string repository, CancellationToken ct)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(repository);

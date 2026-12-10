@@ -42,6 +42,25 @@ public sealed record AdoWorkItem(int Id, int Rev, IReadOnlyDictionary<string, Js
 
 public sealed record AdoProject(string Id, string Name);
 
+/// <summary>
+/// The account Azure DevOps sees behind the token (the connection data call). The descriptor tells a person
+/// (<c>aad.</c>, <c>msa.</c>, <c>win.</c>) from a service principal (<c>aadsp.</c>) or a service identity (<c>svc.</c>).
+/// </summary>
+public sealed record AdoIdentity(string DisplayName, string? Account, string? Descriptor)
+{
+    /// <summary>True only when the descriptor says a person; an unknown descriptor is not treated as a person.</summary>
+    public bool IsPerson =>
+        Descriptor is { } d
+        && (d.StartsWith("aad.", StringComparison.OrdinalIgnoreCase)
+            || d.StartsWith("msa.", StringComparison.OrdinalIgnoreCase)
+            || d.StartsWith("win.", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The name for a doctor line: the display name, with the sign-in name when it adds something.</summary>
+    public string Label => string.IsNullOrWhiteSpace(Account) || string.Equals(Account, DisplayName, StringComparison.OrdinalIgnoreCase)
+        ? DisplayName
+        : $"{DisplayName} ({Account})";
+}
+
 public sealed record AdoRepository(string Id, string Name, string ProjectId, string? WebUrl, string? RemoteUrl, string? DefaultBranch);
 
 public sealed record AdoPullRequest(

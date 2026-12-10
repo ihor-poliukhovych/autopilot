@@ -399,6 +399,7 @@ this; the adapter itself is the next step and has not been written:
 | Done states | Always OK; names the states of `doneStates`, or says the built-in states are used |
 | Azure DevOps token | The environment variable is set, or `az` returns a token |
 | Azure DevOps project | The project can be read with the token |
+| Signed-in account | Always OK when it can be read; names the account Azure DevOps sees. For a person the rights checks below advise a separate agent identity instead of "set to Deny" (ADR 0149) |
 | Work item query | The query runs; shows how many items match and the tag used (`autopilot` for the default query, or "custom query") |
 | Azure DevOps repository | The repository can be read |
 | Agent can Contribute / Create branch / Contribute to pull requests | The identity has the right |

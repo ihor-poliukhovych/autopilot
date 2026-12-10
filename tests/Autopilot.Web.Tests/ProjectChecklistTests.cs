@@ -35,6 +35,9 @@ public sealed class ProjectChecklistTests
         return ui;
     }
 
+    private static string Detail(JsonElement view, string id) =>
+        view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id).GetProperty("detail").GetString()!;
+
     private static string StateOf(JsonElement view, string id) =>
         view.GetProperty("items").EnumerateArray().Single(i => i.GetProperty("id").GetString() == id).GetProperty("state").GetString()!;
 
@@ -52,7 +55,8 @@ public sealed class ProjectChecklistTests
         Assert.Equal("done", StateOf(view, "conventions")); // ADR 0105: no history, so the auto setup keeps the defaults on purpose
         Assert.Equal("open", StateOf(view, "style-rule"));
         Assert.Equal("done", StateOf(view, "repo-assets")); // the fixture repository has no agent files
-        Assert.Equal("done", StateOf(view, "doctor")); // valid config, no setup warning
+        Assert.Equal("open", StateOf(view, "doctor")); // valid config, but doctor has not run yet (task 968)
+        Assert.Contains("not run yet", Detail(view, "doctor"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -109,6 +113,7 @@ public sealed class ProjectChecklistTests
     public async Task Skipping_every_open_item_hides_the_checklist_and_keeps_the_other_settings()
     {
         await using var ui = await NewProjectAsync();
+        DoctorLastRun.Save(ui.Workspace, "demo", new DoctorLastRun(DateTimeOffset.UtcNow, 0));
         var registry = new ProjectRegistry(ui.Workspace);
         registry.Update("demo", new ProjectUpdate(SettingsJson: """{"other":1}"""));
 
@@ -131,6 +136,7 @@ public sealed class ProjectChecklistTests
     public async Task Restoring_a_skipped_item_shows_the_checklist_again()
     {
         await using var ui = await NewProjectAsync();
+        DoctorLastRun.Save(ui.Workspace, "demo", new DoctorLastRun(DateTimeOffset.UtcNow, 0));
         await ui.PostAsync("/api/projects/demo/auto-setup/ok", new { });
         var (_, hidden) = await ui.PostAsync("/api/projects/demo/checklist/style-rule/skip", new { });
         Assert.False(hidden.GetProperty("visible").GetBoolean());
@@ -145,11 +151,27 @@ public sealed class ProjectChecklistTests
     public async Task An_item_that_is_done_stays_done_when_it_was_also_skipped()
     {
         await using var ui = await NewProjectAsync();
+        DoctorLastRun.Save(ui.Workspace, "demo", new DoctorLastRun(DateTimeOffset.UtcNow, 0));
         await ui.PostAsync("/api/projects/demo/checklist/doctor/skip", new { });
 
         var (_, view) = await ui.GetAsync("/api/projects/demo/checklist");
 
         Assert.Equal("done", StateOf(view, "doctor"));
+    }
+
+    [Fact]
+    public async Task Doctor_passes_only_when_the_last_saved_run_had_no_failed_checks()
+    {
+        await using var ui = await NewProjectAsync();
+
+        DoctorLastRun.Save(ui.Workspace, "demo", new DoctorLastRun(DateTimeOffset.UtcNow, 2));
+        var (_, failed) = await ui.GetAsync("/api/projects/demo/checklist");
+        DoctorLastRun.Save(ui.Workspace, "demo", new DoctorLastRun(DateTimeOffset.UtcNow, 0));
+        var (_, clean) = await ui.GetAsync("/api/projects/demo/checklist");
+
+        Assert.Equal("open", StateOf(failed, "doctor"));
+        Assert.Contains("2 failed check(s)", Detail(failed, "doctor"), StringComparison.Ordinal);
+        Assert.Equal("done", StateOf(clean, "doctor"));
     }
 
     [Fact]

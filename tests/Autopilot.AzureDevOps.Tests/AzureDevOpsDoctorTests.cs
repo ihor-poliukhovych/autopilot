@@ -6,12 +6,17 @@ public class AzureDevOpsDoctorTests
 {
     private static readonly int[] Required = [GitRepositoryPermissions.GenericContribute, GitRepositoryPermissions.CreateBranch, GitRepositoryPermissions.PullRequestContribute];
 
+    private static string Connection(string descriptor, string name = "Pat Example") =>
+        "{\"authenticatedUser\":{\"id\":\"u1\",\"providerDisplayName\":\"" + name + "\",\"subjectDescriptor\":\"" + descriptor
+        + "\",\"properties\":{\"Account\":{\"$type\":\"System.String\",\"$value\":\"pat@example.org\"}}}}";
+
     /// <summary>A healthy setup; <paramref name="granted"/> overrides which bits the caller has.</summary>
-    private static FakeHandler Healthy(ISet<int>? granted = null, string? policyJson = null)
+    private static FakeHandler Healthy(ISet<int>? granted = null, string? policyJson = null, string? connectionJson = null)
     {
         granted ??= new HashSet<int>(Required);
         var handler = new FakeHandler()
             .On(HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", Ado.ProjectJson)
+            .On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", connectionJson ?? Connection("aadsp.agent", "Agent Bot"))
             .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(3, 2, 1))
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/shop-api", Ado.RepositoryJson)
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations",
@@ -40,7 +45,7 @@ public class AzureDevOpsDoctorTests
 
         Assert.All(checks, c => Assert.Equal(AzureDevOpsCheckStatus.Ok, c.Status));
         Assert.Contains(checks, c => c.Name == "Work item query" && c.Detail == "3 item(s) match (default query, tag \"autopilot\")");
-        Assert.Equal(4 + AzureDevOpsDoctor.RequiredPermissions.Count + AzureDevOpsDoctor.ForbiddenPermissions.Count + 1, checks.Count);
+        Assert.Equal(5 + AzureDevOpsDoctor.RequiredPermissions.Count + AzureDevOpsDoctor.ForbiddenPermissions.Count + 1, checks.Count);
         var permissionRequest = handler.Requests.First(r => r.Uri.AbsolutePath.StartsWith("/contoso/_apis/permissions/", StringComparison.Ordinal));
         Assert.Contains($"tokens=repoV2%2F{Ado.ProjectId}%2F{Ado.RepoId}", permissionRequest.Uri.Query, StringComparison.Ordinal);
         var policyRequest = handler.Requests.Single(r => r.Uri.AbsolutePath.EndsWith("/policy/configurations", StringComparison.Ordinal));
@@ -64,6 +69,42 @@ public class AzureDevOpsDoctorTests
         Assert.Contains(name, failed.Name, StringComparison.Ordinal);
         Assert.Contains("Deny", failed.Fix, StringComparison.Ordinal);
         Assert.Contains("shop-api > Security", failed.Fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Doctor_names_the_account_azure_devops_sees()
+    {
+        var checks = await Run(Healthy(connectionJson: Connection("aadsp.agent", "Agent Bot")));
+
+        var account = Assert.Single(checks, c => c.Name == "Signed-in account");
+        Assert.Equal(AzureDevOpsCheckStatus.Ok, account.Status);
+        Assert.Contains("Agent Bot (pat@example.org)", account.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task For_a_person_the_forbidden_right_still_fails_but_the_advice_names_the_account_and_does_not_say_deny()
+    {
+        var granted = new HashSet<int>(Required) { GitRepositoryPermissions.ForcePush };
+
+        var checks = await Run(Healthy(granted, connectionJson: Connection("aad.person")));
+
+        var failed = Assert.Single(checks, c => c.Status == AzureDevOpsCheckStatus.Fail);
+        Assert.Contains("ForcePush", failed.Name, StringComparison.Ordinal);
+        Assert.Contains("Pat Example (pat@example.org)", failed.Fix, StringComparison.Ordinal);
+        Assert.Contains("separate identity", failed.Fix, StringComparison.Ordinal);
+        Assert.DoesNotContain("to Deny", failed.Fix, StringComparison.Ordinal);
+        Assert.Contains("lock this person out", failed.Fix, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task For_a_service_principal_the_advice_stays_set_to_deny()
+    {
+        var granted = new HashSet<int>(Required) { GitRepositoryPermissions.EditPolicies };
+
+        var checks = await Run(Healthy(granted, connectionJson: Connection("aadsp.agent")));
+
+        var failed = Assert.Single(checks, c => c.Status == AzureDevOpsCheckStatus.Fail);
+        Assert.Contains("to Deny", failed.Fix, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -167,6 +208,7 @@ public class AzureDevOpsDoctorTests
         foreach (var (method, prefix, json) in new[]
         {
             (HttpMethod.Get, $"{Ado.Org}/_apis/projects/Shop", Ado.ProjectJson),
+            (HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", Connection("aadsp.agent")),
             (HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(1)),
             (HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/shop-api", Ado.RepositoryJson),
             (HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations", AzureDevOpsClientTests.PolicyJson(7, true, true, 1, false)),
