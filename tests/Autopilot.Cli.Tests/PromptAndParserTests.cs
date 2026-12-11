@@ -108,6 +108,9 @@ public sealed class PromptAndParserTests
 
         Assert.True(prompt.IndexOf("- given A, then B", StringComparison.Ordinal) < prompt.IndexOf("- returns 404", StringComparison.Ordinal));
         Assert.Contains("Check the diff against each acceptance test", prompt);
+        var system = PromptLibrary.SystemPrompt(AgentRole.Reviewer);
+        Assert.Contains("search the whole diff and the code it touches for other instances of the same mistake", system, StringComparison.Ordinal);
+        Assert.Contains("leave out a place you only suspect", system, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -2013,9 +2013,27 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var partOnly = prompt is not null;
         if (prompt is null)
         {
-            Write($"{item.Id}: reviewer");
-            var diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
-            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier);
+            // From round 2 on the reviewer reads only the fix made since the head the previous round read (ADR 0153).
+            var reviewedHead = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+            var previousHead = runFolder is null ? null : await Autopilot.Core.Review.ReviewedHead.ReadAsync(runFolder, ct).ConfigureAwait(false);
+            string? fixSince = null;
+            string diff;
+            if (previousHead is not null && previousHead != reviewedHead && await _git.TryGetCommitAsync(previousHead, ct).ConfigureAwait(false) is not null)
+            {
+                diff = await _git.GetDiffAsync(previousHead, reviewedHead, ct).ConfigureAwait(false);
+                fixSince = Short(previousHead);
+            }
+            else
+            {
+                diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
+            }
+
+            Write(fixSince is null ? $"{item.Id}: reviewer" : $"{item.Id}: reviewer (only the fix since {fixSince})");
+            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier, fixSince);
+            if (runFolder is not null)
+            {
+                await Autopilot.Core.Review.ReviewedHead.WriteAsync(runFolder, reviewedHead, ct).ConfigureAwait(false);
+            }
         }
 
         var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));

@@ -29,6 +29,8 @@ Every finding must carry evidence, or code drops it:
 - `fix`: how to fix it, in one sentence.
 - `severity`: `blocker` (the change breaks the work item or security), `major` (wrong behaviour, a missing acceptance criterion, a broken test) or `minor` (a small real defect that does not block). At most 5 blocker or major findings count per round, so list the most important first.
 
+The same mistake is often repeated in the change, and each repeat fixed in a later round costs a round. For every finding, search the whole diff and the code it touches for other instances of the same mistake. List them together in that one finding: `file` and `line` are the first instance, and `text` names every other instance as `file:line` with a few words on what is wrong there. Do not write one finding per instance. Each instance must be shown in the code: read it before you list it, and leave out a place you only suspect.
+
 A problem that was already in the code before this change is not a finding, even if it is serious: put it under `preExisting`. It never blocks the change.
 
 Say `approve` when there is no blocker or major finding and you are confident the change is correct and complete. Say `request-changes` when there is at least one blocker or major finding, or when you cannot tell whether the change is correct (then say in a finding what you could not check, with the file and line you could not check). Do not say `request-changes` because of minor findings or notes.
