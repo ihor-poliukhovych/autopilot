@@ -646,10 +646,10 @@ public static class PromptLibrary
     }
 
     public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard",
-        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding>? earlierFindings = null)
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding>? earlierFindings = null, string? fixSince = null)
     {
         var text = new StringBuilder();
-        text.AppendLine("Review this change.");
+        text.AppendLine(fixSince is null ? "Review this change." : "Review the fix to this change.");
         text.AppendLine();
         if (string.Equals(depth, "deep", StringComparison.OrdinalIgnoreCase))
         {
@@ -686,7 +686,15 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        text.AppendLine("## Diff");
+        if (fixSince is not null)
+        {
+            text.AppendLine("## Fix since the last review round");
+            text.AppendLine();
+            text.AppendLine($"This is a later review round. The change was reviewed before at commit `{fixSince}`, and the implementer has made a fix since. The diff below is only that fix, not the whole change. Do not review the whole change again from scratch: check that the fix does what each earlier finding asked, and read the new lines for a problem the fix introduced. You may still raise a new finding, but only about the new lines or something the fix broke. The rest of the change is in the working tree if you need context.");
+            text.AppendLine();
+        }
+
+        text.AppendLine(fixSince is null ? "## Diff" : "## Fix diff");
         text.AppendLine();
         var shown = diff.Length > MaxDiffChars
             ? diff[..MaxDiffChars] + "\n... (diff cut here; run `git diff HEAD~1` to see the rest)\n"

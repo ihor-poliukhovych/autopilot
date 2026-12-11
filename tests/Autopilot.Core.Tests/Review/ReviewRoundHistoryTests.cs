@@ -108,3 +108,54 @@ public sealed class ReviewRoundHistoryTests
         Assert.DoesNotContain("earlier review rounds", PromptLibrary.ReviewerPrompt(item, triage, "diff"));
     }
 }
+
+/// <summary>Task 1003: a later review round reads only the fix since the previous round.</summary>
+public sealed class ReviewedHeadTests
+{
+    [Fact]
+    public async Task The_reviewed_head_is_saved_and_read_back_and_a_missing_file_is_null()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "reviewed-head-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Assert.Null(await ReviewedHead.ReadAsync(folder));
+            await ReviewedHead.WriteAsync(folder, "abc123");
+            Assert.Equal("abc123", await ReviewedHead.ReadAsync(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
+    public void A_fix_round_prompt_holds_the_fix_diff_and_the_earlier_findings_and_says_not_to_review_again()
+    {
+        var item = new WorkItem("001", "Fix", "Body text", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", [], RiskLevel.Low);
+        var earlier = ReviewRoundHistory.AssignIds(1, ["src/A.cs:10: unchecked"]);
+
+        var prompt = PromptLibrary.ReviewerPrompt(item, triage, "+fixed line", null, "standard", earlier, "abc1234");
+
+        Assert.Contains("Review the fix to this change.", prompt);
+        Assert.Contains("`abc1234`", prompt);
+        Assert.Contains("only that fix", prompt);
+        Assert.Contains("## Fix diff", prompt);
+        Assert.Contains("R1-F1: src/A.cs:10: unchecked", prompt);
+        Assert.DoesNotContain("## Diff", prompt);
+    }
+
+    [Fact]
+    public void Without_a_previous_head_the_prompt_is_the_whole_change()
+    {
+        var item = new WorkItem("001", "Fix", "Body text", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", [], RiskLevel.Low);
+
+        var prompt = PromptLibrary.ReviewerPrompt(item, triage, "+x");
+
+        Assert.Contains("Review this change.", prompt);
+        Assert.Contains("## Diff", prompt);
+        Assert.DoesNotContain("## Fix diff", prompt);
+    }
+}
