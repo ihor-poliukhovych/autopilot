@@ -10,8 +10,8 @@ public sealed class ProjectAutoSetupTests
     private static ConventionInput History(IEnumerable<string> commits, IEnumerable<string>? branches = null, IEnumerable<string>? files = null) =>
         new([.. branches ?? []], [.. commits], null, [.. files ?? []]);
 
-    private static AutoSetupResult Decide(ConventionInput? history, IReadOnlyList<RepoAsset>? assets = null, Dictionary<string, string>? files = null, AutopilotConfig? config = null, bool chosen = false) =>
-        ProjectAutoSetup.Decide(config ?? new AutopilotConfig(), new AutoSetupInput(history, assets ?? [], rel => files is not null && files.TryGetValue(rel, out var t) ? t : null, chosen));
+    private static AutoSetupResult Decide(ConventionInput? history, IReadOnlyList<RepoAsset>? assets = null, Dictionary<string, string>? files = null, AutopilotConfig? config = null, bool chosen = false, Autopilot.Core.Git.GitIdentity? author = null) =>
+        ProjectAutoSetup.Decide(config ?? new AutopilotConfig(), new AutoSetupInput(history, assets ?? [], rel => files is not null && files.TryGetValue(rel, out var t) ? t : null, chosen, author));
 
     private static AutoSetupDecision Of(AutoSetupResult r, string item) => r.Decisions.Single(d => d.Item == item);
 
@@ -223,5 +223,32 @@ public sealed class ProjectAutoSetupTests
         var result = Decide(null, [Rule(".claude/rules/code-style.md")], new() { [".claude/rules/code-style.md"] = "ghp_abcdefghijklmnopqrstuvwxyz0123456789" });
 
         Assert.DoesNotContain(result.Decisions, d => d.Item == ProjectAutoSetup.StyleRuleItem);
+    }
+
+    [Fact]
+    public void The_identity_is_taken_from_the_repository_git_author_and_shown()
+    {
+        var result = Decide(null, author: new Autopilot.Core.Git.GitIdentity("Pat Dev", "pat@example.com"));
+
+        var d = Of(result, ProjectAutoSetup.IdentityItem);
+        Assert.Equal(AutoSetupOutcomes.Applied, d.Outcome);
+        Assert.Equal("Pat Dev <pat@example.com>", d.Summary);
+        Assert.Equal("Pat Dev", result.Config.Identity!.Name);
+        Assert.Equal("pat@example.com", result.Config.Identity.Email);
+        Assert.Null(result.Previous.Identity);
+        Assert.Null(result.Previous.RestoreInto(result.Config).Identity);
+    }
+
+    [Fact]
+    public void A_set_identity_is_kept_and_no_git_author_asks_a_person()
+    {
+        var set = new AutopilotConfig { Identity = new IdentityConfig { Name = "Bot", Email = "bot@example.com" } };
+        var kept = Decide(null, config: set, author: new Autopilot.Core.Git.GitIdentity("Pat Dev", "pat@example.com"));
+        Assert.Equal(AutoSetupOutcomes.Kept, Of(kept, ProjectAutoSetup.IdentityItem).Outcome);
+        Assert.Equal("Bot", kept.Config.Identity!.Name);
+
+        var none = Decide(null);
+        Assert.Equal(AutoSetupOutcomes.NeedsPerson, Of(none, ProjectAutoSetup.IdentityItem).Outcome);
+        Assert.Null(none.Config.Identity);
     }
 }

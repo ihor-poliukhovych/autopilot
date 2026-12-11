@@ -24,13 +24,15 @@ public static class PromptLibrary
         IReadOnlyList<TaskQuestion>? earlierAnswers = null,
         GateConfig? gate = null,
         TaskBranchWork? branchWork = null,
-        GatedText? gated = null)
+        GatedText? gated = null,
+        IReadOnlyList<string>? localAnswers = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
         AppendWorkItem(text, item, criteria: null);
         AppendEarlierAnswers(text, earlierAnswers ?? []);
+        AppendLocalAnswers(text, localAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
         if (gate is not null)
@@ -150,6 +152,28 @@ public static class PromptLibrary
     /// <summary>The rule triage applies to a question a person already answered on this task.</summary>
     public const string EarlierAnswerRule =
         "If your question is one of these, or one of your options is the option that was chosen, do not ask it again: apply the answer and judge the item with it.";
+
+    /// <summary>The heading of the comments a person wrote in Autopilot on a tracker item.</summary>
+    public const string LocalAnswersHeading = "## Local answers (written in Autopilot, not in the tracker)";
+
+    private static void AppendLocalAnswers(StringBuilder text, IReadOnlyList<string> answers)
+    {
+        if (answers.Count == 0)
+        {
+            return;
+        }
+
+        text.AppendLine(LocalAnswersHeading);
+        text.AppendLine();
+        text.AppendLine("A person commented on this item in Autopilot. Treat these like answers to what the item leaves open:");
+        text.AppendLine();
+        foreach (var answer in answers)
+        {
+            text.AppendLine($"- {answer.ReplaceLineEndings(" ")}");
+        }
+
+        text.AppendLine();
+    }
 
     private static void AppendEarlierAnswers(StringBuilder text, IReadOnlyList<TaskQuestion> earlier)
     {

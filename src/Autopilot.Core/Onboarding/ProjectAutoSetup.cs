@@ -29,16 +29,22 @@ public sealed record AutoSetupDecision(string Item, string Outcome, string Summa
 public sealed record AutoSetupUndo(string File, string Sha256, long ProposalId);
 
 /// <summary>The values the auto setup may change, as they were before it ran, so an undo can put them back.</summary>
-public sealed record AutoSetupPrevious(string? BranchTemplate, string? CommitTemplate, string? PrTitleTemplate, string RepoAssets)
+public sealed record AutoSetupPrevious(string? BranchTemplate, string? CommitTemplate, string? PrTitleTemplate, string RepoAssets, string? Identity = null)
 {
     public static AutoSetupPrevious Of(AutopilotConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
-        return new(config.BranchTemplate, config.CommitTemplate, config.PrTitleTemplate, config.RepoAssets ?? Config.RepoAssets.None);
+        return new(config.BranchTemplate, config.CommitTemplate, config.PrTitleTemplate, config.RepoAssets ?? Config.RepoAssets.None, Pack(config.Identity));
     }
 
     public AutopilotConfig RestoreInto(AutopilotConfig config) =>
-        config with { BranchTemplate = BranchTemplate, CommitTemplate = CommitTemplate, PrTitleTemplate = PrTitleTemplate, RepoAssets = RepoAssets };
+        config with { BranchTemplate = BranchTemplate, CommitTemplate = CommitTemplate, PrTitleTemplate = PrTitleTemplate, RepoAssets = RepoAssets, Identity = Unpack(Identity) };
+
+    /// <summary>The identity as one comparable string ("name", a line break, "email"), or null when none is set.</summary>
+    public static string? Pack(IdentityConfig? identity) => identity is null ? null : identity.Name + "\n" + identity.Email;
+
+    public static IdentityConfig? Unpack(string? packed) =>
+        packed is not null && packed.Split('\n', 2) is [var name, var email] ? new IdentityConfig { Name = name, Email = email } : null;
 }
 
 /// <summary>The config after the auto setup, every decision, and the values before.</summary>
@@ -52,7 +58,7 @@ public sealed record AutoSetupResult(AutopilotConfig Config, IReadOnlyList<AutoS
 /// <paramref name="ReadFile"/> returns a repository file's text by its path relative to the root, or null;
 /// <paramref name="RepoAssetsChosen"/> is true when a person answered which repository files the agent sees (even "none").
 /// </summary>
-public sealed record AutoSetupInput(ConventionInput? History, IReadOnlyList<RepoAsset> Assets, Func<string, string?> ReadFile, bool RepoAssetsChosen = false);
+public sealed record AutoSetupInput(ConventionInput? History, IReadOnlyList<RepoAsset> Assets, Func<string, string?> ReadFile, bool RepoAssetsChosen = false, GitIdentity? GitAuthor = null);
 
 /// <summary>
 /// The auto setup of a new project (ADR 0105): the decisions a person used to make by hand on the project checklist,
@@ -65,6 +71,7 @@ public static class ProjectAutoSetup
     public const string ConventionsItem = "conventions";
     public const string RepoAssetsItem = "repo-assets";
     public const string StyleRuleItem = "style-rule";
+    public const string IdentityItem = "identity";
 
     /// <summary>The confidence from which a pattern in the history is taken as the project's convention.</summary>
     public const double Sure = ProjectProposal.SureConfidence;
@@ -101,6 +108,8 @@ public static class ProjectAutoSetup
         (config, var naming) = Conventions(config, input);
         decisions.Add(naming);
 
+        decisions.Add(Identity(ref config, input));
+
         var tracked = input.History is { Files.Count: > 0 } h ? h.Files.ToHashSet(StringComparer.OrdinalIgnoreCase) : null;
         var assets = tracked is null ? input.Assets : [.. input.Assets.Where(a => tracked.Contains(a.RelativePath))];
         if (assets.Count > 0)
@@ -115,6 +124,28 @@ public static class ProjectAutoSetup
         }
 
         return new AutoSetupResult(config, decisions, previous);
+    }
+
+    /// <summary>
+    /// Who the agent commits as (ADR 0155). With no identity set, the repository's git author is taken and shown, so a person
+    /// confirms or changes it in Settings; without one the placeholder stays and a person is asked. A set identity is kept.
+    /// </summary>
+    private static AutoSetupDecision Identity(ref AutopilotConfig config, AutoSetupInput input)
+    {
+        if (config.Identity is { } set)
+        {
+            return new(IdentityItem, AutoSetupOutcomes.Kept, $"{set.Name} <{set.Email}>", "The agent identity was already set; it was left as it is.");
+        }
+
+        if (input.GitAuthor is { } git)
+        {
+            config = config with { Identity = new IdentityConfig { Name = git.Name, Email = git.Email } };
+            return new(IdentityItem, AutoSetupOutcomes.Applied, $"{git.Name} <{git.Email}>",
+                "Taken from the repository's git user.name and user.email: the agent's commits and pushed branches carry this author. Change it in Settings > Agent > Agent identity if it should be someone else.");
+        }
+
+        return new(IdentityItem, AutoSetupOutcomes.NeedsPerson, $"{GitIdentity.Default.Name} <{GitIdentity.Default.Email}>",
+            "The repository has no git user.name and user.email, so the agent would commit as the placeholder. Set the author in Settings > Agent > Agent identity.");
     }
 
     /// <summary>

@@ -96,6 +96,7 @@ public static class ProjectServices
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
                 : null,
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
+            LocalAnswers = tasks is not null && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(tasks, id) : null,
         });
     }
 
@@ -164,6 +165,15 @@ public static class ProjectServices
     private static IReadOnlyList<TaskQuestion> EarlierQuestionsOf(LocalTaskService tasks, string id) =>
         LocalTaskService.TryParseNumber(id, out var number) && tasks.Show(number) is { } detail
             ? EarlierAnswers.Questions(detail.History, detail.Comments)
+            : [];
+
+    /// <summary>
+    /// The comments a person wrote in Autopilot on the copy of a tracker item, oldest first: not the ones Autopilot wrote itself
+    /// and not the ones already sent to the tracker (triage reads those there).
+    /// </summary>
+    public static IReadOnlyList<string> LocalAnswersOf(LocalTaskService tasks, string id) =>
+        tasks.FindByExternalId(id) is { } copy && tasks.Show(copy.Number) is { } detail
+            ? [.. detail.Comments.Where(c => !c.Synced && !string.Equals(c.Author, "autopilot", StringComparison.OrdinalIgnoreCase)).Select(c => c.Body)]
             : [];
 
     /// <summary>

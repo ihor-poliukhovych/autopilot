@@ -209,7 +209,7 @@ public static partial class ProjectAnalyzer
         return (FolderIndex.Build(root), new Detected("working tree", $"{branch} has no commit with files yet", Confidence.Low));
     }
 
-    private static async Task<GitIdentity?> ReadGitAuthorAsync(string root, CancellationToken ct)
+    internal static async Task<GitIdentity?> ReadGitAuthorAsync(string root, CancellationToken ct)
     {
         var name = await RunGitAsync(root, ["config", "--get", "user.name"], ct).ConfigureAwait(false);
         var email = await RunGitAsync(root, ["config", "--get", "user.email"], ct).ConfigureAwait(false);

@@ -738,7 +738,7 @@ public sealed class InboxPageTests
         if (r is not { } v) return;
         Assert.Equal([1, 1], v.GetProperty("tracker").EnumerateArray().Select(x => x.GetInt32()));
         Assert.Equal([1, 1], v.GetProperty("local").EnumerateArray().Select(x => x.GetInt32()));
-        Assert.Equal(["This project uses a tracker: answer it there, or dismiss it here."], v.GetProperty("reason").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["This project uses a tracker: answer it there, or dismiss it here. A comment written here (autopilot task comment) is read by triage as a local answer, but it is not posted to the tracker."], v.GetProperty("reason").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["41"], v.GetProperty("after").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(["/projects/k/inbox/question/40/dismiss", "/projects/k/tasks/41/triage"], v.GetProperty("posts").EnumerateArray().Select(x => x.GetString()));
     }
