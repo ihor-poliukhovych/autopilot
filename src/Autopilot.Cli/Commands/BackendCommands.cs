@@ -525,14 +525,26 @@ public static class BackendCommands
     private static Command CreateStats(ProjectOptions options, CliContext context)
     {
         var json = JsonOption();
-        var command = new Command("stats", "How often the gate and the person agreed (the base for trust levels).") { json };
+        var days = new Option<int>("--days") { Description = "Period of the review outcomes: the last N days (default 30).", DefaultValueFactory = _ => 30 };
+        var command = new Command("stats", "How often the gate and the person agreed (the base for trust levels), and how review findings ended (fixed, wrong, open) and how many rounds tasks took.") { json, days };
         command.SetAction(async (parse, _) =>
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var stats = new RunStore(workspace, project.Key).Stats();
+            var period = Math.Max(1, parse.GetValue(days));
+            var review = Autopilot.Core.Review.ReviewOutcomeStats.Of(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key).Since(DateTimeOffset.UtcNow.AddDays(-period)));
             if (parse.GetValue(json))
             {
-                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate, stats.Regressions }, Json)).ConfigureAwait(false);
+                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new
+                {
+                    stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate, stats.Regressions,
+                    Review = new
+                    {
+                        Days = period, review.Tasks, review.TasksPassed, review.Findings, review.Fixed, review.RejectedAsWrong, review.StillOpen, review.Dismissed,
+                        review.FixedShare, review.RejectedShare, review.DismissedShare,
+                        RoundsPerTask = review.RoundsPerTask.ToDictionary(kv => kv.Key.ToString(System.Globalization.CultureInfo.InvariantCulture), kv => kv.Value),
+                    },
+                }, Json)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
@@ -542,6 +554,11 @@ public static class BackendCommands
                 ? "No person has decided on a run yet. Record it with 'autopilot decide <run-id> merged|rejected'."
                 : $"Decided by a person: {stats.Decided}. Agreed with the gate: {stats.Agreed} ({stats.AgreementRate:P0}). " +
                   $"Gate too lenient: {stats.GateTooLenient}. Gate too strict: {stats.GateTooStrict}.").ConfigureAwait(false);
+            await context.Out.WriteLineAsync(review.Tasks == 0
+                ? $"Review outcomes, last {period} days: no reviewed task yet."
+                : $"Review outcomes, last {period} days: {review.Tasks} tasks ({review.TasksPassed} passed). Findings {review.Findings}: fixed {review.FixedShare:P0}, " +
+                  $"rejected as wrong {review.RejectedShare:P0}, still open {review.StillOpen}; dismissed as not important {review.Dismissed} ({review.DismissedShare:P0} of all remarks). " +
+                  "Rounds per task: " + string.Join(", ", review.RoundsPerTask.Select(kv => $"{kv.Key} round(s): {kv.Value}")) + ".").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return command;

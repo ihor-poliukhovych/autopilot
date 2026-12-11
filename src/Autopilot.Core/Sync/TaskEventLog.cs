@@ -33,6 +33,9 @@ public static class TaskEventNames
     /// <summary>An implementer step of a task ended without success. Kept at step level for the automation kind <c>task-run-failed</c>.</summary>
     public const string RunFailed = "run-failed";
 
+    /// <summary>The review of a task ended (passed or stopped): its rounds and the outcome of each finding (ADR 0154). Not a lifecycle event: no automation kind is built on it.</summary>
+    public const string ReviewOutcomes = "review-outcomes";
+
     /// <summary>A pool run finished: the one project event without a task.</summary>
     public const string PoolRunFinished = "pool-run-finished";
 
@@ -41,7 +44,7 @@ public static class TaskEventNames
         [Imported, Triaged, Queued, Started, PullRequest, NeedsHuman, Merged, Done, Failed, Parked, Released, Closed];
 
     /// <summary>Every name the log can hold.</summary>
-    public static IReadOnlyList<string> All { get; } = [.. Lifecycle, Labelled, RunFailed, PoolRunFinished];
+    public static IReadOnlyList<string> All { get; } = [.. Lifecycle, Labelled, RunFailed, ReviewOutcomes, PoolRunFinished];
 
     /// <summary>The automation kind of an event: <c>task-released</c>; the project event keeps its own name.</summary>
     public static string KindOf(string name) => name == PoolRunFinished ? name : "task-" + name;
@@ -170,6 +173,18 @@ public sealed record TaskEvent
 
     /// <summary><c>pool-run-finished</c>: the end state and counts. <c>run-failed</c>: the first line of the failure.</summary>
     public string? Result { get; init; }
+
+    /// <summary><c>review-outcomes</c>: the review rounds the task took (each fix round and re-review counts).</summary>
+    public int? ReviewRounds { get; init; }
+
+    /// <summary><c>review-outcomes</c>: true when the last review verdict was approve, false when the task stopped without it.</summary>
+    public bool? ReviewPassed { get; init; }
+
+    /// <summary><c>review-outcomes</c>: each blocking finding with the round it was raised in and its outcome.</summary>
+    public IReadOnlyList<Review.FindingOutcomeRecord>? ReviewFindings { get; init; }
+
+    /// <summary><c>review-outcomes</c>: how many remarks were dismissed as not important (non-blocking notes, findings code dropped).</summary>
+    public int? ReviewDismissed { get; init; }
 }
 
 /// <summary>
@@ -289,7 +304,7 @@ public sealed class TaskEventLog(Workspace.Workspace workspace, string projectKe
 /// Records the pool's seven events (ADR 0033: queued, started, pull-request, needs-human, merged, done, failed) in the event log, for
 /// every task the workspace knows, with or without an external id. It is one more publisher beside <c>sync.onChange</c> and the write-back.
 /// </summary>
-public sealed class TaskEventPublisher(TaskEventLog log) : ITaskSyncPublisher
+public sealed class TaskEventPublisher(TaskEventLog log, Func<string, string?>? runFolder = null) : ITaskSyncPublisher
 {
     public Task PublishAsync(TaskSyncEvent syncEvent, CancellationToken ct)
     {
@@ -304,6 +319,12 @@ public sealed class TaskEventPublisher(TaskEventLog log) : ITaskSyncPublisher
                 PullRequest = syncEvent.PullRequest,
                 Reason = name is TaskEventNames.NeedsHuman or TaskEventNames.Failed ? syncEvent.Reason : null,
             });
+
+            // A pool pass that ends a task's review one way or the other also records how the review came out (ADR 0154).
+            if (name is TaskEventNames.Done or TaskEventNames.NeedsHuman or TaskEventNames.Failed && runFolder?.Invoke(syncEvent.TaskId) is { } folder)
+            {
+                Review.ReviewOutcomeRecorder.Record(log, number, folder);
+            }
         }
 
         return Task.CompletedTask;
