@@ -1035,6 +1035,9 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stepper .stage.done::before { background: var(--green); }
 .stepper .stage.current::before, .stepper .stage.problem::before, .stepper .stage.paused::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
 .stepper .stage:first-child.current::before, .stepper .stage:first-child.problem::before, .stepper .stage:first-child.paused::before { background: var(--track); }
+/* A passed step followed by one not reached: the line goes green only up to the passed step's own node, not half way to the next one (#488). */
+.stepper .stage.done:has(+ .stage:not(.done):not(.current):not(.problem):not(.paused))::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }
+.stepper .stage:first-child.done:has(+ .stage:not(.done):not(.current):not(.problem):not(.paused))::before { background: var(--track); }
 .stepper .node { position: relative; z-index: 1; width: 19px; height: 19px; margin: 3px 0; border-radius: 50%; border: 3px solid var(--unlit); background: var(--surface); box-sizing: border-box; }
 .stepper .stage.done .node { background: var(--green); border-color: var(--green); }
 .stepper .stage.current .node { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
