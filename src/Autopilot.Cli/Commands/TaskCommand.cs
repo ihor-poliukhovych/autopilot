@@ -271,6 +271,13 @@ public static class TaskCommand
     private static int Number(string id) =>
         LocalTaskService.TryParseNumber(id, out var number) ? number : throw new UsageException($"\"{id}\" is not a task number. Use a number such as 12.");
 
+    /// <summary>What happens to a comment on the copy of a tracker item: triage reads it, the tracker does not get it.</summary>
+    public static string TrackerNote(string externalId) =>
+        $"This task is a copy of tracker item {externalId}. The comment stays in Autopilot: triage reads it as a local answer, but it is not posted to the tracker. "
+        + (int.TryParse(externalId, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var ado)
+            ? $"To post it there (Azure DevOps): autopilot ado workitem comment {ado} --text \"...\" --yes"
+            : "Post it in the tracker itself so people there see it.");
+
     private static Task Print(CliContext context, string text) => context.Out.WriteLineAsync(text);
 
     private static Option<string[]> AtOption() => new("--at") { Description = "An acceptance test. Repeat for more. Replaces the whole list." };
@@ -502,8 +509,14 @@ public static class TaskCommand
         command.SetAction(async (parse, _) =>
         {
             var number = Resolve(options, parse, parse.GetRequiredValue(id));
-            Service(options, parse).Comment(number, string.Join(' ', parse.GetRequiredValue(text)));
+            var service = Service(options, parse);
+            service.Comment(number, string.Join(' ', parse.GetRequiredValue(text)));
             await Print(context, $"Commented on task {number}.").ConfigureAwait(false);
+            if (service.Get(number)?.ExternalId is { } external)
+            {
+                await Print(context, TrackerNote(external)).ConfigureAwait(false);
+            }
+
             return ExitCodes.Ok;
         });
         return command;

@@ -600,7 +600,7 @@ export async function render({ view, key }) {
       reviewNote(item),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
       q.canAnswer === false
-        ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here.',
+        ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here. A comment written here (autopilot task comment) is read by triage as a local answer, but it is not posted to the tracker.',
           q.trackerUrl ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null)
         : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q),
       h('div', { class: 'w-acts' }, retriageButton(item), dismissButton(item)));

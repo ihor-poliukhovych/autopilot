@@ -59,7 +59,7 @@ public static class ProjectAutoSetupRunner
         }
 
         var assets = Directory.Exists(root) ? RepoAssetDetector.Detect(root) : [];
-        var result = ProjectAutoSetup.Decide(config, new AutoSetupInput(history, assets, rel => ReadText(root, rel), repoAssetsChosen));
+        var result = ProjectAutoSetup.Decide(config, new AutoSetupInput(history, assets, rel => ReadText(root, rel), repoAssetsChosen, Directory.Exists(root) ? await ProjectAnalyzer.ReadGitAuthorAsync(root, ct).ConfigureAwait(false) : null));
         ConfigLoader.Save(result.Config, root, dataFolder);
         var decisions = result.Decisions;
         // An auto-accepted Code style rule that is still in the workspace store stays in the summary, with its undo.
@@ -152,6 +152,7 @@ public static class ProjectAutoSetupRunner
             CommitTemplate = Back(config.CommitTemplate, b.CommitTemplate, a.CommitTemplate),
             PrTitleTemplate = Back(config.PrTitleTemplate, b.PrTitleTemplate, a.PrTitleTemplate),
             RepoAssets = Back(config.RepoAssets, b.RepoAssets, a.RepoAssets) ?? RepoAssets.None,
+            Identity = AutoSetupPrevious.Unpack(Back(AutoSetupPrevious.Pack(config.Identity), b.Identity, a.Identity)),
         };
     }
 

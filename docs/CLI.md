@@ -165,7 +165,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot task add` | Create a task. |
 | `autopilot task list` | List open tasks. |
 | `autopilot task show` | Show a task with its comments and history. |
-| `autopilot task comment` | Add a comment to a task. |
+| `autopilot task comment` | Add a comment to a task. On the copy of a tracker item the comment stays in Autopilot: triage reads it as a local answer, and the command says that it is not posted to the tracker (for Azure DevOps it names `autopilot ado workitem comment`). |
 | `autopilot task update` | Change the title, description or acceptance tests of an existing task that is waiting or parked. Refused for a missing, merged or running task. |
 | `autopilot task close <number> [--pr <url>]` | Close a task. It looks for a merged pull request titled `#<number> ` into the base branch (the rule of `task close-merged`, ADR 0148) and, when it finds one, records the merge (the `released` event with the pull request) before closing. `--pr <url>` records that pull request (an http or https address) without a lookup. With no proof, or when the lookup fails (one line says why), the task closes with no merge recorded. |
 | `autopilot task reopen` | Reopen a closed task. |

@@ -95,6 +95,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IReadOnlyList<TaskQuestion>>? EarlierQuestions { get; init; }
 
     /// <summary>
+    /// The comments a person wrote in Autopilot on a tracker item (the tracker does not have them). Triage gets them marked as
+    /// local answers, so an answer given with <c>autopilot task comment</c> is not ignored. Null for a task source of local tasks.
+    /// </summary>
+    public Func<string, IReadOnlyList<string>>? LocalAnswers { get; init; }
+
+    /// <summary>
     /// Prepares the read-only copies of the related projects (<c>related</c> in the config; the argument reports a warning for
     /// the run log). Triage and implementer runs read them and their prompts name them. Null: no related projects.
     /// </summary>
@@ -1244,6 +1250,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
     }
 
+    private IReadOnlyList<string> ReadLocalAnswers(string id)
+    {
+        try { return options.LocalAnswers?.Invoke(id) ?? []; }
+        catch (Exception ex) when (ex is not OperationCanceledException) { return []; }
+    }
+
     // The task branch's own work: null when there is no branch, or it has no commit that the base lacks.
     private async Task<PromptLibrary.TaskBranchWork?> TaskBranchWorkAsync(string workItemId, string baseCommit, CancellationToken ct)
     {
@@ -1286,7 +1298,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
 
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate, branchWork,
-            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body));
+            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id));
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
