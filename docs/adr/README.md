@@ -164,6 +164,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0145](0145-the-configured-remote-is-used-everywhere-and-saved-only-when-chosen.md) | The configured remote is used everywhere and saved only when it was chosen | accepted | 2026-12-10 |
 | [0147](0147-the-publisher-in-the-settings-changes-only-by-an-explicit-choice.md) | The publisher in the settings changes only by an explicit choice | accepted | 2026-12-10 |
 | [0143](0143-azure-devops-default-tag-per-project-and-a-resolved-assigned-to-query.md) | Azure DevOps gets a default tag per project and an "assigned to" query with the resolved identity | accepted | 2026-12-10 |
+| [0154](0154-review-findings-get-an-outcome-and-tasks-a-round-count-from-data-we-already-keep.md) | Review findings get an outcome and tasks a round count, from data we already keep | accepted | 2026-12-11 |
 | [0153](0153-a-later-review-round-reads-only-the-fix.md) | A later review round reads only the fix since the previous round | accepted | 2026-12-11 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

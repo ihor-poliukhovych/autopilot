@@ -234,7 +234,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot schedule show` | Show the night schedule. |
 | `autopilot schedule remove` | Remove the night schedule. |
 | `autopilot runs` | List the implement runs: the gate's verdict and what a person decided. |
-| `autopilot stats` | How often the gate and the person agreed (the base for trust levels). |
+| `autopilot stats [--days N]` | How often the gate and the person agreed (the base for trust levels), plus review outcomes of the last N days (default 30): share of findings fixed and rejected as wrong, and rounds per task (ADR 0154). |
 | `autopilot decide` | Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted. |
 | `autopilot mcp` | MCP servers that Claude Code starts during an agent run. |
 | `autopilot mcp diagnostics` | Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio. |

@@ -271,7 +271,7 @@ internal static class PoolUnattendedCommands
                 },
                 AgentRuns = agentRuns,
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
-                Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.TaskEventPublisher(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key)),
+                Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.TaskEventPublisher(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key), id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder)),
                     new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
                     () => ReadSync().Sync.OnChange,
                     () => ReadSync().PassEnvironment,
