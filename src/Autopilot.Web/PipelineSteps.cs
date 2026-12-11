@@ -56,8 +56,11 @@ public static class StatusTone
 /// </summary>
 public sealed record PipelineStatus(string Text, string Tone, string? Pill = null);
 
-/// <summary>One dot: the step name, its state and its id (from <see cref="PipelineDisplaySteps"/>; the scripts compare by id).</summary>
-public sealed record PipelineDot(string Step, string State, string Id);
+/// <summary>
+/// One dot: the step name, its state and its id (from <see cref="PipelineDisplaySteps"/>; the scripts compare by id).
+/// <paramref name="Hidden"/> marks a step the project's pipeline does not run (#488): the card sends every dot, but a list draws only the others.
+/// </summary>
+public sealed record PipelineDot(string Step, string State, string Id, [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool Hidden = false);
 
 /// <summary>One step of the registry as the scripts read it.</summary>
 public sealed record PipelineStepInfo(string Id, string Name, IReadOnlyList<PipelineStepInfo> SubSteps);
@@ -151,6 +154,8 @@ public static class PipelineSteps
         var dots = Dots(input, shape);
         var visible = shape.VisibleSteps(specApplies);
         var (due, label) = ActionDue(dots, item.Labels);
+        // A step the pipeline does not run is marked, not removed: a client that reads only the dots (an open page of an older build) still draws the panel's steps.
+        dots = [.. dots.Select(d => visible.Contains(d.Id) ? d : d with { Hidden = true })];
         return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots, item.Labels, shape, visible, byPool || item.InPool), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots), visible);
     }
 

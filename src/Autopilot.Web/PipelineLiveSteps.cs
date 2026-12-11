@@ -206,7 +206,10 @@ public static class PipelineLiveSteps
                 list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done) { Attempt = AttemptFor(liveStage) }));
             }
 
-            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = AttemptFor(liveStage), Round = liveRound });
+            // The slot says the step runs again (a fix round, the green test after it): its chip of the same name is that step, not a second one (#488).
+            var liveAttempt = AttemptFor(liveStage);
+            list.RemoveAll(c => Base(c.Name) == name && (c.Attempt ?? AttemptOf(c.Name)) == (liveAttempt ?? AttemptOf(c.Name)));
+            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = liveAttempt, Round = liveRound });
         }
 
         // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
@@ -219,7 +222,8 @@ public static class PipelineLiveSteps
             var defaults = DefaultsOf(stage, shape, byPool, testFirst).ToList();
             var list = Latest(stage);
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
-            var reached = list.Count == 0 ? -1 : list.Max(c => defaults.IndexOf(Slot(Base(c.Name), implName)));
+            // A gate that runs now has passed none of its checks yet: they are ahead of it and show as waiting (#488). A stopped or failed gate still stands for them.
+            var reached = list.Count == 0 ? -1 : list.Max(c => c.Name == "Gate" && c.State == DotState.Current ? -1 : defaults.IndexOf(Slot(Base(c.Name), implName)));
             chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n))
                 .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = AttemptFor(stage), Round = PendingRound(stage) }));
         }

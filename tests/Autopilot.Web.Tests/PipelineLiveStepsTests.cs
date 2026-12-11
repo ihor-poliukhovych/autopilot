@@ -162,7 +162,7 @@ public sealed class PipelineLiveStepsTests
         Assert.Equal(["Triage:done"], Chips(gate["Triage"]));
         Assert.Equal(["Code:done"], Chips(gate["Build"]));
         Assert.Equal(["Review:done"], Chips(gate["Review"]));
-        Assert.Equal(["Gate:current", "Draft PR:pending"], Chips(gate["Approve"]));
+        Assert.Equal(["Gate:current", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(gate["Approve"]));
         Assert.Equal(T0.AddMinutes(9), gate["Approve"].SubSteps[0].Since);
 
         var review = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Review(2), 9)));
@@ -505,8 +505,8 @@ public sealed class PipelineLiveStepsTests
             R(8, "run-c", AgentRunRoles.Approve, 35, ok: null),
         ], null));
         Assert.Equal([1, 1, 2, 3, 4], many["Build"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal([2, 3, 4, 4], many["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal(["Gate:current", "Draft PR:pending"], Chips(many["Approve"])[^2..]);
+        Assert.Equal([2, 3, 4, 4, 4, 4, 4, 4], many["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
+        Assert.Equal(["Gate:current", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(many["Approve"])[^6..]);
     }
 
     [Fact]
@@ -595,5 +595,27 @@ public sealed class PipelineLiveStepsTests
         {
             try { Directory.Delete(work, true); } catch (IOException) { }
         }
+    }
+
+    private static readonly PipelineShape FullShape = new(true, false, false, false, false, false);
+
+    [Fact]
+    public void Task_1010_a_gate_that_runs_shows_its_checks_as_waiting_ahead_of_it()
+    {
+        var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1), Run(3, AgentRunRoles.GreenTest, 4), Run(4, AgentRunRoles.Reviewer, 6, 1) };
+
+        var approve = ByStep(PipelineLiveSteps.StagesOf(runs, Slot("approve", 30), shape: FullShape, byPool: true))["Approve"];
+
+        Assert.Equal(["Gate:current", "Compile:pending", "Tests:pending", "Security:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(approve));
+    }
+
+    [Fact]
+    public void Task_1010_a_step_that_runs_again_has_one_chip_not_a_done_one_and_a_running_one()
+    {
+        var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1) };
+
+        var build = ByStep(PipelineLiveSteps.StagesOf(runs, Slot("build", 30), shape: FullShape, byPool: true))["Build"];
+
+        Assert.Equal(["Red test:done", "Fix:current", "Green test:pending"], Chips(build));
     }
 }

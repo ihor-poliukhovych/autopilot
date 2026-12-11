@@ -46,6 +46,20 @@ public sealed class PipelineShapeTests
     }
 
     [Fact]
+    public void Task_1010_the_card_marks_the_dots_of_steps_the_pipeline_does_not_run_as_hidden_and_sends_them_that_way()
+    {
+        var entry = new WorkItemListEntry("7", "T", null, "Active", null, null, null, false, null, []);
+
+        var card = PipelineSteps.CardOf(entry, false, shape: None, specApplies: true);
+
+        Assert.Equal(["spec", "verify"], card.Dots.Where(d => d.Hidden).Select(d => d.Id));
+        Assert.Equal(card.VisibleSteps, card.Dots.Where(d => !d.Hidden).Select(d => d.Id));
+        var json = System.Text.Json.JsonSerializer.Serialize(card, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        Assert.Contains("\"hidden\":true", json);
+        Assert.Equal(2, System.Text.RegularExpressions.Regex.Matches(json, "\"hidden\":").Count);
+    }
+
+    [Fact]
     public void A_card_of_a_project_with_no_environments_has_no_Verify_stage_and_Verify_is_never_current()
     {
         var input = new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "published", GateVerdict: "passed", HumanDecision: "merged");
