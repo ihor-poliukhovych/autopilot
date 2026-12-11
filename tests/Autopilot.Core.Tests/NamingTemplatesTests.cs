@@ -166,4 +166,16 @@ public sealed class NamingTemplatesTests
     {
         Assert.Null(NamingTemplates.PullRequestTitleOverride(new AutopilotConfig { CommitStyle = CommitStyles.Plain, PrTitleTemplate = "  " }, Item()));
     }
+
+    [Theory]
+    [InlineData("Add a Sign out button", "feat: [FE] Add a Sign out button #185")]
+    [InlineData("[FE] Add a Sign out button", "feat: [FE] Add a Sign out button #185")]
+    [InlineData("[fe]   Add a Sign out button", "feat: [FE] Add a Sign out button #185")]
+    [InlineData("[BE] Add a Sign out button", "feat: [FE] [BE] Add a Sign out button #185")]
+    public void A_tag_the_title_already_starts_with_is_not_added_twice(string title, string expected)
+    {
+        var config = Config(commit: "{type}: [FE] {title} #{id}", pr: "{type}: [FE] {title} #{id}");
+        Assert.Equal(expected, NamingTemplates.Commit(config, Item(title), 1));
+        Assert.Equal(expected, NamingTemplates.PullRequestTitle(config, Item(title)));
+    }
 }

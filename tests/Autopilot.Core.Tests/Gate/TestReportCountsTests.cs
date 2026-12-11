@@ -51,6 +51,25 @@ public sealed class TestReportCountsTests : IDisposable
     }
 
     [Fact]
+    public void Jest_reports_of_every_nx_project_are_summed_and_stale_or_dependency_reports_are_ignored()
+    {
+        const string Report = "{\"numTotalTests\":%N%,\"numFailedTests\":0,\"numPendingTests\":0,\"testResults\":[]}";
+        Write("apps/web/jest-results.json", Report.Replace("%N%", "5"));
+        Write("libs/ui/jest-results.json", Report.Replace("%N%", "7"));
+        Write("apps/old/jest-results.json", Report.Replace("%N%", "100"));
+        Write("node_modules/pkg/jest-results.json", Report.Replace("%N%", "1000"));
+        var report = new TestReportConfig { Path = "**/jest-results.json" };
+        var before = TestReportCounts.Snapshot(_root, report);
+        Write("apps/web/jest-results.json", Report.Replace("%N%", "60")); // rewritten by the run
+        Write("libs/ui/jest-results.json", Report.Replace("%N%", "70"));
+
+        var counts = TestReportCounts.Read(_root, report, before);
+
+        Assert.Equal(2, counts.Files);
+        Assert.Equal(130, counts.Total);
+    }
+
+    [Fact]
     public void Junit_xml_is_read_into_total_skipped_and_failed()
     {
         Write("junit.xml", Junit);

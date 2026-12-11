@@ -17,6 +17,7 @@ public static class TestReportCounts
     [
         "junit.xml", "junit*.xml", "**/junit*.xml", "test-results/**/*.xml", "test-results/**/*.json",
         "reports/**/*.xml", "reports/**/*.json", "jest-results.json", "test-results.json", "vitest-results.json",
+        "**/jest-results.json", "**/vitest-results.json",
         "results.json", "report.json", "**/TestResults/**/*.trx",
     ];
 

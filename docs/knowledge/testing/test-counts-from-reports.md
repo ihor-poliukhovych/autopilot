@@ -16,12 +16,18 @@ Task 9 made the gate count tests from report files for Python and JavaScript pro
   (kind `auto` or `trx`, no `path`). The gate adds its own TRX logger and reads a fresh folder outside the checkout.
 - **Report in the checkout.** Every other case. The gate reads the files the test command wrote into the checkout:
   TRX, JUnit XML (`testsuites`/`testsuite` root) or Jest/Vitest JSON (`numTotalTests`). With no `path` it looks at
-  `TestReportCounts.DefaultPatterns` (`junit*.xml`, `test-results/**`, `reports/**`, `jest-results.json`, ...,
+  `TestReportCounts.DefaultPatterns` (`junit*.xml`, `test-results/**`, `reports/**`, `jest-results.json`, `**/jest-results.json`, ...,
   `**/TestResults/**/*.trx`); `node_modules` and `.git` are skipped. The test command itself must write the report
   (`pytest --junitxml=junit.xml`, a Jest or Vitest JUnit reporter); the gate adds nothing to it.
 
 ## Rules a reader would miss
 
+- `gate.testReport.path` is a glob and every match is read and summed. In an Nx workspace Jest runs from each
+  project folder, so `nx affected -t test -- --json --outputFile=jest-results.json` leaves one report per project;
+  the defaults include `**/jest-results.json` and `**/vitest-results.json`, or set `path` yourself.
+- Only files this run wrote count: the gate takes a snapshot of the matches before the test command, and a report
+  that is unchanged after it (a stale one from an older run, or a committed one) is ignored. Projects Nx did not
+  test therefore add nothing.
 - A report already in the checkout before the run (committed) is ignored unless the run rewrites it (size and write
   time snapshot taken before the test command).
 - With kind `auto` and no `path`, a file that is not a report is skipped quietly; with a `path` or an explicit kind,

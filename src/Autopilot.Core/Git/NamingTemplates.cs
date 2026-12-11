@@ -184,7 +184,7 @@ public static class NamingTemplates
                 var end = template.IndexOf('}', i);
                 if (end > 0 && values.TryGetValue(template[(i + 1)..end], out var value))
                 {
-                    sb.Append(value);
+                    sb.Append(template[(i + 1)..end] is "title" or "subject" ? WithoutRepeatedTag(sb, value) : value);
                     i = end;
                     continue;
                 }
@@ -194,6 +194,28 @@ public static class NamingTemplates
         }
 
         return sb.ToString();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex TrailingTag =
+        new(@"\[([^\[\]]+)\]\s*$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>
+    /// A template such as "{type}: [FE] {title}" puts a tag before the title; when the title already starts with the
+    /// same tag, the tag is dropped from the title so it is not written twice.
+    /// </summary>
+    private static string WithoutRepeatedTag(StringBuilder written, string value)
+    {
+        var tail = TrailingTag.Match(written.ToString());
+        if (!tail.Success)
+        {
+            return value;
+        }
+
+        var tag = "[" + tail.Groups[1].Value + "]";
+        var trimmed = value.TrimStart();
+        return trimmed.StartsWith(tag, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[tag.Length..].TrimStart()
+            : value;
     }
 
     /// <summary>Lower case letters and digits joined by single dashes, cut at <see cref="MaxSlugLength"/>.</summary>
