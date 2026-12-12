@@ -959,6 +959,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .plist .prow:last-child, .plist .it:last-child { border-bottom: 0; }
 .plist .prow:hover, .plist .it:hover { background: var(--raised); }
 .plist .prow.cur, .plist .it.cur { background: var(--sel); box-shadow: inset 4px 0 var(--blue); }
+.plist [data-action="show-more-closed"] { margin: 10px 16px; }
 .plist .wi { min-width: 0; }
 .plist .wi .t { display: flex; gap: 8px; align-items: baseline; min-width: 0; }
 .plist .wi .id { font-family: var(--mono); font-size: 13px; color: var(--link); flex: none; }

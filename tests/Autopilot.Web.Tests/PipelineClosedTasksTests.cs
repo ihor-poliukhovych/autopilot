@@ -78,6 +78,7 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
           const list = (items, cards) => ({ page: 1, pageSize: 50, total: items.length, items, cards, counts: { all: items.length, needsHuman: 0, agentReady: 0, notTriaged: 0, stale: 0 },
             status: { busy: false, owner: 'x' }, triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false });
           if (full === '/projects/demo/tasks?state=closed&pageSize=1') return { ...list([done], { 2: card('done', false, true) }), total: 2 };
+          if (full === '/projects/demo/tasks?state=closed&q=2&pageSize=200') return list([done], { 2: card('done', false, true) });
           if (full === '/projects/demo/tasks?state=closed') { globalThis.closedReads = (globalThis.closedReads || 0) + 1; return list([done, bare], { 2: card('done', false, true), 3: card('done', true, true) }); }
           if (full === '/projects/demo/tasks') return list([open], { 1: card('pending') });
           if (path === '/projects/demo/tasks/2/steps') return { log: [], questions: [], cost: null, regressions: 0, models: [] };
@@ -207,6 +208,80 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         Assert.Empty(o.GetProperty("actions").EnumerateArray());
     }
 
+    // One open task and 1008 closed ones, two to a page. Task 900 is older than the pages read at first: only a search finds it.
+    private const string PagedRoutes = """
+        (method, path, body, full) => {
+          if (method !== 'GET') return undefined;
+          if (path === '/projects/demo/runs') return { jobs: [], runs: [] };
+          if (path === '/projects/demo/inbox') return [];
+          const card = { dots: [{ step: 'Done', id: 'done', state: 'done' }], stages: [{ step: 'Done', id: 'done', state: 'done', subSteps: [] }],
+            detail: { meta: [], result: 'merged', note: '-' }, outsideAutopilot: false, actionDue: false, labels: [] };
+          const item = (id, state, title) => ({ id, title, state, triage: null, lastRun: null, inPool: false });
+          const list = (items, total) => ({ page: 1, pageSize: 2, total, items, cards: Object.fromEntries(items.map(i => [i.id, card])),
+            counts: { all: items.length, needsHuman: 0, agentReady: 0, notTriaged: 0, stale: 0 }, status: { busy: false, owner: 'x' },
+            triageJobs: {}, activeJobs: {}, localTasks: true, legacyTaskFiles: false });
+          const closed = id => item(id, 'closed', `Finished ${id}`);
+          if (full === '/projects/demo/tasks') return list([item('1', 'open', 'Open one')], 1);
+          if (path !== '/projects/demo/tasks') return undefined;
+          if (full.includes('q=ancient')) return list([item('900', 'closed', 'ancient one')], 1);
+          if (full.includes('&page=2')) return list([closed('3'), closed('4')], 1008);
+          return list([closed('2'), closed('3')], 1008);
+        }
+        """;
+
+    [Fact]
+    public void Closed_rows_state_the_real_totals_and_Show_more_reads_the_next_page()
+    {
+        var r = Page("[]", """
+            out.open = text(view.querySelector('.shown'));
+            out.moreOnOpen = !!view.querySelector('[data-action="show-more-closed"]');
+            await pickAll();
+            out.first = text(view.querySelector('.shown'));
+            out.button = text(view.querySelector('[data-action="show-more-closed"]'));
+            view.querySelector('[data-action="show-more-closed"]').click();
+            for (let i = 0; i < 4; i++) await e.settle();
+            out.second = text(view.querySelector('.shown'));
+            out.rows = rows().sort();
+            await e.tick();
+            out.afterRefresh = rows().sort();
+            await pickClosed();
+            out.closedOnly = text(view.querySelector('.shown'));
+            """, PagedRoutes);
+        if (r is not { } o) return;
+        Assert.Equal("1 of 1009", o.GetProperty("open").GetString());
+        Assert.False(o.GetProperty("moreOnOpen").GetBoolean());
+        Assert.Equal("1 open · 2 of 1008 closed shown", o.GetProperty("first").GetString());
+        Assert.Equal("Show more closed (1006 not loaded)", o.GetProperty("button").GetString());
+        Assert.Equal("1 open · 3 of 1008 closed shown", o.GetProperty("second").GetString());
+        Assert.Equal(["1", "2", "3", "4"], o.GetProperty("rows").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["1", "2", "3", "4"], o.GetProperty("afterRefresh").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("3 of 1008 closed shown", o.GetProperty("closedOnly").GetString());
+    }
+
+    [Fact]
+    public void A_search_with_closed_rows_shown_asks_the_server_for_the_closed_tasks_it_has_not_read()
+    {
+        var r = Page("[]", """
+            await pickAll();
+            const search = view.querySelector('input[type="search"]');
+            const type = async value => {
+              search.value = value;
+              search.fire('input');
+              await new Promise(done => setTimeout(done, 400));
+              for (let i = 0; i < 4; i++) await e.settle();
+            };
+            await type('ancient');
+            out.found = rows();
+            out.shown = text(view.querySelector('.shown'));
+            await type('');
+            out.back = rows().sort();
+            """, PagedRoutes);
+        if (r is not { } o) return;
+        Assert.Equal(["900"], o.GetProperty("found").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal("0 open · 1 of 1 closed shown", o.GetProperty("shown").GetString());
+        Assert.Equal(["1", "2", "3"], o.GetProperty("back").EnumerateArray().Select(x => x.GetString()));
+    }
+
     [Fact]
     public void Clear_on_the_Pipeline_page_resets_State_to_open()
     {
@@ -242,7 +317,7 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         Assert.Equal("open", o.GetProperty("chipBefore").GetString());
         Assert.Equal("All", o.GetProperty("chipAll").GetString());
         Assert.Equal(["1", "2", "3"], o.GetProperty("all").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal("3 of 3", o.GetProperty("shown").GetString());
+        Assert.Equal("1 open · 2 of 2 closed shown", o.GetProperty("shown").GetString());
         Assert.Equal(["1"], o.GetProperty("openOnly").EnumerateArray().Select(x => x.GetString()));
     }
 
