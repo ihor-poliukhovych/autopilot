@@ -17,8 +17,9 @@ The end-to-end classes (`Category=E2E`) are about three quarters of the CLI test
 
 ## Decision
 
-- Pull requests and pushes to main build and then run `dotnet test --filter "Category!=E2E"` on `windows-latest` and
-  `ubuntu-latest`, in the same jobs as before, so the required check names do not change.
+- Pull requests and pushes to main build on `windows-latest` and `ubuntu-latest` as before, and the `ubuntu-latest` job
+  then runs `dotnet test --filter "Category!=E2E"` (about 5 minutes; the same tests take about 30 on a Windows runner,
+  so Windows stays build-only on a pull request). The required check names do not change.
 - The full suite, the end-to-end classes included, still runs every night on main and on demand on Windows, Ubuntu
   and macOS. A manual run tests the branch it is started on.
 - A red night on Windows or Ubuntu still opens or updates the `tests-red` issue. The jq filters of the report job are
@@ -29,8 +30,8 @@ The end-to-end classes (`Category=E2E`) are about three quarters of the CLI test
 
 Good: most test failures show in the pull request that causes them; a broken report filter cannot hide a red night.
 
-Bad: pull request checks take longer (the fast tests, a few minutes more); a test of an end-to-end class that fails
-is still found only at night, and a test that fails only on macOS is found only at night.
+Bad: pull request checks take longer (the fast tests, about 5 minutes more); a test of an end-to-end class that fails
+is still found only at night, and so is a test that fails only on Windows or macOS.
 
 ## Alternatives considered
 

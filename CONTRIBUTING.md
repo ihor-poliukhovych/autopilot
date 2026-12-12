@@ -93,7 +93,7 @@ git config commit.template .gitmessage
 
 ## Nightly tests
 
-Pull requests and pushes to `main` build and run the fast tests, `Category!=E2E` (Windows and Ubuntu; ADR 0161). The full test suite runs every night at 02:00 UTC
+Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0161). The full test suite runs every night at 02:00 UTC
 on `main` on Windows, Ubuntu and macOS, and on demand with "Run workflow" on the Build and test workflow. Results are
 on the Actions tab (workflow "Build and test", jobs `test (...)`; the TRX files are attached to the run for 14 days).
 

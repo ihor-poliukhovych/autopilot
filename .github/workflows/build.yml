@@ -43,7 +43,9 @@ jobs:
         shell: bash
         run: .github/ci/lint-report-filters.sh
       - name: Fast tests
-        # The end-to-end classes (git and pool runs, three quarters of the CLI test time) stay in the nightly run.
+        # Ubuntu only: the same tests take about 30 minutes on a Windows runner and about 5 on Ubuntu. The end-to-end
+        # classes (git and pool runs, three quarters of the CLI test time) stay in the nightly run.
+        if: matrix.os == 'ubuntu-latest'
         run: dotnet test Autopilot.slnx --configuration Release --no-build --filter "Category!=E2E" --blame-hang-timeout 10m
 
   nightly-tests:
