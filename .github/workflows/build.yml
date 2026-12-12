@@ -1,6 +1,6 @@
 name: Build and test
-# Pull requests and pushes to main only build (fast required checks, D-124). The full test suite runs every night on
-# main and on demand; a red night opens or updates an issue labelled `tests-red` (see CONTRIBUTING.md).
+# Pull requests and pushes to main build and run the fast tests (no `Category=E2E` class; ADR 0159). The full test suite
+# runs every night on main and on demand; a red night opens or updates an issue labelled `tests-red` (see CONTRIBUTING.md).
 on:
   pull_request:
   push:
@@ -38,6 +38,13 @@ jobs:
           restore-keys: nuget-${{ runner.os }}-
       - name: Build
         run: dotnet build Autopilot.slnx --configuration Release
+      - name: Lint the jq filters of the nightly report job
+        if: matrix.os == 'ubuntu-latest'
+        shell: bash
+        run: .github/ci/lint-report-filters.sh
+      - name: Fast tests
+        # The end-to-end classes (git and pool runs, three quarters of the CLI test time) stay in the nightly run.
+        run: dotnet test Autopilot.slnx --configuration Release --no-build --filter "Category!=E2E" --blame-hang-timeout 10m
 
   nightly-tests:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -50,8 +57,7 @@ jobs:
         os: [windows-latest, ubuntu-latest, macos-latest]
     steps:
       - uses: actions/checkout@v5
-        with:
-          ref: main
+        # The default branch for a scheduled run; the chosen branch for a manual run, so a branch can be tried first.
       - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 10.0.x
@@ -85,6 +91,11 @@ jobs:
       issues: write
       actions: read
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/ci
+      - name: Lint the jq filters
+        run: .github/ci/lint-report-filters.sh
       - name: Download test results
         uses: actions/download-artifact@v5
         with:
@@ -102,8 +113,8 @@ jobs:
           set -u
           jobs_json=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?per_page=100" --paginate)
           # Test job names look like "test (windows-latest)".
-          failed=$(echo "$jobs_json" | jq -r '.jobs[] | select(.name | test("^test \((windows|ubuntu)-latest\)$")) | select(.conclusion == "failure" or .conclusion == "timed_out") | .name')
-          passed_count=$(echo "$jobs_json" | jq -r '[.jobs[] | select(.name | test("^test \((windows|ubuntu)-latest\)$")) | select(.conclusion == "success")] | length')
+          failed=$(echo "$jobs_json" | jq -r -f .github/ci/failed-test-jobs.jq)
+          passed_count=$(echo "$jobs_json" | jq -r -f .github/ci/passed-test-jobs-count.jq)
           open_issue=$(gh issue list --label tests-red --state open --limit 1 --json number --jq '.[0].number // empty')
 
           if [ -n "$failed" ]; then
