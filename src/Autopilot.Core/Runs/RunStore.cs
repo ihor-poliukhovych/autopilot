@@ -14,7 +14,8 @@ public enum HumanDecision
 /// <summary>
 /// One implement run. <see cref="GateVerdict"/> is "passed" or "rejected", or null when the run never
 /// reached the gate. <see cref="WouldMerge"/> is true when the gate passed: the run is a draft a person
-/// can merge. <see cref="HumanDecision"/> is what the person did later.
+/// can merge. <see cref="HumanDecision"/> is what the person did later. <see cref="PullRequest"/> is the address of the
+/// draft pull request the run published on the tracker (#495), null when it published only the local bundle.
 /// </summary>
 public sealed record RunRecord(
     long Id,
@@ -34,7 +35,8 @@ public sealed record RunRecord(
     string? Model = null,
     string? ModelSource = null,
     string? Effort = null,
-    string? EffortSource = null)
+    string? EffortSource = null,
+    string? PullRequest = null)
 {
     /// <summary>
     /// The run did not fail on its task: the Claude Code account hit its usage limit. A run that reached the gate
@@ -66,36 +68,80 @@ public sealed record RunStats(int TotalRuns, int GatePassed, int GateRejected, i
 /// <summary>Run history of a project, with the gate's verdict and the person's decision side by side.</summary>
 public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
 {
-    private const string Columns = "id, project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, human_decision, human_decided_at, branch, message, model, model_source, effort, effort_source";
+    private const string Columns = "id, project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, human_decision, human_decided_at, branch, message, model, model_source, effort, effort_source, pull_request";
 
     /// <param name="resolved">The model and effort the run used and their sources; null when not known.</param>
     public RunRecord Record(ImplementResult result, DateTimeOffset startedAt, string? jobId = null, Autopilot.Core.Models.ResolvedRole? resolved = null)
     {
         ArgumentNullException.ThrowIfNull(result);
         var verdict = result.Decision is null ? null : result.Decision.Outcome == GateOutcome.Passed ? "passed" : "rejected";
-        using var connection = workspace.Open();
+        using var connection = Open();
         Db.Execute(connection,
-            "INSERT INTO runs (project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, branch, message, model, model_source, effort, effort_source) " +
-            "VALUES ($k, $i, $j, $s, $f, $o, $v, $h, $w, $b, $m, $md, $ms, $ef, $es)",
+            "INSERT INTO runs (project_key, work_item_id, job_id, started_at, finished_at, outcome, gate_verdict, high_risk, would_merge, branch, message, model, model_source, effort, effort_source, pull_request) " +
+            "VALUES ($k, $i, $j, $s, $f, $o, $v, $h, $w, $b, $m, $md, $ms, $ef, $es, $pr)",
             ("$k", projectKey), ("$i", result.WorkItemId), ("$j", jobId), ("$s", Db.Stamp(startedAt)), ("$f", Db.Stamp(DateTimeOffset.UtcNow)),
             ("$o", result.Outcome.ToString().ToLowerInvariant()), ("$v", verdict), ("$h", result.Decision?.HighRisk == true ? 1 : 0),
             ("$w", verdict == "passed" ? 1 : 0), ("$b", result.BranchName), ("$m", result.Message),
             ("$md", resolved?.Model), ("$ms", resolved is null ? null : Autopilot.Core.Models.ModelResolver.SourceName(resolved.ModelSource)),
-            ("$ef", resolved?.Effort), ("$es", resolved is null ? null : Autopilot.Core.Models.ModelResolver.SourceName(resolved.EffortSource)));
+            ("$ef", resolved?.Effort), ("$es", resolved is null ? null : Autopilot.Core.Models.ModelResolver.SourceName(resolved.EffortSource)),
+            ("$pr", PullRequestOf(result)));
         using var last = Db.Command(connection, "SELECT last_insert_rowid()");
         return Get(Convert.ToInt64(last.ExecuteScalar()))!;
     }
 
+    private SqliteConnection Open()
+    {
+        var connection = workspace.Open();
+        try
+        {
+            EnsurePullRequestColumn(connection);
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
+    }
+
+    // The pull request column came after the table (#495): added in place, with no numbered migration, so an older binary (it names
+    // its columns) still opens the workspace, as the agent_runs columns do (D-030).
+    private static void EnsurePullRequestColumn(SqliteConnection connection)
+    {
+        using (var info = Db.Command(connection, "SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = 'pull_request'"))
+        {
+            if (Convert.ToInt64(info.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0)
+            {
+                return;
+            }
+        }
+
+        try
+        {
+            Db.Execute(connection, "ALTER TABLE runs ADD COLUMN pull_request TEXT NULL");
+        }
+        catch (SqliteException)
+        {
+            // Another process added it first.
+        }
+    }
+
+    /// <summary>The draft pull request a published run made: its location when that is a web address; a local bundle folder is none.</summary>
+    public static string? PullRequestOf(ImplementResult result) =>
+        result.Outcome == ImplementOutcome.Published && Uri.TryCreate(result.Location, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            ? result.Location
+            : null;
+
     public RunRecord? Get(long id)
     {
-        using var connection = workspace.Open();
+        using var connection = Open();
         return Db.Query(connection, Read, $"SELECT {Columns} FROM runs WHERE project_key = $k AND id = $i", ("$k", projectKey), ("$i", id)).FirstOrDefault();
     }
 
     /// <summary>Newest first.</summary>
     public IReadOnlyList<RunRecord> List(string? workItemId = null, int? limit = null)
     {
-        using var connection = workspace.Open();
+        using var connection = Open();
         return Db.Query(connection, Read,
             $"SELECT {Columns} FROM runs WHERE project_key = $k AND ($i IS NULL OR work_item_id = $i) ORDER BY id DESC LIMIT $l",
             ("$k", projectKey), ("$i", workItemId), ("$l", limit ?? -1));
@@ -104,7 +150,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
     /// <summary>The newest run of each work item, by work item id.</summary>
     public IReadOnlyDictionary<string, RunRecord> LastRuns()
     {
-        using var connection = workspace.Open();
+        using var connection = Open();
         var rows = Db.Query(connection, Read,
             $"SELECT {Columns} FROM runs WHERE project_key = $k AND id IN (SELECT MAX(id) FROM runs WHERE project_key = $k GROUP BY work_item_id)",
             ("$k", projectKey));
@@ -114,7 +160,7 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
     /// <summary>Records what a person did with the run's draft. Returns false when there is no such run.</summary>
     public bool RecordDecision(long runId, HumanDecision decision)
     {
-        using var connection = workspace.Open();
+        using var connection = Open();
         return Db.Execute(connection, "UPDATE runs SET human_decision = $d, human_decided_at = $t WHERE project_key = $k AND id = $i",
             ("$d", decision.ToString().ToLowerInvariant()), ("$t", Db.Stamp(DateTimeOffset.UtcNow)), ("$k", projectKey), ("$i", runId)) > 0;
     }
@@ -140,5 +186,5 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
         r.GetString(6), Db.StringOrNull(r, 7), r.GetInt32(8) != 0, r.GetInt32(9) != 0,
         Db.StringOrNull(r, 10) is { } d ? Enum.Parse<HumanDecision>(d, ignoreCase: true) : null,
         Db.ParseStampOrNull(r, 11), Db.StringOrNull(r, 12), Db.StringOrNull(r, 13),
-        Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17));
+        Db.StringOrNull(r, 14), Db.StringOrNull(r, 15), Db.StringOrNull(r, 16), Db.StringOrNull(r, 17), Db.StringOrNull(r, 18));
 }

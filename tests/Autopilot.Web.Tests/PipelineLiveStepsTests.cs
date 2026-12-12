@@ -77,10 +77,10 @@ public sealed class PipelineLiveStepsTests
         Assert.Equal(["Triage", "Spec", "Build", "Review", "Approve", "Merge"], PipelineRunView.StagesOf([], null).Select(s => s.Step));
         Assert.Equal(["Triage:done"], Chips(stages["Triage"]));
         Assert.Equal(["Code:done", "Code:problem"], Chips(stages["Build"]));
-        Assert.Equal(["Needs fix:done", "Review:current"], Chips(stages["Review"]));
+        Assert.Equal(["Needs fix:done", "Fix round:problem", "Review:current"], Chips(stages["Review"]));
         Assert.Equal(["Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(stages["Approve"]));
         Assert.Equal("5 min", stages["Build"].SubSteps[0].Time);
-        Assert.Equal(T0.AddMinutes(13), stages["Review"].SubSteps[1].Since);
+        Assert.Equal(T0.AddMinutes(13), stages["Review"].SubSteps[2].Since);
         Assert.Equal("problem", stages["Build"].State);
         Assert.Equal("current", stages["Review"].State);
         Assert.Equal("done", stages["Triage"].State);
@@ -486,8 +486,8 @@ public sealed class PipelineLiveStepsTests
 
         Assert.Equal(["Code:done", "Code:done", "Conflicts:done", "Conflicts:done", "Code:current"], Chips(stages["Build"]));
         Assert.Equal([1, 1, 1, 2, 2], stages["Build"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal(["Needs fix:done", "Approved:done", "Review:pending"], Chips(stages["Review"]));
-        Assert.Equal([1, 1, 2], stages["Review"].SubSteps.Select(c => c.Attempt ?? 0));
+        Assert.Equal(["Needs fix:done", "Fix round:done", "Approved:done", "Review:pending"], Chips(stages["Review"]));
+        Assert.Equal([1, 1, 1, 2], stages["Review"].SubSteps.Select(c => c.Attempt ?? 0));
         Assert.Equal(["Gate:paused", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(stages["Approve"]));
         Assert.Equal([1, 2, 2, 2, 2, 2], stages["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
         Assert.All(stages["Triage"].SubSteps, c => Assert.Null(c.Attempt));

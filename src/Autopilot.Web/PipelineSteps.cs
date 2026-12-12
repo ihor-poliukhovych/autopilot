@@ -93,7 +93,12 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// <param name="Attempt">For a Build, Review or Approve chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
 /// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
 /// <param name="Round">For a Build or Review chip: the review round it belongs to (1, 2...). The names carry no number; the page groups by this field.</param>
-public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null, int? Round = null);
+/// <param name="Model">The model the chip's own agent run recorded (#495), such as "claude-opus-5-5"; null for a step with no agent or a run that recorded none.</param>
+/// <param name="Label">The text the page shows instead of <paramref name="Name"/> when it says more than the name (#495): "Round 1: changes asked, 2 findings",
+/// "Fix round 1". The name stays the key the steps are matched by.</param>
+/// <param name="Href">A link the chip opens (#495): the draft pull request of the Merge step.</param>
+public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null, int? Round = null,
+    string? Model = null, string? Label = null, string? Href = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps, string Id = "");

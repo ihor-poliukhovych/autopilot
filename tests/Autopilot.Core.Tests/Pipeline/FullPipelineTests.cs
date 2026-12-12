@@ -148,6 +148,9 @@ public sealed class FullPipelineTests
             setup.Store.ForTask("001").Select(r => r.Role).Where(shown.Contains));
         // The second round numbers its review after the fix round of the first.
         Assert.Equal([1, 2], setup.Store.ForTask("001").Where(r => r.Role == AgentRunRoles.Reviewer).Select(r => r.Round ?? 0));
+        // #495: each round stores its verdict and its number of blocking findings on its own step, for the Pipeline panel.
+        Assert.Equal([$"{ReviewerOutcomes.ChangesAsked}:1 finding", $"{ReviewerOutcomes.Approved}:0 findings"],
+            setup.Store.ForTask("001").Where(r => r.Role == AgentRunRoles.Reviewer).Select(r => $"{r.Outcome}:{r.Details}"));
     }
 
     [Fact]

@@ -1830,3 +1830,27 @@ macOS is informative only: its failure opens no issue. Only the report job has `
 
 Consequences: a pull request is checked fast and never waits for a macOS runner; a test that fails only on Linux or
 macOS shows up the next morning as a task through the GitHub intake. Closing the issue stays with the task that fixed it.
+
+## D-125 The Merge step follows the tracker draft pull request of a single-task run (accepted, 2026-12-12)
+
+Context: a run started with Start (no pool) on an Azure DevOps task publishes a draft pull request there, but the run kept
+no address of it, and nothing read its status: the merged pull request lookup of ADR 0121 asks GitHub only, and the
+ancestor rule checks only the project base branch (a release task's draft targets the release branch) and misses
+squash merges. The Merge step stayed "Review draft" until the work item reached a done state (issue 495).
+
+Decision: a published run stores the web address of its draft pull request (`runs.pull_request`, added in place like
+the `agent_runs` columns, no numbered migration, so an older binary still opens the workspace). The web UI reads its
+status through `IDraftPullRequestReader` (the command line project supplies the Azure DevOps one: `GetStatusAsync`,
+`completed` = merged, `abandoned` = closed without a merge), only for a last run that published a draft the gate passed
+and nobody decided yet. Answers are cached per address for 60 seconds (`DraftMerges.Fresh`); the task list never waits
+for the tracker and starts a background read when its answer is older, the task's step panel waits for a fresh one. A
+completed pull request is recorded as a person's merge on the run (the same record as the Merged button) and, when the
+workspace has a copy of the task, as its `released` event with `mergedPullRequest` (ADR 0121); after that the tracker
+is not asked again. An abandoned one is only shown on the Merge step. Each review round stores its verdict and its
+number of blocking findings on its reviewer step (`outcome`, `details`), so the panel lists the rounds as they ran.
+
+Consequences: with the Pipeline page open, a draft completed in Azure DevOps shows as Merged within about 70 seconds
+(the 60-second cache plus the 10-second list refresh); opening the task's panel shows it at the next read. With the
+page closed nothing is read and the merge is noticed the next time the page is open. A GitHub draft of a single task
+does not exist today (no single-task GitHub publisher), so there is no reader for one; the pool's final pull request
+keeps its own path.

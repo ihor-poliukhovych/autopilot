@@ -763,7 +763,7 @@ public sealed partial class AutopilotPipeline
 
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
-            await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
+            await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);
             for (var done = 1; done < reviews && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
                 if (!await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
@@ -813,7 +813,7 @@ public sealed partial class AutopilotPipeline
 
                 var asked = review.Findings;
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
-                await RecordRoundAsync(run, reviewRound, review, ct).ConfigureAwait(false);
+                await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);
                 if (review is { Verdict: ReviewVerdict.RequestChanges } && secondSelfReview is { SaysNotFixed: true })
                 {
                     // The implementer said it could not fix the finding and the reviewer still asks for changes.
@@ -847,13 +847,20 @@ public sealed partial class AutopilotPipeline
         }
     }
 
-    /// <summary>Appends the finished review round to review-rounds.json. A history that cannot be written is logged and never fails the run.</summary>
-    private static async Task RecordRoundAsync(StepRun run, int round, ReviewResult? review, CancellationToken ct)
+    /// <summary>
+    /// Appends the finished review round to review-rounds.json and stores its verdict and the number of blocking findings on the
+    /// reviewer step (#495), so the Pipeline panel can name each round. A history that cannot be written is logged and never fails the run.
+    /// </summary>
+    private static async Task RecordRoundAsync(AutopilotPipeline p, StepRun run, int round, ReviewResult? review, CancellationToken ct)
     {
         if (review is null)
         {
             return;
         }
+
+        p.AgentRunRecorder?.RecordOutcome(run.Id, Runs.AgentRunRoles.Reviewer,
+            review.Verdict == ReviewVerdict.Approve ? Runs.ReviewerOutcomes.Approved : Runs.ReviewerOutcomes.ChangesAsked,
+            Runs.ReviewerOutcomes.Details(review.Findings.Count));
 
         try
         {
@@ -1231,7 +1238,7 @@ public sealed partial class AutopilotPipeline
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
-                await RecordRoundAsync(run, run.ReviewRound, review, ct).ConfigureAwait(false);
+                await RecordRoundAsync(p, run, run.ReviewRound, review, ct).ConfigureAwait(false);
                 if (review is not null)
                 {
                     await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
