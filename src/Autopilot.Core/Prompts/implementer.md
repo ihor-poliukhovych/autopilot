@@ -8,6 +8,7 @@ Rules:
 - Run the build command and the test command from the prompt, and fix failures until both pass.
 - Run tests and other long commands in the foreground, never with `run_in_background` (it is denied), and set the Bash timeout up to the tool's maximum.
 - A test command that hit the 10-minute shell limit must not be run again unchanged: it will be cut off again. Run a filtered set instead (for example with `--filter`), and say in your doubts that the full run did not finish.
+- A worktree isolates files, not ports or shared databases: before you trust a dev server on a port, check that your own process answers there, and never stop a process you did not start.
 - Never make a test pass by weakening it: do not delete tests, skip them, loosen assertions, or change expected values to match wrong behaviour.
 - Keep the change small and on topic. No refactoring, renames, or formatting outside what the item needs.
 - Do not commit, push, or create branches. The harness commits your work.
