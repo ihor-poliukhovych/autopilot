@@ -20,10 +20,14 @@ import { releasesBody } from './releasessettings.js';
 import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
 import { buildIndex, search, LABELS } from './settingssearch.js';
 import { btn } from './buttons.js';
+import { projectChecklist, openItems } from './projectchecklist.js';
 import { SECTIONS, STATUS_TEXT, createSettingsModel, getPath, setPath, sectionById } from './settingsmodel.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
 const CHIP_KIND = { ok: 'ok', attention: 'warn', notset: '' };
+// The project checklist. Not one of SECTIONS: it has no draft fields and nothing to save, and it is listed only while shown.
+const SETUP = { id: 'setup', title: 'Setup', sentence: 'What this project still needs a person to look at.', steps: [] };
+const sectionFor = id => (id === SETUP.id ? SETUP : sectionById(id));
 
 /**
  * The Settings page: a left list of sections, one section on screen at a time. The body of a section is built
@@ -32,23 +36,27 @@ const CHIP_KIND = { ok: 'ok', attention: 'warn', notset: '' };
  * No Save shows before something changed (#859): then one bar under the section names the changes, with a quiet
  * Discard and one blue Save, and each changed field gets a blue border. The project name is one of those changes.
  */
-export async function render({ view, key, rest = [], refreshState }) {
+export async function render({ view, key, rest = [], refreshState, onChecklist = () => {} }) {
   const draft = await get(`${base(key)}/setup`);
   const model = createSettingsModel(draft);
   const original = { ...draft };
   let knownModels = null;
   let detected = null; // filled only when "Detect from the repository" is pressed
   // #/p/<key>/settings/<section> opens that section (the Pool header's "Sign in again" link).
-  let current = sectionById(rest?.[0]) ? rest[0] : SECTIONS[0].id;
+  let current = sectionById(rest?.[0]) || rest?.[0] === SETUP.id ? rest[0] : SECTIONS[0].id;
   let poolModel = null; // the pool settings are read only when the Pool section is first opened
-  const isDirty = id => (id === 'pool' ? !!poolModel && poolModel.isDirty() : model.isDirty(id));
+  const isDirty = id => (id === SETUP.id ? false : id === 'pool' ? !!poolModel && poolModel.isDirty() : model.isDirty(id));
 
   const right = h('div', { class: 'app-right settings-groups' });
   const barBox = h('div', { class: 'set-bar-box', 'aria-live': 'polite' });
   const changesBox = h('div', { class: 'set-changes-box', 'aria-live': 'polite' });
   let changesFor = null;
   const navButtons = {};
+  const setupChip = h('span', { class: 'set-row-value' });
+  const setupRow = h('button', { type: 'button', class: 'set-row', 'data-section': SETUP.id, hidden: true, onclick: () => open(SETUP.id) },
+    h('span', { class: 'set-row-name' }, SETUP.title), setupChip);
   const nav = h('nav', { class: 'card set-nav', 'aria-label': 'Settings sections' },
+    setupRow,
     ...SECTIONS.map(s => {
       const chip = h('span', { class: 'set-row-value' });
       const button = h('button', { type: 'button', class: 'set-row', 'data-section': s.id, onclick: () => open(s.id) },
@@ -107,8 +115,37 @@ export async function render({ view, key, rest = [], refreshState }) {
     h('p', { class: 'hint' }, 'The same pieces as the setup wizard. Each section is saved on its own.'));
   view.append(h('div', { class: 'settings-page', 'data-page': 'settings' }, h('div', { class: 'app-layout settings-layout' }, left, right)));
 
+  let checklist = null; // the last view the checklist read or got back from a button
+  let checklistBlock = null;
+  const setupDone = h('p', { class: 'hint', 'data-part': 'setup-done' }, 'Every setup item is done or skipped.');
+
+  /** The Setup row of the left list: listed while the checklist is shown, or while the person is on it. */
+  function paintSetup() {
+    const here = current === SETUP.id;
+    setupRow.hidden = !checklist?.visible && !here;
+    setupRow.classList.toggle('current', here);
+    if (here) setupRow.setAttribute('aria-current', 'true'); else setupRow.removeAttribute('aria-current');
+    const left = openItems(checklist);
+    clear(setupChip);
+    if (checklist) setupChip.append(badge(left ? `${left} to do` : 'OK', left ? 'warn' : 'ok'));
+    setupDone.hidden = !checklist || checklist.visible;
+  }
+
+  /** Reads the checklist again: on the first draw, when Setup is opened and after a save that may close an item. */
+  async function loadChecklist() {
+    checklistBlock = await projectChecklist(key, {
+      onChange: next => { checklist = next; onChecklist(next); paintSetup(); },
+      openSection: async id => {
+        await open(id);
+        const rare = right.querySelector('[data-advanced="rare"]');
+        if (rare) rare.open = true; // Naming sits under "Show advanced settings"
+      },
+    });
+  }
+
   /** Status chips and the dirty mark in the left list. */
   function paintNav() {
+    paintSetup();
     for (const s of SECTIONS) {
       const { button, chip } = navButtons[s.id];
       const status = model.status(s.id);
@@ -122,6 +159,7 @@ export async function render({ view, key, rest = [], refreshState }) {
 
   /** The names of the changed fields of the open section, in the order of the section. */
   function changedPaths(id) {
+    if (id === SETUP.id) return [];
     if (id === 'pool') return poolModel ? poolModel.dirtyFields().map(k => `pool.${k}`) : [];
     return model.dirtyFields(id);
   }
@@ -165,7 +203,7 @@ export async function render({ view, key, rest = [], refreshState }) {
     barKey = key;
     clear(barBox);
     if (!labels.length) return;
-    const s = sectionById(current);
+    const s = sectionFor(current);
     const result = h('div');
     for (const w of warnings) {
       barBox.append(h('div', { class: 'banner warn', role: 'alert', 'data-risk': w.id }, h('b', {}, `${w.title}. `), w.text, ' You will be asked to confirm when you save.'));
@@ -183,7 +221,7 @@ export async function render({ view, key, rest = [], refreshState }) {
     const discard = btn({ label: 'Discard', kind: 'text', attrs: { 'data-action': 'discard-settings' }, onclick: () => {
       nameInput.value = original.displayName ?? '';
       clear(nameResult);
-      if (s.id === 'pool') poolModel?.undo(); else model.undo(s.id);
+      if (s.id === 'pool') poolModel?.undo(); else if (s.id !== SETUP.id) model.undo(s.id);
       touched.clear();
       open(s.id);
     } });
@@ -221,6 +259,7 @@ export async function render({ view, key, rest = [], refreshState }) {
       await refreshState();
       toast(`Saved ${sectionById(id).title}.`);
       paintBar();
+      await loadChecklist();
     } catch (e) {
       result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
     }
@@ -411,9 +450,9 @@ export async function render({ view, key, rest = [], refreshState }) {
         area, h('div', { class: 'row' }, apply), result)));
   }
 
-  async function open(id) {
+  async function open(id, { checklistIsFresh = false } = {}) {
     current = id;
-    const s = sectionById(id);
+    const s = sectionFor(id);
     const body = h('div', { class: 'set-group-body' });
     const band = h('h2', { class: 'set-band', id: `settings-${id}`, tabindex: '-1' }, s.title);
     clear(right);
@@ -422,6 +461,15 @@ export async function render({ view, key, rest = [], refreshState }) {
     right.append(barBox, changesBox);
     if (changesFor !== id) clear(changesBox);
     paintBar();
+    if (id === SETUP.id) {
+      if (!checklistIsFresh) await loadChecklist();
+      if (current !== id) return;
+      if (checklist?.visible && checklistBlock) body.append(checklistBlock);
+      else if (checklist) body.append(setupDone);
+      else body.append(h('div', { class: 'banner bad' }, 'The setup checklist could not be read.'));
+      // The last Skip removes the block: the line below it then says why the section is empty.
+      if (checklist?.visible) body.append(setupDone);
+    }
     if (id === 'tasks') {
       const ado = draft.ado || {};
       const where = draft.taskSource === 'azure-devops'
@@ -467,7 +515,10 @@ export async function render({ view, key, rest = [], refreshState }) {
   };
   right.addEventListener('input', onEdit);
   right.addEventListener('change', onEdit);
-  await open(current);
+  // A bare #/p/<key>/settings opens Setup while the checklist has something to show; Setup reads it itself.
+  if (!rest?.[0]) { await loadChecklist(); if (checklist?.visible) current = SETUP.id; }
+  else if (current !== SETUP.id) await loadChecklist();
+  await open(current, { checklistIsFresh: !rest?.[0] });
 }
 
 /** Where the project's knowledge entries are kept (kb.storage, ADR 0118). Saved with the section. */

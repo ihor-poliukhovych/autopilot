@@ -215,6 +215,8 @@ pre { background: var(--log); border: 1px solid var(--line); border-radius: var(
 .tabs a:hover { background: var(--raised); color: var(--text); text-decoration: none; }
 .tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--blue); }
 .tabs .count { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; margin-left: 6px; border-radius: 9px; background: var(--red); color: var(--surface); font-size: 11px; font-weight: 800; }
+/* The setup dot on the Settings tab: quieter than the Inbox count. */
+.tabs .tab-dot { display: inline-block; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--amber-text); vertical-align: middle; }
 /* Release selector (task 198): at the end of the tab row; shown only for a project that defines releases. */
 .release-pick { margin-left: auto; align-self: center; display: inline-flex; align-items: center; gap: 8px; margin-bottom: 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .release-select { height: var(--h-control); max-width: 46vw; }
