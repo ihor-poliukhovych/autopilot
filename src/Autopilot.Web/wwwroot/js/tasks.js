@@ -15,6 +15,7 @@ import { descriptionNodes, imageInput } from './attachments.js';
 import { parseAcceptance, composeBody, acceptanceField, acceptanceBlock } from './acceptance.js';
 import { commentsSection } from './taskcomments.js';
 import { runTriageQueue } from './tasks-triage.js';
+import { detailedDescription } from './taskedit-triage.js';
 import { closeMergedButton } from './closemerged.js';
 import { renderTable, treeRows, triagePill, labelClass, dayTime } from './tasks-table.js';
 import { writableHint } from './writablehint.js';
@@ -809,7 +810,8 @@ function triageNotes(detail) {
   if (!tr || !tr.reason) return null;
   return h('div', { class: 'stack task-notes' }, h('div', { class: 'task-triage', 'data-part': 'task-triage' },
     h('h5', {}, tr.label === 'agent-ready' ? 'Triage' : 'Triage: a person decides', h('span', { class: 'task-when' }, ` · ${tr.risk} risk · ${ago(tr.triagedAt)}`)),
-    h('p', { class: 'prewrap' }, tr.reason)));
+    h('p', { class: 'prewrap' }, tr.reason),
+    detailedDescription(tr.detailedDescription)));
 }
 
 /** A task number as a link that opens it here (Tasks page) or by address (Pipeline page), with its title when known. */

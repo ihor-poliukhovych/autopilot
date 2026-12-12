@@ -38,6 +38,7 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
                 Risk = risk,
                 Reason = result.Reason,
                 Understanding = understanding,
+                DetailedDescription = result.DetailedDescription,
                 Plan = plan.Count == 0 ? null : plan,
                 Testing = testing.Count == 0 ? null : testing,
                 Acceptance = result.AcceptanceCriteria.Count == 0 ? null : result.AcceptanceCriteria,

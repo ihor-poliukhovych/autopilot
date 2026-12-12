@@ -111,6 +111,18 @@ public sealed record TriageResult(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public TaskKind Kind { get; init; }
 
+    /// <summary>Whether the item's own text says what is asked, where and what is expected. <see cref="DescriptionQuality.Ok"/> in older results.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public DescriptionQuality DescriptionQuality { get; init; }
+
+    /// <summary>One line: why the text was judged that way.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DescriptionQualityReason { get; init; }
+
+    /// <summary>Set only when <see cref="DescriptionQuality"/> is <see cref="DescriptionQuality.Poor"/> (ADR 0156).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public TriageDetail? DetailedDescription { get; init; }
+
     /// <summary>
     /// How the task was understood, in plain words for a person who reads the tracker item (ADR 0137). Optional: a result without it
     /// is shown with <see cref="Reason"/> in its place.
@@ -136,6 +148,19 @@ public sealed record TriageResult(
 
 /// <summary>One vertical slice of a slice plan: a thin end-to-end change that builds, passes its tests and adds behaviour a test proves.</summary>
 public sealed record TriageSlice(string Title, string Description);
+
+/// <summary>Triage's judgement of the item's own text, apart from whether an agent can do it (ADR 0156).</summary>
+public enum DescriptionQuality
+{
+    Ok,
+    Poor,
+}
+
+/// <summary>
+/// The detailed description triage writes for a badly described item (ADR 0156): what is asked, what the code shows, the expected
+/// behaviour and the points it is not sure about. It is triage's reading, never the person's words.
+/// </summary>
+public sealed record TriageDetail(string Asked, IReadOnlyList<string> Context, IReadOnlyList<string> Expected, IReadOnlyList<string> OpenPoints);
 
 /// <summary>
 /// An implementer's answer that the current slice is too big: <paramref name="Slices"/> replace the current slice and all

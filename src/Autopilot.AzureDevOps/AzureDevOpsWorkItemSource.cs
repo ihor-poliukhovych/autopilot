@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Autopilot.Core;
+using Autopilot.Core.Prompts;
 using Autopilot.Core.Intake;
 
 namespace Autopilot.AzureDevOps;
@@ -248,6 +249,17 @@ public sealed partial class AzureDevOpsWorkItemSource(AzureDevOpsClient client, 
         }
 
         text.Append("<p><b>Risk:</b> ").Append(E(result.Risk.ToString().ToLowerInvariant())).Append("</p>");
+        if (result.DetailedDescription is { } detail)
+        {
+            // A section of the comment, never the Description field: the person's text stays theirs (ADR 0156).
+            var rendered = TriageDetailText.Render(detail, TriageDetailText.English);
+            text.Append("<p><b>").Append(E(TriageDetailText.English.Title)).Append("</b></p>");
+            foreach (var part in rendered.Split("\n\n"))
+            {
+                text.Append("<p>").Append(E(part).Replace("\n", "<br>", StringComparison.Ordinal)).Append("</p>");
+            }
+        }
+
         text.Append(result.Label == TriageLabel.AgentReady
             ? "<p>An agent may implement this item. The result can only be a draft pull request that a person reviews and merges.</p>"
             : "<p>A person needs to decide on this item before an agent works on it.</p>");

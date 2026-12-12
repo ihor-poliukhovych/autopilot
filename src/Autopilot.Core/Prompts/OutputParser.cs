@@ -94,6 +94,9 @@ public static class OutputParser
             Understanding = Blank(ReadString(json, "understanding")),
             Plan = BlankList(ReadList(json, "plan")),
             Testing = BlankList(ReadList(json, "testing")),
+            DescriptionQuality = IsPoorText(json) ? DescriptionQuality.Poor : DescriptionQuality.Ok,
+            DescriptionQualityReason = Blank(ReadString(json, "descriptionQualityReason")),
+            DetailedDescription = IsPoorText(json) ? ReadDetail(json) : null,
         };
         if (isQuestion)
         {
@@ -580,6 +583,28 @@ public static class OutputParser
     }
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+
+    // Anything but "poor" is "ok": the bias is towards leaving a text alone.
+    private static bool IsPoorText(JsonElement json) =>
+        string.Equals(ReadString(json, "descriptionQuality")?.Trim(), "poor", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The <c>detailedDescription</c> object, or null when it says nothing.</summary>
+    private static TriageDetail? ReadDetail(JsonElement json)
+    {
+        if (!TryGetProperty(json, "detailedDescription", out var value) || value.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        var asked = Blank(ReadString(value, "asked"));
+        var context = ReadDetailList(value, "context");
+        var expected = ReadDetailList(value, "expected");
+        var open = ReadDetailList(value, "openPoints");
+        return asked is null && context.Count == 0 && expected.Count == 0 ? null : new TriageDetail(asked ?? string.Empty, context, expected, open);
+    }
+
+    private static IReadOnlyList<string> ReadDetailList(JsonElement json, string name) =>
+        ReadList(json, name).Where(t => !string.IsNullOrWhiteSpace(t)).Select(t => t.ReplaceLineEndings(" ").Trim()).Take(10).ToList();
 
     /// <summary>A list for the tracker text: null when empty, at most ten items.</summary>
     private static IReadOnlyList<string>? BlankList(IReadOnlyList<string> items) => items.Count == 0 ? null : items.Take(10).ToList();

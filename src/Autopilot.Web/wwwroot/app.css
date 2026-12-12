@@ -1730,6 +1730,11 @@ input.pool-switch:checked::after { left: 19px; background: var(--surface); }
 .task-triage { padding: 10px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); }
 .task-triage h5 { margin: 0 0 4px; font-size: 13px; }
 .task-triage p { margin: 0; font-size: 13px; }
+.te-detail { margin: 10px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.te-detail h5 { margin: 0 0 4px; font-size: 13px; }
+.te-detail h6 { margin: 8px 0 2px; font-size: 12px; }
+.te-detail p, .te-detail ul { margin: 0; }
+.te-detail ul { padding-left: 18px; }
 .task-when { color: var(--muted); font-weight: 400; }
 .task-body { font-size: 13.5px; line-height: 1.6; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: var(--radius-panel); background: var(--raised); overflow-wrap: anywhere; }
 .task-nobody { margin: 0; }

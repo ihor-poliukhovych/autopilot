@@ -101,7 +101,7 @@ public static partial class WriteBackTemplate
             "branch" => syncEvent.Branch ?? string.Empty,
             "pullRequest" => syncEvent.PullRequest ?? string.Empty,
             "reason" => syncEvent.Reason ?? string.Empty,
-            "understanding" or "plan" or "testing" or "acceptance" or "verdict" or "risk" => string.Empty,
+            "understanding" or "detailedDescription" or "plan" or "testing" or "acceptance" or "verdict" or "risk" => string.Empty,
             _ => m.Value,
         });
         return text.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd();
@@ -129,6 +129,7 @@ public static partial class WriteBackTemplate
             "testing" => string.Join("\n\n", evt.Testing ?? []),
             "files" => string.Join("\n", evt.Files ?? []),
             "understanding" => evt.Understanding ?? string.Empty,
+            "detailedDescription" => evt.DetailedDescription is { } detail ? Prompts.TriageDetailText.Render(detail, Prompts.TriageDetailText.English) : string.Empty,
             "plan" => Lines(evt.Plan),
             "acceptance" => Lines(evt.Acceptance),
             "verdict" => evt.Verdict ?? string.Empty,

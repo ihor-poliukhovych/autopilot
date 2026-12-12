@@ -22,6 +22,23 @@ public sealed class TaskSectionsTests
     }
 
     [Fact]
+    public void The_triage_section_shows_the_detailed_description_only_when_there_is_one()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { TriageCard } = await import('./taskedit-triage.js');
+            const triage = { verdict: 'agent-ready', reasons: ['Clear.'] };
+            const thin = TriageCard({ triage: { ...triage, detailedDescription: { asked: 'Export again.', context: ['src/Export.cs'], expected: ['A header'], openPoints: [] } } });
+            const detail = find(thin, e => e.attrs['data-part'] === 'triage-detail')[0];
+            console.log(JSON.stringify({ parts: find(detail, e => e.tag === 'h6').map(text), rows: find(detail, e => e.tag === 'li').map(text),
+              plain: find(TriageCard({ triage }), e => e.attrs['data-part'] === 'triage-detail').length }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["What is asked", "What the code shows", "Expected behaviour"], Strings(v.GetProperty("parts")));
+        Assert.Equal(["src/Export.cs", "A header"], Strings(v.GetProperty("rows")));
+        Assert.Equal(0, v.GetProperty("plain").GetInt32());
+    }
+
+    [Fact]
     public void An_empty_acceptance_list_is_a_dashed_box_with_one_Add_button()
     {
         var r = PipelineLiveStepsTests.RunNode("""

@@ -99,6 +99,14 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         text.AppendLine();
         text.AppendLine(result.Reason);
         text.AppendLine();
+        if (result.DetailedDescription is { } detail)
+        {
+            text.AppendLine($"## {Prompts.TriageDetailText.English.Title}");
+            text.AppendLine();
+            text.AppendLine(Prompts.TriageDetailText.Render(detail, Prompts.TriageDetailText.English));
+            text.AppendLine();
+        }
+
         if (result.AcceptanceTests is { Count: > 0 })
         {
             text.AppendLine("## Acceptance tests (from the person, unchanged)");
