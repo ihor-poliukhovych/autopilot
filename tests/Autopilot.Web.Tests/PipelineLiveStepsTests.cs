@@ -562,6 +562,19 @@ public sealed class PipelineLiveStepsTests
         Assert.Contains("text-overflow: ellipsis", textRule, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Issue_493_the_open_running_task_is_drawn_again_only_when_a_stage_or_chip_turns()
+    {
+        var r = RunNode("""
+            const { stepsSignature } = await import('./pipeline.js');
+            const steps = (state, cost) => ({ cost, stages: [{ id: 'merge', step: 'Merge', state: 'current', subSteps: [{ name: 'Recheck', state }] }] });
+            console.log(JSON.stringify({ same: stepsSignature(steps('current', 1)) === stepsSignature(steps('current', 2)), turned: stepsSignature(steps('current')) !== stepsSignature(steps('done')) }));
+            """);
+        if (r is not { } v) return;
+        Assert.True(v.GetProperty("same").GetBoolean());
+        Assert.True(v.GetProperty("turned").GetBoolean());
+    }
+
     internal static JsonElement? RunNode(string body, string? api = null)
     {
         var work = Path.Combine(Path.GetTempPath(), "autopilot-live-" + Guid.NewGuid().ToString("N"));
@@ -674,8 +687,20 @@ public sealed class PipelineLiveStepsTests
 
         Assert.Equal(["Pool branch:current", "Recheck:pending", "Merged:pending"], Merge(Runs(null)));
         Assert.Equal(["Pool branch:done", "Recheck:current", "Merged:pending"], Merge(Runs(true, rechecking: true)));
-        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:pending"], Merge(Runs(true, recheck: true)));
-        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:pending"], Merge(Runs(true)));
+        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:current"], Merge(Runs(true, recheck: true)));
+        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:current"], Merge(Runs(true)));
+    }
+
+    [Fact]
+    public void Issue_493_Merge_stays_current_while_the_pool_records_a_finished_merge()
+    {
+        PipelineDot[] card = [new("Merge", "pending", "merge")];
+        var live = PipelineLiveSteps.StagesOf([Run(1, AgentRunRoles.Merge, 10), Run(2, AgentRunRoles.Recheck, 12)], Slot("merging", 10), shape: FullShape, byPool: true);
+
+        Assert.Equal("current", ByStep(live)["Merge"].State);
+        Assert.Equal(["current"], PipelineSteps.FollowRun(card, live).Select(d => d.State));
+        // A merge that ended before the slot began this one is an earlier merge: the new one runs.
+        Assert.Equal(["Pool branch:current"], Chips(Full([Run(1, AgentRunRoles.Merge, 10)], Slot("merging", 20))["Merge"]).Where(c => c.EndsWith(":current", StringComparison.Ordinal)));
     }
 
     [Fact]

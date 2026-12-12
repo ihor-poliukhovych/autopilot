@@ -10,10 +10,12 @@ export function selfCheckLine(status, now = new Date()) {
   if (!sc) return null;
   if (!sc.last) return `Self-check every ${sc.intervalMinutes} min: none yet.`;
   const ago = minutes(now - new Date(sc.last.at));
-  const verdict = sc.last.verdict === 'ok' || !sc.last.reason ? sc.last.verdict : `${sc.last.verdict}, ${sc.last.reason}`;
+  // The reason of an old check ("no merge for 6 h") is frozen at its time, so it is not repeated.
+  const old = outdated(sc, now);
+  const verdict = sc.last.verdict === 'ok' || !sc.last.reason || old ? sc.last.verdict : `${sc.last.verdict}, ${sc.last.reason}`;
   const next = sc.stale
     ? 'No check since then: the pool may not be running.'
-    : `Next in ${minutes(new Date(sc.nextAt) - now)} min.`;
+    : old ? 'Waiting for the next check.' : `Next in ${minutes(new Date(sc.nextAt) - now)} min.`;
   return `Self-check ${ago} min ago: ${verdict}. ${next}`;
 }
 
@@ -23,10 +25,15 @@ export function signalLinkText(status) {
   return n > 0 ? `${n} ${n === 1 ? 'signal' : 'signals'} in the Inbox` : null;
 }
 
-/** The banner of a problem: { reason, action }. Null for ok, a warning, no check yet or the mode off. */
-export function selfCheckBanner(status) {
+/** True when the latest check says nothing about now: the server calls it stale, or it is older than two intervals (#493). */
+export function outdated(sc, now = new Date()) {
+  return !!sc.stale || now - new Date(sc.last.at) > 2 * sc.intervalMinutes * 60000;
+}
+
+/** The banner of a problem: { reason, action }. Null for ok, a warning, an outdated check, no check yet or the mode off. */
+export function selfCheckBanner(status, now = new Date()) {
   const last = status?.selfCheck?.last;
-  if (!last || last.verdict !== 'problem') return null;
+  if (!last || last.verdict !== 'problem' || outdated(status.selfCheck, now)) return null;
   return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), at: last.at };
 }
 

@@ -84,7 +84,8 @@ export function waitingCount(status) {
 
 /**
  * Tasks done: `inRun` is what the latest run finished; `total` adds the tasks merged into the integration
- * branch since the last final PR (status.integration.merges), the tasks merged into the base branch when
+ * branches since their last final PR (status.integration.merges and every release's, so the count does not drop
+ * when the next run starts for another branch, #493), the tasks merged into the base branch when
  * there is no integration branch (status.mergedTaskIds) and the merged ones in the run timeline, each task
  * counted once. Never below the run's own count, so finished work shows without an active run.
  * `ids` lists the merged task ids.
@@ -92,7 +93,8 @@ export function waitingCount(status) {
 export function doneCounts(status) {
   const inRun = status?.progress?.done ?? 0;
   const ids = new Set();
-  for (const m of status?.integration?.merges ?? []) if (m?.workItemId) ids.add(String(m.workItemId));
+  const branches = [status?.integration, ...(status?.releaseIntegrations ?? []).map(r => r?.integration)];
+  for (const b of branches) for (const m of b?.merges ?? []) if (m?.workItemId) ids.add(String(m.workItemId));
   for (const id of status?.mergedTaskIds ?? []) if (id) ids.add(String(id));
   for (const e of status?.timeline ?? []) if (e?.event === 'TaskMerged' && e.taskId) ids.add(String(e.taskId));
   return { inRun, total: Math.max(inRun, ids.size), ids: [...ids] };
@@ -257,6 +259,15 @@ export function subChips(status) {
   if (status?.warning) chip(status.warning, 'need');
   if (status?.integrationRemote) chip(status.integrationRemote, 'need');
   return { lead, chips };
+}
+
+/**
+ * How the summary shows the project's own branch (#493). When the latest run was a release's, that branch is not the
+ * run's: it is 'earlier' while it still holds merges (they wait for its final PR), else 'hidden'. Otherwise 'current'.
+ */
+export function projectBranchRole(status) {
+  if (!status?.releaseIntegrations?.some(r => r.release === status.release)) return 'current';
+  return status.integration?.branch && status.integration.merges?.length ? 'earlier' : 'hidden';
 }
 
 /**

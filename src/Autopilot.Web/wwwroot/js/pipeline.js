@@ -230,6 +230,11 @@ export function liveStages(stages, steps) {
   });
 }
 
+/** Each stage and chip with its state: two reads with the same text draw the same step line. */
+export function stepsSignature(steps) {
+  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round])]));
+}
+
 /**
  * A step that waits for a person (Merge with a draft, Verify) is amber with the words "needs a person", like the strip's dot:
  * the card says a person is due and no agent works on it (no chip runs live). Only the existing `.paused` classes are used.
@@ -1189,7 +1194,16 @@ export async function render({ view, key, rest, go }) {
   await load().then(() => live.beat(true), e => { live.beat(false); throw e; });
   mountLive(live);
   live.start();
-  return () => { live.stop(); dropQuestion(); };
+  // #493: a step can start and end between two 10 s reads, so it was never seen running. While the open task runs, its
+  // steps are read every 2 s, and the page is read again only when a stage or a chip changed its state.
+  const watch = setInterval(async () => {
+    if ((globalThis.document && document.hidden) || !selected || !filters.active.has(String(selected))) return;
+    const id = String(selected);
+    const before = stepsSignature(steps.get(id));
+    if (await loadSteps(id) && stepsSignature(steps.get(id)) !== before) live.refresh().catch(() => {});
+  }, 2000);
+  if (watch && typeof watch.unref === 'function') watch.unref();
+  return () => { clearInterval(watch); live.stop(); dropQuestion(); };
 }
 
 /** The table's columns (D-055): the design's widths are set in app.css on .plist rows and the header. */

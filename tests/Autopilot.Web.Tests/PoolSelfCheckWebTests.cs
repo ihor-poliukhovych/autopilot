@@ -156,8 +156,11 @@ public sealed class PoolSelfCheckWebTests
           stale: s.selfCheckLine(st(sc('ok', { stale: true })), now),
           bannerOk: s.selfCheckBanner(st(sc('ok'))),
           bannerWarning: s.selfCheckBanner(st(sc('warning'))),
-          bannerProblem: s.selfCheckBanner(st(sc('problem'))),
+          bannerProblem: s.selfCheckBanner(st(sc('problem')), now),
           bannerOff: s.selfCheckBanner(st(null)),
+          bannerStale: s.selfCheckBanner(st(sc('problem', { stale: true })), now),
+          bannerOld: s.selfCheckBanner(st(sc('problem')), new Date('2026-11-29T23:00:00Z')),
+          oldLine: s.selfCheckLine(st(sc('problem')), new Date('2026-11-29T23:00:00Z')),
           hiddenSame: s.selfCheckHidden(st(sc('problem')), '2026-11-29T11:55:00Z'),
           hiddenOlder: s.selfCheckHidden(st(sc('problem')), '2026-11-29T11:35:00Z'),
           hiddenNone: s.selfCheckHidden(st(sc('problem')), null),
@@ -215,6 +218,10 @@ public sealed class PoolSelfCheckWebTests
         Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerOk").ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerWarning").ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerOff").ValueKind);
+        // #493: the reason of an old check is frozen at its time, so it is not shown as if it were now.
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerStale").ValueKind);
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("bannerOld").ValueKind);
+        Assert.Equal("Self-check 665 min ago: problem. Waiting for the next check.", r.GetProperty("oldLine").GetString());
         var problem = r.GetProperty("bannerProblem");
         Assert.Equal("No merge for 2 h 5 min.", problem.GetProperty("reason").GetString());
         Assert.Equal("Open the Pipeline page.", problem.GetProperty("action").GetString());
