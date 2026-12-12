@@ -29,7 +29,7 @@ import { rememberProject, startRedirect, touchRecent } from './projectswitchkeys
 import './feedback.js';
 import { pauseBanner } from './pausebanner.js';
 import { setupWarning } from './setupwarning.js';
-import { projectChecklist } from './projectchecklist.js';
+import { markSetupTab } from './projectchecklist.js';
 headerSwitch();
 // The account pause banner under the header (D-063).
 const headerPause = pauseBanner({ host: document.getElementById('pause-host') });
@@ -161,14 +161,15 @@ async function route() {
         const isLegacy = Object.hasOwn(LEGACY, page);
         const screen = isLegacy ? LEGACY[page] : (TABS.find(t => t[0] === page) || TABS[0])[2];
         const current = isLegacy ? 'inbox' : page;
-        renderTabs(tabBar, r, current);
+        const settingsTab = renderTabs(tabBar, r, current);
         clear(tabs).append(tabBar);
         document.title = pageTitle(TABS.find(t => t[0] === current)[1], project.displayName);
         // Each page draws its own columns and its own live indicator (the Pool page in its state bar, #574); the shell reserves none.
-        stop = await screen.render({ view: stage, project, key: r.key, rest: r.rest, state, go, refreshState }) || null;
+        stop = await screen.render({
+          view: stage, project, key: r.key, rest: r.rest, state, go, refreshState,
+          onChecklist: view => markSetupTab(settingsTab, view), // Settings: a skip or a save moves the dot at once
+        }) || null;
         // Task 644: a project added without a passing build and test shows its setup warning above the Pool page.
-        // Task 321: the project checklist stays above the first pages of a project until every item is done or skipped.
-        if (current === 'inbox' || current === 'tasks') { const checklist = await projectChecklist(r.key); if (checklist && mine === generation) stage.prepend(checklist); }
         if (current === 'pool') { const warning = await setupWarning(r.key); if (warning && mine === generation) stage.prepend(warning); }
       }
     } else if (r.name === 'new') {
@@ -210,7 +211,9 @@ async function route() {
   shownPage = pageId;
 }
 
+/** Draws the tab row and returns the Settings tab, which carries the setup dot. */
 function renderTabs(bar, r, current) {
+  let settingsTab = null;
   for (const [id, label] of TABS) {
     const link = h('a', { href: `#/p/${encodeURIComponent(r.key)}/${id}` }, label);
     if (id === current) link.setAttribute('aria-current', 'page');
@@ -221,10 +224,17 @@ function renderTabs(bar, r, current) {
         if (items.length) link.append(h('span', { class: 'count' }, String(items.length)));
       }).catch(() => { /* the badge is optional */ });
     }
+    // Task 321: the project checklist lives in Settings; its tab says when something there is still open.
+    if (id === 'settings') {
+      settingsTab = link;
+      get(`/projects/${encodeURIComponent(r.key)}/checklist`).then(view => markSetupTab(link, view))
+        .catch(() => { /* the dot is optional */ });
+    }
   }
   // Task 198: choosing a release only draws the page again; nothing is started or changed.
   const picker = releaseSelect(r.key, () => { route(); });
   if (picker) bar.append(picker);
+  return settingsTab;
 }
 
 addEventListener('hashchange', route);
