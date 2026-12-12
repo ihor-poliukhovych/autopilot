@@ -363,8 +363,9 @@ public sealed class TaskOperations(WebUiOptions options)
         var history = HistoryOf(scope);
         var config = scope.Settings.Read().Config;
         var shape = PipelineShape.Of(config);
+        var slots = RunningSlots(scope);
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(i), facts.IsGroup(i.Id)), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => Following(history, slots, i.Id, active.ContainsKey(i.Id), shape, PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(i), facts.IsGroup(i.Id))), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
     }
 
@@ -425,14 +426,29 @@ public sealed class TaskOperations(WebUiOptions options)
         var history = HistoryOf(scope);
         var config = scope.Settings.Read().Config;
         var facts = PipelineFacts.Read(scope);
-        return new TaskCardView(item, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
+        var shape = PipelineShape.Of(config);
+        return new TaskCardView(item, Following(history, RunningSlots(scope), id, active, shape, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
             scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, facts.ParkReasonOf(id), facts.MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
-            history.ShapeOf(PipelineShape.Of(config), id), history.HasHistory(id), history.SpecApplies(config.Spec, item),
-            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(item), facts.IsGroup(id)));
+            history.ShapeOf(shape, id), history.HasHistory(id), history.SpecApplies(config.Spec, item),
+            history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(item), facts.IsGroup(id))));
     }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
-    private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan, HashSet<string> SpecAny, ILookup<string, string> Roles)
+    private static Dictionary<string, Autopilot.Core.Pool.PoolSlot> RunningSlots(ProjectScope scope) =>
+        new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
+            .Where(s => s.State == "running" && s.WorkItemId is not null)
+            .GroupBy(s => s.WorkItemId!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+
+    // A task a pool slot or a job runs now draws the dots its panel draws; any other card stays as it is.
+    private static PipelineCard Following(TaskHistory history, Dictionary<string, Autopilot.Core.Pool.PoolSlot> slots, string id, bool jobActive, PipelineShape shape, PipelineCard card)
+    {
+        var slot = slots.GetValueOrDefault(id);
+        if (slot is null && !jobActive) return card;
+        var live = PipelineLiveSteps.StagesOf([.. history.Runs[id]], slot, shape: history.ShapeOf(shape, id), byPool: card.ByPool);
+        return card with { Dots = PipelineSteps.FollowRun(card.Dots, live) };
+    }
+
+    private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan, HashSet<string> SpecAny, ILookup<string, string> Roles, ILookup<string, Autopilot.Core.Runs.AgentRunRecord> Runs)
     {
         public bool HasHistory(string id) => Tasks.Contains(id);
 
@@ -452,7 +468,8 @@ public sealed class TaskOperations(WebUiOptions options)
             runs.Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
             runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped).Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
             runs.Where(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec).Select(r => r.TaskId).ToHashSet(StringComparer.Ordinal),
-            runs.Select(r => (r.TaskId, r.Role)).Distinct().ToLookup(x => x.TaskId, x => x.Role, StringComparer.Ordinal));
+            runs.Select(r => (r.TaskId, r.Role)).Distinct().ToLookup(x => x.TaskId, x => x.Role, StringComparer.Ordinal),
+            runs.ToLookup(r => r.TaskId, StringComparer.Ordinal));
     }
 
     /// <summary>Task 748: how much of its budget each task with a counted run used, as the card's meta line says it.</summary>

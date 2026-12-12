@@ -129,6 +129,13 @@ public static class PipelineSteps
             ? s with { SubSteps = [.. s.SubSteps.Select(c => c.State == DotState.Pending ? c with { State = DotState.Done } : c)] }
             : s)];
 
+    /// <summary>
+    /// The dots of a task that runs now, following the live stages of its panel (#488): a step the run has moved past is done and
+    /// the one it works on is current. The card's own dot knows only that the task runs, so it keeps Build current to the end.
+    /// </summary>
+    public static IReadOnlyList<PipelineDot> FollowRun(IReadOnlyList<PipelineDot> dots, IReadOnlyList<PipelineStage> live) =>
+        [.. dots.Select(d => live.FirstOrDefault(s => s.Id == d.Id)?.State is { } state && state is DotState.Done or DotState.Current ? d with { State = state } : d)];
+
     /// <summary>The step names in order, read from the Core registry (<see cref="PipelineDisplaySteps"/>).</summary>
     public static readonly string[] Steps = [.. PipelineDisplaySteps.All.Select(s => s.Name)];
 

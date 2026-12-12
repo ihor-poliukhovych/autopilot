@@ -696,4 +696,14 @@ public sealed class PipelineLiveStepsTests
             Directory.Delete(folder, true);
         }
     }
+
+    [Fact]
+    public void Task_1010_the_list_dots_of_a_running_task_follow_the_panel()
+    {
+        // The card knows only that the task runs: Build is its current step.
+        PipelineDot[] card = [new("Triage", "done", "triage"), new("Build", "current", "build"), new("Review", "pending", "review"), new("Approve", "pending", "approve"), new("Merge", "pending", "merge")];
+        var live = PipelineLiveSteps.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), Run(2, AgentRunRoles.Reviewer, 4, 1), Run(3, AgentRunRoles.Approve, 6, ok: null)], Slot("approve", 6), shape: FullShape, byPool: true);
+
+        Assert.Equal(["done", "done", "done", "current", "pending"], PipelineSteps.FollowRun(card, live).Select(d => d.State));
+    }
 }
