@@ -889,6 +889,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<string> ReleaseDead(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
     {
         using var connection = workspace.Open();
+        DropInterruptedOutsidePool(connection);
         var beats = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_heartbeats WHERE project_key = $k", ("$k", projectKey));
         var holder = Db.Query(connection, r => r.GetInt32(0), "SELECT pid FROM project_locks WHERE project_key = $k", ("$k", projectKey));
@@ -928,6 +929,11 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
         return interrupted;
     }
+
+    // #537: an interrupted row says "the task is still in the pool"; when the task is not in the pool (closed, merged, removed) the row is stale.
+    private void DropInterruptedOutsidePool(Microsoft.Data.Sqlite.SqliteConnection connection) =>
+        Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND state = 'interrupted' "
+            + "AND work_item_id NOT IN (SELECT work_item_id FROM pool_items WHERE project_key = $k)", ("$k", projectKey));
 
     /// <summary>
     /// True while the pool run that owns this project's slots is alive, by the same rule as <see cref="ReleaseDead"/>:
