@@ -70,7 +70,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             // The branch runs first: its project files decide which test projects the base runs too, so the
             // test counts of both sides cover the same projects.
             after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct,
-                planner: root => PlanFor(root, changes)).ConfigureAwait(false);
+                planner: root => PlanFor(root, changes), changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
             before = await BaseAsync(workItemId, baseCommit, log, ct, after.Plan).ConfigureAwait(false);
             ThrowIfTimedOut(before, "the base", log);
@@ -83,7 +83,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             // A run that went on after its tests ended (the pool died, the gate started again) finds the result of the same
             // head commit in the cache and does not run the tests again (task 1001).
             after = await ReusedHeadAsync(headCommit, log, ct).ConfigureAwait(false)
-                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct).ConfigureAwait(false);
+                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct, changedPaths: ChangedPaths(changes)).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
         }
 
@@ -130,6 +130,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         return new GateInput(changes, tests, evidence);
     }
+
+    private static IReadOnlyList<string> ChangedPaths(IReadOnlyList<FileChange> changes) =>
+        [.. changes.SelectMany(c => c.OldPath is null ? [c.Path] : new[] { c.Path, c.OldPath }).Distinct(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>The names in <paramref name="names"/> and not in <paramref name="other"/>, sorted; null when either side is unknown.</summary>
     private static IReadOnlyList<string>? Without(IReadOnlyList<string>? names, IReadOnlyList<string>? other) =>
@@ -600,7 +603,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// writes. <paramref name="name"/> and <paramref name="label"/> name the worktree. Doctor uses it too.
     /// </summary>
     public async Task<CheckoutRun> BuildAndTestCommitAsync(string name, string label, string commit, StringBuilder log, CancellationToken ct,
-        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null)
+        Func<string, TestPlan>? planner = null, TestPlan? fixedPlan = null, IReadOnlyList<string>? changedPaths = null)
     {
         ArgumentNullException.ThrowIfNull(log);
         var workItemId = name;
@@ -717,10 +720,17 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 var counts = ReadRunCounts(results, path, started, before, log);
                 if (!test.Succeeded && UsesHarnessTrx())
                 {
-                    var flaky = await RetryFailedAsync(label, results, started, counts, log, InCheckout(path), ct).ConfigureAwait(false);
-                    if (flaky.Count > 0)
+                    var rerun = await RetryFailedAsync(label, results, started, counts, log, InCheckout(path), ct, changedPaths: changedPaths).ConfigureAwait(false);
+                    if (rerun.Passed)
                     {
-                        return new CheckoutRun(true, true, counts with { Failed = 0, FailedNames = [] }, build, test, testCommand, Plan: plan, FlakyTests: flaky);
+                        return new CheckoutRun(true, true, counts with { Failed = 0, FailedNames = [] }, build, test, testCommand, Plan: plan, FlakyTests: rerun.Flaky);
+                    }
+
+                    if (rerun.Flaky.Count > 0)
+                    {
+                        // Some failed tests were flaky, the others failed in every rerun: only those stand against the branch.
+                        counts = counts with { Failed = rerun.Remaining.Count, FailedNames = rerun.Remaining };
+                        return new CheckoutRun(true, false, counts, build, test, testCommand, Plan: plan, FlakyTests: rerun.Flaky);
                     }
                 }
 
@@ -750,43 +760,59 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     public const int MaxRetriedTests = 10;
 
     /// <summary>
-    /// Runs the tests that failed once more, alone. When every one of them passes, they failed on timing (the
-    /// machine runs several tasks at once), not on the change: returns their names. Otherwise returns none.
+    /// Runs the tests that failed again, alone (<see cref="GateRerun"/>). With <paramref name="changedPaths"/> (the branch
+    /// of the merge gate) a test in a file the change does not touch is rerun up to <see cref="GateRerun.MaxReruns"/>
+    /// times and is flaky when any rerun passes; without it every failed test is rerun once. When all pass, they failed
+    /// on timing (the machine runs several tasks at once), not on the change.
     /// </summary>
-    private async Task<IReadOnlyList<string>> RetryFailedAsync(string label, string results, DateTime started, TrxCounts counts,
-        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct, string? testCommand = null)
+    private async Task<RerunOutcome> RetryFailedAsync(string label, string results, DateTime started, TrxCounts counts,
+        StringBuilder log, Func<string, CancellationToken, Task<ProcessResult>> shell, CancellationToken ct, string? testCommand = null,
+        IReadOnlyList<string>? changedPaths = null)
     {
         var failed = TrxTestCounts.FailedTests(results, started);
         if (failed.Count == 0 || failed.Count > MaxRetriedTests || counts.Failed != failed.Count)
         {
-            return [];
+            return RerunOutcome.None(failed);
         }
 
         var retryResults = results + "-retry";
-        DeleteFolder(retryResults);
-        Directory.CreateDirectory(retryResults);
         try
         {
-            var retry = TrxTestCounts.RetryCommand(testCommand ?? config.Commands.Test, failed);
-            var command = retry is null ? null : TrxTestCounts.WithTrxLogger(retry, retryResults);
-            if (command is null)
+            var round = 0;
+            return await GateRerun.RunAsync(label, failed, changedPaths, changedPaths is null ? 1 : GateRerun.MaxReruns, async tests =>
             {
-                return [];
-            }
+                round++;
+                var folder = retryResults + round.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                DeleteFolder(folder);
+                Directory.CreateDirectory(folder);
+                try
+                {
+                    var retry = TrxTestCounts.RetryCommand(testCommand ?? config.Commands.Test, tests);
+                    var command = retry is null ? null : TrxTestCounts.WithTrxLogger(retry, folder);
+                    if (command is null)
+                    {
+                        return null;
+                    }
 
-            log.AppendLine($"== {label}: {failed.Count} test(s) failed; running them once more alone: {command}");
-            var retryStarted = DateTime.UtcNow.AddSeconds(-2);
-            var run = await shell(command, ct).ConfigureAwait(false);
-            AppendLog(log, run);
-            var again = ReadCounts(retryResults, retryStarted, log);
-            if (!run.Succeeded || !again.Found || again.Total == 0 || again.Failed > 0)
-            {
-                log.AppendLine($"== {label}: the failed tests failed again: the failure stands.");
-                return [];
-            }
+                    var retryStarted = DateTime.UtcNow.AddSeconds(-2);
+                    var run = await shell(command, ct).ConfigureAwait(false);
+                    AppendLog(log, run);
+                    var again = ReadCounts(folder, retryStarted, log);
+                    if (!again.Found || again.Total == 0)
+                    {
+                        return new RerunRound(command, new HashSet<string>());
+                    }
 
-            log.AppendLine($"== {label}: flaky, passed when run again alone: {string.Join(", ", failed)}");
-            return failed;
+                    // A test passed when it ran in the rerun and did not fail there.
+                    var ran = TrxTestCounts.TestNames(folder, retryStarted) ?? new HashSet<string>();
+                    var failedAgain = TrxTestCounts.FailedTests(folder, retryStarted);
+                    return new RerunRound(command, tests.Where(t => ran.Contains(t) && !failedAgain.Contains(t)).ToHashSet(StringComparer.Ordinal));
+                }
+                finally
+                {
+                    DeleteFolder(folder);
+                }
+            }, log).ConfigureAwait(false);
         }
         finally
         {
@@ -816,12 +842,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             var run = await shell(command, ct).ConfigureAwait(false);
             AppendLog(log, run);
             IReadOnlyList<string> flaky = [];
+            var rerunPassed = false;
             if (!run.Succeeded && !run.TimedOut && UsesHarnessTrx(plain))
             {
-                flaky = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct, plain).ConfigureAwait(false);
+                var rerun = await RetryFailedAsync(label, results, started, ReadCounts(results, started, log), log, shell, ct, plain).ConfigureAwait(false);
+                flaky = rerun.Passed ? rerun.Flaky : [];
+                rerunPassed = rerun.Passed;
             }
 
-            return new TestCommandRun(run.Succeeded || flaky.Count > 0, log.ToString(), flaky);
+            return new TestCommandRun(run.Succeeded || rerunPassed, log.ToString(), flaky);
         }
         finally
         {

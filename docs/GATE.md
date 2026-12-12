@@ -187,6 +187,9 @@ Since ADR 0071:
   skipped: only documentation changed, the build still runs". Base and head both count zero tests, so there is no
   `tests.count` or `tests.pass` finding. Docs files in a change that also has code files add no project and cause no fallback.
 - With `gate.scope: full` (or unset) a docs-only change still runs the full suite.
+- A test that fails on the branch in a test file the change does not touch is run again alone, up to 3 times (ADR 0161). It is flaky
+  when any rerun passes, and the gate log lists every rerun with its result (`rerun 2 of 3: <test>: passed`). A test in a
+  changed file is not rerun.
 - The test step after each slice and after a resolved merge conflict uses the same selection, taken from the worktree's
   changes against the merge base: one `dotnet test "<project>" --no-build` per picked project, the flaky-test rerun
   (D-029) per project. A build-only selection runs the build command and skips the test command; the check passes when
