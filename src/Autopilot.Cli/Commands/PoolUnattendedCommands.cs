@@ -720,14 +720,14 @@ internal static class PoolUnattendedCommands
             return ExitCodes.Ok;
         });
 
-        var pr = new Command("pr", "Push the integration branch and open the final PR into the base branch as a draft (needs the gh program). Autopilot never merges on its own: a person reviews it (\"review\") and triggers the merge (\"merge\"), which is bound to the reviewed commit.");
+        var pr = new Command("pr", "Push the integration branch and open the final PR into the base branch, as a draft unless publisher.draft is false (needs the gh program). Autopilot never merges on its own: a person reviews it (\"review\") and triggers the merge (\"merge\"), which is bound to the reviewed commit.");
         pr.SetAction(async (parse, ct) =>
         {
             var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
             try
             {
                 var url = await service.OpenFinalPrAsync(null, ct).ConfigureAwait(false);
-                await context.Out.WriteLineAsync($"Draft PR: {url}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{(service.Info().Draft ? "Draft PR" : "PR")}: {url}").ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
             catch (GitException ex)

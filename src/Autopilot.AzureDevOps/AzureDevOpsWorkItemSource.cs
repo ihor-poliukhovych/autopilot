@@ -224,7 +224,7 @@ public sealed partial class AzureDevOpsWorkItemSource(AzureDevOpsClient client, 
         html.Contains(CommentMarker, StringComparison.Ordinal) || ReferenceLine().IsMatch(html);
 
     /// <summary>The comment body (HTML, since work item comments are HTML). Every value is encoded.</summary>
-    public static string TriageComment(TriageResult result)
+    public static string TriageComment(TriageResult result, bool draft = true)
     {
         ArgumentNullException.ThrowIfNull(result);
         static string E(string text) => WebUtility.HtmlEncode(text);
@@ -261,7 +261,7 @@ public sealed partial class AzureDevOpsWorkItemSource(AzureDevOpsClient client, 
         }
 
         text.Append(result.Label == TriageLabel.AgentReady
-            ? "<p>An agent may implement this item. The result can only be a draft pull request that a person reviews and merges.</p>"
+            ? $"<p>An agent may implement this item. The result can only be a {(draft ? "draft " : string.Empty)}pull request that a person reviews and merges.</p>"
             : "<p>A person needs to decide on this item before an agent works on it.</p>");
         return text.ToString();
     }

@@ -1042,7 +1042,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const facts = { pool: opts.pool, running: opts.running, failure: implementFailure(steps), current: currentStep(steps), questions: steps && steps.questions, place: opts.place || null, tab: active };
   // A group has its own panel and actions (the group panel of panel-actions.md): the task bar is not drawn for it.
   const isGroup = labelsOf(item, c).includes('group');
-  const bar = isGroup ? null : readOnly ? closedNote(item, c, jobs, facts) : nextStep({ key, item, card: c, jobs, ...facts, prUrl: prUrlOf(log), question, reload, choose, edit, reveal, openLog: () => reveal('open-log') });
+  const bar = isGroup ? null : readOnly ? closedNote(item, c, jobs, facts) : nextStep({ key, item, card: c, jobs, ...facts, draftPr: opts.draftPr, prUrl: prUrlOf(log), question, reload, choose, edit, reveal, openLog: () => reveal('open-log') });
   const model = (bar && bar.model) || barModel(barFacts(item, c, jobs, facts));
   const working = model.state === 'running' || model.state === 'triaging';
   let body;
@@ -1265,7 +1265,7 @@ export async function render({ view, key, rest, go }) {
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,
         { from: 'pipeline', pool: poolState, running: running.get(String(sel.id)) || null, place: queuePlace(tasks.items, sel.id), taskTab: taskTab && taskTab.id === String(sel.id) ? taskTab.element : null, onClose: close,
-          tracker: tasks.localTasks === false, readOnly }));
+          tracker: tasks.localTasks === false, draftPr: tasks.draftPr, readOnly }));
       else detail.append(h('p', { class: 'muted pipeline-hint', 'data-part': 'pipeline-hint' }, 'Select a task'));
       if (sel && revealLog) {
         revealLog = false;
@@ -1427,7 +1427,7 @@ async function renderJob({ view, key }, id) {
       ['Picked up', 'done', job.startedAt ? `started ${ago(job.startedAt)}` : 'queued'],
       ['Agent run', job.isActive&& !/gate|build|test|pr/i.test(job.step || '') ? 'active' : 'done', job.step || job.status],
       ['Build, tests and gate', /gate|build|test/i.test(job.step || '') ? 'active' : (job.isActive ? 'pending' : 'done'), ''],
-      ['Draft PR', job.status === 'succeeded' ? 'done' : 'pending', ''],
+      [data.draftPr === false ? 'PR' : 'Draft PR', job.status === 'succeeded' ? 'done' : 'pending', ''],
     ];
     if (job.status === 'failed' && isUsageLimitText(job.message)) steps.push(['Paused: usage limit', 'wait', job.message]);
     else if (job.status === 'failed' || job.status === 'cancelled') steps.push([job.status === 'failed' ? 'Failed' : 'Cancelled', 'fail', job.message || '']);

@@ -166,7 +166,7 @@ public static class PipelineSteps
         var (due, label) = ActionDue(dots, item.Labels);
         // A step the pipeline does not run is marked, not removed: a client that reads only the dots (an open page of an older build) still draws the panel's steps.
         dots = [.. dots.Select(d => visible.Contains(d.Id) ? d : d with { Hidden = true })];
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], Stages(dots, item.Labels, shape, visible, byPool || item.InPool), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots), visible);
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], PipelineLiveSteps.Worded(Stages(dots, item.Labels, shape, visible, byPool || item.InPool), shape?.DraftPr ?? true), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots), visible);
     }
 
     /// <summary>

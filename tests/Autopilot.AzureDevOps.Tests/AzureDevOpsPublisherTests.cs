@@ -11,8 +11,8 @@ public class AzureDevOpsPublisherTests
         .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/{Ado.RepoId}/pullrequests", "{\"count\":0,\"value\":[]}")
         .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/git/repositories/{Ado.RepoId}/pullrequests", prJson ?? AzureDevOpsClientTests.PullRequestJson, prStatus);
 
-    private static AzureDevOpsPublisher Publisher(FakeHandler handler, RecordingPusher pusher) =>
-        new(Ado.Client(handler), Ado.Settings(), "C:/work/shop", "main", "autopilot/", pusher);
+    private static AzureDevOpsPublisher Publisher(FakeHandler handler, RecordingPusher pusher, bool draft = true) =>
+        new(Ado.Client(handler), Ado.Settings() with { DraftPullRequests = draft }, "C:/work/shop", "main", "autopilot/", pusher);
 
     [Fact]
     public void Description_has_the_review_guide_and_keeps_it_when_the_text_is_cut()
@@ -29,13 +29,15 @@ public class AzureDevOpsPublisherTests
         Assert.Contains("Cut to fit", description);
     }
 
-    [Fact]
-    public async Task Pushes_the_branch_then_opens_a_draft_pull_request()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pushes_the_branch_then_opens_a_pull_request_that_is_a_draft_as_set(bool draft)
     {
         var handler = Handler();
         var pusher = new RecordingPusher();
 
-        var result = await Publisher(handler, pusher).PublishAsync(Ado.Request(), default);
+        var result = await Publisher(handler, pusher, draft).PublishAsync(Ado.Request(), default);
 
         Assert.True(result.Succeeded, result.Error);
         Assert.Equal($"{Ado.Org}/Shop/_git/shop-api/pullrequest/22", result.Location);
@@ -44,7 +46,7 @@ public class AzureDevOpsPublisherTests
 
         var pr = handler.Requests.Single(r => r.Method == HttpMethod.Post);
         var body = JsonDocument.Parse(pr.Body).RootElement;
-        Assert.True(body.GetProperty("isDraft").GetBoolean());
+        Assert.Equal(draft, body.GetProperty("isDraft").GetBoolean());
         Assert.Equal("refs/heads/autopilot/42", body.GetProperty("sourceRefName").GetString());
         Assert.Equal("refs/heads/main", body.GetProperty("targetRefName").GetString());
         Assert.Equal("[autopilot] Return 404 for unknown products", body.GetProperty("title").GetString());

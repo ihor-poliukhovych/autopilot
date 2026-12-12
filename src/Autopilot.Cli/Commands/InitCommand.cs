@@ -315,6 +315,7 @@ public static class InitCommand
           A role you write only partly keeps the defaults for the keys you leave out.
         - `modules.workItems.type`: `local` (this folder's `tasks/`) or `azure-devops` (work items from a query).
         - `modules.publisher.type`: `local` (a bundle in `out/runs/<id>/`) or `azure-devops` (the bundle, then a draft pull request).
+        - `publisher.draft`: true (default) opens draft pull requests; false opens normal ones.
           Azure DevOps settings and the agent identity setup are in docs/AZURE-DEVOPS.md of Autopilot.
         - `modules.diagnostics.type`: `none` or `jsonl`. With `jsonl`, set `settings.path` to a JSON Lines log
           file inside the project; triage and implementer then get the read-only `mcp__diagnostics__*` tools.

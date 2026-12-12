@@ -27,6 +27,15 @@ public static class PipelineLiveSteps
 
     /// <summary>A fix round the reviewer asked for (#495): the implementer run right after a review round, shown in Review between the rounds.</summary>
     public const string FixRound = "Fix round";
+    /// <summary>
+    /// With <c>publisher.draft</c> false the pull request chip reads "PR". Its name stays <see cref="DraftPr"/>, the key the steps
+    /// are matched by.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> Worded(IReadOnlyList<PipelineStage> stages, bool draft) => draft
+        ? stages
+        : [.. stages.Select(stage => stage with { SubSteps = [.. stage.SubSteps.Select(c => Base(c.Name) == DraftPr ? c with { Label = c.Label ?? PlainPr } : c)] })];
+
+    public const string PlainPr = "PR";
     public const string Compile = "Compile";
     public const string Tests = "Tests";
     public const string Security = "Security";
@@ -361,16 +370,17 @@ public static class PipelineLiveSteps
     /// The Approve step's "Draft PR" chip links to it too. <paramref name="status"/> is the tracker's word (<see cref="DraftMerges"/>),
     /// null when it is unknown. No address: the stages stay as they are.
     /// </summary>
-    public static IReadOnlyList<PipelineStage> WithDraftPullRequest(IReadOnlyList<PipelineStage> stages, string? pullRequest, string? status)
+    public static IReadOnlyList<PipelineStage> WithDraftPullRequest(IReadOnlyList<PipelineStage> stages, string? pullRequest, string? status, bool draft = true)
     {
         if (string.IsNullOrWhiteSpace(pullRequest))
         {
-            return stages;
+            return Worded(stages, draft);
         }
 
         var number = System.Text.RegularExpressions.Regex.Match(pullRequest, @"(\d+)/?$") is { Success: true } m ? m.Groups[1].Value : null;
-        var label = number is null ? DraftPr : $"{DraftPr} {number}";
-        return [.. stages.Select(stage =>
+        var word = draft ? DraftPr : PlainPr;
+        var label = number is null ? word : $"{word} {number}";
+        return [.. Worded(stages, draft).Select(stage =>
         {
             if (stage.Id == Approve)
             {
@@ -387,7 +397,7 @@ public static class PipelineLiveSteps
             var chips = new List<PipelineSubStep> { new(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : "waits for a person to merge it" } };
             chips.AddRange(stage.SubSteps.Where(c => Base(c.Name) != DraftPr).Select(c => Base(c.Name) != MergedName ? c
                 : merged ? c with { State = DotState.Done, Href = pullRequest }
-                : closed ? c with { State = DotState.Problem, Note = "closed without a merge", Hint = "The draft pull request was abandoned on the tracker: closed without a merge" }
+                : closed ? c with { State = DotState.Problem, Note = "closed without a merge", Hint = $"The {(draft ? "draft " : string.Empty)}pull request was abandoned on the tracker: closed without a merge" }
                 : c));
             return stage with { SubSteps = chips, State = merged ? DotState.Done : closed ? DotState.Problem : stage.State };
         })];

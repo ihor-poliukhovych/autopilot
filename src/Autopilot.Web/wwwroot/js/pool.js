@@ -665,7 +665,7 @@ export async function render({ view, key, rest = [] }) {
       const target = from ?? i.baseBranch;
       const branch = from ? status.releaseIntegrations?.find(r => r.release === picked)?.integration.branch : i.branch;
       put(clear(branchCell), i.enabled
-        ? [h('code', {}, branch ?? `new branch from ${target}`), h('br'), h('span', { class: 'muted' }, `One final draft PR into ${target}. A person merges it.`)]
+        ? [h('code', {}, branch ?? `new branch from ${target}`), h('br'), h('span', { class: 'muted' }, `One final ${i.draft === false ? '' : 'draft '}PR into ${target}. A person merges it.`)]
         : [`None. Each task PR goes straight to ${target}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]);
     };
     runRelease = runReleaseControl(key, drawBranch);
