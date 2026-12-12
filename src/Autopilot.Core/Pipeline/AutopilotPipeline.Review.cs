@@ -70,7 +70,7 @@ public sealed partial class AutopilotPipeline
             }
 
             Write(fixSince is null ? $"{item.Id}: reviewer" : $"{item.Id}: reviewer (only the fix since {fixSince})");
-            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier, fixSince);
+            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier, fixSince, _config.WritablePaths);
             if (runFolder is not null)
             {
                 await Autopilot.Core.Review.ReviewedHead.WriteAsync(runFolder, reviewedHead, ct).ConfigureAwait(false);
@@ -80,9 +80,9 @@ public sealed partial class AutopilotPipeline
         var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));
         var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, prompt, [], ct, round: round, images: item.Images).ConfigureAwait(false);
         // A delta review does not judge the acceptance tests again: their statuses are the earlier review's, unless it gave its own.
-        ReviewResult? Whole(ReviewResult? given) => partOnly && given is not null
+        ReviewResult? Whole(ReviewResult? given) => DemoteOutOfScope(item.Id, triage, partOnly && given is not null
             ? given with { AcceptanceTestResults = MergeAcceptance(delta!.Record.Approved[^1].Review.AcceptanceTestResults, given.AcceptanceTestResults) }
-            : given;
+            : given);
         if (OutputParser.TryParseReview(run, out var review, out var error, seen, earlierIds))
         {
             return Whole(review);
@@ -100,6 +100,27 @@ public sealed partial class AutopilotPipeline
             $"{prompt}\n\nYour previous answer was rejected: {error}. Answer again with the JSON object the schema asks for, every finding with severity, file, line, text, scenario or ruleId, and fix.",
             [], ct, round: round, images: item.Images).ConfigureAwait(false);
         return OutputParser.TryParseReview(again, out review, out _, seen, earlierIds) ? Whole(review) : null;
+    }
+
+    /// <summary>
+    /// Turns a reviewer finding the fix round cannot act on (a file outside the writable and task paths, not security, not a
+    /// protected path) into a note, so it cannot reject the run: a person reads it from the review output.
+    /// </summary>
+    private ReviewResult? DemoteOutOfScope(string id, TriageResult triage, ReviewResult? review)
+    {
+        if (review is null)
+        {
+            return null;
+        }
+
+        var demoted = Autopilot.Core.Review.OutOfScopeFindings.Apply(review, _config.WritablePaths, triage.TaskPaths, BlockedPaths());
+        var moved = review.Findings.Count - demoted.Findings.Count;
+        if (moved > 0)
+        {
+            Write($"{id}: {moved} reviewer finding(s) outside the writable paths became notes for a person; the fix round cannot write there");
+        }
+
+        return demoted;
     }
 
     // Keys of the findings kept in earlier review rounds of a task, so a finding that comes again is merged (ReviewFindingFilter).
