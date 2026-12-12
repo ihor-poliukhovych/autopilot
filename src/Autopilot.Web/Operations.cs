@@ -2221,18 +2221,21 @@ public sealed class PoolOperations(WebUiOptions options)
         var integrationService = Integration(scope, view.Config);
         var integration = integrationService.Info();
         IntegrationRemoteState? remoteState = null;
+        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
+        var runId = events.LatestRunId();
+        var runEvents = runId is null ? [] : events.Read(runId);
         try
         {
-            remoteState = await integrationService.RemoteStateAsync(ct).ConfigureAwait(false);
+            // #493: the warning is for the branch the latest run uses (its release's), not for another one.
+            var runRelease = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail;
+            var releaseBranch = IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key).Any(r => r.Release == runRelease);
+            remoteState = await (releaseBranch ? Integration(scope, view.Config, runRelease) : integrationService).RemoteStateAsync(ct).ConfigureAwait(false);
         }
         catch (Autopilot.Core.Git.GitException)
         {
             // Only a hint on the page: a git problem shows up where git is used.
         }
 
-        var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);
-        var runId = events.LatestRunId();
-        var runEvents = runId is null ? [] : events.Read(runId);
         var snapshot = PoolRunStatusFolder.Fold(runEvents);
 
         var parked = state.Parked();
@@ -2248,7 +2251,9 @@ public sealed class PoolOperations(WebUiOptions options)
         var now = DateTimeOffset.UtcNow;
 
         // #523: whom each task waits for. Merged and running tasks do not wait.
-        var merged = integration.Merges.Select(m => m.WorkItemId)
+        var releases = IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
+            .Select(r => new ReleaseIntegrationView(r.Release, Integration(scope, view.Config, r.Release).Info())).ToList();
+        var merged = integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId)
             .Concat(integration.Branch is null ? events.MergedTaskIds() : [])
             .Concat(runEvents.Where(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId is not null).Select(e => e.TaskId!))
             .ToHashSet(StringComparer.Ordinal);
@@ -2302,8 +2307,7 @@ public sealed class PoolOperations(WebUiOptions options)
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Release = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail,
-            ReleaseIntegrations = [.. IntegrationService.StoredReleases(scope.Workspace, scope.Project.Key)
-                .Select(r => new ReleaseIntegrationView(r.Release, Integration(scope, view.Config, r.Release).Info()))],
+            ReleaseIntegrations = releases,
             Warning = RunWarning(runEvents),
             IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),

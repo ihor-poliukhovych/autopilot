@@ -115,6 +115,21 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void Issue_493_the_done_count_keeps_the_release_merges_when_the_next_run_starts()
+    {
+        const string Branches = "integration: { branch: 'old', merges: [{ workItemId: '1' }, { workItemId: '2' }] }, releaseIntegrations: [{ release: '2.0', integration: { branch: 'rel', merges: [{ workItemId: '3' }] } }]";
+        var before = Eval($"m.progressSegments({{ {Branches}, timeline: [{{ event: 'TaskMerged', taskId: '3' }}], queue: [{{ id: '4' }}] }})");
+        var started = Eval($"m.progressSegments({{ {Branches}, timeline: [], queue: [{{ id: '4' }}] }})");
+        var roles = Eval($"[m.projectBranchRole({{ {Branches}, release: '2.0' }}), m.projectBranchRole({{ {Branches}, release: null }}), "
+            + "m.projectBranchRole({ integration: { branch: 'old', merges: [] }, release: '2.0', releaseIntegrations: [{ release: '2.0' }] })]");
+        if (before is null || started is null || roles is null) return;
+
+        Assert.Equal((3, 4), (before.Value.GetProperty("done").GetInt32(), before.Value.GetProperty("total").GetInt32()));
+        Assert.Equal((3, 4), (started.Value.GetProperty("done").GetInt32(), started.Value.GetProperty("total").GetInt32()));
+        Assert.Equal("""["earlier","current","hidden"]""", roles.Value.GetRawText());
+    }
+
+    [Fact]
     public void Progress_segments_add_up_and_the_stat_line_has_the_agent_runs()
     {
         var status = "{ status: 'Running', progress: { done: 3, total: 4, parked: 1 }, agentRunsToday: 14, settings: { maxAgentRuns: 40 }, parked: [{}], "

@@ -8,7 +8,7 @@ import { statusDot } from './ui.js';
 import { pipelineHref, pipelineTaskHref, pipelineLogHref } from './pipelinelink.js';
 import * as unattended from './poolunattended.js';
 import { modelPanel } from './modelpanel.js';
-import { signalLinkText, selfCheckLine, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
+import { signalLinkText, selfCheckLine, outdated, selfCheckBanner, selfCheckHidden, hiddenCheckAt, hideCheck } from './poolselfcheck.js';
 import { runPoolButton } from './poolrun.js';
 import { signInButton, signInGuide, cachedAccount, startAddSignIn } from './claudeaccount.js';
 import { finalPrControl, releaseFinalPrControl, mergedTasks, openFinalPr } from './poolintegration.js';
@@ -17,7 +17,7 @@ import { insightsPanel } from './poolinsights.js';
 import { attachDrag, keyTarget } from './pooldrag.js';
 import {
   statePill, subChips, progressSegments, rowPill, queueWindow, eventView, eventWindow,
-  readinessCounts, estimateAgentRuns, startedAt, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
+  readinessCounts, estimateAgentRuns, startedAt, projectBranchRole, EVENT_CAP, workingSlots, doneCounts, minutesLeft, duration, WAIT_GROUPS,
   interruptedText, agentFailureText, queueRowView, poolIsEmpty, putBack, summarySentence, waitLine, waitOf, estimateLines, slotSteps, finishedSteps, elapsedText,
   poolStateLine, poolAccountLine, SIGN_IN_ANOTHER, signInSettingsHref,
 } from './poolstatus.js';
@@ -294,10 +294,11 @@ export async function render({ view, key, rest = [] }) {
     const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
     const finalPr = finalPrControl(key, i);
     const merged = mergedTasks(i);
+    const role = projectBranchRole(status);
     // A problem shows once, as the strip; the quiet line in the meta row is for the other states.
     const checkLine = problem ? null : selfCheckLine(status, new Date());
-    // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok or a pending check stays quiet in the meta row.
-    const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' ? checkLine : null;
+    // A warning of the self-check is a strip at the top too, not a line at the bottom; only an ok, a pending or an outdated check stays quiet in the meta row.
+    const warning = !hidden && checkLine && status.selfCheck.last?.verdict === 'warning' && !outdated(status.selfCheck) ? checkLine : null;
     const check = warning || hidden ? null : checkLine;
     // Task signals (ADR 0054) are read in the Inbox (#830): the card says how many are there.
     const signalLink = signalLinkText(status);
@@ -353,14 +354,16 @@ export async function render({ view, key, rest = [] }) {
       // #633: one quiet line of separate items; it wraps between items, never inside one. The separators are drawn by CSS.
       h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }, [
         started ? h('li', {}, `Started ${hhmm(started)}`) : null,
-        h('li', {}, h('code', { class: 'pool-branch' }, branch)),
+        role === 'current' ? h('li', {}, h('code', { class: 'pool-branch' }, branch)) : null,
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
-        finalPr ? h('li', {}, finalPr) : null,
-        merged ? h('li', {}, merged) : null,
+        role === 'current' && finalPr ? h('li', {}, finalPr) : null,
+        role === 'current' && merged ? h('li', {}, merged) : null,
         // Task 804: each release with an integration branch has its own final PR.
         ...(status?.releaseIntegrations ?? []).map(r => h('li', { 'data-part': 'release-integration' },
           `Release ${r.release}: `, h('code', { class: 'pool-branch' }, r.integration.branch), ' ',
           releaseFinalPrControl(key, r.integration, () => refresh(true), r.release), mergedTasks(r.integration))),
+        // The latest run was a release's: the project's own branch is named as an earlier one (#493).
+        role === 'earlier' ? h('li', { 'data-part': 'earlier-branch' }, 'Earlier branch: ', h('code', { class: 'pool-branch' }, branch), ' ', finalPr, merged) : null,
         est?.rate ? h('li', {}, est.rate) : null,
         check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null,
         signalLink ? h('li', { class: 'pool-signal-link', 'data-part': 'pool-signal-link' }, h('a', { href: inboxHref(), title: 'Open the task signals in the Inbox' }, signalLink)) : null].filter(Boolean)));
@@ -602,6 +605,15 @@ export async function render({ view, key, rest = [] }) {
         row('Stop at usage', `${s.stopAtUsagePercent} %`)));
   }
 
+  /**
+   * What the page is drawn from. A warning or problem of the self-check says how old it is, so its line is part of it: the
+   * card is drawn again each minute and the age never stands still (#493).
+   */
+  function signatureOf(nextItems, nextStatus, nextCounts) {
+    const verdict = nextStatus?.selfCheck?.last?.verdict;
+    return JSON.stringify([nextItems, nextStatus, nextCounts ?? null, verdict && verdict !== 'ok' ? selfCheckLine(nextStatus, new Date()) : null]);
+  }
+
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
   async function refresh(loud = false) {
     try {
@@ -611,7 +623,7 @@ export async function render({ view, key, rest = [] }) {
       if (stopped) return; // the page was left (another project, another tab) while this read was out
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
-      const signature = JSON.stringify([next, nextStatus, nextTasks?.counts]);
+      const signature = signatureOf(next, nextStatus, nextTasks?.counts);
       if (signature === drawn) { if (!stopped) slotsView(); return; }
       drawn = signature;
       items = next;
@@ -688,7 +700,7 @@ export async function render({ view, key, rest = [] }) {
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;
-    drawn = JSON.stringify([items, status, counts]);
+    drawn = signatureOf(items, status, counts);
     clear(holder);
     live.beat(true);
     redraw();

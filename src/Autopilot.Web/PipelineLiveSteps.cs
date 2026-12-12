@@ -194,9 +194,13 @@ public static class PipelineLiveSteps
             chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Builder ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }
 
-        // The slot lags behind a merge that has just ended: it says "merging" while the stored step is already done.
-        var mergeEnded = live == PoolStages.Merging && ordered.LastOrDefault(r => r.Role is AgentRunRoles.Merge or AgentRunRoles.Recheck) is { Running: false, Succeeded: true };
-        if (live is not null && !mergeEnded && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live, implName) is ({ } liveStage, var name, var liveRound))
+        // The slot lags behind a merge that has just ended: it says "merging" while the stored merge and check are done and the pool
+        // still records the result. "Merged" is the part that runs then, so Merge stays current and never falls back to not started
+        // (#493). A run that ended before the slot entered "merging" is an earlier merge.
+        var mergedAt = live == PoolStages.Merging && ordered.LastOrDefault(r => r.Role is AgentRunRoles.Merge or AgentRunRoles.Recheck) is { Running: false, Succeeded: true, EndedAt: { } ended }
+            && ended >= (slot!.StageSince ?? slot.Since) ? ended : (DateTimeOffset?)null;
+        (string? Stage, string Name, int? Round) slotChip = mergedAt is not null ? (Merge, MergedName, null) : live is null ? default : SlotChip(live, implName);
+        if (live is not null && (mergedAt is not null || live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && slotChip is ({ } liveStage, var name, var liveRound))
         {
             // The pool is past every stage before the live one.
             foreach (var earlier in DefaultStages.TakeWhile(k => k != liveStage).Where(k => chips[k].Count == 0))
@@ -223,7 +227,7 @@ public static class PipelineLiveSteps
             // The slot says the step runs again (a fix round, the green test after it): its chip of the same name is that step, not a second one (#488).
             var liveAttempt = AttemptFor(liveStage);
             list.RemoveAll(c => Base(c.Name) == name && (c.Attempt ?? AttemptOf(c.Name)) == (liveAttempt ?? AttemptOf(c.Name)));
-            list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = liveAttempt, Round = liveRound });
+            list.Add(new PipelineSubStep(name, DotState.Current, null, mergedAt ?? slot!.StageSince ?? slot.Since) { Attempt = liveAttempt, Round = liveRound });
         }
 
         ShowGateChecks(chips[Approve], DefaultsOf(Approve, shape, byPool).TakeWhile(n => n != DraftPr).ToList(), gateChecks,
