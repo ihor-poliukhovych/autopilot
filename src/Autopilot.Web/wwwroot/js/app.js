@@ -111,6 +111,9 @@ function newBuild() {
     h('button', { type: 'button', class: 'sm', onclick: () => location.reload() }, 'Reload now')));
 }
 
+/** How long after a failed page read it is tried again. */
+const RETRY_PAGE_MS = 10000;
+
 async function route() {
   if (build && build.changed()) { location.reload(); return; }
   const mine = ++generation;
@@ -192,6 +195,8 @@ async function route() {
     stage.append(h('div', { class: 'banner bad' }, e instanceof ApiError && e.status === 401
       ? 'You are signed out. Run "autopilot ui link" and open the link it prints.'
       : (e.message || 'Something went wrong.')));
+    // The server could not be reached or failed (not an answer such as 401 or 404): read the page again by itself.
+    if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) setTimeout(() => { if (mine === generation) route(); }, RETRY_PAGE_MS);
   }
   if (mine !== generation) { if (stop) stop(); return; }
   cleanup = stop;

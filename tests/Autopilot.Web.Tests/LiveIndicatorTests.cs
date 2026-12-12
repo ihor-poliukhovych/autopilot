@@ -47,6 +47,33 @@ public sealed class LiveIndicatorTests
     }
 
     [Fact]
+    public void A_read_that_never_answers_is_given_up_and_the_next_tick_reads_again()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Timers + """
+            const limits = [];
+            globalThis.setTimeout = fn => { limits.push(fn); return {}; };
+            globalThis.clearTimeout = () => {};
+            const { liveIndicator } = await import('./dom.js');
+            let calls = 0;
+            const li = liveIndicator({ every: 10, onRefresh: () => (++calls === 1 ? new Promise(() => {}) : Promise.resolve()) });
+            li.start();
+            const timer = intervals.find(t => t.live);
+            timer.fn();
+            timer.fn();
+            const whileHung = calls;
+            limits[0]();
+            await new Promise(r => setImmediate(r));
+            const afterLimit = li.attrs['data-state'];
+            await timer.fn();
+            console.log(JSON.stringify({ whileHung, afterLimit, calls }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(1, v.GetProperty("whileHung").GetInt32());
+        Assert.Equal("error", v.GetProperty("afterLimit").GetString());
+        Assert.Equal(2, v.GetProperty("calls").GetInt32());
+    }
+
+    [Fact]
     public void The_indicator_reads_again_every_10_s_but_not_while_the_tab_is_hidden()
     {
         var r = PipelineLiveStepsTests.RunNode(Timers + """

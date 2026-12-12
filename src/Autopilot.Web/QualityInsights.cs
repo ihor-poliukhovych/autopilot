@@ -88,7 +88,7 @@ public static class QualityInsights
         }
         else
         {
-            tasks = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).Select(e => (e.Id, e.Release));
+            tasks = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).Select(e => (e.Id, e.Release));
         }
 
         var ids = tasks.Where(t => ReleaseCatalog.Matches(selection, t.Release)).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);

@@ -13,6 +13,7 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
     private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _notices = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _read = new(StringComparer.Ordinal);
     private readonly object _gate = new();
 
     /// <summary>Why the list of this key is not live (the tracker could not be read and the kept copies are shown); null when it is live.</summary>
@@ -40,6 +41,18 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
     }
 
     public bool Enabled => ttl > TimeSpan.Zero;
+
+    /// <summary>
+    /// True until the key is read once, or invalidated: the state right after a start. A page may then show the kept
+    /// copies while the first read runs. After a change (invalidate) a read waits for the tracker again.
+    /// </summary>
+    public bool NeverRead(string key)
+    {
+        lock (_gate)
+        {
+            return Enabled && !_read.Contains(key);
+        }
+    }
 
     public Task<IReadOnlyList<WorkItem>> GetAsync(string key, Func<CancellationToken, Task<IReadOnlyList<WorkItem>>> fetch, CancellationToken ct)
     {
@@ -115,12 +128,22 @@ public sealed class WorkItemCache(TimeSpan ttl, Func<DateTimeOffset>? clock = nu
         lock (_gate)
         {
             _entries.Remove(key);
+            _read.Add(key);
         }
     }
 
     private Task<IReadOnlyList<WorkItem>> Start(string key, Func<CancellationToken, Task<IReadOnlyList<WorkItem>>> fetch)
     {
-        var task = Task.Run(() => fetch(CancellationToken.None));
+        var task = Task.Run(async () =>
+        {
+            var items = await fetch(CancellationToken.None).ConfigureAwait(false);
+            lock (_gate)
+            {
+                _read.Add(key);
+            }
+
+            return items;
+        });
         _ = task.ContinueWith(t =>
         {
             lock (_gate)
