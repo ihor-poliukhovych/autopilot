@@ -35,6 +35,8 @@ If the prompt has a "Project rules and context" section, judge the item against 
 
 When in doubt, choose `needs-human`.
 
+Judge the item's text on its own, apart from the verdict: does it say what is asked, where, and what the expected behaviour is? An item can be `agent-ready` and still be badly described. Answer `descriptionQuality` `poor` only when the text is really poor: a title only, a single line, or a text that does not say what should change. A text that is more or less fine is `ok`; when unsure, answer `ok`.
+
 Answer only with the JSON object the schema asks for:
 - `kind`: `change` or `investigate`, as above. Use `change` unless the item is a question.
 - `label`: `agent-ready` or `needs-human`.
@@ -51,4 +53,7 @@ Answer only with the JSON object the schema asks for:
 - `writePaths`: the project-relative glob patterns the change is expected to write, for example `src/Billing/**` and `tests/Billing.Tests/**`. Be as narrow as the code allows: the pool runs two tasks at the same time only when their paths do not overlap. Include the tests. Empty only for `needs-human`.
 - `taskPaths`: the project-relative glob patterns this task may change, for example `docs/AUDIT.md`. Fill it only when the task text clearly limits the change, such as "only this file may change", "docs only" or "do not touch the code". The merge gate rejects any change outside these paths, so list every path the task needs, including a new file it asks for. Empty when the text sets no such limit, which is the usual case, and always empty for `needs-human`.
 - `slices`: the slice plan of a big `agent-ready` item, in the order they run, 2 to 6 entries, each with a short `title` (what the slice adds, for example "list one project's tasks in the API, page and test") and a `description` of what it changes and which test proves it. Empty when the change fits the size limits of one round, and always empty for `needs-human`.
+- `descriptionQuality`: `ok` or `poor`, as above.
+- `descriptionQualityReason`: one line saying why.
+- `detailedDescription`: only when `descriptionQuality` is `poor`; leave it out when it is `ok`. People and the agent read it next to the item's own text, which stays as the person wrote it. Use only what the item and the code show and invent no requirement: what you cannot know goes to `openPoints`. `asked`: what is asked, in plain words. `context`: what you found in the code, one entry per file or component with its path and what it does now. `expected`: the expected behaviour, one entry each. `openPoints`: what you are not sure about; empty when nothing is.
 - `reviewEachSlice`: `true` when a reviewer should read the change after every slice instead of once after the last one (for a risky plan); else `false`.

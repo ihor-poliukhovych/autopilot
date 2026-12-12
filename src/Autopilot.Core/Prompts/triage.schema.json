@@ -30,8 +30,21 @@
     "sameScope": { "type": "boolean" },
     "understanding": { "type": "string" },
     "plan": { "type": "array", "items": { "type": "string" } },
-    "testing": { "type": "array", "items": { "type": "string" } }
+    "testing": { "type": "array", "items": { "type": "string" } },
+    "descriptionQuality": { "type": "string", "enum": ["ok", "poor"] },
+    "descriptionQualityReason": { "type": "string" },
+    "detailedDescription": {
+      "type": "object",
+      "properties": {
+        "asked": { "type": "string" },
+        "context": { "type": "array", "items": { "type": "string" } },
+        "expected": { "type": "array", "items": { "type": "string" } },
+        "openPoints": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["asked", "context", "expected", "openPoints"],
+      "additionalProperties": false
+    }
   },
-  "required": ["label", "kind", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "taskPaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope"],
+  "required": ["label", "kind", "reason", "acceptanceCriteria", "risk", "options", "optionActions", "recommended", "topic", "writePaths", "taskPaths", "slices", "reviewEachSlice", "alreadyDone", "sameScope", "descriptionQuality", "descriptionQualityReason"],
   "additionalProperties": false
 }

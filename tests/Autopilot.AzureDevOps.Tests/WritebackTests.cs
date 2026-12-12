@@ -50,6 +50,23 @@ public class WritebackTests
     }
 
     [Fact]
+    public async Task A_detailed_description_is_a_section_of_the_comment_and_never_goes_into_the_description()
+    {
+        var handler = Handler(Batch());
+        var thin = Ready with { DetailedDescription = new TriageDetail("Export <b> again.", ["src/Export.cs writes no header"], ["A header row"], []) };
+
+        await Writeback(handler).RecordTriageAsync(42, thin, default);
+
+        var comment = JsonDocument.Parse(handler.Requests.Single(r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal)).Body)
+            .RootElement.GetProperty("text").GetString()!;
+        Assert.Contains("Detailed description (by Autopilot triage)", comment, StringComparison.Ordinal);
+        Assert.Contains("Export &lt;b&gt; again.", comment, StringComparison.Ordinal);
+        Assert.Contains("- src/Export.cs writes no header", comment, StringComparison.Ordinal);
+        Assert.DoesNotContain(Patch(handler), o => o.GetProperty("path").GetString() == "/fields/System.Description");
+        Assert.DoesNotContain("Detailed description", AzureDevOpsWorkItemSource.TriageComment(Ready), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Running_triage_again_changes_nothing()
     {
         var first = Handler(Batch());

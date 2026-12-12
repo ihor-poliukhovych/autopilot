@@ -513,7 +513,7 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests, triage.DetailedDescription);
         if (HasAcceptanceTests(item, triage))
         {
             text.AppendLine("## Report a status per acceptance test");
@@ -593,7 +593,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Write the failing tests for this work item. Do not implement it.");
         text.AppendLine();
-        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests, triage.DetailedDescription);
         text.AppendLine("## Test paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Every other write is denied and fails the step. Never under `.autopilot/`.");
@@ -681,7 +681,7 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests, triage.DetailedDescription);
         if (HasAcceptanceTests(item, triage))
         {
             text.AppendLine("Check the diff against each acceptance test above, one by one. For every acceptance test that the diff does not clearly satisfy or prove with a test, add a finding that names it.");
@@ -759,7 +759,7 @@ public static class PromptLibrary
 
         text.AppendLine("Do not judge the acceptance tests against this diff alone: their statuses stay as the earlier review gave them. Leave `acceptanceTestResults` empty unless this part changes the status of an acceptance test.");
         text.AppendLine();
-        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests, triage.DetailedDescription);
         text.AppendLine("## Files of the new part");
         text.AppendLine();
         foreach (var file in files)
@@ -837,7 +837,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Give a second opinion on this change.");
         text.AppendLine();
-        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests);
+        AppendWorkItem(text, item, triage.AcceptanceCriteria, triage.AcceptanceTests, triage.DetailedDescription);
         text.AppendLine("## Diff");
         text.AppendLine();
         var shown = diff.Length > MaxDiffChars
@@ -852,7 +852,7 @@ public static class PromptLibrary
     private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
         triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
 
-    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null)
+    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null, TriageDetail? detail = null)
     {
         var parsed = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body);
         var tests = givenTests is { Count: > 0 } ? givenTests : parsed.Items;
@@ -865,6 +865,16 @@ public static class PromptLibrary
         if (item.Labels.Count > 0)
         {
             text.AppendLine($"Labels: {string.Join(", ", item.Labels)}");
+            text.AppendLine();
+        }
+
+        if (detail is not null)
+        {
+            text.AppendLine("## Triage's reading of this work item");
+            text.AppendLine();
+            text.AppendLine("Written by the triage agent from the item and the code, because the item's text is thin. These are not the person's words: where they differ, the item above wins, and an open point is not a requirement.");
+            text.AppendLine();
+            text.AppendLine(TriageDetailText.Render(detail, TriageDetailText.English));
             text.AppendLine();
         }
 

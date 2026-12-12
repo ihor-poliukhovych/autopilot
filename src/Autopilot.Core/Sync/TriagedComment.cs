@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Autopilot.Core.Config;
+using Autopilot.Core.Prompts;
 
 namespace Autopilot.Core.Sync;
 
@@ -12,14 +13,17 @@ namespace Autopilot.Core.Sync;
 public static class TriagedComment
 {
     /// <summary>The headings of the built-in comment in one language.</summary>
-    private sealed record Words(string Understanding, string Plan, string Testing, string Question);
+    private sealed record Words(string Understanding, string Plan, string Testing, string Question, TriageDetailText.Headings Detail);
 
     private static readonly Dictionary<string, Words> Texts = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["en"] = new("How we understand the task:", "What we plan to do:", "How to test:", "Open question:"),
-        ["pl"] = new("Jak rozumiemy zadanie:", "Co planujemy zrobi\u0107:", "Jak to przetestowa\u0107:", "Otwarte pytanie:"),
-        ["ru"] = new("\u041a\u0430\u043a \u043c\u044b \u043f\u043e\u043d\u0438\u043c\u0430\u0435\u043c \u0437\u0430\u0434\u0430\u0447\u0443:", "\u0427\u0442\u043e \u043f\u043b\u0430\u043d\u0438\u0440\u0443\u0435\u043c \u0441\u0434\u0435\u043b\u0430\u0442\u044c:", "\u041a\u0430\u043a \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c:", "\u041e\u0442\u043a\u0440\u044b\u0442\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441:"),
-        ["uk"] = new("\u042f\u043a \u043c\u0438 \u0440\u043e\u0437\u0443\u043c\u0456\u0454\u043c\u043e \u0437\u0430\u0432\u0434\u0430\u043d\u043d\u044f:", "\u0429\u043e \u043f\u043b\u0430\u043d\u0443\u0454\u043c\u043e \u0437\u0440\u043e\u0431\u0438\u0442\u0438:", "\u042f\u043a \u043f\u0435\u0440\u0435\u0432\u0456\u0440\u0438\u0442\u0438:", "\u0412\u0456\u0434\u043a\u0440\u0438\u0442\u0435 \u043f\u0438\u0442\u0430\u043d\u043d\u044f:"),
+        ["en"] = new("How we understand the task:", "What we plan to do:", "How to test:", "Open question:", TriageDetailText.English),
+        ["pl"] = new("Jak rozumiemy zadanie:", "Co planujemy zrobi\u0107:", "Jak to przetestowa\u0107:", "Otwarte pytanie:",
+            new("Szczeg\u00f3\u0142owy opis (triage Autopilota)", "O co chodzi:", "Co pokazuje kod:", "Oczekiwane zachowanie:", "Niejasne punkty:")),
+        ["ru"] = new("\u041a\u0430\u043a \u043c\u044b \u043f\u043e\u043d\u0438\u043c\u0430\u0435\u043c \u0437\u0430\u0434\u0430\u0447\u0443:", "\u0427\u0442\u043e \u043f\u043b\u0430\u043d\u0438\u0440\u0443\u0435\u043c \u0441\u0434\u0435\u043b\u0430\u0442\u044c:", "\u041a\u0430\u043a \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c:", "\u041e\u0442\u043a\u0440\u044b\u0442\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441:",
+            new("Подробное описание (триаж Autopilot)", "Что просят:", "Что показывает код:", "Ожидаемое поведение:", "Открытые моменты:")),
+        ["uk"] = new("\u042f\u043a \u043c\u0438 \u0440\u043e\u0437\u0443\u043c\u0456\u0454\u043c\u043e \u0437\u0430\u0432\u0434\u0430\u043d\u043d\u044f:", "\u0429\u043e \u043f\u043b\u0430\u043d\u0443\u0454\u043c\u043e \u0437\u0440\u043e\u0431\u0438\u0442\u0438:", "\u042f\u043a \u043f\u0435\u0440\u0435\u0432\u0456\u0440\u0438\u0442\u0438:", "\u0412\u0456\u0434\u043a\u0440\u0438\u0442\u0435 \u043f\u0438\u0442\u0430\u043d\u043d\u044f:",
+            new("Докладний опис (triage Autopilot)", "Що просять:", "Що показує код:", "Очікувана поведінка:", "Відкриті моменти:")),
     };
 
     /// <summary>
@@ -45,6 +49,10 @@ public static class TriagedComment
     {
         var (understanding, plan, testing) = Summarize(result);
         var text = string.Join('\n', understanding, string.Join('\n', plan), string.Join('\n', testing), string.Join('\n', result.AcceptanceCriteria), result.Reason);
+        if (result.DetailedDescription is { } detail)
+        {
+            text += "\n" + TriageDetailText.Render(detail, TriageDetailText.English); // Only when there is one, so older hashes stay.
+        }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16];
     }
 
@@ -109,6 +117,11 @@ public static class TriagedComment
         {
             Section(words.Plan, WriteBackTemplate.Lines(evt.Plan));
             Section(words.Testing, WriteBackTemplate.Lines(evt.Testing));
+        }
+
+        if (evt.DetailedDescription is { } detail)
+        {
+            Section(words.Detail.Title, TriageDetailText.Render(detail, words.Detail));
         }
 
         return sections.Count == 0 ? null : string.Join("\n\n", sections);

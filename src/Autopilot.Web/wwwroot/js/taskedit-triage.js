@@ -9,6 +9,19 @@ export function isStale(triage, { textChangedAt, text } = {}) {
   return false;
 }
 
+/** Triage's detailed description of a badly described item (ADR 0156); null when there is none. */
+export function detailedDescription(d) {
+  if (!d) return null;
+  const part = (heading, items) => (items && items.length
+    ? [h('h6', {}, heading), h('ul', {}, items.map(t => h('li', {}, t)))] : null);
+  return h('div', { class: 'te-detail', 'data-part': 'triage-detail' },
+    h('h5', {}, 'Detailed description (by Autopilot triage)'),
+    d.asked ? [h('h6', {}, 'What is asked'), h('p', {}, d.asked)] : null,
+    part('What the code shows', d.context),
+    part('Expected behaviour', d.expected),
+    part('Open points', d.openPoints));
+}
+
 /**
  * The Triage section body: verdict pill, risk tag, reasons, triaged time; when stale a banner. It has no run
  * action: Triage and Add to pool are in the next-step bar of the task panel (D-087). Stays editable in tracker projects.
@@ -34,6 +47,8 @@ export function TriageCard({ triage = null, textChangedAt, text, dirty = false, 
       const reasons = h('ul', { class: 'te-reasons' });
       for (const r of t.reasons || []) reasons.append(h('li', {}, r));
       el.append(reasons);
+      const detail = detailedDescription(t.detailedDescription);
+      if (detail) el.append(detail);
       const signedOut = (t.reasons || []).find(isNotSignedInText);
       if (signedOut) el.append(notSignedInBanner(signedOut));
     } else {

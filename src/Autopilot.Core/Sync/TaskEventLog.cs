@@ -129,6 +129,9 @@ public sealed record TaskEvent
     /// <summary><c>triaged</c>: how the task was understood (ADR 0137).</summary>
     public string? Understanding { get; init; }
 
+    /// <summary><c>triaged</c>: triage's detailed description of a badly described item (ADR 0156).</summary>
+    public TriageDetail? DetailedDescription { get; init; }
+
     /// <summary><c>triaged</c>: the planned steps (ADR 0137).</summary>
     public IReadOnlyList<string>? Plan { get; init; }
 
