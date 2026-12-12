@@ -109,6 +109,37 @@ public sealed class FinalCommentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_review_loop_that_hit_its_cap_is_reported_as_not_complete_with_the_findings_still_open()
+    {
+        Directory.CreateDirectory(_temp);
+        await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(_temp, 1, new ReviewResult(ReviewVerdict.RequestChanges, ["Login.cs:12 drops the session on restart"]));
+        await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(_temp, 2, new ReviewResult(ReviewVerdict.RequestChanges, ["Login.cs:12 drops the session on restart"]));
+        await Autopilot.Core.Pipeline.FixRoundCap.WriteReasonAsync(_temp, 3, CancellationToken.None);
+
+        var (remaining, stopReason, _) = await ReleasedDetailsReader.ReadUnfinishedReviewAsync(_temp, CancellationToken.None);
+        var text = FinalCommentText.Build(Released() with { Remaining = remaining, StopReason = stopReason }, "Fix the login", "en", "none");
+
+        Assert.StartsWith("Not complete, review findings still open:\n\nLogin.cs:12 drops the session on restart\n\nThe review stopped: round cap (3)\n\nWhat was done:", text, StringComparison.Ordinal);
+
+        // An approved last round leaves nothing open, so the comment is the plain one.
+        await Autopilot.Core.Review.ReviewRoundHistory.AppendAsync(_temp, 3, new ReviewResult(ReviewVerdict.Approve, []));
+        Assert.Equal((null, null, false), await ReleasedDetailsReader.ReadUnfinishedReviewAsync(_temp, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_review_that_never_ran_is_reported_as_not_complete_with_the_reason_of_the_rejection()
+    {
+        Directory.CreateDirectory(_temp);
+        await File.WriteAllTextAsync(Path.Combine(_temp, "REJECTED.md"),
+            "# Rejected: 7 Fix the login\n\nThe reviewer timed out after 20 minutes.\n\n## Findings\n\n- [evidence.review] No reviewer verdict.\n");
+
+        var (remaining, reason, notRun) = await ReleasedDetailsReader.ReadUnfinishedReviewAsync(_temp, CancellationToken.None);
+        var text = FinalCommentText.Build(Released() with { Remaining = remaining, StopReason = reason, ReviewNotRun = notRun }, "Fix the login", "en", "none");
+
+        Assert.StartsWith("Not complete: the review did not run (The reviewer timed out after 20 minutes.)\n\nWhat was done:", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_language_is_used_and_an_unknown_one_falls_back_to_English_and_the_signature_adds_one_line()
     {
         var evt = Released();

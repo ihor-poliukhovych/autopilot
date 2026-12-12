@@ -165,6 +165,15 @@ public sealed record TaskEvent
     /// <summary><c>released</c>: how to check the change (the tests that prove it), when the run kept them.</summary>
     public IReadOnlyList<string>? Testing { get; init; }
 
+    /// <summary><c>released</c>: the review findings still open when the review loop stopped without an approval; the final comment then says the work is not complete.</summary>
+    public IReadOnlyList<string>? Remaining { get; init; }
+
+    /// <summary><c>released</c>: why the review loop stopped without an approval (a cap, a timeout, an unavailable integration), when it said.</summary>
+    public string? StopReason { get; init; }
+
+    /// <summary><c>released</c>: true when no review round ran (the reviewer was unavailable or timed out); <see cref="StopReason"/> then says why.</summary>
+    public bool? ReviewNotRun { get; init; }
+
     /// <summary><c>released</c>: the files the released commit changed, when they could be read.</summary>
     public IReadOnlyList<string>? Files { get; init; }
 

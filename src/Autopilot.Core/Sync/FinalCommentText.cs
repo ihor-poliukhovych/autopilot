@@ -16,14 +16,14 @@ public static class FinalCommentText
     public const int MaxFiles = 15;
     public const int MaxLineChars = 300;
 
-    private sealed record Words(string Done, string PullRequest, string Commit, string Files, string Check);
+    private sealed record Words(string Done, string PullRequest, string Commit, string Files, string Check, string NotComplete, string Stopped, string NotRun);
 
     private static readonly Dictionary<string, Words> Table = new(StringComparer.OrdinalIgnoreCase)
     {
-        [FinalCommentLanguages.English] = new("What was done:", "Pull request:", "Commit:", "Changed files:", "How to check:"),
-        [FinalCommentLanguages.Polish] = new("Co zrobiono:", "Pull request:", "Commit:", "Zmienione pliki:", "Jak sprawdzić:"),
-        [FinalCommentLanguages.Ukrainian] = new("Що зроблено:", "Pull request:", "Коміт:", "Змінені файли:", "Як перевірити:"),
-        [FinalCommentLanguages.Russian] = new("Что сделано:", "Pull request:", "Коммит:", "Изменённые файлы:", "Как проверить:"),
+        [FinalCommentLanguages.English] = new("What was done:", "Pull request:", "Commit:", "Changed files:", "How to check:", "Not complete, review findings still open:", "The review stopped:", "Not complete: the review did not run"),
+        [FinalCommentLanguages.Polish] = new("Co zrobiono:", "Pull request:", "Commit:", "Zmienione pliki:", "Jak sprawdzić:", "Nie zakończone, otwarte uwagi z przeglądu:", "Przegląd zatrzymał się:", "Nie zakończone: przegląd się nie odbył"),
+        [FinalCommentLanguages.Ukrainian] = new("Що зроблено:", "Pull request:", "Коміт:", "Змінені файли:", "Як перевірити:", "Не завершено, відкриті зауваження рев'ю:", "Рев'ю зупинилося:", "Не завершено: рев'ю не відбулося"),
+        [FinalCommentLanguages.Russian] = new("Что сделано:", "Pull request:", "Коммит:", "Изменённые файлы:", "Как проверить:", "Не завершено, открытые замечания ревью:", "Ревью остановилось:", "Не завершено: ревью не выполнялось"),
     };
 
     /// <summary>True when the signature adds the line <see cref="AutopilotSignature"/>; any other value (also an unknown one) leaves the tool out.</summary>
@@ -45,6 +45,24 @@ public static class FinalCommentText
         {
             parts.Add(words.Done);
             parts.Add(Clean(title, MaxLineChars) ?? title);
+        }
+
+        // A review loop that stopped without an approval is never reported as done: the open findings come first.
+        var remaining = (evt.Remaining ?? []).Select(r => Clean(r, MaxLineChars)).OfType<string>().Take(MaxFiles).ToList();
+        if (remaining.Count > 0)
+        {
+            parts.Insert(0, words.NotComplete);
+            parts.InsertRange(1, remaining);
+            if (Clean(evt.StopReason, MaxLineChars) is { } stopReason)
+            {
+                parts.Insert(1 + remaining.Count, $"{words.Stopped} {stopReason}");
+            }
+        }
+
+        if (evt.ReviewNotRun == true)
+        {
+            var why = Clean(evt.StopReason, MaxLineChars);
+            parts.Insert(0, why is null ? words.NotRun : $"{words.NotRun} ({why})");
         }
 
         if ((evt.PullRequest ?? evt.MergedPullRequest) is { Length: > 0 } pullRequest)
