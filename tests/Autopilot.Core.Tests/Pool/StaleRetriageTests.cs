@@ -38,14 +38,26 @@ public sealed class StaleRetriageTests : IDisposable
     }
 
     // The implementer refuses as stale this many times, then publishes.
-    private Task<PoolRunResult> RunAsync(string id, int staleTimes, int cap = 20)
+    // The stored triage is stale (the text changed) each time, unless a triage ahead already stored a fresh one.
+    private Task<PoolRunResult> RunAsync(string id, int staleTimes, int cap = 20, bool aheadTriagedMeanwhile = false)
     {
         _pool.Add(id);
         var calls = 0;
         var runner = new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
-            (task, _) => Task.FromResult(calls++ < staleTimes
-                ? new ImplementResult(task, ImplementOutcome.NotReady, StaleTriageText.Message(task), "autopilot/" + task)
-                : new ImplementResult(task, ImplementOutcome.Published, "ok", "autopilot/" + task)),
+            (task, _) =>
+            {
+                if (calls++ >= staleTimes)
+                {
+                    return Task.FromResult(new ImplementResult(task, ImplementOutcome.Published, "ok", "autopilot/" + task));
+                }
+
+                if (!aheadTriagedMeanwhile)
+                {
+                    lock (_tasks.Untriaged) { _tasks.Untriaged.Add(task); }
+                }
+
+                return Task.FromResult(new ImplementResult(task, ImplementOutcome.NotReady, StaleTriageText.Message(task), "autopilot/" + task));
+            },
             new PoolRunOptions
             {
                 Config = () => _config,
@@ -68,6 +80,17 @@ public sealed class StaleRetriageTests : IDisposable
         Assert.Equal(["1"], _tasks.Triaged);
         Assert.Single(result.Done);
         Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task A_text_a_triage_ahead_already_triaged_is_not_triaged_a_second_time()
+    {
+        // The refusal was made on the old triage; before the pool looks again, the triage ahead stored the new one.
+        var result = await RunAsync("1", staleTimes: 1, aheadTriagedMeanwhile: true);
+
+        Assert.Empty(_tasks.Triaged);
+        Assert.Single(result.Done);
+        Assert.Equal(0, _state.AgentRunsInLastDay(_clock.GetUtcNow(), "stale-retriage"));
     }
 
     [Fact]

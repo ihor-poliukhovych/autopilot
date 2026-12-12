@@ -2793,12 +2793,20 @@ public sealed class PoolRunner(
                 return busy;
             }
 
-            if (reserve(id, StaleRetriageKind) is { } problem)
+            // The triage-ahead step may have triaged the edited text between the refusal and now (or still does): wait for
+            // it and use its stored result, so the text is not triaged twice.
+            await aheadWait(id).ConfigureAwait(false);
+            var triage = await tasks.TriageStateAsync(id, ct).ConfigureAwait(false);
+            if (triage.State == PoolTriageState.Missing)
             {
-                return new Processed(BucketStopped, null, problem, true);
+                if (reserve(id, StaleRetriageKind) is { } problem)
+                {
+                    return new Processed(BucketStopped, null, problem, true);
+                }
+
+                triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
             }
 
-            var triage = await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
             if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
             {
                 throw new HostFailureException(triage.Detail);
