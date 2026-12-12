@@ -256,9 +256,14 @@ public sealed partial class PipelineSliceTests
     {
         var folder = ResultsFolder().Match(command).Groups[1].Value;
         var results = string.Concat(Enumerable.Range(1, failed).Select(i => $"<UnitTestResult testName=\"Calc.Tests.Slow{i}\" outcome=\"Failed\" />"));
+        // A run of chosen tests that passes lists them as passed: the gate counts a rerun test as passed only when the report names it.
+        if (failed == 0) results += string.Concat(RerunFilter().Matches(command).Select(m => $"<UnitTestResult testName=\"{m.Groups[1].Value}\" outcome=\"Passed\" />"));
         File.WriteAllText(Path.Combine(folder, "run.trx"),
             $"<TestRun><Results>{results}</Results><ResultSummary><Counters total=\"20\" failed=\"{failed}\" notExecuted=\"0\" /></ResultSummary></TestRun>");
     }
+
+    [GeneratedRegex("FullyQualifiedName~([A-Za-z0-9_.]+?)\\.?(?=[|\"])")]
+    private static partial Regex RerunFilter();
 
     [GeneratedRegex("--results-directory \"([^\"]+)\"")]
     private static partial Regex ResultsFolder();
