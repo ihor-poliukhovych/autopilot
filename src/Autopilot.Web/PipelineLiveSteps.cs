@@ -279,6 +279,11 @@ public static class PipelineLiveSteps
 
         chips[Verify].AddRange(VerifyChips(labels, verifyDue, shape));
 
+        // A task triaged again keeps one Triage chip, the latest one: the earlier triages stay in the log.
+        var triageChips = chips[Triage];
+        var lastTriage = triageChips.FindLast(c => c.Name == "Triage");
+        triageChips.RemoveAll(c => c.Name == "Triage" && !ReferenceEquals(c, lastTriage));
+
         // Spec is one sub-step: the run that did something, else (nothing ran) the pending default.
         var specChips = chips[PipelineDisplaySteps.Spec];
         var specRan = specChips.Any(c => c.State != Off && c.State != DotState.Pending);

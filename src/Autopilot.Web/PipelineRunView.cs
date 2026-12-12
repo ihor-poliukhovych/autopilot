@@ -49,7 +49,7 @@ public static class PipelineRunView
 
     /// <summary>
     /// Steps in time order; consecutive steps of one stage make one group, so a second attempt starts new groups and the
-    /// newest stage is last. A step that ended without success is a problem line; a running step has no end yet.
+    /// newest stage is last. A step that ended without success is a problem line; a skipped one is not; a running step has no end yet.
     /// </summary>
     public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs, IReadOnlyDictionary<long, string>? logDirs = null,
         Autopilot.Core.Pool.PoolPause? pause = null, TimeZoneInfo? zone = null)
@@ -222,19 +222,19 @@ public static class PipelineRunView
     private static PipelineLogLine Line(AgentRunRecord run, string? logDir, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
     {
         var paused = run.StoppedByUsageLimit;
-        var state = run.Running ? "running" : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
+        var state = run.Running ? "running" : run.Skipped ? DotState.Skipped : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
         var parts = new List<string>();
         if (paused)
         {
             parts.Add(Autopilot.Core.Evals.UsageLimit.PausedText(ResetOf(run, pause, zone), zone));
         }
 
-        if (run.EndedAt is { } end)
+        if (run.EndedAt is { } end && !run.Skipped)
         {
             parts.Add(Duration(end - run.StartedAt));
         }
 
-        if (!AgentRunRoles.IsHarnessStep(run.Role) && !run.Running)
+        if (!AgentRunRoles.IsHarnessStep(run.Role) && !run.Running && !run.Skipped)
         {
             parts.Add(run.UsageKnown ? Count(TokenCount(run.Usage)) + " tokens" : "tokens unknown");
             parts.Add(FormatCost(run.CostUsd));

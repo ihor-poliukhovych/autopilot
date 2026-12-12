@@ -1366,7 +1366,12 @@ public sealed partial class AutopilotPipeline
                     $"The {RecheckStepId} step has nothing to hand over: the {PoolBranchStepId} step did not run before it.", run.Branch, run.RunFolder));
             }
 
-            p.Write($"{run.Id}: recheck: {Note}");
+            // Only a pool run reports its stage. A single-task run has no pool step to show, so it writes no progress line for one.
+            if (p.StageReporter is not null)
+            {
+                p.Write($"{run.Id}: recheck: {Note}");
+            }
+
             return Task.FromResult<ImplementResult?>(published with { Message = $"{published.Message} {Note}" });
         }
     }

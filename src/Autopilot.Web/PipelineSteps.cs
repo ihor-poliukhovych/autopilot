@@ -181,7 +181,12 @@ public static class PipelineSteps
         if (!string.IsNullOrWhiteSpace(item.AssignedTo)) meta.Add(new PipelineMetaPart(item.AssignedTo!));
         if (!string.IsNullOrWhiteSpace(item.Url)) meta.Add(new PipelineMetaPart("Open task", item.Url));
         if (eventCount > 0) meta.Add(new PipelineMetaPart($"{eventCount} event{(eventCount == 1 ? "" : "s")}"));
-        if (run is not null) meta.Add(new PipelineMetaPart($"last activity {run.FinishedAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC"));
+        if (run is not null)
+        {
+            // A person's decision, the merge included, is activity too: it comes after the run ended.
+            var last = run.HumanDecidedAt is { } decided && decided > run.FinishedAt ? decided : run.FinishedAt;
+            meta.Add(new PipelineMetaPart($"last activity {last.UtcDateTime:yyyy-MM-dd HH:mm} UTC"));
+        }
         if (!string.IsNullOrWhiteSpace(budget)) meta.Add(new PipelineMetaPart($"budget {budget}"));
 
         var result = run is null ? "" : string.Join(" · ", new[]
@@ -261,7 +266,8 @@ public static class PipelineSteps
     /// Merge is current while a draft waits for a person, problem when the person rejected it, done when merged, when
     /// the tracker state is finished and Autopilot worked on the item, or when a verified label exists. Verify is current
     /// once merged into main (not only into the pool branch) or after <c>verified:dev</c>, done with <c>verified:prod</c>.
-    /// Done is done when the tracker state is finished (<see cref="TrackerDoneStates.BuiltIn"/>) or <c>verified:prod</c> is set.
+    /// Done is done when the tracker state is finished (<see cref="TrackerDoneStates.BuiltIn"/>) or <c>verified:prod</c> is set, and,
+    /// in a project that verifies no environment, once the work is merged (not only into the pool branch).
     /// </para>
     /// <para>
     /// A finished tracker state alone proves no step of ours (ADR 0078). An item in such a state that Autopilot never
@@ -342,7 +348,8 @@ public static class PipelineSteps
         var poolOnly = !string.IsNullOrEmpty(i.MergedInto) && !closed && !dev && !string.Equals(i.HumanDecision, "merged", StringComparison.OrdinalIgnoreCase);
         // A project that verifies nothing has no Verify step: it stays pending, never current after the merge.
         var verify = !shape.HasVerify ? DotState.Pending : verified || (closed && merged) ? DotState.Done : dev || (merged && !poolOnly) ? DotState.Current : DotState.Pending;
-        var done = closed || verified ? DotState.Done : DotState.Pending;
+        // A project that verifies nothing has nothing left after the merge.
+        var done = closed || verified || (!shape.HasVerify && merged && !poolOnly) ? DotState.Done : DotState.Pending;
 
         var states = new Dictionary<string, string>
         {
@@ -361,7 +368,9 @@ public static class PipelineSteps
     public static PipelineStatus? StatusOf(PipelineInput i, IReadOnlyList<PipelineDot> dots)
     {
         string StateOf(string id) => dots.First(d => d.Id == id).State;
-        var closed = StateOf(PipelineDisplaySteps.Done) == DotState.Done;
+        // Done is also filled by a merge in a project that verifies nothing: the line then still says "Merged".
+        var closed = StateOf(PipelineDisplaySteps.Done) == DotState.Done && (TrackerDoneStates.IsDone(i.TrackerState)
+            || (i.Labels ?? []).Any(l => l.Trim().StartsWith("verified:", StringComparison.OrdinalIgnoreCase)));
         var unmerged = StateOf(PipelineDisplaySteps.Done) == DotState.Skipped;
         var merged = StateOf(PipelineDisplaySteps.Merge) == DotState.Done;
         var message = FirstLine(i.RunMessage);

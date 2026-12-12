@@ -81,7 +81,7 @@ export function runningOf(tasks, jobs = []) {
   const out = new Map();
   const items = new Map(((tasks && tasks.items) || []).map(i => [String(i.id), i]));
   for (const [id, r] of Object.entries((tasks && tasks.poolRunning) || {})) {
-    out.set(String(id), { stage: (r && r.stage) || 'running', since: r && r.since, attempt: r && r.attempt, pool: true });
+    out.set(String(id), { stage: (r && r.stage) || 'running', since: r && r.since, stepSince: r && r.stageSince, attempt: r && r.attempt, pool: true });
   }
   for (const e of jobs || []) {
     const j = e && e.job;
@@ -337,6 +337,20 @@ export function nextState(item, jobs = [], ctx = {}) {
 const BUILD_ID = 'build';
 // The steps whose chips can fail an attempt: Build, then Review and Approve (the gate), each on its own chips.
 const ATTEMPT_IDS = [BUILD_ID, 'review', 'approve'];
+
+/**
+ * What runs now, from the live stages: { name, since, chip }. The running chip with its own start time, else the step that is
+ * current (no time is known then); null when no step is current. A fix round shown in Review is Build's chip, and Verify waits for a person.
+ */
+export function currentStep(steps) {
+  const stages = ((steps && steps.stages) || []).filter(s => s.id !== 'verify');
+  for (const s of stages) {
+    const x = (s.subSteps || []).find(c => c.state === 'current' && baseName(c.name) !== 'Fix round');
+    if (x) return { name: baseName(x.name), since: x.since || null, chip: true };
+  }
+  const stage = stages.find(s => s.state === 'current');
+  return stage ? { name: stage.step, since: null, chip: false } : null;
+}
 
 /**
  * Where the last attempt failed, from the live stages: the Build, Review or Approve chip whose latest state is a problem, and how
@@ -1025,7 +1039,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     };
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(show); else show();
   };
-  const facts = { pool: opts.pool, running: opts.running, failure: implementFailure(steps), questions: steps && steps.questions, place: opts.place || null, tab: active };
+  const facts = { pool: opts.pool, running: opts.running, failure: implementFailure(steps), current: currentStep(steps), questions: steps && steps.questions, place: opts.place || null, tab: active };
   // A group has its own panel and actions (the group panel of panel-actions.md): the task bar is not drawn for it.
   const isGroup = labelsOf(item, c).includes('group');
   const bar = isGroup ? null : readOnly ? closedNote(item, c, jobs, facts) : nextStep({ key, item, card: c, jobs, ...facts, prUrl: prUrlOf(log), question, reload, choose, edit, reveal, openLog: () => reveal('open-log') });
