@@ -170,6 +170,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0156](0156-triage-puts-a-detailed-description-into-its-comment-never-into-the-item-s-description.md) | Triage puts a detailed description into its comment, never into the item's Description | accepted | 2026-12-12 |
 | [0158](0158-the-pipeline-has-five-steps-with-a-who-badge-per-sub-step.md) | The pipeline has five steps, with a who badge per sub-step | accepted | 2026-12-12 |
 | [0159](0159-a-ui-task-publishes-before-and-after-proof.md) | A UI task publishes before and after proof | accepted | 2026-12-12 |
+| [0160](0160-a-pool-that-stops-uncleanly-leaves-a-line-and-a-heartbeat-of-its-own.md) | A pool that stops uncleanly leaves a line, and its heartbeat has a timer of its own | accepted | 2026-12-12 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

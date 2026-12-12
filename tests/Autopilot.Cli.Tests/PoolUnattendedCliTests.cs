@@ -630,6 +630,47 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_status_tells_a_pool_that_is_not_running_from_one_that_runs_with_no_work_and_gives_the_last_heartbeat()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+
+        var never = (await Cli("pool", "status", "--project", "demo")).Out;
+        state.Beat(Environment.ProcessId, DateTimeOffset.UtcNow);
+        var idle = (await Cli("pool", "status", "--project", "demo")).Out;
+        state.SetSlot("7", "running", "slot 1", DateTimeOffset.UtcNow);
+        var busy = (await Cli("pool", "status", "--project", "demo")).Out;
+        var json = JsonDocument.Parse((await Cli("pool", "status", "--json", "--project", "demo")).Out).RootElement.GetProperty("run");
+        state.EndBeat(Environment.ProcessId);
+        state.ClearSlots();
+        var stopped = (await Cli("pool", "status", "--project", "demo")).Out;
+
+        Assert.Contains("Pool run: not running, no heartbeat recorded.", never, StringComparison.Ordinal);
+        Assert.Contains("Pool run: running with no work in a slot, last heartbeat ", idle, StringComparison.Ordinal);
+        Assert.Contains("Pool run: running, last heartbeat ", busy, StringComparison.Ordinal);
+        Assert.DoesNotContain("no work", busy, StringComparison.Ordinal);
+        Assert.True(json.GetProperty("alive").GetBoolean());
+        Assert.NotEqual(JsonValueKind.Null, json.GetProperty("lastHeartbeat").ValueKind);
+        Assert.Contains("Pool run: not running, last heartbeat ", stopped, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pool_status_shows_the_recorded_reason_next_to_interrupted()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        var at = DateTimeOffset.UtcNow.AddMinutes(-30);
+        state.Beat(4242, at);
+        state.SetSlot("7", "running", "slot 1", at);
+        state.NoteStop(4242, "stopped by an update (deploy)", at);
+
+        var text = (await RunWithAsync(c => c with { IsProcessAlive = _ => false }, "pool", "status", "--project", "demo")).Out;
+
+        Assert.Matches(@"7\s+interrupted\s+The run was interrupted: no sign of life since \d\d:\d\d \(stopped by an update \(deploy\)\)", text);
+        Assert.Contains("Pool run: not running, last heartbeat ", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pool_pause_sets_a_person_pause_says_so_when_already_paused_and_resume_lifts_it()
     {
         using var repo = await AddProjectAsync();

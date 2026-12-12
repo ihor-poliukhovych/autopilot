@@ -1,0 +1,173 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.TestSupport;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Time.Testing;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>Task 1001: a pool that dies leaves a line saying why, and a pool that is only silent is not taken for dead.</summary>
+public sealed class PoolHeartbeatTests : IDisposable
+{
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly PoolStateStore _state;
+    private readonly FakeTimeProvider _clock = TestClock.At(new DateTimeOffset(2026, 12, 10, 18, 0, 0, TimeSpan.Zero));
+
+    public PoolHeartbeatTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _state = new PoolStateStore(_workspace, "demo");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private void TwoSlotsInTheGateTest()
+    {
+        var at = _clock.GetUtcNow();
+        foreach (var id in new[] { "970", "997" })
+        {
+            _state.SetSlot(id, "running", "slot 1", at);
+            _state.SetStage(id, PoolStages.Approve, 1, at);
+            _state.SetStep(id, new GateStepNote("test", at, 120));
+        }
+
+        _state.Beat(100, at);
+    }
+
+    [Fact]
+    public void A_start_after_an_unclean_stop_writes_one_pool_log_line_naming_both_slots_their_step_and_the_last_heartbeat()
+    {
+        TwoSlotsInTheGateTest();
+        _clock.Advance(TimeSpan.FromMinutes(40));
+
+        var interrupted = _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        Assert.Equal(["970", "997"], interrupted.Order());
+        var line = Assert.Single(File.ReadAllLines(_state.PoolLogPath));
+        Assert.Contains("last heartbeat 2026-12-10 18:00:00Z", line, StringComparison.Ordinal);
+        Assert.Contains("970 (approve, step test since 2026-12-10 18:00:00Z)", line, StringComparison.Ordinal);
+        Assert.Contains("997 (approve, step test since 2026-12-10 18:00:00Z)", line, StringComparison.Ordinal);
+        Assert.Contains("reason: not known", line, StringComparison.Ordinal);
+        Assert.StartsWith(_workspace.ProjectFolder("demo"), _state.PoolLogPath, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_clean_start_writes_no_pool_log_line()
+    {
+        _state.SetSlot("7", "waiting", "all slots are busy", _clock.GetUtcNow());
+
+        Assert.Empty(_state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1));
+
+        Assert.False(File.Exists(_state.PoolLogPath));
+    }
+
+    [Fact]
+    public void The_reason_of_the_stop_is_in_the_log_and_next_to_interrupted_when_it_is_known()
+    {
+        TwoSlotsInTheGateTest();
+        _state.NoteStop(100, "stopped by an update (deploy)", _clock.GetUtcNow());
+        _clock.Advance(TimeSpan.FromMinutes(40));
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        Assert.Contains("reason: stopped by an update (deploy)", File.ReadAllText(_state.PoolLogPath), StringComparison.Ordinal);
+        Assert.All(_state.Slots(), s =>
+        {
+            Assert.Equal("interrupted", s.State);
+            Assert.Contains("(stopped by an update (deploy))", s.Detail, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void A_machine_that_started_after_the_last_heartbeat_is_named_as_a_host_restart()
+    {
+        TwoSlotsInTheGateTest();
+        _clock.Advance(TimeSpan.FromMinutes(40));
+        var booted = _clock.GetUtcNow().AddMinutes(-30);
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1, booted);
+
+        Assert.Contains("reason: host restart", File.ReadAllText(_state.PoolLogPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_usage_limit_pause_is_named_as_the_reason()
+    {
+        TwoSlotsInTheGateTest();
+        _clock.Advance(TimeSpan.FromMinutes(40));
+        _state.Pause(Evals.UsageLimit.Reason, _clock.GetUtcNow().AddHours(1), _clock.GetUtcNow());
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        Assert.Contains("reason: usage-limit stop", File.ReadAllText(_state.PoolLogPath), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_last_heartbeat_stays_after_the_run_ended_and_after_a_dead_run_was_cleaned_up()
+    {
+        Assert.Null(_state.LastHeartbeat());
+        _state.Beat(100, _clock.GetUtcNow());
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        var last = _state.LastHeartbeat();
+
+        Assert.Empty(_state.Beats());
+        Assert.Equal(new DateTimeOffset(2026, 12, 10, 18, 0, 0, TimeSpan.Zero), last!.Value.At);
+        Assert.Equal(100, last.Value.Pid);
+    }
+
+    [Fact]
+    public async Task A_pool_whose_step_prints_nothing_for_30_minutes_is_not_marked_interrupted_because_the_heartbeat_has_a_timer_of_its_own()
+    {
+        const int pid = 5;
+        var pool = new PoolService(_workspace, "demo");
+        pool.Add("7");
+        var release = new TaskCompletionSource();
+        var runner = new PoolRunner(pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => true, () => pid, _clock), "demo",
+            async (id, _) => { await release.Task; return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id); },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Unattended = true },
+                State = _state,
+                Clock = _clock,
+                IsProcessAlive = _ => true,
+                CurrentPid = () => pid,
+                // The loop of the run does not turn during the test: only the timer can keep the beat fresh.
+                PollInterval = TimeSpan.FromHours(1),
+                HeartbeatInterval = TimeSpan.FromSeconds(30),
+            });
+        var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.State == "running"), "the task to hold its slot");
+        runner.ReportStep("7", new GateStepNote("test", _clock.GetUtcNow(), 120));
+
+        // Thirty minutes without a line from the test step, the child process alive all the time.
+        for (var i = 0; i < 60; i++)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(30));
+        }
+
+        var released = new PoolStateStore(_workspace, "demo").ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999);
+
+        Assert.Empty(released);
+        Assert.Equal("running", Assert.Single(_state.Slots()).State);
+        Assert.Equal(_clock.GetUtcNow(), _state.LastHeartbeat()!.Value.At);
+        Assert.False(File.Exists(_state.PoolLogPath));
+
+        release.SetResult();
+        await run;
+        Assert.Empty(_state.Beats());
+    }
+}

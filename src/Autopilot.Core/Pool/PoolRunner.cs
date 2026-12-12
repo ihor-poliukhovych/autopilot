@@ -584,7 +584,7 @@ public sealed class PoolRunner(
             SyncTask(back, Autopilot.Core.Config.SyncEvents.Queued, "queued");
         }
 
-        using var beat = new Heartbeat(state, pid, clock);
+        using var beat = new Heartbeat(state, pid, clock, _options.HeartbeatInterval);
         // Autopilot mode watches the pool on a timer (read-only, one pool event per check).
         var selfCheck = state is not null && _options.Events is { } checkEvents
             ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent, _options.RunFolder)
@@ -3217,28 +3217,64 @@ public sealed class PoolRunner(
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
-    /// <summary>Beats while the run lives and removes its beat when it ends, so only a run that died leaves a stale one.</summary>
+    /// <summary>
+    /// Beats while the run lives and removes its beat when it ends, so only a run that died leaves a stale one. It beats on
+    /// a timer of its own (task 1001), not only when the run's loop turns: a long silent step, such as a test run that
+    /// prints nothing, never makes a live pool look dead.
+    /// </summary>
     private sealed class Heartbeat : IDisposable
     {
         private readonly PoolStateStore? _state;
         private readonly int _pid;
         private readonly TimeProvider _clock;
+        private readonly ITimer? _timer;
+        private readonly object _gate = new();
+        private bool _ended;
 
-        public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock)
+        public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock, TimeSpan interval)
         {
             _state = state;
             _pid = pid;
             _clock = clock;
             Touch();
+            if (state is not null && interval > TimeSpan.Zero)
+            {
+                // Not faster than every 5 seconds: a short interval only paces the run's loop, it is no reason for a write every few milliseconds.
+                var every = interval < TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : interval;
+                _timer = clock.CreateTimer(_ => TouchQuietly(), null, every, every);
+            }
         }
 
         public void Touch() => _state?.Beat(_pid, _clock.GetUtcNow());
 
-        public void Dispose()
+        // A busy database or a full disk skips this beat; the next one comes with the next tick.
+        private void TouchQuietly()
         {
             try
             {
-                _state?.EndBeat(_pid);
+                lock (_gate)
+                {
+                    if (!_ended)
+                    {
+                        Touch();
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or ObjectDisposedException)
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            _timer?.Dispose();
+            try
+            {
+                lock (_gate)
+                {
+                    _ended = true;
+                    _state?.EndBeat(_pid);
+                }
             }
             catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
             {

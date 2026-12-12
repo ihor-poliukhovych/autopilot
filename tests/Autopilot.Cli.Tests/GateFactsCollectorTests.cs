@@ -306,7 +306,9 @@ public sealed class GateFactsCollectorTests
         Assert.Contains("base result cached in", first.Tests.Log, StringComparison.Ordinal);
         Assert.DoesNotContain("reused the cached result", first.Tests.Log, StringComparison.Ordinal);
         Assert.Contains($"reused the cached result in {cacheFile}", second.Tests.Log, StringComparison.Ordinal);
-        Assert.Single(second.Tests.Log.Split('\n'), l => l.StartsWith("== gate-", StringComparison.Ordinal) && l.Contains("echo built", StringComparison.Ordinal));
+        // The first run stored the head result for this commit too (task 1001), so the second run builds nothing.
+        Assert.DoesNotContain(second.Tests.Log.Split('\n'), l => l.StartsWith("== gate-", StringComparison.Ordinal) && l.Contains("echo built", StringComparison.Ordinal));
+        Assert.Contains(second.Tests.Log.Split('\n'), l => l.StartsWith("== gate-head", StringComparison.Ordinal) && l.Contains("reused the cached result", StringComparison.Ordinal));
         Assert.Equal(3, second.Tests.TestCountBefore);
         Assert.True(second.Tests.TestCountsKnown);
         Assert.DoesNotContain("reused the cached result", otherVersion.Tests.Log, StringComparison.Ordinal);
@@ -353,6 +355,60 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(3, Directory.GetFiles(builds).Length); // one base, two branches
         Assert.All(both, g => Assert.Equal(3, g.Tests.TestCountBefore));
         Assert.All(both, g => Assert.True(g.Tests.TestCountsKnown));
+    }
+
+    [Fact]
+    public async Task A_gate_that_starts_again_after_the_head_tests_passed_reuses_the_cached_head_result_and_runs_nothing()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "task", "main");
+        repo.Write("new.txt", "new");
+        await repo.Git.CommitAllAsync(repo.Root, "change");
+        var head = await repo.Git.GetCommitAsync("task");
+        var builds = cache.Combine("builds.txt");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = $"echo x>> \"{builds}\"", Test = "dotnet test" } };
+        GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Combine("gate-base") };
+
+        var first = await Collector().CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+        var buildsAfterFirst = File.ReadAllLines(builds).Length;
+        var second = await Collector().CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.Equal(2, buildsAfterFirst); // the base and the head
+        Assert.DoesNotContain(first.Tests.Log.Split('\n'), l => l.StartsWith("== gate-head", StringComparison.Ordinal) && l.Contains("reused", StringComparison.Ordinal));
+        Assert.Contains(second.Tests.Log.Split('\n'), l => l.StartsWith("== gate-head", StringComparison.Ordinal) && l.Contains("reused the cached result", StringComparison.Ordinal));
+        Assert.Equal(buildsAfterFirst, File.ReadAllLines(builds).Length); // neither build ran again
+        Assert.True(second.Tests.TestsSucceeded);
+        Assert.Equal(first.Tests.TestCountAfter, second.Tests.TestCountAfter);
+    }
+
+    [Fact]
+    public async Task A_cached_result_of_an_equal_tree_that_was_not_made_by_this_head_is_not_reused_for_it()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        using var cache = new TempFolder();
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var builds = cache.Combine("builds.txt");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = $"echo x>> \"{builds}\"", Test = "dotnet test" } };
+        GateFactsCollector Collector() => new(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Combine("gate-base") };
+
+        // Only a base result is cached for this tree: the head, the same commit, was never tested as a head.
+        var gate = await Collector().CollectAsync("001", baseCommit, baseCommit, NoEvidence, CancellationToken.None);
+
+        Assert.DoesNotContain(gate.Tests.Log.Split('\n'), l => l.StartsWith("== gate-head", StringComparison.Ordinal) && l.Contains("reused", StringComparison.Ordinal));
     }
 
     /// <summary>A clock that moves one minute every time it is read, so a wait has a length without any sleeping.</summary>

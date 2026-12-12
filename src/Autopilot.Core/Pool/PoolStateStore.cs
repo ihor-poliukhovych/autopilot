@@ -855,7 +855,53 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         using var connection = workspace.Open();
         Db.Execute(connection, "INSERT OR REPLACE INTO pool_heartbeats (project_key, pid, beat_at) VALUES ($k, $p, $t)",
             ("$k", projectKey), ("$p", pid), ("$t", Db.Stamp(at)));
+        Db.Execute(connection, CreateLastBeat);
+        Db.Execute(connection, "INSERT OR REPLACE INTO pool_last_beat (project_key, pid, beat_at) VALUES ($k, $p, $t)",
+            ("$k", projectKey), ("$p", pid), ("$t", Db.Stamp(at)));
     }
+
+    // The store creates these tables itself (D-030). The last beat survives the end of a run and the clean-up of a dead one,
+    // so "pool status" can say when the pool was last seen even when no run is left. The stop notes say why a run ended.
+    private const string CreateLastBeat = """
+        CREATE TABLE IF NOT EXISTS pool_last_beat (
+            project_key TEXT NOT NULL PRIMARY KEY,
+            pid         INTEGER NOT NULL,
+            beat_at     TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS pool_stop_notes (
+            project_key TEXT NOT NULL,
+            pid         INTEGER NOT NULL,
+            reason      TEXT NOT NULL,
+            at          TEXT NOT NULL
+        );
+        """;
+
+    /// <summary>The last time any pool run of this project recorded that it is alive; null when none ever did.</summary>
+    public (int Pid, DateTimeOffset At)? LastHeartbeat()
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateLastBeat);
+        var rows = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
+            "SELECT pid, beat_at FROM pool_last_beat WHERE project_key = $k", ("$k", projectKey));
+        return rows.Count > 0 ? rows[0] : null;
+    }
+
+    /// <summary>
+    /// Records why the run of process <paramref name="pid"/> ends when it cannot say so itself (an update that stops it,
+    /// an unexpected error). The next start after an unclean stop reads it (<see cref="ReleaseDead"/>).
+    /// </summary>
+    public void NoteStop(int pid, string reason, DateTimeOffset at)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, CreateLastBeat);
+        Db.Execute(connection, "INSERT INTO pool_stop_notes (project_key, pid, reason, at) VALUES ($k, $p, $r, $t)",
+            ("$k", projectKey), ("$p", pid), ("$r", reason), ("$t", Db.Stamp(at)));
+    }
+
+    /// <summary>The file the pool writes one line to for each unclean stop it finds: <c>out/pool.log</c> of the project.</summary>
+    public string PoolLogPath => Path.Combine(workspace.ProjectFolder(projectKey), "out", "pool.log");
+
+    private static string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>The runs of this project that beat, with the time of their last beat.</summary>
     public IReadOnlyList<(int Pid, DateTimeOffset At)> Beats()
@@ -886,7 +932,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// released. Returns the ids of the tasks whose run was interrupted. Does nothing while a live run beats.
     /// </summary>
     /// <param name="ownPid">The calling process: it never counts as the dead owner.</param>
-    public IReadOnlyList<string> ReleaseDead(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid)
+    /// <param name="hostBooted">When the machine started; null reads it from the operating system. A run that last beat before it died with the host.</param>
+    public IReadOnlyList<string> ReleaseDead(DateTimeOffset now, TimeSpan staleAfter, Func<int, bool> isAlive, int ownPid, DateTimeOffset? hostBooted = null)
     {
         using var connection = workspace.Open();
         DropInterruptedOutsidePool(connection);
@@ -900,18 +947,29 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
         var deadPids = beats.Select(b => b.Pid).ToHashSet();
         var lastBeat = beats.Count > 0 ? beats.Max(b => b.At) : (DateTimeOffset?)null;
-        var slots = Db.Query(connection, r => (Id: r.GetString(0), State: r.GetString(1), Since: Db.ParseStamp(r.GetString(2))),
-            "SELECT work_item_id, state, since FROM pool_status WHERE project_key = $k", ("$k", projectKey));
+        var slots = Db.Query(connection, r => (Id: r.GetString(0), State: r.GetString(1), Since: Db.ParseStamp(r.GetString(2)), Stage: Db.StringOrNull(r, 3), Step: ReadStep(Db.StringOrNull(r, 4))),
+            "SELECT work_item_id, state, since, stage, step FROM pool_status WHERE project_key = $k", ("$k", projectKey));
+        var reason = StopReason(connection, deadPids, lastBeat, now, hostBooted);
         var interrupted = new List<string>();
+        var lines = new List<string>();
         foreach (var slot in slots.Where(s => s.State == "running"))
         {
             var seen = lastBeat ?? slot.Since;
             Db.Execute(connection, "UPDATE pool_status SET state = 'interrupted', detail = $d WHERE project_key = $k AND work_item_id = $i",
-                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}. The task is still in the pool; the next run continues from the work saved so far."),
+                ("$d", $"The run was interrupted: no sign of life since {seen.ToLocalTime():HH:mm}{(reason is null ? string.Empty : $" ({reason})")}. The task is still in the pool; the next run continues from the work saved so far."),
                 ("$k", projectKey), ("$i", slot.Id));
             interrupted.Add(slot.Id);
+            lines.Add($"{slot.Id} ({slot.Stage ?? "no stage"}{(slot.Step is { } step ? $", step {step.Name} since {Utc(step.Since)}" : string.Empty)})");
             StartTaskIdle(slot.Id, TaskWaitKinds.Queued, seen);
         }
+
+        if (interrupted.Count > 0 || beats.Count > 0)
+        {
+            WritePoolLog($"{Utc(now)} start after an unclean stop: last heartbeat {(lastBeat is { } beatAt ? Utc(beatAt) : "none recorded")}; "
+                + $"running slots: {(lines.Count == 0 ? "none" : string.Join(", ", lines))}; reason: {reason ?? "not known"}");
+        }
+
+        Db.Execute(connection, "DELETE FROM pool_stop_notes WHERE project_key = $k", ("$k", projectKey));
 
         Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND state = 'waiting'", ("$k", projectKey));
         Db.Execute(connection, "DELETE FROM pool_heartbeats WHERE project_key = $k AND pid <> $p", ("$k", projectKey), ("$p", ownPid));
@@ -958,6 +1016,39 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         return beats.Count == 0 && holder.Count > 0 && holder[0] != ownPid && isAlive(holder[0]);
+    }
+
+    /// <summary>Why a run that died stopped, when that is known: a note an updater left, a usage limit, or a restart of the machine. Null otherwise.</summary>
+    private string? StopReason(SqliteConnection connection, IReadOnlySet<int> deadPids, DateTimeOffset? lastBeat, DateTimeOffset now, DateTimeOffset? hostBooted)
+    {
+        Db.Execute(connection, CreateLastBeat);
+        var notes = Db.Query(connection, r => (Pid: r.GetInt32(0), Reason: r.GetString(1)),
+            "SELECT pid, reason FROM pool_stop_notes WHERE project_key = $k ORDER BY at DESC", ("$k", projectKey));
+        if (notes.FirstOrDefault(n => deadPids.Contains(n.Pid)) is { Reason: not null } note)
+        {
+            return note.Reason;
+        }
+
+        if (CurrentPause() is { IsUsageLimit: true })
+        {
+            return "usage-limit stop";
+        }
+
+        var booted = hostBooted ?? DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(Environment.TickCount64);
+        return lastBeat is { } last && booted > last && booted <= now ? $"host restart, the machine started at {Utc(booted)}" : null;
+    }
+
+    private void WritePoolLog(string line)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PoolLogPath)!);
+            File.AppendAllText(PoolLogPath, line + Environment.NewLine);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The log is a help for the next look; a full disk or a locked file must not stop the recovery.
+        }
     }
 
     // ---------- pause ----------
