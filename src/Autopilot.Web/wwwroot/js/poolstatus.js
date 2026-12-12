@@ -354,7 +354,8 @@ export function estimateLines(status) {
 
 /** The ids of the four steps of a running task's small stepper; their names are the server's (the Core registry). */
 const SLOT_IDS = ['build', 'review', 'approve', 'merge'];
-const slotNames = () => SLOT_IDS.map(stepName);
+// Review is a sub-step of Build since ADR 0158, so the registry has no step of that id; the slot stepper still shows it.
+const slotNames = () => SLOT_IDS.map(id => (id === 'review' ? 'Review' : stepName(id)));
 
 /** The steps of a research task: the agent reads and searches, its proposals become tasks, the report is ready. */
 export const RESEARCH_STEPS = ['Research', 'Proposals', 'Report'];
@@ -371,9 +372,11 @@ export function slotSteps(stage) {
   const round = /^review round (\d+)/.exec(word);
   // The step comes from the server's alias map (a stage such as "implementer, slice 1 of 3" reads by its first word).
   const id = stepIdOf(word);
-  const at = Math.max(0, SLOT_IDS.indexOf(id));
+  // Triage is a sub-step of Intake and a review round one of Build (ADR 0158): the slot stepper still has its own dots for them.
+  const at = round ? SLOT_IDS.indexOf('review') : Math.max(0, SLOT_IDS.indexOf(id));
   let label = 'Working';
-  if (id === 'triage' || id === 'spec' || id === 'build') label = stepName(id);
+  if (word.startsWith('triage')) label = 'Triage';
+  else if (id === 'spec' || id === 'build') label = round ? `Review ${round[1]}` : stepName(id);
   else if (round) label = `Review ${round[1]}`;
   else if (word === 'approve') label = 'Gate';
   else if (word === 'waiting to merge') label = 'Waiting to merge';
