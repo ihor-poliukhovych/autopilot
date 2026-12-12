@@ -1032,7 +1032,7 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stepper .stage { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .stepper .stage-name { order: -1; height: 16px; margin: 0 0 6px; font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .stepper .stage.current .stage-name, .stepper .stage.problem .stage-name, .stepper .stage.paused .stage-name { font-weight: 800; color: var(--text); }
-.stepper .stage::before { content: ""; position: absolute; top: 49px; left: 0; right: 0; height: 3px; background: var(--track); border-radius: 2px; }
+.stepper .stage::before { content: ""; position: absolute; top: 33px; left: 0; right: 0; height: 3px; background: var(--track); border-radius: 2px; }
 .stepper .stage:first-child::before { left: 50%; }
 .stepper .stage:last-child::before { right: 50%; }
 .stepper .stage.done::before { background: var(--green); }
