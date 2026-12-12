@@ -1105,7 +1105,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         catch (OperationCanceledException)
         {
-            step?.End(false, "Cancelled.");
+            step?.Stop();
             throw;
         }
         catch (Exception ex)
@@ -2364,7 +2364,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         }
         catch (OperationCanceledException)
         {
-            step?.End(false, "Cancelled.");
+            step?.Stop();
             throw;
         }
 

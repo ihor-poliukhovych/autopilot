@@ -290,10 +290,10 @@ export function personStages(stages, c) {
   });
 }
 
-const CHIP_LABEL = { off: 'not run', waiting: 'waits for a person', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending', skipped: 'skipped' };
+const CHIP_LABEL = { off: 'not run', waiting: 'waits for a person', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending', skipped: 'skipped', stopped: 'stopped' };
 
 /** The five status words of a step (the strip uses the same ones); a usage-limit pause keeps its own text. */
-const STAGE_WORD = { done: 'passed', current: 'running', pending: 'waiting', skipped: 'skipped', problem: 'failed', paused: 'paused: usage limit' };
+const STAGE_WORD = { done: 'passed', current: 'running', pending: 'waiting', skipped: 'skipped', problem: 'failed', paused: 'paused: usage limit', stopped: 'stopped' };
 const stageWord = s => (s.person ? 'needs a person' : STAGE_WORD[s.state] || s.state);
 
 /** A model id as people say it: "claude-opus-5-5" becomes "Opus 5.5"; other ids stay as they are, none is "default model". */
@@ -440,7 +440,7 @@ function stepper(allStages, reason = null, ctx = null, visible = null) {
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
         h('span', { class: 'sname' }, x.href
           ? h('a', { href: x.href, target: '_blank', rel: 'noopener', 'data-action': 'open-pr', onclick: e => e.stopPropagation() }, words)
-          : words),
+          : words, state === 'stopped' ? ' · Stopped' : null),
         whoBadge(x.by, x.model),
         h('span', { class: 'sr-only' }, ` (${x.person ? 'needs a person' : CHIP_LABEL[state] || state})`));
       return li;
@@ -499,7 +499,7 @@ export function roundParts(chips) {
   }
   for (const p of parts) {
     const has = state => p.chips.some(x => x.state === state);
-    p.state = has('current') ? 'current' : has('problem') ? 'problem' : has('paused') ? 'paused' : 'done';
+    p.state = has('current') ? 'current' : has('problem') ? 'problem' : has('paused') ? 'paused' : has('stopped') ? 'stopped' : 'done';
   }
   return parts;
 }
@@ -538,7 +538,7 @@ export function attemptGroups(subSteps) {
     const last = i === groups.length - 1;
     const fail = [...chips].reverse().find(x => x.state === 'problem' || x.state === 'paused');
     const state = last && chips.some(x => x.state === 'current') ? 'current' : stop ? stop.state
-      : last && fail ? fail.state : chips.every(x => x.state === 'pending') ? 'pending' : 'done';
+      : last && fail ? fail.state : last && chips.some(x => x.state === 'stopped') ? 'stopped' : chips.every(x => x.state === 'pending') ? 'pending' : 'done';
     return { attempt: g.attempt, chips, reason, state };
   });
 }

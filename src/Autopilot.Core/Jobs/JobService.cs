@@ -164,6 +164,8 @@ public sealed class JobService(Workspace.Workspace workspace, string projectKey,
         }
 
         Finish(id, JobStatus.Cancelled, "Cancelled by a person.");
+        // The killed process cannot end its own step.
+        new Runs.AgentRunStore(workspace, projectKey).StopRunning(job.WorkItemId, DateTimeOffset.UtcNow, "stopped by a person");
         return true;
     }
 

@@ -18,6 +18,9 @@ public static class DotState
     /// <summary>A step of a closed task that did not run and never will: drawn with the skip style, never as waiting.</summary>
     public const string Skipped = "skipped";
 
+    /// <summary>Its run was stopped or died before it ended: a neutral ring, neither running nor failed.</summary>
+    public const string Stopped = "stopped";
+
     /// <summary>A sub-step only, never a dot: it waits for a person, drawn as an amber ring ("PR review" until the merge).</summary>
     public const string Waiting = "waiting";
 }

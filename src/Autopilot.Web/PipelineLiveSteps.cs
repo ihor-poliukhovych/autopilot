@@ -221,7 +221,7 @@ public static class PipelineLiveSteps
 
             // Full (ADR 0152): the pool's merge builds and tests the merge result before it keeps it, so its stored step is
             // Pool branch and Recheck. A merge that was kept passed both; one the check after it undid merged but failed Recheck.
-            if (run.Role == AgentRunRoles.Merge && shape.Full && !run.Running && !hasRecheckRun)
+            if (run.Role == AgentRunRoles.Merge && shape.Full && !run.Running && !run.Stopped && !hasRecheckRun)
             {
                 if (chip.State == DotState.Done)
                 {
@@ -344,13 +344,14 @@ public static class PipelineLiveSteps
         // The furthest step that has started. A step before it that did not fail is passed, whatever the card's dot still says (#488):
         // the card keeps Build current for as long as the run is active.
         var order = DefaultStages.ToList();
-        var furthest = order.FindLastIndex(k => Latest(k).Any(c => c.State is DotState.Current or DotState.Done or DotState.Problem or DotState.Paused));
+        var furthest = order.FindLastIndex(k => Latest(k).Any(c => c.State is DotState.Current or DotState.Done or DotState.Problem or DotState.Paused or DotState.Stopped));
         bool Passed(string stage) => order.IndexOf(stage) is var i && i >= 0 && i < furthest
             && Latest(stage).Any(c => c.State == DotState.Done) && !Latest(stage).Any(c => c.State == DotState.Paused) && !Failed(stage);
 
         string? StateFor(string stage) =>
             chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
             : stage is Build or Approve && Failed(stage) ? DotState.Problem
+            : Latest(stage).LastOrDefault(c => c.State != DotState.Pending)?.State == DotState.Stopped ? DotState.Stopped
             : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
             : stage == Merge && anyProblem ? DotState.Pending
             : Passed(stage) ? DotState.Done
@@ -537,10 +538,10 @@ public static class PipelineLiveSteps
         // A skipped step (it has its reason in Error) did not run: it shows as off, not as a problem. A gate that ran out of
         // time judged nothing (the machine was too slow): it is paused like a usage limit, not a failure of the task.
         var timedOut = GateTimedOut(run);
-        var state = run.Running ? DotState.Current : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
+        var state = run.Running ? DotState.Current : run.Stopped ? DotState.Stopped : run.Skipped ? Off : run.Succeeded == true ? DotState.Done
             : run.StoppedByUsageLimit || timedOut ? DotState.Paused : DotState.Problem;
         string? note = timedOut ? GateTimedOutNote : null, hint = null;
-        if (run.Role == AgentRunRoles.Approve && !run.Running && !timedOut)
+        if (run.Role == AgentRunRoles.Approve && !run.Running && !run.Stopped && !timedOut)
         {
             (state, note, hint) = GateNote(run, state);
         }

@@ -1164,10 +1164,12 @@ public sealed class PoolRunner(
             catch (OperationCanceledException) when (!stopNow.IsCancellationRequested && signalParked.TryRemove(doneId, out var signalReason))
             {
                 // The master parked the task after a task signal: its run was stopped, its work is saved on its branch.
+                _options.AgentRuns?.StopRunning(doneId, signalReason == PoolStateStore.PersonSlotStopReason ? "stopped by a person" : "stopped by the pool master");
                 outcome = new Processed(BucketParked, new ImplementResult(doneId, ImplementOutcome.Failed, signalReason), null, false, signalReason);
             }
             catch (OperationCanceledException) when (stopNow.IsCancellationRequested && !ct.IsCancellationRequested)
             {
+                _options.AgentRuns?.StopRunning(doneId, "stopped by a person (Pause now)");
                 outcome = new Processed(BucketStopped, null, PersonPauseNowStop, true, "Stopped by \"Pause now\": the work is saved and the next run goes on from it.");
             }
 

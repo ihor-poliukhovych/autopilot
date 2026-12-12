@@ -1079,6 +1079,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .substeps .sub.problem .sdot { background: var(--red); border-color: var(--red); }
 .substeps .sub.paused { background: var(--amber-soft); color: var(--amber-text); font-weight: 600; }
 .substeps .sub.paused .sdot { background: var(--amber); border-color: var(--amber); }
+.substeps .sub.stopped .sdot { border-color: var(--muted); border-width: 2px; }
+.stepper .stage.stopped .node { border-color: var(--muted); }
 .substeps .sub.off { background: none; border: 1px dashed var(--track); font-style: italic; }
 .substeps .sub.pulse .sdot { animation: dot-pulse 1.6s ease-out infinite; }
 /* A stage that ran several attempts: a header per attempt shaped like a sub-step pill, with the arrow in the place of the

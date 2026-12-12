@@ -108,7 +108,10 @@ public sealed record AgentRunRecord(
         && Evals.UsageLimit.IsUsageLimit(Error);
 
     /// <summary>A step that did not run: it ended with no result, and <see cref="Error"/> holds the reason.</summary>
-    public bool Skipped => EndedAt is not null && Succeeded is null;
+    public bool Skipped => EndedAt is not null && Succeeded is null && !Stopped;
+
+    /// <summary>A step a stopped or dead run left open: it was closed with no result, and <see cref="Details"/> says why.</summary>
+    public bool Stopped => EndedAt is not null && Succeeded is null && Outcome == AgentRunStore.StoppedOutcome;
 
     /// <summary>The role with its round, for example "reviewer round 2".</summary>
     public string Name => Round is { } round ? $"{Role} round {round}" : Role;
@@ -135,6 +138,17 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
 {
     private const string Columns =
         "id, task_id, pipeline_run_id, role, round, attempt, started_at, ended_at, succeeded, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd, model, error, outcome, details, usage_reported, context_tokens, slice, sign_in";
+
+    /// <summary>The outcome of a step that was closed because its run stopped.</summary>
+    public const string StoppedOutcome = "stopped";
+
+    /// <summary>Why a step is stopped when its own run was cancelled; <see cref="StopRunning"/> may name who did it.</summary>
+    public const string CancelledReason = "stopped: the run was cancelled";
+
+    public const string ProcessGoneReason = "stopped: the run's process ended";
+
+    // The process that records a step, as "pid:start time". The start time tells a reused process id apart.
+    private static readonly string ThisProcess = ProcessStamp(System.Diagnostics.Process.GetCurrentProcess());
 
     private const string CreateTable = """
         CREATE TABLE IF NOT EXISTS agent_runs (
@@ -167,8 +181,8 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         ArgumentException.ThrowIfNullOrWhiteSpace(role);
         using var connection = Open();
         Db.Execute(connection,
-            "INSERT INTO agent_runs (project_key, task_id, pipeline_run_id, role, round, attempt, started_at, slice) VALUES ($k, $t, $p, $r, $n, $a, $s, $sl)",
-            ("$k", projectKey), ("$t", taskId), ("$p", pipelineRunId), ("$r", role), ("$n", round), ("$a", attempt), ("$s", Db.Stamp(at)), ("$sl", slice));
+            "INSERT INTO agent_runs (project_key, task_id, pipeline_run_id, role, round, attempt, started_at, slice, process) VALUES ($k, $t, $p, $r, $n, $a, $s, $sl, $pr)",
+            ("$k", projectKey), ("$t", taskId), ("$p", pipelineRunId), ("$r", role), ("$n", round), ("$a", attempt), ("$s", Db.Stamp(at)), ("$sl", slice), ("$pr", ThisProcess));
         using var id = Db.Command(connection, "SELECT last_insert_rowid()");
         return Convert.ToInt64(id.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
@@ -218,6 +232,28 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             ("$e", Db.Stamp(at)), ("$err", reason), ("$id", id), ("$k", projectKey));
     }
 
+    /// <summary>Closes one running step as stopped.</summary>
+    public void Stop(long id, DateTimeOffset at, string reason)
+    {
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE agent_runs SET ended_at = $e, succeeded = NULL, outcome = $o, details = $d, usage_reported = 0 WHERE id = $id AND project_key = $k AND ended_at IS NULL",
+            ("$e", Db.Stamp(at)), ("$o", StoppedOutcome), ("$d", reason), ("$id", id), ("$k", projectKey));
+    }
+
+    /// <summary>
+    /// Closes every running step of the task as stopped, with its end time and <paramref name="reason"/>. A step its cancelled
+    /// run has just closed gets the reason too, so the log says who stopped it.
+    /// </summary>
+    public void StopRunning(string taskId, DateTimeOffset at, string reason)
+    {
+        using var connection = Open();
+        Db.Execute(connection,
+            "UPDATE agent_runs SET ended_at = COALESCE(ended_at, $e), succeeded = NULL, outcome = $o, details = $d, usage_reported = 0 "
+            + "WHERE project_key = $k AND task_id = $t AND (ended_at IS NULL OR (outcome = $o AND details = $c))",
+            ("$e", Db.Stamp(at)), ("$o", StoppedOutcome), ("$d", reason), ("$c", CancelledReason), ("$k", projectKey), ("$t", taskId));
+    }
+
     /// <summary>
     /// Stores the result of the harness's check on the newest step of this role of the task: a short outcome word
     /// (the Red Test sub-step: red-proven, red-not-proven or an error kind) and details (the failing test names).
@@ -234,24 +270,24 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
     public IReadOnlyList<AgentRunRecord> ForTask(string taskId)
     {
         using var connection = Open();
-        return Db.Query(connection, Read,
-            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND task_id = $t ORDER BY started_at, id", ("$k", projectKey), ("$t", taskId));
+        return Alive(connection, () => Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND task_id = $t ORDER BY started_at, id", ("$k", projectKey), ("$t", taskId)));
     }
 
     /// <summary>The steps of one pool run, oldest first.</summary>
     public IReadOnlyList<AgentRunRecord> ForPipelineRun(string pipelineRunId)
     {
         using var connection = Open();
-        return Db.Query(connection, Read,
-            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND pipeline_run_id = $p ORDER BY started_at, id", ("$k", projectKey), ("$p", pipelineRunId));
+        return Alive(connection, () => Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k AND pipeline_run_id = $p ORDER BY started_at, id", ("$k", projectKey), ("$p", pipelineRunId)));
     }
 
     /// <summary>Every step of the project, oldest first (the Insights panel).</summary>
     public IReadOnlyList<AgentRunRecord> All()
     {
         using var connection = Open();
-        return Db.Query(connection, Read,
-            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k ORDER BY started_at, id", ("$k", projectKey));
+        return Alive(connection, () => Db.Query(connection, Read,
+            $"SELECT {Columns} FROM agent_runs WHERE project_key = $k ORDER BY started_at, id", ("$k", projectKey)));
     }
 
     /// <summary>The summed reported cost of every task that has one, in one read (the Pipeline table's COST column).</summary>
@@ -298,6 +334,71 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             .Select(g => new AgentSliceTotals(g.Key, Total(g), g.Max(r => r.ContextTokens)))];
     }
 
+    // A step still open whose run is gone (killed, crashed, the machine restarted) is closed before anyone reads it as running.
+    private IReadOnlyList<AgentRunRecord> Alive(SqliteConnection connection, Func<IReadOnlyList<AgentRunRecord>> read)
+    {
+        var rows = read();
+        var dead = rows.Where(r => r.Running && IsGone(connection, r)).ToList();
+        if (dead.Count == 0)
+        {
+            return rows;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        foreach (var run in dead)
+        {
+            Stop(run.Id, now, ProcessGoneReason);
+        }
+
+        return read();
+    }
+
+    private bool IsGone(SqliteConnection connection, AgentRunRecord run)
+    {
+        var process = Db.Query(connection, r => Db.StringOrNull(r, 0),
+            "SELECT process FROM agent_runs WHERE id = $id AND project_key = $k", ("$id", run.Id), ("$k", projectKey)).FirstOrDefault();
+        if (process is not null)
+        {
+            return !IsRunning(process);
+        }
+
+        // A step stored before the process was recorded: it is gone when a job of its task ended after it began and none runs.
+        return Db.Query(connection, r => r.GetInt64(0),
+            "SELECT COUNT(*) FROM jobs WHERE project_key = $k AND work_item_id = $t AND finished_at >= $s "
+            + "AND NOT EXISTS (SELECT 1 FROM jobs WHERE project_key = $k AND work_item_id = $t AND status IN ('queued', 'running'))",
+            ("$k", projectKey), ("$t", run.TaskId), ("$s", Db.Stamp(run.StartedAt))).First() > 0;
+    }
+
+    private static string ProcessStamp(System.Diagnostics.Process process) =>
+        string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{process.Id}:{process.StartTime.ToUniversalTime().Ticks}");
+
+    private static bool IsRunning(string stamp)
+    {
+        var parts = stamp.Split(':');
+        if (parts.Length != 2
+            || !int.TryParse(parts[0], System.Globalization.CultureInfo.InvariantCulture, out var pid)
+            || !long.TryParse(parts[1], System.Globalization.CultureInfo.InvariantCulture, out var started))
+        {
+            return true;
+        }
+
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            // Linux derives the start time from the boot time, so two reads can differ a little.
+            return !process.HasExited && Math.Abs(process.StartTime.ToUniversalTime().Ticks - started) < TimeSpan.TicksPerSecond * 2;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            return false;
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            // Another user's process: it cannot be read, so it is not called gone.
+            return true;
+        }
+    }
+
     private SqliteConnection Open()
     {
         var connection = workspace.Open();
@@ -329,7 +430,7 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
             }
         }
 
-        foreach (var (column, type) in new[] { ("outcome", "TEXT"), ("details", "TEXT"), ("usage_reported", "INTEGER"), ("context_tokens", "INTEGER"), ("slice", "INTEGER"), ("sign_in", "TEXT") })
+        foreach (var (column, type) in new[] { ("outcome", "TEXT"), ("details", "TEXT"), ("usage_reported", "INTEGER"), ("context_tokens", "INTEGER"), ("slice", "INTEGER"), ("sign_in", "TEXT"), ("process", "TEXT") })
         {
             if (have.Contains(column))
             {
@@ -429,6 +530,34 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
         }
     }
 
+    /// <summary>Closes every running step of a task whose run was stopped; see <see cref="AgentRunStore.StopRunning"/>.</summary>
+    public void StopRunning(string taskId, string reason)
+    {
+        try
+        {
+            store.StopRunning(taskId, _clock.GetUtcNow(), reason);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
+    private void Stop(long id, string reason)
+    {
+        if (id == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            store.Stop(id, _clock.GetUtcNow(), reason);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+        }
+    }
+
     private void Skip(long id, string reason)
     {
         if (id == 0)
@@ -465,6 +594,13 @@ public sealed class AgentRunRecorder(AgentRunStore store, TimeProvider? clock = 
             ArgumentNullException.ThrowIfNull(result);
             var id = Interlocked.Exchange(ref _id, 0);
             _recorder.Finish(id, result.Succeeded, result.Usage, result.CostUsd, result.Model, result.Error, result.UsageReported, result.ContextTokens, result.SignIn);
+        }
+
+        /// <summary>Ends a step whose run was cancelled: stopped, not failed.</summary>
+        public void Stop()
+        {
+            var id = Interlocked.Exchange(ref _id, 0);
+            _recorder.Stop(id, AgentRunStore.CancelledReason);
         }
 
         /// <summary>Ends a step that did not run, with the reason: no tokens, no result.</summary>
