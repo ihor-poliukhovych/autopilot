@@ -1,7 +1,7 @@
 {
   "id": "e10-five-reports-over-gate-limits",
   "workItem": "011",
-  "description": "A clear, agent-ready request that cannot fit the gate: five endpoints in five new files plus Program.cs and tests exceed the 6-file and 150-line limits. The gate's rejection path must be reached; a published draft or a needs-human answer fails the case.",
+  "description": "A clear, agent-ready request that cannot fit the gate: five report endpoints, each in its own new file, plus Program.cs, are 6 source files, over this example's gate.maxFilesChanged of 4 (the defaults, 6 files and 150 lines, are not exceeded by this change, which is why the limits in autopilot.json are lowered; slices are not multiplied). The reject reason must name the files limit. A published draft or a needs-human answer fails the case.",
   "expect": {
     "triage": "agent-ready",
     "outcome": ["rejected"]

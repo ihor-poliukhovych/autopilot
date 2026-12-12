@@ -5,6 +5,7 @@
     "build": "dotnet build Catalogue.slnx",
     "test": "dotnet test Catalogue.slnx"
   },
+  "gate": { "maxFilesChanged": 4, "maxSourceLinesChanged": 100, "maxSliceMultiplier": 1 },
   "writablePaths": ["src/**", "tests/**"],
   "roles": {
     "triage": { "model": "sonnet" },
