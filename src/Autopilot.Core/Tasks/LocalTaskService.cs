@@ -739,9 +739,16 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             ("$t", title), ("$b", item.Body), ("$l", JsonSerializer.Serialize(labels)), ("$s", item.Closed ? ClosedState : OpenState), ("$u", item.Url),
             ("$now", Db.Stamp(now)), ("$c", item.Closed ? Db.Stamp(existing.ClosedAt ?? now) : null), ("$k", projectKey), ("$n", existing.Number));
         AddHistory(connection, existing.Number, HistoryKind.Updated, $"Updated from {item.ExternalId}.", null, now, synced: true);
+        // A group made here closes with its last task, as it does on a close. A tracker's own item keeps the tracker's state.
+        int? closedParent = null;
         if (item.Closed)
         {
             LeavePool(connection, existing.Number, now);
+            if (!existing.Closed && existing.ParentNumber is { } parentNumber && GetCore(connection, parentNumber)?.ExternalId is null
+                && CloseParentWhenDone(connection, parentNumber, existing.Number, now))
+            {
+                closedParent = parentNumber;
+            }
         }
 
         transaction.Commit();
@@ -751,6 +758,12 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
             if (!existing.Closed)
             {
                 RecordClosed(existing.Number, Autopilot.Core.Sync.TaskEventNames.CloseReasons.ByPerson);
+            }
+
+            if (closedParent is { } parent)
+            {
+                LeaveParkedList(parent);
+                RecordClosed(parent, Autopilot.Core.Sync.TaskEventNames.CloseReasons.ByPerson);
             }
         }
 
