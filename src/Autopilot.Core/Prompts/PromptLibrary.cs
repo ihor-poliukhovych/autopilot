@@ -25,7 +25,8 @@ public static class PromptLibrary
         GateConfig? gate = null,
         TaskBranchWork? branchWork = null,
         GatedText? gated = null,
-        IReadOnlyList<string>? localAnswers = null)
+        IReadOnlyList<string>? localAnswers = null,
+        IReadOnlyList<string>? writablePaths = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
@@ -35,6 +36,11 @@ public static class PromptLibrary
         AppendLocalAnswers(text, localAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
         AppendPathRules(text, riskPaths ?? [], protectedPaths ?? []);
+        if (writablePaths is { Count: > 0 })
+        {
+            AppendWritablePaths(text, writablePaths, "The implementer may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
+        }
+
         if (gate is not null)
         {
             text.AppendLine(SizeLimitsSection(gate, item.Labels));
@@ -536,16 +542,7 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
-        text.AppendLine("## Writable paths");
-        text.AppendLine();
-        text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
-        text.AppendLine();
-        foreach (var path in writablePaths)
-        {
-            text.AppendLine($"- `{path}`");
-        }
-
-        text.AppendLine();
+        AppendWritablePaths(text, writablePaths, "You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
         if (triage.TaskPaths is { Count: > 0 } taskPaths)
         {
             text.AppendLine("## Paths this task allows");
@@ -664,6 +661,21 @@ public static class PromptLibrary
 
     }
 
+    /// <summary>The "Writable paths" section: the sentence for the role, then one glob pattern per line.</summary>
+    private static void AppendWritablePaths(StringBuilder text, IReadOnlyList<string> writablePaths, string sentence)
+    {
+        text.AppendLine("## Writable paths");
+        text.AppendLine();
+        text.AppendLine(sentence);
+        text.AppendLine();
+        foreach (var path in writablePaths)
+        {
+            text.AppendLine($"- `{path}`");
+        }
+
+        text.AppendLine();
+    }
+
     /// <summary>The rules of the fix step: they hold whether or not it has red tests.</summary>
     private static void AppendFixStepRules(StringBuilder text)
     {
@@ -674,12 +686,12 @@ public static class PromptLibrary
         text.AppendLine("- Do not edit, skip or delete any existing test (not only the red ones) and do not change an assert. The harness compares every existing test file with its version at the base commit and rejects the change, even when build and tests are green.");
         text.AppendLine("- Do not replace the task's check with an easier one.");
         text.AppendLine("- Do not contradict a decision record.");
-        text.AppendLine("- Stored data, existing public contracts, secrets or configuration, paid resources and old integrations are reserved: build nothing for them and ask a question that names the record.");
+        text.AppendLine("- Stored data, existing public contracts, secrets or configuration, paid resources and old integrations are reserved: build nothing for them and stop and name the record in `doubts`.");
         text.AppendLine();
     }
 
     public static string ReviewerPrompt(WorkItem item, TriageResult triage, string diff, ProjectContext? context = null, string depth = "standard",
-        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding>? earlierFindings = null, string? fixSince = null)
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding>? earlierFindings = null, string? fixSince = null, IReadOnlyList<string>? writablePaths = null)
     {
         var text = new StringBuilder();
         text.AppendLine(fixSince is null ? "Review this change." : "Review the fix to this change.");
@@ -703,6 +715,11 @@ public static class PromptLibrary
         {
             text.AppendLine($"This task allows changes only in: {string.Join(", ", taskPaths.Select(p => $"`{p}`"))}. A change to any other file breaks the task's own limit: add a finding for it and do not approve.");
             text.AppendLine();
+        }
+
+        if (writablePaths is { Count: > 0 })
+        {
+            AppendWritablePaths(text, writablePaths, "The fix round may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");
         }
 
         if (earlierFindings is { Count: > 0 })

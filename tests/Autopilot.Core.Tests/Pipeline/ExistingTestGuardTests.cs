@@ -299,7 +299,7 @@ public sealed class ExistingTestGuardTests
             "do not change an assert",
             "Do not replace the task's check with an easier one",
             "Do not contradict a decision record",
-            "ask a question that names the record",
+            "stop and name the record in `doubts`",
             "Stored data, existing public contracts, secrets or configuration, paid resources and old integrations",
         })
         {
@@ -317,7 +317,7 @@ public sealed class ExistingTestGuardTests
 
         Assert.Contains("## Fix step rules", prompt, StringComparison.Ordinal);
         Assert.Contains("Do not replace the task's check with an easier one", prompt, StringComparison.Ordinal);
-        Assert.Contains("ask a question that names the record", prompt, StringComparison.Ordinal);
+        Assert.Contains("stop and name the record in `doubts`", prompt, StringComparison.Ordinal);
         Assert.DoesNotContain("Red tests are fixed", prompt, StringComparison.Ordinal);
     }
 

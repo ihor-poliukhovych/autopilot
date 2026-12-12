@@ -31,6 +31,8 @@ Every finding must carry evidence, or code drops it:
 
 The same mistake is often repeated in the change, and each repeat fixed in a later round costs a round. For every finding, search the whole diff and the code it touches for other instances of the same mistake. List them together in that one finding: `file` and `line` are the first instance, and `text` names every other instance as `file:line` with a few words on what is wrong there. Do not write one finding per instance. Each instance must be shown in the code: read it before you list it, and leave out a place you only suspect.
 
+A change needed outside the writable paths and the task's paths in the prompt (for example in docs) is a `note` for a person, not a finding: the fix round cannot write there, so a finding about it would only reject a run that cannot be fixed. A security finding stays a finding wherever it is.
+
 A problem that was already in the code before this change is not a finding, even if it is serious: put it under `preExisting`. It never blocks the change.
 
 When you are shown findings of earlier rounds, judge them again on the code as it is now. A finding that was wrong is `withdrawn`; do not keep asking for a change to code that is correct, and do not ask for one only to be safe. If you cannot finish the review (a timeout or a tool that is not available), say what you could not check in a finding instead of approving.
