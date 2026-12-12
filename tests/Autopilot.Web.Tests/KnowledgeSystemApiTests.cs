@@ -78,8 +78,8 @@ public sealed class KnowledgeSystemApiTests
 
         Assert.Contains("**Simple**", text);
         Assert.Contains("| Build | Code | Files in the writable paths: src/**. |", text);
-        Assert.Contains("| Approve | Compile and tests |", text);
-        Assert.Contains("| Approve | Draft PR |", text);
+        Assert.Contains("| Gate | Compile and tests |", text);
+        Assert.Contains("| Merge | Draft PR |", text);
     }
 
     [Fact]

@@ -328,7 +328,7 @@ public sealed class SharedTaskPanelTests
 
         Assert.Equal("Panel task", body.GetProperty("item").GetProperty("title").GetString());
         Assert.True(body.GetProperty("card").GetProperty("outsideAutopilot").GetBoolean());
-        Assert.Equal(9, body.GetProperty("card").GetProperty("dots").GetArrayLength());
+        Assert.Equal(7, body.GetProperty("card").GetProperty("dots").GetArrayLength());
     }
 
     [Fact]

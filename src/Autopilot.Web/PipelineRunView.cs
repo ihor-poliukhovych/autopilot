@@ -57,7 +57,7 @@ public static class PipelineRunView
         var groups = new List<(string Stage, List<AgentRunRecord> Runs)>();
         foreach (var run in runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id))
         {
-            var stage = StageOf(run.Role) ?? (groups.Count > 0 ? groups[^1].Stage : PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Triage)!);
+            var stage = StageOf(run.Role) ?? (groups.Count > 0 ? groups[^1].Stage : PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Intake)!);
             if (groups.Count == 0 || groups[^1].Stage != stage)
             {
                 groups.Add((stage, []));
@@ -144,7 +144,7 @@ public static class PipelineRunView
 
     /// <summary>
     /// The model of each agent role in a runs.jsonl file, the last line of a role winning, in stepper stages (triage in
-    /// Triage, implementer in Build, reviewer in Review). A missing or empty <c>model</c> reads "default"; a file that does
+    /// Intake, implementer and reviewer in Build). A missing or empty <c>model</c> reads "default"; a file that does
     /// not exist and lines that cannot be read give nothing.
     /// </summary>
     public static IReadOnlyList<PipelineStageModel> ModelsOf(string runsLog)

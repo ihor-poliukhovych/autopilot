@@ -22,7 +22,7 @@ export function visibleDots(card) {
 }
 
 /** True for the Triage dot of a task whose triage asked a question: a person answers, nothing failed. */
-export const isTriageQuestion = (card, d) => !!card && !!d && d.id === 'triage' && d.state === 'problem' && card.actionLabel === 'Answer';
+export const isTriageQuestion = (card, d) => !!card && !!d && d.id === 'intake' && d.state === 'problem' && card.actionLabel === 'Answer';
 
 /**
  * The state of every step of a card. `job` is truthy while an agent works on the task. `waitsFor` (optional text) marks the

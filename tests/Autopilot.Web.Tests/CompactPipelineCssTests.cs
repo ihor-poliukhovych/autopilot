@@ -24,7 +24,7 @@ public sealed class CompactPipelineCssTests
     [InlineData(".rp .ptabs { display: flex;")]
     [InlineData(".stepper { display: grid; grid-template-columns: minmax(0, .7fr) repeat(var(--mid, 7), minmax(0, 1fr)) minmax(0, .7fr); column-gap: 0;")]
     [InlineData(".stepper .stage.done:has(+ .stage:not(.done):not(.current):not(.problem):not(.paused))::before { background: linear-gradient(90deg, var(--green) 50%, var(--track) 50%); }")]
-    [InlineData(".substeps .sub .sname { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }")]
+    [InlineData(".substeps .sub .sname { flex: 1; min-width: 0; overflow-wrap: anywhere; }")]
     [InlineData("@container (max-width: 620px) { .stepper {")]
     [InlineData(".qa li { display: grid; grid-template-columns: 16px minmax(0, 1.1fr) minmax(0, 1fr) 92px;")]
     [InlineData(".qopen { margin-top: 10px; padding: 14px 16px 16px; border: 1px solid var(--amber);")]

@@ -26,17 +26,19 @@ public sealed class PipelineRunStepsTests
             Run(6, AgentRunRoles.Merge, 13, attempt: 1),
         ]);
 
-        Assert.Equal(["Triage", "Build", "Review", "Approve", "Merge"], log.Select(g => g.Stage));
+        Assert.Equal(["Intake", "Build", "Gate", "Merge"], log.Select(g => g.Stage));
         var build = log[1];
         Assert.Equal("2026-11-29 10:02:00 UTC", build.From);
-        Assert.Equal("2026-11-29 10:07:00 UTC", build.To);
-        var line = Assert.Single(build.Lines);
+        Assert.Equal("2026-11-29 10:09:00 UTC", build.To);
+        Assert.Equal(2, build.Lines.Count);
+        var line = build.Lines[0];
         Assert.Equal("builder round 1", line.Actor);
         Assert.Equal("attempt 1", line.Step);
         Assert.Equal("done", line.State);
         Assert.Equal("5 min · 1,130 tokens · $0.01", line.Message);
         Assert.False(line.Problem);
-        Assert.Equal(["approve", "draft-pr"], log[3].Lines.Select(l => l.Actor));
+        Assert.Equal(["approve"], log[2].Lines.Select(l => l.Actor));
+        Assert.Equal(["draft-pr", "merge"], log[3].Lines.Select(l => l.Actor));
     }
 
     [Fact]
@@ -49,7 +51,7 @@ public sealed class PipelineRunStepsTests
             Run(4, AgentRunRoles.Builder, 4, 1, 2, ok: null),
         ]);
 
-        Assert.Equal(["Build", "Approve", "Build"], log.Select(g => g.Stage));
+        Assert.Equal(["Build", "Gate", "Build"], log.Select(g => g.Stage));
         var failed = log[1].Lines[0];
         Assert.Equal("failed", failed.State);
         Assert.True(failed.Problem);
@@ -167,7 +169,7 @@ public sealed class PipelineRunStepsTests
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/7/steps");
 
         var group = Assert.Single(body.GetProperty("log").EnumerateArray());
-        Assert.Equal("Triage", group.GetProperty("stage").GetString());
+        Assert.Equal("Intake", group.GetProperty("stage").GetString());
         Assert.Equal("$0.50", body.GetProperty("cost").GetProperty("total").GetString());
         Assert.Single(body.GetProperty("cost").GetProperty("rows").EnumerateArray());
 
@@ -404,7 +406,7 @@ public sealed class PipelineRunStepsTests
             var models = PipelineRunView.ModelsOf(file);
 
             Assert.Equal(["triage", "implementer", "reviewer"], models.Select(m => m.Role));
-            Assert.Equal(new PipelineStageModel("Triage", "triage", "claude-haiku-5-5"), models[0]);
+            Assert.Equal(new PipelineStageModel("Intake", "triage", "claude-haiku-5-5"), models[0]);
             Assert.Equal("claude-opus-5-5", models[1].Model);
             Assert.Equal(PipelineRunView.DefaultModel, models[2].Model);
             Assert.Equal("default", models[2].Model);

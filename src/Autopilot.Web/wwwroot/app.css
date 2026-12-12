@@ -1046,14 +1046,27 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 .stepper .stage.current .node { background: var(--green); border-color: var(--green); animation: dot-pulse 1.6s ease-out infinite; }
 .stepper .stage.problem .node { background: var(--red); border-color: var(--red); box-shadow: 0 0 0 4px var(--surface), 0 0 0 6px color-mix(in srgb, var(--red) 45%, transparent); }
 .stepper .stage.paused .node { background: var(--amber); border-color: var(--amber); }
-.stepper .stage-model { order: -1; height: 14px; line-height: 14px; margin: -4px 0 6px; max-width: 100%; font-size: 11px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sub-steps sit left-aligned under their stage, one chip per line at the width of the column (owner, 30 Nov). */
 .substeps { display: flex; flex-direction: column; align-items: stretch; align-self: stretch; gap: 4px; list-style: none; margin: 0; padding: 10px 4px 0; }
 /* A narrow column wraps the chip text instead of cutting the name; the dot stays on the first line. */
-.substeps .sub { position: relative; display: block; max-width: 100%; padding: 2px 6px 2px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--raised); font-size: 11.5px; line-height: 1.4; color: var(--muted); white-space: nowrap; }
-.substeps .sub .sname { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* A review chip says its round, verdict, findings and model: it wraps, none of it is cut off. */
-.stage[data-id="review"] .substeps .sub { white-space: normal; overflow-wrap: anywhere; }
+.substeps .sub { position: relative; display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px 2px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--raised); font-size: 11.5px; line-height: 1.4; color: var(--muted); }
+.substeps .sub .sname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+/* Who did it (ADR 0158): a small outlined badge at the chip's right end. The text wraps before it, never under it. */
+.substeps .who { flex: none; padding: 0 5px; border: 1px solid currentColor; border-radius: 999px; font-size: 8.5px; font-weight: 700; line-height: 12px; letter-spacing: .03em; }
+.substeps .who.opus { color: #b4532a; }
+.substeps .who.sonnet { color: #2b5fc7; }
+.substeps .who.code, .substeps .who.other { color: var(--muted); }
+.substeps .who.human { color: var(--amber-text); }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .substeps .who.opus { color: #e8936f; }
+  :root:not([data-theme="light"]) .substeps .who.sonnet { color: #8ab4ff; }
+  :root:not([data-theme="light"]) .substeps .who.human { color: var(--amber); }
+}
+:root[data-theme="dark"] .substeps .who.opus { color: #e8936f; }
+:root[data-theme="dark"] .substeps .who.sonnet { color: #8ab4ff; }
+:root[data-theme="dark"] .substeps .who.human { color: var(--amber); }
+.substeps .sub.waiting { color: var(--text); font-weight: 600; }
+.substeps .sub.waiting .sdot { border-color: var(--amber); border-width: 2px; }
 .substeps .sub.has-log { cursor: pointer; }
 .substeps .sub.has-log:hover { filter: brightness(1.15); }
 .substeps .sdot { position: absolute; left: 4px; top: 6px; }
@@ -1071,6 +1084,8 @@ textarea.img-drop { outline: 2px dashed var(--blue); outline-offset: 2px; }
 /* A stage that ran several attempts: a header per attempt shaped like a sub-step pill, with the arrow in the place of the
    dot and the colour of how the attempt ended (no reason: open the attempt to see it). The pills of a folded attempt are hidden. */
 .substeps .attempt { list-style: none; }
+.substeps-group { display: flex; flex-direction: column; gap: 4px; list-style: none; margin: 4px 0 0; padding: 0 0 0 8px; }
+.substeps-group[hidden] { display: none; }
 .substeps .attempt-head { position: relative; display: block; width: 100%; min-height: 0; height: auto; margin-top: 4px; padding: 2px 6px 2px 16px; border: 1px solid transparent; border-radius: 10px; background: var(--raised); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.4; text-align: left; white-space: nowrap; cursor: pointer; }
 .substeps .attempt:first-child .attempt-head { margin-top: 0; }
 .substeps .attempt-head:hover:not(:disabled) { border-color: transparent; filter: brightness(1.15); }

@@ -1096,26 +1096,36 @@ public sealed partial class AutopilotPipeline
             return null;
         }
 
-        // The result of every check as the pipeline page lists them (#488), in its order. A check that did not run is not written.
+        // The result of every check as the pipeline page lists them (#488, ADR 0158), in its order, a failed one with its rules.
+        // Builds and Tests pass are written only when the gate built or the diff alone broke a rule of theirs.
         private static void RecordGateChecks(string runFolder, GateInput input, GateDecision decision, bool security)
         {
-            bool Clean(string prefix) => !decision.Findings.Any(f => f.RuleId.StartsWith(prefix, StringComparison.Ordinal));
-            if (input.Tests.NotRun is null)
+            string[] Failed(Func<string, bool> rule) => [.. decision.Findings.Select(f => f.RuleId).Where(rule)];
+            void Record(string check, string[] rules, bool passed = true) => Facts.GateCheckLog.Add(runFolder, check, passed && rules.Length == 0, rules);
+            var built = input.Tests.NotRun is null;
+            var build = Failed(r => r == "tests.build");
+            if (built)
             {
-                Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Compile, input.Tests.BuildSucceeded);
-                if (input.Tests.BuildSucceeded)
-                {
-                    Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Tests, input.Tests.TestsSucceeded && Clean("tests."));
-                }
+                Record(Facts.GateCheckLog.Builds, build, input.Tests.BuildSucceeded);
             }
 
+            var tests = Failed(r => r.StartsWith("tests.", StringComparison.Ordinal) && r != "tests.build");
+            if (built && input.Tests.BuildSucceeded)
+            {
+                Record(Facts.GateCheckLog.Tests, tests, input.Tests.TestsSucceeded);
+            }
+            else if (tests.Length > 0)
+            {
+                Record(Facts.GateCheckLog.Tests, tests);
+            }
+
+            Record(Facts.GateCheckLog.Scope, Failed(r => r.StartsWith("scope.", StringComparison.Ordinal) || r.StartsWith("paths.", StringComparison.Ordinal)));
             if (security)
             {
-                Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Security, Clean("security."));
+                Record(Facts.GateCheckLog.Security, Failed(r => r.StartsWith(Gate.Detectors.SecurityDetectorGate.RulePrefix, StringComparison.Ordinal)));
             }
 
-            Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Size, !decision.Findings.Any(f => f.RuleId is "scope.files" or "scope.source-lines" or "scope.binary"));
-            Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Paths, Clean("paths.") && !decision.Findings.Any(f => f.RuleId == "scope.task-paths"));
+            Record(Facts.GateCheckLog.Evidence, Failed(r => r.StartsWith("evidence.", StringComparison.Ordinal)));
         }
 
         // The gate check "security-detectors" (ADR 0152): the built-in detectors read the lines the change adds. What they

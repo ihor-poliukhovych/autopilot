@@ -2,27 +2,39 @@ namespace Autopilot.Core.Facts;
 
 /// <summary>
 /// The result of each check of the merge gate of a run, in <c>gate-checks.txt</c> of the run folder: one line per report,
-/// "Check=passed" or "Check=failed", the last one of a check wins. The pipeline page reads it while the gate runs (#488).
+/// "Check=passed" or "Check=failed rule,rule", the last one of a check wins. The pipeline page reads it while the gate runs
+/// (#488). The checks are the rule families of docs/GATE.md (ADR 0158).
 /// </summary>
 public static class GateCheckLog
 {
     public const string FileName = "gate-checks.txt";
-    public const string Compile = "Compile";
-    public const string Tests = "Tests";
+    public const string Builds = "Builds";
+    public const string Tests = "Tests pass";
+    public const string Scope = "Scope";
     public const string Security = "Security";
-    public const string Size = "Size";
-    public const string Paths = "Paths";
+    public const string Evidence = "Evidence";
+
+    /// <summary>The names a file written before ADR 0158 used, and the check each one is now.</summary>
+    private static readonly Dictionary<string, string> Older = new(StringComparer.Ordinal)
+    {
+        ["Compile"] = Builds, ["Tests"] = Tests, ["Size"] = Scope, ["Paths"] = Scope,
+    };
 
     /// <summary>A new gate round starts: the results of the round before no longer hold.</summary>
     public static void Reset(string runFolder) => Try(() => File.Delete(Path.Combine(runFolder, FileName)));
 
-    public static void Add(string runFolder, string check, bool passed) =>
-        Try(() => File.AppendAllText(Path.Combine(runFolder, FileName), $"{check}={(passed ? "passed" : "failed")}\n"));
+    /// <summary>Stores one result; a failed check names the rules that failed.</summary>
+    public static void Add(string runFolder, string check, bool passed, IEnumerable<string>? failedRules = null)
+    {
+        var rules = passed ? string.Empty : string.Join(",", (failedRules ?? []).Distinct(StringComparer.Ordinal));
+        var result = passed ? "passed" : rules.Length == 0 ? "failed" : $"failed {rules}";
+        Try(() => File.AppendAllText(Path.Combine(runFolder, FileName), $"{check}={result}\n"));
+    }
 
     /// <summary>The reported checks; empty when there is no file or it cannot be read.</summary>
-    public static IReadOnlyDictionary<string, bool> Read(string runFolder)
+    public static IReadOnlyDictionary<string, GateCheckResult> Read(string runFolder)
     {
-        var checks = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var checks = new Dictionary<string, GateCheckResult>(StringComparer.Ordinal);
         Try(() =>
         {
             var path = Path.Combine(runFolder, FileName);
@@ -32,12 +44,35 @@ public static class GateCheckLog
             }
 
             using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            var older = new Dictionary<string, GateCheckResult>(StringComparer.Ordinal);
             while (reader.ReadLine() is { } line)
             {
-                if (line.Split('=') is [var check, var result] && result is "passed" or "failed")
+                if (line.Split('=', 2) is not [var name, var text])
                 {
-                    checks[check] = result == "passed";
+                    continue;
                 }
+
+                var words = text.Split(' ', 2);
+                if (words[0] is not ("passed" or "failed"))
+                {
+                    continue;
+                }
+
+                var result = new GateCheckResult(words[0] == "passed", words.Length > 1 ? words[1].Split(',', StringSplitOptions.RemoveEmptyEntries) : []);
+                if (Older.ContainsKey(name))
+                {
+                    older[name] = result;
+                }
+                else
+                {
+                    checks[name] = result;
+                }
+            }
+
+            // Two older checks can be one check now (Size and Paths are Scope): it passed only when both did.
+            foreach (var group in older.GroupBy(o => Older[o.Key], o => o.Value))
+            {
+                checks.TryAdd(group.Key, new GateCheckResult(group.All(r => r.Passed), [.. group.SelectMany(r => r.FailedRules)]));
             }
         });
         return checks;
@@ -50,3 +85,6 @@ public static class GateCheckLog
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
+
+/// <summary>One check of the gate: whether it passed and, when it did not, the rules of docs/GATE.md that failed.</summary>
+public sealed record GateCheckResult(bool Passed, IReadOnlyList<string> FailedRules);

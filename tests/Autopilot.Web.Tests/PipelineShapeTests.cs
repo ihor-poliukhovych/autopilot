@@ -29,8 +29,8 @@ public sealed class PipelineShapeTests
     [Fact]
     public void Spec_and_Verify_are_listed_only_when_the_pipeline_runs_them()
     {
-        Assert.Equal(["intake", "triage", "build", "review", "approve", "merge", "done"], None.VisibleSteps(specApplies: true));
-        Assert.Equal(["intake", "triage", "build", "review", "approve", "merge", "verify", "done"], DevOnly.VisibleSteps(specApplies: false));
+        Assert.Equal(["intake", "build", "approve", "merge", "done"], None.VisibleSteps(specApplies: true));
+        Assert.Equal(["intake", "build", "approve", "merge", "verify", "done"], DevOnly.VisibleSteps(specApplies: false));
         Assert.Contains("spec", DevOnly.VisibleSteps(specApplies: true));
     }
 
@@ -41,7 +41,7 @@ public sealed class PipelineShapeTests
 
         var card = PipelineSteps.CardOf(entry, false, shape: None, specApplies: true);
 
-        Assert.Equal(["intake", "triage", "build", "review", "approve", "merge", "done"], card.VisibleSteps);
+        Assert.Equal(["intake", "build", "approve", "merge", "done"], card.VisibleSteps);
         Assert.Equal(card.VisibleSteps, card.Stages!.Select(s => s.Id));
     }
 
@@ -121,8 +121,8 @@ public sealed class PipelineShapeTests
     public void Build_of_the_full_pipeline_is_Red_test_Fix_Green_test_and_a_later_round_is_Fix_and_Green_test()
     {
         var full = new PipelineShape(true, false, false, false, false, false);
-        Assert.Equal(["Red test", "Fix", "Green test"], PipelineLiveSteps.DefaultsOf("build", full, false));
-        Assert.Equal(["Code"], PipelineLiveSteps.DefaultsOf("build", None, false));
+        Assert.Equal(["Red test", "Fix", "Green test", "Review"], PipelineLiveSteps.DefaultsOf("build", full, false));
+        Assert.Equal(["Code", "Review"], PipelineLiveSteps.DefaultsOf("build", None, false));
 
         var stages = PipelineLiveSteps.StagesOf([
             Run(1, AgentRunRoles.RedTest, 0),
@@ -135,12 +135,12 @@ public sealed class PipelineShapeTests
         ], null, shape: full);
 
         var build = stages.Single(s => s.Id == "build").SubSteps;
-        Assert.Equal(["Red test", "Fix", "Green test", "Fix", "Green test"], build.Select(c => c.Name));
-        Assert.Equal([1, 1, 1, 2, 2], build.Select(c => c.Round));
-        // #495: the fix round the reviewer asked for is shown between the review rounds too, each round with its verdict.
-        var review = stages.Single(s => s.Id == "review").SubSteps;
-        Assert.Equal(["Needs fix", "Fix round", "Approved"], review.Select(c => c.Name));
-        Assert.Equal(["Round 1: changes asked", "Fix round 1", "Round 2: approved"], review.Select(c => c.Label));
+        Assert.Equal(["Red test", "Fix", "Green test", "Review", "Fix", "Green test", "Review"], build.Select(c => c.Name));
+        Assert.Equal([1, 1, 1, 1, 2, 2, 2], build.Select(c => c.Round));
+        // #495: the fix round the reviewer asked for is shown between the review rounds, each round with its verdict.
+        Assert.Equal([null, null, null, 1, 1, 1, 2], build.Select(c => c.Group));
+        Assert.Equal(["Changes asked", "Approved"], build.Where(c => c.Name == "Review").Select(c => c.Verdict));
+        Assert.Equal("Fix round", build[4].Label);
     }
 
     [Fact]
@@ -149,18 +149,18 @@ public sealed class PipelineShapeTests
         var skipped = new AgentRunRecord(1, "7", "run-1", AgentRunRoles.RedTest, null, 1, T0, T0, null, TokenUsage.Zero, null, null, "nothing testable");
         var stages = PipelineLiveSteps.StagesOf([skipped, Run(2, AgentRunRoles.Builder, 2, round: 1)], null, shape: new PipelineShape(true, false, false, false, false, false));
 
-        Assert.Equal(["Red test:off", "Code:done"], stages.Single(s => s.Id == "build").SubSteps.Select(c => $"{c.Name}:{c.State}"));
+        Assert.Equal(["Red test:off", "Code:done", "Review:pending"], stages.Single(s => s.Id == "build").SubSteps.Select(c => $"{c.Name}:{c.State}"));
     }
 
     [Fact]
     public void Approve_and_Merge_name_the_checks_the_pipeline_runs()
     {
         var full = new PipelineShape(true, false, false, false, false, false);
-        Assert.Equal(["Compile", "Tests", "Security", "Size", "Paths", "Draft PR"], PipelineLiveSteps.DefaultsOf("approve", full, false));
-        Assert.Equal(["Compile", "Tests", "Size", "Paths", "Draft PR"], PipelineLiveSteps.DefaultsOf("approve", None, false));
+        Assert.Equal(["Builds", "Tests pass", "Scope", "Security", "Evidence"], PipelineLiveSteps.DefaultsOf("approve", full, false));
+        Assert.Equal(["Builds", "Tests pass", "Scope", "Evidence"], PipelineLiveSteps.DefaultsOf("approve", None, false));
         Assert.Equal(["Pool branch", "Recheck", "Merged"], PipelineLiveSteps.DefaultsOf("merge", full, true));
         Assert.Equal(["Pool branch", "Merged"], PipelineLiveSteps.DefaultsOf("merge", None, true));
-        Assert.Equal(["Merged"], PipelineLiveSteps.DefaultsOf("merge", None, false));
+        Assert.Equal(["Draft PR", "PR review", "Merged"], PipelineLiveSteps.DefaultsOf("merge", None, false));
     }
 
     [Fact]
@@ -185,8 +185,9 @@ public sealed class PipelineShapeTests
             Run(4, AgentRunRoles.Reviewer, 6, ok: null),
         ], null);
 
-        Assert.Equal([1, 2, 2], stages.Single(s => s.Id == "review").SubSteps.Select(c => c.Round));
-        Assert.Equal([1, 2], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Round));
+        var build = stages.Single(s => s.Id == "build").SubSteps;
+        Assert.Equal([1, 2], build.Where(c => c.Name == "Review").Select(c => c.Round));
+        Assert.Equal([1, 2], build.Where(c => c.Name == "Code").Select(c => c.Round));
     }
 
     [Fact]
@@ -228,9 +229,9 @@ public sealed class PipelineShapeTests
         ], null, shape: None.ForTask([AgentRunRoles.Builder]));
 
         Assert.DoesNotContain(stages, s => s.Id == "spec");
-        Assert.Equal(["Code", "Code"], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Name));
-        Assert.Equal(["Needs fix:1", "Fix round:2", "Approved:2"], stages.Single(s => s.Id == "review").SubSteps.Select(c => $"{c.Name}:{c.Round}"));
-        Assert.Equal(["Compile", "Tests", "Size", "Paths", "Draft PR"], stages.Single(s => s.Id == "approve").SubSteps.Select(c => c.Name));
+        Assert.Equal(["Code:1", "Review:1", "Code:2", "Review:2"], stages.Single(s => s.Id == "build").SubSteps.Select(c => $"{c.Name}:{c.Round}"));
+        Assert.Equal(["Builds", "Tests pass", "Scope", "Evidence"], stages.Single(s => s.Id == "approve").SubSteps.Select(c => c.Name));
+        Assert.Equal(["Draft PR", "PR review", "Merged"], stages.Single(s => s.Id == "merge").SubSteps.Select(c => c.Name));
     }
 
     [Fact]

@@ -265,7 +265,7 @@ export function liveStages(stages, steps) {
 
 /** Each stage and chip with its state: two reads with the same text draw the same step line. */
 export function stepsSignature(steps) {
-  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.label, c.model, c.href])]));
+  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.group, c.verdict, c.label, c.model, c.by, c.href])]));
 }
 
 /**
@@ -274,7 +274,7 @@ export function stepsSignature(steps) {
  */
 export function triageWaitStages(stages, item, c) {
   if (!needsAnswer(item, c)) return stages;
-  return stages.map(s => (s.id === 'triage' && s.state === 'problem' && !(s.subSteps || []).some(x => x.state === 'problem') ? { ...s, person: true } : s));
+  return stages.map(s => (s.id === 'intake' && s.state === 'problem' && !(s.subSteps || []).some(x => x.state === 'problem') ? { ...s, person: true } : s));
 }
 
 /**
@@ -290,7 +290,7 @@ export function personStages(stages, c) {
   });
 }
 
-const CHIP_LABEL = { off: 'not run', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending', skipped: 'skipped' };
+const CHIP_LABEL = { off: 'not run', waiting: 'waits for a person', current: 'running', problem: 'problem', paused: 'paused', done: 'done', pending: 'pending', skipped: 'skipped' };
 
 /** The five status words of a step (the strip uses the same ones); a usage-limit pause keeps its own text. */
 const STAGE_WORD = { done: 'passed', current: 'running', pending: 'waiting', skipped: 'skipped', problem: 'failed', paused: 'paused: usage limit' };
@@ -303,23 +303,23 @@ export function shortModel(id) {
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}` : id;
 }
 
-/** The models a stage's runs used, short and each once ("Opus 5.5" or "Sonnet 5.5 · Opus 5.5"); empty when none ran. */
-export function stageModelText(models, stage) {
-  return [...new Set((models || []).filter(m => m.stage === stage).map(m => shortModel(m.model)))].join(' · ');
-}
-
 /**
- * What a chip says (#495): its label when the server gives one ("Round 1: changes asked, 2 findings"), else its name without the attempt
- * suffix, then the model its own run recorded ("Red test · Opus 5.5"). A chip with no agent run names no model.
+ * What a chip says (#495): its label when the server gives one ("Review: 2 findings"), else its name without the attempt suffix.
+ * Who did it is the badge, not words (ADR 0158).
  */
 export function chipText(x) {
-  const head = x.label || x.base || baseName(x.name);
-  return x.model ? `${head} · ${shortModel(x.model)}` : head;
+  return x.label || x.base || baseName(x.name);
 }
 
-/** The tooltip of the model line: each role with its full model id ("implementer: claude-sonnet-5-5 · reviewer: default"). */
-export function stageModelTitle(models, stage) {
-  return (models || []).filter(m => m.stage === stage).map(m => `${m.role}: ${m.model || 'default'}`).join(' · ');
+// The badge of a sub-step: who did it. A model family has its own colour; code is grey and a person amber.
+const BADGE_CLASSES = ['opus', 'sonnet', 'code', 'human'];
+
+/** The outlined badge at the right end of a chip ("OPUS", "CODE", "HUMAN"), or null when the stored run does not say who. */
+export function whoBadge(by, model = null) {
+  if (!by) return null;
+  const kind = BADGE_CLASSES.includes(by) ? by : 'other';
+  const title = by === 'code' ? 'Done by code' : by === 'human' ? 'Done by a person' : `Model ${model ? shortModel(model) : by}`;
+  return h('span', { class: `who ${kind}`, 'data-part': 'who', title }, by.toUpperCase());
 }
 
 /**
@@ -335,17 +335,17 @@ export function nextState(item, jobs = [], ctx = {}) {
 
 // The step whose sub-steps are grouped by attempt, by id (task 635): the ids are the Core registry's.
 const BUILD_ID = 'build';
-// The steps whose chips can fail an attempt: Build, then Review and Approve (the gate), each on its own chips.
-const ATTEMPT_IDS = [BUILD_ID, 'review', 'approve'];
+// The steps whose chips can fail an attempt: Build, then the Gate (id approve), each on its own chips.
+const ATTEMPT_IDS = [BUILD_ID, 'approve'];
 
 /**
  * What runs now, from the live stages: { name, since, chip }. The running chip with its own start time, else the step that is
- * current (no time is known then); null when no step is current. A fix round shown in Review is Build's chip, and Verify waits for a person.
+ * current (no time is known then); null when no step is current. Verify waits for a person.
  */
 export function currentStep(steps) {
   const stages = ((steps && steps.stages) || []).filter(s => s.id !== 'verify');
   for (const s of stages) {
-    const x = (s.subSteps || []).find(c => c.state === 'current' && baseName(c.name) !== 'Fix round');
+    const x = (s.subSteps || []).find(c => c.state === 'current');
     if (x) return { name: baseName(x.name), since: x.since || null, chip: true };
   }
   const stage = stages.find(s => s.state === 'current');
@@ -353,7 +353,7 @@ export function currentStep(steps) {
 }
 
 /**
- * Where the last attempt failed, from the live stages: the Build, Review or Approve chip whose latest state is a problem, and how
+ * Where the last attempt failed, from the live stages: the Build or Gate chip whose latest state is a problem, and how
  * many attempts Build has had. Null when nothing failed, or a step is running or the failed step was run again and passed.
  */
 export function implementFailure(steps) {
@@ -397,7 +397,7 @@ export function tidyStage(s) {
   return { ...s, subSteps: kept, state: allDone && s.state === 'pending' ? 'done' : s.state };
 }
 
-function stepper(allStages, models, reason = null, ctx = null, visible = null) {
+function stepper(allStages, reason = null, ctx = null, visible = null) {
   // Only the stages the project's pipeline runs are drawn (#413): the server's visible list when it sends one, else every stage that is not marked hidden.
   const stages = allStages.map(tidyStage).filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
   const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
@@ -415,69 +415,93 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
     li.setAttribute('aria-expanded', 'true');
   };
   const ol = h('ol', { class: 'stepper', 'data-mid': Math.min(Math.max(stages.length - 2, 1), 7), 'aria-label': 'Pipeline stages' }, stages.map((s, n) => {
-    // Only Build is grouped by attempt (owner, 6 Dec); the other stages keep one plain list.
-    // Review and Approve show the last attempt's chips as one plain list (an earlier attempt is the Build step's folded group).
-    // Build and Review are split into rounds (earlier folded, the last open); Approve shows the last round's chips as one list.
-    const lastOnly = ATTEMPT_IDS.includes(s.id) && s.id !== BUILD_ID && s.id !== 'review' ? attemptGroups(s.subSteps).slice(-1) : null;
-    const groups = s.id === BUILD_ID || s.id === 'review' ? attemptGroups(s.subSteps)
-      : lastOnly ? lastOnly.map(g => ({ ...g, attempt: 1 }))
+    // Build is grouped by attempt (owner, 6 Dec); the Gate shows the last attempt's chips as one plain list, the other steps
+    // their chips as they are. Within an attempt, a review that ran more than once is grouped by round (ADR 0158).
+    const groups = s.id === BUILD_ID ? attemptGroups(s.subSteps)
+      : ATTEMPT_IDS.includes(s.id) ? attemptGroups(s.subSteps).slice(-1).map(g => ({ ...g, attempt: 1 }))
         : [{ attempt: 1, chips: (s.subSteps || []).map(x => ({ ...x, base: baseName(x.name) })) }];
-    const chip = (x, folded) => {
+    const chip = x => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
       const shown = chipText(x);
-      const title = (x.hint
+      const said = x.hint
         ? `${shown}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
-        : `${x.label || x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`) + (x.model ? ` (${x.model})` : '');
-      // A chip that waits for a person is amber (the existing paused look) and says so in words.
+        : `${x.label || x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
+      // A check of the Gate lists the rules of docs/GATE.md it covers.
+      const title = said + (x.model ? ` (${x.model})` : '') + (x.rules ? `\nRules: ${x.rules}` : '');
+      // A chip that waits for a person is amber and says so in words.
       const canOpen = !!(x.logDir && ctx && ctx.key);
+      const words = x.hint && x.note ? `${shown} · ${x.note}` : shown;
       const li = h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}${canOpen ? ' has-log' : ''}`, title,
-          'data-attempt': groups.length > 1 ? x.attempt : null, hidden: folded,
+          'data-attempt': groups.length > 1 ? x.attempt : null,
           role: canOpen ? 'button' : null, tabindex: canOpen ? '0' : null, 'aria-expanded': canOpen ? 'false' : null,
           onclick: canOpen ? () => toggleLog(x, li) : null,
           onkeydown: canOpen ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleLog(x, li); } } : null },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
         h('span', { class: 'sname' }, x.href
-          ? h('a', { href: x.href, target: '_blank', rel: 'noopener', 'data-action': 'open-pr', onclick: e => e.stopPropagation() }, x.hint && x.note ? `${shown} · ${x.note}` : shown)
-          : x.hint && x.note ? `${shown} · ${x.note}` : shown),
+          ? h('a', { href: x.href, target: '_blank', rel: 'noopener', 'data-action': 'open-pr', onclick: e => e.stopPropagation() }, words)
+          : words),
+        whoBadge(x.by, x.model),
         h('span', { class: 'sr-only' }, ` (${x.person ? 'needs a person' : CHIP_LABEL[state] || state})`));
       return li;
     };
-    const items = groups.length > 1 ? groups.flatMap((g, i) => {
-      const folded = i < groups.length - 1;
-      const pills = g.chips.map(x => chip(x, folded));
-      // The chevron points down on the open attempt and right on a folded one.
+    // A group of chips under a head that folds it: the arrow in the place of the dot, the colour of how it ended. Only the
+    // latest group of a list is open; an older one is one line that a click opens.
+    const fold = (part, text, state, title, folded, pills) => {
       const chevron = h('span', { class: 'attempt-chevron', 'aria-hidden': 'true' }, folded ? '▸' : '▾');
-      // The header is a pill like a sub-step (owner, 6 Dec): the arrow in the place of the dot and the colour of how the attempt
-      // ended. It names no reason: the person opens the attempt to see which chip failed (the reason is only the tooltip).
-      const head = h('button', { type: 'button', class: `attempt-head ${g.state}`, 'aria-expanded': String(!folded), title: g.reason || null,
+      const body = h('ul', { class: 'substeps-group', hidden: folded }, pills);
+      const head = h('button', { type: 'button', class: `attempt-head ${state}`, 'aria-expanded': String(!folded), title,
         onclick: () => {
           const open = head.getAttribute('aria-expanded') !== 'true';
           head.setAttribute('aria-expanded', String(open));
           chevron.textContent = open ? '▾' : '▸';
-          for (const p of pills) { if (open) p.removeAttribute('hidden'); else p.setAttribute('hidden', ''); }
+          if (open) body.removeAttribute('hidden'); else body.setAttribute('hidden', '');
         } },
-        chevron, h('span', { class: 'attempt-text' }, `Round ${g.attempt}`),
-        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[g.state] || g.state})`));
-      return [h('li', { class: 'attempt', 'data-part': 'attempt', 'data-attempt': g.attempt }, head), ...pills];
-    }) : (groups[0] ? groups[0].chips.map(x => chip(x, false)) : []);
+        chevron, h('span', { class: 'attempt-text' }, text),
+        h('span', { class: 'sr-only' }, ` (${CHIP_LABEL[state] || state})`));
+      return h('li', { class: 'attempt', 'data-part': part }, head, body);
+    };
+    const withRounds = chips => roundParts(chips).map((p, i, all) => {
+      if (p.round === null) return p.chips.map(chip);
+      const latest = !all.slice(i + 1).some(q => q.round !== null);
+      return fold('round', p.verdict && !latest ? `Round ${p.round} · ${p.verdict}` : `Round ${p.round}`,
+        p.state, p.verdict, !latest, p.chips.map(chip));
+    }).flat();
+    const items = groups.length > 1
+      ? groups.map((g, i) => fold('attempt', `Attempt ${g.attempt}`, g.state, g.reason || null, i < groups.length - 1, withRounds(g.chips)))
+      : (groups[0] ? withRounds(groups[0].chips) : []);
     const list = items.length ? h('ul', { class: 'substeps', 'data-part': 'sub-steps' }, items) : null;
-    // The node is "Step · status" with one of the five words; a step that waits for a person is the amber paused node.
+    // The node is "Step · status" with one of the five words. A step that waits for a person is the amber node, unless a
+    // sub-step already says who it waits for (the amber ring of "PR review"): the node then stays the current one.
     const word = stageWord(s);
-    return h('li', { class: `stage ${s.person ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
+    const ringed = (s.subSteps || []).some(x => x.state === 'waiting');
+    return h('li', { class: `stage ${s.person && !ringed ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
       h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
       h('div', { class: 'stage-name' }, s.step),
-      // The model line sits in the header, above the dot line, in every column (empty when no model ran), so the chips of all columns start on one line.
-      // A stage whose chips name their own model (#495) leaves it empty: each chip then says which model ran it.
-      (() => {
-        const own = (s.subSteps || []).some(x => x.model);
-        const text = own ? '' : stageModelText(models, s.step);
-        return h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: text ? stageModelTitle(models, s.step) : null }, text);
-      })(),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       list);
   }));
   return ol;
+}
+
+/**
+ * The chips of one attempt cut into the parts the page draws: the chips of a review round (the server gives them a `group`,
+ * only when the review ran more than once) as one part with its verdict and how it ended, the rest as plain parts, in order.
+ */
+export function roundParts(chips) {
+  const parts = [];
+  for (const x of chips || []) {
+    const round = Number.isInteger(x.group) ? x.group : null;
+    let part = parts[parts.length - 1];
+    if (!part || part.round !== round) parts.push(part = { round, chips: [], verdict: null, state: 'done' });
+    part.chips.push(x);
+    if (x.verdict) part.verdict = x.verdict;
+  }
+  for (const p of parts) {
+    const has = state => p.chips.some(x => x.state === state);
+    p.state = has('current') ? 'current' : has('problem') ? 'problem' : has('paused') ? 'paused' : 'done';
+  }
+  return parts;
 }
 
 const ATTEMPT_SUFFIX = /^(.*?)\s*\(attempt (\d+)\)$/;
@@ -502,8 +526,8 @@ export function attemptGroups(subSteps) {
     if (at !== null) current = Math.max(current, at);
     let g = groups[groups.length - 1];
     if (!g || g.attempt !== current) groups.push(g = { attempt: current, byBase: new Map() });
-    // A chip with a label of its own (a review round, a fix round: #495) is a sub-step of its own, not a repeat of one of the same name.
-    g.byBase.set(x.label ? `${base}\u0000${x.label}` : base, { ...x, base, attempt: current });
+    // A chip with a label of its own (a fix round: #495) or of another review round is a sub-step of its own, not a repeat.
+    g.byBase.set([base, x.label || '', Number.isInteger(x.group) ? x.group : ''].join('\u0000'), { ...x, base, attempt: current });
   }
   return groups.map((g, i) => {
     const all = [...g.byBase.values()];
@@ -1067,7 +1091,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     bar,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(log, note),
-      stepper(stages, steps && steps.models, stepReason(model), { key, taskId: item.id }, steps && steps.visibleStages),
+      stepper(stages, stepReason(model), { key, taskId: item.id }, steps && steps.visibleStages),
       pipelineEmpty(item, steps, jobs, readOnly),
       questionsBlock(steps && steps.questions, null, { key, taskId: item.id, onChanged: reload, openInBar: !!question || needsAnswer(item, c) }),
       jobsSection(key, jobsForTask(jobs, item.id), reload),

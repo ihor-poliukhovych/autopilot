@@ -602,7 +602,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             AppendLog(log, build);
             if (!build.Succeeded)
             {
-                ReportHead(label, GateCheckLog.Compile, false);
+                ReportHead(label, GateCheckLog.Builds, false);
                 return new CheckoutRun(false, false, TrxCounts.None, build, null, config.Commands.Test);
             }
 
@@ -618,13 +618,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                     AppendLog(log, extraBuild);
                     if (!extraBuild.Succeeded)
                     {
-                        ReportHead(label, GateCheckLog.Compile, false);
+                        ReportHead(label, GateCheckLog.Builds, false);
                         return new CheckoutRun(false, false, TrxCounts.None, extraBuild, null, config.Commands.Test);
                     }
                 }
             }
 
-            ReportHead(label, GateCheckLog.Compile, true);
+            ReportHead(label, GateCheckLog.Builds, true);
 
             // A fresh results folder that only the harness knows, outside every worktree: only TRX files
             // this run wrote are counted. Console text is never used for counting.

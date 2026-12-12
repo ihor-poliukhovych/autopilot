@@ -41,7 +41,7 @@ task's attempt.
 
 The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the selected task (D-031):
 
-- **Log**: one collapsible block per step (Triage, Spec, Build, Review, Approve, Merge) with its time range. A
+- **Log**: one collapsible block per step (Intake, Spec, Build, Gate, Merge) with its time range. A
   second attempt starts new blocks; the newest block is open, and so is a block with a failed line (marked red).
   Long logs scroll inside the block.
 - **Cost**: the total at the top, the token sums (in, out, cache), one row per step (name, start, amount,
@@ -51,14 +51,21 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
 
 ## Live sub-steps in the stepper
 
-The steps read also returns `stages` and `live` (D-032). Chips per step: Triage: Triage; Spec: Spec; Build:
-Red test, Fix (Code without a Red test), Green test, Conflicts, each with its review `round`; Review: Needs fix or Approved
-per round; Approve: Compile, Tests, Security (full), Size, Paths, Draft PR; Merge: Pool branch, Recheck (full), Merged. Only the
-chips the project's pipeline runs are listed (see docs/VOCABULARY.md). A stored
-step sets done, problem or current (while it runs) and the time; "(attempt N)" marks a retry. Without stored
-steps the pool slot's stage (`PoolStages`) lights its chip and the earlier ones count as done. Verify has the
-chips dev and prod, which follow the `verified:dev` and `verified:prod` labels. The current chip pulses; while one is current the panel
-refreshes every 4 seconds.
+The steps read also returns `stages` and `live` (D-032, ADR 0158). Chips per step: Intake: Triage; Spec: Spec; Build:
+Red test, Fix (Code without a Red test), Green test, Conflicts, Review, 2nd opinion (only when it ran); Gate (id
+`approve`): Builds, Tests pass, Scope, Security (full), Evidence; Merge: Draft PR ("PR <id>"), PR review, Merged, or
+Pool branch, Recheck (full), Merged for a task the pool merges; Review guide when it ran. Only the chips the project's
+pipeline runs are listed (see docs/VOCABULARY.md). A stored step sets done, problem or current (while it runs) and the
+time; "(attempt N)" marks a retry. Without stored steps the pool slot's stage (`PoolStages`) lights its chip and the
+earlier ones count as done. Verify has the chips dev and prod, which follow the `verified:dev` and `verified:prod`
+labels. The current chip pulses; while one is current the panel refreshes every 4 seconds.
+
+- **Who did it** (`by`): a badge at the chip's right end, the family of the model the step's run stored (OPUS, SONNET),
+  CODE for a step of the harness, HUMAN for "PR review". A run that stored no model has no badge.
+- **Review rounds**: one round is one "Review" chip. Two or more are groups "Round N" (`group`, `verdict`), each with
+  the fix round after it; only the latest is open. Attempts of Build are groups "Attempt N" around them.
+- **Gate checks** (`rules`): each chip's hover lists the rules of docs/GATE.md it covers; a failed one names the failed
+  rule, from `gate-checks.txt` of the run folder.
 
 ## Answering a question in the panel
 

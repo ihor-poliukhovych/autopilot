@@ -10,8 +10,8 @@ public sealed class TaskStepStripTests
     private const string Setup = """
         const { renderTable, treeRows } = await import('./tasks-table.js');
         const tr = await import('./task-row.js');
-        const names = ['Intake', 'Triage', 'Spec', 'Build', 'Review', 'Approve', 'Merge', 'Verify', 'Done'];
-        const dots = (...states) => names.map((step, i) => ({ step, id: step.toLowerCase(), state: states[i] || 'pending' }));
+        const names = ['Intake', 'Spec', 'Build', 'Gate', 'Merge', 'Verify', 'Done'];
+        const dots = (...states) => names.map((step, i) => ({ step, id: step === 'Gate' ? 'approve' : step.toLowerCase(), state: states[i] || 'pending' }));
         const draw = (card, narrow) => {
           const tree = [{ id: 7, title: 'Task seven', counts: null, status: 'x', children: [] }];
           const byId = { 7: { id: '7', title: 'Task seven', labels: [], lastRun: null } };
@@ -26,7 +26,7 @@ public sealed class TaskStepStripTests
     public void The_wide_list_shows_step_dots_joined_by_a_line_with_no_numbers_and_the_step_name_as_a_tooltip()
     {
         var r = Run(Setup + """
-            const box = draw({ dots: dots('done', 'done', 'done', 'done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft',
+            const box = draw({ dots: dots('done', 'done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft',
               status: { text: 'Draft waits for you', tone: 'wait', pill: 'Review draft' } }, false);
             const sd = find(box, e => has(e, 'sd'))[0];
             console.log(JSON.stringify({
@@ -37,9 +37,9 @@ public sealed class TaskStepStripTests
             """);
         if (r is not { } v) return;
         var dots = v.GetProperty("dots").EnumerateArray().Select(x => x.GetString()!).ToArray();
-        Assert.Equal(["Intake · passed|done", "Triage · passed|done", "Spec · passed|done", "Build · passed|done", "Review · passed|done",
-            "Approve · passed|done", "Merge · needs a person|wait", "Verify · waiting|none", "Done · waiting|none"], dots);
-        Assert.Equal(["sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l", "sd-l"],v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Intake · passed|done", "Spec · passed|done", "Build · passed|done",
+            "Gate · passed|done", "Merge · needs a person|wait", "Verify · waiting|none", "Done · waiting|none"], dots);
+        Assert.Equal(["sd-l done", "sd-l done", "sd-l done", "sd-l done", "sd-l", "sd-l"],v.GetProperty("lines").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal("", v.GetProperty("text").GetString());
         Assert.Equal(0, v.GetProperty("oldStrip").GetInt32());
     }
@@ -62,23 +62,23 @@ public sealed class TaskStepStripTests
         var r = Run(Setup + """
             const { stepLabel } = await import('./pipeline-list.js');
             const ids = box => find(box, e => has(e, 'sd-d')).map(e => e.attrs['data-id']);
-            const simple = ['intake', 'triage', 'build', 'review', 'approve', 'merge', 'done'];
-            const build = dots('done', 'done', 'pending', 'current');
+            const simple = ['intake', 'build', 'approve', 'merge', 'done'];
+            const build = dots('done', 'pending', 'current');
             const a = ids(draw({ dots: build, visibleSteps: simple }, false));
             const b = ids(draw({ dots: build, stages: simple.map(id => ({ id })) }, false));
             const hid = ids(draw({ dots: build.map(d => d.id === 'spec' ? { ...d, hidden: true } : d) }, false));
-            const q = { dots: dots('done', 'problem'), actionDue: true, actionLabel: 'Answer', visibleSteps: simple };
-            const qs = find(draw(q, false), e => has(e, 'sd-d'))[1].attrs;
-            const real = { dots: dots('done', 'done', 'done', 'problem'), actionDue: false };
+            const q = { dots: dots('problem'), actionDue: true, actionLabel: 'Answer', visibleSteps: simple };
+            const qs = find(draw(q, false), e => has(e, 'sd-d'))[0].attrs;
+            const real = { dots: dots('done', 'done', 'problem'), actionDue: false };
             console.log(JSON.stringify({ a, b, hid, qs: qs['data-state'] + '|' + qs.title, qPill: tr.nextPill(q), qLabel: stepLabel(q).cls,
-              realState: find(draw(real, false), e => has(e, 'sd-d'))[3].attrs['data-state'], realPill: tr.nextPill(real) }));
+              realState: find(draw(real, false), e => has(e, 'sd-d'))[2].attrs['data-state'], realPill: tr.nextPill(real) }));
             """);
         if (r is not { } v) return;
-        string[] simple = ["intake", "triage", "build", "review", "approve", "merge", "done"];
+        string[] simple = ["intake", "build", "approve", "merge", "done"];
         Assert.Equal(simple, v.GetProperty("a").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(simple, v.GetProperty("b").EnumerateArray().Select(x => x.GetString()));
         Assert.DoesNotContain("spec", v.GetProperty("hid").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal("wait|Triage · needs a person", v.GetProperty("qs").GetString());
+        Assert.Equal("wait|Intake · needs a person", v.GetProperty("qs").GetString());
         Assert.Equal("Answer the question", v.GetProperty("qPill").GetProperty("text").GetString());
         Assert.Equal("am", v.GetProperty("qPill").GetProperty("tone").GetString());
         Assert.Equal("hold", v.GetProperty("qLabel").GetString());
@@ -152,7 +152,7 @@ public sealed class TaskStepStripTests
             console.log(JSON.stringify({
               running: pill({ dots: dots('done', 'done', 'current') }, { id: 1 }),
               draft: pill({ dots: dots('done', 'done', 'done', 'current'), actionDue: true, actionLabel: 'Review draft' }),
-              failed: pill({ dots: dots('done', 'problem'), actionDue: true, actionLabel: 'Answer' }),
+              failed: pill({ dots: dots('problem'), actionDue: true, actionLabel: 'Answer' }),
               parked: pill({ dots: dots('done', 'done', 'current'), status: { text: 'Parked: waits for #568' } }),
               queue: pill({ dots: dots('done', 'done') }, null, { inPool: true }),
               none: pill({ dots: dots('done', 'done') }),

@@ -7,18 +7,18 @@ public sealed record DisplaySubStep(string Id, string Name);
 public sealed record DisplayStep(string Id, string Name, IReadOnlyList<DisplaySubStep> SubSteps);
 
 /// <summary>
-/// The one list of the steps a person sees, in order: Intake, Triage, Spec, Build, Review, Approve, Merge, Verify, Done
-/// (ADR 0095, task 635). The Web, the UI scripts and the docs read the names from here. The runner's own ids use the same
-/// words (issue 429); this layer also reads the older names that can still arrive from saved filters and addresses: Start,
-/// Qualify, Implement, Verify dev and Verify prod. <see cref="IdOf"/> reads such a name as the new step.
+/// The one list of the steps a person sees, in order: Intake, Spec, Build, Gate, Merge, Verify, Done (ADR 0095, task 635;
+/// ADR 0158). Spec and Verify show only in a project that runs them, so a pipeline usually has five steps. Triage is a
+/// sub-step of Intake and Review one of Build. The Gate keeps the id <c>approve</c>. The Web, the UI scripts and the docs
+/// read the names from here. This layer also reads the older names that can still arrive from saved filters and addresses:
+/// Start, Qualify, Triage, Implement, Review, Approve, Verify dev and Verify prod. <see cref="IdOf"/> reads such a name
+/// as the step it is now.
 /// </summary>
 public static class PipelineDisplaySteps
 {
     public const string Intake = "intake";
-    public const string Triage = "triage";
     public const string Spec = "spec";
     public const string Build = "build";
-    public const string Review = "review";
     public const string Approve = "approve";
     public const string Merge = "merge";
     public const string Verify = "verify";
@@ -32,11 +32,9 @@ public static class PipelineDisplaySteps
     public static readonly IReadOnlyList<DisplayStep> All =
     [
         new(Intake, "Intake", []),
-        new(Triage, "Triage", []),
         new(Spec, "Spec", []),
         new(Build, "Build", []),
-        new(Review, "Review", []),
-        new(Approve, "Approve", []),
+        new(Approve, "Gate", []),
         new(Merge, "Merge", []),
         new(Verify, "Verify", [new DisplaySubStep(Dev, "dev"), new DisplaySubStep(Prod, "prod")]),
         new(Done, "Done", []),
@@ -58,14 +56,12 @@ public static class PipelineDisplaySteps
             map[step.Name] = step.Id;
         }
 
-        string[] intake = ["start"];
-        string[] triage = ["qualify"];
-        string[] build = ["implement", "code", "builder", "setup", "red-test", "red test", "goal-check", "goal check", "conflicts"];
-        string[] review = ["reviewer", "second-opinion", "second opinion"];
-        string[] approve = ["gate", "approve-wait", "draft-pr"];
-        string[] merge = ["waiting to merge", "merging", "pool-branch", "recheck"];
+        string[] intake = ["start", "triage", "qualify"];
+        string[] build = ["implement", "code", "builder", "setup", "red-test", "red test", "goal-check", "goal check", "conflicts", "review", "reviewer", "second-opinion", "second opinion"];
+        string[] approve = ["gate", "approve", "approve-wait"];
+        string[] merge = ["draft-pr", "review-guide", "waiting to merge", "merging", "pool-branch", "recheck"];
         string[] verify = ["verify dev", "verify prod"];
-        foreach (var (id, names) in new (string, string[])[] { (Intake, intake), (Triage, triage), (Build, build), (Review, review), (Approve, approve), (Merge, merge), (Verify, verify) })
+        foreach (var (id, names) in new (string, string[])[] { (Intake, intake), (Build, build), (Approve, approve), (Merge, merge), (Verify, verify) })
         {
             foreach (var name in names)
             {
@@ -85,7 +81,7 @@ public static class PipelineDisplaySteps
 
     /// <summary>
     /// The id of the step an old or a runner name stands for, ignoring case; null for a name nobody knows. A pool slot's
-    /// stage with a tail reads by its first words: "build, slice 2 of 4: title" is Build and "review round 2" is Review.
+    /// stage with a tail reads by its first words: "build, slice 2 of 4: title" and "review round 2" are Build.
     /// </summary>
     public static string? IdOf(string? name)
     {
@@ -105,7 +101,7 @@ public static class PipelineDisplaySteps
             return Build;
         }
 
-        return text.StartsWith("review round ", StringComparison.OrdinalIgnoreCase) ? Review : null;
+        return text.StartsWith("review round ", StringComparison.OrdinalIgnoreCase) ? Build : null;
     }
 
     /// <summary>The display name an old or a runner name is shown under, or null for an unknown name.</summary>

@@ -174,7 +174,7 @@ public static class KnowledgeSystemPages
         {
             foreach (var step in stage.Steps)
             {
-                sb.AppendLine($"| {Cell(PipelineDisplaySteps.NameFor(stage.Id) ?? stage.Name)} | {Cell(step.Name)} | {Cell(MayChange(step.Id, config))} |");
+                sb.AppendLine($"| {Cell(PipelineDisplaySteps.NameFor(step.Id) ?? PipelineDisplaySteps.NameFor(stage.Id) ?? stage.Name)} | {Cell(step.Name)} | {Cell(MayChange(step.Id, config))} |");
             }
         }
 
