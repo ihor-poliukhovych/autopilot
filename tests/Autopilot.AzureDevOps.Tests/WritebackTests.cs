@@ -49,6 +49,30 @@ public class WritebackTests
         Assert.Single(handler.Requests, r => r.Method == HttpMethod.Post && r.Uri.AbsolutePath.EndsWith("/comments", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("autopilot; backend; autopilot:needs-human", TriageLabel.AgentReady, "autopilot; backend; autopilot:agent-ready")]
+    [InlineData("autopilot:agent-ready; ui; Autopilot:Needs-Human", TriageLabel.NeedsHuman, "ui; autopilot:needs-human")]
+    [InlineData("autopilot:blocked; autopilot; autopilot:needs-human", TriageLabel.AgentReady, "autopilot; autopilot:agent-ready")]
+    [InlineData("", TriageLabel.AgentReady, "autopilot:agent-ready")]
+    public async Task A_new_verdict_replaces_the_old_triage_tag_on_the_work_item(string before, TriageLabel label, string after)
+    {
+        var handler = Handler(Batch(tags: before));
+
+        await Writeback(handler).RecordTriageAsync(42, Ready with { Label = label }, default);
+
+        var op = Patch(handler).Single(o => o.GetProperty("path").GetString() == "/fields/System.Tags");
+        Assert.Equal(after, string.Join("; ", TagsAfter(before, op)));
+    }
+
+    /// <summary>What Azure DevOps keeps: "add" on System.Tags merges with the tags there, "replace" overwrites them.</summary>
+    private static IEnumerable<string> TagsAfter(string before, JsonElement op)
+    {
+        var sent = AzureDevOpsWorkItemSource.SplitTags(op.GetProperty("value").GetString());
+        return op.GetProperty("op").GetString() == "replace"
+            ? sent
+            : AzureDevOpsWorkItemSource.SplitTags(before).Union(sent, StringComparer.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public async Task A_detailed_description_is_a_section_of_the_comment_and_never_goes_into_the_description()
     {
