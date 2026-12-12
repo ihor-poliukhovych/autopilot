@@ -222,11 +222,16 @@ public static class PipelineRunView
     private static PipelineLogLine Line(AgentRunRecord run, string? logDir, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
     {
         var paused = run.StoppedByUsageLimit;
-        var state = run.Running ? "running" : run.Skipped ? DotState.Skipped : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
+        var state = run.Running ? "running" : run.Stopped ? DotState.Stopped : run.Skipped ? DotState.Skipped : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
         var parts = new List<string>();
         if (paused)
         {
             parts.Add(Autopilot.Core.Evals.UsageLimit.PausedText(ResetOf(run, pause, zone), zone));
+        }
+
+        if (run.Stopped)
+        {
+            parts.Add(run.Details ?? DotState.Stopped);
         }
 
         if (run.EndedAt is { } end && !run.Skipped)
