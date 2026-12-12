@@ -8,7 +8,7 @@ Thanks for helping. This page is short on purpose.
 2. Branch from `main`: `feat/<topic>`, `fix/<topic>`, `docs/<topic>`.
 3. Keep a change focused: one idea per pull request.
 4. Run `dotnet build` and `dotnet test` before you push. While you work, `dotnet test --filter "Category!=E2E"`
-   leaves out the slow end-to-end classes; run everything before you push, because pull request checks run the fast tests (`Category!=E2E`) and the full suite runs nightly (ADR 0159). Tests
+   leaves out the slow end-to-end classes; run everything before you push, because pull request checks run the fast tests (`Category!=E2E`) and the full suite runs nightly (ADR 0160). Tests
    follow [docs/TESTING.md](docs/TESTING.md): they never assert elapsed time and never wait on a sleep.
    Every test project gets a temporary `AUTOPILOT_WORKSPACE` (`tests/Shared/TestWorkspaceIsolation.cs`), so tests never open
    the workspace in your user profile (ADR 0100). When you run the CLI from a branch by hand, set `AUTOPILOT_WORKSPACE` to a
@@ -93,7 +93,7 @@ git config commit.template .gitmessage
 
 ## Nightly tests
 
-Pull requests and pushes to `main` build and run the fast tests, `Category!=E2E` (Windows and Ubuntu; ADR 0159). The full test suite runs every night at 02:00 UTC
+Pull requests and pushes to `main` build and run the fast tests, `Category!=E2E` (Windows and Ubuntu; ADR 0160). The full test suite runs every night at 02:00 UTC
 on `main` on Windows, Ubuntu and macOS, and on demand with "Run workflow" on the Build and test workflow. Results are
 on the Actions tab (workflow "Build and test", jobs `test (...)`; the TRX files are attached to the run for 14 days).
 

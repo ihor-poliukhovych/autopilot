@@ -1,5 +1,5 @@
 name: Build and test
-# Pull requests and pushes to main build and run the fast tests (no `Category=E2E` class; ADR 0159). The full test suite
+# Pull requests and pushes to main build and run the fast tests (no `Category=E2E` class; ADR 0160). The full test suite
 # runs every night on main and on demand; a red night opens or updates an issue labelled `tests-red` (see CONTRIBUTING.md).
 on:
   pull_request:
