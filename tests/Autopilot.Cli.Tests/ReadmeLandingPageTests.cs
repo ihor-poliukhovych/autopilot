@@ -15,13 +15,20 @@ public sealed class ReadmeLandingPageTests
         var agents = readme.IndexOf("## For agents using this repository", StringComparison.Ordinal);
         Assert.True(agents > 0);
         var top = readme[..agents];
+        var overview = ReadmeAgentSectionTests.DocText("OVERVIEW.md");
 
         foreach (var step in PipelineSteps.Steps.Where(s => s != "Done"))
         {
-            Assert.Contains($"**{step}**", top);
+            Assert.Contains($"**{step}**", overview);
+            Assert.Contains(step, top);
         }
 
-        foreach (var word in new[] { "Spec", "mockup", "slice", "review", "gate", "Autopilot mode", "Try it in 5 minutes" })
+        foreach (var word in new[] { "Spec", "mockup", "slice", "review", "gate" })
+        {
+            Assert.Contains(word, overview, StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (var word in new[] { "gate", "Autopilot mode", "Try it in 5 minutes", "off by default", "A person merges", "Claude subscription", ".NET 10" })
         {
             Assert.Contains(word, top, StringComparison.OrdinalIgnoreCase);
         }
@@ -30,7 +37,7 @@ public sealed class ReadmeLandingPageTests
     [Fact]
     public void Landing_page_names_every_page_of_the_ui()
     {
-        var top = ReadmeAgentSectionTests.Section(ReadmeAgentSectionTests.ReadmeText(), "## The pages");
+        var top = ReadmeAgentSectionTests.Section(ReadmeAgentSectionTests.DocText("OVERVIEW.md"), "## The pages");
         foreach (var page in new[] { "Inbox", "Tasks", "Pipeline", "Pool", "Knowledge", "Settings" })
         {
             Assert.Contains($"| **{page}** |", top);
@@ -42,7 +49,7 @@ public sealed class ReadmeLandingPageTests
     {
         var json = File.ReadAllText(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), "src", "Autopilot.Core", "Prompts", "models.json"));
         var defaults = JsonDocument.Parse(json).RootElement.GetProperty("defaults");
-        var section = ReadmeAgentSectionTests.Section(ReadmeAgentSectionTests.ReadmeText(), "## Models per role");
+        var section = ReadmeAgentSectionTests.Section(ReadmeAgentSectionTests.DocText("OVERVIEW.md"), "## Models per role");
 
         foreach (var (role, label) in new[] { ("triage", "Triage"), ("master", "Pool master"), ("implementer", "Implementer"), ("reviewer", "Reviewer") })
         {
@@ -59,18 +66,21 @@ public sealed class ReadmeLandingPageTests
         var simple = Autopilot.Core.Pipeline.PipelineRegistry.Get(Autopilot.Core.Pipeline.PipelineRegistry.DefaultId);
         var review = simple.Stages.Single(s => s.Id == "review").Steps.Single();
         Assert.Equal("2", review.Parameters["rounds"]);
-        Assert.Contains("up to two review rounds", ReadmeAgentSectionTests.ReadmeText());
+        Assert.Contains("up to two review rounds", ReadmeAgentSectionTests.DocText("OVERVIEW.md"));
     }
 
     [Fact]
     public void Every_image_the_readme_shows_exists_in_the_repository()
     {
-        var readme = ReadmeAgentSectionTests.ReadmeText();
-        var images = System.Text.RegularExpressions.Regex.Matches(readme, @"\]\((docs/images/[^)\s]+)\)").Select(m => m.Groups[1].Value).Distinct().ToList();
-        Assert.True(images.Count >= 11, "The README gallery shows the five pages in two themes and a phone screenshot.");
-        foreach (var image in images)
+        var images = new List<string>();
+        images.AddRange(System.Text.RegularExpressions.Regex.Matches(ReadmeAgentSectionTests.ReadmeText(), @"\]\((docs/images/[^)\s]+)\)").Select(m => m.Groups[1].Value));
+        var gallery = System.Text.RegularExpressions.Regex.Matches(ReadmeAgentSectionTests.DocText("UI.md"), @"\]\((images/readme-[^)\s]+)\)").Select(m => "docs/" + m.Groups[1].Value).Distinct().ToList();
+        Assert.True(gallery.Count >= 11, "The screenshots section of docs/UI.md shows the five pages in two themes and a phone screenshot.");
+        images.AddRange(gallery);
+        Assert.NotEmpty(images);
+        foreach (var image in images.Distinct())
         {
-            Assert.True(File.Exists(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), image)), $"README.md shows {image}, which does not exist.");
+            Assert.True(File.Exists(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), image)), $"{image} is shown in the README or docs/UI.md and does not exist.");
         }
     }
 }

@@ -25,8 +25,7 @@ public sealed class ReadmeAgentSectionTests
     [Fact]
     public void Readme_reporting_section_names_the_templates_and_what_to_include()
     {
-        var readme = ReadmeText();
-        var section = Section(readme, "## Reporting a problem or an idea");
+        var section = Section(DocText("REPORTING.md"), "## Reporting a problem or an idea");
         foreach (var template in new[] { "bug_report.yml", "feature_request.yml", "autopilot --version", "/api/state", "Feedback button" })
         {
             Assert.Contains(template, section);
@@ -39,7 +38,7 @@ public sealed class ReadmeAgentSectionTests
     [Fact]
     public void Readme_mcp_section_lists_every_tool_of_both_servers_and_nothing_else()
     {
-        var section = Section(ReadmeText(), "## The MCP server");
+        var section = Section(DocText("MCP.md"), "## The MCP server");
         foreach (var tool in DiagnosticsMcp.ToolNames.Concat(AzureDevOpsMcpServer.ToolNames))
         {
             Assert.Contains($"| `{tool}` |", section);
@@ -62,6 +61,8 @@ public sealed class ReadmeAgentSectionTests
         Assert.Contains("do not edit Autopilot's source", text, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("CONTRIBUTING.md", text);
     }
+
+    internal static string DocText(string file) => File.ReadAllText(Path.Combine(RepoRoot(), "docs", file));
 
     internal static string ReadmeText() => File.ReadAllText(Path.Combine(RepoRoot(), "README.md"));
 

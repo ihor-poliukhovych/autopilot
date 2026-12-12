@@ -678,3 +678,45 @@ autopilot schedule set | show | remove | catch-up
   per-task lock is taken by the pool.
 - The final PR is opened with `gh` (GitHub). For Azure DevOps, open it from the pushed integration
   branch yourself.
+
+## A configuration example
+
+`autopilot pipelines list` prints the pipeline a project's `pipeline` setting picks (here the default,
+`simple`; the other one is `full`):
+
+```text
+simple  Simple
+  Triage the item, run the builder once, review the change (a second build round and review when the reviewer asks for changes), approve it with the gate (build and tests) and publish a draft pull request. The default.
+  steps: triage > spec > code > goal-check > review > approve > draft-pr
+```
+
+An excerpt of `.autopilot/autopilot.json` (the file is merged over the defaults, so only what you change
+is needed; the full list of settings is in [POOL.md](POOL.md)):
+
+```json
+{
+  "pipeline": "simple",
+  "pool": {
+    "onFailure": {
+      "steps": {
+        "testFailure": { "retries": 2 }
+      }
+    }
+  },
+  "roles": {
+    "implementer": { "timeoutMinutes": 90 }
+  }
+}
+```
+
+- `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`). `full` writes a failing test first, reviews in two deep rounds, runs the security detectors in the gate and hands the published branch to the pool merge and its check ([ADR 0152](adr/0152-the-full-pipeline-runs-two-review-rounds-security-detectors-and-hands-off-to-the-pool-merge.md)).
+- `verify.environments`: the environments a person verifies after a merge, `["dev"]`, `["prod"]` or both (labels `verified:dev`, `verified:prod`).
+  The Pipeline stepper shows a Verify stage only for these; the default `[]` means no Verify stage.
+- `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,
+  `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`); `retries` is 0 to 3 and
+  `waitMinutes`, at least 1, is how long the pool pauses when no reset time is known. A kind without a row uses
+  `pool.onFailure.retries`. `helperFailure` (a master or triage run without an answer) and `transientLock` (a file in
+  use or a git lock) default to 2 tries after a short pause that never use the task's retries;
+  `pool.onFailure.maxHelperPauses` (default 3) caps the pool pauses in a row one task's failing master may cause.
+- `roles.<role>.timeoutMinutes`: how long one agent run of the role may take, 1 to 1440 minutes; the default is
+  60 for the implementer and 30 for the other roles.
