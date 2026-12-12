@@ -131,3 +131,19 @@ remote of your own clone.
 - Updating without a click (out of scope on purpose).
 - Installing on a computer where `dotnet` or `git` is missing (see [GETTING-STARTED.md](GETTING-STARTED.md)).
 - Not tested on a real machine here: the GitHub calls, macOS and Linux, and the Windows script run end to end.
+
+## Upgrading
+
+```powershell
+autopilot update                               # git pull, dotnet pack and dotnet tool update in your clone
+# or by hand, in your clone:
+dotnet pack src/Autopilot.Cli -c Release -o artifacts
+dotnet tool update --global Autopilot --add-source artifacts
+```
+
+The workspace database is upgraded by the newest Autopilot that opens it, and an older one refuses to
+touch it. If a command stops with *"The workspace database <path> has migration N ('name'), which this build of Autopilot
+does not have."*, an old global tool is running against a database that a newer build
+(for example the web UI or the pool from your clone) already upgraded. Update the global tool as above and
+run the command again; nothing in the database needs repairing. Pause the pool and wait before an update
+(see [Restarting the pool or the site](POOL.md#restarting-the-pool-or-the-site)).

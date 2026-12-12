@@ -5,15 +5,17 @@ using Autopilot.Core.Pipeline;
 
 namespace Autopilot.Cli.Tests;
 
-/// <summary>The README sections "Survives a restart", "Upgrading" and "A configuration example" must match the code.</summary>
+/// <summary>The doc sections "Survives a restart" (SAFETY.md), "Upgrading" (UPDATE.md) and "A configuration example" (POOL.md) must match the code.</summary>
 public sealed class ReadmeRestartAndConfigTests
 {
-    private static string Readme => ReadmeAgentSectionTests.ReadmeText();
+    private static string Safety => ReadmeAgentSectionTests.DocText("SAFETY.md");
+    private static string Pool => ReadmeAgentSectionTests.DocText("POOL.md");
+    private static string Update => ReadmeAgentSectionTests.DocText("UPDATE.md");
 
     [Fact]
     public void Survives_a_restart_sits_next_to_the_limits_section_and_covers_every_case()
     {
-        var readme = Readme;
+        var readme = Safety;
         var limits = readme.IndexOf("## Limits are enforced, not requested", StringComparison.Ordinal);
         var restart = readme.IndexOf("## Survives a restart", StringComparison.Ordinal);
         Assert.True(limits >= 0 && restart > limits);
@@ -32,16 +34,16 @@ public sealed class ReadmeRestartAndConfigTests
     [Fact]
     public void Every_claim_in_Survives_a_restart_links_to_a_decision_or_a_docs_file()
     {
-        var section = ReadmeAgentSectionTests.Section(Readme, "## Survives a restart");
+        var section = ReadmeAgentSectionTests.Section(Safety, "## Survives a restart");
         var items = Regex.Split(section, @"\n(?=- \*\*)").Skip(1);
         foreach (var item in items)
         {
-            Assert.Matches(@"\]\((docs/[^)]+|DECISIONS\.md)\)", item);
+            Assert.Matches(@"\]\((\.\./DECISIONS\.md|[A-Z-]+\.md[^)]*)\)", item);
         }
 
         foreach (var id in new[] { "D-041", "D-059", "D-062", "D-063", "D-065" })
         {
-            Assert.Contains($"[{id}](DECISIONS.md)", section);
+            Assert.Contains($"[{id}](../DECISIONS.md)", section);
             Assert.Contains($"## {id} ", File.ReadAllText(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), "DECISIONS.md")));
         }
     }
@@ -52,7 +54,7 @@ public sealed class ReadmeRestartAndConfigTests
         Assert.Equal(TimeSpan.FromMinutes(3), Autopilot.Core.Pool.PoolStateStore.DefaultStaleAfter);
         Assert.Equal(TimeSpan.FromSeconds(30), new Autopilot.Core.Pool.PoolRunOptions().HeartbeatInterval);
         Assert.True(new PoolRetryConfig().Continue);
-        var section = ReadmeAgentSectionTests.Section(Readme, "## Survives a restart");
+        var section = ReadmeAgentSectionTests.Section(Safety, "## Survives a restart");
         Assert.Contains("every 30 seconds", section);
         Assert.Contains("3 minutes", section);
     }
@@ -60,7 +62,7 @@ public sealed class ReadmeRestartAndConfigTests
     [Fact]
     public void Upgrading_block_quotes_the_real_workspace_error()
     {
-        var upgrading = ReadmeAgentSectionTests.Section(Readme, "### Upgrading");
+        var upgrading = ReadmeAgentSectionTests.Section(Update, "## Upgrading");
         Assert.Contains("autopilot update", upgrading);
         Assert.Contains("dotnet tool update", upgrading);
         var source = File.ReadAllText(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), "src", "Autopilot.Core", "Workspace", "Workspace.cs"));
@@ -81,7 +83,7 @@ public sealed class ReadmeRestartAndConfigTests
     [Fact]
     public void Configuration_example_shows_the_real_pipelines_output()
     {
-        var section = ReadmeAgentSectionTests.Section(Readme, "## A configuration example");
+        var section = ReadmeAgentSectionTests.Section(Pool, "## A configuration example");
         var expected = PipelinesCommand.RenderList([PipelineRegistry.Get(PipelineRegistry.Simple)]);
         Assert.Contains(expected.Replace("\r\n", "\n"), section.Replace("\r\n", "\n"));
     }
@@ -90,13 +92,18 @@ public sealed class ReadmeRestartAndConfigTests
     public void Relative_links_in_the_new_sections_point_to_files_and_headings_that_exist()
     {
         var root = ReadmeAgentSectionTests.RepoRoot();
-        var text = string.Join("\n", new[] { "### Upgrading", "## Survives a restart", "## A configuration example" }
-            .Select(h => ReadmeAgentSectionTests.Section(Readme, h)));
+        var docs = Path.Combine(root, "docs");
+        var text = string.Join("\n", new[]
+        {
+            ReadmeAgentSectionTests.Section(Update, "## Upgrading"),
+            ReadmeAgentSectionTests.Section(Safety, "## Survives a restart"),
+            ReadmeAgentSectionTests.Section(Pool, "## A configuration example"),
+        });
         var links = Regex.Matches(text, @"\]\(((?!https?:)[^)\s#]+)(#[^)\s]+)?\)").Select(m => (m.Groups[1].Value, m.Groups[2].Value)).Distinct().ToList();
         Assert.NotEmpty(links);
         foreach (var (file, anchor) in links)
         {
-            var path = Path.Combine(root, file);
+            var path = Path.GetFullPath(Path.Combine(docs, file));
             Assert.True(File.Exists(path), $"{file} does not exist.");
             if (anchor.Length > 0)
             {
@@ -115,7 +122,7 @@ public sealed class ReadmeRestartAndConfigTests
 
     private static string ExcerptJson()
     {
-        var section = ReadmeAgentSectionTests.Section(Readme, "## A configuration example");
+        var section = ReadmeAgentSectionTests.Section(Pool, "## A configuration example");
         var match = Regex.Match(section, "```json\\r?\\n(.*?)```", RegexOptions.Singleline);
         Assert.True(match.Success, "The configuration example has no json block.");
         return match.Groups[1].Value;

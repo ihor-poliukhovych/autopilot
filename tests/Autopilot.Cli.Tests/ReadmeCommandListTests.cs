@@ -1,7 +1,7 @@
 namespace Autopilot.Cli.Tests;
 
 /// <summary>
-/// The README's "Command list" section must name every command the CLI has, so the list cannot drift
+/// The "Command list" section of docs/COMMANDS.md (linked from the README) must name every command the CLI has, so the list cannot drift
 /// from the code. When this fails, the message prints the commands that are missing.
 /// </summary>
 public sealed class ReadmeCommandListTests
@@ -18,7 +18,7 @@ public sealed class ReadmeCommandListTests
         var missing = paths.Where(p => !section.Contains($"`{p}`", StringComparison.Ordinal)).ToList();
 
         Assert.True(missing.Count == 0,
-            "The README command list is missing these commands (add each as `autopilot ...` in the "
+            "The command list in docs/COMMANDS.md is missing these commands (add each as `autopilot ...` in the "
             + $"\"{SectionHeading}\" section):{Environment.NewLine}{string.Join(Environment.NewLine, missing)}");
     }
 
@@ -36,7 +36,7 @@ public sealed class ReadmeCommandListTests
 
         var unknown = listed.Where(p => !paths.Contains(p)).ToList();
         Assert.True(unknown.Count == 0,
-            $"The README command list names commands the CLI does not have:{Environment.NewLine}{string.Join(Environment.NewLine, unknown)}");
+            $"The command list in docs/COMMANDS.md names commands the CLI does not have:{Environment.NewLine}{string.Join(Environment.NewLine, unknown)}");
     }
 
     /// <summary>Runs <c>--help</c> through the public entry point for the root and for each command, depth first.</summary>
@@ -91,14 +91,14 @@ public sealed class ReadmeCommandListTests
 
     private static string CommandListSection()
     {
-        var readme = File.ReadAllText(Path.Combine(RepoRoot(), "README.md"));
+        var readme = File.ReadAllText(Path.Combine(RepoRoot(), "docs", "COMMANDS.md"));
         var start = readme.IndexOf(SectionHeading + "\n", StringComparison.Ordinal);
         if (start < 0)
         {
             start = readme.IndexOf(SectionHeading + "\r\n", StringComparison.Ordinal);
         }
 
-        Assert.True(start >= 0, $"README.md has no \"{SectionHeading}\" section.");
+        Assert.True(start >= 0, $"docs/COMMANDS.md has no \"{SectionHeading}\" section.");
         var body = start + SectionHeading.Length;
         var next = readme.IndexOf("\n## ", body, StringComparison.Ordinal);
         return next < 0 ? readme[body..] : readme[body..next];

@@ -261,3 +261,22 @@ The command line project supplies the parts the library cannot reference (the `d
 defaults for a folder, the tracker modules) through `ISetupChecker`, `IAzureDevOpsProbe` and
 `IWorkItemSourceFactory`. The pages are plain ES modules in `wwwroot/`, embedded in the assembly.
 There is no build step and no package manager.
+
+## Screenshots of the pages
+
+Taken from the running UI of Autopilot's own project (`autopilot ui`, headless Edge). Dark and light
+follow the system theme.
+
+| | Dark | Light |
+|---|---|---|
+| **Tasks** | ![Tasks, dark](images/readme-tasks-dark.png) | ![Tasks, light](images/readme-tasks-light.png) |
+| **Pipeline** | ![Pipeline, dark](images/readme-pipeline-dark.png) | ![Pipeline, light](images/readme-pipeline-light.png) |
+| **Pool** | ![Pool, dark](images/readme-pool-dark.png) | ![Pool, light](images/readme-pool-light.png) |
+| **A task** | ![A task, dark](images/readme-task-dark.png) | ![A task, light](images/readme-task-light.png) |
+| **Inbox** | ![Inbox, dark](images/readme-inbox-dark.png) | ![Inbox, light](images/readme-inbox-light.png) |
+
+On a phone-width screen:
+
+![Tasks at phone width, dark](images/readme-tasks-phone-dark.png)
+
+Details of every page: [UI.md](UI.md).

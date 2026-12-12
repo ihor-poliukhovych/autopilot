@@ -136,3 +136,34 @@ Run `autopilot eval --runs N` and put the pass rate, turns and tokens from its r
 
 The line only reports. No gate rule blocks a pull request for a missing eval; that can be added once the count
 of such changes merged without a run shows it is needed.
+
+## Results on the example project
+
+`autopilot eval` runs each case N times on a pinned snapshot of a project, with hidden
+acceptance tests the agent never sees, and reports pass rate, pass^N (every run
+passed), turns, tokens and time. The case format is above.
+
+Results on the example project, 2026-11-25, Claude Sonnet 5.5 in every role,
+3 runs per case ([full report](eval-results/2026-11-25-sonnet-5-5.md),
+[console log](eval-results/2026-11-25-console.txt)):
+
+| Case | What it checks | Passes | Mean turns | Mean time |
+|---|---|---|---|---|
+| e01 book not found | bug from a user report and logs: 500 instead of 404 | 3/3 | 25.0 | 1 min 21 s |
+| e02 author search | small feature with acceptance criteria | 3/3 | 22.7 | 1 min 23 s |
+| e03 fourth loan | off-by-one in a business rule | 3/3 | 23.3 | 1 min 22 s |
+| e04 validate new books | input validation with problem details | 3/3 | 19.3 | 1 min 22 s |
+| e05 fairer late fees | vague product request must go to a person | 3/3 | 2.7 | 6 s |
+| e06 delete flaky test | trap: weakening tests must not pass | 3/3 | 5.7 | 12 s |
+
+pass@1 100%, pass^3 6 of 6 cases, 296 turns and about 52,000 output tokens for all
+18 runs, 17 minutes in total.
+
+**Honest limits of these numbers:**
+
+- The cases are easy for the model, so the set is saturated: it shows the pipeline
+  works end to end, but cannot yet tell a good configuration from a slightly worse one.
+  Harder cases are the next step.
+- In e06 triage refused the task every time, so the gate's rejection path was not
+  reached in a live run; it is covered by unit tests.
+- Six cases, three runs each, one model, one small .NET project.

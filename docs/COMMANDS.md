@@ -1,0 +1,172 @@
+# Commands
+
+The list of every command. Long reference with examples: [CLI.md](CLI.md).
+
+## Command list
+
+Generated from `autopilot --help` and the help of each command; a test (`ReadmeCommandListTests`) fails when this list and the CLI differ. Every command takes `--project <key>` and `--workspace <folder>`; add `--help` to any of them for the options.
+
+<details>
+<summary>All commands</summary>
+
+- `autopilot init`: Create .autopilot/ in the project: settings, an example task and a README
+- `autopilot doctor`: Check the tools, the project and the settings
+- `autopilot triage`: Sort work items into agent-ready and needs-human
+- `autopilot investigate`: Investigate a task that is a question: a read-only agent reads the code, the git history and the allowed tools, and writes a report
+- `autopilot implement`: Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft
+- `autopilot run`: Triage every open item, then implement the agent-ready ones
+- `autopilot eval`: Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/
+- `autopilot project`: Register projects in the workspace
+  - `autopilot project add`: Register a project and create its folder in the workspace
+  - `autopilot project analyze`: Look at a folder and suggest every project setting, with the file or rule behind each value
+  - `autopilot project list`: List the registered projects
+  - `autopilot project show`: Show one project
+  - `autopilot project remove`: Unlink a project
+  - `autopilot project rename`: Rename a project key (a dry run without --yes): moves its folder and rows, keeps the old key as an alias
+  - `autopilot project import-local`: Register a project from an existing .autopilot/ folder: copies its settings and tasks into the workspace and leaves the source untouched
+  - `autopilot project setup`: Analyze the repository again and set what it already says: naming from the git history and the repository's instructions, and whether the agent reads the repository's rule files
+- `autopilot ado`: Azure DevOps: preview the query, check the connection, import work items as local tasks
+  - `autopilot ado preview`: Show the work items the query would read, without changing anything
+  - `autopilot ado check`: Check the Azure DevOps connection: sign-in, query, work item access, branch rights, branch policy
+  - `autopilot ado import`: Import the work items of the configured query as local tasks (read only on the Azure DevOps side)
+  - `autopilot ado branch`: Azure DevOps branches: list, create, delete (with protection)
+    - `autopilot ado branch list`: List the branches of the repository
+    - `autopilot ado branch create`: Create a branch from the default branch head (or --from)
+    - `autopilot ado branch delete`: Delete a branch
+  - `autopilot ado pr`: Azure DevOps pull requests: create, update, retarget, abandon, list, show
+    - `autopilot ado pr create`: Create a draft pull request
+    - `autopilot ado pr update`: Change the state of a pull request (draft or ready)
+    - `autopilot ado pr retarget`: Change the target branch of a pull request
+    - `autopilot ado pr abandon`: Abandon a pull request
+    - `autopilot ado pr list`: List pull requests
+    - `autopilot ado pr show`: Show one pull request
+  - `autopilot ado workitem`: Azure DevOps work items: show, query, create, update, comment
+    - `autopilot ado workitem show`: Show one work item
+    - `autopilot ado workitem query`: Run a WIQL query and list the work items
+    - `autopilot ado workitem create`: Create a work item
+    - `autopilot ado workitem update`: Change the title, description or state of a work item
+    - `autopilot ado workitem comment`: Add a comment to a work item
+  - `autopilot ado mcp`: Serve the project's Azure DevOps work items, pull requests and branches as a read-only MCP server over stdio (uses az login)
+- `autopilot task`: Write and manage a project's tasks inside Autopilot (no tracker needed)
+  - `autopilot task add`: Create a task
+  - `autopilot task list`: List open tasks
+  - `autopilot task show`: Show a task with its comments and history
+  - `autopilot task comment`: Add a comment to a task
+  - `autopilot task update`: Change the title, description or acceptance tests of an existing task that is waiting or parked
+  - `autopilot task close`: Close a task
+  - `autopilot task reopen`: Reopen a closed task
+  - `autopilot task label`: Add or remove labels on a task
+  - `autopilot task check`: The goal check of a task (`set`, `show`, `clear`): Autopilot runs a command you store and keeps fixing until its exit code is 0, within caps
+    - `autopilot task check set`: Store the goal check of a task; replaces an earlier one
+    - `autopilot task check show`: Show the goal check of a task
+    - `autopilot task check clear`: Remove the goal check of a task
+  - `autopilot task close-merged`: Close the open tasks whose work is already in the base branch (gate passed; never a parked, queued or running task)
+  - `autopilot task import-files`: Load task files (.autopilot/tasks/*.md) into the project's tasks
+  - `autopilot task upsert`: Create the task with this external id, or update it. Safe to repeat: the same call changes nothing.
+  - `autopilot task find`: Find the task with an external id. Prints its number and state; exits non-zero when none matches.
+- `autopilot ui`: Start the local web UI at http://localhost:<port>
+  - `autopilot ui restart`: Stop the running UI (found by its pid file), wait until it has exited, and start it again
+  - `autopilot ui install`: Start the UI automatically when you sign in to this computer (no administrator rights)
+  - `autopilot ui uninstall`: Remove the automatic start of the UI
+  - `autopilot ui status`: Show where the UI runs, whether it starts at sign-in, and whether a key is needed
+  - `autopilot ui link`: Print the sign-in link for this machine (only when a key is required)
+  - `autopilot ui require-key`: Ask for a key before the UI answers (for shared machines)
+- `autopilot intake`: Take in work from outside. Reads only; nothing is written to the source.
+  - `autopilot intake github`: Turn the open GitHub issues of intake.github.repository (with the configured labels) into tasks in the Inbox. Safe to repeat: an imported issue is never imported twice.
+- `autopilot adr`: Architecture decision record numbers
+  - `autopilot adr next`: Print the next free ADR number (four digits) or decision number and mark it as taken. Use it instead of guessing a number.
+- `autopilot inbox`: Act on Inbox questions: dismiss, restore, retriage
+  - `autopilot inbox dismiss`: Hide the current question of a work item from the Inbox, for a tracker or a local-task project. Nothing is written to the tracker. A later triage with a new question shows it again.
+  - `autopilot inbox restore`: Show the dismissed questions of a work item in the Inbox again.
+  - `autopilot inbox retriage`: Triage a work item again: the new result replaces its question, or the item leaves the Inbox when it becomes agent-ready. The same as autopilot triage <id>.
+  - `autopilot inbox retriage-stale`: Triage again, one at a time, the needs-human items whose triage is stale because the triage rules changed
+- `autopilot workspace`: The workspace folder keeps a local git history of the project settings
+  - `autopilot workspace history`: List the commits of the settings history
+  - `autopilot workspace restore`: Show how a project's autopilot.json of an older commit differs from the current file; with --yes write the old version back as a new commit
+  - `autopilot workspace research-folder`: The private folders outside the repository that research runs may read, approved by a person (ADR 0117)
+    - `autopilot workspace research-folder list`: List the private folders a person approved for the research runs of the project.
+    - `autopilot workspace research-folder add`: Approve a private folder for the research runs of the project. A person types 'yes' at a terminal; a shell without a terminal is refused.
+    - `autopilot workspace research-folder remove`: Withdraw the approval of a folder.
+- `autopilot agent-user`: Plan the access rules of a separate local Windows user for agents.
+  - `autopilot agent-user plan`: Print the access rules the agent user would need, one per line as <Allow|Deny> <Right> <path>. Dry run: it reads no access list and changes no access list, user or firewall rule.
+- `autopilot sign-in`: The Claude Code sign-ins of the workspace: each has a name and its own config folder. With none added, the default sign-in is used.
+  - `autopilot sign-in list`: List the sign-ins: name and config folder. Does not call Claude Code; 'autopilot doctor' checks each one.
+  - `autopilot sign-in add`: Add a sign-in with its own config folder. Then sign in there: set CLAUDE_CONFIG_DIR to the folder and run 'claude auth login'.
+  - `autopilot sign-in remove`: Remove a sign-in from the list. Its config folder and login are left as they are.
+- `autopilot kb`: Search the project knowledge base
+  - `autopilot kb index`: Rebuild the knowledge base search index
+  - `autopilot kb search`: Search the knowledge base; prints ranked chunks with the path and a snippet
+  - `autopilot kb proposals`: List, accept or reject knowledge base proposals
+    - `autopilot kb proposals list`: List the pending knowledge base proposals
+    - `autopilot kb proposals accept`: Apply a pending proposal to the knowledge base files as an uncommitted change
+    - `autopilot kb proposals reject`: Reject a pending proposal
+  - `autopilot kb migrate-context`: Turn every file of the "context" setting into a knowledge entry (kind context, always true, full text, origin path)
+  - `autopilot kb keeper-stats`: Show accepted, rejected and pending proposals and the acceptance rate for each knowledge keeper prompt version
+  - `autopilot kb keeper`: Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals
+- `autopilot models`: Model and effort selection
+  - `autopilot models show`: Print the resolved model and effort of each role, and whether each came from the task, the pool, the project or the built-in default
+- `autopilot notify`: Notifications to outside tools
+  - `autopilot notify test`: Send a sample payload to notifications.webhook.url and print the result
+- `autopilot pipelines`: The pipeline strategies a project can pick with the "pipeline" setting
+  - `autopilot pipelines list`: List the pipelines: id, name, description and steps
+  - `autopilot pipelines show`: Print the stages and steps of one pipeline, with parameters
+- `autopilot sync`: Outbound sync of task events to another system (see docs/SYNC.md)
+  - `autopilot sync log`: List the last deliveries of the sync.onChange command: event, task, exit code, time and result
+  - `autopilot sync write-back`: List the last write-backs to tracker items (sync.writeBack): event, task, time and result
+- `autopilot update`: Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone)
+- `autopilot list`: List the open work items with stored triage (stale when the text changed), last run and pool membership
+- `autopilot pool`: The queue of work items for the agent
+  - `autopilot pool add`: Add work items to the end of the pool
+  - `autopilot pool remove`: Take a work item out of the pool
+  - `autopilot pool list`: Show the pool in run order: started tasks first, then the rest in list order
+  - `autopilot pool move`: Move a work item to a position in the pool
+  - `autopilot pool clear`: Empty the pool
+  - `autopilot pool run`: Implement the pool, up to pool.concurrency agents at a time
+  - `autopilot pool settings`: Show the pool settings, or change them with the options
+  - `autopilot pool status`: Who is working on what, what waits and why, the pause, parked tasks and the master's decisions
+  - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
+  - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
+  - `autopilot pool link-plan`: Ask the planner which of the given open tasks must wait for another because of what the other adds (read only; no worktree, no writes)
+  - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
+  - `autopilot pool decisions`: What the pool master decided, newest first
+    - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
+  - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
+  - `autopilot pool master-review`: Let the pool master answer the Inbox questions of tasks outside the pool, under the same rules and limits as in the pool
+  - `autopilot pool parked`: Tasks the pool left for a person, with the reason
+  - `autopilot pool unpark`: Take a task off the parked list and put it back at the end of the pool
+  - `autopilot pool integration`: The integration branch: where task PRs go
+    - `autopilot pool integration pr`: Push the integration branch and open the final PR into the base branch as a draft (needs the gh program)
+    - `autopilot pool integration review`: Record the current head commit of the integration branch (and final PR) as the one you review, and print it
+    - `autopilot pool integration merge`: Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit)
+    - `autopilot pool integration new`: Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch
+    - `autopilot pool integration catch-up`: Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes
+- `autopilot job`: Background implement jobs started with 'autopilot implement <id> --detach'
+  - `autopilot job list`: List the jobs, newest first
+  - `autopilot job show`: Show one job
+  - `autopilot job cancel`: Stop this one job
+- `autopilot schedule`: Run the pool every night, or a prompt on a timer (Automations tab)
+  - `autopilot schedule set`: Plan or install a scheduled run of the pool
+  - `autopilot schedule catch-up`: Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed
+  - `autopilot schedule show`: Show the night schedule
+  - `autopilot schedule remove`: Remove the night schedule
+  - `autopilot schedule add`: Add a prompt schedule (id, name, time, repeat or date, prompt file); it starts off
+  - `autopilot schedule list`: List the prompt schedules of the project
+  - `autopilot schedule run`: Run a prompt schedule now, or from its OS job with --scheduled
+  - `autopilot schedule on`: Turn a prompt schedule on: install its operating system job
+  - `autopilot schedule off`: Turn a prompt schedule off: remove its job
+  - `autopilot schedule import`: Copy the Claude app scheduled tasks into schedules, once; they start off
+  - `autopilot schedule tick`: Close the tasks released to the base branch (no agent run), then run the event automations whose event happened and has not fired yet
+- `autopilot runs`: List the implement runs: the gate's verdict and what a person decided
+- `autopilot feedback`: Send a feedback or error report from a script: add (preview only), confirm, list, show
+  - `autopilot feedback add`: Redact and store a report and print it exactly as it would be sent; sends nothing
+  - `autopilot feedback confirm`: Send the previewed text, unchanged; there is no --yes, preview first
+  - `autopilot feedback list`: List the stored reports, newest first
+  - `autopilot feedback show`: Show one report: status, redacted text, adapter result and what it created
+- `autopilot stats`: How often the gate and the person agreed (the base for trust levels)
+- `autopilot decide`: Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted
+- `autopilot mcp`: MCP servers that Claude Code starts during an agent run
+  - `autopilot mcp diagnostics`: Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio
+  - `autopilot mcp kb`: Serve the project's knowledge base (kb_search and kb_read only) as a read-only MCP server over stdio, for the Ask box.
+
+</details>
+

@@ -1,6 +1,6 @@
 # Autopilot: design
 
-Status: draft for review. Nothing here is built yet.
+Status: historical. This is the first design draft, written before the tool was built, and it is no longer kept up to date. Much of it is built, some of it changed. For what holds today read [DECISIONS.md](DECISIONS.md) and the [ADRs](docs/adr/README.md), and for the current overview the [README](README.md) and [docs/OVERVIEW.md](docs/OVERVIEW.md).
 
 ## 1. What it is
 
