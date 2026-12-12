@@ -25,7 +25,7 @@ export function signInBannerFor(groups, note) {
   return slot;
 }
 import { questionsSection, gateRow, gateChecks, resultRows } from './taskquestions.js';
-import { nextStep, barFacts, barModel, stepReason, prUrlOf, requestEdit, queuePlace } from './nextbar.js';
+import { nextStep, barFacts, barModel, stepReason, prUrlOf, requestEdit, queuePlace, triageSettled } from './nextbar.js';
 import { tableRow, listItem, statsOf, filterOptions, matchesFilters, sortRows, quietCard } from './pipeline-list.js';
 
 const base = key => `/projects/${encodeURIComponent(key)}`;
@@ -79,12 +79,14 @@ export function revealPanel(panel, gap = 16) {
  */
 export function runningOf(tasks, jobs = []) {
   const out = new Map();
+  const items = new Map(((tasks && tasks.items) || []).map(i => [String(i.id), i]));
   for (const [id, r] of Object.entries((tasks && tasks.poolRunning) || {})) {
     out.set(String(id), { stage: (r && r.stage) || 'running', since: r && r.since, attempt: r && r.attempt, pool: true });
   }
   for (const e of jobs || []) {
     const j = e && e.job;
-    if (j && j.isActive && !out.has(String(j.workItemId))) {
+    // #504: a triage job whose verdict is already stored no longer runs for the page (it only writes to the tracker and cleans up).
+    if (j && j.isActive && !out.has(String(j.workItemId)) && !triageSettled(items.get(String(j.workItemId)), j)) {
       out.set(String(j.workItemId), { stage: j.step || j.status || 'running', since: j.stepStartedAt || j.startedAt || j.createdAt, job: j });
     }
   }
@@ -264,6 +266,15 @@ export function liveStages(stages, steps) {
 /** Each stage and chip with its state: two reads with the same text draw the same step line. */
 export function stepsSignature(steps) {
   return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.label, c.model, c.href])]));
+}
+
+/**
+ * #504: a Triage step that asked a person a question waits for that person; nothing failed. Its node is the amber "needs a
+ * person" one, not the red problem one. A triage that failed to run (a chip of the step is a problem) stays red.
+ */
+export function triageWaitStages(stages, item, c) {
+  if (!needsAnswer(item, c)) return stages;
+  return stages.map(s => (s.id === 'triage' && s.state === 'problem' && !(s.subSteps || []).some(x => x.state === 'problem') ? { ...s, person: true } : s));
 }
 
 /**
@@ -898,6 +909,35 @@ export function panelLog(steps, cardLog) {
   return [...stored, ...(cardLog || []).filter(g => String(g.stage).toLowerCase() === 'merge' &&(g.lines || []).some(l => l.actor === 'person'))];
 }
 
+/**
+ * #504: what the panel of a task is drawn from, as one string. Two refreshes with the same string draw the same bar, head
+ * and Task tab facts; a change (a triage verdict, a job that ended, a new run) draws them again.
+ */
+export function panelSignature(item, c, running, jobs) {
+  const tr = item && item.triage;
+  const run = item && item.lastRun;
+  const own = (jobs || []).map(e => e && e.job).filter(j => j && String(j.workItemId) === String(item && item.id))
+    .map(j => [j.id, !!j.isActive && !triageSettled(item, j), /fail/i.test(String(j.status || ''))]);
+  return JSON.stringify([item && item.state, !!(item && item.closed), item && item.inPool,
+    tr ? [tr.label, tr.triagedAt, !!tr.stale, tr.kind || null, (tr.acceptanceCriteria || []).length] : null,
+    run ? [run.id, run.outcome || null, run.humanDecision || null, run.gateVerdict || null] : null,
+    c && c.status ? c.status.text : null, c ? c.actionLabel || null : null, ((c && c.dots) || []).map(d => d.state),
+    running ? running.stage || 'running' : null, own]);
+}
+
+/** True while a person types in a field inside the element: a refresh must not take the focus away. */
+export function typingIn(el) {
+  const a = globalThis.document && document.activeElement;
+  if (!a || !el || typeof el.contains !== 'function' || !el.contains(a)) return false;
+  return /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName || '') || !!a.isContentEditable;
+}
+
+/** Asks the Task tab inside the holder to read its task again; false when it cannot now (being edited, or not drawn yet). */
+function refreshTaskTab(holder) {
+  const tab = holder && holder.querySelector ? holder.querySelector('.task-tab') : null;
+  return !!(tab && typeof tab.refresh === 'function' && tab.refresh());
+}
+
 /** True when the task waits for a person's answer: triage marked it needs-human, or its Triage dot is a problem. */
 export function needsAnswer(item, c) {
   if (item && item.triage && item.triage.label === 'needs-human') return true;
@@ -963,7 +1003,7 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
   const tab = id => h('button', { type: 'button', role: 'tab', class: `ptab${empty[id] ? ' empty' : ''}${active === id ? ' active on' : ''}`, 'aria-selected': String(active === id), 'data-tab': id,
     title: empty[id] ? (readOnly ? 'Closed without a pool run' : outside ? 'Not triaged or run here yet' : 'No run yet') : null, onclick: () => choose(id) },
     TAB_LABELS[id], empty[id] ? h('span', { class: 'sr-only' }, ' (empty)') : null);
-  const stages = liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, id: d.id, state: d.state, subSteps: [] })), steps);
+  const stages = triageWaitStages(liveStages(c.stages && c.stages.length ? c.stages : (c.dots || []).map(d => ({ step: d.step, id: d.id, state: d.state, subSteps: [] })), steps), item, c);
   const log = panelLog(steps, d.log);
   // Edit opens the Task tab's form; the tab reads the request when it draws (it may not be drawn yet).
   const edit = () => {
@@ -1109,9 +1149,10 @@ export async function render({ view, key, rest, go }) {
     filters.active = new Set(running.keys());
     // Running rows come first in the activity order: a pool task counts as running, with its slot's stage as the step.
     const activeJobs = new Map();
+    const byId = new Map(tasks.items.map(i => [String(i.id), i]));
     for (const e of runs.jobs) {
       const j = e.job;
-      if (j.isActive && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
+      if (j.isActive && !triageSettled(byId.get(String(j.workItemId)), j) && (!activeJobs.has(String(j.workItemId)) || jobTime(j) > jobTime(activeJobs.get(String(j.workItemId))))) activeJobs.set(String(j.workItemId), j);
     }
     for (const [id, r] of running) if (!activeJobs.has(id)) activeJobs.set(id, { isActive: true, step: r.stage, startedAt: r.since, stepStartedAt: r.since });
     const sortedIds = (colSort ? sortRows(tasks.items, colSort, tasks.cards, running) : sortItems(tasks.items, sort.mode, activeJobs, tasks.cards)).map(i => i.id);
@@ -1172,9 +1213,12 @@ export async function render({ view, key, rest, go }) {
       const tab = sel ? readOnlyTab(readOnly, resolveTab(sel, c, tabState.tab, 'pipeline', steps.get(String(sel.id)), jobs)) : null;
       if (sel) replaceHash(taskHash(key, sel.id, tab));
       if (!force && tab === 'diff' && sel.lastRun && shown && shown.id === String(sel.id) && shown.tab === 'diff' && shown.run === sel.lastRun.id) return;
-      // The Task tab holds a form: a refresh leaves it alone, so typing and focus stay.
-      if (!force && tab === 'task' && shown && shown.id === String(sel.id) && shown.tab === 'task') return;
-      shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' && sel.lastRun ? sel.lastRun.id : null } : null;
+      const sig = sel ? panelSignature(sel, c, running.get(String(sel.id)), jobs) : null;
+      // The Task tab holds a form: a refresh leaves it alone while nothing about the task changed, or while a person types in it.
+      // #504: once the task changed (a triage ended), the bar, the head and the tab's facts are drawn again on that refresh.
+      if (!force && tab === 'task' && shown && shown.id === String(sel.id) && shown.tab === 'task'
+        && ((shown.sig === sig && (!taskTab || taskTab.sig === sig)) || typingIn(detail))) return;
+      shown = sel ? { id: String(sel.id), tab, run: tab === 'diff' && sel.lastRun ? sel.lastRun.id : null, sig } : null;
       clear(detail);
       requestAnimationFrame(() => keepStickyFit(detail));
       if (sel && (readOnly || !needsAnswer(sel, c))) dropQuestion();
@@ -1189,7 +1233,7 @@ export async function render({ view, key, rest, go }) {
       if (sel && tab === 'task' && (!taskTab || taskTab.id !== String(sel.id))) {
         const id = String(sel.id);
         const holder = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading the task…'));
-        taskTab = { id, element: holder };
+        taskTab = { id, element: holder, sig };
         // The Task tab is the Tasks page's own (one panel for both pages, D-036): a group shows its tasks, a click opens one here.
         const open = to => {
           const it = tasks.items.find(i => String(i.id) === String(to));
@@ -1200,6 +1244,9 @@ export async function render({ view, key, rest, go }) {
         };
         import('./tasks.js').then(m => m.renderTaskTab({ view: clear(holder), key }, id, () => load().catch(() => {}), { open }))
           .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
+      } else if (sel && tab === 'task' && taskTab && taskTab.id === String(sel.id) && taskTab.sig !== sig && refreshTaskTab(taskTab.element)) {
+        // The tab was drawn before the task changed: its facts (triage verdict, acceptance tests, state) are read again.
+        taskTab.sig = sig;
       }
       if (sel) detail.append(detailPanel(key, sel, c, tabState, () => paintDetail(true), jobs, load, steps.get(String(sel.id)),
         question && question.id === String(sel.id) ? question.element : null,

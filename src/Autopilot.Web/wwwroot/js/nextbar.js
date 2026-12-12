@@ -61,6 +61,21 @@ export function queuePlace(items, id) {
   return at < 0 ? { place: null, size: queued.length } : { place: at + 1, size: queued.length };
 }
 
+/**
+ * #504: true when a running triage job has already decided. The job saves its verdict, then writes it to the tracker and
+ * removes its worktree before it ends, which can take many seconds; in that time the task already shows the verdict
+ * (Needs you, the Triage dot). The page counts the job as ended once a verdict newer than the job's start is stored, so
+ * the bar, the row and the Running counter agree with the verdict on the same poll. A question triage sends on to an
+ * investigation (kind "investigate") still runs: the investigation is part of the same job.
+ */
+export function triageSettled(item, job) {
+  const tr = item && item.triage;
+  if (!tr || !job || lower(job.kind) !== 'triage' || lower(tr.kind) === 'investigate') return false;
+  const decided = new Date(tr.triagedAt || 0).getTime();
+  const began = new Date(job.startedAt || job.createdAt || 0).getTime();
+  return Number.isFinite(decided) && Number.isFinite(began) && began > 0 && decided >= began;
+}
+
 /** The newest job of a kind on the task, from the /runs list. */
 function newestJob(jobs, id, pick) {
   return (jobs || []).map(e => e && e.job).filter(j => j && String(j.workItemId) === String(id) && pick(j))
@@ -76,7 +91,8 @@ export function barFacts(item, card, jobs, ctx = {}) {
   const c = card || {};
   const id = item && item.id;
   const job = newestJob(jobs, id, j => j.isActive && lower(j.kind) !== 'triage');
-  const triageJob = newestJob(jobs, id, j => lower(j.kind) === 'triage');
+  const newest = newestJob(jobs, id, j => lower(j.kind) === 'triage');
+  const triageJob = newest && newest.isActive && triageSettled(item, newest) ? { ...newest, isActive: false } : newest;
   const slot = ctx.running && ctx.running.pool ? ctx.running : null;
   return {
     id, item: item || {}, card: c, job, triageJob, slot, failure: ctx.failure || null, questions: ctx.questions || [],
