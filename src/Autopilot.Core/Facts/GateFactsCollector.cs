@@ -602,6 +602,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             AppendLog(log, build);
             if (!build.Succeeded)
             {
+                ReportHead(label, GateCheckLog.Compile, false);
                 return new CheckoutRun(false, false, TrxCounts.None, build, null, config.Commands.Test);
             }
 
@@ -617,10 +618,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                     AppendLog(log, extraBuild);
                     if (!extraBuild.Succeeded)
                     {
+                        ReportHead(label, GateCheckLog.Compile, false);
                         return new CheckoutRun(false, false, TrxCounts.None, extraBuild, null, config.Commands.Test);
                     }
                 }
             }
+
+            ReportHead(label, GateCheckLog.Compile, true);
 
             // A fresh results folder that only the harness knows, outside every worktree: only TRX files
             // this run wrote are counted. Console text is never used for counting.
@@ -668,6 +672,11 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 {
                     // Partial result files of a stopped run are not counted, and no failed test is run again.
                     return new CheckoutRun(true, false, TrxCounts.None, build, test, testCommand, Plan: plan);
+                }
+
+                if (test.Succeeded)
+                {
+                    ReportHead(label, GateCheckLog.Tests, true);
                 }
 
                 var counts = ReadRunCounts(results, path, started, before, log);
@@ -990,6 +999,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A leftover results folder is harmless: the next run uses a new name.
+        }
+    }
+
+    /// <summary>Reports a check of the branch's checkout; the base's build and tests judge nothing of the change.</summary>
+    private static void ReportHead(string label, string check, bool passed)
+    {
+        if (label == "gate-head")
+        {
+            GateProgress.Current?.Check(check, passed);
         }
     }
 

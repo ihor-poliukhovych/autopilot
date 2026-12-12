@@ -30,6 +30,9 @@ public static class AgentRunRoles
     public const string Setup = "setup";
     public const string DraftPr = "draft-pr";
     public const string Merge = "merge";
+
+    /// <summary>The build and tests of the merge result, before the pool keeps the merge (the full pipeline). No agent, no tokens.</summary>
+    public const string Recheck = "recheck";
     public const string Master = "master";
 
     /// <summary>The test-first step that writes the failing tests before the implementer (sub-step "Red Test" of Implement).</summary>
@@ -48,7 +51,7 @@ public static class AgentRunRoles
     public const string ReviewGuide = "review-guide";
 
     /// <summary>True for a step that runs no agent and so has no tokens and no cost.</summary>
-    public static bool IsHarnessStep(string role) => role is Approve or ApproveWait or DraftPr or Merge or GoalCheck or Setup or GreenTest;
+    public static bool IsHarnessStep(string role) => role is Approve or ApproveWait or DraftPr or Merge or Recheck or GoalCheck or Setup or GreenTest;
 
     /// <summary>The green-test step: build and tests only, no agent (so never "unknown").</summary>
     public const string GreenTest = "green-test";

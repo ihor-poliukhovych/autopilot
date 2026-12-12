@@ -276,6 +276,14 @@ public sealed class IntegrationService(
         using (var connection = workspace.Open())
         {
             EnsureCarryTable(connection);
+            if (created)
+            {
+                // A new branch may take the name of an earlier one (same day, same release): what was merged into that one is
+                // not in this one (#488). The rows are kept under a name no branch can have (':' is not allowed in a ref).
+                Db.Execute(connection, "UPDATE pool_integration_merges SET branch = $closed || branch WHERE project_key = $k AND branch = $b",
+                    ("$closed", $"closed:{Db.Stamp(now)}:"), ("$k", projectKey), ("$b", branch));
+            }
+
             if (IsReleaseScoped)
             {
                 EnsureReleaseTable(connection);
@@ -474,7 +482,7 @@ public sealed class IntegrationService(
         {
             // ADR 0102: what was merged into a release's branch targets that release and never moves to the project's branch.
             rows = [.. Db.Query(connection, r => (Id: r.GetString(0), TaskBranch: r.GetString(1), Commit: r.GetString(2), Into: r.GetString(3)),
-                    "SELECT work_item_id, task_branch, commit_sha, branch FROM pool_integration_merges WHERE project_key = $k AND branch <> $b ORDER BY id",
+                    "SELECT work_item_id, task_branch, commit_sha, branch FROM pool_integration_merges WHERE project_key = $k AND branch <> $b AND branch NOT LIKE 'closed:%' ORDER BY id",
                     ("$k", projectKey), ("$b", newBranch))
                 .Where(r => !IsReleaseBranchName(r.Into))
                 .Select(r => (r.Id, r.TaskBranch, r.Commit))];
@@ -671,7 +679,7 @@ public sealed class IntegrationService(
     /// Merges a task branch into the integration branch with a merge commit, then builds and tests the result.
     /// When the merge conflicts or the build or tests fail, the integration branch is put back as it was.
     /// </summary>
-    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null)
+    public async Task<IntegrationResult> MergeAsync(string workItemId, string taskBranch, CancellationToken ct, string? checkLogPath = null, Action? merging = null, Action? verifying = null)
     {
         var branch = CurrentBranch() ?? throw new GitException("There is no integration branch yet.");
         Guard(branch);
@@ -685,7 +693,7 @@ public sealed class IntegrationService(
         try
         {
             merging?.Invoke();
-            return await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, ct).ConfigureAwait(false);
+            return await MergeLockedAsync(workItemId, taskBranch, branch, checkLogPath, verifying, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -693,7 +701,7 @@ public sealed class IntegrationService(
         }
     }
 
-    private async Task<IntegrationResult> MergeLockedAsync(string workItemId, string taskBranch, string branch, string? checkLogPath, CancellationToken ct)
+    private async Task<IntegrationResult> MergeLockedAsync(string workItemId, string taskBranch, string branch, string? checkLogPath, Action? verifying, CancellationToken ct)
     {
         var worktree = Path.Combine(worktreeRoot, WorktreeName);
         await RemoveAsync(worktree).ConfigureAwait(false);
@@ -733,9 +741,17 @@ public sealed class IntegrationService(
                 // Not repaired: the merge commit is checked as it is, and the project's own tests show the clash.
             }
 
-            var (ok, message) = await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false)
-                ? (true, string.Empty)
-                : await _verify(worktree, ct).ConfigureAwait(false);
+            var (ok, message) = (true, string.Empty);
+            if (!await ShouldSkipVerifyAsync(worktree, head, taskBranch, ct).ConfigureAwait(false))
+            {
+                // Only the full pipeline lists the check as a step (Recheck).
+                if (string.Equals(config.Pipeline, Pipeline.PipelineRegistry.Full, StringComparison.OrdinalIgnoreCase))
+                {
+                    verifying?.Invoke();
+                }
+
+                (ok, message) = await _verify(worktree, ct).ConfigureAwait(false);
+            }
             if (!ok)
             {
                 // A transient environment error must not undo good work: check once more on a fresh checkout of the merged result.

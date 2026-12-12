@@ -2473,6 +2473,11 @@ public sealed class PoolRunner(
                                 {
                                     Stage(PoolStages.Merging);
                                     mergeStep = _options.AgentRuns?.Begin(id, AgentRunRoles.Merge);
+                                }, () =>
+                                {
+                                    // The check of the merge result is a step of its own, so the merge shows as done first (#488).
+                                    mergeStep?.End(true, null);
+                                    mergeStep = _options.AgentRuns?.Begin(id, AgentRunRoles.Recheck);
                                 }).ConfigureAwait(false)
                                 : null;
                         }

@@ -1066,7 +1066,7 @@ public sealed class RestartContinuationTests : IDisposable
         public Task<PoolTriage> RetriageAsync(string workItemId, CancellationToken ct) => TriageStateAsync(workItemId, ct);
         public Task PrepareRetryAsync(string workItemId, CancellationToken ct) => Task.CompletedTask;
         public Task<string> CreateBugAsync(string title, string body, CancellationToken ct) => Task.FromResult("#1");
-        public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null) => throw new InvalidOperationException("Already merged.");
+        public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null) => throw new InvalidOperationException("Already merged.");
     }
 
     [Fact]

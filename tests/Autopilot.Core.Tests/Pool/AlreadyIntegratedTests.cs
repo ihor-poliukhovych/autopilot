@@ -180,6 +180,22 @@ public sealed class AlreadyIntegratedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_integration_branch_that_takes_the_name_of_an_earlier_one_counts_none_of_its_merges()
+    {
+        await InitAsync();
+        await TaskBranchAsync();
+        Assert.True((await _integration.MergeAsync(Id, TaskBranch, CancellationToken.None)).Merged);
+        var name = _integration.Info().Branch!;
+
+        _integration.StartNew();
+        await GitAsync("branch", "-D", name);
+        await _integration.EnsureBranchAsync(_clock.GetUtcNow(), CancellationToken.None, name);
+
+        Assert.Equal(name, _integration.Info().Branch);
+        Assert.Empty(_integration.Info().Merges);
+    }
+
+    [Fact]
     public async Task A_merge_into_an_earlier_integration_branch_only_does_not_stop_the_task()
     {
         await InitAsync();

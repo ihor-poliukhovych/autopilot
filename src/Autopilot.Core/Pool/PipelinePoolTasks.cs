@@ -418,7 +418,7 @@ public sealed class PipelinePoolTasks(
     private LocalTask? WorkspaceTask(string workItemId) =>
         items is LocalTaskWorkItemSource && tasks is not null && LocalTaskService.TryParseNumber(workItemId, out var number) ? tasks.Get(number) : null;
 
-    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
+    public async Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null)
     {
         var runFolder = RunFolder(result.WorkItemId);
         IntegrationResult? merged = null;
@@ -427,7 +427,7 @@ public sealed class PipelinePoolTasks(
             try
             {
                 merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
-                    Path.Combine(runFolder, "post-merge-check.log"), merging).ConfigureAwait(false);
+                    Path.Combine(runFolder, "post-merge-check.log"), merging, verifying).ConfigureAwait(false);
             }
             catch (IntegrationBranchBusyException)
             {
