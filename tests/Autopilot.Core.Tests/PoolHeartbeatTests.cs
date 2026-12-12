@@ -129,8 +129,8 @@ public sealed class PoolHeartbeatTests : IDisposable
         Assert.Equal(100, last.Value.Pid);
     }
 
-    [Fact]
-    public async Task A_pool_whose_step_prints_nothing_for_30_minutes_is_not_marked_interrupted_because_the_heartbeat_has_a_timer_of_its_own()
+    // The run's loop does not turn during these tests (it waits an hour): only the timer can keep the beat fresh.
+    private async Task<(PoolRunner Runner, Task Run, TaskCompletionSource Release)> StartSilentRunAsync(Func<bool> childAlive)
     {
         const int pid = 5;
         var pool = new PoolService(_workspace, "demo");
@@ -145,20 +145,30 @@ public sealed class PoolHeartbeatTests : IDisposable
                 Clock = _clock,
                 IsProcessAlive = _ => true,
                 CurrentPid = () => pid,
-                // The loop of the run does not turn during the test: only the timer can keep the beat fresh.
                 PollInterval = TimeSpan.FromHours(1),
                 HeartbeatInterval = TimeSpan.FromSeconds(30),
+                ChildProcessAlive = childAlive,
             });
         var run = runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
         await Wait.UntilAsync(() => _state.Slots().Any(s => s.State == "running"), "the task to hold its slot");
         runner.ReportStep("7", new GateStepNote("test", _clock.GetUtcNow(), 120));
+        return (runner, run, release);
+    }
 
-        // Thirty minutes without a line from the test step, the child process alive all the time.
+    private void SilentForThirtyMinutes()
+    {
         for (var i = 0; i < 60; i++)
         {
             _clock.Advance(TimeSpan.FromSeconds(30));
         }
+    }
 
+    [Fact]
+    public async Task A_pool_whose_step_prints_nothing_for_30_minutes_but_whose_child_process_is_alive_is_not_marked_interrupted()
+    {
+        var (_, run, release) = await StartSilentRunAsync(() => true);
+
+        SilentForThirtyMinutes();
         var released = new PoolStateStore(_workspace, "demo").ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999);
 
         Assert.Empty(released);
@@ -169,5 +179,22 @@ public sealed class PoolHeartbeatTests : IDisposable
         release.SetResult();
         await run;
         Assert.Empty(_state.Beats());
+    }
+
+    [Fact]
+    public async Task A_silent_loop_with_no_live_child_process_stops_the_timer_so_the_slot_is_interrupted()
+    {
+        var (_, run, release) = await StartSilentRunAsync(() => false);
+
+        SilentForThirtyMinutes();
+        var released = new PoolStateStore(_workspace, "demo").ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 999);
+
+        Assert.Equal(["7"], released);
+        Assert.Equal("interrupted", Assert.Single(_state.Slots()).State);
+        // The last beat is from the start of the run plus the stale window of the loop, not from the last timer tick.
+        Assert.True(_state.LastHeartbeat()!.Value.At <= new DateTimeOffset(2026, 12, 10, 18, 0, 0, TimeSpan.Zero) + PoolStateStore.DefaultStaleAfter);
+
+        release.SetResult();
+        await run;
     }
 }

@@ -20,8 +20,8 @@ only when the run's loop turned, and the gate's head tests ran again from the st
   the project: the time of the last heartbeat, the slots that were running with their stage and gate step, and the reason when it
   is known (a note an update left before it stopped the run, a usage-limit pause, a restart of the machine). The reason is also
   shown next to `interrupted` in `pool status`.
-- The heartbeat is written by a timer of its own, at least every 5 seconds apart, so a long silent step of a live run never
-  makes it look dead.
+- The heartbeat is written by a timer of its own, at least every 5 seconds apart, only while there is evidence of life (the run loop beat within the stale window, or a child process of the run is alive), so a long silent step of a live run never
+  makes it look dead and a hung loop with no child left still does.
 - The gate stores the result of its head tests with the head commit. When a gate starts again for the same head commit, and that
   result passed, the head build and tests are not run again and the gate log says `reused`. A failed head result is not reused.
 - `pool status` says whether a pool run is alive and when it last beat ("running with no work in a slot" against "not running").
