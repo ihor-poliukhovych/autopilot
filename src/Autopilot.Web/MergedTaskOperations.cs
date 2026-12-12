@@ -28,7 +28,7 @@ public sealed class MergedTaskOperations
     }
 
     /// <summary>
-    /// Close task (#439): closes the task and records its merge when a merged pull request titled "#&lt;number&gt; " is found, through the same
+    /// Close task (#439): closes the task and records its merge when its merged pull request is found, through the same
     /// <see cref="MergedTaskCloser"/> as <c>task close</c>. Null when the project cannot look (no local tasks, no repository): the caller closes plainly.
     /// A failed lookup never stops the close.
     /// </summary>
@@ -68,7 +68,7 @@ public sealed class MergedTaskOperations
             () => scope.Settings.Read().Config.Intake.Github,
             () => new IntegrationService(scope.Workspace, scope.Project.Key, new GitClient(root), config, GitClient.DefaultWorktreeRoot(root)).Info().FinalPrUrl,
             await GhTaskPullRequests.ForRepositoryAsync(root, config.Remote, ct).ConfigureAwait(false),
-            Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, scope.Project.RepositoryFolder, scope.DataFolder, new GitClient(root)), config.Remote),
+            Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, scope.Project.RepositoryFolder, scope.DataFolder, new GitClient(root)), config.Remote, config),
             config.BaseBranch);
     }
 }

@@ -3,13 +3,30 @@ using Autopilot.Core.Git;
 
 namespace Autopilot.Core.Tasks;
 
-/// <summary>What one released check did: the tasks it closed and why the fetch did not happen, when it did not.</summary>
-public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, string? FetchNote, string? PullRequestNote = null)
+/// <summary>What one released check did: the tasks it closed, the closed tasks whose merge it recorded and why the fetch did not happen, when it did not.</summary>
+public sealed record ReleasedCheckResult(IReadOnlyList<ReleasedTask> Closed, string? FetchNote, string? PullRequestNote = null,
+    IReadOnlyList<ReleasedTask>? Recorded = null)
 {
-    /// <summary>One line for the command output, or null when nothing was closed.</summary>
-    public string? Line => Closed.Count == 0
-        ? null
-        : $"Released: closed {Closed.Count} task(s): {string.Join(", ", Closed.Select(t => $"#{t.Number}"))}.";
+    /// <summary>One line for the command output, or null when nothing changed.</summary>
+    public string? Line
+    {
+        get
+        {
+            static string Numbers(IReadOnlyList<ReleasedTask> tasks) => string.Join(", ", tasks.Select(t => $"#{t.Number}"));
+            var parts = new List<string>();
+            if (Closed.Count > 0)
+            {
+                parts.Add($"Released: closed {Closed.Count} task(s): {Numbers(Closed)}.");
+            }
+
+            if (Recorded is { Count: > 0 } recorded)
+            {
+                parts.Add($"Released: recorded the merge of {recorded.Count} closed task(s): {Numbers(recorded)}.");
+            }
+
+            return parts.Count == 0 ? null : string.Join(' ', parts);
+        }
+    }
 }
 
 /// <summary>
@@ -47,13 +64,14 @@ public sealed class ReleasedCheck(MergedTaskCloser closer, Func<CancellationToke
             }
         }
 
-        var found = await closer.FindAsync(ct, lookupPullRequests: fetchDue).ConfigureAwait(false);
+        var found = await closer.FindAsync(ct, lookupPullRequests: fetchDue, includeClosed: true).ConfigureAwait(false);
         if (found.Count > 0)
         {
             await closer.CloseAsync(found, ct).ConfigureAwait(false);
         }
 
-        return new ReleasedCheckResult(found, note, closer.PullRequestNote);
+        return new ReleasedCheckResult([.. found.Where(t => !t.AlreadyClosed)], note, closer.PullRequestNote,
+            [.. found.Where(t => t.AlreadyClosed)]);
     }
 
     private bool FetchDue()
