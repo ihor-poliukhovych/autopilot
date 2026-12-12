@@ -203,7 +203,7 @@ After triage the tracker item can get one comment with how the task was understo
 
 - An empty `triaged` rule writes the built-in text ("How we understand the task", "What we plan to do", "How to test"; a
   needs-human item gets its question instead of the plan). Give the rule a `comment` to use your own text with the placeholders
-  `{understanding}`, `{plan}`, `{testing}`, `{acceptance}`, `{verdict}`, `{risk}` and `{reason}`; a list is one line per item.
+  `{understanding}`, `{detailedDescription}`, `{plan}`, `{testing}`, `{acceptance}`, `{verdict}`, `{risk}` and `{reason}`; a list is one line per item.
 - `language`: `en` (default), `pl`, `ru`, `uk`. `signature`: `none` (default) or one first line; with `none` the comment does not
   name a tool or an agent, and only the small `ref:` line stays. `onlyVerdict`: `agent-ready`, `needs-human` or `both` (default).
 - The same result is written once, also after a restart; a changed result adds one new comment. A tracker error leaves triage done
@@ -213,5 +213,8 @@ After triage the tracker item can get one comment with how the task was understo
 - `language` and `signature` here belong to the `triaged` comment only. The final comment on `released` has its own
   `finalComment.language` and `finalComment.signature`; the two do not inherit from each other. `{testing}` is shared: how to
   test for `triaged`, the tests that proved the change for `released`.
+- When triage judged the item's own text as poor, the built-in comment ends with "Detailed description (by Autopilot
+  triage)": what is asked, what the code shows, the expected behaviour and open points. The work item's Description is never
+  changed (ADR 0156).
 - The triage result may carry `understanding`, `plan` and `testing`; without them the reason, the slice titles and the acceptance
   tests are used.

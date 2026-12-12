@@ -306,7 +306,9 @@ refused.
   returns, so no import is needed to keep them current.
 - **Triage** replaces any tag that starts with `autopilot:` by `autopilot:agent-ready`
   or `autopilot:needs-human` (other tags stay) and adds one comment, marked
-  "Written by Autopilot", with the reason, the acceptance criteria and the risk.
+  "Written by Autopilot", with the reason, the acceptance criteria and the risk. For a
+  badly described item the comment also has a "Detailed description (by Autopilot triage)"
+  section; the Description field is never changed (ADR 0156).
   With `"recordTriage": "local"` it does neither: the result is only written to
   `.autopilot/out/triage/<id>.md` and `.json`, and the module sends no PATCH and no
   comment. Reading items still uses the query and batch endpoints (both POST requests

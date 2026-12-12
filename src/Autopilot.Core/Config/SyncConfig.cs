@@ -301,7 +301,7 @@ public static class WriteBackModes
 public static class WriteBackPlaceholders
 {
     public static IReadOnlyList<string> All { get; } = ["taskNumber", "externalId", "title", "event", "state", "branch", "pullRequest", "reason", "commit", "baseBranch", "integrationBranch", "summary", "testing", "files",
-        "understanding", "plan", "acceptance", "verdict", "risk"];
+        "understanding", "detailedDescription", "plan", "acceptance", "verdict", "risk"];
 }
 
 /// <summary>The values of <c>sync.writeBack.language</c>: the languages of the built-in <c>triaged</c> comment.</summary>
