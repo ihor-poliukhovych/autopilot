@@ -136,6 +136,12 @@ public sealed class PoolRunOptions
     /// <summary>A run that has not beaten for this long is dead: its slots and locks are released.</summary>
     public TimeSpan StaleAfter { get; init; } = PoolStateStore.DefaultStaleAfter;
 
+    /// <summary>
+    /// Tells whether a child process of this run (a gate build or test, an agent) is still alive. While one is, the heartbeat timer
+    /// beats even when the run's loop is silent. Null reads the processes started through <see cref="Process.ProcessRunner"/>.
+    /// </summary>
+    public Func<bool>? ChildProcessAlive { get; init; }
+
     /// <summary>Tells whether a process still runs. Null uses the operating system.</summary>
     public Func<int, bool>? IsProcessAlive { get; init; }
 
@@ -584,7 +590,7 @@ public sealed class PoolRunner(
             SyncTask(back, Autopilot.Core.Config.SyncEvents.Queued, "queued");
         }
 
-        using var beat = new Heartbeat(state, pid, clock);
+        using var beat = new Heartbeat(state, pid, clock, _options.HeartbeatInterval, _options.StaleAfter, _options.ChildProcessAlive ?? Process.ChildProcesses.AnyAlive);
         // Autopilot mode watches the pool on a timer (read-only, one pool event per check).
         var selfCheck = state is not null && _options.Events is { } checkEvents
             ? new PoolSelfCheck(state, checkEvents, pool, _options.Config, clock, _options.UsagePercent, _options.RunFolder)
@@ -3217,28 +3223,78 @@ public sealed class PoolRunner(
 
     private static TimeSpan Min(TimeSpan a, TimeSpan b) => a < b ? a : b;
 
-    /// <summary>Beats while the run lives and removes its beat when it ends, so only a run that died leaves a stale one.</summary>
+    /// <summary>
+    /// Beats while the run lives and removes its beat when it ends, so only a run that died leaves a stale one. It beats on
+    /// a timer of its own (task 1001), not only when the run's loop turns: a long silent step, such as a test run that
+    /// prints nothing, never makes a live pool look dead. The timer beats only while there is evidence of life: the loop
+    /// beat within <c>staleAfter</c>, or a child process the run started is still alive. A loop that hangs with no child
+    /// left stops the beats, so the run is found dead and its slots are interrupted.
+    /// </summary>
     private sealed class Heartbeat : IDisposable
     {
         private readonly PoolStateStore? _state;
         private readonly int _pid;
         private readonly TimeProvider _clock;
+        private readonly ITimer? _timer;
+        private readonly object _gate = new();
+        private readonly TimeSpan _staleAfter;
+        private readonly Func<bool> _childAlive;
+        private DateTimeOffset _loopAt;
+        private bool _ended;
 
-        public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock)
+        public Heartbeat(PoolStateStore? state, int pid, TimeProvider clock, TimeSpan interval, TimeSpan staleAfter, Func<bool> childAlive)
         {
             _state = state;
             _pid = pid;
             _clock = clock;
+            _staleAfter = staleAfter;
+            _childAlive = childAlive;
             Touch();
+            if (state is not null && interval > TimeSpan.Zero)
+            {
+                // Not faster than every 5 seconds: a short interval only paces the run's loop, it is no reason for a write every few milliseconds.
+                var every = interval < TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : interval;
+                _timer = clock.CreateTimer(_ => TouchQuietly(), null, every, every);
+            }
         }
 
-        public void Touch() => _state?.Beat(_pid, _clock.GetUtcNow());
+        /// <summary>The run's loop is alive: it beats and says so.</summary>
+        public void Touch()
+        {
+            var now = _clock.GetUtcNow();
+            _loopAt = now;
+            _state?.Beat(_pid, now);
+        }
 
-        public void Dispose()
+        // A busy database or a full disk skips this beat; the next one comes with the next tick.
+        private void TouchQuietly()
         {
             try
             {
-                _state?.EndBeat(_pid);
+                lock (_gate)
+                {
+                    var now = _clock.GetUtcNow();
+                    if (!_ended && (now - _loopAt <= _staleAfter || _childAlive()))
+                    {
+                        _state?.Beat(_pid, now);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException or ObjectDisposedException)
+            {
+            }
+        }
+
+        public void Dispose()
+        {
+            _timer?.Dispose();
+            try
+            {
+                lock (_gate)
+                {
+                    _ended = true;
+                    _state?.EndBeat(_pid);
+                }
             }
             catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
             {

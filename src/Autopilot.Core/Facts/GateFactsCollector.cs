@@ -80,7 +80,10 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             log.AppendLine(TestPlan.Full.Description);
             before = await BaseAsync(workItemId, baseCommit, log, ct).ConfigureAwait(false);
             ThrowIfTimedOut(before, "the base", log);
-            after = await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct).ConfigureAwait(false);
+            // A run that went on after its tests ended (the pool died, the gate started again) finds the result of the same
+            // head commit in the cache and does not run the tests again (task 1001).
+            after = await ReusedHeadAsync(headCommit, log, ct).ConfigureAwait(false)
+                ?? await BuildAndTestCommitAsync(workItemId, "gate-head", headCommit, log, ct).ConfigureAwait(false);
             ThrowIfTimedOut(after, "the branch", log);
         }
 
@@ -89,7 +92,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         {
             log.AppendLine("== gate-head: the test command failed, but its result files name no failed test: the run was cut off (stopped, killed or crashed). Its test count is not compared with the base.");
         }
-        else
+        else if (!after.FromCache)
         {
             await StoreHeadAsync(headCommit, after, log, ct).ConfigureAwait(false);
         }
@@ -442,7 +445,36 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         }
     }
 
-    private CheckoutRun? FromCache(string file, string tree, string testKey, string baseCommit, StringBuilder log)
+    /// <summary>
+    /// The cached test result of this exact head commit, when an earlier gate run of it finished its build and tests and passed.
+    /// Only a result stored for this commit counts (a base result of an equal tree does not), and only a passing one: a failed
+    /// head is run again, as the reruns of flaky tests expect. Null when there is none.
+    /// </summary>
+    private async Task<CheckoutRun?> ReusedHeadAsync(string headCommit, StringBuilder log, CancellationToken ct)
+    {
+        if (BaseCacheFolder is null)
+        {
+            return null;
+        }
+
+        var tree = await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false);
+        var testKey = TestKey(null);
+        var file = CacheFile(tree, testKey);
+        if (ReadCache(file) is not { BuildSucceeded: true, TestsSucceeded: true } cached || cached.HeadCommit != headCommit)
+        {
+            return null;
+        }
+
+        var hit = FromCache(file, tree, testKey, headCommit, log, "gate-head");
+        if (hit is not null)
+        {
+            GateProgress.Current?.Note($"gate-head ({Short(headCommit)}) reused the cached build and test result of the same head commit; the tests were not run again");
+        }
+
+        return hit;
+    }
+
+    private CheckoutRun? FromCache(string file, string tree, string testKey, string baseCommit, StringBuilder log, string label = "gate-base")
     {
         var cached = ReadCache(file);
         if (cached is null
@@ -455,7 +487,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         }
 
         var counts = new TrxCounts(cached.TrxFiles, cached.Total, cached.Skipped, cached.Failed) { Names = cached.TestNames, FailedNames = cached.FailedNames };
-        log.AppendLine($"== gate-base ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
+        log.AppendLine($"== {label} ({Short(baseCommit)}): reused the cached result in {file} (made {cached.CreatedAt:u}); build and tests were not run again");
         log.AppendLine($"-> cached: build {(cached.BuildSucceeded ? "ok" : "failed")}, tests {(cached.TestsSucceeded ? "passed" : "failed")}, {counts.Total} tests, {counts.Skipped} skipped, {counts.Failed} failed");
         return new CheckoutRun(cached.BuildSucceeded, cached.TestsSucceeded, counts, null, null, config.Commands.Test, FromCache: true);
     }
@@ -474,10 +506,10 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             return;
         }
 
-        Store(await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false), TestKey(run.Plan), run, "branch", log);
+        Store(await git.GetTreeAsync(headCommit, ct).ConfigureAwait(false), TestKey(run.Plan), run, "branch", log, headCommit);
     }
 
-    private void Store(string tree, string testKey, CheckoutRun run, string what, StringBuilder log)
+    private void Store(string tree, string testKey, CheckoutRun run, string what, StringBuilder log, string? headCommit = null)
     {
         // Only a complete result is kept: a failed build or uncounted tests may be a passing problem.
         if (!run.BuildSucceeded || !run.Counts.Found || run.Test is { TimedOut: true })
@@ -488,7 +520,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         var file = CacheFile(tree, testKey);
         var entry = new BaseCacheEntry(3, tree, config.Commands.Build.Trim(), testKey.Trim(), ToolVersion,
             run.BuildSucceeded, run.TestsSucceeded, run.Counts.Files, run.Counts.Total, run.Counts.Skipped, run.Counts.Failed, DateTimeOffset.UtcNow)
-        { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames };
+        { TestNames = run.Counts.Names, FailedNames = run.Counts.FailedNames, HeadCommit = headCommit };
         if (WriteCache(file, entry))
         {
             log.AppendLine($"-> {what} result cached in {file}");
@@ -557,6 +589,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         /// <summary>The names of the failed tests; null when unknown, as in an entry written before they were stored.</summary>
         public IReadOnlyList<string>? FailedNames { get; init; }
+
+        /// <summary>The head commit whose own gate run made this entry (task 1001); null for a base result and for an older entry.</summary>
+        public string? HeadCommit { get; init; }
     }
 
     /// <summary>

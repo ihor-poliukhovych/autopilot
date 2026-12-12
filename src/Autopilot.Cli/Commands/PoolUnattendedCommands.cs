@@ -482,12 +482,23 @@ internal static class PoolUnattendedCommands
             var parked = state.Parked();
             var decisions = state.Decisions(10);
             var release = new PoolRunEventStore(workspace, project.Key).LatestRunRelease();
+            // Task 1001: a pool that is not running is told apart from one that runs with nothing to do.
+            var isAlive = context.IsProcessAlive ?? ProjectRunLock.IsAlive;
+            var runAlive = state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId);
+            var lastBeat = state.LastHeartbeat();
+            var run = new { alive = runAlive, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid };
             if (parse.GetValue(json))
             {
-                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
+                await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, run, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
                 return ExitCodes.Ok;
             }
 
+            var beatText = lastBeat is { } beat ? $"last heartbeat {beat.At.ToLocalTime():yyyy-MM-dd HH:mm:ss}" : "no heartbeat recorded";
+            await context.Out.WriteLineAsync(runAlive
+                ? slots.Any(s => s.State == "running")
+                    ? $"Pool run: running, {beatText}."
+                    : $"Pool run: running with no work in a slot, {beatText}."
+                : $"Pool run: not running, {beatText}.").ConfigureAwait(false);
             await context.Out.WriteLineAsync(pause is null ? "Not paused." : $"Paused: {pause.Reason}" + (pause.RetryAt is { } at ? $" (retry after {at.ToLocalTime():yyyy-MM-dd HH:mm})" : string.Empty)).ConfigureAwait(false);
             if (release is not null)
             {

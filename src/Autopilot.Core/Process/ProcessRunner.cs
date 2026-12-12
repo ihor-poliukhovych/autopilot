@@ -92,6 +92,7 @@ public static class ProcessRunner
             return new ProcessResult(-1, string.Empty, message, message, false, stopwatch.Elapsed);
         }
 
+        using var registered = ChildProcesses.Register(process);
         await WriteInputAsync(process, standardInput).ConfigureAwait(false);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
@@ -215,5 +216,47 @@ public static class ProcessRunner
         {
             // Remote process; not ours.
         }
+    }
+}
+
+/// <summary>
+/// The child processes this process started through <see cref="ProcessRunner"/> and that have not ended. The pool's heartbeat
+/// asks it whether a silent step still has a live process behind it (task 1001).
+/// </summary>
+public static class ChildProcesses
+{
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, System.Diagnostics.Process> Running = new();
+
+    internal static IDisposable Register(System.Diagnostics.Process process)
+    {
+        var id = process.Id;
+        Running[id] = process;
+        return new Entry(id);
+    }
+
+    /// <summary>True when a registered child process has not exited.</summary>
+    public static bool AnyAlive()
+    {
+        foreach (var process in Running.Values)
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // The process is gone or cannot be asked: it is no evidence of life.
+            }
+        }
+
+        return false;
+    }
+
+    private sealed class Entry(int id) : IDisposable
+    {
+        public void Dispose() => Running.TryRemove(id, out _);
     }
 }
