@@ -14,7 +14,8 @@ public sealed class ScrollKeepTests
         export const get = async url => {
           calls.push(url);
           if (url.endsWith('/tasks')) return { items, cards: Object.fromEntries(items.map(i => [i.id, card])), localTasks: true };
-          if (url.endsWith('/runs')) return { jobs: [], status: { busy: false } };
+          if (url.endsWith('state=closed')) return { items: [], total: 0 };
+            if (url.endsWith('/runs')) return { jobs: [], status: { busy: false } };
           return { log: [], cost: { rows: [] }, stages: [], live: false };
         };
         export const post = async () => ({});

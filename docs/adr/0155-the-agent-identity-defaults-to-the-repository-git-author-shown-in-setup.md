@@ -28,3 +28,7 @@ before the project is created; the automatic setup and `autopilot init` did not.
 
 A repository's git author is the person running Autopilot, so branches the agent pushes carry that person as the author.
 A team that wants a bot account sets it in Settings, as before.
+
+## Alternatives considered
+
+Keep the placeholder and only warn in doctor: rejected, the warning comes after the first commits are pushed. Ask a person for the identity during the automatic setup: rejected, the repository already names its author.

@@ -53,7 +53,7 @@ public sealed class StoredListFallbackTests
         await source.ListOpenAsync(CancellationToken.None);
         for (var i = 0; i < 200 && cache.NoticeFor("p") is not null; i++)
         {
-            await Task.Delay(25);
+            await Task.Delay(25); // pause-allowed: polls for the background refresh
             await source.ListOpenAsync(CancellationToken.None);
         }
 

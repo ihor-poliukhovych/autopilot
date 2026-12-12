@@ -143,7 +143,8 @@ public sealed class VocabularyDocTests
             {
                 section = line[3..].Trim();
             }
-            else if (line.StartsWith('|') && !line.StartsWith("|---", StringComparison.Ordinal))
+            // Only the glossary sections; other tables of the page (the stepper's sub-steps) have their own columns.
+            else if (Sections.Contains(section) && line.StartsWith('|') && !line.StartsWith("|---", StringComparison.Ordinal))
             {
                 var cells = line.Trim('|').Split('|').Select(c => c.Trim()).ToArray();
                 Assert.Equal(4, cells.Length);

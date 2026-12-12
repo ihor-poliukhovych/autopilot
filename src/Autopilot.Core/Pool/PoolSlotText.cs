@@ -6,7 +6,7 @@ namespace Autopilot.Core.Pool;
 public static class PoolSlotText
 {
     /// <summary>
-    /// "gate: test, 42 min (timeout 120 min)" while the gate runs a command, "gate, 3 min" for a stage without a command.
+    /// "approve: test, 42 min (timeout 120 min)" while the gate runs a command, "approve, 3 min" for a stage without a command.
     /// Null for a slot that is not running or has no stage.
     /// </summary>
     public static string? Describe(PoolSlot slot, DateTimeOffset now)

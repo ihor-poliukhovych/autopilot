@@ -258,7 +258,11 @@ public sealed class BackendCommandTests : IDisposable
         var jobs = new JobService(workspace, "demo", _ => true);
         var job = jobs.Create("1", JobKinds.Triage);
         var held = new Autopilot.Core.Pool.TaskRunLock(workspace, _ => true, () => 4242).AcquireTriage("demo", "1", "triage");
-        var release = Task.Run(async () => { await Task.Delay(300); held.Dispose(); });
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(300); // pause-allowed: the other holder lets go while the command waits for its lock
+            held.Dispose();
+        });
 
         var result = await RunAsync("triage", "1", "--job", job.Id, "--project", "demo");
         await release;

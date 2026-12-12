@@ -40,6 +40,7 @@ public sealed class AlreadyIntegratedTests : IDisposable
     private LocalTaskService _local = null!;
     private GitClient _git = null!;
     private IntegrationService _integration = null!;
+    private TriageStore _triage = null!;
     private PipelinePoolTasks _tasks = null!;
 
     private string Root => Path.Combine(_temp, "repo");
@@ -93,8 +94,15 @@ public sealed class AlreadyIntegratedTests : IDisposable
         await _integration.EnsureBranchAsync(_clock.GetUtcNow(), CancellationToken.None);
 
         // No pipeline: an early or own triage of the task could not run, and no gate either.
-        var triage = new TriageStore(Root, Path.Combine(_temp, "data"));
-        _tasks = new PipelinePoolTasks(null!, new LocalTaskWorkItemSource(_local, triage), triage, _local, _git, config, _integration);
+        _triage = new TriageStore(Root, Path.Combine(_temp, "data"));
+        _tasks = new PipelinePoolTasks(null!, new LocalTaskWorkItemSource(_local, _triage), _triage, _local, _git, config, _integration);
+    }
+
+    // A stored agent-ready triage: the pool triages an untriaged task first (task 928), and there is no pipeline here.
+    private async Task TriagedAsync()
+    {
+        var item = await new LocalTaskWorkItemSource(_local, _triage).GetAsync(Id, CancellationToken.None);
+        await _triage.SaveAsync(item!, new TriageResult(TriageLabel.AgentReady, "Clear.", [], RiskLevel.Low), CancellationToken.None);
     }
 
     // A commit on top of a branch with this message, without a checkout.
@@ -171,6 +179,7 @@ public sealed class AlreadyIntegratedTests : IDisposable
         await InitAsync();
         // Another task whose number starts the same way is not this task.
         await CommitOnAsync("integration/x", "chore: merge task 420");
+        await TriagedAsync();
         _pool.Add(Id);
 
         await RunAsync(null);
@@ -208,6 +217,7 @@ public sealed class AlreadyIntegratedTests : IDisposable
         await _integration.EnsureBranchAsync(_clock.GetUtcNow(), CancellationToken.None, "integration/y");
         Assert.Equal(Id, Assert.Single(_integration.LastCarry.PutBack).WorkItemId);
 
+        await TriagedAsync();
         await RunAsync(null);
 
         Assert.Equal([Id], _implemented);

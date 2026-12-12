@@ -625,7 +625,7 @@ public sealed class PoolUnattendedCliTests : IDisposable
         var text = (await Cli("pool", "status", "--project", "demo")).Out;
         var json = JsonDocument.Parse((await Cli("pool", "status", "--json", "--project", "demo")).Out).RootElement;
 
-        Assert.Contains("[gate: test, 42 min (timeout 120 min)]", text, StringComparison.Ordinal);
+        Assert.Contains("[approve: test, 42 min (timeout 120 min)]", text, StringComparison.Ordinal);
         Assert.Equal("test", json.GetProperty("slots")[0].GetProperty("step").GetProperty("name").GetString());
     }
 

@@ -19,6 +19,7 @@ alias of anything, even when something today sounds close.
 | init | Create `.autopilot/` in a project. | `autopilot init` | Available |
 | doctor | Check the tools, the project and the settings. | `autopilot doctor` | Available |
 | triage | Sort work items into agent-ready and needs-human. | `autopilot triage` | Available |
+| investigate | Answer a task that is a question by reading, without changing anything. | `autopilot investigate` | Available |
 | implement | Implement one agent-ready item up to a draft behind the merge gate. | `autopilot implement` | Available |
 | run | Triage every open item, then implement the agent-ready ones. | `autopilot run` | Available |
 | eval | Run the eval cases and write a report. | `autopilot eval` | Available |
@@ -133,6 +134,7 @@ Each current name and the glossary word it belongs to.
 | init | The command keeps its name. | `autopilot init` | Available |
 | doctor | The command keeps its name. | `autopilot doctor` | Available |
 | triage | The command keeps its name. | `autopilot triage` | Available |
+| investigate | The command keeps its name. | `autopilot investigate` | Available |
 | implement | The command keeps its name and is not the same as `ship`. | `autopilot implement` | Available |
 | run | The command keeps its name and is not the same as `ship`. | `autopilot run` | Available |
 | eval | The command keeps its name. | `autopilot eval` | Available |

@@ -248,6 +248,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot init`: Create .autopilot/ in the project: settings, an example task and a README
 - `autopilot doctor`: Check the tools, the project and the settings
 - `autopilot triage`: Sort work items into agent-ready and needs-human
+- `autopilot investigate`: Investigate a task that is a question: a read-only agent reads the code, the git history and the allowed tools, and writes a report
 - `autopilot implement`: Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft
 - `autopilot run`: Triage every open item, then implement the agent-ready ones
 - `autopilot eval`: Run the eval cases in .autopilot/evals/ several times each and write a report to .autopilot/out/evals/

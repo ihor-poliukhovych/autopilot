@@ -456,8 +456,8 @@ public sealed partial class PipelineSliceTests
 
         // The run log and the slot stage (the Pool page) show the current slice.
         Assert.Contains($"001: implementer, slice 2 of 4: {Titles[1]}", log.ToString(), StringComparison.Ordinal);
-        Assert.Contains($"implementer, slice 3 of 4: {Titles[2]}", world.Stages);
-        Assert.Single(world.Stages, s => s == "gate");
+        Assert.Contains($"build, slice 3 of 4: {Titles[2]}", world.Stages);
+        Assert.Single(world.Stages, s => s == "approve");
     }
 
     [Fact]
