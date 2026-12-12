@@ -1,0 +1,113 @@
+using System.Globalization;
+using System.Text;
+using AnswerVerdict = Autopilot.Core.Pool.MasterAnswering.AnswerVerdict;
+using Autopilot.Core.Config;
+using Autopilot.Core.Evals;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Runs;
+using Autopilot.Core.Triage;
+
+namespace Autopilot.Core.Pool;
+
+public sealed partial class PoolRunner
+{
+    private sealed partial class RunContext
+    {
+        // A pause that stopped new tasks (infrastructure, budget) ends by itself: when its time has passed or a person
+        // removed it (Resume now, "pool resume"), the run records Resume and starts new tasks again.
+        private void ResumeWhenPauseEnded()
+        {
+            if (pauseResumable && stopped is not null && !stopNow.IsCancellationRequested && state is not null)
+            {
+                var pausedNow = state.CurrentPause();
+                if (pausedNow is null || (!PoolStateStore.IsPersonPause(pausedNow) && pausedNow.RetryAt is { } due && due <= clock.GetUtcNow()))
+                {
+                    if (pausedNow is not null)
+                    {
+                        state.Resume();
+                    }
+
+                    Record(PoolRunEvent.Resume);
+                    foreach (var again in stoppedIds)
+                    {
+                        handled.Remove(again);
+                        failedIds.Remove(again);
+                        finished.Remove(again);
+                        notReached.RemoveAll(n => n.StartsWith(again + ": stopped here.", StringComparison.Ordinal));
+                    }
+
+                    stoppedIds.Clear();
+                    stopped = null;
+                    stoppedByPause = false;
+                    stoppedByUsageLimit = false;
+                    pauseResumable = false;
+                }
+                else if (PoolStateStore.IsPersonPause(pausedNow))
+                {
+                    pauseResumable = false;
+                }
+            }
+        }
+
+        // Task 852: a person stopped one slot from the task panel. The park is stored first; stopping the run makes the
+        // task leave its slot as parked (interrupted), the way a park after a task signal does. The other slots go on.
+        async Task StopByPersonAsync()
+        {
+            if (state is null)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> asked;
+            try
+            {
+                asked = state.TakeSlotStops();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A failing read never stops the pool: the person can ask again.
+                return;
+            }
+
+            foreach (var id in asked)
+            {
+                if (!taskStops.TryGetValue(id, out var stop) || signalParked.ContainsKey(id))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    state.Park(id, null, PoolStateStore.PersonSlotStopReason, clock.GetUtcNow(), ParkCode.Interrupted);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Without its park stored the task is not stopped: it keeps running and the person can ask again.
+                    continue;
+                }
+
+                signalParked[id] = PoolStateStore.PersonSlotStopReason;
+                try
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The task ended at this moment; the loop sorts its outcome out.
+                }
+            }
+        }
+
+        void ClearPersonStop(string id)
+        {
+            try
+            {
+                state?.ClearSlotStop(id);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // An old request that stays is dropped at the next turn, when the task is not running.
+            }
+        }
+    }
+}
