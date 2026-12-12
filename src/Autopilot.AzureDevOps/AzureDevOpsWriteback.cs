@@ -32,7 +32,9 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
             var tags = AzureDevOpsWorkItemSource.ReplaceTriageTag(current, settings.TagPrefix, result.Label);
             if (!string.Equals(string.Join("; ", AzureDevOpsWorkItemSource.SplitTags(current)), tags, StringComparison.Ordinal))
             {
-                ops.Add(new WorkItemPatchOp("add", "/fields/" + WorkItemFields.Tags, tags));
+                // Azure DevOps merges an "add" on System.Tags into the tags already there; only "replace" takes the old one off.
+                var op = string.IsNullOrWhiteSpace(current) ? "add" : "replace";
+                ops.Add(new WorkItemPatchOp(op, "/fields/" + WorkItemFields.Tags, tags));
                 changed.Add("triage tag");
             }
             else
