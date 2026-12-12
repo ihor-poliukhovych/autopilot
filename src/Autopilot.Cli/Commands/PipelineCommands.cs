@@ -386,7 +386,7 @@ public static class PipelineCommands
 
                 var broke = summary.Triage.Any(t => !t.Succeeded) || summary.Implemented.Any(i => i.Outcome == ImplementOutcome.Failed);
                 return broke ? ExitCodes.Failure : ExitCodes.Ok;
-            });
+            }, buildsOnBaseBranch: true);
         });
         return command;
     }
@@ -485,10 +485,10 @@ public static class PipelineCommands
         }
 
         var item = await ProjectServices.CreateModules(target.RepoRoot, config, target.DataFolder, target.LocalTasks).WorkItems.GetAsync(itemId, ct).ConfigureAwait(false);
-        return item is null ? null : ReleaseCatalog.For(config.Releases, target.RepoRoot).BranchOf(item.Labels, item.Iteration);
+        return item is null ? null : TaskBaseBranch.ReleaseBranchOf(config.Releases, target.RepoRoot, item.Labels, item.Iteration);
     }
 
-    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null, bool noPublish = false, bool announceDraft = false)
+    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null, bool noPublish = false, bool announceDraft = false, bool buildsOnBaseBranch = false)
     {
         AutopilotPipeline pipeline;
         try
@@ -500,10 +500,11 @@ public static class PipelineCommands
             }
 
             // A run of one task builds on the branch of the task's release (task 198); a task without a release keeps the base branch.
+            // Triage and investigate read that same branch, per task. 'run' builds every task on the base branch, so it reads that.
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
                 c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
-                TriageLockFor(target, context), noPublish: noPublish, announceDraft: announceDraft).ConfigureAwait(false);
+                TriageLockFor(target, context), noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {

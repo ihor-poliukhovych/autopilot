@@ -512,6 +512,8 @@ starts the run; Cancel adds nothing. In Autopilot mode no dialog is shown: the g
 (`pool run --link-tasks`, started by the page), the master adds the links itself, and each is a master decision of kind
 `depends-on` in the Inbox with Undo, which removes that label. Local projects only: a tracker item's labels are not written here.
 
+Triage and investigate read the branch the task will be built on, fetched fresh: the branch of its release (the `release:<name>` label, else the iteration), else the base branch (the integration branch while one is in use). `autopilot run` builds every task on the base branch, so it reads that one. The stored result names the branch and commit read (`readBranch`, `readCommit`).
+
 Triage treats a declared `depends-on` label as authoritative. Its input lists each declared dependency and whether it is already merged into the base branch. When the only open problem is a dependency that has not merged yet, triage asks no question and does not answer `needs-human`: it judges the task as if the dependency were merged, uses that task's text as the contract, and notes in the reason that the task waits. A dependency that is not declared with a label still becomes a question.
 
 ## The integration branch (on by default)
