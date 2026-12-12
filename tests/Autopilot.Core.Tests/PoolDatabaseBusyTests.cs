@@ -20,8 +20,16 @@ public sealed class PoolDatabaseBusyTests : IDisposable
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_temp))
         {
-            // The -wal and -shm side files go with the folder.
-            Directory.Delete(_temp, recursive: true);
+            // The -wal and -shm side files go with the folder. On a slow Windows runner the pool's last connection can
+            // still hold autopilot.db when the test ends; what the test checked has passed, so a locked file in the
+            // system temp folder is left there instead of failing the test (SignInTurnTests does the same).
+            try
+            {
+                Directory.Delete(_temp, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
         }
     }
 

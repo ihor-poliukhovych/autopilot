@@ -450,10 +450,14 @@ public sealed class RestartContinuationTests : IDisposable
     {
         await InitAsync();
         var log = new StringWriter();
+        var runs = 0;
         var pipeline = await PipelineAsync(
             r =>
             {
-                Edit(r.WorkingDirectory, "old.txt", "old work");
+                // A later run of the same agent changes another file: with the same change, the same parent and the
+                // same second, git would make the very same commit, and the attempt branch could not be told apart
+                // from the new branch.
+                Edit(r.WorkingDirectory, runs++ == 0 ? "old.txt" : "later.txt", "old work");
                 return Implemented();
             },
             gate: (_, _) => new GateDecision(GateOutcome.Rejected, [new GateFinding("tests.failed", "A test fails.")]),
