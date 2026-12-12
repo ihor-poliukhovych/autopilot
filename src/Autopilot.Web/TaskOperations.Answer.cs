@@ -1,0 +1,131 @@
+using System.Text.Json;
+using Autopilot.Core.Config;
+using Autopilot.Core.Jobs;
+using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.Core.Scheduling;
+using Autopilot.Core.Tasks;
+using Autopilot.Core.Workspace;
+
+namespace Autopilot.Web;
+
+public sealed partial class TaskOperations
+{
+    /// <summary>
+    /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
+    /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
+    /// </summary>
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null)
+    {
+        Answer(scope, number, answer);
+        var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
+        new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
+        if (option is { } picked && await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false) is { } chosen && OptionAction.Ends(chosen.Action))
+        {
+            // The option ends the task (D-069): close it, take it out of the pool and do not triage it again.
+            var tasks = Local(scope);
+            if (chosen.Action == OptionAction.CloseAndFollowUp)
+            {
+                // An option that names a related project proposes the task for that project; otherwise it is a task for a person here.
+                if (!TryAddRelatedFollowUp(scope, number, chosen.Text, chosen.Project))
+                {
+                    tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+                }
+            }
+
+            tasks.Close(number, Author());
+            scope.Pool.Remove(id);
+            return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), false, null, null);
+        }
+
+        scope.Pool.Add(id);
+        JobRecord? job = null;
+        string? note = null;
+        try { job = StartTriage(scope, id); }
+        catch (ConflictException e) { note = e.Message; }
+        return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
+    }
+
+    /// <summary>
+    /// Creates the follow-up as a task of the related project <paramref name="project"/> (a line names the original task).
+    /// False when the option names no project, the project is not in this project's <c>related</c> list, or it keeps its tasks in a tracker.
+    /// </summary>
+    private static bool TryAddRelatedFollowUp(ProjectScope scope, int number, string text, string? project)
+    {
+        if (string.IsNullOrWhiteSpace(project)
+            || !scope.Settings.Read().Config.Related.Any(r => string.Equals(r.Project, project, StringComparison.Ordinal))
+            || new ProjectRegistry(scope.Workspace).Get(project) is not { TaskSource: ProjectRegistry.LocalSource } target)
+        {
+            return false;
+        }
+
+        new LocalTaskService(scope.Workspace, target.Key).Add(
+            text, $"Proposed by task #{number} of project {scope.Project.Key}: {text}", null, Author());
+        return true;
+    }
+
+    /// <summary>The text, action and related project (null for none) of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
+    private static async Task<(string Text, string Action, string? Project)?> PickedActionAsync(ProjectScope scope, int number, int number1, CancellationToken ct)
+    {
+        var task = Local(scope).Get(number);
+        var summary = task is null ? null : await WorkItemListService.SummarizeAsync(scope.Triage, LocalTaskWorkItemSource.ToItem(task), ct).ConfigureAwait(false);
+        // The answer was just saved, so the stored triage is stale; the options it offered are still the ones the person saw.
+        if (summary is not { Label: "needs-human" })
+        {
+            return null;
+        }
+
+        var q = TriageQuestion.Resolve(summary.Reason, summary.Options, summary.Recommended);
+        return number1 >= 1 && number1 <= q.Options.Count ? (q.Options[number1 - 1], OptionAction.For(summary.OptionActions, number1 - 1), ProjectOf(summary.OptionProjects, number1 - 1)) : null;
+    }
+
+    private static string? ProjectOf(IReadOnlyList<string>? projects, int index) =>
+        projects is not null && index >= 0 && index < projects.Count && projects[index].Length > 0 ? projects[index] : null;
+
+    /// <summary>The last answer a person gave on the task (the section <see cref="Answer"/> appends), or null.</summary>
+    private static string? AnswerOf(ProjectScope scope, string id)
+    {
+        if (scope.LocalTasks is not { } tasks || !LocalTaskService.TryParseNumber(id, out var number) || tasks.Get(number) is not { } task)
+        {
+            return null;
+        }
+
+        var at = task.Body.LastIndexOf(AnswerHeading, StringComparison.Ordinal);
+        return at < 0 ? null : task.Body[(at + AnswerHeading.Length)..].Trim();
+    }
+
+    /// <summary>
+    /// Stores a person's answer on the task: as a comment, and as a section of the text so that the next
+    /// triage reads it (the changed text also marks the old triage stale).
+    /// </summary>
+    public void Answer(ProjectScope scope, int number, string answer)
+    {
+        if (string.IsNullOrWhiteSpace(answer))
+        {
+            throw new ArgumentException("Write the answer first.");
+        }
+
+        var tasks = Local(scope);
+        var task = tasks.Get(number) ?? throw new NotFoundException($"There is no task {number}.");
+        var text = answer.Trim();
+        tasks.Comment(number, "Answer to the triage question:\n\n" + text, Author());
+        tasks.Update(number, null, task.Body.TrimEnd() + "\n\n## Answer from a person\n\n" + text + "\n", Author());
+    }
+
+    internal static void RequireIdle(ProjectScope scope)
+    {
+        if (scope.Lock.Holder(scope.Project.Key) is { } held)
+        {
+            throw new ConflictException($"A run is already active in this project ({held.Owner}, process {held.Pid}). Wait for it to end.");
+        }
+    }
+
+    private static LocalTaskService Local(ProjectScope scope) =>
+        scope.LocalTasks ?? throw new ConflictException(scope.LegacyTaskFiles
+            ? "This project still has task files. Run 'autopilot task import-files' to move them into the workspace."
+            : "The tasks of this project live in its tracker; change them there.");
+
+    private static string Author() => LocalTaskService.DefaultAuthor();
+}
