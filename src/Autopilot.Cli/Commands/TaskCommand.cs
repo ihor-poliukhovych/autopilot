@@ -661,14 +661,14 @@ public static class TaskCommand
             new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(tasks, context.IssueCloser ?? new Autopilot.Core.Intake.GhCliIssueCloser()), () => config.Intake.Github,
             () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                 Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
-            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)));
+            source, Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), naming: config);
     }
 
     private static Command CreateCloseMerged(ProjectOptions options, CliContext context)
     {
         var dryRun = new Option<bool>("--dry-run") { Description = "List the tasks that would be closed and change nothing." };
         var yes = new Option<bool>("--yes") { Description = "Close them." };
-        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed) or whose pull request titled \"#<number> \" was merged into it (and none is open); never a parked, queued or running task.") { dryRun, yes };
+        var command = new Command("close-merged", "Close the open tasks whose work is already in the base branch (gate passed) or whose pull request (found by the title number, the task branch or the task title) was merged into it (and none is open); never a parked, queued or running task.") { dryRun, yes };
         command.SetAction(async (parse, ct) =>
         {
             if (parse.GetValue(dryRun) == parse.GetValue(yes))
@@ -688,7 +688,7 @@ public static class TaskCommand
                 () => new Autopilot.Core.Pool.IntegrationService(workspace, project.Key, new Autopilot.Core.Git.GitClient(repoRoot), config,
                     Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repoRoot)).Info().FinalPrUrl,
                 await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(repoRoot, config.Remote, ct).ConfigureAwait(false),
-                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote);
+                Autopilot.Core.Tasks.ReleasedDetailsReader.Resolver(tasks, target.RepoRoot, target.DataFolder, new Autopilot.Core.Git.GitClient(repoRoot)), config.Remote, config);
             var found = await closer.FindAsync(ct).ConfigureAwait(false);
             if (closer.PullRequestNote is { } note)
             {

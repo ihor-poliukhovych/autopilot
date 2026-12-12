@@ -1,3 +1,4 @@
+using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Pool;
 using Autopilot.Core.Process;
@@ -10,7 +11,7 @@ using Ws = Autopilot.Core.Workspace.Workspace;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>ADR 0121 (issue 355): a task also counts as released when a pull request titled "#&lt;number&gt; " was merged into the base and none is open. A fake source only; no real GitHub.</summary>
+/// <summary>ADR 0121 (issue 355): a task also counts as released when a pull request titled "#&lt;number&gt; " was merged into the base or found by head branch or title, and none is open. A fake source only; no real GitHub.</summary>
 public sealed class MergedPullRequestReleaseTests : IDisposable
 {
     private const string Url = "https://github.com/acme/widgets/pull/";
@@ -24,6 +25,7 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
     private readonly GitClient _git;
     private readonly string _repo;
     private readonly FakeSource _source = new();
+    private AutopilotConfig _config = new();
 
     public MergedPullRequestReleaseTests()
     {
@@ -81,7 +83,8 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
     }
 
     private MergedTaskCloser Closer(IReadOnlySet<string>? running = null) =>
-        new(_tasks, _runs, _state, _pool, _git, "main", running is null ? null : () => running, pullRequests: _source);
+        new(_tasks, _runs, _state, _pool, _git, "main", running is null ? null : () => running, pullRequests: _source,
+            naming: _config, closedCheckedFile: Path.Combine(_temp, "closed-checked.txt"));
 
     private void Merged(int number, string suffix = "fix: x") => _source.PullRequests.Add(new TaskPullRequest($"#{number} {suffix}", Url + number, "MERGED", "abc1234567890"));
 
@@ -266,6 +269,133 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
         public override DateTimeOffset GetUtcNow() => now;
     }
 
+    private TaskPullRequest ByHead(string head, string title = "unrelated", string state = "MERGED", int pr = 50, DateTimeOffset? mergedAt = null, bool fork = false) =>
+        new(title, Url + pr, state, "abc", head, mergedAt, fork);
+
+    [Theory]
+    [InlineData("autopilot/{id}", false)]
+    [InlineData("feat/{id}", false)]
+    [InlineData("task/{id}", true)]
+    [InlineData("task/{id}-garmin-sync", true)]
+    public async Task A_task_closed_by_hand_is_found_by_its_head_branch(string head, bool closedOnly)
+    {
+        _config = new AutopilotConfig { BranchTemplate = "feat/{id}" };
+        var task = _tasks.Add("done outside the pool");
+        _source.PullRequests.Add(ByHead(head.Replace("{id}", task.Id, StringComparison.Ordinal)));
+
+        // A branch that only contains the id may be named after an issue number: it never closes an open task.
+        Assert.Equal(closedOnly ? 0 : 1, (await Closer().FindAsync()).Count);
+
+        _tasks.Close(task.Number, "person");
+        var hit = Assert.Single(await Closer().FindAsync(includeClosed: true));
+        Assert.True(hit.AlreadyClosed);
+        Assert.Equal(Url + "50", hit.PullRequestUrl);
+    }
+
+    [Theory]
+    [InlineData("task/1-1-0", false)]
+    [InlineData("task/12-slug", false)]
+    [InlineData("v1", false)]
+    [InlineData("task/1-slug", true)]
+    public async Task Only_a_whole_segment_with_the_task_id_matches(string head, bool expected)
+    {
+        var task = _tasks.Add("one");
+        _tasks.Close(task.Number, "person");
+        _source.PullRequests.Add(ByHead(head));
+
+        Assert.Equal(expected, (await Closer().FindAsync(includeClosed: true)).Count == 1);
+    }
+
+    [Theory]
+    [InlineData(null, "analysis: weight trend")]
+    [InlineData(null, "[autopilot] analysis: weight trend")]
+    [InlineData("{type}(app): {title}", "feat(app): analysis: weight trend")]
+    public async Task A_pull_request_titled_like_the_task_is_found(string? template, string title)
+    {
+        _config = new AutopilotConfig { PrTitleTemplate = template };
+        var task = _tasks.Add("analysis: weight trend");
+        _source.PullRequests.Add(new TaskPullRequest(title, Url + "7", "MERGED"));
+
+        Assert.Equal([task.Number], (await Closer().FindAsync()).Select(t => t.Number));
+    }
+
+    [Fact]
+    public async Task A_title_with_another_task_number_a_fork_branch_and_an_older_merge_are_no_proof()
+    {
+        var task = _tasks.Add("weekly cleanup");
+        _source.PullRequests.Add(ByHead($"autopilot/{task.Number}", "#99 weekly cleanup", pr: 1));
+        _source.PullRequests.Add(ByHead($"autopilot/{task.Number}", "x", pr: 2, fork: true));
+        _source.PullRequests.Add(ByHead("other", "weekly cleanup", pr: 3, mergedAt: task.CreatedAt.AddDays(-7)));
+
+        Assert.Empty(await Closer().FindAsync());
+    }
+
+    [Fact]
+    public async Task An_open_pull_request_on_the_task_branch_blocks_the_close()
+    {
+        var task = _tasks.Add("two prs");
+        _source.PullRequests.Add(ByHead($"autopilot/{task.Number}"));
+        _source.PullRequests.Add(ByHead($"autopilot/{task.Number}", state: "OPEN", pr: 51));
+
+        Assert.Empty(await Closer().FindAsync());
+    }
+
+    [Fact]
+    public async Task Two_merged_pull_requests_for_one_task_record_nothing_and_say_why()
+    {
+        var task = _tasks.Add("split work");
+        _source.PullRequests.Add(ByHead($"autopilot/{task.Number}", pr: 1));
+        _source.PullRequests.Add(ByHead("other", "split work", pr: 2));
+
+        var closer = Closer();
+
+        Assert.Empty(await closer.FindAsync());
+        Assert.Contains("2 merged pull requests match task 1", closer.PullRequestNote, StringComparison.Ordinal);
+        var close = await Closer().CloseWithMergeAsync(task.Number, null, "person");
+        Assert.Null(close.MergedPullRequest);
+        Assert.Contains("2 merged pull requests", close.LookupSkipped, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task One_title_shared_by_two_tasks_records_nothing()
+    {
+        _tasks.Add("same words");
+        _tasks.Add("same words");
+        _source.PullRequests.Add(new TaskPullRequest("same words", Url + "4", "MERGED"));
+
+        var closer = Closer();
+
+        Assert.Empty(await closer.FindAsync());
+        Assert.Contains("has the title of tasks 1, 2", closer.PullRequestNote, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_released_check_records_the_merge_of_a_closed_task_and_looks_each_one_up_once()
+    {
+        var found = _tasks.Add("analysis: weight trend");
+        var missing = _tasks.Add("never merged");
+        var duplicate = _tasks.Add("a duplicate");
+        _tasks.Close(found.Number, "person");
+        _tasks.Close(missing.Number, "person");
+        _tasks.Close(duplicate.Number, "person", TaskEventNames.CloseReasons.Duplicate);
+        _source.PullRequests.Add(ByHead($"autopilot/{found.Number}", found.Title));
+        _source.PullRequests.Add(ByHead($"autopilot/{duplicate.Number}", pr: 51));
+        var check = () => new ReleasedCheck(Closer(), _ => Task.FromResult(new FetchResult(true, string.Empty)), Path.Combine(_temp, "stamp")).RunAsync(force: true);
+
+        var first = await check();
+
+        Assert.Empty(first.Closed);
+        Assert.Equal([found.Number], first.Recorded!.Select(t => t.Number));
+        Assert.Contains("recorded the merge of 1 closed task(s): #1", first.Line, StringComparison.Ordinal);
+        Assert.Contains(TaskEventLog.For(_workspace, "shop").OfTask(found.Number), e => e.Event == TaskEventNames.Released && e.MergedPullRequest == Url + "50");
+
+        // A merge that shows up after the one look is not asked for again; nothing is left, so gh is not called.
+        _source.PullRequests.Add(ByHead($"autopilot/{missing.Number}", pr: 52));
+        var calls = _source.Calls;
+        Assert.Null((await check()).Line);
+        Assert.Equal(calls, _source.Calls);
+    }
+
     [Fact]
     public async Task The_gh_source_reads_one_list_and_maps_state_and_merge_commit()
     {
@@ -274,7 +404,7 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
         {
             calls.Add(string.Join(' ', args));
             return Task.FromResult(new ProcessResult(0,
-                """[{"title":"#7 a","url":"https://github.com/o/r/pull/3","state":"MERGED","mergeCommit":{"oid":"deadbeef"}},{"title":"#8 b","url":"https://github.com/o/r/pull/4","state":"OPEN","mergeCommit":null}]""",
+                """[{"title":"#7 a","url":"https://github.com/o/r/pull/3","state":"MERGED","mergeCommit":{"oid":"deadbeef"},"headRefName":"task/7-a","mergedAt":"2026-12-10T08:00:00Z","isCrossRepository":false},{"title":"#8 b","url":"https://github.com/o/r/pull/4","state":"OPEN","mergeCommit":null}]""",
                 string.Empty, string.Empty, false, TimeSpan.Zero));
         });
 
@@ -284,9 +414,13 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
         Assert.Single(calls);
         Assert.Contains("--base main", calls[0], StringComparison.Ordinal);
         Assert.Contains("--state all", calls[0], StringComparison.Ordinal);
+        Assert.Contains("headRefName,mergedAt,isCrossRepository", calls[0], StringComparison.Ordinal);
         Assert.Equal(["MERGED", "OPEN"], listing.PullRequests.Select(p => p.State));
         Assert.Equal("deadbeef", listing.PullRequests[0].MergeCommit);
         Assert.Null(listing.PullRequests[1].MergeCommit);
+        Assert.Equal("task/7-a", listing.PullRequests[0].Head);
+        Assert.Equal(new DateTimeOffset(2026, 12, 10, 8, 0, 0, TimeSpan.Zero), listing.PullRequests[0].MergedAt);
+        Assert.Null(listing.PullRequests[1].Head);
     }
 
     [Fact]

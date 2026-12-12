@@ -156,9 +156,10 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
-    public void Closed_tracker_state_makes_Done_done()
+    public void Done_is_green_on_a_closed_item_only_with_a_known_merge()
     {
-        Assert.Equal("done", States(new PipelineInput(TrackerState: "Closed"))[8]);
+        Assert.Equal("done", States(new PipelineInput(TrackerState: "Closed", HumanDecision: "merged"))[8]);
+        Assert.Equal("skipped", States(new PipelineInput(TrackerState: "Closed"))[8]);
         Assert.Equal("pending", States(new PipelineInput(TrackerState: "Active"))[8]);
     }
 
@@ -171,13 +172,13 @@ public sealed class PipelineStepsTests
         var input = new PipelineInput(TrackerState: state);
         var dots = PipelineSteps.Dots(input);
 
-        Assert.Equal(["done", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State).ToArray());
+        Assert.All(dots, d => Assert.Equal("skipped", d.State));
         Assert.False(PipelineSteps.ActionDue(dots).Due);
         Assert.Null(PipelineSteps.ActionDue(dots).Label);
         Assert.True(PipelineSteps.IsOutsideAutopilot(input));
         var status = PipelineSteps.StatusOf(input, dots)!;
-        Assert.Equal($"Finished outside Autopilot (state {state.Trim()})", status.Text);
-        Assert.Equal(StatusTone.Ok, status.Tone);
+        Assert.Equal(state.Trim() == "closed" ? "Closed" : $"Finished outside Autopilot (state {state.Trim()})", status.Text);
+        Assert.Equal(StatusTone.Idle, status.Tone);
         Assert.Null(status.Pill);
     }
 
@@ -230,7 +231,7 @@ public sealed class PipelineStepsTests
 
     [Theory]
     [InlineData(true, false, "Closed")]
-    [InlineData(false, false, "Finished outside Autopilot (state Closed)")]
+    [InlineData(false, false, "Closed")]
     [InlineData(true, true, "Group, all tasks closed")]
     public void A_closed_task_without_proof_of_a_merge_says_what_it_is_and_never_waits(bool worked, bool group, string text)
     {
@@ -238,7 +239,7 @@ public sealed class PipelineStepsTests
         var dots = PipelineSteps.Dots(input);
 
         Assert.Equal(text, PipelineSteps.StatusOf(input, dots)!.Text);
-        Assert.DoesNotContain(dots, d => d.State is "pending" or "current");
+        Assert.All(dots, d => Assert.Equal("skipped", d.State)); // no green dot, Done included
         Assert.DoesNotContain("Closed without merge", text, StringComparison.Ordinal);
         Assert.All(PipelineSteps.Stages(dots).Where(s => s.State == "skipped"), s => Assert.All(s.SubSteps, c => Assert.Equal("skipped", c.State)));
     }

@@ -32,12 +32,15 @@ const dotsOf = visibleDots;
 const lastDot = c => { const d = dotsOf(c); return d.length ? d[d.length - 1] : null; };
 const isDone = c => { const d = lastDot(c); return !!d && d.id === 'done' && d.state === 'done'; };
 
+/** A task closed with no known merge: every step is skipped. It is over, so it stands at Done without claiming it passed. */
+const isClosedUnmerged = c => { const d = dotsOf(c); return d.length > 0 && d.every(x => x.state === 'skipped'); };
+
 /** The dot a task stands at: the one with a problem, else a paused one, else the current one; null when none. */
 const standingDot = c => { const d = dotsOf(c); return d.find(x => x.state === 'problem') || d.find(x => x.state === 'paused') || d.find(x => x.state === 'current') || null; };
 
 /** The id of the step a task stands at: the step with a problem, else the current one, else the last step when done, else the first. */
 export function stageIdOf(c) {
-  if (isDone(c)) return 'done';
+  if (isDone(c) || isClosedUnmerged(c)) return 'done';
   const at = standingDot(c);
   return at ? at.id : (dotsOf(c)[0] || {}).id || null;
 }
@@ -45,7 +48,7 @@ export function stageIdOf(c) {
 /** The step a task stands at, by name: the step with a problem, else the current one, else the last when done, else the first. */
 export function stageOf(c) {
   const d = dotsOf(c);
-  if (isDone(c)) return d[d.length - 1].step;
+  if (isDone(c) || isClosedUnmerged(c)) return d[d.length - 1].step;
   const at = standingDot(c);
   return at ? at.step : d.length ? d[0].step : stepName('intake');
 }
@@ -60,6 +63,7 @@ export function stepLabel(c, running) {
     return { text: `${stage} · ${step}`, cls: 'now' };
   }
   if (isDone(c)) return { text: 'Done', cls: 'done' };
+  if (isClosedUnmerged(c)) return { text: 'Closed', cls: 'idle' };
   const stage = stageOf(c);
   const problem = dotsOf(c).some(x => x.state === 'problem' && !isTriageQuestion(c, x));
   const status = c && c.status;

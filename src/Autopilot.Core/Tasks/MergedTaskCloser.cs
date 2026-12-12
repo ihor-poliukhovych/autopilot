@@ -11,7 +11,8 @@ namespace Autopilot.Core.Tasks;
 /// An open task whose work is already in the base branch: the task, its branch and the commit that reached the base.
 /// <paramref name="PullRequestUrl"/> is set when the evidence is a merged pull request (ADR 0121) instead of the branch tip.
 /// </summary>
-public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null);
+/// <param name="AlreadyClosed">The task was closed before its merge was found: only the merge is recorded.</param>
+public sealed record ReleasedTask(int Number, string Title, string Branch, string Sha, string? PullRequestUrl = null, bool AlreadyClosed = false);
 
 /// <summary>The result of closing one task with a merge lookup: whether it changed, the merged pull request recorded (or null), why the lookup was skipped (or null).</summary>
 public sealed record CloseWithMergeResult(bool Changed, string? MergedPullRequest, string? LookupSkipped);
@@ -29,7 +30,8 @@ public sealed class MergedTaskCloser(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, GitClient git, string baseBranch,
     Func<IReadOnlySet<string>>? running = null, GitHubIssueCloseOnMerge? issueCloser = null,
     Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null,
-    Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null, string remote = "origin")
+    Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null, string remote = "origin",
+    AutopilotConfig? naming = null, string? closedCheckedFile = null)
 {
     /// <summary>Why the last pull request lookup fell back to the ancestor rule, or null (it worked or was not asked for).</summary>
     public string? PullRequestNote { get; private set; }
@@ -39,7 +41,11 @@ public sealed class MergedTaskCloser(
     /// Ask the pull request source too (one list call for the whole project, and only when some task is still open
     /// after the ancestor rule). The released check passes true only when it fetched, so the lookup is as rare as the fetch.
     /// </param>
-    public async Task<IReadOnlyList<ReleasedTask>> FindAsync(CancellationToken ct = default, bool lookupPullRequests = true)
+    /// <param name="includeClosed">
+    /// Also look up, once each, the tasks that were closed with no merge recorded (only the released check does). They come
+    /// back with <see cref="ReleasedTask.AlreadyClosed"/> set.
+    /// </param>
+    public async Task<IReadOnlyList<ReleasedTask>> FindAsync(CancellationToken ct = default, bool lookupPullRequests = true, bool includeClosed = false)
     {
         PullRequestNote = null;
         var baseRef = await BaseRefAsync(ct).ConfigureAwait(false);
@@ -71,12 +77,18 @@ public sealed class MergedTaskCloser(
             rest.Add(task);
         }
 
-        if (pullRequests is null || !lookupPullRequests || rest.Count == 0)
+        if (pullRequests is null || !lookupPullRequests)
         {
             return found;
         }
 
-        // ADR 0121: a merged pull request titled "#<number> " into the base counts too, unless one with such a title is still open.
+        var closed = includeClosed ? ClosedToCheck() : [];
+        if (rest.Count == 0 && closed.Count == 0)
+        {
+            return found;
+        }
+
+        // ADR 0121: a merged pull request of the task into the base counts too, unless one is still open.
         var listing = await pullRequests.ListAsync(baseBranch, ct).ConfigureAwait(false);
         if (listing.Failure is not null)
         {
@@ -84,19 +96,89 @@ public sealed class MergedTaskCloser(
             return found;
         }
 
-        foreach (var task in rest)
+        var matcher = Matcher();
+        var notes = new List<string>();
+        var checkedNow = new List<int>();
+        foreach (var task in rest.Concat(closed))
         {
-            var mine = listing.PullRequests.Where(pr => pr.IsFor(task.Number)).ToList();
-            if (mine.Any(pr => pr.IsOpen) || mine.FirstOrDefault(pr => pr.IsMerged) is not { } merged)
+            var branch = lastRuns.TryGetValue(task.Id, out var last) ? last.Branch ?? string.Empty : string.Empty;
+            var match = matcher.For(task, branch, listing.PullRequests, anySegment: task.Closed);
+            if (match.Ambiguity is { } why)
             {
-                continue;
+                notes.Add($"Pull request lookup: {why}.");
             }
 
-            var branch = lastRuns.TryGetValue(task.Id, out var last) ? last.Branch ?? string.Empty : string.Empty;
-            found.Add(new ReleasedTask(task.Number, task.Title, branch, merged.MergeCommit ?? string.Empty, merged.Url));
+            if (match.Merged is { } merged)
+            {
+                found.Add(new ReleasedTask(task.Number, task.Title, branch, merged.MergeCommit ?? string.Empty, merged.Url, task.Closed));
+            }
+            else if (task.Closed && !match.Open)
+            {
+                checkedNow.Add(task.Number);
+            }
         }
 
+        PullRequestNote = notes.Count == 0 ? null : string.Join(Environment.NewLine, notes);
+        MarkChecked(checkedNow);
         return found.OrderBy(t => t.Number).ToList();
+    }
+
+    private TaskPullRequestMatcher Matcher() => new(naming ?? new AutopilotConfig(), tasks.List(includeClosed: true));
+
+    /// <summary>
+    /// The closed tasks whose merge is still unknown and was not looked for yet: no <c>released</c> event, not merged by the
+    /// pool, not closed as split or duplicate, not queued or running, not a group.
+    /// </summary>
+    private List<LocalTask> ClosedToCheck()
+    {
+        if (closedCheckedFile is null)
+        {
+            return [];
+        }
+
+        var done = CheckedNumbers();
+        var events = tasks.Events.Since(DateTimeOffset.MinValue);
+        done.UnionWith(events.Where(e => e.TaskNumber is not null && (e.Event == TaskEventNames.Released
+            || (e.Event == TaskEventNames.Closed && e.Reason is TaskEventNames.CloseReasons.Split or TaskEventNames.CloseReasons.Duplicate)))
+            .Select(e => e.TaskNumber!.Value));
+        var busy = new HashSet<string>(pool.List().Select(e => e.WorkItemId), StringComparer.Ordinal);
+        busy.UnionWith(state.Slots().Where(slot => slot.State == "running").Select(slot => slot.WorkItemId));
+        busy.UnionWith(running?.Invoke() ?? new HashSet<string>());
+        var all = tasks.List(includeClosed: true);
+        var groups = all.Where(t => t.ParentNumber is not null).Select(t => t.ParentNumber!.Value).ToHashSet();
+        return all.Where(t => t.Closed && !done.Contains(t.Number) && !groups.Contains(t.Number) && !busy.Contains(t.Id)).ToList();
+    }
+
+    private HashSet<int> CheckedNumbers()
+    {
+        try
+        {
+            return File.Exists(closedCheckedFile)
+                ? File.ReadAllLines(closedCheckedFile).Select(line => int.TryParse(line, out var n) ? n : 0).ToHashSet()
+                : [];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private void MarkChecked(IReadOnlyList<int> numbers)
+    {
+        if (closedCheckedFile is null || numbers.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(closedCheckedFile)!);
+            File.AppendAllLines(closedCheckedFile, numbers.Select(n => n.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Without the file the next check only looks these tasks up again.
+        }
     }
 
     /// <summary>Closes the given tasks with the event "Released in main as &lt;sha&gt;". Returns how many it closed.</summary>
@@ -143,8 +225,7 @@ public sealed class MergedTaskCloser(
 
     /// <summary>
     /// Closes one task and records its merge when it can be proven (#439): the merged pull request given in
-    /// <paramref name="pullRequestUrl"/> (no lookup), else a merged pull request titled "#&lt;number&gt; " found by the same rule as
-    /// <see cref="FindAsync"/>. The merge is written the way <see cref="CloseAsync"/> writes it (the <c>released</c> history line and
+    /// <paramref name="pullRequestUrl"/> (no lookup), else the task's merged pull request (<see cref="TaskPullRequestMatcher"/>). The merge is written the way <see cref="CloseAsync"/> writes it (the <c>released</c> history line and
     /// event, then the close). With no proof, or when the lookup fails, the task still closes, with no merge recorded.
     /// </summary>
     public async Task<CloseWithMergeResult> CloseWithMergeAsync(int number, string? pullRequestUrl, string? author, CancellationToken ct = default)
@@ -175,8 +256,9 @@ public sealed class MergedTaskCloser(
             }
             else
             {
-                var mine = listing.PullRequests.Where(pr => pr.IsFor(number)).ToList();
-                if (!mine.Any(pr => pr.IsOpen) && mine.FirstOrDefault(pr => pr.IsMerged) is { } merged)
+                var match = Matcher().For(task, branch, listing.PullRequests, anySegment: true);
+                skipped = match.Ambiguity;
+                if (match.Merged is { } merged)
                 {
                     proof = new ReleasedTask(number, task.Title, branch, merged.MergeCommit ?? string.Empty, merged.Url);
                 }

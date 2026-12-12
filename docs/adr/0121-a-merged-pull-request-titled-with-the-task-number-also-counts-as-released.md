@@ -39,6 +39,32 @@ same way. A closed pull request that was not merged is no proof.
   signed in, the network fails or the answer cannot be read, the check falls back to the git rule alone and prints one
   line, "Pull request lookup skipped, using the git rule only: <reason>."; it never fails the tick.
 
+## More ways to find the merge (issue 502)
+
+Pull request titles often carry no task number (`[autopilot] {title}`, or a plain title), so merges made outside the
+pool were not found. A title that starts with `#<task number> ` still wins and behaves as above. When none does, a pull
+request into the base also counts when its title does not start with another number and one of these holds:
+
+- its head branch is the task's branch (`branchTemplate` or `branchPrefix` with the id, `autopilot/<id>`, or the branch
+  of the last run);
+- its title, trimmed, equals the task title, plain or rendered with `prTitleTemplate` or the commit style;
+- only for a task a person closed or is closing: its head branch has the id as a whole path segment (`task/80`,
+  `task/80-slug`; a slug starts with a letter, so `release/8-1-0` is not task 8).
+
+The last rule never closes an open task, because branches are often named after issue numbers. A head branch in a fork
+is not read. A pull request merged before the task was created does not count. An open pull request that matches blocks,
+as before. More than one merged pull request that fits, or one title shared by more than one task, records nothing and
+prints why. It stays one list call (now with `headRefName`, `mergedAt` and `isCrossRepository`).
+
+The released check also looks up, once each, the closed tasks with no recorded merge (not split, duplicate, group,
+queued or running ones), and writes only the `released` history line and event for those it finds. The numbers it did
+not find are kept in `released-closed-checked.txt` in the project folder. That event acts like any other release: a
+project with tracker write-back gets the final comment (ADR 0138) for such a task, also for one closed long ago.
+
+On the card, a finished item with no known merge now has every step skipped, Done included. This replaces lighting the
+steps its history shows (ADR 0148) and the lit Start and Done of ADR 0078, point 4; the status texts stay, except that
+a local or `Closed` item Autopilot never worked on says `Closed`.
+
 ## Consequences
 
 Good: a task whose work reached the base by any route is closed with proof a person can open; the queue and the open

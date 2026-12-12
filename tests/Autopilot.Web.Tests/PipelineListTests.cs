@@ -100,6 +100,20 @@ public sealed class PipelineListTests
     }
 
     [Fact]
+    public void A_task_closed_without_a_merge_stands_at_Done_and_reads_Closed()
+    {
+        var r = Run("""
+            const states = Array(9).fill('skipped');
+            const c = card({ dots: dots(...states), status: { text: 'Closed', tone: 'idle' } });
+            console.log(JSON.stringify({ stage: pl.stageIdOf(c), label: pl.stepLabel(c, null) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("done", v.GetProperty("stage").GetString());
+        Assert.Equal("Closed", v.GetProperty("label").GetProperty("text").GetString());
+        Assert.Equal("idle", v.GetProperty("label").GetProperty("cls").GetString());
+    }
+
+    [Fact]
     public void A_wide_row_has_the_task_the_step_dots_and_the_time_and_the_compact_item_is_the_shared_card()
     {
         var r = Run("""

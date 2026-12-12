@@ -6,11 +6,15 @@ using Autopilot.Core.Process;
 namespace Autopilot.Core.Tasks;
 
 /// <summary>One pull request into the base branch, as the released check needs it.</summary>
-/// <param name="Title">The title; a task's pull request starts with <c>#&lt;task number&gt; </c>.</param>
+/// <param name="Title">The title; the pool's pull requests start with <c>#&lt;task number&gt; </c> in the <c>id-conventional</c> style.</param>
 /// <param name="Url">The address of the pull request: the evidence.</param>
 /// <param name="State"><c>OPEN</c>, <c>MERGED</c> or <c>CLOSED</c>.</param>
 /// <param name="MergeCommit">The commit the merge made on the base branch, when the host reports it.</param>
-public sealed record TaskPullRequest(string Title, string Url, string State, string? MergeCommit = null)
+/// <param name="Head">The head branch, when the host reports it.</param>
+/// <param name="MergedAt">When it was merged, when the host reports it.</param>
+/// <param name="FromFork">The head branch is in another repository, so its name says nothing about this project's tasks.</param>
+public sealed record TaskPullRequest(string Title, string Url, string State, string? MergeCommit = null, string? Head = null,
+    DateTimeOffset? MergedAt = null, bool FromFork = false)
 {
     public bool IsOpen => string.Equals(State, "OPEN", StringComparison.OrdinalIgnoreCase);
 
@@ -52,7 +56,7 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
         try
         {
             result = await _run(["pr", "list", "--state", "all", "--base", baseBranch, "--limit", Limit.ToString(CultureInfo.InvariantCulture),
-                "--json", "title,url,state,mergeCommit"], ct).ConfigureAwait(false);
+                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository"], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -73,7 +77,11 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
             {
                 var merge = item.TryGetProperty("mergeCommit", out var mc) && mc.ValueKind == JsonValueKind.Object && mc.TryGetProperty("oid", out var oid)
                     ? oid.GetString() : null;
-                list.Add(new TaskPullRequest(Text(item, "title"), Text(item, "url"), Text(item, "state"), string.IsNullOrEmpty(merge) ? null : merge));
+                var head = Text(item, "headRefName");
+                DateTimeOffset? mergedAt = DateTimeOffset.TryParse(Text(item, "mergedAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
+                var fork = item.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind == JsonValueKind.True;
+                list.Add(new TaskPullRequest(Text(item, "title"), Text(item, "url"), Text(item, "state"), string.IsNullOrEmpty(merge) ? null : merge,
+                    head.Length == 0 ? null : head, mergedAt, fork));
             }
 
             return new TaskPullRequestListing(list, null);

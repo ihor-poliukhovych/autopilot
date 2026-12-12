@@ -84,13 +84,13 @@ public sealed class PipelineShapeTests
     }
 
     [Fact]
-    public void A_closed_task_the_pool_worked_on_lights_its_steps_from_the_history_and_says_closed_without_merge()
+    public void A_closed_task_the_pool_worked_on_but_never_merged_has_no_green_step()
     {
         // The last run ended "notready"; the stored steps show that the pool worked on it.
-        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "notready", HasHistory: true, HistoryBuilt: true, HistoryReviewed: true);
+        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "notready", HasHistory: true);
         var dots = PipelineSteps.Dots(input, None);
 
-        Assert.Equal(["done", "done", "done", "done", "done", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State));
+        Assert.All(dots, d => Assert.Equal("skipped", d.State));
         var status = PipelineSteps.StatusOf(input, dots)!;
         Assert.Equal("Closed", status.Text);
         Assert.Null(status.Pill);
@@ -108,13 +108,13 @@ public sealed class PipelineShapeTests
     }
 
     [Fact]
-    public void A_closed_task_nothing_ran_for_is_still_finished_outside_Autopilot()
+    public void A_closed_task_nothing_ran_for_says_closed_and_claims_nothing()
     {
         var input = new PipelineInput(TrackerState: "Closed");
         var dots = PipelineSteps.Dots(input, None);
 
-        Assert.Equal(["done", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State));
-        Assert.StartsWith("Finished outside Autopilot", PipelineSteps.StatusOf(input, dots)!.Text, StringComparison.Ordinal);
+        Assert.All(dots, d => Assert.Equal("skipped", d.State));
+        Assert.Equal("Closed", PipelineSteps.StatusOf(input, dots)!.Text);
     }
 
     [Fact]
@@ -190,23 +190,13 @@ public sealed class PipelineShapeTests
     }
 
     [Fact]
-    public void A_closed_task_the_pool_only_triaged_lights_only_Triage()
-    {
-        var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasHistory: true);
-        var dots = PipelineSteps.Dots(input, None);
-
-        Assert.Equal(["done", "done", "skipped", "skipped", "skipped", "skipped", "skipped", "skipped", "done"], dots.Select(d => d.State));
-    }
-
-    [Fact]
-    public void A_closed_task_whose_gate_rejected_its_run_lights_Build_but_not_Merge()
+    public void A_closed_task_whose_gate_rejected_its_run_has_no_green_step()
     {
         // A run that reached the gate (outcome rejected) and no stored steps, as older runs of some projects are.
         var input = new PipelineInput(TrackerState: "Closed", TriageLabel: "agent-ready", HasRun: true, RunOutcome: "rejected", GateVerdict: "rejected");
         var dots = PipelineSteps.Dots(input, None);
 
-        Assert.Equal("done", State(dots, "build"));
-        Assert.Equal("skipped", State(dots, "merge"));
+        Assert.All(dots, d => Assert.Equal("skipped", d.State));
         Assert.Equal("Closed", PipelineSteps.StatusOf(input, dots)!.Text);
     }
 

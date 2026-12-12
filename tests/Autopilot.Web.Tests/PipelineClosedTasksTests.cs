@@ -40,7 +40,8 @@ public sealed class PipelineClosedTasksTests : IClassFixture<NodeRunner>
         {
             var dots = closed.GetProperty("cards").GetProperty(id!).GetProperty("dots").EnumerateArray().ToList();
             Assert.NotEmpty(dots);
-            Assert.Equal("done", dots[^1].GetProperty("state").GetString()!.ToLowerInvariant());
+            // Closed with no merge: no step is green, Done included.
+            Assert.All(dots, d => Assert.Equal("skipped", d.GetProperty("state").GetString()!.ToLowerInvariant()));
             Assert.Equal("closed", closed.GetProperty("items").EnumerateArray().First(i => i.GetProperty("id").GetString() == id).GetProperty("state").GetString());
         }
     }

@@ -53,6 +53,8 @@ export function stepsOf(card, job) {
   if (job) stage = `${cur ? cur.step : (dots.find(d => d.id === 'build') || {}).step || 'Build'} · ${job.step || job.status || 'running'}`;
   else if (cur && cur.id !== 'intake') stage = card.actionLabel ? `${cur.step} · ${card.actionLabel}` : cur.step;
   else if (allDone) stage = doneName;
+  // Closed with no known merge: every step is skipped, so the task is over, not "Not started".
+  else if (dots.length > 0 && dots.every(d => d.state === 'skipped')) stage = 'Closed';
   return { dots: dots.map(d => ({ step: d.step, id: d.id, state: d.state, cls: cls(d) })), stage, tone: allDone ? 'ok' : tone };
 }
 
