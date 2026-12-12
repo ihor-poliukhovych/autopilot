@@ -158,7 +158,7 @@ export function clock(date = new Date()) { return `${pad2(date.getHours())}:${pa
  * icon that spins while it loads. start() reads every N s while the tab is visible; stop() ends that. beat(ok) marks a
  * read; a failed read says "Not updated since hh:mm:ss". Styled by the shared base (D-050); pages only use these calls.
  */
-export function liveIndicator({ every = 10, onRefresh } = {}) {
+export function liveIndicator({ every = 10, onRefresh, giveUpAfter = 60 } = {}) {
   const stamp = h('b', { class: 'live-time' }, 'never');
   const button = h('button', { type: 'button', class: 'refresh', title: 'Read again now' },
     svgIcon('M10 6a4 4 0 1 1-1.2-2.8M10 1.5V4H7.5', 12), h('span', { class: 'sr-only' }, 'Refresh'));
@@ -177,7 +177,13 @@ export function liveIndicator({ every = 10, onRefresh } = {}) {
     button.disabled = true;
     button.classList.toggle('loading', true);
     busy = (async () => {
-      try { await (onRefresh ? onRefresh() : null); } finally { button.disabled = false; button.classList.toggle('loading', false); busy = null; }
+      // A request that never answers would hold `busy` for good and stop the page: give it up, so the next tick reads again.
+      let limit = null;
+      const gaveUp = new Promise((_, reject) => {
+        limit = setTimeout(() => { el.beat(false); reject(new Error('No answer from Autopilot. Trying again.')); }, giveUpAfter * 1000);
+        if (limit && typeof limit.unref === 'function') limit.unref();
+      });
+      try { await Promise.race([onRefresh ? onRefresh() : null, gaveUp]); } finally { clearTimeout(limit); button.disabled = false; button.classList.toggle('loading', false); busy = null; }
     })();
     return busy;
   };

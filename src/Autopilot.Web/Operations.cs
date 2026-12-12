@@ -297,7 +297,7 @@ public sealed class TaskOperations(WebUiOptions options)
         }
 
         // The release selection narrows the list before anything is counted, so the counters follow it.
-        var all = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).Where(e => ReleaseCatalog.Matches(query.Release, e.Release)).ToList();
+        var all = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).Where(e => ReleaseCatalog.Matches(query.Release, e.Release)).ToList();
         var jobs = scope.Jobs.List();
         var active = jobs.Where(j => j.IsActive && j.Kind == JobKinds.Implement).GroupBy(j => j.WorkItemId, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.First().Id, StringComparer.Ordinal);
@@ -621,7 +621,8 @@ public sealed class TaskOperations(WebUiOptions options)
     public async Task<ReleasesView> ReleasesAsync(ProjectScope scope, CancellationToken ct)
     {
         var catalog = ReleasesOf(scope);
-        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        // The page draws after this call, so it never waits for the tracker: the cached list or the kept copies count.
+        var entries = await scope.CreateCachedList().ListAsync(ct).ConfigureAwait(false);
         var counts = entries.GroupBy(e => e.Release ?? string.Empty, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
         return new ReleasesView(
             [.. catalog.Items.Select(r => new ReleaseView(r.Name, r.Branch, r.Iteration, r.Start?.ToString("yyyy-MM-dd"), r.End?.ToString("yyyy-MM-dd"), r.State, counts.GetValueOrDefault(r.Name), catalog.IsDiscovered(r)))],
@@ -740,7 +741,7 @@ public sealed class TaskOperations(WebUiOptions options)
         var tracker = scope.Project.TaskSource != ProjectRegistry.LocalSource;
         if (!tracker && scope.LocalTasks is null && !scope.LegacyTaskFiles) return [];
         // The list is read first: reading it brings the copies up to date (ADR 0080).
-        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var entries = await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false);
         var roots = tracker ? TrackerRoots(scope) : Local(scope).Tree();
         // A tracker project knows its items by the tracker id; a local one by the task number.
         string Wid(LocalTask t) => tracker ? t.ExternalId ?? t.Id : t.Id;
@@ -1887,7 +1888,7 @@ public sealed class PoolOperations(WebUiOptions options)
             return [];
         }
 
-        var titles = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var titles = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         return [.. entries
             .Where(e => ReleaseCatalog.Matches(release, titles.TryGetValue(e.WorkItemId, out var known) ? known.Release : null))
             .Select(e => titles.TryGetValue(e.WorkItemId, out var item)
@@ -2218,7 +2219,7 @@ public sealed class PoolOperations(WebUiOptions options)
 
         // A run that was killed leaves its slots 'working': a run with no sign of life for a few minutes is dead.
         state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
-        var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var entries = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
         var integrationService = Integration(scope, view.Config);
         var integration = integrationService.Info();
@@ -2397,7 +2398,7 @@ public sealed class PoolOperations(WebUiOptions options)
         var which = PoolTaskList.ParseScope(scopeName);
         var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
         state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, scope.Options.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
-        var entries = (await scope.CreateList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
+        var entries = (await scope.CreatePageList().ListAsync(ct).ConfigureAwait(false)).ToDictionary(e => e.Id, StringComparer.Ordinal);
         var titles = entries.ToDictionary(e => e.Key, e => e.Value.Title, StringComparer.Ordinal);
 
         var events = new PoolRunEventStore(scope.Workspace, scope.Project.Key);

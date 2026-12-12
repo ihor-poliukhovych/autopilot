@@ -369,7 +369,11 @@ internal static class Endpoints
             t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option));
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
-        project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxAsync(p.Get(key), ct, release));
+        project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            return t.InboxAsync(scope, ct, release, withoutWaiting: scope.ServesKeptList);
+        });
         // Task signals are apart from the list above, so they are in no "waits for you" count (task 830).
         project.MapGet("/inbox/for-you", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxForYouAsync(p.Get(key), ct, release));
         project.MapGet("/inbox/signals",(string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.InboxSignalsAsync(p.Get(key), ct, release));

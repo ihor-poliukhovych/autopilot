@@ -83,6 +83,18 @@ public sealed class ProjectScope
 
     public WorkItemListService CreateList() => CreateList(withoutWaiting: false);
 
+    /// <summary>
+    /// The list for a page read (a GET that changes nothing by the list). Right after a start it does not wait for the
+    /// tracker: the kept copies are shown and the next refresh of the page shows the live list. Otherwise as <see cref="CreateList()"/>.
+    /// </summary>
+    public WorkItemListService CreatePageList() => CreateList(withoutWaiting: ServesKeptList);
+
+    /// <summary>True right after a start for a tracker project that has kept copies to show.</summary>
+    public bool ServesKeptList =>
+        Project.TaskSource != ProjectRegistry.LocalSource
+        && Options.ListCache.NeverRead(Project.Key)
+        && StoredCopies(new LocalTaskService(Workspace, Project.Key)).Count > 0;
+
     private WorkItemListService CreateList(bool withoutWaiting)
     {
         var config = ConfigLoader.Load(Project.RepositoryFolder, DataFolder);
