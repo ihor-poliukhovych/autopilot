@@ -72,6 +72,21 @@ public sealed class TaskAutoGroupTests : IDisposable
     }
 
     [Fact]
+    public void An_import_that_closes_the_last_open_task_of_a_group_closes_the_group()
+    {
+        var tasks = Project(autoGroup: true);
+        var (first, _) = tasks.Import(new TaskImport("github:acme/widgets#4", "fix(gate): x", "", [], false));
+        var second = tasks.Add("feat(gate): y");
+        var group = first.ParentNumber!.Value;
+
+        tasks.Close(second.Number);
+        Assert.False(tasks.Get(group)!.Closed);
+        tasks.Import(new TaskImport("github:acme/widgets#4", "fix(gate): x", "", first.Labels, true));
+
+        Assert.True(tasks.Get(group)!.Closed);
+    }
+
+    [Fact]
     public void A_GitHub_import_is_placed_once_and_another_import_is_not()
     {
         var tasks = Project(autoGroup: true);

@@ -142,6 +142,21 @@ export function saveSort(key, mode, storage = store()) {
   try { if (storage) storage.setItem(sortKey(key), mode); } catch { /* storage unavailable: the sort is just not remembered */ }
 }
 
+// ---- the State filter ----
+const stateKey = key => `autopilot.pipeline.state.${key}`;
+
+/** The State choice saved for a project; none, or a broken value, gives the default: open. An empty list is All. */
+export function readState(key, storage = store()) {
+  try {
+    const v = JSON.parse((storage && storage.getItem(stateKey(key))) || 'null');
+    return Array.isArray(v) && v.every(x => typeof x === 'string') ? v : ['open'];
+  } catch { return ['open']; }
+}
+
+export function saveState(key, value, storage = store()) {
+  try { if (storage) storage.setItem(stateKey(key), JSON.stringify(value)); } catch { /* storage unavailable: the choice is just not remembered */ }
+}
+
 const num = v => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const time = v => { const t = v ? new Date(v).getTime() : 0; return Number.isFinite(t) ? t : 0; };
 const jobTime = job => time(job.startedAt || job.createdAt);
@@ -1003,9 +1018,9 @@ export async function render({ view, key, rest, go }) {
   const sort = { mode: readSort(key) };
   let colSort = readColumnSort(key); // { key, dir } from a column header, or null for the activity order
   let order = null; // row order; null means "sort on the next load" (page load or a column header)
-  const picks = { state: [], step: [], next: [], label: [], owner: [] };
+  const picks = { state: readState(key), step: [], next: [], label: [], owner: [] };
   let query = '';
-  // Closed items are read when State is closed or All (nothing chosen); the default is All, so the closed read happens on the first load.
+  // Closed items are read when State is closed or All (nothing chosen); with the default, open, only their number is read.
   const wantsClosed = () => !picks.state.length || picks.state.includes(CLOSED);
   // The list painter of the latest read: the chips, the search and the toggle live on past the read that made them, so they call this one.
   let repaint = () => {};
@@ -1013,12 +1028,17 @@ export async function render({ view, key, rest, go }) {
 
   const live = liveIndicator({ every: 10, onRefresh: () => load().then(() => live.beat(true), e => { live.beat(false); throw e; }) });
   async function load() {
-    // Closed work items are read when the State filter asks for them (task 927): All, the default, and closed.
-    const [open, runs, inbox, poolStatus, closed] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
+    // Closed work items are read when the State filter asks for them (task 927): All and closed. Otherwise one row is read,
+    // for the "of N" count and to tell a project with finished work from an empty one (task 931).
+    const all = wantsClosed();
+    const [open, runs, inbox, poolStatus, closedRead] = await Promise.all([get(releaseUrl(key, `${base(key)}/tasks`)), get(`${base(key)}/runs`),
       get(releaseUrl(key, `${base(key)}/inbox`)).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null),
-      wantsClosed() ? get(`${base(key)}/tasks?state=closed`) : null, selected ? loadSteps(selected) : null]);
-    // No open item and no closed read yet: one closed read of a single row tells a project with finished work from an empty one (task 931).
-    const noTasks = !open.items.length && (closed ? !closed.total : !((await get(`${base(key)}/tasks?state=closed&pageSize=1`)).total));
+      get(`${base(key)}/tasks?state=closed${all ? '' : '&pageSize=1'}`), selected ? loadSteps(selected) : null]);
+    // An address (or a group's task list) can name a closed task while State shows open ones: its panel needs the closed read.
+    const selectedClosed = !!selected && !open.items.some(i => String(i.id) === String(selected));
+    const closed = all ? closedRead : selectedClosed ? await get(`${base(key)}/tasks?state=closed`) : null;
+    const closedTotal = (closedRead && closedRead.total) || 0;
+    const noTasks = !open.items.length && !closedTotal;
     const tasks = withClosed(open, closed);
     closedIds = new Set(closed ? closed.items.map(i => String(i.id)) : []);
     const poolState = poolStateOf(poolStatus);
@@ -1048,11 +1068,13 @@ export async function render({ view, key, rest, go }) {
 
     const first = !ui;
     const options = filterOptions(tasks.items, tasks.cards, running);
+    options.state = options.state.map(o => (o.value === CLOSED ? { ...o, count: closedTotal } : o));
     const openItems = tasks.items.filter(i => !closedIds.has(String(i.id)));
     if (first) {
       const chip = (name, label) => filterChip({ key: name, label, options: options[name], selected: picks[name], onChange: v => {
         const before = wantsClosed();
         picks[name] = v;
+        if (name === 'state') saveState(key, v);
         // Choosing or leaving the closed state changes what is read: the closed items come with the next load.
         if (before !== wantsClosed()) { order = null; load().catch(e => toast(e.message, true)); } else repaint();
       } });
@@ -1101,7 +1123,13 @@ export async function render({ view, key, rest, go }) {
         const holder = h('div', { class: 'stack' }, h('p', { class: 'muted' }, 'Loading the task…'));
         taskTab = { id, element: holder };
         // The Task tab is the Tasks page's own (one panel for both pages, D-036): a group shows its tasks, a click opens one here.
-        const open = to => { const it = tasks.items.find(i => String(i.id) === String(to)); if (it) select(it); };
+        const open = to => {
+          const it = tasks.items.find(i => String(i.id) === String(to));
+          if (it) { select(it); return; }
+          // A closed task of the group is not read while State shows open ones: the next load reads it for the panel.
+          selected = String(to); tabState.tab = null; order = null;
+          load().catch(e => toast(e.message, true));
+        };
         import('./tasks.js').then(m => m.renderTaskTab({ view: clear(holder), key }, id, () => load().catch(() => {}), { open }))
           .catch(e => { clear(holder).append(h('div', { class: 'banner bad' }, e.message)); });
       }
@@ -1147,7 +1175,7 @@ export async function render({ view, key, rest, go }) {
       const byId = new Map(tasks.items.map(i => [i.id, i]));
       const f = { ...picks, running: filters.running, q: query };
       const rows = order.map(id => byId.get(id)).filter(i => i && matchesFilters(i, cardOf(tasks, i), f, running));
-      ui.shown.textContent = `${rows.length} of ${tasks.items.length}`;
+      ui.shown.textContent = `${rows.length} of ${open.items.length + closedTotal}`;
       const now = new Date();
       const built = rows.map(item => {
         const id = String(item.id);
@@ -1162,7 +1190,9 @@ export async function render({ view, key, rest, go }) {
     };
     const clearAll = () => {
       const wasClosed = wantsClosed();
-      for (const name of Object.keys(picks)) { picks[name] = []; ui.chips[name].choose(picks[name]); }
+      // Clear goes back to the default view, as on the Tasks page: open tasks, nothing else chosen.
+      for (const name of Object.keys(picks)) { picks[name] = name === 'state' ? ['open'] : []; ui.chips[name].choose(picks[name]); }
+      saveState(key, picks.state);
       query = ''; ui.search.value = '';
       if (filters.running) { filters.running = false; saveRunning(key, false); }
       if (wasClosed !== wantsClosed()) { order = null; load().catch(e => toast(e.message, true)); } else repaint();
