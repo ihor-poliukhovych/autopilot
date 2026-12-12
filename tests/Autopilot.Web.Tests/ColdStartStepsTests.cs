@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Autopilot.Core;
@@ -7,6 +6,7 @@ using Autopilot.Core.Gate;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
+using Autopilot.TestSupport;
 
 namespace Autopilot.Web.Tests;
 
@@ -60,24 +60,17 @@ public sealed class ColdStartStepsTests
 
         try
         {
-            var watch = Stopwatch.StartNew();
-            // The deadline only keeps a failing test from hanging; the tracker never answers before the gate opens.
+            // The tracker never answers before the gate opens, so an answer at all means the read did not wait for it;
+            // the deadline only keeps a failing test from hanging.
             var (status, first) = await ui.GetAsync(path).WaitAsync(TimeSpan.FromMinutes(1));
-            watch.Stop();
 
             Assert.Equal(HttpStatusCode.OK, status);
-            Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"The first read took {watch.Elapsed.TotalSeconds:0.0} s.");
             Assert.Equal("checking…", DraftChip(first).GetProperty("note").GetString());
 
             tracker.Gate.SetResult();
-            var chip = DraftChip((await ui.GetAsync(path)).Body);
-            for (var i = 0; i < 100 && chip.GetProperty("hint").GetString() != "merged"; i++)
-            {
-                await Task.Delay(100);
-                chip = DraftChip((await ui.GetAsync(path)).Body);
-            }
-
-            Assert.Equal("merged", chip.GetProperty("hint").GetString());
+            await Wait.UntilAsync(
+                async () => DraftChip((await ui.GetAsync(path)).Body).GetProperty("hint").GetString() == "merged",
+                "the draft's status to arrive on a later read");
             Assert.Equal(HumanDecision.Merged, runs.Get(run.Id)!.HumanDecision);
         }
         finally
