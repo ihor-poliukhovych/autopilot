@@ -17,6 +17,9 @@ public static class DotState
 
     /// <summary>A step of a closed task that did not run and never will: drawn with the skip style, never as waiting.</summary>
     public const string Skipped = "skipped";
+
+    /// <summary>A sub-step only, never a dot: it waits for a person, drawn as an amber ring ("PR review" until the merge).</summary>
+    public const string Waiting = "waiting";
 }
 
 /// <summary>What the dot-state function needs to know about one work item. Plain values, so it is easy to test.</summary>
@@ -88,15 +91,19 @@ public sealed record PipelineLogGroup(string Stage, string? From, string? To, IR
 /// </summary>
 /// <param name="Note">A short reason in plain words for a chip that did not pass on its merits, for example "gate timed out, not judged" or "fixed after review".</param>
 /// <param name="Hint">A longer explanation of the note, shown in the chip's title.</param>
-/// <param name="Attempt">For a Build, Review or Approve chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
+/// <param name="By">Who did it, for the chip's badge (ADR 0158): a model family ("opus"), "code" or "human"; null when the stored run does not say.</param>
+/// <param name="Group">The review round a Build chip is grouped under, set only when the review ran more than once.</param>
+/// <param name="Verdict">What a review round found: "Approved" or "Changes asked".</param>
+/// <param name="Rules">The rules of docs/GATE.md a check of the Gate covers, for its hover text.</param>
+/// <param name="Attempt">For a Build or Approve chip: the number of the attempt it belongs to, counted 1, 2... in the order the task's
 /// pipeline runs happened (a new pool run, or a new attempt within one). Null for the chips of other stages.</param>
-/// <param name="Round">For a Build or Review chip: the review round it belongs to (1, 2...). The names carry no number; the page groups by this field.</param>
+/// <param name="Round">For a Build chip: the review round it belongs to (1, 2...). The names carry no number; the page groups by this field.</param>
 /// <param name="Model">The model the chip's own agent run recorded (#495), such as "claude-opus-5-5"; null for a step with no agent or a run that recorded none.</param>
 /// <param name="Label">The text the page shows instead of <paramref name="Name"/> when it says more than the name (#495): "Round 1: changes asked, 2 findings",
 /// "Fix round 1". The name stays the key the steps are matched by.</param>
 /// <param name="Href">A link the chip opens (#495): the draft pull request of the Merge step.</param>
 public sealed record PipelineSubStep(string Name, string State, string? Time = null, DateTimeOffset? Since = null, int? Seconds = null, string? Note = null, string? Hint = null, int? Attempt = null, int? Round = null,
-    string? Model = null, string? Label = null, string? Href = null);
+    string? Model = null, string? Label = null, string? Href = null, string? By = null, int? Group = null, string? Verdict = null, string? Rules = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
 public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps, string Id = "");
@@ -117,20 +124,33 @@ public static class PipelineSteps
             var chips = step.Id == PipelineDisplaySteps.Verify
                 ? PipelineLiveSteps.VerifyChips(labels, state == DotState.Current, shape)
                 : PipelineLiveSteps.DefaultsOf(step.Id, shape, byPool)
-                    .Select(n => new PipelineSubStep(n, DotState.Pending)).ToList();
-            IReadOnlyList<PipelineSubStep> shown = state == DotState.Skipped ? [.. chips.Select(c => c with { State = DotState.Skipped })] : chips;
+                    .Select(n => PipelineLiveSteps.Planned(n, DotState.Pending)).ToList();
+            IReadOnlyList<PipelineSubStep> shown = state == DotState.Skipped ? [.. chips.Select(c => c with { State = DotState.Skipped })]
+                : step.Id == PipelineDisplaySteps.Merge ? [.. chips.Select(c => PersonReview(c, state))] : chips;
             return new PipelineStage(step.Name, state, shown, step.Id);
         }).ToList();
     }
 
     /// <summary>
     /// Lays the card's dots over live stages: a stage whose dot is done has nothing left to wait for, so its pending chips show as done
-    /// (an old task has no stored step for them, such as a draft merged by hand or a project that kept no agent runs).
+    /// (an old task has no stored step for them, such as a draft merged by hand or a project that kept no agent runs). The PR review
+    /// follows the Merge dot: it waits for a person while a draft does, and it fails when a person rejected the draft.
     /// </summary>
     public static IReadOnlyList<PipelineStage> WithDots(IReadOnlyList<PipelineStage> stages, IReadOnlyList<PipelineDot> dots) =>
-        [.. stages.Select(s => dots.FirstOrDefault(d => d.Id == s.Id)?.State == DotState.Done && s.SubSteps.Any(c => c.State == DotState.Pending)
-            ? s with { SubSteps = [.. s.SubSteps.Select(c => c.State == DotState.Pending ? c with { State = DotState.Done } : c)] }
-            : s)];
+        [.. stages.Select(s => dots.FirstOrDefault(d => d.Id == s.Id)?.State switch
+        {
+            DotState.Done when s.SubSteps.Any(c => c.State is DotState.Pending or DotState.Waiting) =>
+                s with { SubSteps = [.. s.SubSteps.Select(c => c.State is DotState.Pending or DotState.Waiting ? c with { State = DotState.Done } : c)] },
+            { } state when s.Id == PipelineDisplaySteps.Merge => s with { SubSteps = [.. s.SubSteps.Select(c => PersonReview(c, state))] },
+            _ => s,
+        })];
+
+    private static PipelineSubStep PersonReview(PipelineSubStep chip, string merge) =>
+        chip.Name != PipelineLiveSteps.PrReview || chip.State is not (DotState.Pending or DotState.Waiting) ? chip
+        : merge == DotState.Current ? chip with { State = DotState.Waiting }
+        : merge == DotState.Problem ? chip with { State = DotState.Problem }
+        : merge == DotState.Done ? chip with { State = DotState.Done }
+        : chip;
 
     /// <summary>
     /// The dots of a task that runs now, following the live stages of its panel (#488): a step the run has moved past is done and
@@ -203,7 +223,7 @@ public static class PipelineSteps
     static string Stamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss") + " UTC";
 
     /// <summary>
-    /// The log by stage, built only from the last run: Build holds the run outcome, Approve the gate verdict, Merge
+    /// The log by stage, built only from the last run: Build holds the run outcome, Gate the gate verdict, Merge
     /// holds the person's decision. A group with no lines is left out; no run gives an empty log.
     /// </summary>
     public static IReadOnlyList<PipelineLogGroup> LogOf(WorkItemListEntry item)
@@ -247,8 +267,8 @@ public static class PipelineSteps
             .Select(l => l[ReleasePrefix.Length..].Trim()).FirstOrDefault(n => n.Length > 0);
 
     /// <summary>
-    /// Maps an item to its nine dots, one per step of <see cref="PipelineDisplaySteps"/> (Intake, Triage, Spec, Build,
-    /// Review, Approve, Merge, Verify, Done). Each dot is <c>done</c> (passed), <c>pending</c> (waiting), <c>current</c>
+    /// Maps an item to its dots, one per step of <see cref="PipelineDisplaySteps"/> (Intake, Spec, Build, Gate (id <c>approve</c>),
+    /// Merge, Verify, Done). Each dot is <c>done</c> (passed), <c>pending</c> (waiting), <c>current</c>
     /// (running, or needs a person when a person must act), <c>problem</c> (failed) or <c>paused</c> (Build only, when a
     /// usage limit stopped the last run; no human step is due).
     /// <para>
@@ -258,11 +278,11 @@ public static class PipelineSteps
     /// implies <c>verified:dev</c>, and either implies the item was merged.
     /// </para>
     /// <para>
-    /// Rules: Intake is done once the item has a triage, a run, a pool entry or a running job, otherwise current.
-    /// Triage is done for agent-ready (or an item that already ran), problem for needs-human, otherwise pending.
+    /// Rules: Intake is current until the item has a triage, a run, a pool entry or a running job; then it is done for
+    /// agent-ready (or an item that already ran), a problem for needs-human, otherwise still current.
     /// Spec is done once Build has started (a run, a running job or merged). Build is current while a job runs or the
     /// item waits to be built, problem when the run failed or the harness stopped it, done once a run produced a draft.
-    /// Review and Approve are done once a draft exists or the item is merged; a gate rejection makes Approve a problem.
+    /// Gate is done once a draft exists or the item is merged; a gate rejection makes it a problem.
     /// Merge is current while a draft waits for a person, problem when the person rejected it, done when merged, when
     /// the tracker state is finished and Autopilot worked on the item, or when a verified label exists. Verify is current
     /// once merged into main (not only into the pool branch) or after <c>verified:dev</c>, done with <c>verified:prod</c>.
@@ -319,10 +339,10 @@ public static class PipelineSteps
         var stopped = hasRun && !draft && !RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict) && !merged && !paused && !gateRejected && !failed && !rejectedByPerson && i.RunOutcome is not null;
 
         var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
-        var intake = started ? DotState.Done : DotState.Current;
-        var triage = needsHuman && !hasRun && !merged ? DotState.Problem
-            : ready || hasRun || merged ? DotState.Done
-            : started ? DotState.Current : DotState.Pending;
+        // Triage is a sub-step of Intake (ADR 0158): once the item is known, the step is in Triage's state.
+        var intake = !started ? DotState.Current
+            : needsHuman && !hasRun && !merged ? DotState.Problem
+            : ready || hasRun || merged ? DotState.Done : DotState.Current;
         // Spec has no run of its own yet (tasks 627, 630): it passes once Build has started.
         var spec = hasRun || i.JobActive || merged ? DotState.Done : DotState.Pending;
 
@@ -338,9 +358,8 @@ public static class PipelineSteps
         else if (ready) build = DotState.Current;
         else build = DotState.Pending;
 
-        // Review and Approve have no state of their own on the card: a draft means both passed. A gate rejection fails Approve.
+        // The Gate has no state of its own on the card: a draft means it passed. A gate rejection fails it.
         var drafted = merged || draft || rejectedByPerson;
-        var review = drafted ? DotState.Done : DotState.Pending;
         var approve = merged ? DotState.Done : gateRejected ? DotState.Problem : drafted ? DotState.Done : DotState.Pending;
 
         var merge = merged ? DotState.Done : rejectedByPerson ? DotState.Problem : draft ? DotState.Current : DotState.Pending;
@@ -353,8 +372,8 @@ public static class PipelineSteps
 
         var states = new Dictionary<string, string>
         {
-            [PipelineDisplaySteps.Intake] = intake, [PipelineDisplaySteps.Triage] = triage, [PipelineDisplaySteps.Spec] = spec,
-            [PipelineDisplaySteps.Build] = build, [PipelineDisplaySteps.Review] = review, [PipelineDisplaySteps.Approve] = approve,
+            [PipelineDisplaySteps.Intake] = intake, [PipelineDisplaySteps.Spec] = spec,
+            [PipelineDisplaySteps.Build] = build, [PipelineDisplaySteps.Approve] = approve,
             [PipelineDisplaySteps.Merge] = merge, [PipelineDisplaySteps.Verify] = verify, [PipelineDisplaySteps.Done] = done,
         };
         return PipelineDisplaySteps.All.Select(s => new PipelineDot(s.Name, states[s.Id], s.Id)).ToList();
@@ -391,7 +410,7 @@ public static class PipelineSteps
         if (!string.IsNullOrWhiteSpace(i.ParkReason))
             return new PipelineStatus($"Parked: {FirstLine(i.ParkReason)}",
                 StateOf(PipelineDisplaySteps.Build) == DotState.Problem || StateOf(PipelineDisplaySteps.Approve) == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
-        if (StateOf(PipelineDisplaySteps.Triage) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
+        if (StateOf(PipelineDisplaySteps.Intake) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
         if (StateOf(PipelineDisplaySteps.Merge) == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
         if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
         if (string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase)) return new PipelineStatus(WithMessage("Rejected by the gate"), StatusTone.Bad, "Gate failed");
@@ -419,8 +438,8 @@ public static class PipelineSteps
     public static (bool Due, string? Label) ActionDue(IReadOnlyList<PipelineDot> dots, IReadOnlyList<string>? labels = null)
     {
         string StateOf(string id) => dots.First(d => d.Id == id).State;
-        if (StateOf(PipelineDisplaySteps.Triage) == DotState.Problem) return (true, "Answer");
-        if (new[] { PipelineDisplaySteps.Build, PipelineDisplaySteps.Review, PipelineDisplaySteps.Approve, PipelineDisplaySteps.Merge }.Any(id => StateOf(id) == DotState.Problem)) return (true, "Review");
+        if (StateOf(PipelineDisplaySteps.Intake) == DotState.Problem) return (true, "Answer");
+        if (new[] { PipelineDisplaySteps.Build, PipelineDisplaySteps.Approve, PipelineDisplaySteps.Merge }.Any(id => StateOf(id) == DotState.Problem)) return (true, "Review");
         if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return (true, "Review draft");
         if (StateOf(PipelineDisplaySteps.Verify) == DotState.Current)
             return (true, (labels ?? []).Any(l => string.Equals(l.Trim(), VerifiedDev, StringComparison.OrdinalIgnoreCase)) ? VerifyInProd : VerifyOnDev);

@@ -21,12 +21,18 @@ public static class PipelineLiveSteps
     public const string GoalCheck = "Goal check";
     public const string Conflicts = "Conflicts";
     public const string ReviewName = "Review";
-    public const string NeedsFix = "Needs fix";
-    public const string Approved = "Approved";
     public const string SecondOpinion = "2nd opinion";
 
-    /// <summary>A fix round the reviewer asked for (#495): the implementer run right after a review round, shown in Review between the rounds.</summary>
+    /// <summary>The label of the implementer run right after a review round (#495): the fix that round asked for.</summary>
     public const string FixRound = "Fix round";
+
+    // The checks of the Gate, one per rule family of docs/GATE.md (ADR 0158).
+    public const string Builds = Autopilot.Core.Facts.GateCheckLog.Builds;
+    public const string Tests = Autopilot.Core.Facts.GateCheckLog.Tests;
+    public const string Scope = Autopilot.Core.Facts.GateCheckLog.Scope;
+    public const string Security = Autopilot.Core.Facts.GateCheckLog.Security;
+    public const string Evidence = Autopilot.Core.Facts.GateCheckLog.Evidence;
+
     /// <summary>
     /// With <c>publisher.draft</c> false the pull request chip reads "PR". Its name stays <see cref="DraftPr"/>, the key the steps
     /// are matched by.
@@ -36,12 +42,9 @@ public static class PipelineLiveSteps
         : [.. stages.Select(stage => stage with { SubSteps = [.. stage.SubSteps.Select(c => Base(c.Name) == DraftPr ? c with { Label = c.Label ?? PlainPr } : c)] })];
 
     public const string PlainPr = "PR";
-    public const string Compile = "Compile";
-    public const string Tests = "Tests";
-    public const string Security = "Security";
-    public const string Size = "Size";
-    public const string Paths = "Paths";
     public const string DraftPr = "Draft PR";
+    public const string PrReview = "PR review";
+    public const string ReviewGuide = "Review guide";
     public const string GateWait = "Waiting";
     public const string PoolBranch = "Pool branch";
     public const string Recheck = "Recheck";
@@ -50,17 +53,38 @@ public static class PipelineLiveSteps
     /// <summary>A chip of a step the project or the executor does not run.</summary>
     public const string Off = "off";
 
-    private const string Triage = PipelineDisplaySteps.Triage;
+    /// <summary>Who did a sub-step when no agent did: the harness's own code, or a person. An agent's is its model family.</summary>
+    public const string ByCode = "code";
+    public const string ByHuman = "human";
+
+    /// <summary>The rules of docs/GATE.md behind each check of the Gate, for its hover text.</summary>
+    public static readonly IReadOnlyDictionary<string, string> GateRules = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        [Builds] = "tests.build",
+        [Tests] = "tests.pass, tests.count, tests.cut-off, tests.skips, tests.deleted",
+        [Scope] = "scope.files, scope.source-lines, scope.binary, scope.task-paths, paths.allowed, paths.protected, paths.risk, paths.needs-person, paths.symlink, paths.submodule",
+        [Security] = "security.secret, security.risky-dependency, security.controller-without-access-test",
+        [Evidence] = "evidence.work-item, evidence.triage, evidence.self-review, evidence.review, evidence.test-change",
+    };
+
+    /// <summary>A sub-step with no stored run of its own, with what it says anyway: the rules of a gate check, the person of the PR review.</summary>
+    public static PipelineSubStep Planned(string name, string state) => new(name, state)
+    {
+        Rules = GateRules.GetValueOrDefault(name),
+        By = name == PrReview ? ByHuman : GateRules.ContainsKey(name) && state is DotState.Done or DotState.Current or DotState.Problem ? ByCode : null,
+    };
+
+    private const string Intake = PipelineDisplaySteps.Intake;
     private const string Build = PipelineDisplaySteps.Build;
-    private const string Review = PipelineDisplaySteps.Review;
     private const string Approve = PipelineDisplaySteps.Approve;
     private const string Merge = PipelineDisplaySteps.Merge;
     private const string Verify = PipelineDisplaySteps.Verify;
 
     /// <summary>
     /// The chips of a step before anything ran, by step id: the steps the project's pipeline runs, in order. Build is Red test, Fix, Green test
-    /// when the task is test-first, else Code; Setup only with a setup command. Review adds the 2nd opinion when it is on. Approve is the gate's
-    /// checks and the draft pull request, Security only in the full pipeline. Merge is Pool branch (when the pool merges) and Recheck (full), then Merged.
+    /// when the task is test-first, else Code, then Review; Setup only with a setup command. The 2nd opinion shows only when it ran. Approve (the Gate)
+    /// is the gate's checks, Security only in the full pipeline. Merge is Draft PR, PR review and Merged, or, when the pool merges, Pool branch,
+    /// Recheck (full) and Merged.
     /// Verify's chips come from the labels (<see cref="VerifyChips"/>).
     /// </summary>
     public static IReadOnlyList<string> DefaultsOf(string stage, PipelineShape shape, bool byPool, bool? testFirstOverride = null)
@@ -69,18 +93,17 @@ public static class PipelineLiveSteps
         var testFirst = testFirstOverride ?? shape.Full;
         return stage switch
         {
-            Triage => ["Triage"],
+            Intake => ["Triage"],
             PipelineDisplaySteps.Spec => ["Spec"],
-            Build => [.. (shape.Setup ? [Setup] : Array.Empty<string>()), .. testFirst ? new[] { RedTest, Fix, GreenTest } : [Code]],
-            Review => [ReviewName, .. shape.SecondOpinion ? new[] { SecondOpinion } : []],
-            Approve => [Compile, Tests, .. shape.Full ? new[] { Security } : [], Size, Paths, DraftPr],
-            Merge => [.. byPool ? new[] { PoolBranch } : [], .. byPool && shape.Full ? new[] { Recheck } : [], MergedName],
+            Build => [.. (shape.Setup ? [Setup] : Array.Empty<string>()), .. testFirst ? new[] { RedTest, Fix, GreenTest } : [Code], ReviewName],
+            Approve => [Builds, Tests, Scope, .. shape.Full ? new[] { Security } : [], Evidence],
+            Merge => byPool ? [PoolBranch, .. shape.Full ? new[] { Recheck } : [], MergedName] : [DraftPr, PrReview, MergedName],
             _ => [],
         };
     }
 
     /// <summary>The chips of every step that has default ones, for a caller that does not know the project (every step, the simple pipeline, the pool merging).</summary>
-    public static readonly IReadOnlyDictionary<string, string[]> DefaultChips = new[] { Triage, PipelineDisplaySteps.Spec, Build, Review, Approve, Merge }
+    public static readonly IReadOnlyDictionary<string, string[]> DefaultChips = new[] { Intake, PipelineDisplaySteps.Spec, Build, Approve, Merge }
         .ToDictionary(id => id, id => DefaultsOf(id, PipelineShape.Legacy, true).ToArray());
 
     /// <summary>The steps that can have chips, in order (the registry's order, without the ones that never have any).</summary>
@@ -115,7 +138,7 @@ public static class PipelineLiveSteps
     /// listed when <paramref name="labels"/> are given: its two chips read the verified labels, and the card holds them.
     /// </summary>
     public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null,
-        IReadOnlyDictionary<string, bool>? gateChecks = null)
+        IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? gateChecks = null)
     {
         shape ??= PipelineShape.Legacy;
         // Test-first when the pipeline is full and Red test was not skipped, or when a Red test ran anyway.
@@ -139,7 +162,7 @@ public static class PipelineLiveSteps
         // The number a chip of a step that has attempts carries; null for the other steps.
         int? AttemptFor(string stage) => AttemptAware(stage) ? Math.Max(1, attempt) : null;
 
-        // The chips of the last attempt of a step. Build, Review and Approve know the number, so a step an earlier attempt
+        // The chips of the last attempt of a step. Build and Approve know the number, so a step an earlier attempt
         // reached but the last one has not yet is empty here, not a copy of the old chips.
         List<PipelineSubStep> Latest(string stage)
         {
@@ -151,40 +174,33 @@ public static class PipelineLiveSteps
         byPool |= ordered.Any(r => r.Role == AgentRunRoles.Merge) || live is PoolStages.MergeWait or PoolStages.Merging;
         var round = 1;
 
-        // The fix rounds the reviewer asked for, counted per pipeline run and attempt (#495).
-        var fixRounds = new Dictionary<(string?, int), int>();
-
         for (var at = 0; at < ordered.Count; at++)
         {
             var run = ordered[at];
-            var stage = StageOf(run.Role) ?? previous ?? Triage;
+            var stage = StageOf(run.Role) ?? previous ?? Intake;
             previous = stage;
             // A review round that was followed by another implementer round of the same pipeline run asked for a fix.
             var needsFix = run.Role == AgentRunRoles.Reviewer && ordered.Skip(at + 1).Any(r => r.Role == AgentRunRoles.Builder && r.PipelineRunId == run.PipelineRunId);
-            var chip = Chip(run, implName, needsFix);
-            // An implementer run right after a review round of the same pipeline run and attempt is the fix that round asked for. It stays
-            // a round of Build, and Review shows it too, between its rounds (#495): display only, it never sets Review's state.
-            PipelineSubStep? fixInReview = null;
+            var chip = Chip(run, implName);
+            // An implementer run right after a review round of the same pipeline run and attempt is the fix that round asked for.
             if (run.Role == AgentRunRoles.Builder && PreviousOfRun(ordered, at) is { Role: AgentRunRoles.Reviewer })
             {
-                var fixKey = (run.PipelineRunId, run.Attempt ?? 1);
-                var fixNumber = fixRounds[fixKey] = fixRounds.GetValueOrDefault(fixKey) + 1;
-                fixInReview = chip with { Name = FixRound + Suffix(chip.Name), Label = $"Fix round {fixNumber}" };
+                chip = chip with { Label = FixRound };
             }
 
             // A run with no stored round is numbered by its place among the same role's runs of its pipeline run.
             round = run.Role is AgentRunRoles.Builder or AgentRunRoles.Reviewer
                 ? run.Round ?? ordered.Take(at).Count(r => r.Role == run.Role && r.PipelineRunId == run.PipelineRunId) + 1
                 : run.Role == AgentRunRoles.RedTest ? 1 : round;
-            chip = chip with { Round = stage is Build or Review ? round : null };
+            chip = chip with { Round = stage == Build ? round : null };
             if (run.Role == AgentRunRoles.Reviewer)
             {
-                chip = chip with { Label = ReviewLabel(run, round, needsFix) };
+                chip = WithVerdict(chip, run, needsFix);
             }
 
             if (AttemptAware(stage))
             {
-                // Review and Approve chips carry the number too, so a failure of an earlier attempt is not read as the last one's.
+                // Approve chips carry the number too, so a failure of an earlier attempt is not read as the last one's.
                 var next = (run.PipelineRunId, run.Attempt ?? 1);
                 if (key is null || key.Value != next)
                 {
@@ -195,16 +211,11 @@ public static class PipelineLiveSteps
                 chip = chip with { Attempt = attempt };
             }
 
-            if (fixInReview is not null)
-            {
-                chips[Review].Add(fixInReview with { Attempt = chip.Attempt, Round = chip.Round });
-            }
-
             // A gate that passed is its checks: Compile, Tests, Security (full only), Size and Paths all passed.
             if (run.Role == AgentRunRoles.Approve && chip.State == DotState.Done)
             {
-                var checks = DefaultsOf(Approve, shape, byPool).TakeWhile(n => n != DraftPr).ToList();
-                chips[stage].AddRange(checks.Select((n, k) => k == 0 ? chip with { Name = n } : new PipelineSubStep(n, DotState.Done) { Attempt = chip.Attempt }));
+                var checks = DefaultsOf(Approve, shape, byPool);
+                chips[stage].AddRange(checks.Select((n, k) => k == 0 ? chip with { Name = n, Rules = GateRules[n] } : Planned(n, DotState.Done) with { Attempt = chip.Attempt }));
                 continue;
             }
 
@@ -214,13 +225,13 @@ public static class PipelineLiveSteps
             {
                 if (chip.State == DotState.Done)
                 {
-                    chips[stage].AddRange([chip, new PipelineSubStep(Recheck, DotState.Done)]);
+                    chips[stage].AddRange([chip, new PipelineSubStep(Recheck, DotState.Done) { By = ByCode }]);
                     continue;
                 }
 
                 if (chip.State == DotState.Problem && run.Error?.StartsWith(Autopilot.Core.Pool.IntegrationService.VerifyFailedPrefix, StringComparison.Ordinal) == true)
                 {
-                    chips[stage].AddRange([chip with { State = DotState.Done }, new PipelineSubStep(Recheck, DotState.Problem, chip.Time, null, chip.Seconds) { Hint = run.Error }]);
+                    chips[stage].AddRange([chip with { State = DotState.Done }, new PipelineSubStep(Recheck, DotState.Problem, chip.Time, null, chip.Seconds) { Hint = run.Error, By = ByCode }]);
                     continue;
                 }
             }
@@ -240,7 +251,7 @@ public static class PipelineLiveSteps
             // The pool is past every stage before the live one.
             foreach (var earlier in DefaultStages.TakeWhile(k => k != liveStage).Where(k => chips[k].Count == 0))
             {
-                chips[earlier].AddRange(DefaultsOf(earlier, shape, byPool, testFirst).Select(n => new PipelineSubStep(n, DotState.Done)));
+                chips[earlier].AddRange(DefaultsOf(earlier, shape, byPool, testFirst).Select(n => Planned(n, DotState.Done)));
             }
 
             var list = chips[liveStage];
@@ -256,25 +267,37 @@ public static class PipelineLiveSteps
                 var defaults = DefaultsOf(liveStage, shape, byPool, testFirst).ToList();
                 var at = defaults.IndexOf(name.StartsWith(implName + " (", StringComparison.Ordinal) ? implName : name);
                 var before = at >= 0 ? defaults.Take(at) : [];
-                list.AddRange(before.Select(n => new PipelineSubStep(n, DotState.Done) { Attempt = AttemptFor(liveStage) }));
+                list.AddRange(before.Select(n => Planned(n, DotState.Done) with { Attempt = AttemptFor(liveStage) }));
             }
 
-            // The slot says the step runs again (a fix round, the green test after it): its chip of the same name is that step, not a second one (#488).
+            // The slot says the step runs again (the green test after a fix): its chip of the same round is that step, not a second one (#488).
+            // A round is what follows a review: an implementer that runs right after one is that round's fix, not the first fix again.
             var liveAttempt = AttemptFor(liveStage);
-            list.RemoveAll(c => Base(c.Name) == name && (c.Attempt ?? AttemptOf(c.Name)) == (liveAttempt ?? AttemptOf(c.Name)));
+            var lastReview = list.FindLastIndex(c => Base(c.Name) == ReviewName);
+            var isFixRound = name == implName && lastReview >= 0 && !list.Skip(lastReview + 1).Any(c => Base(c.Name) == implName);
+            for (var k = list.Count - 1; k >= 0; k--)
+            {
+                var c = list[k];
+                var sameRound = name == ReviewName ? liveRound is null || c.Round == liveRound : lastReview < 0 || k > lastReview;
+                if (sameRound && Base(c.Name) == name && (c.Attempt ?? AttemptOf(c.Name)) == (liveAttempt ?? AttemptOf(c.Name)))
+                {
+                    list.RemoveAt(k);
+                }
+            }
+
             list.Add(new PipelineSubStep(name, DotState.Current, null, mergedAt ?? slot!.StageSince ?? slot.Since)
             {
-                Attempt = liveAttempt, Round = liveRound, Label = liveStage == Review && name == ReviewName && liveRound is { } r ? $"Round {r}" : null,
+                Attempt = liveAttempt, Round = liveRound, Label = isFixRound ? FixRound : null, Rules = GateRules.GetValueOrDefault(name),
             });
         }
 
-        ShowGateChecks(chips[Approve], DefaultsOf(Approve, shape, byPool).TakeWhile(n => n != DraftPr).ToList(), gateChecks,
+        ShowGateChecks(chips[Approve], [.. DefaultsOf(Approve, shape, byPool)], gateChecks,
             fixRunning: ordered.Any(r => r.Running && r.Role is not (AgentRunRoles.Approve or AgentRunRoles.ApproveWait)));
 
         // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
         // a new attempt starts again at the first Build chip, so the chips of an earlier attempt do not count here.
-        // A pending Build or Review chip belongs to the latest round of the Build chips so far.
-        int? PendingRound(string stage) => stage is Build or Review ? Math.Max(1, chips[Build].Select(c => c.Round ?? 1).DefaultIfEmpty(1).Max()) : null;
+        // A pending Build chip belongs to the latest round of the Build chips so far.
+        int? PendingRound(string stage) => stage == Build ? Math.Max(1, chips[Build].Select(c => c.Round ?? 1).DefaultIfEmpty(1).Max()) : null;
 
         foreach (var stage in DefaultStages)
         {
@@ -283,13 +306,22 @@ public static class PipelineLiveSteps
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
             var reached = list.Count == 0 ? -1 : list.Max(c => defaults.IndexOf(Slot(Base(c.Name), implName)));
             chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n))
-                .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = AttemptFor(stage), Round = PendingRound(stage) }));
+                .Select(n => Planned(n, DotState.Pending) with { Attempt = AttemptFor(stage), Round = PendingRound(stage) }));
+        }
+
+        GroupRounds(chips[Build]);
+
+        // A publish that ran again keeps one chip, the latest, as Triage does.
+        foreach (var once in new[] { DraftPr, ReviewGuide })
+        {
+            var latest = chips[Merge].FindLast(c => Base(c.Name) == once);
+            chips[Merge].RemoveAll(c => Base(c.Name) == once && !ReferenceEquals(c, latest));
         }
 
         chips[Verify].AddRange(VerifyChips(labels, verifyDue, shape));
 
         // A task triaged again keeps one Triage chip, the latest one: the earlier triages stay in the log.
-        var triageChips = chips[Triage];
+        var triageChips = chips[Intake];
         var lastTriage = triageChips.FindLast(c => c.Name == "Triage");
         triageChips.RemoveAll(c => c.Name == "Triage" && !ReferenceEquals(c, lastTriage));
 
@@ -301,26 +333,24 @@ public static class PipelineLiveSteps
         specApplies ??= true;
         var showSpec = shape.Spec && (specRan || specApplies == true && !runs.Any(r => r.Role == AgentRunRoles.Spec));
 
-        // A step of Build, Review or Approve that failed and was not run again successfully (the latest chip of that name is a
+        // A step of Build or Approve that failed and was not run again successfully (the latest chip of that name is a
         // problem) makes that step the problem step and keeps Merge pending: the work never reached the merge (task 626, owner 2 Dec).
         // Each step reads its own chips. Only the last attempt counts: an earlier attempt's failure was followed by a new one.
         // A timed-out gate is paused, not a problem.
-        // A fix round shown in Review is Build's chip: it never makes Review current or failed (#495).
-        static bool Own(PipelineSubStep c) => Base(c.Name) != FixRound;
-        bool Failed(string stage) => !chips[stage].Where(Own).Any(c => c.State == DotState.Current)
-            && Latest(stage).Where(Own).GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
-        var anyProblem = new[] { Build, Review, Approve }.Any(Failed);
+        bool Failed(string stage) => !chips[stage].Any(c => c.State == DotState.Current)
+            && Latest(stage).GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
+        var anyProblem = new[] { Build, Approve }.Any(Failed);
 
         // The furthest step that has started. A step before it that did not fail is passed, whatever the card's dot still says (#488):
         // the card keeps Build current for as long as the run is active.
         var order = DefaultStages.ToList();
-        var furthest = order.FindLastIndex(k => Latest(k).Where(Own).Any(c => c.State is DotState.Current or DotState.Done or DotState.Problem or DotState.Paused));
+        var furthest = order.FindLastIndex(k => Latest(k).Any(c => c.State is DotState.Current or DotState.Done or DotState.Problem or DotState.Paused));
         bool Passed(string stage) => order.IndexOf(stage) is var i && i >= 0 && i < furthest
             && Latest(stage).Any(c => c.State == DotState.Done) && !Latest(stage).Any(c => c.State == DotState.Paused) && !Failed(stage);
 
         string? StateFor(string stage) =>
-            chips[stage].Where(Own).Any(c => c.State == DotState.Current) ? DotState.Current
-            : stage is Build or Review or Approve && Failed(stage) ? DotState.Problem
+            chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
+            : stage is Build or Approve && Failed(stage) ? DotState.Problem
             : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
             : stage == Merge && anyProblem ? DotState.Pending
             : Passed(stage) ? DotState.Done
@@ -333,11 +363,55 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>
+    /// A review that ran more than once in an attempt is grouped by round (ADR 0158): each review chip and what follows it up to
+    /// the next one, the fix round with it. One round has no group, and the 2nd opinion and what has not run stand outside.
+    /// </summary>
+    private static void GroupRounds(List<PipelineSubStep> list)
+    {
+        var grouped = list.Where(c => Base(c.Name) == ReviewName && c.State != DotState.Pending)
+            .GroupBy(c => c.Attempt).Where(g => g.Select(c => c.Round).Distinct().Count() > 1).Select(g => g.Key).ToHashSet();
+        int? round = null, attempt = null;
+        for (var at = 0; at < list.Count; at++)
+        {
+            var chip = list[at];
+            if (chip.Attempt != attempt)
+            {
+                (attempt, round) = (chip.Attempt, null);
+            }
+
+            var review = Base(chip.Name) == ReviewName;
+            if (chip.State == DotState.Pending || Base(chip.Name) == SecondOpinion)
+            {
+                round = null;
+            }
+            else if (review && grouped.Contains(chip.Attempt))
+            {
+                round = chip.Round;
+            }
+
+            if (round is null)
+            {
+                continue;
+            }
+
+            // Inside a group the head already says the verdict: the chip keeps only the count of findings.
+            var label = chip.Label;
+            if (review && label is not null)
+            {
+                var comma = label.IndexOf(", ", StringComparison.Ordinal);
+                label = comma < 0 ? null : $"{ReviewName}: {label[(comma + 2)..]}";
+            }
+
+            list[at] = chip with { Group = round, Label = label };
+        }
+    }
+
+    /// <summary>
     /// A gate that runs shows its checks instead of one "Gate" row (#488): a check the gate has reported is passed or failed, the
     /// first one it has not is the one running, the rest wait. A gate that failed shows the same rows when a check of theirs failed;
-    /// a rejection for another reason keeps the "Gate" row with its note.
+    /// a rejection for another reason keeps the "Gate" row with its note. A failed check names the rule that failed.
     /// </summary>
-    private static void ShowGateChecks(List<PipelineSubStep> list, List<string> checks, IReadOnlyDictionary<string, bool>? reported, bool fixRunning)
+    private static void ShowGateChecks(List<PipelineSubStep> list, List<string> checks, IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? reported, bool fixRunning)
     {
         var at = list.FindLastIndex(c => Base(c.Name) == "Gate");
         if (at < 0)
@@ -346,29 +420,36 @@ public static class PipelineLiveSteps
         }
 
         var gate = list[at];
-        bool? Of(string check) => reported is not null && reported.TryGetValue(check, out var ok) ? ok : null;
+        Autopilot.Core.Facts.GateCheckResult? Of(string check) => reported?.GetValueOrDefault(check);
         var running = gate.State == DotState.Current;
-        if (!running && !(gate.State == DotState.Problem && checks.Any(c => Of(c) == false)))
+        if (!running && !(gate.State == DotState.Problem && checks.Any(c => Of(c)?.Passed == false)))
         {
             return;
         }
 
         var next = running && !fixRunning ? checks.FirstOrDefault(c => Of(c) is null) : null;
-        var firstFailed = checks.FirstOrDefault(c => Of(c) == false);
+        var firstFailed = checks.FirstOrDefault(c => Of(c)?.Passed == false);
         list.RemoveAt(at);
         list.InsertRange(at, checks.Select(check =>
         {
-            var state = Of(check) is { } ok ? ok ? DotState.Done : DotState.Problem : check == next ? DotState.Current : DotState.Pending;
-            var chip = new PipelineSubStep(check, state, null, state == DotState.Current ? gate.Since : null) { Attempt = gate.Attempt };
+            var result = Of(check);
+            var state = result is not null ? result.Passed ? DotState.Done : DotState.Problem : check == next ? DotState.Current : DotState.Pending;
+            var rules = result is { Passed: false, FailedRules.Count: > 0 } ? result.FailedRules : null;
+            var chip = Planned(check, state) with
+            {
+                Since = state == DotState.Current ? gate.Since : null,
+                Attempt = gate.Attempt,
+                Label = rules is null ? null : $"{check}: {rules[0]}{(rules.Count > 1 ? $" +{rules.Count - 1}" : string.Empty)}",
+            };
             return !running && check == firstFailed ? chip with { Note = gate.Note, Hint = gate.Hint, Time = gate.Time, Seconds = gate.Seconds } : chip;
         }));
     }
 
     /// <summary>
-    /// The draft pull request of a single-task run on the Merge step (#495): a first chip "Draft PR" that links to it, and a "Merged" chip
-    /// that is done once the tracker says the pull request was completed, or a problem when it was abandoned (closed without a merge).
-    /// The Approve step's "Draft PR" chip links to it too. <paramref name="status"/> is the tracker's word (<see cref="DraftMerges"/>),
-    /// null when it is unknown. No address: the stages stay as they are.
+    /// The draft pull request of a single-task run on the Merge step (#495): the "Draft PR" chip reads "PR 5656" and links to it,
+    /// "PR review" waits for a person, and both it and "Merged" are done once the tracker says the pull request was completed.
+    /// One that was abandoned (closed without a merge) makes "Merged" a problem. <paramref name="status"/> is the tracker's word
+    /// (<see cref="DraftMerges"/>), null when it is unknown. No address: the stages stay as they are.
     /// </summary>
     public static IReadOnlyList<PipelineStage> WithDraftPullRequest(IReadOnlyList<PipelineStage> stages, string? pullRequest, string? status, bool draft = true)
     {
@@ -380,25 +461,34 @@ public static class PipelineLiveSteps
         var number = System.Text.RegularExpressions.Regex.Match(pullRequest, @"(\d+)/?$") is { Success: true } m ? m.Groups[1].Value : null;
         var word = draft ? DraftPr : PlainPr;
         var label = number is null ? word : $"{word} {number}";
+        var merged = status == DraftMerges.Completed;
+        var closed = status == DraftMerges.Abandoned;
         return [.. Worded(stages, draft).Select(stage =>
         {
-            if (stage.Id == Approve)
-            {
-                return stage with { SubSteps = [.. stage.SubSteps.Select(c => Base(c.Name) == DraftPr && c.State == DotState.Done ? c with { Href = pullRequest } : c)] };
-            }
-
             if (stage.Id != Merge)
             {
                 return stage;
             }
 
-            var merged = status == DraftMerges.Completed;
-            var closed = status == DraftMerges.Abandoned;
-            var chips = new List<PipelineSubStep> { new(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : "waits for a person to merge it" } };
-            chips.AddRange(stage.SubSteps.Where(c => Base(c.Name) != DraftPr).Select(c => Base(c.Name) != MergedName ? c
-                : merged ? c with { State = DotState.Done, Href = pullRequest }
-                : closed ? c with { State = DotState.Problem, Note = "closed without a merge", Hint = $"The {(draft ? "draft " : string.Empty)}pull request was abandoned on the tracker: closed without a merge" }
-                : c));
+            var chips = stage.SubSteps.ToList();
+            var at = chips.FindIndex(c => Base(c.Name) == DraftPr);
+            var pull = new PipelineSubStep(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : "waits for a person to merge it" };
+            if (at < 0)
+            {
+                chips.Insert(0, pull);
+            }
+            else
+            {
+                chips[at] = pull;
+            }
+
+            chips = [.. chips.Select(c => Base(c.Name) switch
+            {
+                PrReview when !closed => c with { State = merged ? DotState.Done : DotState.Waiting },
+                MergedName when merged => c with { State = DotState.Done, Href = pullRequest },
+                MergedName when closed => c with { State = DotState.Problem, Note = "closed without a merge", Hint = $"The {(draft ? "draft " : string.Empty)}pull request was abandoned on the tracker: closed without a merge" },
+                _ => c,
+            })];
             return stage with { SubSteps = chips, State = merged ? DotState.Done : closed ? DotState.Problem : stage.State };
         })];
     }
@@ -406,16 +496,16 @@ public static class PipelineLiveSteps
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
     public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current));
 
-    /// <summary>The step id of a stored role (triage: triage, implementer: build, reviewer: review, gate: approve); null for one without a step.</summary>
+    /// <summary>The step id of a stored role (triage: intake, implementer and reviewer: build, gate: approve); null for one without a step.</summary>
     public static string? StageOfRole(string role) => StageOf(role);
 
     /// <summary>The steps whose chips are counted in attempts: a new attempt starts again at Build.</summary>
-    private static bool AttemptAware(string stage) => stage is Build or Review or Approve;
+    private static bool AttemptAware(string stage) => stage is Build or Approve;
 
     /// <summary>The role map lives in Core: <see cref="PipelineDisplaySteps.IdOf"/> reads a role name like any stored stage name.</summary>
     private static string? StageOf(string role) => PipelineDisplaySteps.IdOf(role);
 
-    private static PipelineSubStep Chip(AgentRunRecord run, string implName, bool needsFix)
+    private static PipelineSubStep Chip(AgentRunRecord run, string implName)
     {
         var name = run.Role switch
         {
@@ -425,11 +515,8 @@ public static class PipelineLiveSteps
             AgentRunRoles.RedTest => RedTest,
             AgentRunRoles.Builder => implName,
             AgentRunRoles.GreenTest => GreenTest,
-            // The reviewer's verdict: a round the next implementer round followed asked for a fix; a round that passed approved.
-            // The verdict the pipeline stored on the step wins (#495); a step stored before it reads what followed it.
-            AgentRunRoles.Reviewer => run.Running || run.Succeeded != true ? ReviewName
-                : run.Outcome == ReviewerOutcomes.ChangesAsked ? NeedsFix : run.Outcome == ReviewerOutcomes.Approved ? Approved
-                : needsFix ? NeedsFix : Approved,
+            AgentRunRoles.Reviewer => ReviewName,
+            AgentRunRoles.ReviewGuide => ReviewGuide,
             AgentRunRoles.SecondOpinion => SecondOpinion,
             AgentRunRoles.Conflicts => Conflicts,
             AgentRunRoles.GoalCheck => GoalCheck,
@@ -468,6 +555,8 @@ public static class PipelineLiveSteps
         {
             // The model the run itself recorded (#495), not the configured one; a step with no agent has none.
             Model = AgentRunRoles.IsHarnessStep(run.Role) || string.IsNullOrWhiteSpace(run.Model) ? null : run.Model,
+            By = run.Skipped ? null : ByOf(run),
+            Rules = GateRules.GetValueOrDefault(name),
         };
     }
 
@@ -487,32 +576,45 @@ public static class PipelineLiveSteps
         return null;
     }
 
-    /// <summary>The attempt suffix of a chip name (" (attempt 2)"), or empty.</summary>
-    private static string Suffix(string name)
+    /// <summary>
+    /// Who did a stored step: the family of the model the run recorded ("opus", "sonnet"; another model by its own id), or code for a
+    /// step of the harness. Null for an agent run with no stored model, and for publishing and waiting, which nobody "did".
+    /// </summary>
+    private static string? ByOf(AgentRunRecord run)
     {
-        var at = name.IndexOf(" (attempt ", StringComparison.Ordinal);
-        return at >= 0 ? name[at..] : string.Empty;
+        if (run.Role is AgentRunRoles.DraftPr or AgentRunRoles.ApproveWait)
+        {
+            return null;
+        }
+
+        if (AgentRunRoles.IsHarnessStep(run.Role))
+        {
+            return ByCode;
+        }
+
+        return string.IsNullOrWhiteSpace(run.Model) ? null
+            : new[] { "opus", "sonnet", "haiku", "fable" }.FirstOrDefault(f => run.Model.Contains(f, StringComparison.OrdinalIgnoreCase)) ?? run.Model;
     }
 
     /// <summary>
-    /// What a review round says on its chip (#495): "Round 1: changes asked, 2 findings" or "Round 2: approved". The verdict and the count
-    /// are the ones the pipeline stored on the reviewer step (<see cref="ReviewerOutcomes"/>); a step stored before that says only what
-    /// followed it (another implementer round: changes asked). A round that runs or failed has no verdict.
+    /// What a review round found (#495, ADR 0158): its verdict, and a chip that says more than "Review" only when it asked for changes.
+    /// The verdict and the count are the ones the pipeline stored on the reviewer step (<see cref="ReviewerOutcomes"/>); a step stored
+    /// before that says only what followed it (another implementer round: changes asked). A round that runs or failed has no verdict.
     /// </summary>
-    private static string ReviewLabel(AgentRunRecord run, int round, bool needsFix)
+    private static PipelineSubStep WithVerdict(PipelineSubStep chip, AgentRunRecord run, bool needsFix)
     {
-        var head = $"Round {round}";
         if (run.Running || run.Succeeded != true)
         {
-            return head;
+            return chip;
         }
 
-        var count = RoundCount(run.Details) is { } n and > 0 ? ", " + ReviewerOutcomes.Details(n) : "";
-        return run.Outcome switch
+        var found = RoundCount(run.Details) is { } n and > 0 ? ReviewerOutcomes.Details(n) : null;
+        var asked = run.Outcome == ReviewerOutcomes.ChangesAsked || (run.Outcome != ReviewerOutcomes.Approved && needsFix);
+        return chip with
         {
-            ReviewerOutcomes.Approved => $"{head}: approved{count}",
-            ReviewerOutcomes.ChangesAsked => $"{head}: changes asked{count}",
-            _ => needsFix ? $"{head}: changes asked" : $"{head}: approved",
+            Verdict = asked ? "Changes asked" : "Approved",
+            Label = asked ? $"{ReviewName}: changes asked{(found is null ? string.Empty : ", " + found)}" : null,
+            Hint = asked || found is null ? chip.Hint : $"approved, {found}",
         };
     }
 
@@ -576,14 +678,14 @@ public static class PipelineLiveSteps
     /// <summary>The chip of a slot stage: its stage and name. Null stage for a stage word this page does not know.</summary>
     private static (string? Stage, string Name, int? Round) SlotChip(string stage, string implName) => stage switch
     {
-        PoolStages.Triage => (Triage, "Triage", null),
+        PoolStages.Triage => (Intake, "Triage", null),
         PoolStages.Spec => (PipelineDisplaySteps.Spec, "Spec", null),
         PoolStages.Build => (Build, implName, 1),
         _ when SliceOf(stage) is { } slice => (Build, implName + " (" + slice + ")", 1),
         PoolStages.Approve => (Approve, "Gate", null),
         PoolStages.MergeWait => (Merge, PoolBranch, null),
         PoolStages.Merging => (Merge, PoolBranch, null),
-        _ when stage.StartsWith("review round ", StringComparison.Ordinal) => (Review, ReviewName, int.TryParse(stage["review round ".Length..], out var n) ? n : null),
+        _ when stage.StartsWith("review round ", StringComparison.Ordinal) => (Build, ReviewName, int.TryParse(stage["review round ".Length..], out var n) ? n : null),
         // A stage written with an old step name reads as the step it is now.
         _ when PipelineDisplaySteps.IdOf(stage) is { } id && DefaultChips.TryGetValue(id, out var chips) => (id, chips[0], null),
         _ => (null, stage, null),
@@ -593,11 +695,11 @@ public static class PipelineLiveSteps
     private static string? SliceOf(string? stage) =>
         stage is not null && stage.StartsWith(PoolStages.Build + ", slice ", StringComparison.Ordinal) ? stage[(PoolStages.Build.Length + 2)..] : null;
 
-    /// <summary>The default chip a stored chip stands for: a conflict round is a fix round, every review verdict is the review, a passed gate is its checks.</summary>
+    /// <summary>The default chip a stored chip stands for: a conflict round is a fix round, the 2nd opinion comes with the review, a passed gate is its checks.</summary>
     private static string Slot(string name, string implName) =>
         name == Conflicts || name.StartsWith(implName + " (", StringComparison.Ordinal) ? implName
-        : name is NeedsFix or Approved or FixRound ? ReviewName
-        : name == "Gate" ? Paths // a gate that is running, stopped or failed stands for all of its checks: only the draft pull request is still ahead
+        : name == SecondOpinion ? ReviewName
+        : name == "Gate" ? Evidence // a gate that is running, stopped or failed stands for all of its checks
         : name;
 
     /// <summary>A chip name without its attempt suffix: "Gate" for "Gate (attempt 2)".</summary>

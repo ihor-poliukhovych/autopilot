@@ -94,10 +94,10 @@ task's whole history (stored steps, pool events, earlier runs), not from the las
 
 | Stage | Sub-steps (names as shown) |
 |---|---|
-| Build | Round 1: Red test, Fix, Green test (the `full` pipeline; Code when there is no Red test, or in `simple`); later rounds: Fix, Green test. Setup only with `commands.setup`; Goal check and Conflicts only when they ran. |
-| Review | The verdict of each round: Needs fix (the next round followed) or Approved; 2nd opinion only with `secondOpinion.enabled`. |
-| Approve | Compile, Tests, Security (`full` only: the security detectors, ADR 0152), Size, Paths, then Draft PR. A gate that is running, stopped or failed shows as Gate. |
-| Merge | Pool branch (when the pool merges the task), Recheck (`full` only: the build and test of the merge result; failed when that check undid the merge), Merged. A task closed with no provable merge says "Closed" and its steps that did not run are skipped. |
+| Intake | Triage. |
+| Build | Round 1: Red test, Fix, Green test (the `full` pipeline; Code when there is no Red test, or in `simple`); later rounds: Fix, Green test. Setup only with `commands.setup`; Goal check and Conflicts only when they ran. Review closes it: one "Review" chip, or groups "Round N" when it ran more than once; "2nd opinion" only when it ran. |
+| Gate | Builds, Tests pass, Scope, Security (`full` only: the security detectors, ADR 0152), Evidence: the rule families of [GATE.md](GATE.md). A gate that is running, stopped or failed shows its checks, or one "Gate" row when no check explains it. |
+| Merge | For a single task: the pull request ("PR <id>"), PR review (a person), Merged. For a task the pool merges: Pool branch, Recheck (`full` only: the build and test of the merge result; failed when that check undid the merge), Merged. "Review guide" shows when that step ran. A task closed with no provable merge says "Closed" and its steps that did not run are skipped. |
 | Verify | Dev and Prod, only the configured environments. |
 
 ## Places

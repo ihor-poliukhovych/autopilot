@@ -6,28 +6,30 @@ namespace Autopilot.Core.Tests;
 public sealed class PipelineDisplayStepsTests
 {
     [Fact]
-    public void The_registry_has_the_nine_steps_in_order_and_Verify_has_dev_and_prod()
+    public void The_registry_has_the_seven_steps_in_order_and_Verify_has_dev_and_prod()
     {
-        Assert.Equal(["intake", "triage", "spec", "build", "review", "approve", "merge", "verify", "done"], PipelineDisplaySteps.All.Select(s => s.Id));
-        Assert.Equal(["Intake", "Triage", "Spec", "Build", "Review", "Approve", "Merge", "Verify", "Done"], PipelineDisplaySteps.All.Select(s => s.Name));
+        Assert.Equal(["intake", "spec", "build", "approve", "merge", "verify", "done"], PipelineDisplaySteps.All.Select(s => s.Id));
+        Assert.Equal(["Intake", "Spec", "Build", "Gate", "Merge", "Verify", "Done"], PipelineDisplaySteps.All.Select(s => s.Name));
         Assert.Equal(["dev", "prod"], PipelineDisplaySteps.Find("verify")!.SubSteps.Select(s => s.Id));
         Assert.All(PipelineDisplaySteps.All.Where(s => s.Id != "verify"), s => Assert.Empty(s.SubSteps));
     }
 
     [Theory]
     [InlineData("Start", "Intake")]
-    [InlineData("Qualify", "Triage")]
-    [InlineData("QUALIFY", "Triage")]
+    [InlineData("Qualify", "Intake")]
+    [InlineData("QUALIFY", "Intake")]
     [InlineData("Implement", "Build")]
     [InlineData("implement", "Build")]
     [InlineData("Verify dev", "Verify")]
     [InlineData("verify PROD", "Verify")]
-    [InlineData("Gate", "Approve")]
-    [InlineData("draft-pr", "Approve")]
-    [InlineData("Review", "Review")]
+    [InlineData("Gate", "Gate")]
+    [InlineData("Approve", "Gate")]
+    [InlineData("draft-pr", "Merge")]
+    [InlineData("review-guide", "Merge")]
+    [InlineData("Review", "Build")]
     [InlineData("Merge", "Merge")]
     [InlineData("Done", "Done")]
-    [InlineData("triage", "Triage")]
+    [InlineData("triage", "Intake")]
     [InlineData("spec", "Spec")]
     [InlineData("builder", "Build")]
     [InlineData("build, slice 2 of 4: title", "Build")]
@@ -35,9 +37,9 @@ public sealed class PipelineDisplayStepsTests
     [InlineData("red-test", "Build")]
     [InlineData("goal-check", "Build")]
     [InlineData("conflicts", "Build")]
-    [InlineData("reviewer", "Review")]
-    [InlineData("review round 2", "Review")]
-    [InlineData("second-opinion", "Review")]
+    [InlineData("reviewer", "Build")]
+    [InlineData("review round 2", "Build")]
+    [InlineData("second-opinion", "Build")]
     [InlineData("waiting to merge", "Merge")]
     [InlineData("merging", "Merge")]
     public void An_old_or_runner_name_reads_as_its_step_ignoring_case(string stored, string step) =>

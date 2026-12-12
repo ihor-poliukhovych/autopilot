@@ -17,7 +17,7 @@ public sealed class PipelineStepAliasTests
         new(1, "7", "pool-1", role, null, 1, T0, T0.AddMinutes(2), true, TokenUsage.Zero, 0m, null, null);
 
     [Theory]
-    [InlineData("Qualify", "Triage")]
+    [InlineData("Qualify", "Intake")]
     [InlineData("Implement", "Build")]
     [InlineData("Verify dev", "Verify")]
     [InlineData("Verify prod", "Verify")]
@@ -27,7 +27,7 @@ public sealed class PipelineStepAliasTests
     }
 
     [Theory]
-    [InlineData("Qualify", "Triage")]
+    [InlineData("Qualify", "Intake")]
     [InlineData("Implement", "Build")]
     public void A_run_stored_with_an_old_stage_name_has_its_chip_under_the_new_step(string stored, string step)
     {
@@ -37,7 +37,7 @@ public sealed class PipelineStepAliasTests
     }
 
     [Theory]
-    [InlineData("Qualify", "Triage", "Triage")]
+    [InlineData("Qualify", "Intake", "Triage")]
     [InlineData("Implement", "Build", "Code")]
     public void A_slot_stage_with_an_old_name_runs_under_the_new_step(string stored, string step, string chip)
     {
@@ -56,7 +56,7 @@ public sealed class PipelineStepAliasTests
             const { setStepRegistry } = await import('./stepnames.js');
             setStepRegistry({{WwwrootFiles.StepRegistryJson}});
             const pl = await import('./pipeline-list.js');
-            const card = { dots: [{ step: 'Triage', id: 'triage', state: 'problem' }], labels: [] };
+            const card = { dots: [{ step: 'Intake', id: 'intake', state: 'problem' }], labels: [] };
             const item = { id: 1, title: 't' };
             const pick = name => pl.matchesFilters(item, card, { step: [name] }, new Map());
             console.log(JSON.stringify({
@@ -65,7 +65,7 @@ public sealed class PipelineStepAliasTests
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Triage", "Build", "Verify", "Verify"], v.GetProperty("steps").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Intake", "Build", "Verify", "Verify"], v.GetProperty("steps").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal([true, false], v.GetProperty("filter").EnumerateArray().Select(x => x.GetBoolean()));
     }
 

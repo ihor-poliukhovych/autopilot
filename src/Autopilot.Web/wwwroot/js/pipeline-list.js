@@ -10,7 +10,7 @@ import { stepIdOf, stepName, stepNames, currentName } from './stepnames.js';
 export const stageNamesOf = stepNames;
 
 /**
- * The pool's slot stage as the stepper's step name and sub-step ("gate" → Approve · Gate). The step comes from the server's
+ * The pool's slot stage as the stepper's step name and sub-step ("triage" → Intake · Triage). The step comes from the server's
  * alias map (a stage with a tail, such as "review round 2", reads by its first word); an unknown stage stays in Build.
  */
 export function poolStep(stage) {
@@ -76,7 +76,7 @@ export function stepLabel(c, running) {
     return { text: `${stage} · ${action}`, cls: problem ? 'wait' : 'hold' };
   }
   if (dotsOf(c).some(x => x.state === 'paused')) return { text: `${stage} · paused: usage limit`, cls: 'hold' };
-  if (stageIdOf(c) === 'intake' || (c && c.outsideAutopilot)) return { text: 'Not started', cls: 'idle' };
+  if (c && c.outsideAutopilot) return { text: 'Not started', cls: 'idle' };
   return { text: stage, cls: 'idle' };
 }
 
