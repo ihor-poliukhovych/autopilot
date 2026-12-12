@@ -1,0 +1,150 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Autopilot.Core.Config;
+using Autopilot.Core.Diagnostics;
+using Autopilot.Core.Diff;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Git;
+using Autopilot.Core.Investigate;
+using Autopilot.Core.Local;
+using Autopilot.Core.Prompts;
+using Autopilot.Core.Tasks;
+
+namespace Autopilot.Core.Pipeline;
+
+public sealed partial class AutopilotPipeline
+{
+    /// <summary>
+    /// One review round. For a delta attempt (<paramref name="delta"/>, ADR 0056) the reviewer gets only the part since
+    /// the gated head, unless that part touches a risk path or a protected path; what it read is left in
+    /// <see cref="DeltaRun.Read"/>. With nothing new since the gated head no reviewer runs and the earlier approval is the verdict.
+    /// </summary>
+    private async Task<ReviewResult?> ReviewAsync(WorkItem item, TriageResult triage, string baseCommit, string branch, string worktree, ProjectContext context, int round, CancellationToken ct, string depth = "standard", DeltaRun? delta = null, string? runFolder = null)
+    {
+        ReportStage(item.Id, Pool.PoolStages.Review(round));
+        // From the second round on the reviewer sees the findings still open from earlier rounds, with their ids, and gives each a status.
+        IReadOnlyList<Autopilot.Core.Review.ReviewRoundFinding> earlier = runFolder is null
+            ? []
+            : Autopilot.Core.Review.ReviewRoundHistory.OpenFindings(await Autopilot.Core.Review.ReviewRoundHistory.ReadAsync(runFolder, ct).ConfigureAwait(false));
+        var earlierIds = earlier.Select(f => f.Id).ToList();
+        string? prompt = null;
+        if (delta is not null)
+        {
+            var head = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+            var read = delta.Read = await DeltaScopeAsync(delta, baseCommit, head, ct).ConfigureAwait(false);
+            if (read.FullReview)
+            {
+                Write($"{item.Id}: {read.Why}, so the reviewer reads the whole change");
+            }
+            else if (read.Files.Count == 0)
+            {
+                Write($"{item.Id}: reviewer not needed: nothing of this task changed since the gated head {Short(delta.Record.GatedHead)}");
+                return delta.Record.Approved[^1].Review;
+            }
+            else
+            {
+                Write($"{item.Id}: reviewer (only the part since the gated head {Short(delta.Record.GatedHead)}: {string.Join(", ", read.Files)})");
+                var part = await _git.GetDiffAsync(delta.Record.GatedHead, head, read.Files, ct).ConfigureAwait(false);
+                prompt = PromptLibrary.DeltaReviewerPrompt(item, triage, part, Short(delta.Record.GatedHead), delta.Reason, read.Files, context, depth);
+            }
+        }
+
+        var partOnly = prompt is not null;
+        if (prompt is null)
+        {
+            // From round 2 on the reviewer reads only the fix made since the head the previous round read (ADR 0153).
+            var reviewedHead = await _git.GetCommitAsync(branch, ct).ConfigureAwait(false);
+            var previousHead = runFolder is null ? null : await Autopilot.Core.Review.ReviewedHead.ReadAsync(runFolder, ct).ConfigureAwait(false);
+            string? fixSince = null;
+            string diff;
+            if (previousHead is not null && previousHead != reviewedHead && await _git.TryGetCommitAsync(previousHead, ct).ConfigureAwait(false) is not null)
+            {
+                diff = await _git.GetDiffAsync(previousHead, reviewedHead, ct).ConfigureAwait(false);
+                fixSince = Short(previousHead);
+            }
+            else
+            {
+                diff = await _git.GetDiffAsync(baseCommit, branch, ct).ConfigureAwait(false);
+            }
+
+            Write(fixSince is null ? $"{item.Id}: reviewer" : $"{item.Id}: reviewer (only the fix since {fixSince})");
+            prompt = PromptLibrary.ReviewerPrompt(item, triage, diff, context, depth, earlier, fixSince);
+            if (runFolder is not null)
+            {
+                await Autopilot.Core.Review.ReviewedHead.WriteAsync(runFolder, reviewedHead, ct).ConfigureAwait(false);
+            }
+        }
+
+        var seen = _reviewKeys.GetOrAdd(item.Id, _ => new HashSet<string>(StringComparer.Ordinal));
+        var run = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree, prompt, [], ct, round: round, images: item.Images).ConfigureAwait(false);
+        // A delta review does not judge the acceptance tests again: their statuses are the earlier review's, unless it gave its own.
+        ReviewResult? Whole(ReviewResult? given) => partOnly && given is not null
+            ? given with { AcceptanceTestResults = MergeAcceptance(delta!.Record.Approved[^1].Review.AcceptanceTestResults, given.AcceptanceTestResults) }
+            : given;
+        if (OutputParser.TryParseReview(run, out var review, out var error, seen, earlierIds))
+        {
+            return Whole(review);
+        }
+
+        // The answer did not match the schema (a finding as plain text, an unknown severity): ask once more, then give up.
+        // No verdict is not an approval: the gate rejects a change without one.
+        if (!run.Succeeded)
+        {
+            return null;
+        }
+
+        Write($"{item.Id}: the reviewer's answer was not valid ({error}), asking once more");
+        var again = await RunAgentAsync(item.Id, AgentRole.Reviewer, worktree,
+            $"{prompt}\n\nYour previous answer was rejected: {error}. Answer again with the JSON object the schema asks for, every finding with severity, file, line, text, scenario or ruleId, and fix.",
+            [], ct, round: round, images: item.Images).ConfigureAwait(false);
+        return OutputParser.TryParseReview(again, out review, out _, seen, earlierIds) ? Whole(review) : null;
+    }
+
+    // Keys of the findings kept in earlier review rounds of a task, so a finding that comes again is merged (ReviewFindingFilter).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, HashSet<string>> _reviewKeys = new(StringComparer.Ordinal);
+
+    /// <summary>The file in the run folder that holds the second opinion.</summary>
+    public const string SecondOpinionFileName = "second-opinion.json";
+
+    /// <summary>
+    /// The optional second opinion (<see cref="SecondOpinionConfig"/>): a read-only agent on a different model reads the diff and lists
+    /// findings with cited lines. It runs once per run, only when it is enabled and the task's triage risk is at least the configured one.
+    /// It is advice: the result goes to the draft and to <c>second-opinion.json</c>, never to the verdict, and an error is logged and skipped.
+    /// </summary>
+    private async Task RunSecondOpinionAsync(StepRun run, CancellationToken ct)
+    {
+        var setting = _config.SecondOpinion;
+        if (setting is not { Enabled: true } || string.IsNullOrWhiteSpace(setting.Model) || run.SecondOpinion is not null || run.Triage.Risk < setting.MinRisk)
+        {
+            return;
+        }
+
+        var id = run.Id;
+        var model = setting.Model.Trim();
+        try
+        {
+            ReportStage(id, Pool.PoolStages.Review(run.ReviewRound));
+            Write($"{id}: second opinion ({model}), risk {run.Triage.Risk}");
+            var diff = await _git.GetDiffAsync(run.BaseCommit, run.Branch, ct).ConfigureAwait(false);
+            var readOnly = new RoleConfig { MaxToolCalls = RoleConfig.ReviewerDefault.MaxToolCalls, AllowedTools = ["Read", "Grep", "Glob"], TimeoutMinutes = _config.Roles.Reviewer.TimeoutMinutes };
+            var overrides = new AgentOverrides("secondopinion", model, PromptLibrary.SecondOpinionSystemPrompt(), PromptLibrary.SecondOpinionSchema(), readOnly);
+            var result = await RunAgentOnceAsync(id, AgentRole.Reviewer, run.Worktree, PromptLibrary.SecondOpinionPrompt(run.Item, run.Triage, diff), [], ct,
+                Runs.AgentRunRoles.SecondOpinion, run.ReviewRound, null, null, false, null, overrides).ConfigureAwait(false);
+            if (!OutputParser.TryParseSecondOpinion(result, model, out var opinion, out var error))
+            {
+                Write($"{id}: second opinion skipped: {error}");
+                return;
+            }
+
+            run.SecondOpinion = opinion;
+            await File.WriteAllTextAsync(Path.Combine(run.RunFolder, SecondOpinionFileName),
+                System.Text.Json.JsonSerializer.Serialize(opinion, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            Write($"{id}: second opinion skipped: {ex.Message}");
+        }
+    }
+}
