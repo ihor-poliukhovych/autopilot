@@ -70,8 +70,10 @@ public class PullRequestAndCheckerTests
         Assert.DoesNotContain(handler.Requests, r => r.Method == HttpMethod.Patch);
     }
 
-    [Fact]
-    public async Task The_module_never_asks_to_make_a_pull_request_ready()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_module_never_asks_to_make_a_pull_request_ready(bool draft)
     {
         const string Open = "{\"pullRequestId\":22,\"status\":\"active\",\"isDraft\":true,\"description\":\"Old\"}";
         var handler = RepoHandler()
@@ -79,7 +81,7 @@ public class PullRequestAndCheckerTests
             .On(HttpMethod.Patch, PrUrl + "/22", Open)
             .On(HttpMethod.Get, PrUrl, "{\"count\":0,\"value\":[]}")
             .On(HttpMethod.Post, PrUrl, AzureDevOpsClientTests.PullRequestJson, HttpStatusCode.Created);
-        var service = PullRequests(handler);
+        var service = new AzureDevOpsPullRequests(Ado.Client(handler), Ado.Settings() with { DraftPullRequests = draft });
 
         await service.EnsureDraftAsync(Request, default);
         await service.UpdateDescriptionAsync(22, "New text", "New title", default);
@@ -87,7 +89,13 @@ public class PullRequestAndCheckerTests
         foreach (var request in handler.Requests.Where(r => r.Body.Length > 0))
         {
             var root = JsonDocument.Parse(request.Body).RootElement;
-            Assert.False(root.TryGetProperty("isDraft", out var draft) && draft.ValueKind == JsonValueKind.False);
+            // Only the create says whether it is a draft, as the setting says; no later request touches it.
+            if (root.TryGetProperty("isDraft", out var isDraft))
+            {
+                Assert.Equal(draft, isDraft.GetBoolean());
+                Assert.True(root.TryGetProperty("sourceRefName", out _));
+            }
+
             Assert.False(root.TryGetProperty("status", out _));
             Assert.False(root.TryGetProperty("autoCompleteSetBy", out _));
             Assert.False(root.TryGetProperty("completionOptions", out _));

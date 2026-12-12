@@ -290,9 +290,10 @@ export function barModel(f, state = decide(f)) {
       break;
     case 'draft': {
       const n = prNumber(pr);
-      Object.assign(m, { dot: 'amber', say: `Draft PR${n ? ` !${n}` : ''} waits for your review`,
+      const word = f.draftPr === false ? 'PR' : 'Draft PR';
+      Object.assign(m, { dot: 'amber', say: `${word}${n ? ` !${n}` : ''} waits for your review`,
         line: `Read the change on System diff. ${mergeWhere(trackerOf(pr || (run && run.pullRequest)))}, then say so here. A comment on a line sends it back instead.`,
-        links: pr ? [{ action: 'open-pr', label: 'Draft PR ↗', href: pr }] : [],
+        links: pr ? [{ action: 'open-pr', label: `${word} ↗`, href: pr }] : [],
         second: f.tab === 'diff' ? null : item('review', 'Review the change'), primary: item('decide-merged', 'I merged it'),
         menu: [item('decide-rejected', 'I rejected it'), close] });
       break;
@@ -577,7 +578,7 @@ export function nextStep(ctx) {
   let answering = false;
   const paint = () => {
     const pendingList = knownPending(ctx.item.id);
-    const f = { ...barFacts(ctx.item, ctx.card, ctx.jobs, { ...ctx, pending: pendingList.length }), prUrl: ctx.prUrl || null };
+    const f = { ...barFacts(ctx.item, ctx.card, ctx.jobs, { ...ctx, pending: pendingList.length }), prUrl: ctx.prUrl || null, draftPr: ctx.draftPr };
     const model = barModel(f);
     const actx = { ...ctx, job: f.job, slot: f.slot, triageJob: f.triageJob, pendingList, repaint: paint,
       onChangeAnswer: () => { answering = !answering; paint(); } };

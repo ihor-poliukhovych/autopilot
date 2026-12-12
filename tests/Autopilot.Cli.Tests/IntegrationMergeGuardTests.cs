@@ -27,8 +27,8 @@ public sealed class IntegrationMergeGuardTests : IDisposable
         Pool = new PoolConfig { Integration = new IntegrationConfig { Branch = "integration/night", Verify = IntegrationVerifyModes.Always } },
     };
 
-    private IntegrationService Service(TestRepo repo) =>
-        new(new Ws(WorkspacePath), "demo", repo.Git, Config(), repo.WorktreeRoot, (_, _) => Task.FromResult((true, string.Empty)));
+    private IntegrationService Service(TestRepo repo, bool draft = true) =>
+        new(new Ws(WorkspacePath), "demo", repo.Git, Config() with { Publisher = new PublisherConfig { Draft = draft } }, repo.WorktreeRoot, (_, _) => Task.FromResult((true, string.Empty)));
 
     private static async Task TaskBranchAsync(TestRepo repo, string name, string file, string content)
     {
@@ -141,6 +141,26 @@ public sealed class IntegrationMergeGuardTests : IDisposable
         var at = merge.ToList().IndexOf("--match-head-commit");
         Assert.True(at > 0, string.Join(' ', merge));
         Assert.Equal(reviewed, merge[at + 1]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_final_pr_is_a_draft_as_set_and_opening_it_never_readies_or_merges(bool draft)
+    {
+        using var repo = await TestRepo.CreateAsync();
+        var service = Service(repo, draft);
+        await service.EnsureBranchAsync(DateTimeOffset.UtcNow, default);
+        await TaskBranchAsync(repo, "autopilot/7", "src/seven.cs", "x\n");
+        Assert.True((await service.MergeAsync("7", "autopilot/7", default)).Merged);
+        var calls = new List<IReadOnlyList<string>>();
+
+        await service.OpenFinalPrAsync(Fake(repo, calls), default);
+
+        var create = calls.Single(c => c.Count > 2 && c[0] == "gh" && c[1] == "pr" && c[2] == "create");
+        Assert.Equal(draft, create.Contains("--draft"));
+        Assert.Equal(draft, service.Info().Draft);
+        Assert.DoesNotContain(calls, c => IsGhReady(c) || IsGhMerge(c));
     }
 
     [Theory]

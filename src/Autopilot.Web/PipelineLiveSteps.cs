@@ -32,6 +32,16 @@ public static class PipelineLiveSteps
     public const string Scope = Autopilot.Core.Facts.GateCheckLog.Scope;
     public const string Security = Autopilot.Core.Facts.GateCheckLog.Security;
     public const string Evidence = Autopilot.Core.Facts.GateCheckLog.Evidence;
+
+    /// <summary>
+    /// With <c>publisher.draft</c> false the pull request chip reads "PR". Its name stays <see cref="DraftPr"/>, the key the steps
+    /// are matched by.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> Worded(IReadOnlyList<PipelineStage> stages, bool draft) => draft
+        ? stages
+        : [.. stages.Select(stage => stage with { SubSteps = [.. stage.SubSteps.Select(c => Base(c.Name) == DraftPr ? c with { Label = c.Label ?? PlainPr } : c)] })];
+
+    public const string PlainPr = "PR";
     public const string DraftPr = "Draft PR";
     public const string PrReview = "PR review";
     public const string ReviewGuide = "Review guide";
@@ -441,18 +451,19 @@ public static class PipelineLiveSteps
     /// One that was abandoned (closed without a merge) makes "Merged" a problem. <paramref name="status"/> is the tracker's word
     /// (<see cref="DraftMerges"/>), null when it is unknown. No address: the stages stay as they are.
     /// </summary>
-    public static IReadOnlyList<PipelineStage> WithDraftPullRequest(IReadOnlyList<PipelineStage> stages, string? pullRequest, string? status)
+    public static IReadOnlyList<PipelineStage> WithDraftPullRequest(IReadOnlyList<PipelineStage> stages, string? pullRequest, string? status, bool draft = true)
     {
         if (string.IsNullOrWhiteSpace(pullRequest))
         {
-            return stages;
+            return Worded(stages, draft);
         }
 
         var number = System.Text.RegularExpressions.Regex.Match(pullRequest, @"(\d+)/?$") is { Success: true } m ? m.Groups[1].Value : null;
-        var label = number is null ? DraftPr : $"PR {number}";
+        var word = draft ? DraftPr : PlainPr;
+        var label = number is null ? word : $"{word} {number}";
         var merged = status == DraftMerges.Completed;
         var closed = status == DraftMerges.Abandoned;
-        return [.. stages.Select(stage =>
+        return [.. Worded(stages, draft).Select(stage =>
         {
             if (stage.Id != Merge)
             {
@@ -461,21 +472,21 @@ public static class PipelineLiveSteps
 
             var chips = stage.SubSteps.ToList();
             var at = chips.FindIndex(c => Base(c.Name) == DraftPr);
-            var draft = new PipelineSubStep(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : "waits for a person to merge it" };
+            var pull = new PipelineSubStep(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : "waits for a person to merge it" };
             if (at < 0)
             {
-                chips.Insert(0, draft);
+                chips.Insert(0, pull);
             }
             else
             {
-                chips[at] = draft;
+                chips[at] = pull;
             }
 
             chips = [.. chips.Select(c => Base(c.Name) switch
             {
                 PrReview when !closed => c with { State = merged ? DotState.Done : DotState.Waiting },
                 MergedName when merged => c with { State = DotState.Done, Href = pullRequest },
-                MergedName when closed => c with { State = DotState.Problem, Note = "closed without a merge", Hint = "The draft pull request was abandoned on the tracker: closed without a merge" },
+                MergedName when closed => c with { State = DotState.Problem, Note = "closed without a merge", Hint = $"The {(draft ? "draft " : string.Empty)}pull request was abandoned on the tracker: closed without a merge" },
                 _ => c,
             })];
             return stage with { SubSteps = chips, State = merged ? DotState.Done : closed ? DotState.Problem : stage.State };

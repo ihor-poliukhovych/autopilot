@@ -149,10 +149,24 @@ public sealed class PipelinePanelDetailTests
         var merge = Stage(stages, "merge");
         var review = status == "completed" ? DotState.Done : status == "abandoned" ? DotState.Pending : DotState.Waiting;
         Assert.Equal(["Draft PR:done", $"PR review:{review}", $"Merged:{mergedState}"], merge.SubSteps.Select(c => $"{c.Name}:{c.State}"));
-        Assert.Equal("PR 57", merge.SubSteps[0].Label);
+        Assert.Equal("Draft PR 57", merge.SubSteps[0].Label);
         Assert.Equal(url, merge.SubSteps[0].Href);
         Assert.Equal(stageState, merge.State);
         Assert.Same(stages, PipelineLiveSteps.WithDraftPullRequest(stages, null, status));
+    }
+
+    [Fact]
+    public void With_publisher_draft_false_the_chips_say_PR_and_keep_their_names()
+    {
+        const string url = "https://dev.azure.com/o/p/_git/r/pullrequest/57";
+        var live = PipelineLiveSteps.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), Run(2, AgentRunRoles.DraftPr, 4)], null);
+
+        var stages = PipelineLiveSteps.WithDraftPullRequest(live, url, "active", draft: false);
+
+        Assert.Equal("PR 57", Stage(stages, "merge").SubSteps[0].Label);
+        Assert.Equal("Draft PR", Stage(stages, "merge").SubSteps[0].Name);
+        Assert.All(PipelineLiveSteps.WithDraftPullRequest(live, null, null, draft: false).SelectMany(s => s.SubSteps).Where(c => c.Name == "Draft PR"),
+            c => Assert.Equal("PR", c.Label));
     }
 
     private sealed class FakeReader(string? status) : IDraftPullRequestReader
@@ -218,7 +232,7 @@ public sealed class PipelinePanelDetailTests
 
         Assert.Equal(1, reader.Calls);
         var chips = MergeOf(steps).GetProperty("subSteps").EnumerateArray().ToArray();
-        Assert.Equal("PR 4952", chips[0].GetProperty("label").GetString());
+        Assert.Equal("Draft PR 4952", chips[0].GetProperty("label").GetString());
         Assert.Equal("waiting", chips[1].GetProperty("state").GetString());
         Assert.NotEqual("done", chips[2].GetProperty("state").GetString());
         Assert.Null(new RunStore(ui.Workspace, "demo").Get(runId)!.HumanDecision);

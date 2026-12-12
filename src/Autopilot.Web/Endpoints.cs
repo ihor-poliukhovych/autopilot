@@ -350,7 +350,7 @@ internal static class Endpoints
                 Questions = TaskQuestions.For(scope, id),
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
-            steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus) };
+            steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus, scope.Settings.Read().Config.Publisher.Draft) };
             return card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
         });
         tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -506,7 +506,7 @@ internal static class Endpoints
         pool.MapPost("/pause", (string key, PoolPauseBody? b, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.PauseAsync(p.Get(key), b?.Now is true, ct));
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
         pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
-            new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false) });
+            new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false), draft = p.Get(key).Settings.Read().Config.Publisher.Draft });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { removed = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false) });
 

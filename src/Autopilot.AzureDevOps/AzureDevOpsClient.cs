@@ -299,7 +299,7 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
     // ---------- Pull requests ----------
 
     /// <summary>
-    /// Creates a draft pull request linked to one work item. The body never sets auto-complete,
+    /// Creates a pull request linked to one work item, a draft unless the request says otherwise (publisher.draft). The body never sets auto-complete,
     /// reviewers' votes or completion options.
     /// </summary>
     public async Task<AdoPullRequest> CreateDraftPullRequestAsync(string repositoryId, PullRequestCreate request, CancellationToken ct)
@@ -313,10 +313,10 @@ public sealed partial class AzureDevOpsClient : IAzureDevOpsClient
             targetRefName = "refs/heads/" + request.TargetBranch,
             title = request.Title,
             description = request.Description,
-            isDraft = true,
+            isDraft = request.IsDraft,
             workItemRefs = string.IsNullOrWhiteSpace(request.WorkItemId) ? [] : new[] { new { id = request.WorkItemId } },
         });
-        using var doc = await SendJsonAsync("create the draft pull request", HttpMethod.Post, url, body, ct).ConfigureAwait(false);
+        using var doc = await SendJsonAsync(request.IsDraft ? "create the draft pull request" : "create the pull request", HttpMethod.Post, url, body, ct).ConfigureAwait(false);
         return ReadPullRequest(doc.RootElement);
     }
 

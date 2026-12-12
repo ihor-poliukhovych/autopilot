@@ -198,6 +198,9 @@ public sealed record AutopilotConfig
     /// <summary>Approval policy by risk tier. Missing: the default tiers.</summary>
     public ApprovalConfig Approval { get; init; } = new();
 
+    /// <summary>How the pull requests Autopilot opens look (ADR for <c>publisher.draft</c>). Not the module choice: that is <c>modules.publisher</c>.</summary>
+    public PublisherConfig Publisher { get; init; } = new();
+
     public RolesConfig Roles { get; init; } = new();
 
     /// <summary>The Spec step: how a UI task is recognised, and whether the step runs at all.</summary>
@@ -700,6 +703,15 @@ public sealed record VerifyConfig
 
     /// <summary>True when <paramref name="environment"/> ("dev" or "prod") is one of <see cref="Environments"/> (case-insensitive).</summary>
     public bool Checks(string environment) => (Environments ?? []).Any(e => string.Equals(e?.Trim(), environment, StringComparison.OrdinalIgnoreCase));
+}
+
+public sealed record PublisherConfig
+{
+    /// <summary>
+    /// True (default): Autopilot opens draft pull requests. False: normal ones, ready for review. Either way it never votes,
+    /// marks a pull request ready, sets auto-complete, completes or merges it by itself.
+    /// </summary>
+    public bool Draft { get; init; } = true;
 }
 
 public sealed record ModulesConfig
