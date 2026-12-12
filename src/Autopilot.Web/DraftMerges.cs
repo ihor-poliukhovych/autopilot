@@ -23,8 +23,9 @@ public interface IDraftPullRequestReader
 /// <para>
 /// Cost: one status read per waiting draft at most every <see cref="Fresh"/>, cached per address across requests. Only the last run of
 /// a task that waits for a person (it published a draft, the gate passed, nobody decided yet) and stored a pull request address is read.
-/// The task list never waits for the tracker: it uses the cached answer and starts a read in the background when the cached one is old;
-/// the task's step panel waits for a fresh one. A tracker that cannot be read is asked again after <see cref="Fresh"/>.
+/// Nothing waits for the tracker: the task list and the task's step panel use the cached answer and start a read in the background when
+/// the cached one is old. Only the first read of an address is awaited by the step panel, for at most <see cref="Wait"/>; after that the
+/// panel answers <see cref="Checking"/> until the background read ends. A tracker that cannot be read is asked again after <see cref="Fresh"/>.
 /// </para>
 /// <para>
 /// A completed pull request is recorded as a person's merge on the run (the same record as the Merged button) and, when the workspace
@@ -38,10 +39,20 @@ public static class DraftMerges
     public const string Completed = "completed";
     public const string Abandoned = "abandoned";
 
+    /// <summary>Not the tracker's word: the first read has not ended yet, so the status is not known so far.</summary>
+    public const string Checking = "checking";
+
     /// <summary>How long an answer of the tracker is used before it is read again.</summary>
     public static readonly TimeSpan Fresh = TimeSpan.FromSeconds(60);
 
-    private sealed record Entry(DateTimeOffset At, Task<string?> Status);
+    /// <summary>How long the step panel waits for the first read of an address (#518).</summary>
+    public static readonly TimeSpan Wait = TimeSpan.FromSeconds(1);
+
+    /// <summary>How long a background read may take; nothing waits for it.</summary>
+    private static readonly TimeSpan ReadLimit = TimeSpan.FromMinutes(2);
+
+    /// <summary><see cref="Known"/>: the answer before this read, served while it runs. <see cref="First"/>: the address was never read before.</summary>
+    private sealed record Entry(DateTimeOffset At, Task<string?> Status, string? Known, bool First);
 
     private static readonly ConcurrentDictionary<string, Entry> Cache = new(StringComparer.Ordinal);
 
@@ -69,11 +80,14 @@ public static class DraftMerges
             return item;
         }
 
-        var status = StatusTask(scope, reader, config, item.LastRun!.PullRequest!);
+        var status = Read(scope, reader, config, item.LastRun!.PullRequest!).Status;
         return status.IsCompletedSuccessfully ? Apply(scope, item, status.Result) : item;
     }
 
-    /// <summary>The status of the run's draft pull request, read now when the cached answer is old; null when it is unknown.</summary>
+    /// <summary>
+    /// The status of the run's draft pull request as far as it is known, without holding the caller for more than <see cref="Wait"/>;
+    /// an old answer is served while a new one is read. <see cref="Checking"/> before the first answer, null when it is unknown.
+    /// </summary>
     public static async Task<string?> StatusAsync(ProjectScope scope, RunRecord? run, CancellationToken ct)
     {
         if (run?.PullRequest is not { Length: > 0 } url || scope.Options.DraftPullRequests is not { } reader)
@@ -92,7 +106,15 @@ public static class DraftMerges
             return Completed;
         }
 
-        var status = await StatusTask(scope, reader, config, url).WaitAsync(ct).ConfigureAwait(false);
+        var entry = Read(scope, reader, config, url);
+        var left = entry.At + Wait - DateTimeOffset.UtcNow;
+        if (entry.First && !entry.Status.IsCompleted && left > TimeSpan.Zero)
+        {
+            await Task.WhenAny(entry.Status, Task.Delay(left, ct)).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+        }
+
+        var status = entry.Status.IsCompleted ? entry.Status.Result : entry.Known ?? Checking;
         if (status == Completed && Waits(run))
         {
             Record(scope, run);
@@ -101,24 +123,26 @@ public static class DraftMerges
         return status;
     }
 
-    private static Task<string?> StatusTask(ProjectScope scope, IDraftPullRequestReader reader, AutopilotConfig config, string url)
+    private static Entry Read(ProjectScope scope, IDraftPullRequestReader reader, AutopilotConfig config, string url)
     {
         var key = scope.Project.Key + "\n" + url;
         var now = DateTimeOffset.UtcNow;
-        var entry = Cache.AddOrUpdate(key,
-            _ => new Entry(now, ReadAsync(reader, config, scope.Project.RepositoryFolder, url)),
+        // Task.Run: a reader may block before its first await (opening the module, signing in), and that must not hold the request either.
+        Task<string?> Start() => Task.Run(() => ReadAsync(reader, config, scope.Project.RepositoryFolder, url));
+        return Cache.AddOrUpdate(key,
+            _ => new Entry(now, Start(), null, First: true),
             (_, old) => old.Status.IsCompleted && now - old.At >= Fresh && old.Status.Result != Completed
-                ? new Entry(now, ReadAsync(reader, config, scope.Project.RepositoryFolder, url))
+                ? new Entry(now, Start(), old.Status.Result, First: false)
                 : old);
-        return entry.Status;
     }
 
     private static async Task<string?> ReadAsync(IDraftPullRequestReader reader, AutopilotConfig config, string folder, string url)
     {
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            return (await reader.StatusAsync(config, folder, url, timeout.Token).ConfigureAwait(false))?.Trim().ToLowerInvariant();
+            using var timeout = new CancellationTokenSource(ReadLimit);
+            // WaitAsync as well: a reader that does not watch the token must not keep the entry running for ever.
+            return (await reader.StatusAsync(config, folder, url, timeout.Token).WaitAsync(timeout.Token).ConfigureAwait(false))?.Trim().ToLowerInvariant();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {

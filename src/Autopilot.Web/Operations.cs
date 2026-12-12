@@ -396,19 +396,24 @@ public sealed class TaskOperations(WebUiOptions options)
     /// One task with its Pipeline card, for the shared detail panel when the task is not in the page of the list the
     /// page loaded (D-036). The same data the list gives for it.
     /// </summary>
-    public async Task<TaskCardView> CardAsync(ProjectScope scope, string id, CancellationToken ct)
+    public Task<TaskCardView> CardAsync(ProjectScope scope, string id, CancellationToken ct) => CardAsync(scope, scope.CreateList(), id, ct);
+
+    private static async Task<TaskCardView> CardAsync(ProjectScope scope, WorkItemListService list, string id, CancellationToken ct)
     {
-        var all = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var all = await list.ListAsync(ct).ConfigureAwait(false);
         var item = all.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal)) ?? throw new NotFoundException($"There is no task {id}.");
         return CardOf(scope, item);
     }
 
-    /// <summary>The card of a task that may be closed: the open list first, then the closed copies of the workspace. Null when there is none.</summary>
+    /// <summary>
+    /// The card of a task that may be closed: the open list first, then the closed copies of the workspace. Null when there is none.
+    /// Never waits for the tracker (#518): the cached list or the kept copies answer, and a list that is missing is read in the background.
+    /// </summary>
     public async Task<PipelineCard?> FindCardAsync(ProjectScope scope, string id, CancellationToken ct)
     {
         try
         {
-            return (await CardAsync(scope, id, ct).ConfigureAwait(false)).Card;
+            return (await CardAsync(scope, scope.CreateCachedList(), id, ct).ConfigureAwait(false)).Card;
         }
         catch (NotFoundException)
         {

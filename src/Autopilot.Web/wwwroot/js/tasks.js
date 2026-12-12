@@ -799,9 +799,22 @@ async function renderTaskPanel(ctx, sel, changed) {
   paint();
   refresh().then(paint).catch(() => {});
   await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
-  try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; }
+  const readSteps = async () => { try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; } };
   // Repaint only when the steps show: on another tab, or when they fill the empty Pipeline tab. The Task tab keeps its form.
-  if (steps && ((state.tab && state.tab !== 'task') || hasPipeline(item, card, steps, jobs) !== hasPipeline(item, card, null, jobs))) paint();
+  const paintSteps = () => {
+    if (steps && ((state.tab && state.tab !== 'task') || hasPipeline(item, card, steps, jobs) !== hasPipeline(item, card, null, jobs))) paint();
+  };
+  await readSteps();
+  paintSteps();
+  // #518: the steps answer never waits for the tracker, so ask again while the pull request status is still being read.
+  const checking = () => ((steps && steps.stages) || []).some(s => (s.subSteps || []).some(c => c.note === 'checking…'));
+  void (async () => {
+    for (let n = 0; n < 40 && String(sel.id) === id && checking(); n++) {
+      await new Promise(done => setTimeout(done, 3000));
+      await readSteps();
+      if (!checking()) paintSteps();
+    }
+  })();
 }
 
 /** The triage notes under the facts: the reason (the question for a person) with the risk. Running or failed is the bar's sentence (#853). */
