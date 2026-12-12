@@ -463,6 +463,7 @@ public static class PipelineLiveSteps
         var label = number is null ? word : $"{word} {number}";
         var merged = status == DraftMerges.Completed;
         var closed = status == DraftMerges.Abandoned;
+        var checking = status == DraftMerges.Checking;
         return [.. Worded(stages, draft).Select(stage =>
         {
             if (stage.Id != Merge)
@@ -472,7 +473,7 @@ public static class PipelineLiveSteps
 
             var chips = stage.SubSteps.ToList();
             var at = chips.FindIndex(c => Base(c.Name) == DraftPr);
-            var pull = new PipelineSubStep(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : "waits for a person to merge it" };
+            var pull = new PipelineSubStep(DraftPr, DotState.Done) { Label = label, Href = pullRequest, Hint = closed ? "closed without a merge" : merged ? "merged" : checking ? "reading its status on the tracker" : "waits for a person to merge it", Note = checking ? "checking…" : null };
             if (at < 0)
             {
                 chips.Insert(0, pull);
