@@ -26,6 +26,17 @@ public sealed class LibraryCatalogueCasesTests
     }
 
     [Fact]
+    public void Example_gate_limits_are_below_what_five_reports_and_Program_cs_need()
+    {
+        // e10 expects a size-limit rejection: five report files plus Program.cs are 6 source files, which the
+        // default limit of 6 allows. The example must therefore set a lower files limit and not multiply it by slices (#538).
+        var gate = Autopilot.Core.Config.ConfigLoader.Load(ExampleRoot()).Gate;
+
+        Assert.True(gate.MaxFilesChanged < 6);
+        Assert.Equal(1, gate.MaxSliceMultiplier);
+    }
+
+    [Fact]
     public async Task Every_shipped_case_loads_without_problems()
     {
         var set = await LoadAsync();
