@@ -81,8 +81,37 @@ public sealed record TestFacts(
     /// </summary>
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 
+    /// <summary>
+    /// Set when the base commit's own test run has failed tests (ADR 0162): the commit, how many and which. Null when the base is
+    /// green or its failures are unknown. The comparison of the branch with the base does not read it.
+    /// </summary>
+    public BaseRedFact? BaseRed { get; init; }
+
     /// <summary>Tests of the branch run that failed first and passed when run again alone. Advice only; empty when none.</summary>
     public IReadOnlyList<string> FlakyTests { get; init; } = [];
+}
+
+/// <summary>The base commit whose tests fail in the gate's clean checkout: how many, and their names (empty when the report names none).</summary>
+public sealed record BaseRedFact(string Commit, int Count, IReadOnlyList<string> Names)
+{
+    /// <summary>How many names the sentence lists before it only counts the rest.</summary>
+    public const int MaxListed = 10;
+
+    /// <summary>The sentence the gate log, gate.json, REJECTED.md and the draft show: "the base is red: N tests".</summary>
+    public string Message
+    {
+        get
+        {
+            var head = $"the base is red: {Count} {(Count == 1 ? "test" : "tests")}";
+            if (Names.Count == 0)
+            {
+                return head;
+            }
+
+            var shown = string.Join(", ", Names.Take(MaxListed));
+            return head + $" ({shown}{(Names.Count > MaxListed ? $" and {Names.Count - MaxListed} more" : string.Empty)})";
+        }
+    }
 }
 
 /// <summary>What happened to a new or changed test class when it ran on the base commit.</summary>

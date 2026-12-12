@@ -172,6 +172,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0159](0159-a-ui-task-publishes-before-and-after-proof.md) | A UI task publishes before and after proof | accepted | 2026-12-12 |
 | [0160](0160-a-pool-that-stops-uncleanly-leaves-a-line-and-a-heartbeat-of-its-own.md) | A pool that stops uncleanly leaves a line, and its heartbeat has a timer of its own | accepted | 2026-12-12 |
 | [0161](0161-a-failed-test-in-an-untouched-file-is-rerun-alone-up-to-three-times-and-the-pool-triages-an-edited-text-once.md) | A failed test in an untouched file is rerun alone up to three times, and the pool triages an edited text once | accepted | 2026-12-12 |
+| [0162](0162-the-gate-says-when-the-base-is-red-and-names-the-test-assemblies-it-skips.md) | The gate says when the base is red, and names the test assemblies it skips | accepted | 2026-12-12 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

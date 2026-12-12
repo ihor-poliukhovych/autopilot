@@ -570,6 +570,64 @@ public sealed class GateFactsCollectorTests
         Assert.NotEqual(Key("gate-base/v2"), key);
     }
 
+    private static string FailedTrx(int total, params string[] failed) => Trx(total, 0, failed.Length).Replace(
+        "</TestRun>",
+        $"<Results>{string.Concat(failed.Select(n => $"<UnitTestResult testName=\"{n}\" outcome=\"Failed\" />"))}</Results></TestRun>",
+        StringComparison.Ordinal);
+
+    [Fact]
+    public async Task A_base_whose_tests_fail_is_reported_as_red_with_the_count_and_names_while_the_branch_comparison_still_works()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(FailedTrx(5, "A.Red1", "A.Red2")));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "work", "main");
+        repo.Write("result.trx", FailedTrx(6, "A.Red1", "A.Red2"));
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        var red = Assert.IsType<BaseRedFact>(input.Tests.BaseRed);
+        Assert.Equal(baseCommit, red.Commit);
+        Assert.Equal(2, red.Count);
+        Assert.Equal(["A.Red1", "A.Red2"], red.Names);
+        Assert.Contains("the base is red: 2 tests", input.Tests.Log, StringComparison.Ordinal);
+        // The comparison of the branch with the base works as before: the same two failures are the base's, not the branch's.
+        Assert.Equal(["A.Red1", "A.Red2"], input.Tests.FailedTestsBefore!);
+        Assert.Equal(5, input.Tests.TestCountBefore);
+        Assert.Equal(6, input.Tests.TestCountAfter);
+        var decision = MergeGate.Evaluate(input, config);
+        Assert.Contains(decision.Warnings, w => w.RuleId == "baseRed");
+    }
+
+    [Fact]
+    public async Task A_green_base_has_no_red_fact()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        await repo.GitAsync("checkout", "-q", "-b", "work", "main");
+        repo.Write("result.trx", Trx(4, 0));
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change");
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+
+        Assert.Null(input.Tests.BaseRed);
+        Assert.DoesNotContain("the base is red", input.Tests.Log, StringComparison.Ordinal);
+    }
+
     private static string NamedTrx(params string[] names) => Trx(names.Length, 0).Replace(
         "</TestRun>",
         $"<Results>{string.Concat(names.Select(n => $"<UnitTestResult testName=\"{n}\" outcome=\"Passed\" />"))}</Results></TestRun>",

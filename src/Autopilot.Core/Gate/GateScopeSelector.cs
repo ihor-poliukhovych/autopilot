@@ -15,6 +15,9 @@ public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProject
     /// <summary>Changed projects that no test project covers, by reference or by the Foo to Foo.Tests naming rule (ADR 0108).</summary>
     public IReadOnlyList<string> UncoveredProjects { get; init; } = [];
 
+    /// <summary>The test projects the affected selection leaves out (ADR 0162); empty for a full or build-only plan.</summary>
+    public IReadOnlyList<string> SkippedTestProjects { get; init; } = [];
+
     /// <summary>Changed projects the configured build command does not build: the checks build each of them too (ADR 0108).</summary>
     public IReadOnlyList<string> ExtraBuilds { get; init; } = [];
 
@@ -184,12 +187,30 @@ public static class GateScopeSelector
             return TestPlan.FullByFallback("no test project references the changed projects") with { ChangedProjects = changedProjects, UncoveredProjects = uncovered };
         }
 
+        var skipped = graph.TestProjects.Where(t => !picked.Contains(t)).OrderBy(t => t, StringComparer.Ordinal).ToList();
         return new TestPlan(true, tests,
-            $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})")
+            $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})"
+            + SkippedText(skipped, changedProjects))
         {
             ChangedProjects = changedProjects,
             UncoveredProjects = uncovered,
+            SkippedTestProjects = skipped,
         };
+    }
+
+    /// <summary>
+    /// The sentence the gate log adds for the test projects that do not run: which they are and why (ADR 0162). Empty when none is
+    /// skipped. The reason is the same for all of them: none references a changed project, directly or through another project.
+    /// </summary>
+    private static string SkippedText(IReadOnlyList<string> skipped, IReadOnlyList<string> changedProjects)
+    {
+        if (skipped.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var changed = changedProjects.Count == 0 ? "the change" : string.Join(", ", changedProjects.Select(p => Path.GetFileNameWithoutExtension(p)));
+        return $"; skipped {skipped.Count}: {string.Join(", ", skipped)}: no project reference leads from them to {changed}";
     }
 
     private static HashSet<string> Dependents(IEnumerable<string> seed, ProjectGraph graph)

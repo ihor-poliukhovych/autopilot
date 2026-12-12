@@ -223,6 +223,9 @@ public static class InboxKinds
     /// <summary>The pool's self-update was rolled back or is blocked after a migration: one item for the workspace (ADR 0067).</summary>
     public const string SelfUpdate = "self-update";
 
+    /// <summary>The gate found tests failing on the base commit (ADR 0162): one item per base commit, not per task. The id is the commit.</summary>
+    public const string BaseRed = "base-red";
+
     public const string SyncId = "sync";
 
     /// <summary>

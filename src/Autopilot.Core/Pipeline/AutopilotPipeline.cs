@@ -33,6 +33,12 @@ public sealed record AutopilotPipelineOptions
     /// <summary>Folder for agent worktrees, outside the project.</summary>
     public required string WorktreeRoot { get; init; }
 
+    /// <summary>
+    /// Told after each gate run whether its base commit is red (ADR 0162): the fact, or null when the base is green, and the task id.
+    /// The pool's workspace keeps one Inbox item per red base commit. Null: nobody is told.
+    /// </summary>
+    public Action<BaseRedFact?, string>? OnBaseRed { get; init; }
+
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 

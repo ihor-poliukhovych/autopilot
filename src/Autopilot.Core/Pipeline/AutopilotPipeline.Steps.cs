@@ -1010,6 +1010,11 @@ public sealed partial class AutopilotPipeline
 
                         await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), input.Tests.Log, ct).ConfigureAwait(false);
                         p.RecordGateWait(id, input.Tests);
+                        if (input.Tests.BuildSucceeded && input.Tests.TestCountsKnown && !input.Tests.TestsCutOff)
+                        {
+                            p.Options.OnBaseRed?.Invoke(input.Tests.BaseRed, id);
+                        }
+
                         if (input.Tests.TestsCutOff && (await RunCheckpoint.LoadAsync(run.RunFolder, ct).ConfigureAwait(false))?.GateCutOffs is 0)
                         {
                             // The first cut-off test run of this run judged nothing: the gate stops like on a timeout and runs

@@ -133,7 +133,7 @@ export const FILTERS = ['waits', 'parked', 'questions', 'signals', 'answered'];
 const isParked = i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && !!i.parkReason);
 
 /** The kinds that tell, not ask: a person may dismiss them (#857). */
-export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update'];
+export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update', 'base-red'];
 
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
 
@@ -488,7 +488,7 @@ export async function render({ view, key }) {
   function makeRow(item, open) {
     const age = h('span', { class: 'age ' + (item.kind === 'question' ? 'amber' : 'red'), title: item.createdAt ? new Date(item.createdAt).toLocaleString() : null });
     const ring = h('span', { class: 'ring' + (item.kind === 'question' ? ' q' : ''), 'aria-hidden': 'true' });
-    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'self-update' || item.kind === 'sign-in' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
+    const idLink = item.kind === 'paused' || item.kind === 'schedule' || item.kind === 'sync' || item.kind === 'base-red' || item.kind === 'self-update' || item.kind === 'sign-in' ? null : h('a', { class: 'w-id', href: pipelineTaskHref(key, item.id) }, `#${item.id}`);
     const title = h('span', { class: 'w-title', title: item.title }, item.title);
     const li = h('li', { class: 'w-row' + (open ? ' open' : ''), 'data-kind': item.kind, 'data-id': item.id });
 
@@ -687,6 +687,12 @@ export async function render({ view, key }) {
           h('a', { href: `#/p/${p}/settings`, 'data-action': 'open-log' }, 'Open log'),
           dismissButton(item),
           h('button', { type: 'button', class: 'bt', 'data-action': 'open-settings', onclick: () => { globalThis.location.hash = `#/p/${p}/settings`; } }, 'Open Settings')));
+    } else if (item.kind === 'base-red') {
+      // One entry per red base commit (ADR 0162); it goes away by itself when a gate finds a green base.
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Base'), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-why wrap' }, item.parkReason || ''),
+        h('div', { class: 'w-acts' }, dismissButton(item)));
     } else if (item.kind === 'report') {
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Report'), idLink, title, h('span', { class: 'w-end' }, age)),
