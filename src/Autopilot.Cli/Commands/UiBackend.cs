@@ -8,7 +8,7 @@ using Autopilot.Web;
 namespace Autopilot.Cli.Commands;
 
 /// <summary>Gives the web UI the command line project's code: the doctor checks, project defaults, tracker modules.</summary>
-public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsProbe, IWorkItemSourceFactory, IClaudeAccount, ILineThreadMirror
+public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsProbe, IWorkItemSourceFactory, IClaudeAccount, ILineThreadMirror, IDraftPullRequestReader
 {
     /// <summary>The same program name the agent runs start (see <c>ClaudeCodeRunnerOptions</c>).</summary>
     private const string ClaudeExecutable = "claude";
@@ -180,6 +180,30 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
         {
             using var ado = AzureDevOpsModule.Create(module, repositoryFolder, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: true, context.AzureDevOps);
             await ado.PullRequests.PostLineThreadAsync(pullRequestId, comment.File, comment.Line, comment.Side, comment.Text, comment.Id, ct).ConfigureAwait(false);
+        }
+        catch (AzureDevOpsSettingsException ex)
+        {
+            throw new InvalidOperationException(string.Join(" ", ex.Problems), ex);
+        }
+    }
+
+    /// <summary>
+    /// The status of a draft pull request of the project's Azure DevOps repository (#495): active, completed or abandoned. An address that is
+    /// not an Azure DevOps pull request ("…/pullrequest/&lt;id&gt;") is null. Throws when Azure DevOps cannot be read.
+    /// </summary>
+    public async Task<string?> StatusAsync(AutopilotConfig config, string repositoryFolder, string pullRequestUrl, CancellationToken ct)
+    {
+        var module = AdoModule(config);
+        var match = System.Text.RegularExpressions.Regex.Match(pullRequestUrl ?? string.Empty, @"/pullrequest/(\d+)/?(?:[?#].*)?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (module is null || !match.Success || !int.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var ado = AzureDevOpsModule.Create(module, repositoryFolder, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: true, context.AzureDevOps);
+            return await ado.PullRequests.GetStatusAsync(id, ct).ConfigureAwait(false);
         }
         catch (AzureDevOpsSettingsException ex)
         {

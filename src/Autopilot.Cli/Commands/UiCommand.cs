@@ -47,6 +47,7 @@ public static class UiCommand
                 AzureDevOps = backend,
                 KbPullRequests = backend.KbPullRequestsAsync,
                 LineMirror = backend,
+                DraftPullRequests = backend,
                 ClaudeAccount = backend,
                 KbAsk = project => KbAskFor(context, workspace, project),
                 Updates = context.Updates,

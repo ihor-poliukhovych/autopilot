@@ -232,7 +232,7 @@ export function liveStages(stages, steps) {
 
 /** Each stage and chip with its state: two reads with the same text draw the same step line. */
 export function stepsSignature(steps) {
-  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round])]));
+  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.label, c.model, c.href])]));
 }
 
 /**
@@ -264,6 +264,15 @@ export function shortModel(id) {
 /** The models a stage's runs used, short and each once ("Opus 5.5" or "Sonnet 5.5 · Opus 5.5"); empty when none ran. */
 export function stageModelText(models, stage) {
   return [...new Set((models || []).filter(m => m.stage === stage).map(m => shortModel(m.model)))].join(' · ');
+}
+
+/**
+ * What a chip says (#495): its label when the server gives one ("Round 1: changes asked, 2 findings"), else its name without the attempt
+ * suffix, then the model its own run recorded ("Red test · Opus 5.5"). A chip with no agent run names no model.
+ */
+export function chipText(x) {
+  const head = x.label || x.base || baseName(x.name);
+  return x.model ? `${head} · ${shortModel(x.model)}` : head;
 }
 
 /** The tooltip of the model line: each role with its full model id ("implementer: claude-sonnet-5-5 · reviewer: default"). */
@@ -360,9 +369,10 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
     const chip = (x, folded) => {
       const state = x.state || 'pending';
       const time = x.time || (state === 'current' && x.since ? elapsed(x.since) : '');
-      const title = x.hint
-        ? `${x.base}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
-        : `${x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`;
+      const shown = chipText(x);
+      const title = (x.hint
+        ? `${shown}: ${x.hint}${/[.!?]$/.test(x.hint) ? '' : '.'}${time ? ' ' + time : ''}`
+        : `${x.label || x.name}${time ? ' ' + time : ''}${x.note ? ' · ' + x.note : ''}`) + (x.model ? ` (${x.model})` : '');
       // A chip that waits for a person is amber (the existing paused look) and says so in words.
       const canOpen = !!(x.logDir && ctx && ctx.key);
       const li = h('li', { class: `sub ${state}${state === 'current' ? ' pulse' : ''}${canOpen ? ' has-log' : ''}`, title,
@@ -371,7 +381,9 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
           onclick: canOpen ? () => toggleLog(x, li) : null,
           onkeydown: canOpen ? e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleLog(x, li); } } : null },
         h('span', { class: 'sdot', 'aria-hidden': 'true' }),
-        h('span', { class: 'sname' }, x.hint && x.note ? `${x.base} · ${x.note}` : x.base),
+        h('span', { class: 'sname' }, x.href
+          ? h('a', { href: x.href, target: '_blank', rel: 'noopener', 'data-action': 'open-pr', onclick: e => e.stopPropagation() }, x.hint && x.note ? `${shown} · ${x.note}` : shown)
+          : x.hint && x.note ? `${shown} · ${x.note}` : shown),
         h('span', { class: 'sr-only' }, ` (${x.person ? 'needs a person' : CHIP_LABEL[state] || state})`));
       return li;
     };
@@ -400,7 +412,12 @@ function stepper(allStages, models, reason = null, ctx = null, visible = null) {
       h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
       h('div', { class: 'stage-name' }, s.step),
       // The model line sits in the header, above the dot line, in every column (empty when no model ran), so the chips of all columns start on one line.
-      h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: stageModelText(models, s.step) ? stageModelTitle(models, s.step) : null }, stageModelText(models, s.step)),
+      // A stage whose chips name their own model (#495) leaves it empty: each chip then says which model ran it.
+      (() => {
+        const own = (s.subSteps || []).some(x => x.model);
+        const text = own ? '' : stageModelText(models, s.step);
+        return h('div', { class: 'stage-model muted small', 'data-part': 'stage-model', title: text ? stageModelTitle(models, s.step) : null }, text);
+      })(),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       list);
   }));
@@ -429,7 +446,8 @@ export function attemptGroups(subSteps) {
     if (at !== null) current = Math.max(current, at);
     let g = groups[groups.length - 1];
     if (!g || g.attempt !== current) groups.push(g = { attempt: current, byBase: new Map() });
-    g.byBase.set(base, { ...x, base, attempt: current });
+    // A chip with a label of its own (a review round, a fix round: #495) is a sub-step of its own, not a repeat of one of the same name.
+    g.byBase.set(x.label ? `${base}\u0000${x.label}` : base, { ...x, base, attempt: current });
   }
   return groups.map((g, i) => {
     const all = [...g.byBase.values()];
