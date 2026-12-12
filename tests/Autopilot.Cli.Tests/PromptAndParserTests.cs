@@ -70,6 +70,36 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Implementer_prompt_asks_for_proof_only_on_a_ui_task()
+    {
+        var triage = new TriageResult(TriageLabel.AgentReady, "ok", ["shows it"], RiskLevel.Low);
+        var ui = new WorkItem("001", "Redesign the banner", "Body", []) { ProofRequested = true };
+
+        var asked = PromptLibrary.ImplementerPrompt(ui, triage, ["src/**"], new CommandsConfig());
+
+        Assert.Contains("## Proof of the change", asked, StringComparison.Ordinal);
+        Assert.Contains("proof.unavailable", asked, StringComparison.Ordinal);
+        Assert.DoesNotContain("Proof of the change", PromptLibrary.ImplementerPrompt(ui with { ProofRequested = false }, triage, ["src/**"], new CommandsConfig()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Self_review_reads_the_proof_and_ignores_an_empty_one()
+    {
+        Assert.True(OutputParser.TryParseSelfReview(Text("""
+            {"summary": "s", "testsThatProveIt": [], "doubts": [],
+             "proof": {"items": [{"label": " Banner ", "beforeImage": "C:/t/a.png", "afterImage": "C:/t/b.png"}, {"label": "empty"}, {"label": "Speed", "before": "12 s", "after": "4 s"}],
+                       "unavailable": "no browser"}}
+            """), out var self, out _));
+        Assert.Equal(["Banner", "Speed"], self.Proof!.Items.Select(i => i.Label));
+        Assert.Equal("C:/t/b.png", self.Proof.Items[0].AfterImage);
+        Assert.Equal("4 s", self.Proof.Items[1].After);
+        Assert.Equal("no browser", self.Proof.Unavailable);
+
+        Assert.True(OutputParser.TryParseSelfReview(Text("""{"summary": "s", "testsThatProveIt": [], "doubts": [], "proof": {"items": []}}"""), out var none, out _));
+        Assert.Null(none.Proof);
+    }
+
+    [Fact]
     public void Reviewer_prompt_holds_item_and_diff_only()
     {
         var item = new WorkItem("001", "Fix", "Body text", []);

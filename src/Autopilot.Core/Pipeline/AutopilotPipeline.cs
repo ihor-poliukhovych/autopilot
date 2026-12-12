@@ -1232,9 +1232,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     }
 
     // The images of a tracker item, saved in the run folder of the task whose agents open them.
-    private Task<WorkItem> WithTrackerImagesAsync(WorkItem item, string runId, CancellationToken ct) =>
-        TrackerItemImages.FillAsync(item, options.WorkItems,
-            Path.Combine(ProjectPaths.RunFolder(_projectRoot, runId, options.DataFolder), TrackerItemImages.FolderName), ct);
+    // It also marks a UI task (the Spec rule), so the implementer is asked for proof of the change (ADR 0159).
+    private async Task<WorkItem> WithTrackerImagesAsync(WorkItem item, string runId, CancellationToken ct)
+    {
+        var filled = await TrackerItemImages.FillAsync(item, options.WorkItems,
+            Path.Combine(ProjectPaths.RunFolder(_projectRoot, runId, options.DataFolder), TrackerItemImages.FolderName), ct).ConfigureAwait(false);
+        return Spec.UiTaskDetector.IsUiTask(_config.Spec, filled.Title, filled.Body, filled.Labels) ? filled with { ProofRequested = true } : filled;
+    }
 
     // The depends-on labels of the item (the same reading the pool uses) and whether each task is already in the base commit:
     // its task branch is an ancestor of it, or a merge commit for the task is in its history.

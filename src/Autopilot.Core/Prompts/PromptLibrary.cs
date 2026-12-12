@@ -527,6 +527,15 @@ public static class PromptLibrary
             text.AppendLine();
         }
 
+        if (item.ProofRequested)
+        {
+            text.AppendLine("## Proof of the change");
+            text.AppendLine();
+            text.AppendLine("This task changes a page of the local UI, and a person reviews it without running it. Before you edit, take a screenshot of the page, and when you are done take one more of the same page. Use a headless browser if this machine has one (for example headless Edge or Chrome with `--screenshot`, or a Playwright setup the project already has); install nothing. Save the files in the system temp folder and give them in `proof.items` (`beforeImage`, `afterImage`) in your final answer.");
+            text.AppendLine("If you cannot take them (no browser, the page needs a login), do not stop and do not block the task: say why in `proof.unavailable`. For a change nobody sees in the page (speed, size, output) give a measured `before` and `after` instead.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Writable paths");
         text.AppendLine();
         text.AppendLine("You may create or change files only where one of these glob patterns matches (relative to the worktree root). Never under `.autopilot/`.");

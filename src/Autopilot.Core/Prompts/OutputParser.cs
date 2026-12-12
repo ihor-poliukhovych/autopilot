@@ -300,8 +300,39 @@ public static class OutputParser
         result = new SelfReview(summary.Trim(), ReadList(json, "testsThatProveIt"), ReadList(json, "doubts"), ReadAtResults(json))
         {
             NotFixed = notFixed.Count > 0 ? notFixed : null,
+            Proof = ReadProof(json),
         };
         return true;
+    }
+
+    /// <summary>Most proof items kept from one answer.</summary>
+    public const int MaxProofItems = 6;
+
+    /// <summary>Reads <c>proof</c>: {items: [{label, beforeImage, afterImage, before, after}], unavailable}. Null when nothing usable is given.</summary>
+    private static ProofReport? ReadProof(JsonElement json)
+    {
+        if (!TryGetProperty(json, "proof", out var value) || value.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        var items = new List<ProofItem>();
+        if (TryGetProperty(value, "items", out var list) && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object).Take(MaxProofItems))
+            {
+                var item = new ProofItem(Clean(ReadString(entry, "label")) ?? "change", Clean(ReadString(entry, "beforeImage")), Clean(ReadString(entry, "afterImage")),
+                    Clean(ReadString(entry, "before")), Clean(ReadString(entry, "after")));
+                if (item.BeforeImage is not null || item.AfterImage is not null || item.Before is not null || item.After is not null)
+                {
+                    items.Add(item);
+                }
+            }
+        }
+
+        var unavailable = Clean(ReadString(value, "unavailable"));
+        return items.Count == 0 && unavailable is null ? null : new ProofReport(items, unavailable);
     }
 
     /// <summary>Reads <c>acceptanceTestResults</c>: a list of {acceptanceTest, status, detail}. Null when absent; an entry with an unknown status counts as not-covered.</summary>
