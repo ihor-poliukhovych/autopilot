@@ -29,6 +29,9 @@ public sealed class WebUiOptions
     /// <summary>Mirrors line comments to the pull request of the project's tracker. Null means comments stay local.</summary>
     public ILineThreadMirror? LineMirror { get; set; }
 
+    /// <summary>Reads the status of a run's draft pull request on the tracker (#495). Null means a merge there is not noticed.</summary>
+    public IDraftPullRequestReader? DraftPullRequests { get; set; }
+
     /// <summary>The Claude Code sign-in of this computer. Null means the UI cannot read or renew it.</summary>
     public IClaudeAccount? ClaudeAccount { get; init; }
 

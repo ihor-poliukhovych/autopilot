@@ -319,6 +319,18 @@ internal static class Endpoints
             var runFolder = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)
                 : null;
+            // The draft pull request of the task's last run and its status on the tracker (#495): read before the card, so a merge a
+            // person made there is recorded and the card reads it. A tracker that cannot be read leaves the status unknown.
+            var lastRun = scope.Runs.List(id, 1).FirstOrDefault();
+            string? draftStatus = null;
+            try
+            {
+                draftStatus = await DraftMerges.StatusAsync(scope, lastRun, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+            }
+
             // The card's dots lay over the chips; a tracker that cannot be read leaves the chips as they are.
             PipelineCard? card = null;
             try
@@ -338,6 +350,7 @@ internal static class Endpoints
                 Questions = TaskQuestions.For(scope, id),
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
+            steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus) };
             return card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
         });
         tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

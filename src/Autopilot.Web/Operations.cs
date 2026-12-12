@@ -364,6 +364,8 @@ public sealed class TaskOperations(WebUiOptions options)
         var config = scope.Settings.Read().Config;
         var shape = PipelineShape.Of(config);
         var slots = RunningSlots(scope);
+        // A draft a person merged on the tracker reads as merged (#495), from the cached answer: the list never waits for the tracker.
+        items = [.. items.Select(i => DraftMerges.Notice(scope, i, config))];
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
             items.ToDictionary(i => i.Id, i => Following(history, slots, i.Id, active.ContainsKey(i.Id), shape, PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Builder), history.Has(i.Id, Autopilot.Core.Runs.AgentRunRoles.Reviewer), facts.ReleasedOf(i), facts.IsGroup(i.Id))), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
@@ -420,6 +422,7 @@ public sealed class TaskOperations(WebUiOptions options)
 
     private static TaskCardView CardOf(ProjectScope scope, WorkItemListEntry item)
     {
+        item = DraftMerges.Notice(scope, item);
         var id = item.Id;
         var active = scope.Jobs.List().Any(j => j.IsActive && j.Kind == JobKinds.Implement && string.Equals(j.WorkItemId, id, StringComparison.Ordinal));
         var events = scope.Runs.List().Count(r => string.Equals(r.WorkItemId, id, StringComparison.Ordinal));

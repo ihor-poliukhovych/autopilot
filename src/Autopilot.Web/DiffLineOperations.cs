@@ -109,7 +109,9 @@ public static class DiffLineOperations
 
     private static int? PullRequestOf(Autopilot.Core.Runs.RunRecord run)
     {
-        var match = run.Message is { Length: > 0 } message ? PullRequestUrl.Match(message) : null;
+        // The address the run stored (#495), else one its message names.
+        var text = run.PullRequest is { Length: > 0 } stored ? stored : run.Message;
+        var match = text is { Length: > 0 } message ? PullRequestUrl.Match(message) : null;
         return match is { Success: true } && int.TryParse(match.Groups[1].Value, out var id) ? id : null;
     }
 

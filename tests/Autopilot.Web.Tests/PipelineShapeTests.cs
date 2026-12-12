@@ -137,7 +137,10 @@ public sealed class PipelineShapeTests
         var build = stages.Single(s => s.Id == "build").SubSteps;
         Assert.Equal(["Red test", "Fix", "Green test", "Fix", "Green test"], build.Select(c => c.Name));
         Assert.Equal([1, 1, 1, 2, 2], build.Select(c => c.Round));
-        Assert.Equal(["Needs fix", "Approved"], stages.Single(s => s.Id == "review").SubSteps.Select(c => c.Name));
+        // #495: the fix round the reviewer asked for is shown between the review rounds too, each round with its verdict.
+        var review = stages.Single(s => s.Id == "review").SubSteps;
+        Assert.Equal(["Needs fix", "Fix round", "Approved"], review.Select(c => c.Name));
+        Assert.Equal(["Round 1: changes asked", "Fix round 1", "Round 2: approved"], review.Select(c => c.Label));
     }
 
     [Fact]
@@ -182,7 +185,7 @@ public sealed class PipelineShapeTests
             Run(4, AgentRunRoles.Reviewer, 6, ok: null),
         ], null);
 
-        Assert.Equal([1, 2], stages.Single(s => s.Id == "review").SubSteps.Select(c => c.Round));
+        Assert.Equal([1, 2, 2], stages.Single(s => s.Id == "review").SubSteps.Select(c => c.Round));
         Assert.Equal([1, 2], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Round));
     }
 
@@ -236,7 +239,7 @@ public sealed class PipelineShapeTests
 
         Assert.DoesNotContain(stages, s => s.Id == "spec");
         Assert.Equal(["Code", "Code"], stages.Single(s => s.Id == "build").SubSteps.Select(c => c.Name));
-        Assert.Equal(["Needs fix:1", "Approved:2"], stages.Single(s => s.Id == "review").SubSteps.Select(c => $"{c.Name}:{c.Round}"));
+        Assert.Equal(["Needs fix:1", "Fix round:2", "Approved:2"], stages.Single(s => s.Id == "review").SubSteps.Select(c => $"{c.Name}:{c.Round}"));
         Assert.Equal(["Compile", "Tests", "Size", "Paths", "Draft PR"], stages.Single(s => s.Id == "approve").SubSteps.Select(c => c.Name));
     }
 

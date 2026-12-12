@@ -57,6 +57,19 @@ public static class AgentRunRoles
     public const string GreenTest = "green-test";
 }
 
+/// <summary>
+/// The verdict stored on a reviewer step (#495), in its outcome column; its details say how many blocking findings it gave ("2 findings").
+/// A reviewer step stored before these words has no outcome.
+/// </summary>
+public static class ReviewerOutcomes
+{
+    public const string Approved = "approved";
+    public const string ChangesAsked = "changes-asked";
+
+    /// <summary>The details text of a round with <paramref name="findings"/> blocking findings: "1 finding", "3 findings".</summary>
+    public static string Details(int findings) => findings == 1 ? "1 finding" : $"{findings} findings";
+}
+
 /// <summary>One stored step of a task's run. <see cref="EndedAt"/> is null while it runs.</summary>
 public sealed record AgentRunRecord(
     long Id,
