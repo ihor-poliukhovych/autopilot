@@ -76,6 +76,12 @@ public sealed record AutopilotPipelineOptions
     public Func<string, IDisposable>? AcquireTriageLock { get; init; }
 
     /// <summary>
+    /// Triage and investigate read the branch of each task's release (<see cref="TaskBaseBranch"/>), for callers whose Build does
+    /// the same. Off in a pool run: its base branch is already set to the branch it builds on.
+    /// </summary>
+    public bool ReadTaskRelease { get; init; }
+
+    /// <summary>
     /// Writes the "## Spec" section (work item id, its content) into the stored task text. Null leaves the task as it is:
     /// the Spec still reaches the implementer of this run. A tracker task is not written.
     /// </summary>
@@ -311,10 +317,21 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
     private async Task TriageLockedAsync(string? workItemId, IReadOnlyList<WorkItem> items, List<TriageItemResult> results, CancellationToken ct)
     {
-        var baseCommit = await ResolveBaseAsync(ct).ConfigureAwait(false);
+        // Each task is read on the branch it will be built on, so items of different releases get their own checkout.
+        foreach (var group in items.GroupBy(ReadBranchOf, StringComparer.Ordinal).ToList())
+        {
+            await TriageBranchAsync(workItemId, group.Key, group.ToList(), results, ct).ConfigureAwait(false);
+        }
+    }
+
+    private string ReadBranchOf(WorkItem item) => options.ReadTaskRelease ? TaskBaseBranch.Of(_config, _projectRoot, item) : _config.BaseBranch;
+
+    private async Task TriageBranchAsync(string? workItemId, string branch, IReadOnlyList<WorkItem> items, List<TriageItemResult> results, CancellationToken ct)
+    {
+        var baseCommit = await ResolveBaseAsync(branch, ct).ConfigureAwait(false);
         if (baseCommit is null)
         {
-            results.AddRange(items.Select(i => new TriageItemResult(i.Id, i.Title, null, BaseMissingMessage)));
+            results.AddRange(items.Select(i => new TriageItemResult(i.Id, i.Title, null, BaseMissingMessage(branch))));
             return;
         }
 
@@ -325,7 +342,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             return;
         }
 
-        // Triage reads the code at the base branch, in a worktree outside the project. One item whose task branch already
+        // Triage reads the code at that branch, in a worktree outside the project. One item whose task branch already
         // has commits of its own is read at that branch instead, so triage sees the work an earlier run did.
         // One item gets its own folder, so two triages of different items (a pool with several agents, a person
         // in the web UI) do not remove each other's worktree.
@@ -337,7 +354,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         {
             foreach (var item in items)
             {
-                results.Add(await TriageOneAsync(item, worktree, baseCommit, context, ct, branchWork).ConfigureAwait(false));
+                Write($"{item.Id}: triage reads {branchWork?.Branch ?? branch} at {Short(branchWork?.Commit ?? baseCommit)}");
+                results.Add(await TriageOneAsync(item, worktree, branch, baseCommit, context, ct, branchWork).ConfigureAwait(false));
             }
         }
         finally
@@ -431,10 +449,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
                 $"Branch {branch} already exists from an earlier run. Review it, then delete it with 'git branch -D {branch}' to try again.", branch);
         }
 
-        var baseCommit = await ResolveBaseAsync(ct).ConfigureAwait(false);
+        var baseCommit = await ResolveBaseAsync(_config.BaseBranch, ct).ConfigureAwait(false);
         if (baseCommit is null)
         {
-            return new ImplementResult(id, ImplementOutcome.Failed, BaseMissingMessage);
+            return new ImplementResult(id, ImplementOutcome.Failed, BaseMissingMessage(_config.BaseBranch));
         }
 
         var context = await LoadContextAsync(baseCommit, ct).ConfigureAwait(false);
@@ -1280,7 +1298,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         return files.Count == 0 ? null : new PromptLibrary.TaskBranchWork(branch, resolved.Commit, files);
     }
 
-    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string baseCommit, ProjectContext context, CancellationToken ct, PromptLibrary.TaskBranchWork? branchWork = null)
+    private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string branch, string baseCommit, ProjectContext context, CancellationToken ct, PromptLibrary.TaskBranchWork? branchWork = null)
     {
         Write($"{item.Id}: triage");
         var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
@@ -1352,7 +1370,12 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
         var sameScope = gated is not null && triage.Label == TriageLabel.AgentReady
             && run.StructuredOutput is { ValueKind: System.Text.Json.JsonValueKind.Object } answer
             && answer.TryGetProperty("sameScope", out var same) && same.ValueKind == System.Text.Json.JsonValueKind.True;
-        triage = triage with { SameScopeAs = sameScope ? gated!.TextHash : null };
+        triage = triage with
+        {
+            SameScopeAs = sameScope ? gated!.TextHash : null,
+            ReadBranch = branchWork?.Branch ?? branch,
+            ReadCommit = branchWork?.Commit ?? baseCommit,
+        };
         if (gated is not null)
         {
             Write($"{item.Id}: triage says the edited text has {(sameScope ? "the same scope as the text that passed the gate: a delta attempt" : "another scope than the text that passed the gate: the full flow")}");
@@ -2439,8 +2462,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             .ToList();
     }
 
-    private string BaseMissingMessage =>
-        $"Base branch \"{_config.BaseBranch}\" does not exist, locally or as a remote-tracking branch. Create it, run 'git fetch', or set baseBranch in .autopilot/autopilot.json.";
+    private static string BaseMissingMessage(string branch) =>
+        $"Base branch \"{branch}\" does not exist, locally or as a remote-tracking branch. Create it, run 'git fetch', or set baseBranch in .autopilot/autopilot.json.";
 
     /// <summary>File in the run folder with the base branch and the full commit the run was built on.</summary>
     public const string BaseFileName = "base.txt";
@@ -2451,9 +2474,9 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// Fetches the base branch from the project's remote before triage and implement (<c>fetchBeforeRun</c>). A failure
     /// is a warning in the run log and never stops the run.
     /// </summary>
-    private async Task FetchBaseAsync(CancellationToken ct)
+    private async Task FetchBaseAsync(string branch, CancellationToken ct)
     {
-        var warning = await BaseFetch.RunAsync(_config, _git, options.FetchBase, ct).ConfigureAwait(false);
+        var warning = await BaseFetch.RunAsync(_config with { BaseBranch = branch }, _git, options.FetchBase, ct).ConfigureAwait(false);
         if (warning is not null)
         {
             Write("Warning: " + warning);
@@ -2466,10 +2489,10 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     /// The base commit: the local branch, or origin/&lt;base&gt; when the local branch is behind it and has no commit of
     /// its own, else a remote-tracking branch (each with a note in the log).
     /// </summary>
-    private async Task<string?> ResolveBaseAsync(CancellationToken ct)
+    private async Task<string?> ResolveBaseAsync(string branch, CancellationToken ct)
     {
-        await FetchBaseAsync(ct).ConfigureAwait(false);
-        var resolution = await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false);
+        await FetchBaseAsync(branch, ct).ConfigureAwait(false);
+        var resolution = await _git.ResolveBaseAsync(branch, _config.Remote, ct).ConfigureAwait(false);
         var resolved = resolution?.Branch;
         if (resolved?.RemoteNote is { } note && !resolution!.UsesOrigin && !_baseNoteWritten)
         {
@@ -2479,7 +2502,7 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
 
         if (resolved is not null)
         {
-            Write($"Base: {_config.BaseBranch} ({resolved.Commit[..Math.Min(12, resolved.Commit.Length)]})");
+            Write($"Base: {branch} ({Short(resolved.Commit)})");
             if (resolution!.UsesOrigin)
             {
                 Write("Note: " + resolution.Note + ".");

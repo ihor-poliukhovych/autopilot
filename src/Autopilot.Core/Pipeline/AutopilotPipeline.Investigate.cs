@@ -66,10 +66,11 @@ public sealed partial class AutopilotPipeline
 
     private async Task<InvestigateItemResult> InvestigateLockedAsync(WorkItem item, CancellationToken ct)
     {
-        var baseCommit = await ResolveBaseAsync(ct).ConfigureAwait(false);
+        var branch = ReadBranchOf(item);
+        var baseCommit = await ResolveBaseAsync(branch, ct).ConfigureAwait(false);
         if (baseCommit is null)
         {
-            return Failed(item.Id, item.Title, BaseMissingMessage);
+            return Failed(item.Id, item.Title, BaseMissingMessage(branch));
         }
 
         var context = await LoadContextAsync(baseCommit, ct).ConfigureAwait(false);
@@ -87,7 +88,7 @@ public sealed partial class AutopilotPipeline
         await _git.AddDetachedWorktreeAsync(worktree, baseCommit, ct).ConfigureAwait(false);
         try
         {
-            Write($"{item.Id}: investigate");
+            Write($"{item.Id}: investigate reads {branch} at {Short(baseCommit)}");
             ReportStage(item.Id, Pool.PoolStages.Investigate);
             var run = await RunAgentAsync(item.Id, AgentRole.Investigate, worktree, prompt, [], ct, Runs.AgentRunRoles.Investigate,
                 images: item.Images, postCheck: () => InvestigateWriteCheckAsync(worktree, ct)).ConfigureAwait(false);
@@ -102,7 +103,7 @@ public sealed partial class AutopilotPipeline
             }
 
             await InvestigationStore.SaveAsync(_projectRoot, item, report, options.DataFolder, ct).ConfigureAwait(false);
-            var result = InvestigationTransitions.Apply(report);
+            var result = InvestigationTransitions.Apply(report) with { ReadBranch = branch, ReadCommit = baseCommit };
             await _triageStore.SaveAsync(item, result, ct).ConfigureAwait(false);
             await options.WorkItems.RecordTriageAsync(item.Id, result, ct).ConfigureAwait(false);
             await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);

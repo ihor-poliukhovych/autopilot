@@ -111,6 +111,14 @@ public sealed record TriageResult(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public TaskKind Kind { get; init; }
 
+    /// <summary>The branch the code was read on for this answer; null in older results and when no code was read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReadBranch { get; init; }
+
+    /// <summary>The commit of <see cref="ReadBranch"/> that was read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReadCommit { get; init; }
+
     /// <summary>Whether the item's own text says what is asked, where and what is expected. <see cref="DescriptionQuality.Ok"/> in older results.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public DescriptionQuality DescriptionQuality { get; init; }
