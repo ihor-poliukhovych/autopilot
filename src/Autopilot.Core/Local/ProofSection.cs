@@ -60,6 +60,34 @@ public static class ProofSection
         return text.ToString();
     }
 
+    /// <summary>
+    /// The proof with every image copied into the <c>proof</c> folder of <paramref name="runFolder"/> and named by its stored path.
+    /// An image that cannot be stored keeps its given path, and the draft then says it was not stored.
+    /// </summary>
+    public static ProofReport Keep(ProofReport proof, string runFolder)
+    {
+        var files = new TaskAttachments(Path.Combine(runFolder, FolderName));
+        string? Store(string? source)
+        {
+            if (string.IsNullOrWhiteSpace(source))
+            {
+                return source;
+            }
+
+            try
+            {
+                var info = new FileInfo(source.Trim());
+                return Path.IsPathRooted(info.FullName) && info.Exists && info.LinkTarget is null ? files.Find(files.SaveFile(info.FullName)) ?? source : source;
+            }
+            catch (Exception ex) when (ex is Workspace.WorkspaceException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                return source;
+            }
+        }
+
+        return proof with { Items = proof.Items.Select(i => i with { BeforeImage = Store(i.BeforeImage), AfterImage = Store(i.AfterImage) }).ToList() };
+    }
+
     private static void AppendValue(StringBuilder text, string which, string? value)
     {
         if (!string.IsNullOrWhiteSpace(value))

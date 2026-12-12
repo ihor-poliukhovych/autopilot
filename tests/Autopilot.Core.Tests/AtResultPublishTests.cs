@@ -134,6 +134,44 @@ public sealed class AtResultPublishTests : IDisposable
     }
 
     [Fact]
+    public async Task Proof_images_are_copied_to_the_run_folder_when_kept_and_survive_a_temp_cleanup()
+    {
+        Directory.CreateDirectory(_temp);
+        var source = Path.Combine(_temp, "shot.png");
+        await File.WriteAllBytesAsync(source, Png);
+
+        var kept = ProofSection.Keep(new ProofReport([new ProofItem("Banner", source, null)]), Path.Combine(_temp, "run"));
+        File.Delete(source);
+
+        var stored = kept.Items[0].BeforeImage!;
+        Assert.StartsWith(Path.Combine(_temp, "run", ProofSection.FolderName), stored);
+        Assert.True(File.Exists(stored));
+        var result = await new LocalPublisher(_temp).PublishAsync(ProofRequest(true, kept), default);
+        Assert.Contains($"({ProofSection.FolderName}/{Path.GetFileName(stored)})", File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md")));
+    }
+
+    [Fact]
+    public async Task A_later_round_without_proof_keeps_the_earlier_proof_and_a_newer_proof_replaces_it()
+    {
+        Directory.CreateDirectory(_temp);
+        var first = Path.Combine(_temp, "one.png");
+        var second = Path.Combine(_temp, "two.png");
+        await File.WriteAllBytesAsync(first, Png);
+        await File.WriteAllBytesAsync(second, [.. Png, 7]);
+        var run = new Autopilot.Core.Pipeline.StepRun(new WorkItem("1", "task", "body", [])) { RunFolder = Path.Combine(_temp, "run") };
+
+        run.SelfReview = new SelfReview("round 1", [], []) { Proof = new ProofReport([new ProofItem("Page", first, first)]) };
+        run.SelfReview = new SelfReview("round 2 fix", [], []);
+
+        Assert.Equal("round 2 fix", run.SelfReview!.Summary);
+        var kept = run.SelfReview.Proof!.Items[0];
+        Assert.StartsWith(Path.Combine(_temp, "run", ProofSection.FolderName), kept.AfterImage);
+
+        run.SelfReview = new SelfReview("round 3", [], []) { Proof = new ProofReport([new ProofItem("Page", Before: "1", After: "2")]) };
+        Assert.Equal("2", run.SelfReview!.Proof!.Items[0].After);
+    }
+
+    [Fact]
     public void A_ui_task_without_proof_says_so_and_a_non_ui_task_has_no_section()
     {
         var none = LocalPublisher.PullRequestText(ProofRequest(true, null));
