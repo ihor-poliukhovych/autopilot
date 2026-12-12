@@ -929,6 +929,7 @@ public sealed partial class AutopilotPipeline
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
                 var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
                 evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning };
+                Facts.GateCheckLog.Reset(run.RunFolder);
                 try
                 {
                     // The reviewer's verdict is evidence the gate already has. When it alone rejects the change, the build
@@ -947,7 +948,8 @@ public sealed partial class AutopilotPipeline
                     {
                         // The run folder shows what the gate does while it runs, and the slot shows the command and its minutes (task 919).
                         var progressFile = Path.Combine(run.RunFolder, GateProgressFile);
-                        var progress = new Facts.GateProgress(line => File.AppendAllText(progressFile, line + Environment.NewLine), note => p.ReportGateStep(id, note));
+                        var progress = new Facts.GateProgress(line => File.AppendAllText(progressFile, line + Environment.NewLine), note => p.ReportGateStep(id, note),
+                            reportCheck: (check, ok) => Facts.GateCheckLog.Add(run.RunFolder, check, ok));
                         progress.Note($"gate started on {headCommit[..Math.Min(12, headCommit.Length)]}");
                         try
                         {
@@ -1012,6 +1014,8 @@ public sealed partial class AutopilotPipeline
                 {
                     decision = await SecurityDetectorsAsync(run, decision, baseCommit, headCommit, ct).ConfigureAwait(false);
                 }
+
+                RecordGateChecks(run.RunFolder, input, decision, Gate.Detectors.SecurityDetectorGate.IsOn(definition.Parameters));
 
                 // A build and tests that passed on a clean checkout make this head the one a new attempt starts from.
                 if (input.Tests.BuildSucceeded && input.Tests.TestsSucceeded)
@@ -1083,6 +1087,28 @@ public sealed partial class AutopilotPipeline
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);
             await SaveGatedAsync(run, headCommit, ct).ConfigureAwait(false);
             return null;
+        }
+
+        // The result of every check as the pipeline page lists them (#488), in its order. A check that did not run is not written.
+        private static void RecordGateChecks(string runFolder, GateInput input, GateDecision decision, bool security)
+        {
+            bool Clean(string prefix) => !decision.Findings.Any(f => f.RuleId.StartsWith(prefix, StringComparison.Ordinal));
+            if (input.Tests.NotRun is null)
+            {
+                Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Compile, input.Tests.BuildSucceeded);
+                if (input.Tests.BuildSucceeded)
+                {
+                    Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Tests, input.Tests.TestsSucceeded && Clean("tests."));
+                }
+            }
+
+            if (security)
+            {
+                Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Security, Clean("security."));
+            }
+
+            Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Size, !decision.Findings.Any(f => f.RuleId is "scope.files" or "scope.source-lines" or "scope.binary"));
+            Facts.GateCheckLog.Add(runFolder, Facts.GateCheckLog.Paths, Clean("paths.") && !decision.Findings.Any(f => f.RuleId == "scope.task-paths"));
         }
 
         // The gate check "security-detectors" (ADR 0152): the built-in detectors read the lines the change adds. What they

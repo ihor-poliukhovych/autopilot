@@ -134,7 +134,8 @@ public static class PipelineRunView
         Autopilot.Core.Pool.PoolPause? pause = null, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null)
     {
         var runs = store.ForTask(taskId);
-        var stages = PipelineLiveSteps.StagesOf(runs, slot, shape: shape, byPool: byPool, specApplies: specApplies);
+        var stages = PipelineLiveSteps.StagesOf(runs, slot, shape: shape, byPool: byPool, specApplies: specApplies,
+            gateChecks: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.Read(runFolder));
         var logDirs = runFolder is null ? null : StepLogs.Map(runFolder, taskId, runs);
         return new PipelineRunSteps(LogOf(runs, logDirs, pause), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
     }

@@ -181,7 +181,7 @@ public interface IPoolTasks
     /// Returns null when the integration branch is switched off.
     /// </summary>
     /// <param name="merging">Called once the shared merge lock is held, so the slot can show "merging" instead of waiting.</param>
-    Task<IntegrationResult?> IntegrateAsync(Pipeline.ImplementResult result, CancellationToken ct, Action? merging = null);
+    Task<IntegrationResult?> IntegrateAsync(Pipeline.ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null);
 }
 
 /// <summary>Reads the scheduling hints of a task: <c>Paths:</c> lines in its text and <c>depends-on:N</c> labels.</summary>

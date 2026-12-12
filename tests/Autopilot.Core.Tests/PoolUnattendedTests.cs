@@ -295,7 +295,7 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) => Task.FromResult(Gated.GetValueOrDefault(id));
 
-    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null)
+    public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null)
     {
         merging?.Invoke();
         var merged = Integrate(result);

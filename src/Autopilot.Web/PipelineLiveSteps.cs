@@ -102,14 +102,19 @@ public static class PipelineLiveSteps
     /// stored step runs (an older pool stores none), and "waiting to merge", which has no stored step. Verify is only
     /// listed when <paramref name="labels"/> are given: its two chips read the verified labels, and the card holds them.
     /// </summary>
-    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null)
+    public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null,
+        IReadOnlyDictionary<string, bool>? gateChecks = null)
     {
         shape ??= PipelineShape.Legacy;
         // Test-first when the pipeline is full and Red test was not skipped, or when a Red test ran anyway.
         var testFirst = runs.Any(r => r.Role == AgentRunRoles.RedTest && !r.Skipped) || (shape.Full && !runs.Any(r => r.Role == AgentRunRoles.RedTest && r.Skipped));
         var implName = testFirst ? Fix : Code;
         var chips = ChipStages.ToDictionary(s => s, _ => new List<PipelineSubStep>(), StringComparer.Ordinal);
-        var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id).ToList();
+        // The fix step of a test-first Build stores its run under its step id: it is the implementer, and its chip reads "Fix" (#488).
+        var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id)
+            .Select(r => r.Role == Autopilot.Core.Pipeline.AutopilotPipeline.FixStepId ? r with { Role = AgentRunRoles.Builder } : r).ToList();
+        // A merge whose check ran stores it as a step of its own; an older merge step covered the check too.
+        var hasRecheckRun = ordered.Any(r => r.Role == AgentRunRoles.Recheck);
         var live = slot is { State: "running", Stage: { Length: > 0 } s } ? s : null;
         var slice = SliceOf(live);
         string? previous = null;
@@ -170,7 +175,7 @@ public static class PipelineLiveSteps
 
             // Full (ADR 0152): the pool's merge builds and tests the merge result before it keeps it, so its stored step is
             // Pool branch and Recheck. A merge that was kept passed both; one the check after it undid merged but failed Recheck.
-            if (run.Role == AgentRunRoles.Merge && shape.Full && !run.Running)
+            if (run.Role == AgentRunRoles.Merge && shape.Full && !run.Running && !hasRecheckRun)
             {
                 if (chip.State == DotState.Done)
                 {
@@ -189,7 +194,9 @@ public static class PipelineLiveSteps
             chips[stage].Add(slice is not null && run.Running && run.Role == AgentRunRoles.Builder ? chip with { Name = $"{chip.Name} ({slice})" } : chip);
         }
 
-        if (live is not null && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live, implName) is ({ } liveStage, var name, var liveRound))
+        // The slot lags behind a merge that has just ended: it says "merging" while the stored step is already done.
+        var mergeEnded = live == PoolStages.Merging && ordered.LastOrDefault(r => r.Role is AgentRunRoles.Merge or AgentRunRoles.Recheck) is { Running: false, Succeeded: true };
+        if (live is not null && !mergeEnded && (live == PoolStages.MergeWait || !ordered.Any(r => r.Running)) && SlotChip(live, implName) is ({ } liveStage, var name, var liveRound))
         {
             // The pool is past every stage before the live one.
             foreach (var earlier in DefaultStages.TakeWhile(k => k != liveStage).Where(k => chips[k].Count == 0))
@@ -198,6 +205,13 @@ public static class PipelineLiveSteps
             }
 
             var list = chips[liveStage];
+            // The slot says "build" for the whole step: of a test-first Build, the first part with no run yet is the one that runs.
+            // When every part has run, the slot means a fix round, which is the implementer's.
+            if (testFirst && name == implName && liveStage == Build)
+            {
+                name = new[] { RedTest, implName, GreenTest }.FirstOrDefault(part => !list.Any(c => Base(c.Name) == part)) ?? implName;
+            }
+
             if (list.Count == 0)
             {
                 var defaults = DefaultsOf(liveStage, shape, byPool, testFirst).ToList();
@@ -212,6 +226,9 @@ public static class PipelineLiveSteps
             list.Add(new PipelineSubStep(name, DotState.Current, null, slot!.StageSince ?? slot.Since) { Attempt = liveAttempt, Round = liveRound });
         }
 
+        ShowGateChecks(chips[Approve], DefaultsOf(Approve, shape, byPool).TakeWhile(n => n != DraftPr).ToList(), gateChecks,
+            fixRunning: ordered.Any(r => r.Running && r.Role is not (AgentRunRoles.Approve or AgentRunRoles.ApproveWait)));
+
         // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
         // a new attempt starts again at the first Build chip, so the chips of an earlier attempt do not count here.
         // A pending Build or Review chip belongs to the latest round of the Build chips so far.
@@ -222,8 +239,7 @@ public static class PipelineLiveSteps
             var defaults = DefaultsOf(stage, shape, byPool, testFirst).ToList();
             var list = Latest(stage);
             var names = list.Select(c => Base(c.Name)).ToHashSet(StringComparer.Ordinal);
-            // A gate that runs now has passed none of its checks yet: they are ahead of it and show as waiting (#488). A stopped or failed gate still stands for them.
-            var reached = list.Count == 0 ? -1 : list.Max(c => c.Name == "Gate" && c.State == DotState.Current ? -1 : defaults.IndexOf(Slot(Base(c.Name), implName)));
+            var reached = list.Count == 0 ? -1 : list.Max(c => defaults.IndexOf(Slot(Base(c.Name), implName)));
             chips[stage].AddRange(defaults.Skip(reached + 1).Where(n => !names.Contains(n))
                 .Select(n => new PipelineSubStep(n, DotState.Pending) { Attempt = AttemptFor(stage), Round = PendingRound(stage) }));
         }
@@ -246,17 +262,57 @@ public static class PipelineLiveSteps
             && Latest(stage).GroupBy(c => Base(c.Name)).Any(g => g.Last().State == DotState.Problem);
         var anyProblem = new[] { Build, Review, Approve }.Any(Failed);
 
+        // The furthest step that has started. A step before it that did not fail is passed, whatever the card's dot still says (#488):
+        // the card keeps Build current for as long as the run is active.
+        var order = DefaultStages.ToList();
+        var furthest = order.FindLastIndex(k => Latest(k).Any(c => c.State is DotState.Current or DotState.Done or DotState.Problem or DotState.Paused));
+        bool Passed(string stage) => order.IndexOf(stage) is var i && i >= 0 && i < furthest
+            && Latest(stage).Any(c => c.State == DotState.Done) && !Latest(stage).Any(c => c.State == DotState.Paused) && !Failed(stage);
+
         string? StateFor(string stage) =>
             chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
             : stage is Build or Review or Approve && Failed(stage) ? DotState.Problem
             : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
             : stage == Merge && anyProblem ? DotState.Pending
+            : Passed(stage) ? DotState.Done
             : null;
 
         // Verify reads the labels, which the caller must give; without them the card's own chips stay. A project that verifies nothing has no Verify,
         // and Spec is listed only when the project has it.
         return ChipStages.Where(s => (s != Verify || (labels is not null && shape.HasVerify)) && (s != PipelineDisplaySteps.Spec || showSpec))
             .Select(s => new PipelineStage(PipelineDisplaySteps.NameOf(s)!, StateFor(s), chips[s], s)).ToList();
+    }
+
+    /// <summary>
+    /// A gate that runs shows its checks instead of one "Gate" row (#488): a check the gate has reported is passed or failed, the
+    /// first one it has not is the one running, the rest wait. A gate that failed shows the same rows when a check of theirs failed;
+    /// a rejection for another reason keeps the "Gate" row with its note.
+    /// </summary>
+    private static void ShowGateChecks(List<PipelineSubStep> list, List<string> checks, IReadOnlyDictionary<string, bool>? reported, bool fixRunning)
+    {
+        var at = list.FindLastIndex(c => Base(c.Name) == "Gate");
+        if (at < 0)
+        {
+            return;
+        }
+
+        var gate = list[at];
+        bool? Of(string check) => reported is not null && reported.TryGetValue(check, out var ok) ? ok : null;
+        var running = gate.State == DotState.Current;
+        if (!running && !(gate.State == DotState.Problem && checks.Any(c => Of(c) == false)))
+        {
+            return;
+        }
+
+        var next = running && !fixRunning ? checks.FirstOrDefault(c => Of(c) is null) : null;
+        var firstFailed = checks.FirstOrDefault(c => Of(c) == false);
+        list.RemoveAt(at);
+        list.InsertRange(at, checks.Select(check =>
+        {
+            var state = Of(check) is { } ok ? ok ? DotState.Done : DotState.Problem : check == next ? DotState.Current : DotState.Pending;
+            var chip = new PipelineSubStep(check, state, null, state == DotState.Current ? gate.Since : null) { Attempt = gate.Attempt };
+            return !running && check == firstFailed ? chip with { Note = gate.Note, Hint = gate.Hint, Time = gate.Time, Seconds = gate.Seconds } : chip;
+        }));
     }
 
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
@@ -290,6 +346,7 @@ public static class PipelineLiveSteps
             AgentRunRoles.ApproveWait => GateWait,
             AgentRunRoles.DraftPr => DraftPr,
             AgentRunRoles.Merge => PoolBranch,
+            AgentRunRoles.Recheck => Recheck,
             AgentRunRoles.Master => "Pool master",
             _ => run.Role,
         };
@@ -307,6 +364,12 @@ public static class PipelineLiveSteps
         if (run.Role == AgentRunRoles.Approve && !run.Running && !timedOut)
         {
             (state, note, hint) = GateNote(run, state);
+        }
+
+        // The check of the merge result says on its chip why the merge was undone.
+        if (run.Role == AgentRunRoles.Recheck && state == DotState.Problem)
+        {
+            hint = run.Error;
         }
 
         return new PipelineSubStep(name, state, run.EndedAt is { } end ? Duration(end - run.StartedAt) : null, run.Running ? run.StartedAt : null,

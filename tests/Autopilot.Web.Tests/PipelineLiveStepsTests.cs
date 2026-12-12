@@ -83,7 +83,7 @@ public sealed class PipelineLiveStepsTests
         Assert.Equal(T0.AddMinutes(13), stages["Review"].SubSteps[1].Since);
         Assert.Equal("problem", stages["Build"].State);
         Assert.Equal("current", stages["Review"].State);
-        Assert.Null(stages["Triage"].State);
+        Assert.Equal("done", stages["Triage"].State);
         Assert.Equal(["Merged:pending"], Chips(stages["Merge"]));
     }
 
@@ -162,7 +162,7 @@ public sealed class PipelineLiveStepsTests
         Assert.Equal(["Triage:done"], Chips(gate["Triage"]));
         Assert.Equal(["Code:done"], Chips(gate["Build"]));
         Assert.Equal(["Review:done"], Chips(gate["Review"]));
-        Assert.Equal(["Gate:current", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(gate["Approve"]));
+        Assert.Equal(["Compile:current", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(gate["Approve"]));
         Assert.Equal(T0.AddMinutes(9), gate["Approve"].SubSteps[0].Since);
 
         var review = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Review(2), 9)));
@@ -448,7 +448,7 @@ public sealed class PipelineLiveStepsTests
         Assert.Equal(DotState.Problem, failed["Approve"].SubSteps.Single(c => c.Name == "Gate").State);
         Assert.Null(failed["Approve"].SubSteps.Single(c => c.Name == "Gate").Note);
         Assert.Equal(DotState.Problem, failed["Approve"].State);
-        Assert.Null(failed["Build"].State);
+        Assert.Equal(DotState.Done, failed["Build"].State);
         Assert.Equal(DotState.Pending, failed["Merge"].State);
 
         // Attempt 2 restarts at Implementer 1: Review 1, Gate and Publish are pending for it, and attempt 1's failed review does not fail it.
@@ -505,8 +505,8 @@ public sealed class PipelineLiveStepsTests
             R(8, "run-c", AgentRunRoles.Approve, 35, ok: null),
         ], null));
         Assert.Equal([1, 1, 2, 3, 4], many["Build"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal([2, 3, 4, 4, 4, 4, 4, 4], many["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.Equal(["Gate:current", "Compile:pending", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(many["Approve"])[^6..]);
+        Assert.Equal([2, 3, 4, 4, 4, 4, 4], many["Approve"].SubSteps.Select(c => c.Attempt ?? 0));
+        Assert.Equal(["Compile:current", "Tests:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(many["Approve"])[^5..]);
     }
 
     [Fact]
@@ -600,22 +600,100 @@ public sealed class PipelineLiveStepsTests
     private static readonly PipelineShape FullShape = new(true, false, false, false, false, false);
 
     [Fact]
-    public void Task_1010_a_gate_that_runs_shows_its_checks_as_waiting_ahead_of_it()
+    public void Task_1010_a_gate_that_runs_shows_its_checks_and_no_Gate_row()
     {
         var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1), Run(3, AgentRunRoles.GreenTest, 4), Run(4, AgentRunRoles.Reviewer, 6, 1) };
 
         var approve = ByStep(PipelineLiveSteps.StagesOf(runs, Slot("approve", 30), shape: FullShape, byPool: true))["Approve"];
 
-        Assert.Equal(["Gate:current", "Compile:pending", "Tests:pending", "Security:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(approve));
+        Assert.Equal(["Compile:current", "Tests:pending", "Security:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(approve));
     }
 
     [Fact]
-    public void Task_1010_a_step_that_runs_again_has_one_chip_not_a_done_one_and_a_running_one()
+    public void Task_1010_between_the_fix_and_the_green_test_the_green_test_is_the_one_that_runs()
     {
         var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1) };
 
         var build = ByStep(PipelineLiveSteps.StagesOf(runs, Slot("build", 30), shape: FullShape, byPool: true))["Build"];
 
-        Assert.Equal(["Red test:done", "Fix:current", "Green test:pending"], Chips(build));
+        Assert.Equal(["Red test:done", "Fix:done", "Green test:current"], Chips(build));
+    }
+
+    private static Dictionary<string, PipelineStage> Full(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyDictionary<string, bool>? checks = null) =>
+        ByStep(PipelineLiveSteps.StagesOf(runs, slot, shape: FullShape, byPool: true, gateChecks: checks));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public void Task_1010_the_fix_step_stored_under_its_step_id_is_the_one_Fix_chip(bool? ok)
+    {
+        var build = Full([Run(1, AgentRunRoles.RedTest, 0), Run(2, "fix", 2, 1, ok: ok)], Slot("build", 30))["Build"];
+
+        Assert.Equal(["Red test:done", ok is null ? "Fix:current" : "Fix:done", ok is null ? "Green test:pending" : "Green test:current"], Chips(build));
+    }
+
+    [Fact]
+    public void Task_1010_a_Build_that_has_just_started_is_at_Red_test_and_claims_nothing_done()
+    {
+        var build = Full([], Slot("build", 1))["Build"];
+
+        Assert.Equal(["Red test:current", "Fix:pending", "Green test:pending"], Chips(build));
+    }
+
+    [Fact]
+    public void Task_1010_a_step_the_run_has_moved_past_is_done()
+    {
+        var stages = Full([Run(1, AgentRunRoles.RedTest, 0), Run(2, "fix", 2, 1), Run(3, AgentRunRoles.GreenTest, 4), Run(4, AgentRunRoles.Reviewer, 6, 1, ok: null)], Slot("review round 1", 6));
+
+        Assert.Equal("done", stages["Build"].State);
+        Assert.Equal("current", stages["Review"].State);
+    }
+
+    [Fact]
+    public void Task_1010_the_gate_checks_turn_one_at_a_time_and_a_failed_one_is_red()
+    {
+        var gate = Run(5, AgentRunRoles.Approve, 10, ok: null);
+        var checks = new Dictionary<string, bool> { ["Compile"] = true };
+
+        var running = Full([Run(1, AgentRunRoles.Builder, 0, 1), gate], null, checks)["Approve"];
+        Assert.Equal(["Compile:done", "Tests:current", "Security:pending", "Size:pending", "Paths:pending", "Draft PR:pending"], Chips(running));
+
+        checks = new() { ["Compile"] = true, ["Tests"] = false, ["Security"] = true, ["Size"] = true, ["Paths"] = true };
+        var failed = Full([Run(1, AgentRunRoles.Builder, 0, 1), Run(5, AgentRunRoles.Approve, 10, ok: false)], null, checks)["Approve"];
+        Assert.Equal(["Compile:done", "Tests:problem", "Security:done", "Size:done", "Paths:done", "Draft PR:pending"], Chips(failed));
+        Assert.Equal("problem", failed.State);
+    }
+
+    [Fact]
+    public void Task_1010_the_merge_rows_keep_their_order_and_turn_one_at_a_time()
+    {
+        AgentRunRecord[] Runs(bool? merge, bool? recheck = null, bool rechecking = false) => merge is null
+            ? [Run(1, AgentRunRoles.Merge, 10, ok: null)]
+            : rechecking || recheck is not null ? [Run(1, AgentRunRoles.Merge, 10), Run(2, AgentRunRoles.Recheck, 12, ok: recheck)] : [Run(1, AgentRunRoles.Merge, 10)];
+        string[] Merge(AgentRunRecord[] runs) => Chips(Full(runs, Slot("merging", 10))["Merge"]);
+
+        Assert.Equal(["Pool branch:current", "Recheck:pending", "Merged:pending"], Merge(Runs(null)));
+        Assert.Equal(["Pool branch:done", "Recheck:current", "Merged:pending"], Merge(Runs(true, rechecking: true)));
+        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:pending"], Merge(Runs(true, recheck: true)));
+        Assert.Equal(["Pool branch:done", "Recheck:done", "Merged:pending"], Merge(Runs(true)));
+    }
+
+    [Fact]
+    public void Task_1010_gate_check_results_are_read_back_and_a_new_round_forgets_them()
+    {
+        var folder = Directory.CreateTempSubdirectory("gate-checks-").FullName;
+        try
+        {
+            Autopilot.Core.Facts.GateCheckLog.Add(folder, "Compile", false);
+            Autopilot.Core.Facts.GateCheckLog.Add(folder, "Compile", true);
+            Assert.True(Autopilot.Core.Facts.GateCheckLog.Read(folder)["Compile"]);
+
+            Autopilot.Core.Facts.GateCheckLog.Reset(folder);
+            Assert.Empty(Autopilot.Core.Facts.GateCheckLog.Read(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
     }
 }
