@@ -37,6 +37,7 @@ public static class ReleasedDetailsReader
         {
         }
 
+        var (remaining, stopReason, notRun) = await ReadUnfinishedReviewAsync(ProjectPaths.RunFolder(projectRoot, workItemId, dataFolder), ct).ConfigureAwait(false);
         IReadOnlyList<string>? files = null;
         if (git is not null && task.PullRequestUrl is not null && task.Sha.Length > 0)
         {
@@ -50,7 +51,56 @@ public static class ReleasedDetailsReader
             }
         }
 
-        return summary is null && testing is null && files is null ? null : new ReleasedDetails(summary, testing, files);
+        return summary is null && testing is null && files is null && remaining is null && !notRun ? null : new ReleasedDetails(summary, testing, files, remaining, stopReason, notRun);
+    }
+
+    /// <summary>
+    /// The review findings still open when the last review round did not approve (ADR 0029 keeps the verdict the model's own, so a
+    /// stop on a cap, a timeout or an unavailable reviewer ends with request-changes), and the reason the loop stopped.
+    /// Both null when the last round approved or there is no review history.
+    /// </summary>
+    public static async Task<(IReadOnlyList<string>? Remaining, string? StopReason, bool NotRun)> ReadUnfinishedReviewAsync(string runFolder, CancellationToken ct)
+    {
+        try
+        {
+            var records = await Review.ReviewRoundHistory.ReadAsync(runFolder, ct).ConfigureAwait(false);
+            if (records.Count == 0)
+            {
+                return await ReadNotRunAsync(runFolder, ct).ConfigureAwait(false);
+            }
+
+            if (records[^1].Verdict == "approve")
+            {
+                return (null, null, false);
+            }
+
+            var open = Review.ReviewRoundHistory.OpenFindings(records).Select(f => f.Text).Distinct(StringComparer.Ordinal).ToList();
+            return (open.Count > 0 ? open : null, records[^1].StopReason, false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return (null, null, false);
+        }
+    }
+
+    // No review round was recorded. When the run's REJECTED.md says the reviewer gave no verdict, the review never ran; its reason is the
+    // line under the heading (for example the agent error or the timeout).
+    private static async Task<(IReadOnlyList<string>?, string?, bool)> ReadNotRunAsync(string runFolder, CancellationToken ct)
+    {
+        var file = Path.Combine(runFolder, "REJECTED.md");
+        if (!File.Exists(file))
+        {
+            return (null, null, false);
+        }
+
+        var lines = (await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)).Split(['\r', '\n']);
+        if (!lines.Any(l => l.Contains($"[{Gate.MergeGate.ReviewRule}] No reviewer verdict", StringComparison.Ordinal)))
+        {
+            return (null, null, false);
+        }
+
+        var reason = lines.Skip(1).Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith('#'));
+        return (null, reason, true);
     }
 
     /// <summary>The self-review's summary and tests that prove it from the text of <c>evidence.json</c>; null for what is missing.</summary>

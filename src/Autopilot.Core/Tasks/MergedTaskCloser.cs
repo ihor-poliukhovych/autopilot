@@ -18,7 +18,7 @@ public sealed record ReleasedTask(int Number, string Title, string Branch, strin
 public sealed record CloseWithMergeResult(bool Changed, string? MergedPullRequest, string? LookupSkipped);
 
 /// <summary>What the <c>released</c> event keeps of the finished work for the final comment (ADR 0138): what was done, how to check it, the changed files.</summary>
-public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Testing, IReadOnlyList<string>? Files);
+public sealed record ReleasedDetails(string? Summary, IReadOnlyList<string>? Testing, IReadOnlyList<string>? Files, IReadOnlyList<string>? Remaining = null, string? StopReason = null, bool ReviewNotRun = false);
 
 /// <summary>
 /// Finds the open tasks whose work already reached the base branch (main) and closes them (task 623). A task is done
@@ -207,6 +207,9 @@ public sealed class MergedTaskCloser(
                     Summary = detail?.Summary,
                     Testing = detail?.Testing is { Count: > 0 } testing ? testing : null,
                     Files = detail?.Files is { Count: > 0 } files ? files : null,
+                    Remaining = detail?.Remaining is { Count: > 0 } remaining ? remaining : null,
+                    StopReason = detail?.StopReason,
+                    ReviewNotRun = detail?.ReviewNotRun == true ? true : null,
                     Commit = task.Sha.Length == 0 ? null : task.Sha,
                     BaseBranch = baseBranch,
                     Branch = task.Branch.Length == 0 ? null : task.Branch,

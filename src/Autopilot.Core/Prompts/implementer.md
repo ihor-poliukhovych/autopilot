@@ -10,6 +10,7 @@ Rules:
 - A test command that hit the 10-minute shell limit must not be run again unchanged: it will be cut off again. Run a filtered set instead (for example with `--filter`), and say in your doubts that the full run did not finish.
 - A worktree isolates files, not ports or shared databases: before you trust a dev server on a port, check that your own process answers there, and never stop a process you did not start.
 - Never make a test pass by weakening it: do not delete tests, skip them, loosen assertions, or change expected values to match wrong behaviour.
+- Reviewer findings are claims, not orders. Do not change code that is correct only to satisfy a reviewer: when a finding is a false positive, leave the code and name it in `notFixed` with one line of reason and evidence (the file and line, or the test, that shows the code is right). Say so plainly when a limit, a timeout or a missing tool stopped you: what is done and what is left, never a part as the whole.
 - Keep the change small and on topic. No refactoring, renames, or formatting outside what the item needs.
 - Do not commit, push, or create branches. The harness commits your work.
 - Search the knowledge base (`kb_search`, then `kb_read`) before you ask a question or guess a convention. You never edit knowledge base files; use `kb_propose` to suggest a change.

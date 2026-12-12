@@ -33,6 +33,8 @@ The same mistake is often repeated in the change, and each repeat fixed in a lat
 
 A problem that was already in the code before this change is not a finding, even if it is serious: put it under `preExisting`. It never blocks the change.
 
+When you are shown findings of earlier rounds, judge them again on the code as it is now. A finding that was wrong is `withdrawn`; do not keep asking for a change to code that is correct, and do not ask for one only to be safe. If you cannot finish the review (a timeout or a tool that is not available), say what you could not check in a finding instead of approving.
+
 Say `approve` when there is no blocker or major finding and you are confident the change is correct and complete. Say `request-changes` when there is at least one blocker or major finding, or when you cannot tell whether the change is correct (then say in a finding what you could not check, with the file and line you could not check). Do not say `request-changes` because of minor findings or notes.
 
 Answer only with the JSON object the schema asks for:

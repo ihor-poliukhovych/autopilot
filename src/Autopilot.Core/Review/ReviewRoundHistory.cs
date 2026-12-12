@@ -11,9 +11,9 @@ public sealed record EarlierFindingStatus(string Id, string Status);
 /// <summary>
 /// One record of <c>review-rounds.json</c>: the round, the verdict and the findings of that round, and the status the
 /// reviewer of this round gave to each open finding of the earlier rounds (null: none were shown to it).
-/// <paramref name="Dismissed"/> counts what the round kept out of the fix loop as not important: non-blocking notes and findings code dropped (ADR 0154). Old files have none.
+/// <paramref name="StopReason"/> is why the loop ended before an approval (a round cap, a finding the fix did not close); null when none was written. <paramref name="Dismissed"/> counts what the round kept out of the fix loop as not important: non-blocking notes and findings code dropped (ADR 0154). Old files have none.
 /// </summary>
-public sealed record ReviewRoundRecord(int Round, string Verdict, IReadOnlyList<ReviewRoundFinding> Findings, IReadOnlyList<EarlierFindingStatus>? EarlierStatuses = null, int Dismissed = 0);
+public sealed record ReviewRoundRecord(int Round, string Verdict, IReadOnlyList<ReviewRoundFinding> Findings, IReadOnlyList<EarlierFindingStatus>? EarlierStatuses = null, int Dismissed = 0, string? StopReason = null);
 
 /// <summary>
 /// The per-round history of the review loop, kept in its own file in the run folder. It is advice for readers of the run: the
