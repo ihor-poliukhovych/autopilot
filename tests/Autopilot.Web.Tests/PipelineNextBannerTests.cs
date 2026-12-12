@@ -32,6 +32,21 @@ public sealed class PipelineNextBannerTests
 
     private static string[] Strings(JsonElement e) => e.EnumerateArray().Select(x => x.GetString()!).ToArray();
 
+    [Theory]
+    [InlineData("true", "Draft PR !57 waits for your review", "Draft PR ↗")]
+    [InlineData("false", "PR !57 waits for your review", "PR ↗")]
+    public void The_bar_says_Draft_PR_or_PR_as_publisher_draft_says(string draft, string say, string link)
+    {
+        var r = PipelineLiveStepsTests.RunNode($$"""
+            const { barModel } = await import('./nextbar.js');
+            const m = barModel({ item: { id: 1 }, draftPr: {{draft}}, prUrl: 'https://dev.azure.com/o/p/_git/r/pullrequest/57' }, 'draft');
+            console.log(JSON.stringify({ say: m.say, link: m.links[0].label }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(say, v.GetProperty("say").GetString());
+        Assert.Equal(link, v.GetProperty("link").GetString());
+    }
+
     [Fact]
     public void A_task_never_triaged_shows_Triage_and_the_first_step_waits_for_triage()
     {

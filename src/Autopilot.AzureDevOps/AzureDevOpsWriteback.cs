@@ -52,7 +52,7 @@ public sealed class AzureDevOpsWriteback(AzureDevOpsClient client, AzureDevOpsSe
             return patched;
         }
 
-        var comment = await PostCommentAsync(id, new AutopilotComment(CommentKind.Triage, AzureDevOpsWorkItemSource.TriageComment(result)), ct).ConfigureAwait(false);
+        var comment = await PostCommentAsync(id, new AutopilotComment(CommentKind.Triage, AzureDevOpsWorkItemSource.TriageComment(result, settings.DraftPullRequests)), ct).ConfigureAwait(false);
         return new WriteBackResult([.. patched.Changed, .. comment.Changed], [.. patched.Unchanged, .. comment.Unchanged]);
     }
 

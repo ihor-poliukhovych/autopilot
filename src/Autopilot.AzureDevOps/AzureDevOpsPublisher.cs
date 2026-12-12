@@ -6,8 +6,8 @@ using Autopilot.Core.Local;
 namespace Autopilot.AzureDevOps;
 
 /// <summary>
-/// Publishes a passed change as a draft pull request: pushes the agent branch (never forced) and
-/// opens a draft PR linked to the work item. It never sets auto-complete, never votes and never
+/// Publishes a passed change as a pull request: pushes the agent branch (never forced) and
+/// opens a PR linked to the work item, a draft unless publisher.draft is false. It never sets auto-complete, never votes and never
 /// completes the PR; a person reviews and merges it.
 /// </summary>
 public sealed class AzureDevOpsPublisher : IPublisher

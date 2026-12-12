@@ -314,7 +314,8 @@ refused.
   comment. Reading items still uses the query and batch endpoints (both POST requests
   that change nothing).
 - **Publish** (only after the merge gate passed): pushes the agent branch
-  (`autopilot/<id>`, never forced, no other branch) and opens a **draft** pull request
+  (`autopilot/<id>`, never forced, no other branch) and opens a **draft** pull request (a normal one with
+  `publisher.draft: false`, see below)
   `[autopilot] <title>` into the base branch, linked to the work item, with the same
   description as the local `PULL_REQUEST.md`. That includes the "Review guide" section (files to look at first,
   decisions, tests), which sits before the long detail sections, so it stays when the description is cut to the
@@ -334,8 +335,20 @@ Every write looks at the work item first, so running the same step again changes
 | Link to the pull request | The item's links are read; an `ArtifactLink` to that pull request is added only if missing |
 | Draft pull request | An open pull request from the same branch into the base branch is reused instead of a second one being created |
 
-Pull requests are always drafts. The module can create one and change its title and description;
-it has no call that marks one ready, votes, sets auto-complete or completes it. A person does that.
+Pull requests are drafts unless the project says otherwise. The setting is at the top level of `autopilot.json`,
+not in the module block, because it also covers the GitHub pull requests ([POOL.md](POOL.md), [KNOWLEDGE.md](KNOWLEDGE.md)):
+
+```json
+{ "publisher": { "draft": false } }
+```
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `publisher.draft` | `true` | `false` opens a normal pull request, ready for review, so branch policies and pipelines that skip drafts act at once. |
+
+With either value the publisher can create a pull request and change its title and description; it has no call
+that marks one ready, votes, sets auto-complete or completes it. A person does that. An open pull request that is
+reused keeps its state. `autopilot ado pr create` always makes a draft (ADR 0157).
 
 ### Comments on the work item at task events (`sync.writeBack`)
 

@@ -168,6 +168,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0153](0153-a-later-review-round-reads-only-the-fix.md) | A later review round reads only the fix since the previous round | accepted | 2026-12-11 |
 | [0155](0155-the-agent-identity-defaults-to-the-repository-git-author-shown-in-setup.md) | The agent identity defaults to the repository's git author, shown in setup | accepted | 2026-12-11 |
 | [0156](0156-triage-puts-a-detailed-description-into-its-comment-never-into-the-item-s-description.md) | Triage puts a detailed description into its comment, never into the item's Description | accepted | 2026-12-12 |
+| [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

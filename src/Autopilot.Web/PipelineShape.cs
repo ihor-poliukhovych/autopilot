@@ -25,7 +25,13 @@ public sealed record PipelineShape(bool Full, bool Spec, bool Dev, bool Prod, bo
         config.Verify?.Checks(VerifyConfig.Dev) == true,
         config.Verify?.Checks(VerifyConfig.Prod) == true,
         config.SecondOpinion?.Enabled == true,
-        !string.IsNullOrWhiteSpace(config.Commands?.Setup));
+        !string.IsNullOrWhiteSpace(config.Commands?.Setup))
+    {
+        DraftPr = config.Publisher?.Draft ?? true,
+    };
+
+    /// <summary>The project's <c>publisher.draft</c>: false words the pull request chips "PR" instead of "Draft PR".</summary>
+    public bool DraftPr { get; init; } = true;
 
     /// <summary>
     /// The shape of one task's pipeline. A project may have switched to <c>full</c> after a task ran: a task that was built (an implementer

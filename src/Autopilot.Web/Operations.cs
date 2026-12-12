@@ -26,7 +26,8 @@ public sealed record TaskListView(
     IReadOnlyDictionary<string, JobRecord> TriageJobs,
     IReadOnlyDictionary<string, PipelineCard>? Cards = null,
     IReadOnlyDictionary<string, PoolRunningView>? PoolRunning = null,
-    string? TrackerNotice = null);
+    string? TrackerNotice = null,
+    bool DraftPr = true);
 
 /// <summary>A task the pool runs now: its stage, attempt and since when it is in that stage.</summary>
 public sealed record PoolRunningView(string? Stage, int? Attempt, DateTimeOffset Since, string? Slot = null);
@@ -368,7 +369,7 @@ public sealed class TaskOperations(WebUiOptions options)
         items = [.. items.Select(i => DraftMerges.Notice(scope, i, config))];
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
             items.ToDictionary(i => i.Id, i => Following(history, slots, i.Id, active.ContainsKey(i.Id), shape, PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), facts.ReleasedOf(i), facts.IsGroup(i.Id))), StringComparer.Ordinal),
-            PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key));
+            PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key), config.Publisher.Draft);
     }
 
     /// <summary>The tasks the pool runs now (its running slots), for "Running only" on the Pipeline page (D-044).</summary>
@@ -2775,7 +2776,7 @@ public sealed record RunOverview(
 
 public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate, int Regressions = 0);
 
-public sealed record JobView(JobRecord Job, string? LogTail);
+public sealed record JobView(JobRecord Job, string? LogTail, bool DraftPr = true);
 
 public sealed record RunDetail(RunRecord Run, JsonElement? Gate, string? Report, string? Diff, bool DiffTruncated, string? GateLog, string? Base = null, string? TargetWarning = null);
 
@@ -2804,7 +2805,7 @@ public sealed class RunOperations(WebUiOptions options)
     public async Task<JobView> JobAsync(ProjectScope scope, string id, CancellationToken ct)
     {
         var job = scope.Jobs.Get(id) ?? throw new NotFoundException($"There is no job \"{id}\".");
-        return new JobView(job, await TailAsync(scope, id, ct).ConfigureAwait(false));
+        return new JobView(job, await TailAsync(scope, id, ct).ConfigureAwait(false), scope.Settings.Read().Config.Publisher.Draft);
     }
 
     /// <summary>Stops this one job and the processes it started. Other jobs and the pool run are not touched.</summary>

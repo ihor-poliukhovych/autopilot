@@ -101,7 +101,8 @@ public sealed record PullRequestCreate(
     string TargetBranch,
     string Title,
     string Description,
-    string? WorkItemId);
+    string? WorkItemId,
+    bool IsDraft = true);
 
 /// <summary>What to put on a new work item. Only the given parts are sent.</summary>
 public sealed record WorkItemCreate(

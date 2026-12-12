@@ -114,8 +114,8 @@ function settingsPanel(key, s, status, schedule, draft, stage, reload, onSubmit)
   const i = status.integration;
   const integrationHint = !i.enabled
     ? `Off: each task PR goes straight to ${i.baseBranch}.`
-    : i.branch ? [h('code', {}, i.branch), ` collects the tasks. One final draft PR into ${i.baseBranch}.`]
-      : `Task PRs go to a new branch from ${i.baseBranch}. One final draft PR, merged by a person.`;
+    : i.branch ? [h('code', {}, i.branch), ` collects the tasks. One final ${i.draft === false ? '' : 'draft '}PR into ${i.baseBranch}.`]
+      : `Task PRs go to a new branch from ${i.baseBranch}. One final ${i.draft === false ? '' : 'draft '}PR, merged by a person.`;
 
   // "Review and schedule" and "Cancel the run" act at once. Repaint only the schedule row and form from the new state,
   // so the draft values in the other fields stay, then redraw the card behind the dialog.

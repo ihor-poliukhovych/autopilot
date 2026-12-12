@@ -80,13 +80,13 @@ public sealed class AzureDevOpsModule : IDisposable
     /// <summary>Tags, comments, states, assignee and pull request links on work items. Safe to repeat.</summary>
     public IAzureDevOpsWriteback Writeback { get; }
 
-    /// <summary>Draft pull requests (needs the "repository" setting). Cannot mark ready or complete.</summary>
+    /// <summary>Pull requests (needs the "repository" setting). Cannot mark ready or complete.</summary>
     public IAzureDevOpsPullRequests PullRequests { get; }
 
     /// <summary>Connection checks for doctor and for a setup wizard.</summary>
     public IAzureDevOpsConnectionChecker Checks { get; }
 
-    /// <summary>The draft pull request publisher. Throws <see cref="AzureDevOpsSettingsException"/> when "repository" is not set.</summary>
+    /// <summary>The pull request publisher. Throws <see cref="AzureDevOpsSettingsException"/> when "repository" is not set.</summary>
     public IPublisher CreatePublisher() =>
         new AzureDevOpsPublisher(Client, Settings, _projectRoot, _baseBranch, _branchPrefix, _pusher);
 
@@ -101,6 +101,7 @@ public sealed class AzureDevOpsModule : IDisposable
     /// and builds the module.
     /// </summary>
     /// <param name="requireRepository">True when the publisher will be used; then "repository" must be set.</param>
+    /// <param name="draftPullRequests">The project's <c>publisher.draft</c>.</param>
     public static AzureDevOpsModule Create(
         ModuleConfig module,
         string projectRoot,
@@ -108,7 +109,8 @@ public sealed class AzureDevOpsModule : IDisposable
         string branchPrefix = "autopilot/",
         bool requireRepository = true,
         AzureDevOpsModuleOptions? options = null,
-        string? projectRemote = null)
+        string? projectRemote = null,
+        bool draftPullRequests = true)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
@@ -116,7 +118,7 @@ public sealed class AzureDevOpsModule : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(branchPrefix);
         options ??= new AzureDevOpsModuleOptions();
 
-        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote, projectRoot) with { LegacyTriageComment = options.LegacyTriageComment };
+        var settings = AzureDevOpsSettings.FromModule(module, requireRepository, projectRemote, projectRoot) with { LegacyTriageComment = options.LegacyTriageComment, DraftPullRequests = draftPullRequests };
         var http = options.Handler is null
             ? new HttpClient(Autopilot.Core.Net.OutboundHostGuard.NoRedirectHandler(), disposeHandler: true)
             : new HttpClient(options.Handler, disposeHandler: false);

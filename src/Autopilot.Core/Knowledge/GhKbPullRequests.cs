@@ -8,7 +8,7 @@ namespace Autopilot.Core.Knowledge;
 /// The knowledge base pull request on GitHub, through the <c>gh</c> command line: the open pull request of the branch
 /// gets the new title and description, or a draft one is opened. It never marks it ready and never merges it.
 /// </summary>
-public sealed class GhKbPullRequests(string repositoryFolder, Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null) : IKbPullRequests
+public sealed class GhKbPullRequests(string repositoryFolder, Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null, bool draft = true) : IKbPullRequests
 {
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> _run =
         run ?? ((args, ct) => ProcessRunner.RunAsync("gh", args, repositoryFolder, TimeSpan.FromMinutes(2), null, ct));
@@ -36,7 +36,8 @@ public sealed class GhKbPullRequests(string repositoryFolder, Func<IReadOnlyList
             return new KbPullRequest(number, url, false);
         }
 
-        var create = await _run(["pr", "create", "--draft", "--base", request.BaseBranch, "--head", request.Branch, "--title", request.Title, "--body", request.Body], ct).ConfigureAwait(false);
+        string[] draftFlag = draft ? ["--draft"] : [];
+        var create = await _run(["pr", "create", .. draftFlag, "--base", request.BaseBranch, "--head", request.Branch, "--title", request.Title, "--body", request.Body], ct).ConfigureAwait(false);
         if (!create.Succeeded)
         {
             throw new InvalidOperationException($"gh pr create failed: {create.StandardError.Trim()}");

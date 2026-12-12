@@ -61,6 +61,8 @@ Open `.autopilot/autopilot.json` and check at least:
   cover common .NET files; add your own. A pattern starting with `!` takes matches back (the last matching
   pattern wins; see ADR 0142): the auth default skips `Author*` files.
 - `gate`: limits on files and lines per change.
+- `publisher.draft` (default `true`): pull requests are opened as drafts. `false` opens normal ones.
+  Autopilot never votes, marks ready, sets auto-complete or merges, whatever the value.
 - `commitStyle`: how the agent words its commits and the draft pull request title.
   `"conventional"` (the default) writes `type(scope): subject`, so a commit-msg hook that
   asks for [Conventional Commits](https://www.conventionalcommits.org/) accepts it. The

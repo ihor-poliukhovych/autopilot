@@ -35,7 +35,7 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
         $"The integration branch {branch} is checked out in {folder}. Switch that folder to another branch, then try again.";
 }
 
-public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl);
+public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl, bool Draft = true);
 
 /// <summary>The stored integration branch is <paramref name="Behind"/> commits behind its base branch (task 872).</summary>
 public sealed record IntegrationStaleness(string Branch, string BaseBranch, int Behind, bool LeftOver, string CommandSuffix = "")
@@ -921,13 +921,13 @@ public sealed class IntegrationService(
                 "SELECT branch, final_pr_url FROM pool_integration WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
         if (row.Branch is null)
         {
-            return new IntegrationInfo(Enabled, null, BaseBranch, [], null);
+            return new IntegrationInfo(Enabled, null, BaseBranch, [], null, config.Publisher.Draft);
         }
 
         var merges = Db.Query(connection, r => new IntegrationMerge(r.GetString(0), r.GetString(1), r.GetString(2), Db.ParseStamp(r.GetString(3))),
             "SELECT work_item_id, task_branch, commit_sha, merged_at FROM pool_integration_merges WHERE project_key = $k AND branch = $b ORDER BY id",
             ("$k", projectKey), ("$b", row.Branch));
-        return new IntegrationInfo(Enabled, row.Branch, BaseBranch, merges, row.Url);
+        return new IntegrationInfo(Enabled, row.Branch, BaseBranch, merges, row.Url, config.Publisher.Draft);
     }
 
     /// <summary>Forgets the stored branch so the next pool run starts a new one. The git branch stays.</summary>
@@ -1046,7 +1046,8 @@ public sealed class IntegrationService(
         }
 
         var (title, body) = FinalPrText(await ChangedPathsAsync(info, ct).ConfigureAwait(false));
-        var create = await run("gh", ["pr", "create", "--draft", "--base", info.BaseBranch, "--head", info.Branch, "--title", title, "--body", body], ct).ConfigureAwait(false);
+        string[] draft = config.Publisher.Draft ? ["--draft"] : [];
+        var create = await run("gh", ["pr", "create", .. draft, "--base", info.BaseBranch, "--head", info.Branch, "--title", title, "--body", body], ct).ConfigureAwait(false);
         if (!create.Succeeded)
         {
             throw new GitException($"gh pr create failed: {create.StandardError.Trim()}");
@@ -1137,7 +1138,7 @@ public sealed class IntegrationService(
                 + $"Nothing was merged. Review the new commits again (\"pool integration review{CommandSuffix}\"), then merge.");
         }
 
-        // The final PR is opened as a draft and GitHub refuses to merge a draft, so mark it ready first. This runs only
+        // The final PR may be a draft (publisher.draft) and GitHub refuses to merge a draft, so mark it ready first. This runs only
         // after the head check above, so a moved head is refused before anything changes on the PR.
         var draft = await runner("gh", ["pr", "view", info.FinalPrUrl, "--json", "isDraft", "--jq", ".isDraft"], ct).ConfigureAwait(false);
         if (draft.Succeeded && string.Equals(draft.StandardOutput.Trim(), "true", StringComparison.OrdinalIgnoreCase))

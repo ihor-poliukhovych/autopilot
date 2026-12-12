@@ -3,8 +3,8 @@ using System.Globalization;
 namespace Autopilot.AzureDevOps;
 
 /// <summary>
-/// Draft pull requests. The only things this class can do are open a draft (or reuse the one already open
-/// for the branch) and change the title and description. It has no way to mark a pull request ready, vote,
+/// Pull requests of the agent. The only things this class can do are open one, a draft unless publisher.draft is false
+/// (or reuse the one already open for the branch, as it is) and change the title and description. It has no way to mark a pull request ready, vote,
 /// set auto-complete or complete it: merging is always done by a person.
 /// </summary>
 public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOpsSettings settings) : IAzureDevOpsPullRequests
@@ -24,7 +24,7 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
 
         var created = await client.CreateDraftPullRequestAsync(
             repository.Id,
-            new PullRequestCreate(source, target, request.Title, AzureDevOpsPublisher.Cut(request.Description), request.WorkItemId?.ToString(CultureInfo.InvariantCulture)),
+            new PullRequestCreate(source, target, request.Title, AzureDevOpsPublisher.Cut(request.Description), request.WorkItemId?.ToString(CultureInfo.InvariantCulture), settings.DraftPullRequests),
             ct).ConfigureAwait(false);
         return ToResult(created, repository, created: true);
     }

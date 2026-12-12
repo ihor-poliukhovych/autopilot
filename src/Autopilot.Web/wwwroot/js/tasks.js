@@ -277,7 +277,7 @@ async function renderGroupPanel(ctx, group, tree, select, changed, items = null)
       case 'final-pr': return busy(button, async () => {
         try {
           const r = await post(`${base(key)}/pool/integration/pr`);
-          toast(`Draft PR opened: ${r.url}`);
+          toast(`${r.draft === false ? 'PR' : 'Draft PR'} opened: ${r.url}`);
           if (r.url && globalThis.open) globalThis.open(r.url, '_blank', 'noopener');
         } catch (e) { toast(e.message, true); }
       });

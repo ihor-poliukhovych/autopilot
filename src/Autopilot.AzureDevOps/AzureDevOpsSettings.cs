@@ -149,6 +149,9 @@ public sealed record AzureDevOpsSettings
     /// </summary>
     public bool LegacyTriageComment { get; init; } = true;
 
+    /// <summary>The project's <c>publisher.draft</c>: false opens normal pull requests. Default true.</summary>
+    public bool DraftPullRequests { get; init; } = true;
+
     /// <summary>True when the query is the built-in one, so <see cref="DefaultQueryTag"/> is the tag that selects items.</summary>
     public bool UsesDefaultQuery => string.Equals(Query, QueryForTag(QueryTag, DoneStates), StringComparison.Ordinal);
 
