@@ -46,7 +46,7 @@ public sealed class FullPipelineTests
     /// A project on "full". The reviewer answers from <paramref name="verdicts"/> in order (approve after the list); each
     /// implementer round after the first writes one more line into src/Calc.cs, the first writes <paramref name="code"/>.
     /// </summary>
-    private static async Task<Setup> CreateAsync(string[] verdicts, string code = "public static class Calc { public static int Add(int a, int b) => a + b; }\n", string codePath = "src/Calc.cs", Func<AutopilotConfig, PipelineDefinition>? resolve = null)
+    private static async Task<Setup> CreateAsync(string[] verdicts, string code = "public static class Calc { public static int Add(int a, int b) => a + b; }\n", string codePath = "src/Calc.cs", Func<AutopilotConfig, PipelineDefinition>? resolve = null, TextWriter? log = null)
     {
         var repo = new Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -102,6 +102,7 @@ public sealed class FullPipelineTests
             WorkItems = new LocalWorkItemSource(repo.Root),
             Runner = runner,
             Publisher = new LocalPublisher(repo.Root),
+            Log = log,
             Git = repo.Git,
             Facts = new PassingFacts(),
             WorktreeRoot = repo.WorktreeRoot,
@@ -151,6 +152,24 @@ public sealed class FullPipelineTests
         // #495: each round stores its verdict and its number of blocking findings on its own step, for the Pipeline panel.
         Assert.Equal([$"{ReviewerOutcomes.ChangesAsked}:1 finding", $"{ReviewerOutcomes.Approved}:0 findings"],
             setup.Store.ForTask("001").Where(r => r.Role == AgentRunRoles.Reviewer).Select(r => $"{r.Outcome}:{r.Details}"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Only_a_pool_run_writes_a_recheck_progress_line(bool pool)
+    {
+        using var log = new StringWriter();
+        var setup = await CreateAsync([], log: log);
+        using var repo = setup.Repo;
+        if (pool)
+        {
+            setup.Pipeline.StageReporter = (_, _) => { };
+        }
+
+        await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(pool, log.ToString().Contains("001: recheck:", StringComparison.Ordinal));
     }
 
     [Fact]

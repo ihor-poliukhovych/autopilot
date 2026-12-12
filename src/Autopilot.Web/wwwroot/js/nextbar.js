@@ -96,7 +96,7 @@ export function barFacts(item, card, jobs, ctx = {}) {
   const slot = ctx.running && ctx.running.pool ? ctx.running : null;
   return {
     id, item: item || {}, card: c, job, triageJob, slot, failure: ctx.failure || null, questions: ctx.questions || [],
-    pool: ctx.pool || null, pending: ctx.pending || 0, place: ctx.place || null, tab: ctx.tab || null,
+    pool: ctx.pool || null, pending: ctx.pending || 0, place: ctx.place || null, tab: ctx.tab || null, current: ctx.current || null,
     status: (c.status && c.status.text) || '', labels: (item && item.labels) || c.labels || [],
   };
 }
@@ -153,6 +153,27 @@ export function prUrlOf(log) {
   let url = null;
   for (const g of log || []) for (const l of g.lines || []) if (l.href && /pull|pullrequest|merge_requests/i.test(l.href)) url = l.href;
   return url;
+}
+/** The tracker a pull request link belongs to, by its address; null when the address does not say. */
+export function trackerOf(url) {
+  const u = String(url || '');
+  if (/\/\/dev\.azure\.com\/|\.visualstudio\.com\/|\/_git\/[^?#]*pullrequest\//i.test(u)) return 'Azure DevOps';
+  return /\/\/github\.com\/|\/pull\/\d+/i.test(u) ? 'GitHub' : null;
+}
+const mergeWhere = tracker => (tracker === 'GitHub' ? 'Merge the PR on GitHub' : tracker ? `Merge the PR in ${tracker}` : 'Merge the draft');
+
+/**
+ * The step a running task is on, and when that step began (never when the run began): the running chip of the steps, else the pool
+ * slot's stage, else the job's progress word (a progress sentence is not a step name), else the step the chips are in.
+ */
+function runningStep(f) {
+  const now = f.current || null;
+  const slotStage = f.slot && f.slot.stage !== 'running' ? f.slot.stage : null;
+  const said = f.job && f.job.step;
+  const jobStep = said && !said.includes(':') && said.length <= 40 ? said : null;
+  const name = String((now && now.chip && now.name) || slotStage || jobStep || (now && now.name) || 'starting');
+  const since = (now && now.since) || (f.job && f.job.stepStartedAt) || (f.slot && (f.slot.stepSince || f.slot.since)) || null;
+  return { name: name.charAt(0).toLowerCase() + name.slice(1), since };
 }
 const prNumber = url => { const m = /(\d+)\/?$/.exec(url || ''); return m ? m[1] : null; };
 
@@ -232,11 +253,11 @@ export function barModel(f, state = decide(f)) {
         menu: [item('remove-from-pool', 'Remove from the pool'), item('implement', 'Implement now', 'skips the queue'), close] });
       break;
     case 'running': {
-      const step = (f.job && (f.job.step || f.job.status)) || (f.slot && f.slot.stage) || 'running';
+      const step = runningStep(f);
       const attempt = f.slot && f.slot.attempt > 1 ? `, attempt ${f.slot.attempt}` : '';
-      const since = timeOf((f.job && (f.job.stepStartedAt || f.job.startedAt || f.job.createdAt)) || (f.slot && f.slot.since));
+      const since = timeOf(step.since);
       const stoppable = f.job ? 'job' : missing.has('slot-stop') ? null : 'slot';
-      Object.assign(m, { dot: 'blue', say: `Running: ${lower(step)}${attempt}${since ? ` · since ${since}` : ''} · nothing to press`,
+      Object.assign(m, { dot: 'blue', say: `Running: ${step.name}${attempt}${since ? ` · since ${since}` : ''} · nothing to press`,
         line: 'You get a notice in the Inbox if it needs you.', links: [{ action: 'live-log', label: 'Live log' }], stop: stoppable });
       break;
     }
@@ -270,7 +291,7 @@ export function barModel(f, state = decide(f)) {
     case 'draft': {
       const n = prNumber(pr);
       Object.assign(m, { dot: 'amber', say: `Draft PR${n ? ` !${n}` : ''} waits for your review`,
-        line: 'Read the change on System diff. Merge the PR on GitHub, then say so here. A comment on a line sends it back instead.',
+        line: `Read the change on System diff. ${mergeWhere(trackerOf(pr || (run && run.pullRequest)))}, then say so here. A comment on a line sends it back instead.`,
         links: pr ? [{ action: 'open-pr', label: 'Draft PR ↗', href: pr }] : [],
         second: f.tab === 'diff' ? null : item('review', 'Review the change'), primary: item('decide-merged', 'I merged it'),
         menu: [item('decide-rejected', 'I rejected it'), close] });
