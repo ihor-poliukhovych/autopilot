@@ -28,6 +28,21 @@ public sealed class SourceFileSizeTests
             $"These files are over {Limit} lines; split them into partial classes or types along their seams:\n" + string.Join('\n', over));
     }
 
+    /// <summary>
+    /// PoolRunner.cs is split by type and by method, but <c>RunAsync</c> is one method of about 1,800 lines whose local
+    /// functions share its locals, so it cannot be split by moving code. Extracting it into a context class is a task of its
+    /// own. Until then the file may not grow back: the cap is just above its size after the split.
+    /// </summary>
+    [Fact]
+    public void PoolRunner_does_not_grow_past_its_cap()
+    {
+        const int PoolRunnerCap = 2000;
+        var path = Path.Combine(RepositoryRoot(), "src/Autopilot.Core/Pool/PoolRunner.cs");
+
+        Assert.True(File.ReadLines(path).Count() <= PoolRunnerCap,
+            $"PoolRunner.cs is over {PoolRunnerCap} lines; put new code in a partial file next to it, not in RunAsync's file.");
+    }
+
     [Fact]
     public void Every_listed_exception_still_exists_and_is_still_over_the_limit()
     {
