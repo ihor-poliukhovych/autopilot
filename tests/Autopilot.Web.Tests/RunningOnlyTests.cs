@@ -42,6 +42,9 @@ public sealed class RunningOnlyTests
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "One", body = "Do it." });
         await ui.PostAsync("/api/projects/demo/tasks", new { title = "Two", body = "Do it." });
         var state = new PoolStateStore(ui.Workspace, "demo");
+        var pool = new PoolService(ui.Workspace, "demo"); // #537: an interrupted row of a task outside the pool is dropped
+        pool.Add("1");
+        pool.Add("2");
         state.SetSlot("1", "running", "slot 1", T0);
         state.SetStage("1", PoolStages.Approve, 1, T0.AddMinutes(4));
         state.SetSlot("2", "running", "slot 2", T0);

@@ -33,6 +33,7 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
     {
         using var connection = workspace.Open();
         var removed = Db.Execute(connection, "DELETE FROM pool_items WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
+        DropStatusRow(connection, workItemId);
         if (removed)
         {
             Renumber(connection, Ids(connection));
@@ -45,6 +46,7 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
     internal bool RemoveIn(SqliteConnection connection, string workItemId)
     {
         var removed = Db.Execute(connection, "DELETE FROM pool_items WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId)) > 0;
+        DropStatusRow(connection, workItemId);
         if (removed)
         {
             Renumber(connection, Ids(connection));
@@ -52,6 +54,10 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
 
         return removed;
     }
+
+    // #537: a task that leaves the pool leaves its pool_status row too, in any state (an interrupted row would say it is still in the pool).
+    private void DropStatusRow(SqliteConnection connection, string workItemId) =>
+        Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
 
     public IReadOnlyList<PoolEntry> List()
     {
@@ -87,7 +93,9 @@ public sealed class PoolService(Workspace.Workspace workspace, string projectKey
     public int Clear()
     {
         using var connection = workspace.Open();
-        return Db.Execute(connection, "DELETE FROM pool_items WHERE project_key = $k", ("$k", projectKey));
+        var cleared = Db.Execute(connection, "DELETE FROM pool_items WHERE project_key = $k", ("$k", projectKey));
+        Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k", ("$k", projectKey));
+        return cleared;
     }
 
     private List<string> Ids(SqliteConnection connection) =>

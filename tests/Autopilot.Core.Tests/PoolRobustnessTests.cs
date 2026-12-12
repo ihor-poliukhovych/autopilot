@@ -766,6 +766,60 @@ public sealed class PoolRobustnessTests : IDisposable
         using var projectAgain = new ProjectRunLock(_workspace, _ => true, () => 1, _clock).Acquire("demo", "next run");
     }
 
+    // #537: the three acceptance lines. A run dies with a task running, so its slot becomes an interrupted row.
+    private void InterruptTask(string id)
+    {
+        Add(id);
+        _state.SetSlot(id, "running", "slot 1", _clock.GetUtcNow());
+        _state.Beat(100, _clock.GetUtcNow());
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal([id], _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1));
+        Assert.Equal("interrupted", Assert.Single(_state.Slots()).State);
+    }
+
+    [Fact]
+    public void An_interrupted_row_of_a_task_that_left_the_pool_is_dropped_on_the_next_status_read()
+    {
+        InterruptTask("7");
+        _pool.Remove("7");
+        _state.SetSlot("7", "interrupted", "x", _clock.GetUtcNow()); // a row that outlived its task (an older build, a closed task)
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
+    public void Removing_a_task_with_an_interrupted_row_deletes_the_row()
+    {
+        InterruptTask("7");
+
+        Assert.True(_pool.Remove("7"));
+
+        Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
+    public void Clearing_the_pool_deletes_the_interrupted_rows()
+    {
+        InterruptTask("7");
+
+        _pool.Clear();
+
+        Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
+    public void An_interrupted_task_that_is_still_in_the_pool_stays_interrupted()
+    {
+        InterruptTask("7");
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        var slot = Assert.Single(_state.Slots());
+        Assert.Equal(("7", "interrupted"), (slot.WorkItemId, slot.State));
+    }
+
     [Fact]
     public void A_live_run_that_beats_keeps_its_slots_and_a_job_without_a_beat_is_left_alone()
     {
