@@ -29,6 +29,18 @@ public static class ReviewedHead
         }
     }
 
+    /// <summary>Forgets the saved commit, so the next review reads the whole change.</summary>
+    public static void Delete(string runFolder)
+    {
+        try
+        {
+            File.Delete(Path.Combine(runFolder, FileName));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
     /// <summary>Saves the commit a review round reads. A file that cannot be written is ignored: the next round then reads the whole change.</summary>
     public static async Task WriteAsync(string runFolder, string commit, CancellationToken ct = default)
     {

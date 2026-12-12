@@ -552,6 +552,13 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
             run.Resumed = checkpoint;
         }
 
+        // ADR 0153: only a run that continues an unfinished one reads just the fix. A new attempt, and a delta attempt
+        // (which may need the whole change, ADR 0056), start their review over.
+        if (saved is null || delta is not null)
+        {
+            Autopilot.Core.Review.ReviewedHead.Delete(runFolder);
+        }
+
         await checkpoint.SaveAsync(runFolder, ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(Path.Combine(runFolder, AttemptTextFileName), textHash, ct).ConfigureAwait(false);
         run.Branch = branch;

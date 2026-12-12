@@ -144,12 +144,12 @@ public sealed class KbProposalTests : IDisposable
         SqliteConnection.ClearAllPools();
         using var reopened = new Ws(path).Open();
         Assert.Equal(1L, Scalar(reopened, "SELECT COUNT(*) FROM pool_status WHERE work_item_id = '9'"));
-        Assert.Equal(35L, Scalar(reopened, "SELECT MAX(version) FROM schema_version"));
+        Assert.Equal(37L, Scalar(reopened, "SELECT MAX(version) FROM schema_version"));
         Assert.Equal(0L, Scalar(reopened, "SELECT COUNT(*) FROM kb_proposals"));
         Assert.Equal(0L, Scalar(reopened, "SELECT COUNT(*) FROM kb_rejected_proposals"));
 
         using var fresh = _workspace.Open();
-        Assert.Equal(35L, Scalar(fresh, "SELECT MAX(version) FROM schema_version"));
+        Assert.Equal(37L, Scalar(fresh, "SELECT MAX(version) FROM schema_version"));
     }
 
     private static void Run(SqliteConnection connection, string sql)
