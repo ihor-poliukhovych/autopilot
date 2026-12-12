@@ -11,7 +11,6 @@ public sealed class SourceFileSizeTests
 
     private static readonly string[] Exceptions =
     [
-        "src/Autopilot.Core/Pipeline/AutopilotPipeline.cs",
         "src/Autopilot.Core/Pool/PoolRunner.cs",
     ];
 
