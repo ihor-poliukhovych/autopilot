@@ -1,11 +1,11 @@
 {
-  "Triage": 11614,
-  "Implementer": 3467,
+  "Triage": 10615,
+  "Implementer": 3370,
   "Investigate": 3626,
-  "Reviewer": 5464,
-  "RedTest": 2301,
+  "Reviewer": 4967,
+  "RedTest": 2262,
   "Research": 2210,
-  "Spec": 2160,
+  "Spec": 2136,
   "ReviewGuide": 670,
-  "second-opinion": 1629
+  "second-opinion": 1513
 }
