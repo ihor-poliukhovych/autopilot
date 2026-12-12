@@ -196,6 +196,17 @@ Since ADR 0071:
   the build passes. A full or fallback selection runs the configured test command unchanged. The final merge into the
   integration branch is not changed.
 
+## A red base and the skipped test projects
+
+When the base commit's own test run has failed tests, the gate does not hide it (ADR 0162). `gate.json` has a `baseRed`
+warning with the commit, the count and the names, the gate log says `the base is red: N tests`, and `REJECTED.md` and the
+draft show it in the facts table. The change is not rejected for it, and the comparison with the base is unchanged. The pool
+keeps one Inbox item per red base commit, not per task; a gate that finds a green base removes it.
+
+With `gate.scope: affected` the log line also says which test projects were skipped and why: "skipped N: <projects>: no
+project reference leads from them to <changed projects>". A change to a project that the Cli references (Web, Core,
+ClaudeCode, Diagnostics, AzureDevOps) still reaches the Cli tests through the Cli's project reference.
+
 ## A rejection the gate already knows
 
 The reviewer's verdict is evidence the gate has before it builds anything. When it is missing or not Approve, the gate

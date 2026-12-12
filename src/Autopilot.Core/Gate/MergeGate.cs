@@ -184,6 +184,12 @@ public static class MergeGate
                 }
             }
 
+            if (tests.BaseRed is { } baseRed)
+            {
+                // The base itself fails tests (ADR 0162): not the change's failure, but a gate that hides it would treat the base as correct.
+                warnings.Add(new(BaseRedRule, $"{char.ToUpperInvariant(baseRed.Message[0])}{baseRed.Message[1..]}, so a regression in those tests cannot show. Commit {baseRed.Commit[..Math.Min(12, baseRed.Commit.Length)]}."));
+            }
+
             if (!tests.TestCountsKnown)
             {
                 warnings.Add(new("tests.count",
@@ -329,6 +335,9 @@ public static class MergeGate
             ? new(ReviewRule, $"The review read only the part since an earlier head, and the earlier review of {open.Head} said {open.Review.Verdict}, not Approve.")
             : null;
     }
+
+    /// <summary>The rule id of the warning that the base commit has failing tests (ADR 0162).</summary>
+    public const string BaseRedRule = "baseRed";
 
     /// <summary>The rule id of the warning about tests that fail on the base as well.</summary>
     public const string BaseFailingRule = "tests.base-failing";

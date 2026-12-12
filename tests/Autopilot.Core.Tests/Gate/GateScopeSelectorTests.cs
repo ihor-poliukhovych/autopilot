@@ -56,6 +56,61 @@ public sealed class GateScopeSelectorTests
         Assert.Contains("gate scope: affected", plan.Description);
     }
 
+    // The layout of this repository: Cli references Web, Core, ClaudeCode, Diagnostics and AzureDevOps; Web references Core.
+    private static ProjectGraph SolutionGraph() => new(
+        new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["src/Autopilot.Core/Autopilot.Core.csproj"] = [],
+            ["src/Autopilot.Web/Autopilot.Web.csproj"] = ["src/Autopilot.Core/Autopilot.Core.csproj"],
+            ["src/Autopilot.ClaudeCode/Autopilot.ClaudeCode.csproj"] = ["src/Autopilot.Core/Autopilot.Core.csproj"],
+            ["src/Autopilot.Cli/Autopilot.Cli.csproj"] = ["src/Autopilot.Core/Autopilot.Core.csproj", "src/Autopilot.Web/Autopilot.Web.csproj", "src/Autopilot.ClaudeCode/Autopilot.ClaudeCode.csproj"],
+            ["tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj"] = ["src/Autopilot.Core/Autopilot.Core.csproj"],
+            ["tests/Autopilot.Web.Tests/Autopilot.Web.Tests.csproj"] = ["src/Autopilot.Web/Autopilot.Web.csproj"],
+            ["tests/Autopilot.ClaudeCode.Tests/Autopilot.ClaudeCode.Tests.csproj"] = ["src/Autopilot.ClaudeCode/Autopilot.ClaudeCode.csproj", "src/Autopilot.Core/Autopilot.Core.csproj"],
+            ["tests/Autopilot.Cli.Tests/Autopilot.Cli.Tests.csproj"] = ["src/Autopilot.Cli/Autopilot.Cli.csproj", "src/Autopilot.Core/Autopilot.Core.csproj"],
+        },
+        new HashSet<string>(
+        [
+            "tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj", "tests/Autopilot.Web.Tests/Autopilot.Web.Tests.csproj",
+            "tests/Autopilot.ClaudeCode.Tests/Autopilot.ClaudeCode.Tests.csproj", "tests/Autopilot.Cli.Tests/Autopilot.Cli.Tests.csproj",
+        ]));
+
+    [Fact]
+    public void A_change_under_the_ClaudeCode_project_skips_the_Core_and_Web_test_assemblies_and_the_log_says_which_and_why()
+    {
+        var plan = GateScopeSelector.Select("affected", [Change("src/Autopilot.ClaudeCode/Runner.cs")], SolutionGraph());
+
+        Assert.Equal(
+            ["tests/Autopilot.ClaudeCode.Tests/Autopilot.ClaudeCode.Tests.csproj", "tests/Autopilot.Cli.Tests/Autopilot.Cli.Tests.csproj"],
+            plan.TestProjects);
+        Assert.Equal(["tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj", "tests/Autopilot.Web.Tests/Autopilot.Web.Tests.csproj"], plan.SkippedTestProjects);
+        Assert.Contains("skipped 2: tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj, tests/Autopilot.Web.Tests/Autopilot.Web.Tests.csproj", plan.Description, StringComparison.Ordinal);
+        Assert.Contains("no project reference leads from them to Autopilot.ClaudeCode", plan.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_change_under_the_Web_project_runs_the_Web_tests_and_what_depends_on_Web_but_not_Core_or_ClaudeCode_tests()
+    {
+        var plan = GateScopeSelector.Select("affected", [Change("src/Autopilot.Web/Endpoints.cs")], SolutionGraph());
+
+        // Cli references Web, so the Cli tests are reached by the project references and run.
+        Assert.Equal(["tests/Autopilot.Cli.Tests/Autopilot.Cli.Tests.csproj", "tests/Autopilot.Web.Tests/Autopilot.Web.Tests.csproj"], plan.TestProjects);
+        Assert.Equal(["tests/Autopilot.ClaudeCode.Tests/Autopilot.ClaudeCode.Tests.csproj", "tests/Autopilot.Core.Tests/Autopilot.Core.Tests.csproj"], plan.SkippedTestProjects);
+    }
+
+    [Fact]
+    public void A_change_to_the_shared_Core_project_or_a_build_file_runs_all_and_skips_nothing()
+    {
+        var core = GateScopeSelector.Select("affected", [Change("src/Autopilot.Core/Facts/GateFactsCollector.cs")], SolutionGraph());
+        Assert.Equal(4, core.TestProjects.Count);
+        Assert.Empty(core.SkippedTestProjects);
+        Assert.DoesNotContain("skipped", core.Description, StringComparison.Ordinal);
+
+        var props = GateScopeSelector.Select("affected", [Change("Directory.Build.props")], SolutionGraph());
+        Assert.False(props.IsAffected);
+        Assert.Empty(props.SkippedTestProjects);
+    }
+
     [Fact]
     public void Transitive_dependents_are_selected()
     {

@@ -99,6 +99,15 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
         var newTestsOnBase = await RunNewTestsOnBaseAsync(workItemId, baseCommit, headCommit, changes, log, ct).ConfigureAwait(false);
 
+        // A base whose own tests fail hides regressions in them: say so in the log, the report and the Inbox (ADR 0162).
+        var baseRed = before.BuildSucceeded && before.Counts.Found && before.Counts.Failed > 0
+            ? new BaseRedFact(baseCommit, before.Counts.Failed, before.Counts.FailedNames ?? [])
+            : null;
+        if (baseRed is not null)
+        {
+            log.AppendLine($"== gate-base ({Short(baseCommit)}): {baseRed.Message}");
+        }
+
         var tests = new TestFacts(
             BuildSucceeded: after.BuildSucceeded,
             TestsSucceeded: after.BuildSucceeded && after.TestsSucceeded,
@@ -122,6 +131,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             NewTestsOnBase = newTestsOnBase,
             FlakyTests = after.FlakyTests ?? [],
             UncoveredProjects = after.Plan?.UncoveredProjects ?? [],
+            BaseRed = baseRed,
         };
         if (after.Plan?.NoTestNote is { } note)
         {

@@ -127,6 +127,10 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? NoTestCovers { get; init; }
 
+    /// <summary>The base commit's failing tests (ADR 0162); left out of gate.json when the base is green.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public BaseRedFact? BaseRed { get; init; }
+
     /// <summary>How many test names a row of the facts table lists before it only counts the rest.</summary>
     public const int MaxListedTests = 20;
 
@@ -182,6 +186,7 @@ public sealed record GateReport(
             FlakyTests = tests?.FlakyTests ?? [],
             AddedTests = tests?.AddedTests,
             RemovedTests = tests?.RemovedTests,
+            BaseRed = tests?.BaseRed,
             NoTestCovers = tests?.UncoveredProjects is { Count: > 0 } uncovered ? uncovered : null,
         };
     }
@@ -268,6 +273,11 @@ public sealed record GateReport(
             : TestCountsKnown
             ? $"| Test count (base -> branch) | {N(TestCountBefore)} -> {N(TestCountAfter)} |"
             : "| Test count (base -> branch) | test count unknown (could not be counted) |");
+        if (BaseRed is { } red)
+        {
+            text.AppendLine($"| Base commit | {red.Message} |");
+        }
+
         text.AppendLine($"| Tests added | {TestList(AddedTests)} |");
         text.AppendLine($"| Tests removed | {TestList(RemovedTests)} |");
         text.AppendLine($"| Tests newly skipped | {SkipsAdded} |");

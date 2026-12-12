@@ -85,6 +85,18 @@ public static class ProjectServices
             Facts = context.FactsCollectorFactory?.Invoke(config) ?? new GateFactsCollector(git, config, worktreeRoot) { BaseCacheFolder = ProjectPaths.GateBaseCacheFolder(projectRoot, dataFolder), SetupCacheFolder = ProjectPaths.SetupCacheFolder(projectRoot, dataFolder) },
             WorktreeRoot = worktreeRoot,
             EvaluateGate = context.EvaluateGate ?? MergeGate.Evaluate,
+            OnBaseRed = tasks is null ? null : (red, taskId) =>
+            {
+                var store = new BaseRedStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
+                if (red is null)
+                {
+                    store.ClearAll();
+                }
+                else
+                {
+                    store.Raise(red, taskId, DateTimeOffset.UtcNow);
+                }
+            },
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),

@@ -111,6 +111,10 @@ public sealed partial class TaskOperations
         var selfUpdate = new Autopilot.Core.SelfUpdate.SelfUpdateStore(scope.Workspace.Root, null) is { Alert: { } selfAlert } updateStore
             ? new[] { new InboxItem(InboxKinds.SelfUpdate, InboxKinds.SelfUpdate, "The pool's self-update needs a look", updateStore.AlertAt ?? DateTimeOffset.UtcNow, selfAlert, null) }
             : [];
+        // The gate found failing tests on a base commit (ADR 0162): one item per base commit, whichever tasks were gated on it.
+        var baseRed = new Autopilot.Core.Gate.BaseRedStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Current()
+            .Select(e => new InboxItem(InboxKinds.BaseRed, e.Commit, $"The base is red: {e.Count} {(e.Count == 1 ? "test" : "tests")} fail on {e.Commit[..Math.Min(12, e.Commit.Length)]}", e.Since,
+                $"First seen by task #{e.TaskId}. {(e.Names.Count == 0 ? "The report names no test." : "Failing: " + string.Join(", ", e.Names.Take(Autopilot.Core.Gate.BaseRedFact.MaxListed)) + (e.Names.Count > Autopilot.Core.Gate.BaseRedFact.MaxListed ? $" and {e.Names.Count - Autopilot.Core.Gate.BaseRedFact.MaxListed} more." : "."))} A regression in these tests cannot show in the gate until the base is fixed.", null));
         // A sign-in whose login was lost (ADR 0074) is one item each: only a person can sign in again. It ends by itself when they do.
         var lostSignIns = LostSignInItems(scope.Workspace);
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
@@ -124,7 +128,7 @@ public sealed partial class TaskOperations
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
-        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }
