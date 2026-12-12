@@ -877,7 +877,15 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
 
   // Edit from the next-step bar ("Change the task text instead", "Edit" in the head) opens the form here.
   holder.openEdit = () => { takeEditRequest(id); editing = true; load(); };
-  async function load() {
+  // #504: the page asks the tab to read the task again when it changed (a triage ended). Not while the form is open or a
+  // comment is being written: then it answers false and the page asks again on its next refresh.
+  holder.refresh = () => {
+    const writing = holder.querySelector && holder.querySelector('.task-comment-form textarea');
+    if (editing || (writing && writing.value && writing.value.trim())) return false;
+    load({ quiet: true }).catch(() => {});
+    return true;
+  };
+  async function load({ quiet = false } = {}) {
     if (takeEditRequest(id)) editing = true;
     let detail;
     try { detail = await get(`${base(key)}/tasks/${number}`); }
@@ -930,7 +938,7 @@ export async function renderDetail(ctx, id, changed, { inPanel = false, titles =
         h('summary', { class: 'task-sec' }, `History · ${detail.history.length}`),
         detail.history.length ? h('ul', { class: 'task-history-list' }, detail.history.map(e => h('li', {}, `${e.summary} `, h('span', { class: 'when' }, dayTime(e.createdAt)), e.detail ? h('div', { class: 'muted small prewrap' }, e.detail) : null))) : h('p', { class: 'muted' }, 'Nothing yet.'))]);
     // Only a change made here (save, close, comment, triage) refreshes the list; the first paint must not.
-    if (changed && !first) changed();
+    if (changed && !first && !quiet) changed();
   }
   let first = true;
   await load();
