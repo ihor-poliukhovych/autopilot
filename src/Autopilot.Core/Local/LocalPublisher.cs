@@ -27,7 +27,7 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             var gateJson = request.Report?.ToJson() ?? JsonSerializer.Serialize(request.Decision, ConfigLoader.JsonOptions);
             await File.WriteAllTextAsync(Path.Combine(folder, GateReport.FileName), gateJson, ct).ConfigureAwait(false);
             await File.WriteAllTextAsync(Path.Combine(folder, "evidence.json"), JsonSerializer.Serialize(request.Evidence, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
-            await File.WriteAllTextAsync(Path.Combine(folder, "PULL_REQUEST.md"), PullRequestText(request), ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, "PULL_REQUEST.md"), PullRequestText(request, folder), ct).ConfigureAwait(false);
             return new PublishResult(true, folder, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -54,7 +54,8 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
     /// <summary>Who merges. <c>merge.by</c> accepts only "human" (config check), so the draft always says so.</summary>
     public const string MergedByLine = "- Merged by: a person";
 
-    public static string PullRequestText(PublishRequest request)
+    /// <summary>The draft text. With <paramref name="runFolder"/> the proof images are stored in its <c>proof</c> folder; without it they are only named.</summary>
+    public static string PullRequestText(PublishRequest request, string? runFolder = null)
     {
         var item = request.WorkItem;
         var evidence = request.Evidence;
@@ -184,6 +185,8 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
         {
             AppendReviewRounds(text, evidence, delta);
         }
+
+        text.Append(ProofSection.Render(evidence, runFolder));
 
         if (evidence.SecondOpinion is { } second)
         {

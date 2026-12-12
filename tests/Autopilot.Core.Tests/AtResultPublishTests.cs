@@ -89,6 +89,110 @@ public sealed class AtResultPublishTests : IDisposable
         Assert.Equal("manual", stored[1].GetProperty("status").GetString());
     }
 
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+
+    private PublishRequest ProofRequest(bool ui, ProofReport? proof)
+    {
+        var evidence = new Evidence("1", null, new SelfReview("Done.", ["T.One"], []) { Proof = proof }, new ReviewResult(ReviewVerdict.Approve, [])) { ProofRequested = ui };
+        return new PublishRequest(new WorkItem("1", "task", "body", []), "autopilot/1", "diff", new GateDecision(GateOutcome.Passed, []), evidence);
+    }
+
+    [Fact]
+    public async Task A_ui_task_publishes_its_before_and_after_images_in_the_proof_section()
+    {
+        Directory.CreateDirectory(_temp);
+        var before = Path.Combine(_temp, "before.png");
+        var after = Path.Combine(_temp, "after.png");
+        await File.WriteAllBytesAsync(before, Png);
+        await File.WriteAllBytesAsync(after, [.. Png, 9]);
+
+        var result = await new LocalPublisher(_temp).PublishAsync(ProofRequest(true, new ProofReport([new ProofItem("Banner", before, after)])), default);
+
+        Assert.True(result.Succeeded);
+        var pr = File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md"));
+        Assert.Contains("## Proof", pr);
+        Assert.True(pr.IndexOf("## Proof", StringComparison.Ordinal) < pr.IndexOf("## Gate result", StringComparison.Ordinal));
+        var stored = Directory.GetFiles(Path.Combine(result.Location, ProofSection.FolderName)).Select(Path.GetFileName).ToList();
+        Assert.Equal(2, stored.Count);
+        Assert.All(stored, name => Assert.Contains($"({ProofSection.FolderName}/{name})", pr));
+    }
+
+    [Fact]
+    public async Task A_proof_file_that_is_not_an_image_or_is_missing_is_named_as_not_stored()
+    {
+        Directory.CreateDirectory(_temp);
+        var text = Path.Combine(_temp, "notes.txt");
+        await File.WriteAllTextAsync(text, "not an image");
+
+        var result = await new LocalPublisher(_temp).PublishAsync(ProofRequest(true, new ProofReport([new ProofItem("Page", text, Path.Combine(_temp, "gone.png"))])), default);
+
+        Assert.True(result.Succeeded);
+        var pr = File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md"));
+        Assert.Contains("- Before: not stored (Only PNG, JPEG, GIF or WebP images can be added.)", pr);
+        Assert.Contains("- After: not stored, there is no such file.", pr);
+        Assert.False(Directory.Exists(Path.Combine(result.Location, ProofSection.FolderName)));
+    }
+
+    [Fact]
+    public async Task Proof_images_are_copied_to_the_run_folder_when_kept_and_survive_a_temp_cleanup()
+    {
+        Directory.CreateDirectory(_temp);
+        var source = Path.Combine(_temp, "shot.png");
+        await File.WriteAllBytesAsync(source, Png);
+
+        var kept = ProofSection.Keep(new ProofReport([new ProofItem("Banner", source, null)]), Path.Combine(_temp, "run"));
+        File.Delete(source);
+
+        var stored = kept.Items[0].BeforeImage!;
+        Assert.StartsWith(Path.Combine(_temp, "run", ProofSection.FolderName), stored);
+        Assert.True(File.Exists(stored));
+        var result = await new LocalPublisher(_temp).PublishAsync(ProofRequest(true, kept), default);
+        Assert.Contains($"({ProofSection.FolderName}/{Path.GetFileName(stored)})", File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md")));
+    }
+
+    [Fact]
+    public async Task A_later_round_without_proof_keeps_the_earlier_proof_and_a_newer_proof_replaces_it()
+    {
+        Directory.CreateDirectory(_temp);
+        var first = Path.Combine(_temp, "one.png");
+        var second = Path.Combine(_temp, "two.png");
+        await File.WriteAllBytesAsync(first, Png);
+        await File.WriteAllBytesAsync(second, [.. Png, 7]);
+        var run = new Autopilot.Core.Pipeline.StepRun(new WorkItem("1", "task", "body", [])) { RunFolder = Path.Combine(_temp, "run") };
+
+        run.SelfReview = new SelfReview("round 1", [], []) { Proof = new ProofReport([new ProofItem("Page", first, first)]) };
+        run.SelfReview = new SelfReview("round 2 fix", [], []);
+
+        Assert.Equal("round 2 fix", run.SelfReview!.Summary);
+        var kept = run.SelfReview.Proof!.Items[0];
+        Assert.StartsWith(Path.Combine(_temp, "run", ProofSection.FolderName), kept.AfterImage);
+
+        run.SelfReview = new SelfReview("round 3", [], []) { Proof = new ProofReport([new ProofItem("Page", Before: "1", After: "2")]) };
+        Assert.Equal("2", run.SelfReview!.Proof!.Items[0].After);
+    }
+
+    [Fact]
+    public void A_ui_task_without_proof_says_so_and_a_non_ui_task_has_no_section()
+    {
+        var none = LocalPublisher.PullRequestText(ProofRequest(true, null));
+        Assert.Contains("Proof not available: the implementer gave none. The task is not blocked by this.", none);
+
+        var noBrowser = LocalPublisher.PullRequestText(ProofRequest(true, new ProofReport([], "no browser on this machine")));
+        Assert.Contains("Proof not available: no browser on this machine.", noBrowser);
+
+        Assert.DoesNotContain("## Proof", LocalPublisher.PullRequestText(ProofRequest(false, null)));
+    }
+
+    [Fact]
+    public void A_measured_pair_of_a_non_ui_task_is_listed()
+    {
+        var text = LocalPublisher.PullRequestText(ProofRequest(false, new ProofReport([new ProofItem("Run time", Before: "12.1 s", After: "4.0 s")])));
+
+        Assert.Contains("### Run time", text);
+        Assert.Contains("- Before: 12.1 s", text);
+        Assert.Contains("- After: 4.0 s", text);
+    }
+
     [Fact]
     public async Task A_task_without_at_is_unchanged()
     {

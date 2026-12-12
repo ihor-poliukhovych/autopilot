@@ -29,6 +29,10 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
     /// <summary>The tracker's type of the item in lower case ("epic", "feature", "bug"); null when the source does not say.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ItemType { get; init; }
+
+    /// <summary>True when the implementer is asked for proof of the change (a UI task, ADR 0159). Set by the pipeline from the Spec rule; it is not part of the task.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProofRequested { get; init; }
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
@@ -413,10 +417,23 @@ public sealed record SelfReview(string Summary, IReadOnlyList<string> TestsThatP
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? NotFixed { get; init; }
 
+    /// <summary>The proof of the change the implementer gave (see <see cref="ProofReport"/>); null when it gave none.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ProofReport? Proof { get; init; }
+
     /// <summary>True when the implementer itself says a finding it was given is still open.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public bool SaysNotFixed => NotFixed is { Count: > 0 };
 }
+
+/// <summary>
+/// One proof of the change: a screenshot pair (<paramref name="BeforeImage"/>, <paramref name="AfterImage"/>: files on this computer) for a
+/// change of a page, or a measured pair (<paramref name="Before"/>, <paramref name="After"/>: plain text) for a change nobody sees in a page.
+/// </summary>
+public sealed record ProofItem(string Label, string? BeforeImage = null, string? AfterImage = null, string? Before = null, string? After = null);
+
+/// <summary>The proof the implementer gave. <paramref name="Unavailable"/> says why a proof could not be made (no browser); it never blocks the task.</summary>
+public sealed record ProofReport(IReadOnlyList<ProofItem> Items, string? Unavailable = null);
 
 /// <summary>Result of one acceptance test (AT): covered by a passing test, covered by a failing test, to be checked by a person, or not addressed.</summary>
 public enum AtStatus
@@ -481,6 +498,10 @@ public sealed record Evidence(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? TargetWarning { get; init; }
+
+    /// <summary>True when the task is a UI task and the implementer was asked for proof; the Proof section then appears even when none came. Null or false otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProofRequested { get; init; }
 }
 
 // ---------- Diagnostics ----------

@@ -35,7 +35,32 @@ internal sealed class StepRun(WorkItem item)
     /// <summary>True when the reviewer gave no verdict, so a rejection says nothing about the change.</summary>
     public bool ReviewerFailed { get; set; }
 
-    public SelfReview? SelfReview { get; set; }
+    /// <summary>
+    /// The self-review of the latest implementer round. The proof of the change (ADR 0159) outlives the round: a new answer
+    /// with a proof replaces the older one, a new answer without one keeps it. The proof images are copied into the run
+    /// folder at once, so a temp cleanup or a restart does not lose them.
+    /// </summary>
+    public SelfReview? SelfReview
+    {
+        get => _selfReview;
+        set
+        {
+            if (value is not null)
+            {
+                var proof = value.Proof ?? _selfReview?.Proof;
+                if (value.Proof is not null && RunFolder.Length > 0)
+                {
+                    proof = Local.ProofSection.Keep(value.Proof, RunFolder);
+                }
+
+                value = proof is null && value.Proof is null ? value : value with { Proof = proof };
+            }
+
+            _selfReview = value;
+        }
+    }
+
+    private SelfReview? _selfReview;
     public ReviewResult? Review { get; set; }
 
     /// <summary>The advisory second opinion. Null when it did not run or gave no answer.</summary>
@@ -935,7 +960,7 @@ public sealed partial class AutopilotPipeline
 
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
                 var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
-                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning };
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested };
                 Facts.GateCheckLog.Reset(run.RunFolder);
                 try
                 {

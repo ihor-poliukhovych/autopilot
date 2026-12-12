@@ -45,6 +45,29 @@
       "required": ["reason", "evidence"],
       "additionalProperties": false
     },
+    "proof": {
+      "description": "Only when asked, or when a number shows the change. items: label plus beforeImage and afterImage (full paths of screenshots in the temp folder) or before and after (measured text). unavailable: why no proof could be made. Never invent one.",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": { "type": "string" },
+              "beforeImage": { "type": "string" },
+              "afterImage": { "type": "string" },
+              "before": { "type": "string" },
+              "after": { "type": "string" }
+            },
+            "required": ["label"],
+            "additionalProperties": false
+          }
+        },
+        "unavailable": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
     "acceptanceTestResults": {
       "type": "array",
       "items": {
