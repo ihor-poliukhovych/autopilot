@@ -302,7 +302,7 @@ public sealed class GreenTestStepTests
         Assert.Contains("Red tests are fixed", prompt, StringComparison.Ordinal);
         Assert.Contains(RedPath, prompt, StringComparison.Ordinal);
         Assert.Contains("Make them pass by changing production code", prompt, StringComparison.Ordinal);
-        Assert.Contains("only to fix a compile error or a wrong test setup", prompt, StringComparison.Ordinal);
+        Assert.Contains("The one exception is a compile error or a wrong test setup", prompt, StringComparison.Ordinal);
         Assert.Contains("`doubts`", prompt, StringComparison.Ordinal);
     }
 

@@ -308,6 +308,19 @@ public sealed class ExistingTestGuardTests
     }
 
     [Fact]
+    public void The_fix_prompt_says_a_rewritten_red_assertion_is_a_change_and_what_to_do_instead()
+    {
+        var item = new WorkItem("1", "Add", "Body", []);
+        var triage = new TriageResult(TriageLabel.AgentReady, "Clear.", ["Add returns 5"], RiskLevel.Low);
+
+        var prompt = PromptLibrary.ImplementerPrompt(item, triage, ["src/**"], new CommandsConfig(), redTests: [RedPath]);
+
+        Assert.Contains("Do not change a red test file", prompt, StringComparison.Ordinal);
+        Assert.Contains("a rewritten assertion", prompt, StringComparison.Ordinal);
+        Assert.Contains("If a test cannot pass without a change to it, stop", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_fix_prompt_carries_the_rules_without_red_tests()
     {
         var item = new WorkItem("1", "Add", "Body", []);
