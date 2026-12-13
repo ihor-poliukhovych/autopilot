@@ -57,7 +57,13 @@ public sealed class PromptScheduleCliTests : IDisposable
     {
         using var repo = await AddProjectAsync();
 
-        var added = await RunAsync("schedule", "add", "--id", "hello", "--name", "Hello", "--at", "23:59", "--prompt", "Say hello in one line.", "--project", "demo");
+        // A line with a shell operator is refused and names the line; nothing is stored.
+        var refused = await RunAsync("schedule", "add", "--id", "bad", "--name", "Bad", "--at", "23:59", "--prompt", "x", "--allow-command", "a && b", "--project", "demo");
+        Assert.NotEqual(0, refused.Exit);
+        Assert.Contains("a && b", refused.Out + refused.Err);
+        Assert.Contains("No prompt schedules", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+
+        var added = await RunAsync("schedule", "add", "--id", "hello", "--name", "Hello", "--at", "23:59", "--prompt", "Say hello in one line.", "--allow-command", "mytool query", "--allow-command", "mytool list", "--project", "demo");
         Assert.Equal(0, added.Exit);
         Assert.Contains("Added schedule hello: every day 23:59, off.", added.Out);
         Assert.Empty(_scheduler.Jobs);
@@ -80,6 +86,7 @@ public sealed class PromptScheduleCliTests : IDisposable
         var shown = await RunAsync("schedule", "show", "hello", "--project", "demo");
         Assert.Equal(0, shown.Exit);
         Assert.Contains("hello  Hello  (off)", shown.Out);
+        Assert.Contains("extra commands: mytool query, mytool list", shown.Out);
         Assert.Contains("runs (1, newest first):", shown.Out);
         Assert.Contains("done", shown.Out);
         Assert.Contains("$0.42", shown.Out);

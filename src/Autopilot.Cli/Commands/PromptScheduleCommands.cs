@@ -124,7 +124,8 @@ internal static class PromptScheduleCommands
         var eventLabel = new Option<string?>("--label") { Description = $"The label of a {ScheduleEventKinds.TaskLabelled} trigger; for another event only tasks with this label fire it." };
         var eventSource = new Option<string?>("--source") { Description = "Only events of tasks from this source: github, azure-devops or local." };
         var eventReason = new Option<string?>("--reason") { Description = "Only events with this reason (task-closed, task-parked, task-failed, task-needs-human)." };
-        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason };
+        var allow = new Option<string[]>("--allow-command") { Description = "An extra shell command this schedule's run may use, as a prefix such as \"mytool query\". Repeat for more. No shell operators and no autopilot command.", AllowMultipleArgumentsPerToken = false };
+        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason, allow };
         command.SetAction(async (parse, ct) =>
         {
             var jobs = Jobs(options, parse, context);
@@ -157,6 +158,7 @@ internal static class PromptScheduleCommands
                 EventLabel = parse.GetValue(eventLabel),
                 EventSource = parse.GetValue(eventSource),
                 EventReason = parse.GetValue(eventReason),
+                AllowedCommands = parse.GetValue(allow) ?? [],
             }, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Added schedule {added.Id}: {added.When}, off.").ConfigureAwait(false);
             return ExitCodes.Ok;
@@ -204,6 +206,11 @@ internal static class PromptScheduleCommands
         if (s.ImportedFrom is not null)
         {
             await context.Out.WriteLineAsync($"  imported from the Claude app task {s.ImportedFrom}").ConfigureAwait(false);
+        }
+
+        if (s.AllowedCommands.Count > 0)
+        {
+            await context.Out.WriteLineAsync($"  extra commands: {string.Join(", ", s.AllowedCommands)}").ConfigureAwait(false);
         }
 
         await context.Out.WriteLineAsync($"  prompt: {PromptRunRules.FirstLine(s.Prompt)}").ConfigureAwait(false);

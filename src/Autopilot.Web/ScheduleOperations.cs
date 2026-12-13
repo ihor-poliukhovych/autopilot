@@ -23,6 +23,9 @@ public sealed record PromptScheduleBody(
     public string? EventSource { get; init; }
 
     public string? EventReason { get; init; }
+
+    /// <summary>Extra shell commands only this schedule's run may use; null keeps the stored list on a change.</summary>
+    public string[]? AllowedCommands { get; init; }
 }
 
 /// <summary>The Claude app tasks the person ticked in the import checklist.</summary>
@@ -141,6 +144,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             TimeLimitMinutes = body.TimeLimitMinutes ?? PromptSchedule.DefaultTimeLimitMinutes,
             McpServers = body.McpServers ?? [],
             ExtraWriteFolders = Folders(body.ExtraWriteFolders),
+            AllowedCommands = body.AllowedCommands ?? [],
             Enabled = body.Enabled ?? false,
             Why = body.Why,
             NextStep = body.NextStep,
@@ -177,6 +181,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
             TimeLimitMinutes = body.TimeLimitMinutes ?? current.TimeLimitMinutes,
             McpServers = body.McpServers ?? current.McpServers,
             ExtraWriteFolders = body.ExtraWriteFolders is null ? current.ExtraWriteFolders : Folders(body.ExtraWriteFolders),
+            AllowedCommands = body.AllowedCommands ?? current.AllowedCommands,
         };
         await Jobs(scope).UpdateAsync(changed, ct).ConfigureAwait(false);
         return Get(scope, id);
@@ -402,6 +407,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
                 timeLimitMinutes = s.TimeLimitMinutes,
                 mcpServers = s.McpServers,
                 extraWriteFolders = s.ExtraWriteFolders,
+                allowedCommands = s.AllowedCommands,
                 enabled = s.Enabled,
                 importedFrom = s.ImportedFrom,
                 claudeAppWarning = Warning,

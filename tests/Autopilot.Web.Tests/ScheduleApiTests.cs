@@ -65,6 +65,24 @@ public sealed class ScheduleApiTests
     }
 
     [Fact]
+    public async Task Extra_commands_are_saved_kept_on_a_change_without_them_and_a_shell_operator_is_refused_naming_the_line()
+    {
+        await using var ui = await WithProjectAsync();
+        var (created, view) = await ui.PostAsync(Api, new { id = "watch", name = "Watch", prompt = "p", repeat = "daily", at = "08:00", allowedCommands = new[] { "mytool query" } });
+        Assert.Equal(HttpStatusCode.Created, created);
+        Assert.Equal(["mytool query"], view.GetProperty("allowedCommands").EnumerateArray().Select(x => x.GetString()));
+
+        // A change that does not send the list keeps it.
+        var (_, kept) = await ui.SendAsync(HttpMethod.Put, Api + "/watch", new { at = "09:00" });
+        Assert.Equal(["mytool query"], kept.GetProperty("allowedCommands").EnumerateArray().Select(x => x.GetString()));
+
+        var (status, refused) = await ui.SendAsync(HttpMethod.Put, Api + "/watch", new { allowedCommands = new[] { "mytool query", "a | b" } });
+        Assert.Equal(HttpStatusCode.BadRequest, status);
+        Assert.Contains("a | b", refused.ToString(), StringComparison.Ordinal);
+        Assert.Equal(["mytool query"], new PromptScheduleStore(ui.Workspace, "demo").Get("watch")!.AllowedCommands);
+    }
+
+    [Fact]
     public async Task A_write_without_the_request_header_is_refused_and_installs_nothing()
     {
         await using var ui = await WithProjectAsync();

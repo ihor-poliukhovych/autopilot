@@ -19,7 +19,7 @@ public sealed class AutomationsPageTests
         ] };
         export let schedules = [
           row('broken', 'Broken one', { needsLook: true, lastRun: run('failed', true), last7: ['done', 'done', 'done', 'done', 'done', 'stopped', 'failed'] }),
-          row('docs', 'Nightly docs', {}),
+          row('docs', 'Nightly docs', { allowedCommands: ['mytool query'] }),
           row('weekly', 'Weekly', { enabled: false, nextRun: null, lastRun: null, last7: ['none', 'none', 'none', 'none', 'none', 'none', 'none'], when: 'Mon 08:00' }),
         ];
         export const setRunning = on => { schedules = schedules.map(s => s.id === 'docs' ? { ...s, running: on, lastRun: run(on ? 'running' : 'done') } : s); };
@@ -30,7 +30,7 @@ public sealed class AutomationsPageTests
           return { scheduler: 'Windows Task Scheduler', timeZone: 'Europe/Warsaw', on: 2, off: 1, needsLook: 1, mcpServers: [], claudeApp, schedules };
         };
         export const post = async (url, body) => { calls.push({ method: 'POST', url, body }); return {}; };
-        export const put = async () => ({});
+        export const put = async (url, body) => { calls.push({ method: 'PUT', url, body }); return {}; };
         export const del = async () => ({});
         """;
 
@@ -190,9 +190,14 @@ public sealed class AutomationsPageTests
             await flush();
             const panel = find(view, e => has(e, 'auto-panel'))[0];
             const labels = find(panel, e => has(e, 'f')).map(e => text(e));
+            const commands = find(panel, e => e.tag === 'textarea' && e.attrs.id === 'auto-commands')[0];
+            const shownCommands = text(commands);
+            commands.value = 'mytool query\nmytool list';
+            find(panel, e => e.tag === 'button' && text(e) === 'Save')[0].listeners.click();
+            await flush();
+            const put = api.calls.filter(c => c.method === 'PUT').at(-1);
             console.log(JSON.stringify({
-              idle, whileRunning, after,
-              labels: labels.map(t => t.slice(0, 10)),
+              idle, whileRunning, after, shownCommands, putCommands: put.body.allowedCommands,              labels: labels.map(t => t.slice(0, 10)),
               buttons: find(panel, e => e.tag === 'button').map(text).filter(Boolean),
               prompt: find(panel, e => e.tag === 'textarea' && e.attrs.id === 'auto-prompt').length,
               runs: find(panel, e => has(e, 'auto-run')).length,
@@ -203,6 +208,8 @@ public sealed class AutomationsPageTests
         Assert.Equal(0, v.GetProperty("idle").GetInt32());
         Assert.Equal(1, v.GetProperty("whileRunning").GetInt32());
         Assert.Equal(0, v.GetProperty("after").GetInt32());
+        Assert.Equal("mytool query", v.GetProperty("shownCommands").GetString());
+        Assert.Equal(["mytool query", "mytool list"], v.GetProperty("putCommands").EnumerateArray().Select(x => x.GetString()));
         var labels = string.Join('|', v.GetProperty("labels").EnumerateArray().Select(x => x.GetString()!));
         foreach (var label in new[] { "Name", "Repeats", "At", "Prompt", "Model", "Stop after", "MCP serve", "Folders ou" })
         {

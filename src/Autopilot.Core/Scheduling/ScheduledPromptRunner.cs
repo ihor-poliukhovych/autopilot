@@ -260,7 +260,7 @@ public sealed class ScheduledPromptRunner(
     private AgentRunRequest Request(PromptSchedule schedule, string folder, string preface)
     {
         var hasCli = !string.IsNullOrWhiteSpace(buildFolder) && !string.IsNullOrWhiteSpace(projectKey) && !string.IsNullOrWhiteSpace(workspaceRoot);
-        var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
+        var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(schedule.AllowedCommands).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
         var servers = McpServersOf(repositoryFolder, schedule.McpServers);
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
 

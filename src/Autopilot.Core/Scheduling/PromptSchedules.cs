@@ -26,6 +26,9 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
 
     public IReadOnlyList<string> ExtraWriteFolders { get; init; } = [];
 
+    /// <summary>Extra shell commands (the prefix format of <c>roles.*.allowedCommands</c>) that only this schedule's run may use (ADR 0171).</summary>
+    public IReadOnlyList<string> AllowedCommands { get; init; } = [];
+
     public bool Enabled { get; init; }
 
     /// <summary>The Claude app task this was copied from once, or null.</summary>
@@ -209,7 +212,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     private static readonly string[] EventSources = [Sync.TaskEventNames.Sources.GitHub, Sync.TaskEventNames.Sources.AzureDevOps, Sync.TaskEventNames.Sources.Local];
 
     private const string ScheduleColumns =
-        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes, event_source, event_reason";
+        "id, name, prompt, repeat, at_time, run_date, model, time_limit_minutes, mcp_servers, extra_write_folders, enabled, imported_from, created_at, updated_at, why, next_step, event_kind, event_label, ran_at, kind, every_minutes, event_source, event_reason, allowed_commands";
 
     private const string RunColumns = "id, schedule_id, started_at, finished_at, state, summary, cost_usd, log_path, scheduled";
 
@@ -229,6 +232,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("prompt_schedules", "every_minutes", "INTEGER NULL"),
         ("prompt_schedules", "event_source", "TEXT NULL"),
         ("prompt_schedules", "event_reason", "TEXT NULL"),
+        ("prompt_schedules", "allowed_commands", "TEXT NULL"),
     ];
 
     private const string CreateTables = """
@@ -344,8 +348,10 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             }
         }
 
+        var commands = CleanCommands(schedule.AllowedCommands);
         return schedule with
         {
+            AllowedCommands = commands,
             At = at,
             Repeat = repeat,
             Date = date,
@@ -356,6 +362,41 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             EventSource = isEvent ? Blank(schedule.EventSource)?.ToLowerInvariant() : null,
             EventReason = isEvent ? Blank(schedule.EventReason) : null,
         };
+    }
+
+    /// <summary>
+    /// Trims the lines and refuses a line with a shell operator (by the rules of the shell check of a run) or an
+    /// <c>autopilot</c> command: the autopilot commands of a scheduled run are fixed (D-073, ADR 0057). The message names the line.
+    /// </summary>
+    private static string[] CleanCommands(IReadOnlyList<string>? lines)
+    {
+        var result = new List<string>();
+        foreach (var raw in lines ?? [])
+        {
+            var line = raw?.Trim() ?? string.Empty;
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            if (line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0].Equals("autopilot", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new WorkspaceException($"The allowed command \"{line}\" is refused: a scheduled run may call only its fixed autopilot commands, and one that starts a pool, merges, deletes or changes settings never.");
+            }
+
+            var decision = Policy.ToolPolicyEvaluator.EvaluateShellCommand(line, [line], []);
+            if (!decision.Allowed)
+            {
+                throw new WorkspaceException($"The allowed command \"{line}\" is refused: {decision.Reason}.");
+            }
+
+            if (!result.Contains(line, StringComparer.Ordinal))
+            {
+                result.Add(line);
+            }
+        }
+
+        return [.. result];
     }
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
@@ -370,7 +411,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         try
         {
             Db.Execute(connection,
-                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every, $esource, $ereason)",
+                $"INSERT INTO prompt_schedules (project_key, {ScheduleColumns}) VALUES ($k, $id, $name, $prompt, $repeat, $at, $date, $model, $limit, $mcp, $folders, $on, $from, $created, $updated, $why, $next, $ekind, $elabel, $ran, $kind, $every, $esource, $ereason, $cmds)",
                 Parameters(valid));
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 19)
@@ -390,7 +431,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         using var connection = Open();
         Db.Execute(connection,
             "UPDATE prompt_schedules SET name = $name, prompt = $prompt, repeat = $repeat, at_time = $at, run_date = $date, model = $model, time_limit_minutes = $limit, "
-            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every, event_source = $esource, event_reason = $ereason "
+            + "mcp_servers = $mcp, extra_write_folders = $folders, enabled = $on, updated_at = $updated, why = $why, next_step = $next, event_kind = $ekind, event_label = $elabel, every_minutes = $every, event_source = $esource, event_reason = $ereason, allowed_commands = $cmds "
             + "WHERE project_key = $k AND id = $id",
             Parameters(valid));
         return valid;
@@ -528,6 +569,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         ("$created", Db.Stamp(s.CreatedAt)), ("$updated", Db.Stamp(s.UpdatedAt)),
         ("$why", s.Why), ("$next", s.NextStep), ("$ekind", s.EventKind), ("$elabel", s.EventLabel), ("$ran", s.RanAt is { } ran ? Db.Stamp(ran) : null),
         ("$kind", s.Kind), ("$every", s.EveryMinutes), ("$esource", s.EventSource), ("$ereason", s.EventReason),
+        ("$cmds", JsonSerializer.Serialize(s.AllowedCommands)),
     ];
 
     private SqliteConnection Open()
@@ -575,6 +617,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
         EveryMinutes = r.IsDBNull(20) ? null : r.GetInt32(20),
         EventSource = Db.StringOrNull(r, 21),
         EventReason = Db.StringOrNull(r, 22),
+        AllowedCommands = Db.StringOrNull(r, 23) is { } commands ? JsonSerializer.Deserialize<string[]>(commands) ?? [] : [],
     };
 
     private static PromptRun ReadRun(SqliteDataReader r) => new(r.GetString(1), r.GetInt64(0), Db.ParseStamp(r.GetString(2)), r.GetString(4), r.GetInt32(8) != 0)

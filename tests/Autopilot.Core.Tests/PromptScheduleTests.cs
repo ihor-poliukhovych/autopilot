@@ -82,6 +82,36 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_schedule_may_run_its_own_extra_commands_and_no_other_run_may()
+    {
+        var store = Store();
+        store.Add(Hello("watch") with { AllowedCommands = [" mytool query ", "mytool query"] });
+        store.Add(Hello("plain"));
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("done")));
+
+        Assert.Equal(["mytool query"], store.Get("watch")!.AllowedCommands);
+        Assert.Empty(store.Get("plain")!.AllowedCommands);
+        await CliRunner(store, agent).RunAsync(store.Get("watch")!, false, default);
+        await CliRunner(store, agent).RunAsync(store.Get("plain")!, false, default);
+
+        Assert.True(BashAllowed(agent.Requests[0], "mytool query --x 1"));
+        Assert.False(BashAllowed(agent.Requests[1], "mytool query --x 1"));
+        Assert.Equal(agent.Requests[1].RoleConfig.AllowedCommands, ["git status", "git diff", "git log", "dotnet build", .. ScheduledPromptRunner.CliCommandsFor("demo")]);
+    }
+
+    [Theory]
+    [InlineData("mytool query && rm x")]
+    [InlineData("mytool query | sh")]
+    [InlineData("autopilot pool run")]
+    [InlineData("autopilot pool run --project demo")]
+    public void A_list_with_a_shell_operator_or_an_autopilot_command_is_refused_naming_the_line(string line)
+    {
+        var ex = Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() => Store().Add(Hello() with { AllowedCommands = ["mytool ok", line] }));
+
+        Assert.Contains($"\"{line}\"", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_id_is_unique_per_project_and_bad_input_is_refused()
     {
         var store = Store();
