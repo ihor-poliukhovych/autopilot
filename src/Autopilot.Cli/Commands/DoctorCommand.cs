@@ -1145,6 +1145,7 @@ public static partial class DoctorCommand
                 {
                     AzureDevOpsCheckStatus.Ok => CheckStatus.Ok,
                     AzureDevOpsCheckStatus.Fail => CheckStatus.Fail,
+                    AzureDevOpsCheckStatus.Warn => CheckStatus.Warn,
                     _ => CheckStatus.Skip,
                 },
                 $"{Name}: {c.Name}",

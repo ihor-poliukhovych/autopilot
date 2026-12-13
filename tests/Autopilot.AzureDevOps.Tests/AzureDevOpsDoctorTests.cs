@@ -97,6 +97,51 @@ public class AzureDevOpsDoctorTests
         Assert.Contains("lock this person out", failed.Fix, StringComparison.Ordinal);
     }
 
+    private static Task<IReadOnlyList<AzureDevOpsCheck>> RunWithQuery(string query, string descriptor) =>
+        new AzureDevOpsDoctor(Ado.Client(Healthy(connectionJson: Connection(descriptor, "Agent Bot")), []), new AzureDevOpsSettings
+        {
+            OrganizationUrl = new Uri(Ado.Org),
+            Project = Ado.Project,
+            Repository = Ado.Repo,
+            Query = query,
+        }, "main").RunAsync(default);
+
+    [Fact]
+    public async Task A_query_with_at_me_warns_when_the_signed_in_account_is_a_service_principal()
+    {
+        // Issue 522: the publisher's own sign-in also reads the work items, so @Me meant the agent and the list was empty.
+        var checks = await RunWithQuery("SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me", "aadsp.agent");
+
+        var warning = Assert.Single(checks, c => c.Status == AzureDevOpsCheckStatus.Warn);
+        Assert.Equal("Work item query identity", warning.Name);
+        Assert.Contains("@Me", warning.Detail, StringComparison.Ordinal);
+        Assert.Contains("Agent Bot (pat@example.org)", warning.Detail, StringComparison.Ordinal);
+        Assert.Contains("reads the work items", warning.Fix, StringComparison.Ordinal);
+        Assert.DoesNotContain(checks, c => c.Status == AzureDevOpsCheckStatus.Fail);
+    }
+
+    [Theory]
+    [InlineData("aad.person", "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me")]
+    [InlineData("aadsp.agent", "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = 'pat@example.org'")]
+    public async Task No_at_me_warning_for_a_person_or_for_a_query_without_at_me(string descriptor, string query)
+    {
+        var checks = await RunWithQuery(query, descriptor);
+
+        Assert.DoesNotContain(checks, c => c.Status == AzureDevOpsCheckStatus.Warn);
+    }
+
+    [Fact]
+    public async Task The_fix_of_the_forbidden_right_checks_says_the_identity_also_reads_the_work_items()
+    {
+        var granted = new HashSet<int>(Required) { GitRepositoryPermissions.ForcePush };
+
+        var checks = await Run(Healthy(granted, connectionJson: Connection("aad.person")));
+
+        var failed = Assert.Single(checks, c => c.Status == AzureDevOpsCheckStatus.Fail);
+        Assert.Contains("also reads the work items", failed.Fix, StringComparison.Ordinal);
+        Assert.Contains("@Me", failed.Fix, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task For_a_service_principal_the_advice_stays_set_to_deny()
     {
