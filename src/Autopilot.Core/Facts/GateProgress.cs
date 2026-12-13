@@ -7,7 +7,7 @@ namespace Autopilot.Core.Facts;
 /// and the end of each command, and the step a slot shows in <c>pool status</c>. The gate sets it for the task it
 /// runs (<see cref="Begin"/>) and <see cref="GateFactsCollector"/> reads it, so the facts collector keeps its interface.
 /// </summary>
-public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null, Action<string, bool>? reportCheck = null)
+public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> reportStep, TimeProvider? clock = null, Action<string, bool>? reportCheck = null, Action<string>? reportCheckStart = null)
 {
     private static readonly AsyncLocal<GateProgress?> Scope = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -39,6 +39,9 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
         Write($"{Stamp(now)} {label} {step} {outcome} after {Minutes(now - started)} min");
         reportStep(null);
     }
+
+    /// <summary>A check of the gate starts (<see cref="GateCheckLog"/>).</summary>
+    public void CheckStarted(string name) => reportCheckStart?.Invoke(name);
 
     /// <summary>A check of the gate has its result (<see cref="GateCheckLog"/>).</summary>
     public void Check(string name, bool passed) => reportCheck?.Invoke(name, passed);

@@ -65,7 +65,7 @@ labels. The current chip pulses; while one is current the panel refreshes every 
 - **Review rounds**: one round is one "Review" chip. Two or more are groups "Round N" (`group`, `verdict`), each with
   the fix round after it; only the latest is open. Attempts of Build are groups "Attempt N" around them.
 - **Gate checks** (`rules`): each chip's hover lists the rules of docs/GATE.md it covers; a failed one names the failed
-  rule, from `gate-checks.txt` of the run folder.
+  rule, from `gate-checks.txt` of the run folder. The gate writes `Check=running` when a check starts and its result when it ends: a check shows as running only between the two, and the gate stays the current step between its checks.
 
 ## Answering a question in the panel
 

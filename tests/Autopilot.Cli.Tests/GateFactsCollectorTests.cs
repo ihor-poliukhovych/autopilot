@@ -147,6 +147,35 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
+    public async Task Tells_the_progress_when_the_builds_and_tests_checks_of_the_branch_start_not_those_of_the_base()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        File.WriteAllText(Path.Combine(agentWorktree, "result.trx"), Trx(5, 0));
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "change");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+        var started = new List<string>();
+        var ended = new List<string>();
+
+        using (GateProgress.Begin(new GateProgress(_ => { }, _ => { }, reportCheck: (check, _) => ended.Add(check), reportCheckStart: started.Add)))
+        {
+            await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+        }
+
+        Assert.Equal(["Builds", "Tests pass"], started);
+        Assert.Equal(["Builds", "Tests pass"], ended);
+    }
+
+    [Fact]
     public async Task Runs_without_progress_when_none_is_in_scope()
     {
         using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));

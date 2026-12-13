@@ -138,7 +138,7 @@ public static class PipelineLiveSteps
     /// listed when <paramref name="labels"/> are given: its two chips read the verified labels, and the card holds them.
     /// </summary>
     public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null,
-        IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? gateChecks = null)
+        IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? gateChecks = null, IReadOnlySet<string>? gateRunning = null)
     {
         shape ??= PipelineShape.Legacy;
         // Test-first when the pipeline is full and Red test was not skipped, or when a Red test ran anyway.
@@ -303,8 +303,9 @@ public static class PipelineLiveSteps
             });
         }
 
-        ShowGateChecks(chips[Approve], [.. DefaultsOf(Approve, shape, byPool)], gateChecks,
-            fixRunning: ordered.Any(r => r.Running && r.Role is not (AgentRunRoles.Approve or AgentRunRoles.ApproveWait)));
+        var gateLive = chips[Approve].Any(c => Base(c.Name) == "Gate" && c.State == DotState.Current);
+        var fixRunningNow = ordered.Any(r => r.Running && r.Role is not (AgentRunRoles.Approve or AgentRunRoles.ApproveWait));
+        ShowGateChecks(chips[Approve], [.. DefaultsOf(Approve, shape, byPool)], gateChecks, gateRunning, fixRunningNow);
 
         // What comes next stays pending, so the person sees the rest of the way. The pending chips belong to the last attempt:
         // a new attempt starts again at the first Build chip, so the chips of an earlier attempt do not count here.
@@ -362,6 +363,8 @@ public static class PipelineLiveSteps
 
         string? StateFor(string stage) =>
             chips[stage].Any(c => c.State == DotState.Current) ? DotState.Current
+            // The gate runs, and none of its checks does just now (the base is built and tested between the branch's checks): it is still the current step.
+            : stage == Approve && gateLive && !fixRunningNow ? DotState.Current
             : stage is Build or Approve && Failed(stage) ? DotState.Problem
             : Latest(stage).LastOrDefault(c => c.State != DotState.Pending)?.State == DotState.Stopped ? DotState.Stopped
             : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
@@ -425,11 +428,11 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>
-    /// A gate that runs shows its checks instead of one "Gate" row (#488): a check the gate has reported is passed or failed, the
-    /// first one it has not is the one running, the rest wait. A gate that failed shows the same rows when a check of theirs failed;
+    /// A gate that runs shows its checks instead of one "Gate" row (#488): a check the gate has reported is passed or failed, a
+    /// check that started and has no result is the one running, the rest wait. A gate that failed shows the same rows when a check of theirs failed;
     /// a rejection for another reason keeps the "Gate" row with its note. A failed check names the rule that failed.
     /// </summary>
-    private static void ShowGateChecks(List<PipelineSubStep> list, List<string> checks, IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? reported, bool fixRunning)
+    private static void ShowGateChecks(List<PipelineSubStep> list, List<string> checks, IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? reported, IReadOnlySet<string>? started, bool fixRunning)
     {
         var at = list.FindLastIndex(c => Base(c.Name) == "Gate");
         if (at < 0)
@@ -445,13 +448,15 @@ public static class PipelineLiveSteps
             return;
         }
 
-        var next = running && !fixRunning ? checks.FirstOrDefault(c => Of(c) is null) : null;
+        // The checks write a line as each starts and ends (#582): with start lines, only a started check with no result runs and
+        // the others wait. A file with none (an older build) has the first check with no result run, as it did.
+        bool Runs(string check) => started is null ? check == checks.FirstOrDefault(c => Of(c) is null) : Of(check) is null && started.Contains(check);
         var firstFailed = checks.FirstOrDefault(c => Of(c)?.Passed == false);
         list.RemoveAt(at);
         list.InsertRange(at, checks.Select(check =>
         {
             var result = Of(check);
-            var state = result is not null ? result.Passed ? DotState.Done : DotState.Problem : check == next ? DotState.Current : DotState.Pending;
+            var state = result is not null ? result.Passed ? DotState.Done : DotState.Problem : running && !fixRunning && Runs(check) ? DotState.Current : DotState.Pending;
             var rules = result is { Passed: false, FailedRules.Count: > 0 } ? result.FailedRules : null;
             var chip = Planned(check, state) with
             {
@@ -515,7 +520,7 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
-    public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current) || s.Id == Intake && s.State == DotState.Current);
+    public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current) || s.Id is Intake or Approve && s.State == DotState.Current);
 
     /// <summary>The step id of a stored role (triage: intake, implementer and reviewer: build, gate: approve); null for one without a step.</summary>
     public static string? StageOfRole(string role) => StageOf(role);

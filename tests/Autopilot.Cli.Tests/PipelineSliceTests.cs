@@ -563,6 +563,38 @@ public sealed partial class PipelineSliceTests
         Assert.Equal(!fromGreen && !dropGreen, log.ToString().Contains("no check failed after the green commit", StringComparison.Ordinal));
     }
 
+    // Issue 582: red-commit.txt belongs to one attempt. The retry reads the rejected run's red commit to choose its start, then
+    // the file is the retry's own: empty until a check fails on the retry's head.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_retry_does_not_keep_the_red_commit_of_the_rejected_run_and_writes_its_own_when_a_check_fails(bool failsAgain)
+    {
+        using var repo = await ProjectAsync();
+        var world = new World { FailTestsAtSlice = 3 };
+        var pipeline = Pipeline(repo, world, new StringWriter());
+        Assert.True(Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None)).Succeeded);
+        Assert.Equal(ImplementOutcome.Rejected, (await pipeline.ImplementAsync("001", CancellationToken.None)).Outcome);
+        var red = Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.RedCommitFileName);
+        var rejected = (await File.ReadAllTextAsync(red)).Trim();
+        await repo.GitAsync("branch", "-m", "autopilot/001", "autopilot/001-attempt-1");
+        world.FailTestsAtSlice = failsAgain ? 3 : 0;
+
+        var retried = await Pipeline(repo, world, new StringWriter()).ImplementAsync("001", CancellationToken.None);
+
+        if (!failsAgain)
+        {
+            Assert.Equal(ImplementOutcome.Published, retried.Outcome);
+            Assert.False(File.Exists(red));
+            return;
+        }
+
+        Assert.Equal(ImplementOutcome.Rejected, retried.Outcome);
+        var current = (await File.ReadAllTextAsync(red)).Trim();
+        Assert.Equal((await repo.GitAsync("rev-parse", "autopilot/001")).Trim(), current);
+        Assert.NotEqual(rejected, current);
+    }
+
     // Task 628: the pool runs the build and the tests when a slice ends; a failure gives the agent its output and one more round.
     [Theory]
     [InlineData(true, "error CS1002: ; expected")]

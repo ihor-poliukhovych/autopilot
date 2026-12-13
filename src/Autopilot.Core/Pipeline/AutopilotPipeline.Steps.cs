@@ -981,7 +981,8 @@ public sealed partial class AutopilotPipeline
                         // The run folder shows what the gate does while it runs, and the slot shows the command and its minutes (task 919).
                         var progressFile = Path.Combine(run.RunFolder, GateProgressFile);
                         var progress = new Facts.GateProgress(line => File.AppendAllText(progressFile, line + Environment.NewLine), note => p.ReportGateStep(id, note),
-                            reportCheck: (check, ok) => Facts.GateCheckLog.Add(run.RunFolder, check, ok));
+                            reportCheck: (check, ok) => Facts.GateCheckLog.Add(run.RunFolder, check, ok),
+                            reportCheckStart: check => Facts.GateCheckLog.Start(run.RunFolder, check));
                         progress.Note($"gate started on {headCommit[..Math.Min(12, headCommit.Length)]}");
                         try
                         {
@@ -1131,7 +1132,16 @@ public sealed partial class AutopilotPipeline
         private static void RecordGateChecks(string runFolder, GateInput input, GateDecision decision, bool security)
         {
             string[] Failed(Func<string, bool> rule) => [.. decision.Findings.Select(f => f.RuleId).Where(rule)];
-            void Record(string check, string[] rules, bool passed = true) => Facts.GateCheckLog.Add(runFolder, check, passed && rules.Length == 0, rules);
+            void Record(string check, string[] rules, bool passed = true)
+            {
+                // Builds and Tests pass were reported live by the commands; the others start and end in the same breath.
+                if (check is not (Facts.GateCheckLog.Builds or Facts.GateCheckLog.Tests))
+                {
+                    Facts.GateCheckLog.Start(runFolder, check);
+                }
+
+                Facts.GateCheckLog.Add(runFolder, check, passed && rules.Length == 0, rules);
+            }
             var built = input.Tests.NotRun is null;
             var build = Failed(r => r == "tests.build");
             if (built)

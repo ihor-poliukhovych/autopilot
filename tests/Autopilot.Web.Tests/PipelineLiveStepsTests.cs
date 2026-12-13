@@ -767,6 +767,59 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
+    public void Issue_582_a_gate_check_runs_only_between_its_start_and_its_result_and_the_gate_stays_current_between_checks()
+    {
+        var gate = Run(5, AgentRunRoles.Approve, 10, ok: null);
+        var passed = new GateCheckResult(true, []);
+        var checks = new Dictionary<string, GateCheckResult> { ["Builds"] = passed, ["Tests pass"] = passed };
+        PipelineStage Gate(IReadOnlySet<string>? running, out IReadOnlyList<PipelineStage> all)
+        {
+            all = PipelineLiveSteps.StagesOf([Run(1, AgentRunRoles.Builder, 0, 1), gate], null, shape: FullShape, byPool: true, gateChecks: checks, gateRunning: running);
+            return all.Single(s => s.Id == "approve");
+        }
+
+        // The base is built and tested after the branch's checks: nothing runs, and Scope is not shown as running.
+        var between = Gate(new HashSet<string>(), out var live);
+        Assert.Equal(["Builds:done", "Tests pass:done", "Scope:pending", "Security:pending", "Evidence:pending"], Chips(between));
+        Assert.Equal("current", between.State);
+        Assert.True(PipelineLiveSteps.IsLive(live));
+
+        Assert.Equal(["Builds:done", "Tests pass:done", "Scope:current", "Security:pending", "Evidence:pending"], Chips(Gate(new HashSet<string> { "Scope" }, out _)));
+
+        // A file with no start line (an older build) keeps the first check with no result as the running one.
+        Assert.Equal(["Builds:done", "Tests pass:done", "Scope:current", "Security:pending", "Evidence:pending"], Chips(Gate(null, out _)));
+    }
+
+    [Fact]
+    public void Issue_582_the_start_of_a_check_is_a_line_the_panel_reads_until_its_result_comes()
+    {
+        var folder = Directory.CreateTempSubdirectory("gate-checks-").FullName;
+        try
+        {
+            Assert.Null(GateCheckLog.ReadRunning(folder));
+            GateCheckLog.Add(folder, "Builds", true);
+            Assert.Null(GateCheckLog.ReadRunning(folder));
+
+            GateCheckLog.Start(folder, "Tests pass");
+            Assert.Equal(["Tests pass"], GateCheckLog.ReadRunning(folder));
+            Assert.DoesNotContain("Tests pass", GateCheckLog.Read(folder).Keys);
+
+            GateCheckLog.Add(folder, "Tests pass", true);
+            Assert.Empty(GateCheckLog.ReadRunning(folder)!);
+            Assert.True(GateCheckLog.Read(folder)["Tests pass"].Passed);
+
+            // The next gate round forgets both.
+            GateCheckLog.Start(folder, "Scope");
+            GateCheckLog.Reset(folder);
+            Assert.Null(GateCheckLog.ReadRunning(folder));
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    [Fact]
     public void Task_1010_the_merge_rows_keep_their_order_and_turn_one_at_a_time()
     {
         AgentRunRecord[] Runs(bool? merge, bool? recheck = null, bool rechecking = false) => merge is null

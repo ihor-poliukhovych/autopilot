@@ -2,8 +2,8 @@ namespace Autopilot.Core.Facts;
 
 /// <summary>
 /// The result of each check of the merge gate of a run, in <c>gate-checks.txt</c> of the run folder: one line per report,
-/// "Check=passed" or "Check=failed rule,rule", the last one of a check wins. The pipeline page reads it while the gate runs
-/// (#488). The checks are the rule families of docs/GATE.md (ADR 0158).
+/// "Check=running" when the check starts, then "Check=passed" or "Check=failed rule,rule" when it ends, the last one of a check
+/// wins. The pipeline page reads it while the gate runs (#488, #582): a check shows as running only between its two lines. The checks are the rule families of docs/GATE.md (ADR 0158).
 /// </summary>
 public static class GateCheckLog
 {
@@ -22,6 +22,10 @@ public static class GateCheckLog
 
     /// <summary>A new gate round starts: the results of the round before no longer hold.</summary>
     public static void Reset(string runFolder) => Try(() => File.Delete(Path.Combine(runFolder, FileName)));
+
+    /// <summary>A check starts: the page shows it as running until its result is stored.</summary>
+    public static void Start(string runFolder, string check) =>
+        Try(() => File.AppendAllText(Path.Combine(runFolder, FileName), $"{check}=running\n"));
 
     /// <summary>Stores one result; a failed check names the rules that failed.</summary>
     public static void Add(string runFolder, string check, bool passed, IEnumerable<string>? failedRules = null)
@@ -76,6 +80,44 @@ public static class GateCheckLog
             }
         });
         return checks;
+    }
+
+    /// <summary>
+    /// The checks that started and have no result yet, by the last line of each. Null when the file holds no start line (a file of an
+    /// older build, or none): the page then takes the first check with no result as the one that runs, as it did before #582.
+    /// </summary>
+    public static IReadOnlySet<string>? ReadRunning(string runFolder)
+    {
+        HashSet<string>? running = null;
+        Try(() =>
+        {
+            var path = Path.Combine(runFolder, FileName);
+            if (!File.Exists(path))
+            {
+                return;
+            }
+
+            using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
+            var last = new Dictionary<string, string>(StringComparer.Ordinal);
+            var started = false;
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Split('=', 2) is not [var name, var text])
+                {
+                    continue;
+                }
+
+                var word = text.Split(' ', 2)[0];
+                started |= word == "running";
+                if (word is "running" or "passed" or "failed")
+                {
+                    last[Older.GetValueOrDefault(name, name)] = word;
+                }
+            }
+
+            running = started ? [.. last.Where(c => c.Value == "running").Select(c => c.Key)] : null;
+        });
+        return running;
     }
 
     // The page only shows these: a file that cannot be written or read never stops a gate.

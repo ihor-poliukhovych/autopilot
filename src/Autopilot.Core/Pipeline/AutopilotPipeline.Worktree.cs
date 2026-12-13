@@ -41,6 +41,7 @@ public sealed partial class AutopilotPipeline
             // unchanged as a reference and the new attempt starts from the base branch.
             saved = null;
             DeleteIfExists(Path.Combine(runFolder, GreenCommitFileName));
+            DeleteIfExists(Path.Combine(runFolder, RedCommitFileName));
             var latest = 0;
             while (await _git.BranchExistsAsync($"{branch}-attempt-{latest + 1}", ct).ConfigureAwait(false))
             {
@@ -65,6 +66,8 @@ public sealed partial class AutopilotPipeline
                 var kept = $"{branch}-attempt-{attempt}";
                 // The new attempt starts from the last green commit of the kept branch (not from its broken head, and not from base).
                 var (start, fromGreen) = await ChooseContinueStartAsync(id, kept, runFolder, ct).ConfigureAwait(false);
+                // The red commit named the rejected run's head and has served: this attempt writes its own when a check fails on its head (ADR 0168).
+                DeleteIfExists(Path.Combine(runFolder, RedCommitFileName));
 
                 // ADR 0086: a kept branch that changed files outside the task's paths is not merged with the base: it is rebuilt.
                 if (delta is null
@@ -139,6 +142,8 @@ public sealed partial class AutopilotPipeline
             saved = null;
         }
 
+        // A clean start has no failed head yet: the red commit of an earlier attempt is not this attempt's.
+        DeleteIfExists(Path.Combine(runFolder, RedCommitFileName));
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
