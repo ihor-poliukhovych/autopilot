@@ -300,6 +300,17 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
+    public void A_task_that_runs_again_does_not_keep_the_last_activity_of_the_run_before()
+    {
+        var meta = new List<PipelineMetaPart> { new("Active"), new("2 events"), new("last activity 2026-12-13 09:00 UTC") };
+        var detail = new PipelineDetail(meta, "–", "–");
+        var slot = new Autopilot.Core.Pool.PoolSlot("7", "running", null, new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero));
+
+        Assert.Equal(["Active", "2 events", "running since 2026-12-13 10:00 UTC"], PipelineSteps.WhileRunning(detail, slot)!.Meta.Select(m => m.Text));
+        Assert.Equal(["Active", "2 events"], PipelineSteps.WhileRunning(detail, null)!.Meta.Select(m => m.Text));
+    }
+
+    [Fact]
     public void Card_of_an_entry_carries_dots_flag_release_and_action()
     {
         var entry = new WorkItemListEntry("7", "T", null, "Active", null, null, null, false, null, ["release:2.0"]);

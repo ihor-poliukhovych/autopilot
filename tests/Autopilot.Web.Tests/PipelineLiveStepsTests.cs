@@ -619,6 +619,31 @@ public sealed class PipelineLiveStepsTests
     }
 
     [Fact]
+    public void Task_1043_a_retry_that_has_stored_nothing_yet_starts_from_a_clean_attempt()
+    {
+        // The run before was rejected at the green test; the pool began a new run after it ended and has stored no step yet.
+        var before = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1), Run(3, AgentRunRoles.GreenTest, 4, ok: false) };
+
+        var build = ByStep(PipelineLiveSteps.StagesOf(before, Slot("build", 61) with { Since = T0.AddMinutes(60) }, shape: FullShape, byPool: true))["Build"];
+
+        var now = build.SubSteps.Where(c => c.Attempt == 2).Select(c => $"{c.Name}:{c.State}").ToArray();
+        Assert.Equal(["Red test:current", "Fix:pending", "Green test:pending", "Review:pending"], now);
+        Assert.Equal("current", build.State);
+        Assert.Equal(["Red test:done", "Fix:done", "Green test:problem"], build.SubSteps.Where(c => c.Attempt == 1 && c.State != "pending").Select(c => $"{c.Name}:{c.State}"));
+    }
+
+    [Fact]
+    public void Task_1043_Merge_stays_current_between_the_published_draft_and_its_record()
+    {
+        var runs = new[] { Run(1, AgentRunRoles.Builder, 0, 1), Run(2, AgentRunRoles.Approve, 3), Run(3, AgentRunRoles.DraftPr, 6) };
+
+        var merge = ByStep(PipelineLiveSteps.StagesOf(runs, null))["Merge"];
+
+        Assert.Equal("current", merge.State);
+        Assert.Equal("done", merge.SubSteps.Single(c => c.Name == "Draft PR").State);
+    }
+
+    [Fact]
     public void Task_1010_a_gate_that_runs_shows_its_checks_and_no_Gate_row()
     {
         var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1), Run(3, AgentRunRoles.GreenTest, 4), Run(4, AgentRunRoles.Reviewer, 6, 1) };
