@@ -139,8 +139,18 @@ public static class PipelineCommands
         {
             var exit = await WithPipelineAsync(target, source, jobContext, ct, async pipeline =>
             {
-                var results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
-                await PrintTriageAsync(log, results).ConfigureAwait(false);
+                // A usage limit parks the job until the reset and runs the triage again; it does not fail the job.
+                IReadOnlyList<TriageItemResult> results = [];
+                await UsageLimitParking.RunAsync(async () =>
+                {
+                    results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
+                    await PrintTriageAsync(log, results).ConfigureAwait(false);
+                    return results.Where(r => !r.Succeeded).Select(r => r.Error ?? string.Empty).ToList();
+                }, text =>
+                {
+                    jobs.SetStep(jobId, text);
+                    log.WriteLine($"{text}. The job waits and runs the triage again then.");
+                }, wait => Task.Delay(wait, ct), TimeProvider.System, TimeZoneInfo.Local).ConfigureAwait(false);
                 var errors = results.Where(r => !r.Succeeded).Select(r => r.Error).ToList();
                 if (itemId is not null && errors.Count > 0 && errors.All(e => e is not null && e.Contains(LockHeldText, StringComparison.Ordinal)))
                 {
