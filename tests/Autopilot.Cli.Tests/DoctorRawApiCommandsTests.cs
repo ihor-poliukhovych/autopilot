@@ -114,6 +114,35 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
+    public async Task The_mcp_check_warns_about_a_listed_server_missing_from_the_file_and_one_that_does_not_start()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "logs-server" }, "broken": { "command": "broken-server" } } }""");
+            var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
+            AutopilotConfig Listing(params string[] names) => new() { Mcp = [.. names.Select(n => new McpServerAccess { Server = n, Tools = tools })] };
+            Task<string?> Probe(Autopilot.Core.McpServerSpec spec, CancellationToken _) =>
+                Task.FromResult<string?>(spec.Command == "broken-server" ? "it ended at once with exit code 1" : null);
+
+            Assert.Null(await DoctorCommand.McpServersCheckAsync(root, new AutopilotConfig(), CancellationToken.None, Probe));
+            var ok = await DoctorCommand.McpServersCheckAsync(root, Listing("logs"), CancellationToken.None, Probe);
+            var warn = await DoctorCommand.McpServersCheckAsync(root, Listing("logs", "broken", "gone"), CancellationToken.None, Probe);
+
+            Assert.Equal(CheckStatus.Ok, ok!.Status);
+            Assert.Equal(CheckStatus.Warn, warn!.Status);
+            Assert.Contains("\"gone\" is not in .mcp.json", warn.Detail, StringComparison.Ordinal);
+            Assert.Contains("\"broken\" does not start: it ended at once with exit code 1", warn.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("\"logs\"", warn.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Target_branches_are_the_unshipped_releases_and_the_final_pull_request_target()
     {
         var config = new AutopilotConfig

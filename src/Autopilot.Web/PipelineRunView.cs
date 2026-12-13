@@ -52,7 +52,7 @@ public static class PipelineRunView
     /// newest stage is last. A step that ended without success is a problem line; a skipped one is not; a running step has no end yet.
     /// </summary>
     public static IReadOnlyList<PipelineLogGroup> LogOf(IReadOnlyList<AgentRunRecord> runs, IReadOnlyDictionary<long, string>? logDirs = null,
-        Autopilot.Core.Pool.PoolPause? pause = null, TimeZoneInfo? zone = null)
+        Autopilot.Core.Pool.PoolPause? pause = null, TimeZoneInfo? zone = null, string? runFolder = null)
     {
         var groups = new List<(string Stage, List<AgentRunRecord> Runs)>();
         foreach (var run in runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Id))
@@ -69,7 +69,7 @@ public static class PipelineRunView
         return groups.Select(g =>
         {
             var to = g.Runs.Any(r => r.Running) ? null : g.Runs.Max(r => r.EndedAt);
-            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(r => Line(r, logDirs is not null && logDirs.TryGetValue(r.Id, out var dir) ? dir : null, pause, zone ?? TimeZoneInfo.Local)).ToList());
+            return new PipelineLogGroup(g.Stage, Stamp(g.Runs[0].StartedAt), to is { } end ? Stamp(end) : null, g.Runs.Select(r => Line(r, logDirs is not null && logDirs.TryGetValue(r.Id, out var dir) ? dir : null, pause, zone ?? TimeZoneInfo.Local, runFolder)).ToList());
         }).ToList();
     }
 
@@ -138,7 +138,7 @@ public static class PipelineRunView
             gateChecks: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.Read(runFolder),
             gateRunning: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.ReadRunning(runFolder));
         var logDirs = runFolder is null ? null : StepLogs.Map(runFolder, taskId, runs);
-        return new PipelineRunSteps(LogOf(runs, logDirs, pause), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
+        return new PipelineRunSteps(LogOf(runs, logDirs, pause, runFolder: runFolder), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
     }
 
     public const string DefaultModel = "default";
@@ -220,7 +220,7 @@ public static class PipelineRunView
             ?? (pause is { IsUsageLimit: true } && pause.CreatedAt >= run.StartedAt && pause.CreatedAt <= ended.AddMinutes(5) ? pause.RetryAt : null);
     }
 
-    private static PipelineLogLine Line(AgentRunRecord run, string? logDir, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone)
+    private static PipelineLogLine Line(AgentRunRecord run, string? logDir, Autopilot.Core.Pool.PoolPause? pause, TimeZoneInfo zone, string? runFolder = null)
     {
         var paused = run.StoppedByUsageLimit;
         var state = run.Running ? "running" : run.Stopped ? DotState.Stopped : run.Skipped ? DotState.Skipped : run.Succeeded == true ? "done" : paused ? DotState.Paused : "failed";
@@ -249,6 +249,13 @@ public static class PipelineRunView
         if (run.SignIn is { Length: > 0 } signIn)
         {
             parts.Add($"sign-in {signIn}");
+        }
+
+        // The project's MCP servers and tools the run was given (ADR 0174), from its run folder.
+        if (runFolder is not null && logDir is not null
+            && Autopilot.Core.Mcp.ProjectMcpAccess.Summary(Path.Combine(runFolder, Path.GetFileName(logDir))) is { } mcp)
+        {
+            parts.Add(mcp);
         }
 
         if (!paused && !string.IsNullOrWhiteSpace(run.Error))

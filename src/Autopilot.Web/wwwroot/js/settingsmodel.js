@@ -31,6 +31,9 @@ export const SECTIONS = [
       'implementer.allowedCommands', 'reviewer.allowedCommands', 'maxFilesChanged', 'maxSourceLinesChanged', 'gatePreset', 'requireTestChange'] },
   { id: 'context', title: 'Context and skills', sentence: 'The documents and repository agent files the agent may read before it works.',
     steps: [], fields: ['repoAssets', 'repoAssetFiles', 'kb.storage'], required: [] },
+  // The project's MCP servers and the tools per step (ADR 0174): one draft field, `mcp`, built by mcpsettings.js.
+  { id: 'mcp', title: 'MCP servers', sentence: 'The servers of the project\'s .mcp.json its agents may use, and the exact tools each step may call.',
+    steps: [], fields: ['mcp'], required: [] },
   // The Claude Code account and sign-ins are read from the server (claudeaccount.js, signins.js): no draft fields here.
   { id: 'signin', title: 'Claude sign-in', sentence: 'The Claude Code account the agents use, and its sign-ins. Sign in again at any time.',
     steps: [], fields: [], required: [], signIn: true },

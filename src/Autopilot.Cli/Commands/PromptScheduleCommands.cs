@@ -278,7 +278,8 @@ internal static class PromptScheduleCommands
                 ScheduleKinds.GithubIntake => GithubIntakeAutomationHost.RunAsync(context, target, token),
                 ScheduleKinds.SourceWriteBack => SourceWriteBackAutomationHost.RunAsync(context, target, token),
                 _ => Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")),
-            });
+            },
+            projectMcp: config.Mcp);
     }
 
     /// <summary>

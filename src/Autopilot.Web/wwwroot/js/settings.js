@@ -17,6 +17,7 @@ import { repoAssetsBlock } from './repoassets.js';
 import { STEPS, trustField, runChecks, gateLimitProblems, MODEL_FIELDS, modelsSection, modelIdProblem } from './setupform.js';
 import { updateBlock } from './update.js';
 import { releasesBody } from './releasessettings.js';
+import { mcpBody } from './mcpsettings.js';
 import { createPoolModel, poolField, poolDefaultText, poolRiskWarnings } from './settingspool.js';
 import { buildIndex, search, LABELS } from './settingssearch.js';
 import { btn } from './buttons.js';
@@ -501,6 +502,9 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
     }
     if (id === 'releases') {
       try { await releasesBody(body, key); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The releases could not be read: ${e.message}`)); }
+    }
+    if (id === 'mcp') {
+      try { await mcpBody(body, key, draft); } catch (e) { body.append(h('div', { class: 'banner bad' }, `The MCP servers could not be read: ${e.message}`)); }
     }
     if (id === 'signin') body.append(claudeAccountBlock(key), signInsBlock());
     if (id === 'context') await contextBody(body);

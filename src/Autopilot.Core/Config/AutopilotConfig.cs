@@ -212,6 +212,13 @@ public sealed record AutopilotConfig
     /// <summary>Investigate tasks: a question is investigated read-only before anything is decided (ADR 0133).</summary>
     public InvestigateConfig Investigate { get; init; } = new();
 
+    /// <summary>
+    /// MCP servers of the project's <c>.mcp.json</c> its agents may use, with the exact tools each step may call (ADR 0174).
+    /// Unset: no project MCP server in any run, as before.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<McpServerAccess>? Mcp { get; init; }
+
     /// <summary>The optional model step that words the review guide of a draft pull request.</summary>
     public ReviewGuideConfig ReviewGuide { get; init; } = new();
 
@@ -668,6 +675,22 @@ public sealed record InvestigateConfig
     /// <summary>The most money one investigation may cost, in US dollars. Null: no cap.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public decimal? MaxCostUsd { get; init; }
+}
+
+/// <summary>
+/// One entry of the <c>mcp</c> setting: a server name from the project's <c>.mcp.json</c> and, per step, the exact tool names that
+/// step may call. A step that is not listed gets nothing from the server. No wildcard, and never a whole server.
+/// </summary>
+public sealed record McpServerAccess
+{
+    /// <summary>The steps an entry may name.</summary>
+    public static readonly IReadOnlyList<string> Steps = ["triage", "investigate", "build", "review", "schedule"];
+
+    /// <summary>The name of a server of the project's <c>.mcp.json</c>.</summary>
+    public string Server { get; init; } = string.Empty;
+
+    /// <summary>Step (<see cref="Steps"/>) to the tool names that step may call.</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> Tools { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
 }
 
 public sealed record ReviewGuideConfig

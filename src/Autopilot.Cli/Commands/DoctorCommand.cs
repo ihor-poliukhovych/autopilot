@@ -417,6 +417,11 @@ public static partial class DoctorCommand
                 await Report(repoAssetsCheck).ConfigureAwait(false);
             }
 
+            if (await McpServersCheckAsync(projectRoot, config, ct).ConfigureAwait(false) is { } mcpCheck)
+            {
+                await Report(mcpCheck).ConfigureAwait(false);
+            }
+
             await Report(NamingCheck(config)).ConfigureAwait(false);
             await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
@@ -722,6 +727,99 @@ public static partial class DoctorCommand
             : new CheckResult(CheckStatus.Warn, "repository agent files",
                 "these files ask the agent to wait for a person, and runs are unattended: " + string.Join("; ", found.Select(f => $"{f.Path} (\"{f.Phrase}\")")),
                 "Take the file out of repoAssets or repoAssetFiles, or change its wording. The agent cannot ask anyone.");
+    }
+
+    /// <summary>
+    /// A warning (never a failure) for a server of the <c>mcp</c> setting that the project's <c>.mcp.json</c> does not have, or that
+    /// does not start (ADR 0174). Runs go on without such a server. Null when the setting lists no server; OK when all start.
+    /// <paramref name="probe"/> returns why a server did not start, or null.
+    /// </summary>
+    public static async Task<CheckResult?> McpServersCheckAsync(string projectRoot, AutopilotConfig config, CancellationToken ct,
+        Func<Autopilot.Core.McpServerSpec, CancellationToken, Task<string?>>? probe = null)
+    {
+        var listed = (config.Mcp ?? []).Select(m => m.Server).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
+        if (listed.Count == 0)
+        {
+            return null;
+        }
+
+        var found = Autopilot.Core.Scheduling.ScheduledPromptRunner.McpServersOf(projectRoot, listed);
+        var problems = listed.Where(s => !found.ContainsKey(s)).Select(s => $"\"{s}\" is not in .mcp.json").ToList();
+        foreach (var (name, spec) in found)
+        {
+            if (await (probe ?? ProbeMcpServerAsync)(spec, ct).ConfigureAwait(false) is { } why)
+            {
+                problems.Add($"\"{name}\" does not start: {why}");
+            }
+        }
+
+        return problems.Count == 0
+            ? new CheckResult(CheckStatus.Ok, "MCP servers", $"{listed.Count} listed, all start")
+            : new CheckResult(CheckStatus.Warn, "MCP servers", string.Join("; ", problems) + ". Runs go on without them.",
+                "Add the server to .mcp.json or take it out of the mcp setting, and make sure its command runs on this computer.");
+    }
+
+    /// <summary>Starts a stdio server and waits two seconds: one that has ended by then did not start.</summary>
+    private static async Task<string?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, CancellationToken ct)
+    {
+        var info = new System.Diagnostics.ProcessStartInfo(spec.Command)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        foreach (var arg in spec.Args)
+        {
+            info.ArgumentList.Add(arg);
+        }
+
+        System.Diagnostics.Process? process = null;
+        try
+        {
+            process = System.Diagnostics.Process.Start(info);
+            if (process is null)
+            {
+                return "the process could not be started";
+            }
+
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(2));
+            try
+            {
+                await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return null;
+            }
+
+            return $"it ended at once with exit code {process.ExitCode}";
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            return ex.Message;
+        }
+        finally
+        {
+            if (process is not null)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    // Already gone.
+                }
+
+                process.Dispose();
+            }
+        }
     }
 
     public static CheckResult NamingCheck(AutopilotConfig config)

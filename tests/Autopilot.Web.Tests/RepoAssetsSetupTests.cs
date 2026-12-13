@@ -27,6 +27,25 @@ public sealed class RepoAssetsSetupTests
     private static AutopilotConfig Config(UiFixture ui, string key = "demo") => ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder(key));
 
     [Fact]
+    public async Task The_mcp_servers_section_lists_the_servers_of_the_file_and_the_listed_ones_it_lacks()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        File.WriteAllText(Path.Combine(ui.RepoFolder, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "logs-server" }, "db": { "command": "db" } } }""");
+        ConfigLoader.Save(new AutopilotConfig
+        {
+            Mcp = [new McpServerAccess { Server = "gone", Tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] } }],
+        }, ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+
+        var (status, view) = await ui.GetAsync("/api/projects/demo/mcp-servers");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(["db", "logs"], view.GetProperty("servers").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["gone"], view.GetProperty("missing").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(McpServerAccess.Steps, view.GetProperty("steps").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
     public void A_new_draft_defaults_to_none()
     {
         Assert.Equal("none", new ProjectDraft().RepoAssets);

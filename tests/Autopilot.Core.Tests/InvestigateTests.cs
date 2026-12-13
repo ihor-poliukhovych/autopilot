@@ -290,6 +290,36 @@ public sealed class InvestigateTests : IDisposable
     }
 
     [Fact]
+    public void The_mcp_setting_wins_over_investigate_mcp_a_missing_server_is_skipped_and_the_run_folder_records_it()
+    {
+        Directory.CreateDirectory(Root);
+        File.WriteAllText(Path.Combine(Root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "logs-server" }, "db": { "command": "db-server" } } }""");
+        var older = new Dictionary<string, IReadOnlyList<string>> { ["db"] = ["query"] };
+        IReadOnlyList<McpServerAccess> mcp =
+        [
+            new() { Server = "logs", Tools = new Dictionary<string, IReadOnlyList<string>> { ["investigate"] = ["search"], ["build"] = ["other"] } },
+            new() { Server = "gone", Tools = new Dictionary<string, IReadOnlyList<string>> { ["investigate"] = ["x"] } },
+        ];
+
+        var both = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(mcp, "investigate", Root, older);
+        var onlyOlder = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(null, "investigate", Root, older);
+        var otherStep = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(mcp, "review", Root, older);
+
+        Assert.Equal(["mcp__logs__search"], both.Tools);
+        Assert.Equal(["logs"], both.Servers.Keys);
+        Assert.Equal(["gone"], both.Missing);
+        Assert.Equal(["mcp__db__query"], onlyOlder.Tools);
+        Assert.True(otherStep.IsEmpty);
+
+        var run = Path.Combine(_dir, "run");
+        both.Write(run, "investigate");
+        Assert.Equal("MCP logs: search; not in .mcp.json: gone", Autopilot.Core.Mcp.ProjectMcpAccess.Summary(run));
+        Assert.Null(Autopilot.Core.Mcp.ProjectMcpAccess.Summary(Path.Combine(_dir, "nothing")));
+        otherStep.Write(Path.Combine(_dir, "empty"), "review");
+        Assert.False(Directory.Exists(Path.Combine(_dir, "empty")));
+    }
+
+    [Fact]
     public void The_settings_refuse_a_server_without_tools_and_a_wildcard()
     {
         var config = new AutopilotConfig

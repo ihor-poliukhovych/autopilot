@@ -39,6 +39,9 @@ it again, also for a task triage called a change.
 - `mcp`: a server name of the project's `.mcp.json`, and for it the exact tool names the investigation may call. A server that
   is not listed, or listed with no tool, gives the agent nothing. A wildcard is refused. List only tools that read: Autopilot
   cannot tell whether an outside tool writes.
+  **Which setting wins:** the project setting `mcp` (see "MCP servers for agents" in [MCP.md](MCP.md), ADR 0174) has an
+  `investigate` entry per server. When it lists a tool for the investigation, it decides the servers and tools and
+  `investigate.mcp` is not read. Only when `mcp` lists none does `investigate.mcp` apply, so an existing config keeps its tools.
 - `timeoutMinutes`, `maxToolCalls`, `maxCostUsd`: the time and budget of one investigation (`maxCostUsd` is passed to the
   agent as its budget; no cap when unset).
 - `roles.investigate` can narrow the read tools; it can never add a write tool.

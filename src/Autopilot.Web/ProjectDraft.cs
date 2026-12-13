@@ -98,6 +98,12 @@ public sealed record ProjectDraft
     /// <summary>Repository agent files selected one by one (config key <c>repoAssetFiles</c>); empty by default.</summary>
     public IReadOnlyList<string> RepoAssetFiles { get; init; } = [];
 
+    /// <summary>
+    /// The <c>mcp</c> setting (ADR 0174): servers of the project's .mcp.json and the exact tools per step. Null keeps the saved list;
+    /// an empty list removes the setting.
+    /// </summary>
+    public IReadOnlyList<McpServerAccess>? Mcp { get; init; }
+
     /// <summary>Always "human": the agent never merges.</summary>
     public string MergeBy => MergeConfig.Human;
 
@@ -150,6 +156,7 @@ public sealed record ProjectDraft
             Pipeline = config.Pipeline,
             RepoAssets = config.RepoAssets,
             RepoAssetFiles = config.RepoAssetFiles,
+            Mcp = config.Mcp,
         };
     }
 
@@ -314,6 +321,7 @@ public sealed record ProjectDraft
             PrTitleTemplate = PrTitleTemplate is null ? current.PrTitleTemplate : Template(PrTitleTemplate),
             Trust = Trust,
             Pipeline = Pipeline?.Trim() ?? string.Empty,
+            Mcp = Mcp is null ? current.Mcp : Mcp.Count == 0 ? null : Mcp,
             RepoAssets = RepoAssets,
             RepoAssetFiles = [.. (RepoAssetFiles ?? []).Select(Core.Config.RepoAssets.NormalizeFilePath).Where(f => f.Length > 0).Distinct(StringComparer.Ordinal)],
             Gate = GateOf(current.Gate) with
