@@ -243,6 +243,17 @@ public static class PipelineLiveSteps
         // The slot lags behind a merge that has just ended: it says "merging" while the stored merge and check are done and the pool
         // still records the result. "Merged" is the part that runs then, so Merge stays current and never falls back to not started
         // (#493). A run that ended before the slot entered "merging" is an earlier merge.
+        // A pool run that began after the last stored step ended is a retry (#535): its steps have stored nothing yet, so its first
+        // attempt is a new one, and the chips of the run before stay as the earlier attempt instead of being taken for this run's.
+        if (live is not null && slot is { } began && ordered.Count > 0 && ordered.All(r => !r.Running && r.EndedAt is { } e && e < began.Since))
+        {
+            attempt++;
+            key = null;
+        }
+
+        // A chip of the attempt that runs now; the other steps keep every chip.
+        bool Mine(string stage, PipelineSubStep c) => !AttemptAware(stage) || (c.Attempt ?? AttemptOf(c.Name)) >= Math.Max(1, attempt);
+
         var mergedAt = live == PoolStages.Merging && ordered.LastOrDefault(r => r.Role is AgentRunRoles.Merge or AgentRunRoles.Recheck) is { Running: false, Succeeded: true, EndedAt: { } ended }
             && ended >= (slot!.StageSince ?? slot.Since) ? ended : (DateTimeOffset?)null;
         (string? Stage, string Name, int? Round) slotChip = mergedAt is not null ? (Merge, MergedName, null) : live is null ? default : SlotChip(live, implName);
@@ -259,10 +270,10 @@ public static class PipelineLiveSteps
             // When every part has run, the slot means a fix round, which is the implementer's.
             if (testFirst && name == implName && liveStage == Build)
             {
-                name = new[] { RedTest, implName, GreenTest }.FirstOrDefault(part => !list.Any(c => Base(c.Name) == part)) ?? implName;
+                name = new[] { RedTest, implName, GreenTest }.FirstOrDefault(part => !list.Any(c => Mine(liveStage, c) && Base(c.Name) == part)) ?? implName;
             }
 
-            if (list.Count == 0)
+            if (!list.Any(c => Mine(liveStage, c)))
             {
                 var defaults = DefaultsOf(liveStage, shape, byPool, testFirst).ToList();
                 var at = defaults.IndexOf(name.StartsWith(implName + " (", StringComparison.Ordinal) ? implName : name);
@@ -273,7 +284,7 @@ public static class PipelineLiveSteps
             // The slot says the step runs again (the green test after a fix): its chip of the same round is that step, not a second one (#488).
             // A round is what follows a review: an implementer that runs right after one is that round's fix, not the first fix again.
             var liveAttempt = AttemptFor(liveStage);
-            var lastReview = list.FindLastIndex(c => Base(c.Name) == ReviewName);
+            var lastReview = list.FindLastIndex(c => Mine(liveStage, c) && Base(c.Name) == ReviewName);
             var isFixRound = name == implName && lastReview >= 0 && !list.Skip(lastReview + 1).Any(c => Base(c.Name) == implName);
             for (var k = list.Count - 1; k >= 0; k--)
             {
@@ -354,6 +365,8 @@ public static class PipelineLiveSteps
             : Latest(stage).LastOrDefault(c => c.State != DotState.Pending)?.State == DotState.Stopped ? DotState.Stopped
             : stage == PipelineDisplaySteps.Spec && specRan && chips[stage].All(c => c.State == DotState.Done) ? DotState.Done
             : stage == Merge && anyProblem ? DotState.Pending
+            // The draft is published and its record is not written yet: Merge has begun, so it stays current and never steps back to pending (#535).
+            : stage == Merge && chips[stage].Any(c => Base(c.Name) == DraftPr && c.State == DotState.Done) && chips[stage].Any(c => c.State is DotState.Pending or DotState.Waiting) ? DotState.Current
             : Passed(stage) ? DotState.Done
             : null;
 
@@ -491,7 +504,9 @@ public static class PipelineLiveSteps
                 MergedName when closed => c with { State = DotState.Problem, Note = "closed without a merge", Hint = $"The {(draft ? "draft " : string.Empty)}pull request was abandoned on the tracker: closed without a merge" },
                 _ => c,
             })];
-            return stage with { SubSteps = chips, State = merged ? DotState.Done : closed ? DotState.Problem : stage.State };
+            // With the address known, the card's own dot says whether the draft waits: the record-not-written-yet Current of StagesOf is not needed.
+            var held = stage.State == DotState.Current && !stage.SubSteps.Any(c => c.State == DotState.Current) ? null : stage.State;
+            return stage with { SubSteps = chips, State = merged ? DotState.Done : closed ? DotState.Problem : held };
         })];
     }
 

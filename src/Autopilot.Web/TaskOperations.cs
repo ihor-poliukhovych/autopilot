@@ -184,7 +184,7 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var slot = slots.GetValueOrDefault(id);
         if (slot is null && !jobActive) return card;
         var live = PipelineLiveSteps.StagesOf([.. history.Runs[id]], slot, shape: history.ShapeOf(shape, id), byPool: card.ByPool);
-        return card with { Dots = PipelineSteps.FollowRun(card.Dots, live) };
+        return card with { Dots = PipelineSteps.FollowRun(card.Dots, live), Detail = PipelineSteps.WhileRunning(card.Detail, slot) };
     }
 
     private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan, HashSet<string> SpecAny, ILookup<string, string> Roles, ILookup<string, Autopilot.Core.Runs.AgentRunRecord> Runs)

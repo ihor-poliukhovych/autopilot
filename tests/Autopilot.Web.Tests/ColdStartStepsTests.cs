@@ -47,6 +47,7 @@ public sealed class ColdStartStepsTests
     [Fact]
     public async Task The_first_steps_read_answers_while_the_tracker_hangs_and_a_later_one_has_the_status()
     {
+        DraftMerges.Reset();
         var tracker = new HangingTracker();
         await using var ui = new UiFixture(sources: tracker);
         ui.Options.DraftPullRequests = tracker;
@@ -56,6 +57,15 @@ public sealed class ColdStartStepsTests
         var run = runs.Record(
             new ImplementResult("701", ImplementOutcome.Published, "A draft is waiting for a person.", "autopilot/701", Url, new GateDecision(GateOutcome.Passed, [])),
             DateTimeOffset.UtcNow);
+        // The run ended long ago, so its pull request may have been merged since: the tracker's word is not known yet.
+        using (var connection = ui.Workspace.Open())
+        {
+            using var age = connection.CreateCommand();
+            age.CommandText = "UPDATE runs SET finished_at = $t";
+            age.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.AddHours(-1).ToString("O"));
+            age.ExecuteNonQuery();
+        }
+
         const string path = "/api/projects/shop/tasks/701/steps";
 
         try
@@ -72,6 +82,33 @@ public sealed class ColdStartStepsTests
                 async () => DraftChip((await ui.GetAsync(path)).Body).GetProperty("hint").GetString() == "merged",
                 "the draft's status to arrive on a later read");
             Assert.Equal(HumanDecision.Merged, runs.Get(run.Id)!.HumanDecision);
+        }
+        finally
+        {
+            tracker.Gate.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task A_pull_request_the_run_published_a_moment_ago_is_not_checking_while_the_tracker_has_not_answered()
+    {
+        DraftMerges.Reset();
+        var tracker = new HangingTracker();
+        await using var ui = new UiFixture(sources: tracker);
+        ui.Options.DraftPullRequests = tracker;
+        var (created, body) = await ui.PostAsync("/api/projects", ui.Draft("shop", "azure-devops"));
+        Assert.True(created == HttpStatusCode.Created, body.ToString());
+        new RunStore(ui.Workspace, "shop").Record(
+            new ImplementResult("701", ImplementOutcome.Published, "A draft is waiting for a person.", "autopilot/701", Url, new GateDecision(GateOutcome.Passed, [])),
+            DateTimeOffset.UtcNow);
+
+        try
+        {
+            var (status, first) = await ui.GetAsync("/api/projects/shop/tasks/701/steps").WaitAsync(TimeSpan.FromMinutes(1));
+
+            Assert.Equal(HttpStatusCode.OK, status);
+            Assert.False(DraftChip(first).TryGetProperty("note", out var note) && note.ValueKind == JsonValueKind.String);
+            Assert.Equal("waits for a person to merge it", DraftChip(first).GetProperty("hint").GetString());
         }
         finally
         {

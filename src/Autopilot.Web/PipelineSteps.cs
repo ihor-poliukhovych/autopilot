@@ -151,7 +151,7 @@ public static class PipelineSteps
             return dots.FirstOrDefault(d => d.Id == s.Id)?.State switch
             {
                 DotState.Done when s.SubSteps.Any(c => c.State is DotState.Pending or DotState.Waiting) =>
-                    s with { SubSteps = [.. s.SubSteps.Select(c => c.State is DotState.Pending or DotState.Waiting ? c with { State = DotState.Done } : c)] },
+                    s with { State = s.State == DotState.Current && !s.SubSteps.Any(c => c.State == DotState.Current) ? DotState.Done : s.State, SubSteps = [.. s.SubSteps.Select(c => c.State is DotState.Pending or DotState.Waiting ? c with { State = DotState.Done } : c)] },
                 { } state when s.Id == PipelineDisplaySteps.Merge => s with { SubSteps = [.. s.SubSteps.Select(c => PersonReview(c, state))] },
                 _ => s,
             };
@@ -179,6 +179,17 @@ public static class PipelineSteps
     public static PipelineStepRegistry Registry() => new(
         PipelineDisplaySteps.All.Select(s => new PipelineStepInfo(s.Id, s.Name, s.SubSteps.Select(x => new PipelineStepInfo(x.Id, x.Name, [])).ToList())).ToList(),
         new Dictionary<string, string>(PipelineDisplaySteps.Aliases));
+
+    /// <summary>
+    /// The meta line of a task that runs now (#535): the "last activity" of the run before it is not the task's activity any more, so it reads
+    /// "running since" the slot's start, or is left out when no slot says.
+    /// </summary>
+    public static PipelineDetail? WhileRunning(PipelineDetail? detail, Autopilot.Core.Pool.PoolSlot? slot) => detail is null ? null
+        : detail with
+        {
+            Meta = [.. detail.Meta.Where(m => !m.Text.StartsWith("last activity ", StringComparison.Ordinal))
+                .Concat(slot is null ? [] : [new PipelineMetaPart($"running since {slot.Since.UtcDateTime:yyyy-MM-dd HH:mm} UTC")])],
+        };
 
     public const string ReleasePrefix = "release:";
     public const string VerifiedDev = "verified:dev";

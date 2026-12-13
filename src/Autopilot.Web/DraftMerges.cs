@@ -48,6 +48,9 @@ public static class DraftMerges
     /// <summary>How long the step panel waits for the first read of an address (#518).</summary>
     public static readonly TimeSpan Wait = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long after a run ended its pull request is taken as open while the tracker has not answered yet.</summary>
+    private static readonly TimeSpan JustPublished = TimeSpan.FromMinutes(2);
+
     /// <summary>How long a background read may take; nothing waits for it.</summary>
     private static readonly TimeSpan ReadLimit = TimeSpan.FromMinutes(2);
 
@@ -115,6 +118,12 @@ public static class DraftMerges
         }
 
         var status = entry.Status.IsCompleted ? entry.Status.Result : entry.Known ?? Checking;
+        // A pull request the run published a moment ago is open: nothing has had the time to merge it, so it is not "checking".
+        if (status == Checking && DateTimeOffset.UtcNow - run.FinishedAt < JustPublished && Waits(run))
+        {
+            status = Active;
+        }
+
         if (status == Completed && Waits(run))
         {
             Record(scope, run);
