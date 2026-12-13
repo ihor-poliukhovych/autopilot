@@ -22,6 +22,9 @@ public sealed class IntakeCommandTests : IDisposable
     private sealed class Reader(params GitHubIssue[] issues) : IGitHubIssueReader
     {
         public Task<IReadOnlyList<GitHubIssue>> ListOpenAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) => Task.FromResult<IReadOnlyList<GitHubIssue>>(issues);
+
+        public Task<IReadOnlyList<int>> ListUnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<int>>([.. issues.Where(i => !i.Labels.Intersect(labels, StringComparer.OrdinalIgnoreCase).Any()).Select(i => i.Number)]);
     }
 
     private async Task<TestRepo> SetUpAsync(bool on)
@@ -72,5 +75,32 @@ public sealed class IntakeCommandTests : IDisposable
 
         Assert.NotEqual(0, result.Exit);
         Assert.Contains("intake is off", result.Out);
+    }
+
+    [Fact]
+    public async Task An_open_issue_with_no_configured_label_is_named_with_the_fix()
+    {
+        using var repo = await SetUpAsync(on: true);
+
+        var result = await RunAsync(Issue(1), new GitHubIssue(7, "No label", "text", [], "https://github.com/acme/widgets/issues/7", "x"));
+
+        Assert.Equal(0, result.Exit);
+        Assert.Contains("1 open issue skipped: no configured label (#7). Add a label, or add it to intake.github.labels.", result.Out);
+    }
+
+    [Fact]
+    public async Task Doctor_check_warns_with_the_same_list_and_is_silent_when_off()
+    {
+        var reader = new Reader(Issue(1), new GitHubIssue(7, "No label", "text", [], "https://github.com/acme/widgets/issues/7", "x"));
+        var on = new GithubIntakeConfig { Enabled = true, Repository = "acme/widgets" };
+
+        var warn = await Autopilot.Cli.Commands.DoctorCommand.IntakeLabelCheckAsync(on, reader, default);
+        var off = await Autopilot.Cli.Commands.DoctorCommand.IntakeLabelCheckAsync(on with { Enabled = false }, reader, default);
+        var clean = await Autopilot.Cli.Commands.DoctorCommand.IntakeLabelCheckAsync(on, new Reader(Issue(1)), default);
+
+        Assert.Equal(Autopilot.Cli.Commands.CheckStatus.Warn, warn!.Status);
+        Assert.Contains("1 open issue skipped: no configured label (#7)", warn.Detail);
+        Assert.Null(off);
+        Assert.Equal(Autopilot.Cli.Commands.CheckStatus.Ok, clean!.Status);
     }
 }

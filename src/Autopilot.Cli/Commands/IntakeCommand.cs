@@ -35,7 +35,7 @@ internal static class IntakeCommand
 
             var report = await new GitHubIntakeService(new LocalTaskService(workspace, project.Key), context.IssueReader ?? new DefaultIssueReader()).RunAsync(config, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(parse.GetValue(json)
-                ? JsonSerializer.Serialize(new { report.CreatedTasks, report.AlreadyImported, report.Skipped, report.Error }, Json)
+                ? JsonSerializer.Serialize(new { report.CreatedTasks, report.AlreadyImported, report.Skipped, report.Error, report.SkippedNoLabel }, Json)
                 : report.Summary).ConfigureAwait(false);
             return report.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         });

@@ -88,6 +88,9 @@ public sealed record DoctorOptions
     /// <summary>Checks one sign-in with a real Claude Code call. Null uses <see cref="Autopilot.ClaudeCode.ClaudeAuth.StatusAsync"/>.</summary>
     public Func<ClaudeSignIn, CancellationToken, Task<Autopilot.ClaudeCode.ClaudeAuthStatus>>? SignInChecker { get; init; }
 
+    /// <summary>Reads the open issues for the intake label check. Null skips the check.</summary>
+    public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
+
     /// <summary>Where doctor looks for the <c>sandbox.runAs</c> credential. Null uses Windows Credential Manager.</summary>
     public Autopilot.Core.Process.ICredentialStore? CredentialStore { get; init; }
 }
@@ -132,6 +135,7 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
                 ProjectKey = target.Project?.Key,
+                IssueReader = context.IssueReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.DefaultIssueReader() : null),
                 CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
                     ? [.. new Autopilot.Core.Scheduling.PromptScheduleStore(scheduleWorkspace, scheduled.Key).List()
                         .Where(s => s.Kind is null && s.EventKind is null && s.Prompt.Contains("task close-merged", StringComparison.Ordinal)).Select(s => s.Id)]
@@ -158,6 +162,32 @@ public static partial class DoctorCommand
             return failed == 0 ? ExitCodes.Ok : ExitCodes.Failure;
         });
         return command;
+    }
+
+    /// <summary>
+    /// WARN when the GitHub intake is on and open issues carry none of <c>intake.github.labels</c>, so the intake never
+    /// imports them. Null when the intake is off or not set up; SKIP when GitHub cannot be read.
+    /// </summary>
+    public static async Task<CheckResult?> IntakeLabelCheckAsync(GithubIntakeConfig config, Autopilot.Core.Intake.IGitHubIssueReader reader, CancellationToken ct)
+    {
+        const string name = "intake: issues without a configured label";
+        if (!config.Enabled || !GithubIntakeConfig.IsRepository(config.Repository?.Trim()) || config.Labels.Count == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            var numbers = await reader.ListUnlabelledAsync(config.Repository!.Trim(), config.Labels, ct).ConfigureAwait(false);
+            return numbers.Count == 0
+                ? new CheckResult(CheckStatus.Ok, name, "every open issue has a configured label")
+                : new CheckResult(CheckStatus.Warn, name, Autopilot.Core.Intake.GitHubIntakeReport.NoLabelSentence(numbers),
+                    "add a label to each issue, or add the label to intake.github.labels");
+        }
+        catch (Autopilot.Core.Intake.IntakeReadException ex)
+        {
+            return new CheckResult(CheckStatus.Skip, name, ex.Message);
+        }
     }
 
     /// <summary>
@@ -400,6 +430,12 @@ public static partial class DoctorCommand
         {
             await Report(new CheckResult(CheckStatus.Warn, "close-merged schedule", $"the schedule \"{id}\" runs an agent only to call task close-merged; the built-in released check now closes released tasks on every schedule tick, with no agent run",
                 "autopilot schedule remove " + id + (options.ProjectKey is null ? string.Empty : " --project " + options.ProjectKey))).ConfigureAwait(false);
+        }
+
+        if (config is not null && options.IssueReader is { } issueReader
+            && await IntakeLabelCheckAsync(config.Intake.Github, issueReader, ct).ConfigureAwait(false) is { } intakeCheck)
+        {
+            await Report(intakeCheck).ConfigureAwait(false);
         }
 
         if (HomeFolderCheck(config, options.HomeFolder) is { } homeCheck)

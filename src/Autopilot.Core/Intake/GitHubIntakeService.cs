@@ -5,7 +5,7 @@ using Autopilot.Core.Tasks;
 namespace Autopilot.Core.Intake;
 
 /// <summary>What one intake run did. <see cref="Error"/> is set when the issues could not be read; nothing was changed then.</summary>
-public sealed record GitHubIntakeReport(IReadOnlyList<int> CreatedTasks, int AlreadyImported, int Skipped, string? Error)
+public sealed record GitHubIntakeReport(IReadOnlyList<int> CreatedTasks, int AlreadyImported, int Skipped, string? Error, IReadOnlyList<int>? SkippedNoLabel = null)
 {
     public bool Succeeded => Error is null;
 
@@ -22,9 +22,14 @@ public sealed record GitHubIntakeReport(IReadOnlyList<int> CreatedTasks, int Alr
             var created = CreatedTasks.Count == 0
                 ? "No new issues."
                 : $"{CreatedTasks.Count} new {(CreatedTasks.Count == 1 ? "issue" : "issues")} became {(CreatedTasks.Count == 1 ? "a task" : "tasks")} {string.Join(", ", CreatedTasks.Select(n => "#" + n.ToString(CultureInfo.InvariantCulture)))}.";
-            return $"{created} {AlreadyImported} already imported.";
+            var line = $"{created} {AlreadyImported} already imported.";
+            return SkippedNoLabel is { Count: > 0 } ? line + " " + NoLabelSentence(SkippedNoLabel) : line;
         }
     }
+
+    /// <summary>The open issues the intake never imports for having none of the configured labels, with the fix.</summary>
+    public static string NoLabelSentence(IReadOnlyList<int> numbers) =>
+        $"{numbers.Count} open {(numbers.Count == 1 ? "issue" : "issues")} skipped: no configured label ({string.Join(", ", numbers.Select(n => "#" + n.ToString(CultureInfo.InvariantCulture)))}). Add a label, or add it to intake.github.labels.";
 }
 
 /// <summary>
@@ -103,7 +108,20 @@ public sealed class GitHubIntakeService(LocalTaskService tasks, IGitHubIssueRead
             }
         }
 
-        return new GitHubIntakeReport(created, already, skipped, null);
+        return new GitHubIntakeReport(created, already, skipped, null, await UnlabelledAsync(repository!, config.Labels, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>The open issues with none of the configured labels. Best effort: a failed read only means no list.</summary>
+    private async Task<IReadOnlyList<int>> UnlabelledAsync(string repository, IReadOnlyList<string> labels, CancellationToken ct)
+    {
+        try
+        {
+            return await reader.ListUnlabelledAsync(repository, labels, ct).ConfigureAwait(false);
+        }
+        catch (IntakeReadException)
+        {
+            return [];
+        }
     }
 
     /// <summary>The task for an issue. Labels and the link are ours; only the title and the quoted text come from the issue.</summary>
