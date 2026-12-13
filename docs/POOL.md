@@ -716,6 +716,7 @@ is needed; the full list of settings is in [POOL.md](POOL.md)):
 
 - `pipeline`: which built-in pipeline the project runs (`simple` or `full`, see `autopilot pipelines show <id>`). `full` writes a failing test first, reviews in two deep rounds, runs the security detectors in the gate and hands the published branch to the pool merge and its check ([ADR 0152](adr/0152-the-full-pipeline-runs-two-review-rounds-security-detectors-and-hands-off-to-the-pool-merge.md)).
 - `verify.environments`: the environments a person verifies after a merge, `["dev"]`, `["prod"]` or both (labels `verified:dev`, `verified:prod`).
+- `verify.deployedCommitCommand` (optional, ADR 0169): a map from `"dev"`/`"prod"` to a command as an argument list that prints the deployed commit, for example `{ "dev": ["scripts/version.sh"] }`. `schedule tick` runs it; a merged task whose merge commit is in that commit gets the label `deployed:dev` or `deployed:prod` and a history line. It never sets `verified:*`.
   The Pipeline stepper shows a Verify stage only for these; the default `[]` means no Verify stage.
 - `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,
   `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`); `retries` is 0 to 3 and

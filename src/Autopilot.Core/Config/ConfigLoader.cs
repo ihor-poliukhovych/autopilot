@@ -483,6 +483,18 @@ public static class ConfigLoader
             {
                 problems.Add($"verify.environments has \"{environment}\". Use \"dev\" or \"prod\".");
             }
+
+            foreach (var (environment, command) in config.Verify.DeployedCommitCommand ?? new Dictionary<string, IReadOnlyList<string>>())
+            {
+                if (!string.Equals(environment?.Trim(), VerifyConfig.Dev, StringComparison.OrdinalIgnoreCase) && !string.Equals(environment?.Trim(), VerifyConfig.Prod, StringComparison.OrdinalIgnoreCase))
+                {
+                    problems.Add($"verify.deployedCommitCommand has the key \"{environment}\". Use \"dev\" or \"prod\".");
+                }
+                else if (command is null || command.Count == 0 || command.Any(string.IsNullOrWhiteSpace))
+                {
+                    problems.Add($"verify.deployedCommitCommand.{environment} must be a list of arguments, for example [\"scripts/deployed-commit.sh\"].");
+                }
+            }
         }
 
         ValidateSecondOpinion(config, problems);

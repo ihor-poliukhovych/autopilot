@@ -131,12 +131,13 @@ public static class PipelineRunView
 
     /// <summary>The log, the cost and the live chips of a task, from the store and the task's pool slot (null when none runs).</summary>
     public static PipelineRunSteps For(AgentRunStore store, string taskId, Autopilot.Core.Pool.PoolSlot? slot = null, string? runsLog = null, string? runFolder = null,
-        Autopilot.Core.Pool.PoolPause? pause = null, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null)
+        Autopilot.Core.Pool.PoolPause? pause = null, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null,
+        IReadOnlyList<string>? labels = null, IReadOnlyList<Autopilot.Core.Tasks.TaskHistoryEntry>? taskHistory = null, bool verifyDue = false)
     {
         var runs = store.ForTask(taskId);
-        var stages = PipelineLiveSteps.StagesOf(runs, slot, shape: shape, byPool: byPool, specApplies: specApplies,
+        var stages = PipelineLiveSteps.StagesOf(runs, slot, labels, verifyDue, shape: shape, byPool: byPool, specApplies: specApplies,
             gateChecks: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.Read(runFolder),
-            gateRunning: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.ReadRunning(runFolder));
+            gateRunning: runFolder is null ? null : Autopilot.Core.Facts.GateCheckLog.ReadRunning(runFolder), history: taskHistory);
         var logDirs = runFolder is null ? null : StepLogs.Map(runFolder, taskId, runs);
         return new PipelineRunSteps(LogOf(runs, logDirs, pause), CostOf(runs), stages, PipelineLiveSteps.IsLive(stages), runsLog is null ? [] : ModelsOf(runsLog));
     }

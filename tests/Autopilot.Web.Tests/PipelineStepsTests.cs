@@ -145,6 +145,29 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
+    public void A_deployed_label_marks_the_chip_of_its_environment_until_it_is_verified()
+    {
+        var at = new DateTimeOffset(2026, 12, 13, 10, 15, 0, TimeSpan.Zero);
+        var history = new[]
+        {
+            new Autopilot.Core.Tasks.TaskHistoryEntry(1, 5, "deployed", "Deployed on dev as abc1234.", "abc1234def5678", at, false),
+            new Autopilot.Core.Tasks.TaskHistoryEntry(2, 5, "deployed", "Deployed on prod as 9999999.", "9999999aaaa", at, false),
+        };
+        var chips = PipelineLiveSteps.VerifyChips(["deployed:dev", "deployed:prod", "verified:dev"], due: true, PipelineShape.Legacy, history);
+
+        Assert.Null(chips[0].Note);
+        Assert.Equal("deployed 9999999", chips[1].Note);
+        Assert.Equal(at.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), chips[1].Time);
+        Assert.Equal("deployed abc1234", PipelineLiveSteps.VerifyChips(["deployed:dev"], due: true, PipelineShape.Legacy, history)[0].Note);
+        Assert.Null(PipelineLiveSteps.VerifyChips([], due: true, PipelineShape.Legacy)[0].Note);
+
+        // A deployed task that waits in Verify keeps its dev chip current when the card's Verify dot is current.
+        var verify = PipelineLiveSteps.StagesOf([], null, ["deployed:dev"], verifyDue: true, history: history).Single(s => s.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify);
+        Assert.Equal(DotState.Current, verify.SubSteps[0].State);
+        Assert.Equal("deployed abc1234", verify.SubSteps[0].Note);
+    }
+
+    [Fact]
     public void Verified_label_on_an_outside_item_implies_it_was_merged()
     {
         var input = new PipelineInput(Labels: ["verified:dev"]);

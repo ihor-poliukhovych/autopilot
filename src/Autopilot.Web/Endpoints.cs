@@ -341,11 +341,17 @@ internal static class Endpoints
             {
             }
 
+            // A local task that the deployed check labelled shows its Verify chips with the commit and time (ADR 0169); other tasks are unchanged.
+            var detail = scope.Project.TaskSource == ProjectRegistry.LocalSource && int.TryParse(id, out var number)
+                ? (scope.LocalTasks ?? new Autopilot.Core.Tasks.LocalTaskService(scope.Workspace, scope.Project.Key)).Show(number) : null;
+            var deployed = detail is not null && detail.Task.Labels.Any(l => l.StartsWith(Autopilot.Core.Tasks.DeployedCheck.LabelPrefix, StringComparison.OrdinalIgnoreCase)) ? detail : null;
             var steps = PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
                 new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause(),
                 PipelineShape.Of(scope.Settings.Read().Config).ForTask(scope.AgentRuns.ForTask(id).Select(r => r.Role)),
                 new Autopilot.Core.Pool.PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
-                scope.AgentRuns.ForTask(id).Any(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped)) with
+                scope.AgentRuns.ForTask(id).Any(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped),
+                deployed?.Task.Labels, deployed?.History,
+                card?.Dots.FirstOrDefault(d => d.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify)?.State == DotState.Current) with
             {
                 Questions = TaskQuestions.For(scope, id),
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
@@ -587,6 +593,23 @@ internal static class Endpoints
         project.MapGet("/logs/files", (string key, string? dir, ProjectScopes p) =>
             LogFiles.List(Path.Combine(p.Get(key).DataFolder, "out"), dir));
         project.MapPost("/jobs/{id}/stop", (string key, string id, ProjectScopes p, RunOperations r) => new { stopped = r.Stop(p.Get(key), id) });
+
+        // ----- settings: the last deployed commit read per environment (ADR 0169) -----
+        project.MapGet("/settings/deployed", (string key, ProjectScopes p) =>
+        {
+            var scope = p.Get(key);
+            var reads = new Autopilot.Core.Tasks.DeployedReadStore(Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "deployed-commits.json")).List();
+            var verify = scope.Settings.Read().Config.Verify;
+            // One row per configured environment (a command is set and the environment is verified), with the last read if there is one.
+            return (verify.DeployedCommitCommand ?? new Dictionary<string, IReadOnlyList<string>>())
+                .Where(c => c.Value is { Count: > 0 } && verify.Checks(c.Key.Trim()))
+                .Select(c => c.Key.Trim().ToLowerInvariant()).Distinct().OrderBy(e => e, StringComparer.Ordinal)
+                .Select(env =>
+                {
+                    var read = reads.FirstOrDefault(r => string.Equals(r.Environment, env, StringComparison.OrdinalIgnoreCase));
+                    return new { environment = env, commit = read?.Commit, shortCommit = read is null ? null : read.Commit[..Math.Min(7, read.Commit.Length)], readAt = read?.ReadAt };
+                }).ToList();
+        });
 
         // ----- settings: the git history of the settings file (read only; restoring is 'autopilot workspace restore') -----
         project.MapGet("/settings/history", (string key, int? limit, ProjectScopes p) =>

@@ -701,6 +701,12 @@ public sealed record VerifyConfig
     /// <summary>The environments that are verified: "dev", "prod", or both. Empty: Verify is not shown.</summary>
     public IReadOnlyList<string> Environments { get; init; } = [];
 
+    /// <summary>
+    /// ADR 0169: per environment ("dev" or "prod"), the command (arguments as a list) that prints the commit deployed there.
+    /// The deployed check of <c>schedule tick</c> runs it. Empty by default: nothing runs.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> DeployedCommitCommand { get; init; } = new Dictionary<string, IReadOnlyList<string>>();
+
     /// <summary>True when <paramref name="environment"/> ("dev" or "prod") is one of <see cref="Environments"/> (case-insensitive).</summary>
     public bool Checks(string environment) => (Environments ?? []).Any(e => string.Equals(e?.Trim(), environment, StringComparison.OrdinalIgnoreCase));
 }
