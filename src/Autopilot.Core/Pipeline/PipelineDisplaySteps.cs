@@ -7,11 +7,11 @@ public sealed record DisplaySubStep(string Id, string Name);
 public sealed record DisplayStep(string Id, string Name, IReadOnlyList<DisplaySubStep> SubSteps);
 
 /// <summary>
-/// The one list of the steps a person sees, in order: Intake, Spec, Build, Gate, Merge, Verify, Done (ADR 0095, task 635;
-/// ADR 0158). Spec and Verify show only in a project that runs them, so a pipeline usually has five steps. Triage is a
-/// sub-step of Intake and Review one of Build. The Gate keeps the id <c>approve</c>. The Web, the UI scripts and the docs
+/// The one list of the steps a person sees, in order: Triage (id <c>intake</c>), Spec, Build, Gate, Merge, Verify, Done (ADR 0095, task 635;
+/// ADR 0158). Spec and Verify show only in a project that runs them, so a pipeline usually has five steps. Triage has no
+/// sub-step (its who badge sits on the step, ADR 0167) and Review is one of Build. The Gate keeps the id <c>approve</c>. The Web, the UI scripts and the docs
 /// read the names from here. This layer also reads the older names that can still arrive from saved filters and addresses:
-/// Start, Qualify, Triage, Implement, Review, Approve, Verify dev and Verify prod. <see cref="IdOf"/> reads such a name
+/// Start, Qualify, Intake, Implement, Review, Approve, Verify dev and Verify prod. <see cref="IdOf"/> reads such a name
 /// as the step it is now.
 /// </summary>
 public static class PipelineDisplaySteps
@@ -31,7 +31,7 @@ public static class PipelineDisplaySteps
     /// <summary>The steps in order.</summary>
     public static readonly IReadOnlyList<DisplayStep> All =
     [
-        new(Intake, "Intake", []),
+        new(Intake, "Triage", []),
         new(Spec, "Spec", []),
         new(Build, "Build", []),
         new(Approve, "Gate", []),
@@ -56,7 +56,7 @@ public static class PipelineDisplaySteps
             map[step.Name] = step.Id;
         }
 
-        string[] intake = ["start", "triage", "qualify"];
+        string[] intake = ["start", "intake", "qualify"];
         string[] build = ["implement", "code", "builder", "setup", "red-test", "red test", "goal-check", "goal check", "conflicts", "review", "reviewer", "second-opinion", "second opinion"];
         string[] approve = ["gate", "approve", "approve-wait"];
         string[] merge = ["draft-pr", "review-guide", "waiting to merge", "merging", "pool-branch", "recheck"];

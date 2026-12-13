@@ -17,7 +17,7 @@ public sealed class PipelineStepAliasTests
         new(1, "7", "pool-1", role, null, 1, T0, T0.AddMinutes(2), true, TokenUsage.Zero, 0m, null, null);
 
     [Theory]
-    [InlineData("Qualify", "Intake")]
+    [InlineData("Qualify", "Triage")]
     [InlineData("Implement", "Build")]
     [InlineData("Verify dev", "Verify")]
     [InlineData("Verify prod", "Verify")]
@@ -27,7 +27,6 @@ public sealed class PipelineStepAliasTests
     }
 
     [Theory]
-    [InlineData("Qualify", "Intake")]
     [InlineData("Implement", "Build")]
     public void A_run_stored_with_an_old_stage_name_has_its_chip_under_the_new_step(string stored, string step)
     {
@@ -37,16 +36,17 @@ public sealed class PipelineStepAliasTests
     }
 
     [Theory]
-    [InlineData("Qualify", "Intake", "Triage")]
+    [InlineData("Qualify", "Triage", null)]
     [InlineData("Implement", "Build", "Code")]
-    public void A_slot_stage_with_an_old_name_runs_under_the_new_step(string stored, string step, string chip)
+    public void A_slot_stage_with_an_old_name_runs_under_the_new_step(string stored, string step, string? chip)
     {
         var slot = new PoolSlot("7", "running", "slot 1", T0, stored, 1, T0);
 
         var stage = PipelineRunView.StagesOf([], slot).Single(s => s.Step == step);
 
         Assert.Equal(DotState.Current, stage.State);
-        Assert.Contains(stage.SubSteps, c => c.Name == chip && c.State == DotState.Current);
+        Assert.Equal(chip is null, stage.SubSteps.Count == 0);
+        Assert.True(chip is null || stage.SubSteps.Any(c => c.Name == chip && c.State == DotState.Current));
     }
 
     [Fact]
@@ -56,17 +56,17 @@ public sealed class PipelineStepAliasTests
             const { setStepRegistry } = await import('./stepnames.js');
             setStepRegistry({{WwwrootFiles.StepRegistryJson}});
             const pl = await import('./pipeline-list.js');
-            const card = { dots: [{ step: 'Intake', id: 'intake', state: 'problem' }], labels: [] };
+            const card = { dots: [{ step: 'Triage', id: 'intake', state: 'problem' }], labels: [] };
             const item = { id: 1, title: 't' };
             const pick = name => pl.matchesFilters(item, card, { step: [name] }, new Map());
             console.log(JSON.stringify({
               steps: ['Qualify', 'Implement', 'Verify dev', 'Verify prod'].map(s => pl.poolStep(s)[0]),
-              filter: [pick('Qualify'), pick('Implement')],
+              filter: [pick('Qualify'), pick('Implement'), pick('Intake'), pick('intake'), pick('Triage')],
             }));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Intake", "Build", "Verify", "Verify"], v.GetProperty("steps").EnumerateArray().Select(x => x.GetString()));
-        Assert.Equal([true, false], v.GetProperty("filter").EnumerateArray().Select(x => x.GetBoolean()));
+        Assert.Equal(["Triage", "Build", "Verify", "Verify"], v.GetProperty("steps").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal([true, false, true, true, true], v.GetProperty("filter").EnumerateArray().Select(x => x.GetBoolean()));
     }
 
     [Fact]

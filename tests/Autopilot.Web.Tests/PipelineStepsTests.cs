@@ -7,7 +7,7 @@ public sealed class PipelineStepsTests
 {
     private static string[] States(PipelineInput i) => PipelineSteps.Dots(i).Select(d => d.State).ToArray();
 
-    private static readonly string[] Names = ["Intake", "Spec", "Build", "Gate", "Merge", "Verify", "Done"];
+    private static readonly string[] Names = ["Triage", "Spec", "Build", "Gate", "Merge", "Verify", "Done"];
 
     private static string StateOf(IReadOnlyList<PipelineDot> dots, string id) => dots.Single(d => d.Id == id).State;
 
@@ -19,7 +19,7 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
-    public void Item_with_no_run_and_no_triage_is_outside_autopilot_and_starts_at_Intake()
+    public void Item_with_no_run_and_no_triage_is_outside_autopilot_and_starts_at_Triage()
     {
         var input = new PipelineInput(TrackerState: "Open");
         Assert.True(PipelineSteps.IsOutsideAutopilot(input));
@@ -35,7 +35,7 @@ public sealed class PipelineStepsTests
     }
 
     [Fact]
-    public void Needs_human_triage_is_a_problem_on_Intake_with_an_action()
+    public void Needs_human_triage_is_a_problem_on_Triage_with_an_action()
     {
         var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "needs-human"));
         Assert.Equal("problem", StateOf(dots, "intake"));
@@ -263,8 +263,8 @@ public sealed class PipelineStepsTests
         var stages = PipelineSteps.Stages(PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", InPool: true)));
         Assert.Equal(Names, stages.Select(s => s.Step).ToArray());
         // Our own pipeline's steps (task 452); Verify has its two sub-steps, dev and prod.
-        Assert.Equal([1, 1, 2, 4, 3, 2, 0], stages.Select(s => s.SubSteps.Count).ToArray());
-        Assert.Equal(["Triage"], stages[0].SubSteps.Select(x => x.Name).ToArray());
+        Assert.Equal([0, 1, 2, 4, 3, 2, 0], stages.Select(s => s.SubSteps.Count).ToArray());
+        Assert.Empty(stages[0].SubSteps);
         Assert.Equal(["Code", "Review"], stages[2].SubSteps.Select(x => x.Name).ToArray());
         Assert.Equal(["Builds", "Tests pass", "Scope", "Evidence"], stages[3].SubSteps.Select(x => x.Name).ToArray());
         Assert.Equal(["Draft PR", "PR review", "Merged"], stages[4].SubSteps.Select(x => x.Name).ToArray());
@@ -321,7 +321,7 @@ public sealed class PipelineStepsTests
         Assert.Equal(7, card.Dots.Count);
         Assert.NotNull(card.Stages);
         Assert.Equal(card.Dots.Select(d => d.State), card.Stages!.Select(s => s.State));
-        Assert.Equal([1, 1, 2, 4, 3, 2, 0], card.Stages!.Select(s => s.SubSteps.Count));
+        Assert.Equal([0, 1, 2, 4, 3, 2, 0], card.Stages!.Select(s => s.SubSteps.Count));
         Assert.NotNull(card.Detail);
     }
 

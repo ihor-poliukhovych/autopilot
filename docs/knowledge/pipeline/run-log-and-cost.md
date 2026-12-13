@@ -41,7 +41,7 @@ task's attempt.
 
 The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the selected task (D-031):
 
-- **Log**: one collapsible block per step (Intake, Spec, Build, Gate, Merge) with its time range. A
+- **Log**: one collapsible block per step (Triage, Spec, Build, Gate, Merge) with its time range. A
   second attempt starts new blocks; the newest block is open, and so is a block with a failed line (marked red).
   Long logs scroll inside the block.
 - **Cost**: the total at the top, the token sums (in, out, cache), one row per step (name, start, amount,
@@ -51,7 +51,7 @@ The detail panel loads `GET /api/projects/{key}/tasks/{id}/steps` for the select
 
 ## Live sub-steps in the stepper
 
-The steps read also returns `stages` and `live` (D-032, ADR 0158). Chips per step: Intake: Triage; Spec: Spec; Build:
+The steps read also returns `stages` and `live` (D-032, ADR 0158). Chips per step: Triage: none (its badge sits on the step, the step id stays `intake`); Spec: Spec; Build:
 Red test, Fix (Code without a Red test), Green test, Conflicts, Review, 2nd opinion (only when it ran); Gate (id
 `approve`): Builds, Tests pass, Scope, Security (full), Evidence; Merge: Draft PR ("PR <id>"), PR review, Merged, or
 Pool branch, Recheck (full), Merged for a task the pool merges; Review guide when it ran. Only the chips the project's

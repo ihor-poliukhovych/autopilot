@@ -4,7 +4,7 @@ Task 636, slice 1 (design only). The decision and the open questions are in
 [ADR 0013](../adr/0013-event-log-per-task.md). This page is the detail: the events, the table, the projections, rollback,
 restore, import, idempotency and the first slice to build.
 
-Step names follow task 635: **Intake, Triage, Spec, Build, Review, Approve, Merge, Verify, Done**. Every step shows one
+Step names follow task 635: **Triage, Spec, Build, Review, Approve, Merge, Verify, Done** (Intake and Triage are one step since ADR 0167). Every step shows one
 of five states: waiting, running, passed, failed, needs a person.
 
 ## 1. The table
@@ -46,7 +46,7 @@ CREATE INDEX        IF NOT EXISTS ix_task_events_kind  ON task_events (project_k
   the `seq` it saw; if another writer appended in between, the unique index fails and the writer reads again.
 - Unknown kinds are read back as a raw event (kind as text, data as JSON), never as an error, so a newer writer does
   not break an older reader.
-- Old step names in stored data are read through the task 635 aliases (Start → Intake, Qualify → Triage,
+- Old step names in stored data are read through the task 635 aliases (Start and Qualify → Triage,
   Implement → Build, Verify dev / Verify prod → Verify).
 
 ## 2. The events

@@ -14,8 +14,8 @@ public sealed class TriageEndRefreshTests
         const { detailPanel, runningOf, panelSignature } = await import('./pipeline.js');
         const { statsOf } = await import('./pipeline-list.js');
         const card = (triage = 'current', chip = 'done') => ({ detail: { meta: [], result: '-', note: '-' }, actionLabel: triage === 'problem' ? 'Answer' : null,
-          stages: [{ step: 'Intake', id: 'intake', state: triage, subSteps: [{ name: 'Triage', state: chip }] }, { step: 'Build', id: 'build', state: 'pending', subSteps: [] }],
-          dots: [{ step: 'Intake', id: 'intake', state: triage }], outsideAutopilot: false });
+          stages: [{ step: 'Triage', id: 'intake', state: triage, runFailed: chip === 'problem', subSteps: [] }, { step: 'Build', id: 'build', state: 'pending', subSteps: [] }],
+          dots: [{ step: 'Triage', id: 'intake', state: triage }], outsideAutopilot: false });
         const job = (over = {}) => ({ job: { id: 'j1', workItemId: 7, kind: 'triage', isActive: true, status: 'running', createdAt: '2026-12-12T10:00:00Z', startedAt: '2026-12-12T10:00:01Z', ...over } });
         const asked = { label: 'needs-human', triagedAt: '2026-12-12T10:01:30Z', reason: 'Which one?', options: ['A', 'B'] };
         // One poll of the page: what the bar, the row's running state, the Running counter and the Triage node say.
@@ -62,7 +62,7 @@ public sealed class TriageEndRefreshTests
             Assert.False(p.GetProperty("rowRunning").GetBoolean());
             Assert.Equal(0, p.GetProperty("runningCount").GetInt32());
             Assert.Equal("stage paused", p.GetProperty("node").GetString());
-            Assert.Equal("Intake · needs a person", p.GetProperty("nodeTitle").GetString());
+            Assert.Equal("Triage · needs a person", p.GetProperty("nodeTitle").GetString());
         }
 
         // The panel's facts changed with the verdict: the Task tab (verdict, acceptance tests, state) is drawn again on that poll.
@@ -104,6 +104,6 @@ public sealed class TriageEndRefreshTests
         if (r is not { } v) return;
         Assert.Equal("triage-failed", v.GetProperty("state").GetString());
         Assert.Equal("stage problem", v.GetProperty("node").GetString());
-        Assert.Equal("Intake · failed", v.GetProperty("nodeTitle").GetString());
+        Assert.Equal("Triage · failed", v.GetProperty("nodeTitle").GetString());
     }
 }

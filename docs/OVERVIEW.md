@@ -8,7 +8,7 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 
 | Step | What happens |
 |---|---|
-| **Intake** | The task exists: written in the UI, with `autopilot task add`, or imported from Azure DevOps. Triage says `agent-ready` (with acceptance tests and a risk level, a big task gets a plan of vertical slices) or `needs-human` with a question. |
+| **Triage** | The task exists: written in the UI, with `autopilot task add`, or imported from Azure DevOps. Triage says `agent-ready` (with acceptance tests and a risk level, a big task gets a plan of vertical slices) or `needs-human` with a question. |
 | **Spec** | The Spec step writes the requirements and, for a UI task, a mockup. |
 | **Build** | The implementer works in its own worktree, one slice at a time. A second agent with read-only tools then reviews the change (up to two review rounds in the default pipeline). |
 | **Gate** | Code, not an agent: it builds and tests clean checkouts, counts the tests and checks the rules, and a pull request is published. A failed gate gets one fix round on the same branch. |

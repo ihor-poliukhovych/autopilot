@@ -10,7 +10,7 @@ import { stepIdOf, stepName, stepNames, currentName } from './stepnames.js';
 export const stageNamesOf = stepNames;
 
 /**
- * The pool's slot stage as the stepper's step name and sub-step ("triage" → Intake · Triage). The step comes from the server's
+ * The pool's slot stage as the stepper's step name and sub-step ("triage" → Triage, which has no sub-step). The step comes from the server's
  * alias map (a stage with a tail, such as "review round 2", reads by its first word); an unknown stage stays in Build.
  */
 export function poolStep(stage) {
@@ -18,7 +18,7 @@ export function poolStep(stage) {
   const id = stepIdOf(s) || 'build';
   const round = /^review round (\d+)$/.exec(s);
   const chip = round ? `Review ${round[1]}`
-    : s === 'triage' ? 'Triage'
+    : s === 'triage' ? ''
       : s === 'spec' ? 'Spec'
         : s === 'build' ? 'Implementer 1'
           : s === 'approve' ? 'Gate'
@@ -60,7 +60,7 @@ export function stepLabel(c, running) {
     // The card's own dot names the step also before the registry has arrived.
     const id = stepIdOf(running.stage) || 'build';
     const stage = (dotsOf(c).find(d => d.id === id) || {}).step || name;
-    return { text: `${stage} · ${step}`, cls: 'now' };
+    return { text: step ? `${stage} · ${step}` : stage, cls: 'now' };
   }
   if (isDone(c)) return { text: 'Done', cls: 'done' };
   if (isClosedUnmerged(c)) return { text: 'Closed', cls: 'idle' };

@@ -9,15 +9,17 @@ public sealed class PipelineDisplayStepsTests
     public void The_registry_has_the_seven_steps_in_order_and_Verify_has_dev_and_prod()
     {
         Assert.Equal(["intake", "spec", "build", "approve", "merge", "verify", "done"], PipelineDisplaySteps.All.Select(s => s.Id));
-        Assert.Equal(["Intake", "Spec", "Build", "Gate", "Merge", "Verify", "Done"], PipelineDisplaySteps.All.Select(s => s.Name));
+        Assert.Equal(["Triage", "Spec", "Build", "Gate", "Merge", "Verify", "Done"], PipelineDisplaySteps.All.Select(s => s.Name));
         Assert.Equal(["dev", "prod"], PipelineDisplaySteps.Find("verify")!.SubSteps.Select(s => s.Id));
         Assert.All(PipelineDisplaySteps.All.Where(s => s.Id != "verify"), s => Assert.Empty(s.SubSteps));
     }
 
     [Theory]
-    [InlineData("Start", "Intake")]
-    [InlineData("Qualify", "Intake")]
-    [InlineData("QUALIFY", "Intake")]
+    [InlineData("Start", "Triage")]
+    [InlineData("Intake", "Triage")]
+    [InlineData("intake", "Triage")]
+    [InlineData("Qualify", "Triage")]
+    [InlineData("QUALIFY", "Triage")]
     [InlineData("Implement", "Build")]
     [InlineData("implement", "Build")]
     [InlineData("Verify dev", "Verify")]
@@ -29,7 +31,7 @@ public sealed class PipelineDisplayStepsTests
     [InlineData("Review", "Build")]
     [InlineData("Merge", "Merge")]
     [InlineData("Done", "Done")]
-    [InlineData("triage", "Intake")]
+    [InlineData("triage", "Triage")]
     [InlineData("spec", "Spec")]
     [InlineData("builder", "Build")]
     [InlineData("build, slice 2 of 4: title", "Build")]

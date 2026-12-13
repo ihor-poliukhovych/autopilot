@@ -73,13 +73,14 @@ public sealed class SingleRunTruthTests
     }
 
     [Fact]
-    public void A_task_triaged_again_has_one_Triage_chip_the_latest_and_the_log_keeps_both()
+    public void A_task_triaged_again_shows_the_latest_triage_on_its_step_and_the_log_keeps_both()
     {
         var runs = new[] { Run(1, AgentRunRoles.Triage, 0), Run(2, AgentRunRoles.Triage, 30, ok: false) };
 
         var triage = PipelineRunView.StagesOf(runs, null).Single(s => s.Id == "intake");
 
-        Assert.Equal(DotState.Problem, Assert.Single(triage.SubSteps).State);
+        Assert.Empty(triage.SubSteps);
+        Assert.True(triage.RunFailed);
         Assert.Equal(2, PipelineRunView.LogOf(runs).Single().Lines.Count);
     }
 
