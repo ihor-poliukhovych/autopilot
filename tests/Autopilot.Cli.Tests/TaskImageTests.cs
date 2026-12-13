@@ -118,7 +118,7 @@ public sealed class TaskImageTests : IDisposable
             {
                 BaseBranch = "main",
                 Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
-                WritablePaths = ["src/**"],
+                WritablePaths = ["src/**", "tests/**"],
             },
             DataFolder = data,
             WorkItems = new LocalTaskWorkItemSource(tasks, new TriageStore(repo.Root, data)),
