@@ -510,7 +510,12 @@ and refuses, with the reason shown, a link that would close a dependency circle 
 answer). The dialog lists each proposal as a checkbox with its reason: Confirm adds the checked ones as `depends-on:N` labels, then
 starts the run; Cancel adds nothing. In Autopilot mode no dialog is shown: the group run asks the planner first
 (`pool run --link-tasks`, started by the page), the master adds the links itself, and each is a master decision of kind
-`depends-on` in the Inbox with Undo, which removes that label. Local projects only: a tracker item's labels are not written here.
+`depends-on` in the Inbox with Undo, which removes that label. The planner is for local tasks only: a tracker item's labels are not written here.
+
+A `depends-on:N` label is honoured for tracker tasks too (ADR 0166). A person puts it on the local copy of the tracker item
+(`autopilot task label`), with N the tracker id the pool uses; the pool reads it from the copy found by the item's external id and waits,
+parks with `DependencyParked` and comes back as for a local task. A tracker sync keeps the `depends-on:` labels of a copy; its other
+labels follow the tracker. The tracker's own dependency links (Predecessor, "blocked by") are not read.
 
 Triage and investigate read the branch the task will be built on, fetched fresh: the branch of its release (the `release:<name>` label, else the iteration), else the base branch (the integration branch while one is in use). `autopilot run` builds every task on the base branch, so it reads that one. The stored result names the branch and commit read (`readBranch`, `readCommit`).
 

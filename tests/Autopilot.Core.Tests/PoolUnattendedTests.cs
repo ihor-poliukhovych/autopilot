@@ -171,8 +171,11 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<bool> IsPersonAsync(string id, CancellationToken ct) => Task.FromResult(Person.Contains(id));
 
+    /// <summary>A real describe in place of <see cref="Infos"/>, for a test that goes through the tracker wiring.</summary>
+    public Func<string, CancellationToken, Task<PoolTaskInfo?>>? Describe { get; set; }
+
     public Task<PoolTaskInfo?> DescribeAsync(string id, CancellationToken ct) =>
-        Task.FromResult<PoolTaskInfo?>(Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []));
+        Describe is { } describe ? describe(id, ct) : Task.FromResult<PoolTaskInfo?>(Infos.TryGetValue(id, out var info) ? info : new PoolTaskInfo("Task " + id, "Body of " + id, ["src/" + id + "/**"], []));
 
     public Task<PoolTriage> TriageStateAsync(string id, CancellationToken ct)
     {

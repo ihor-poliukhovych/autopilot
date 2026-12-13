@@ -74,6 +74,26 @@ public sealed class PoolTrackerNotesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_depends_on_label_on_the_copy_of_a_tracker_item_reaches_the_pool_and_survives_a_re_import()
+    {
+        var local = new LocalTaskService(_workspace, "demo");
+        local.Import(new TaskImport("200", "First", "Text.", ["bug"], false));
+        var copy = local.Import(new TaskImport("201", "Second", "Text.", ["bug"], false)).Task;
+        local.ChangeLabels(copy.Number, ["depends-on:200"], null);
+
+        var reimported = local.Import(new TaskImport("201", "Second", "Text.", ["feature"], false));
+
+        Assert.Equal(ImportOutcome.Updated, reimported.Outcome);
+        Assert.Contains("depends-on:200", reimported.Task.Labels);
+        Assert.Contains("feature", reimported.Task.Labels);
+        Assert.DoesNotContain("bug", reimported.Task.Labels);
+
+        var tracker = new TrackerItems(new WorkItem("201", "Second", "Text.", ["feature"]));
+        var tasks = new PipelinePoolTasks(null!, tracker, new TriageStore(Path.Combine(_temp, "project")), local, null!, new AutopilotConfig(), null, _state);
+        Assert.Equal(["200"], (await tasks.DescribeAsync("201", default))!.DependsOn);
+    }
+
+    [Fact]
     public void Notes_are_kept_per_task_in_order_and_can_be_cleared()
     {
         var at = DateTimeOffset.UtcNow;

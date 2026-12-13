@@ -229,7 +229,8 @@ internal static class PoolUnattendedCommands
                     ? null
                     : async (id, token) => await items.GetAsync(id, token).ConfigureAwait(false) is { } item ? catalog.ReleaseOf(item.Labels, item.Iteration) : null,
                 Master = master,
-                Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, taskConfig, integration, state, clock),
+                Tasks = new PipelinePoolTasks(pipeline, items, triage, target.LocalTasks, git, taskConfig, integration, state, clock,
+                    copies: target.LocalTasks is null ? new LocalTaskService(workspace, project.Key) : null),
                 Research = new Autopilot.Core.Research.PipelinePoolResearch(items, target.LocalTasks,
                     new Autopilot.Core.Research.ResearchRunner(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), repoRoot,
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
