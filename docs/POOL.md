@@ -718,6 +718,26 @@ is needed; the full list of settings is in [POOL.md](POOL.md)):
 - `verify.environments`: the environments a person verifies after a merge, `["dev"]`, `["prod"]` or both (labels `verified:dev`, `verified:prod`).
 - `verify.deployedCommitCommand` (optional, ADR 0169): a map from `"dev"`/`"prod"` to a command as an argument list that prints the deployed commit, for example `{ "dev": ["scripts/version.sh"] }`. `schedule tick` runs it; a merged task whose merge commit is in that commit gets the label `deployed:dev` or `deployed:prod` and a history line. It never sets `verified:*`.
   The Pipeline stepper shows a Verify stage only for these; the default `[]` means no Verify stage.
+- `verify.checkCommand`: optional, per environment, the project's own check after a deploy ([ADR 0170](adr/0170-autopilot-runs-the-project-check-after-deploy-and-never-deploys.md)).
+  Autopilot runs the check; it never deploys.
+
+  ```json
+  "verify": {
+    "environments": ["dev", "prod"],
+    "checkCommand": { "dev": { "args": ["./scripts/smoke.sh", "dev"], "timeoutSeconds": 120 } }
+  }
+  ```
+
+  - `args` is the executable and its arguments as a list (no shell); `timeoutSeconds` defaults to 300. The command starts in the
+    project folder with `AUTOPILOT_TASK_ID`, `AUTOPILOT_MERGE_COMMIT` and `AUTOPILOT_ENVIRONMENT`.
+  - Labels on the task: `deployed:<env>` says the change is deployed to that environment (set by the deploy detection, whose
+    setting is `verify.deployedCommitCommand`, or by hand). `schedule tick` then runs the check once, with no agent run. Exit code 0
+    sets `verified:<env>` (prod also `verified:dev`) and a history line "Check <env> passed"; Done follows the usual rules. A
+    non-zero exit or the time limit sets `verify-failed:<env>`, not `verified:<env>`, and a history line with the end of the output
+    (redacted); the Verify chip of that environment is red with that text and the task stays in Verify. A failed check files no task.
+  - The check does not run again on later ticks. **Check again** on the task (button, or `POST /api/projects/{key}/tasks/{id}/check-again`
+    with `{ "stage": "dev" }`) runs it again; a pass removes `verify-failed:<env>` and sets `verified:<env>`.
+  - An environment without `checkCommand` keeps the manual Verify: nothing runs, and a person sets `verified:*` with "Works on dev" / "Works on prod".
 - `pool.onFailure.steps`: the retry table by kind of failure (`network`, `usageLimit`, `testFailure`,
   `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`); `retries` is 0 to 3 and
   `waitMinutes`, at least 1, is how long the pool pauses when no reset time is known. A kind without a row uses

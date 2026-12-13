@@ -497,6 +497,22 @@ public static class ConfigLoader
             }
         }
 
+        foreach (var (environment, command) in config.Verify?.CheckCommand ?? new Dictionary<string, VerifyCheckCommand>())
+        {
+            if (!string.Equals(environment?.Trim(), VerifyConfig.Dev, StringComparison.OrdinalIgnoreCase) && !string.Equals(environment?.Trim(), VerifyConfig.Prod, StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add($"verify.checkCommand has \"{environment}\". Use \"dev\" or \"prod\".");
+            }
+            else if (command is null || command.Args is null || command.Args.Count == 0 || string.IsNullOrWhiteSpace(command.Args[0]))
+            {
+                problems.Add($"verify.checkCommand.{environment} needs \"args\": the executable and its arguments as a list.");
+            }
+            else if (command.TimeoutSeconds is <= 0 or > 24 * 3600)
+            {
+                problems.Add($"verify.checkCommand.{environment}.timeoutSeconds is {command.TimeoutSeconds}. It must be between 1 and {24 * 3600}.");
+            }
+        }
+
         ValidateSecondOpinion(config, problems);
         ValidateInvestigate(config, problems);
         ValidateMcp(config, problems);

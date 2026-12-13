@@ -326,6 +326,11 @@ export function barModel(f, state = decide(f)) {
         line: `Try the acceptance tests on ${stage}. "Found a problem" makes a follow-up task linked to this one.`,
         links: [{ action: 'acceptance', label: 'Acceptance tests ↓' }], second: item('follow-up', 'Found a problem'),
         primary: missing.has('verify') ? null : item(`verify-${stage}`, `Works on ${stage}`) });
+      // The project's check failed (verify-failed:<env>): Check again runs it again; marking it verified by hand stays possible.
+      if ((f.labels || []).includes(`verify-failed:${stage}`) && !missing.has('verify')) {
+        Object.assign(m, { dot: 'red', say: `The ${stage} check failed`, line: 'Fix it, then run the check again.',
+          primary: item(`check-again-${stage}`, 'Check again'), menu: [item(`verify-${stage}`, `Works on ${stage}`)] });
+      }
       break;
     }
     case 'done': {
@@ -454,6 +459,13 @@ export async function runAction(action, button, ctx) {
         const r = await optionalPost('verify', taskUrl(key, id, '/verify'), { stage });
         if (r === null) { toast('Marking a task verified is not available in this version.', true); if (ctx.repaint) ctx.repaint(); return; }
         await done(`Marked verified:${stage}.`);
+      });
+    }
+    case 'check-again-dev': case 'check-again-prod': {
+      const stage = action === 'check-again-dev' ? 'dev' : 'prod';
+      return call(async () => {
+        const r = await post(taskUrl(key, id, '/check-again'), { stage });
+        await done(r && r.passed ? `The ${stage} check passed.` : `The ${stage} check failed.`);
       });
     }
     case 'follow-up':

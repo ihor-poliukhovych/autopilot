@@ -732,6 +732,28 @@ public sealed record VerifyConfig
 
     /// <summary>True when <paramref name="environment"/> ("dev" or "prod") is one of <see cref="Environments"/> (case-insensitive).</summary>
     public bool Checks(string environment) => (Environments ?? []).Any(e => string.Equals(e?.Trim(), environment, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The project's own check per environment ("dev", "prod"), run by <c>schedule tick</c> once a task has <c>deployed:&lt;env&gt;</c>
+    /// (ADR 0170). Autopilot only runs it; it never deploys. No entry for an environment: that environment is verified by hand.
+    /// </summary>
+    public IReadOnlyDictionary<string, VerifyCheckCommand> CheckCommand { get; init; } = new Dictionary<string, VerifyCheckCommand>();
+
+    /// <summary>The check of <paramref name="environment"/> (case-insensitive), or null when it has none.</summary>
+    public VerifyCheckCommand? CheckFor(string environment) =>
+        (CheckCommand ?? new Dictionary<string, VerifyCheckCommand>())
+            .Where(p => string.Equals(p.Key?.Trim(), environment, StringComparison.OrdinalIgnoreCase) && p.Value is { Args.Count: > 0 })
+            .Select(p => p.Value).FirstOrDefault();
+}
+
+/// <summary>A check command: the executable and its arguments as a list (no shell), and a time limit in seconds.</summary>
+public sealed record VerifyCheckCommand
+{
+    public const int DefaultTimeoutSeconds = 300;
+
+    public IReadOnlyList<string> Args { get; init; } = [];
+
+    public int TimeoutSeconds { get; init; } = DefaultTimeoutSeconds;
 }
 
 public sealed record PublisherConfig

@@ -126,6 +126,8 @@ public static class PipelineLiveSteps
         var names = PipelineDisplaySteps.Find(Verify)!.SubSteps;
         // Only the environments the project verifies get a chip; prod waits for dev only when dev is verified too.
         var chips = new List<PipelineSubStep>();
+        // A failed project check (verify-failed:<env>) shows red until the environment is verified; WithVerifyFailures adds the output.
+        bool Failed(string environment) => Has("verify-failed:" + environment);
         // ADR 0169: a deployed:<env> label (set by the deployed check) says "deployed" on that environment's chip until it is verified.
         // The note is "deployed <short commit>" and the time is when the deployed line was recorded (the commit is the entry's detail).
         (string? Note, string? Time) Deployed(string env, bool verified)
@@ -140,10 +142,17 @@ public static class PipelineLiveSteps
 
         var devDeployed = Deployed("dev", dev);
         var prodDeployed = Deployed("prod", prod);
-        if (shape.Dev) chips.Add(new PipelineSubStep(names[0].Name, dev ? DotState.Done : due ? DotState.Current : DotState.Pending, Time: devDeployed.Time, Note: devDeployed.Note));
-        if (shape.Prod) chips.Add(new PipelineSubStep(names[1].Name, prod ? DotState.Done : due && (dev || !shape.Dev) ? DotState.Current : DotState.Pending, Time: prodDeployed.Time, Note: prodDeployed.Note));
+        if (shape.Dev) chips.Add(new PipelineSubStep(names[0].Name, dev ? DotState.Done : Failed("dev") ? DotState.Problem : due ? DotState.Current : DotState.Pending, Time: devDeployed.Time, Note: devDeployed.Note));
+        if (shape.Prod) chips.Add(new PipelineSubStep(names[1].Name, prod ? DotState.Done : Failed("prod") ? DotState.Problem : due && (dev || !shape.Dev) ? DotState.Current : DotState.Pending, Time: prodDeployed.Time, Note: prodDeployed.Note));
         return chips;
     }
+
+    /// <summary>Puts the end of the failed check's output (by environment, "dev" or "prod") on the red Verify chip of that environment.</summary>
+    public static IReadOnlyList<PipelineStage> WithVerifyFailures(IReadOnlyList<PipelineStage> stages, IReadOnlyDictionary<string, string> failures) =>
+        [.. stages.Select(s => s.Id != Verify ? s : s with
+        {
+            SubSteps = [.. s.SubSteps.Select(c => c.State == DotState.Problem && failures.TryGetValue(c.Name.ToLowerInvariant(), out var text) ? c with { Note = text } : c)],
+        })];
 
     /// <summary>
     /// One entry per step that can have chips. A step's state is "current" when one of its chips is current, and

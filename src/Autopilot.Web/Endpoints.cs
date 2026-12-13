@@ -359,8 +359,11 @@ internal static class Endpoints
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
             steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus, scope.Settings.Read().Config.Publisher.Draft) };
-            return card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
+            steps = card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
+            return steps with { Stages = t.WithVerifyFailures(scope, id, steps.Stages) };
         });
+        tasks.MapPost("/{id}/check-again", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
+            await t.CheckAgainAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false));
         tasks.MapPost("/{id}/verify", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
             new { labels = await t.VerifyAsync(p.Get(key), id, b.Stage, ct).ConfigureAwait(false) });
         tasks.MapPost("/{id}/start", (string key, string id, TaskStartBody? b, ProjectScopes p, TaskOperations t) => t.Start(p.Get(key), id, b?.NoPublish is true));
