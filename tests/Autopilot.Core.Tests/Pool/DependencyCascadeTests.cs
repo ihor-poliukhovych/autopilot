@@ -284,7 +284,7 @@ public sealed class DependencyCascadeTests : IDisposable
         var release = new TaskCompletionSource();
         var run = Task.Run(() => RunAsync(id => { release.Task.Wait(); return Result(id, ImplementOutcome.Published); }));
 
-        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "2"), "task 2 to get a waiting slot");
+        await Wait.UntilAsync(() => Started.Contains("1") && _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"), "task 1 to start and task 2 to get a waiting slot");
         Assert.Equal(["1"], Started);
         Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == "waits for task 1 (depends-on)");
         release.SetResult();
