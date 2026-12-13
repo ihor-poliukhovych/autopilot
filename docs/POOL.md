@@ -627,6 +627,15 @@ need more rights for sign-in triggers) you get a note, and you can run `schedule
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
 
+### Prompt schedules: `allowedCommands`
+
+A prompt schedule (`autopilot schedule add`, the Automations page) may have its own `allowedCommands`: shell command
+prefixes, the same format as `roles.*.allowedCommands`, that only its run may use on top of `git status`, `git diff`,
+`git log`, the implementer's list and the fixed `autopilot` commands. Set them with a repeatable
+`--allow-command "mytool query"` on `schedule add`, or in the schedule editor; `schedule show <id>` prints them. A line
+with a shell operator, or an `autopilot` command, is refused when saved, and the message names the line. A schedule
+without the key behaves as before. See ADR 0171.
+
 ## The knowledge keeper after a run
 
 When a pool run merged something, the knowledge keeper reads the merged tasks and stores proposals (new entry,

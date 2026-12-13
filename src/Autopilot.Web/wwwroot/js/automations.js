@@ -247,6 +247,7 @@ export async function render({ view, key }) {
       return t;
     }));
     const folders = h('textarea', { id: 'auto-folders', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one absolute folder per line' }, s.extraWriteFolders.join('\n'));
+    const commands = h('textarea', { id: 'auto-commands', class: 'mono', rows: '2', spellcheck: 'false', placeholder: 'one command prefix per line, for example mytool query' }, (s.allowedCommands || []).join('\n'));
 
     // The fields of each trigger (D-090): a schedule has Repeats and At (Days for "days of the week"), once has Date, At, Why
     // and Next step, an event has the event and, for "a task gets a label", the label.
@@ -275,7 +276,7 @@ export async function render({ view, key }) {
         date: t === 'once' ? dateInput.value || null : null,
         eventKind: t === 'event' ? eventNow() : '', eventLabel: t === 'event' && eventNow() === 'task-labelled' ? eventLabel.value.trim() : null,
         why: t === 'once' ? why.value : null, nextStep: t === 'once' ? nextStep.value : null,
-        model: model.value.trim() || null, timeLimitMinutes: Number(limit.value) || 45, mcpServers: mcp, extraWriteFolders: folderList(folders.value),
+        model: model.value.trim() || null, timeLimitMinutes: Number(limit.value) || 45, mcpServers: mcp, extraWriteFolders: folderList(folders.value), allowedCommands: folderList(commands.value),
       };
     };
 
@@ -326,6 +327,7 @@ export async function render({ view, key }) {
         h('div', { class: 'row' }, label('Model', model), label('Stop after (minutes)', limit)),
         label('MCP servers', tags, 'only these are given to the run', false, 'div'),
         label('Folders outside the repository it may write to', folders),
+        label('Extra shell commands only this schedule may run', commands, 'a command prefix per line; no shell operators, no autopilot command'),
         actions,
         isNew ? null : runsList(s)));
   }

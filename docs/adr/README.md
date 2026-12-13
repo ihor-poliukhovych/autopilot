@@ -183,6 +183,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0170](0170-autopilot-runs-the-project-check-after-deploy-and-never-deploys.md) | Autopilot runs the project's check after a deploy and never deploys | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 | [0174](0174-a-project-can-give-its-agents-mcp-servers-from-its-mcp-json-with-tools-allowed-per-step.md) | A project can give its agents MCP servers from its .mcp.json, with tools allowed per step | accepted | 2026-12-13 |
+| [0171](0171-a-schedules-extra-commands-belong-to-that-schedule.md) | A schedule's extra commands belong to that schedule | accepted | 2026-12-13 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
