@@ -187,16 +187,29 @@ public static class PipelineSteps
         var dots = Dots(input, shape);
         var visible = shape.VisibleSteps(specApplies);
         var (due, label) = ActionDue(dots, item.Labels);
+        if (!shape.DraftPr && label == ReviewDraft) label = ReviewPr;
         // A step the pipeline does not run is marked, not removed: a client that reads only the dots (an open page of an older build) still draws the panel's steps.
         dots = [.. dots.Select(d => visible.Contains(d.Id) ? d : d with { Hidden = true })];
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], PipelineLiveSteps.Worded(Stages(dots, item.Labels, shape, visible, byPool || item.InPool), shape?.DraftPr ?? true), DetailOf(item, eventCount, budget), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, StatusOf(input, dots), visible);
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], PipelineLiveSteps.Worded(Stages(dots, item.Labels, shape, visible, byPool || item.InPool), shape.DraftPr), DetailOf(item, eventCount, budget, shape.DraftPr), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, Plain(StatusOf(input, dots), shape.DraftPr), visible);
     }
+
+    /// <summary>The words for a person's review of a pull request that is not a draft (<c>publisher.draft</c> false): "PR waits for you", "Review PR".</summary>
+    private static PipelineStatus? Plain(PipelineStatus? status, bool draft) => draft || status is null ? status
+        : status with { Text = status.Text == DraftWaits ? PlainWaits : status.Text, Pill = status.Pill == ReviewDraft ? ReviewPr : status.Pill };
+
+    /// <summary>The stored run message says "A draft is waiting for a person" whatever <c>publisher.draft</c> is; with false it says "A PR".</summary>
+    private static string? PlainMessage(string? message, bool draft) => draft || message is null ? message : message.Replace("A draft is waiting", "A PR is waiting", StringComparison.Ordinal);
+
+    private const string DraftWaits = "Draft waits for you";
+    private const string PlainWaits = "PR waits for you";
+    public const string ReviewDraft = "Review draft";
+    public const string ReviewPr = "Review PR";
 
     /// <summary>
     /// The meta line, Result and Note from data the app has. A field with no data is left out. The tracker name and a
     /// pull request link are not in the list data, so the link is the task's own URL.
     /// </summary>
-    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount, string? budget = null)
+    public static PipelineDetail DetailOf(WorkItemListEntry item, int eventCount, string? budget = null, bool draft = true)
     {
         var run = item.LastRun;
         var meta = new List<PipelineMetaPart>();
@@ -219,8 +232,8 @@ public static class PipelineSteps
             run.HumanDecision is { } d ? $"person {d.ToString().ToLowerInvariant()}" : null,
         }.Where(x => !string.IsNullOrEmpty(x)));
         var note = !string.IsNullOrWhiteSpace(item.Triage?.Reason) ? item.Triage!.Reason
-            : run is { StoppedByUsageLimit: true } ? run.OutcomeText : run?.Message ?? "";
-        return new PipelineDetail(meta, result.Length > 0 ? result : "–", string.IsNullOrWhiteSpace(note) ? "–" : note, LogOf(item));
+            : run is { StoppedByUsageLimit: true } ? run.OutcomeText : PlainMessage(run?.Message, draft) ?? "";
+        return new PipelineDetail(meta, result.Length > 0 ? result : "–", string.IsNullOrWhiteSpace(note) ? "–" : note, LogOf(item, draft));
     }
 
     static string Stamp(DateTimeOffset t) => t.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss") + " UTC";
@@ -229,7 +242,7 @@ public static class PipelineSteps
     /// The log by stage, built only from the last run: Build holds the run outcome, Gate the gate verdict, Merge
     /// holds the person's decision. A group with no lines is left out; no run gives an empty log.
     /// </summary>
-    public static IReadOnlyList<PipelineLogGroup> LogOf(WorkItemListEntry item)
+    public static IReadOnlyList<PipelineLogGroup> LogOf(WorkItemListEntry item, bool draft = true)
     {
         var run = item.LastRun;
         if (run is null) return [];
@@ -241,7 +254,7 @@ public static class PipelineSteps
             implement.Add(run.StoppedByUsageLimit
                 ? new PipelineLogLine(Stamp(run.StartedAt), "agent", build, DotState.Paused, run.OutcomeText)
                 : new PipelineLogLine(Stamp(run.StartedAt), "agent", build, run.Outcome,
-                    string.IsNullOrWhiteSpace(run.Message) ? null : run.Message));
+                    string.IsNullOrWhiteSpace(run.Message) ? null : PlainMessage(run.Message, draft)));
         if (implement.Count > 0) groups.Add(new PipelineLogGroup(build, Stamp(run.StartedAt), Stamp(run.FinishedAt), implement));
 
         if (!string.IsNullOrWhiteSpace(run.GateVerdict))
@@ -415,7 +428,7 @@ public static class PipelineSteps
                 StateOf(PipelineDisplaySteps.Build) == DotState.Problem || StateOf(PipelineDisplaySteps.Approve) == DotState.Problem ? StatusTone.Bad : StatusTone.Idle);
         if (StateOf(PipelineDisplaySteps.Intake) == DotState.Problem) return new PipelineStatus("Waits for an answer", StatusTone.Wait);
         if (StateOf(PipelineDisplaySteps.Merge) == DotState.Problem) return new PipelineStatus("Rejected by a person", StatusTone.Bad, "Rejected");
-        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return new PipelineStatus("Draft waits for you", StatusTone.Wait, "Review draft");
+        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return new PipelineStatus(DraftWaits, StatusTone.Wait, ReviewDraft);
         if (string.Equals(i.GateVerdict, "rejected", StringComparison.OrdinalIgnoreCase)) return new PipelineStatus(WithMessage("Rejected by the gate"), StatusTone.Bad, "Gate failed");
         if (RunOutcomes.Is(i.RunOutcome, RunOutcomes.Failed) && !i.StoppedByUsageLimit) return new PipelineStatus(WithMessage("Failed"), StatusTone.Bad);
         if (StateOf(PipelineDisplaySteps.Build) == DotState.Paused) return new PipelineStatus("Paused: usage limit", StatusTone.Wait);
@@ -443,7 +456,7 @@ public static class PipelineSteps
         string StateOf(string id) => dots.First(d => d.Id == id).State;
         if (StateOf(PipelineDisplaySteps.Intake) == DotState.Problem) return (true, "Answer");
         if (new[] { PipelineDisplaySteps.Build, PipelineDisplaySteps.Approve, PipelineDisplaySteps.Merge }.Any(id => StateOf(id) == DotState.Problem)) return (true, "Review");
-        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return (true, "Review draft");
+        if (StateOf(PipelineDisplaySteps.Merge) == DotState.Current) return (true, ReviewDraft);
         if (StateOf(PipelineDisplaySteps.Verify) == DotState.Current)
             return (true, (labels ?? []).Any(l => string.Equals(l.Trim(), VerifiedDev, StringComparison.OrdinalIgnoreCase)) ? VerifyInProd : VerifyOnDev);
         return (false, null);

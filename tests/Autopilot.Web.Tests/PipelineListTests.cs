@@ -175,6 +175,16 @@ public sealed class PipelineListTests
     }
 
     [Fact]
+    public void The_stats_say_PRs_to_review_when_publisher_draft_is_false()
+    {
+        var r = Run("""
+            console.log(JSON.stringify([pl.statsOf(items, cards, running, 7, null, false), pl.statsOf(items, cards, running, 7, null, true)].map(l => l.map(s => s.label).filter(x => /review/.test(x)))));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("""[["PRs to review"],["Drafts to review"]]""", v.GetRawText());
+    }
+
+    [Fact]
     public void Filters_offer_each_value_with_its_count_and_narrow_the_list_together()
     {
         var r = Run("""

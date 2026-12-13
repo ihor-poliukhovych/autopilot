@@ -281,6 +281,24 @@ public sealed class PipelineStepsTests
         Assert.All(stages.SelectMany(s => s.SubSteps), x => Assert.Equal("pending", x.State));
     }
 
+    [Theory]
+    [InlineData(true, "Draft waits for you", "Review draft", "A draft is waiting for a person.")]
+    [InlineData(false, "PR waits for you", "Review PR", "A PR is waiting for a person.")]
+    public void A_pull_request_that_waits_is_called_a_draft_only_when_publisher_draft_is_true(bool draft, string text, string label, string message)
+    {
+        var run = new RunRecord(1, "p", "7", null, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch, "published", "passed", false, false, null, null, "b", "A draft is waiting for a person.");
+        var entry = new WorkItemListEntry("7", "T", null, "Active", null, new TriageSummary("agent-ready", "low", "", DateTimeOffset.UnixEpoch, false), run, false, null, ["agent-ready"]);
+        var shape = PipelineShape.Legacy with { DraftPr = draft };
+
+        var card = PipelineSteps.CardOf(entry, false, shape: shape);
+
+        Assert.Equal(label, card.ActionLabel);
+        Assert.Equal(text, card.Status!.Text);
+        Assert.Equal(label, card.Status.Pill);
+        Assert.Equal(message, card.Detail!.Note);
+        Assert.Equal(message, card.Detail.Log!.SelectMany(g => g.Lines).Single(l => l.Step == "Build").Message);
+    }
+
     [Fact]
     public void Card_of_an_entry_carries_dots_flag_release_and_action()
     {

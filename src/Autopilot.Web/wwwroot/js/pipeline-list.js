@@ -147,7 +147,7 @@ export function listItem(key, item, c, opts = {}) {
 }
 
 /** The counts of the bar. "Needs you" is the Inbox count when it is known, so the bar and the Inbox badge agree. */
-export function statsOf(items, cards, running, inboxCount = null, gate = null) {
+export function statsOf(items, cards, running, inboxCount = null, gate = null, draftPr = true) {
   const card = i => (cards && cards[i.id]) || {};
   const drafts = items.filter(i => { const c = card(i); return c.actionDue && stageIdOf(c) === 'merge'; }).length;
   return [
@@ -155,7 +155,7 @@ export function statsOf(items, cards, running, inboxCount = null, gate = null) {
     { label: 'Running', n: items.filter(i => running.has(String(i.id))).length },
     { label: 'Needs you', n: Number.isInteger(inboxCount) ? inboxCount : items.filter(i => card(i).actionDue).length, hot: true },
     // Shown only when a real draft waits: a count of 0 is noise, and a count with no draft behind it is wrong.
-    ...(drafts > 0 ? [{ label: 'Drafts to review', n: drafts }] : []),
+    ...(drafts > 0 ? [{ label: draftPr === false ? 'PRs to review' : 'Drafts to review', n: drafts }] : []),
     { label: 'Not started', n: items.filter(i => card(i).outsideAutopilot).length },
     { label: 'Stale triage', n: items.filter(i => i.triage && i.triage.stale).length },
     // Task 681: regression links after a merge (an incident proxy). Shown always; it changes no trust level.

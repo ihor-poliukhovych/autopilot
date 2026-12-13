@@ -33,6 +33,18 @@ public sealed class SingleRunTruthTests
     }
 
     [Fact]
+    public void The_running_bar_calls_the_pull_request_step_PR_when_the_chip_is_worded_PR()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { currentStep } = await import('./pipeline.js');
+            const at = chip => currentStep({ stages: [{ id: 'merge', step: 'Merge', state: 'current', subSteps: [chip] }] }).name;
+            console.log(JSON.stringify([at({ name: 'Draft PR', label: 'PR', state: 'current' }), at({ name: 'Draft PR', state: 'current' })]));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("""["PR","Draft PR"]""", v.GetRawText());
+    }
+
+    [Fact]
     public void The_running_bar_names_the_current_step_and_counts_from_its_start()
     {
         var r = PipelineLiveStepsTests.RunNode("""
