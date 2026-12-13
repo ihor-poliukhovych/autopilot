@@ -44,6 +44,17 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_follows_the_path_that_uses_a_thing_before_it_says_the_thing_does_not_exist()
+    {
+        // Issue 521: triage said a role-to-scope mapping did not exist; it is a lookup table read at run time.
+        var prompt = PromptLibrary.SystemPrompt(AgentRole.Triage);
+
+        Assert.Contains("before you say that something does not exist", prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("read at run time", prompt, StringComparison.Ordinal);
+        Assert.Contains("what you searched", prompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_triage_prompt_asks_for_a_check_that_the_work_is_not_already_done_and_for_a_question_with_options()
     {
         var prompt = PromptLibrary.SystemPrompt(AgentRole.Triage);
