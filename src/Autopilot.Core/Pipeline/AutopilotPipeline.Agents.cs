@@ -231,6 +231,12 @@ public sealed partial class AutopilotPipeline
 
         step?.End(result);
 
+        // With two sign-ins a limit message alone does not say which one was out; the job log names it.
+        if (result.SignIn is { } usedSignIn)
+        {
+            Write(Jobs.JobLogLines.SignIn(id, roleName, usedSignIn));
+        }
+
         await AppendRunLogAsync(runFolder, number, role, result, ct).ConfigureAwait(false);
         return result;
     }
