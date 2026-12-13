@@ -58,6 +58,40 @@ public sealed class SetupStepTests : IDisposable
     }
 
     [Fact]
+    public async Task A_new_checkout_without_a_deep_install_folder_runs_setup_again()
+    {
+        var command = "mkdir app\\site\\web\\node_modules && echo x>> count.txt";
+        command = OperatingSystem.IsWindows() ? command : "mkdir -p app/site/web/node_modules && echo x>> count.txt";
+        File.WriteAllText(Path.Combine(Checkout, "package-lock.json"), "{\"v\":1}");
+        await RunAsync(command);
+
+        Directory.Delete(Checkout, recursive: true);
+        Directory.CreateDirectory(Checkout);
+        File.WriteAllText(Path.Combine(Checkout, "package-lock.json"), "{\"v\":1}");
+        var second = await RunAsync(command);
+
+        Assert.False(second.Skipped);
+        Assert.Equal(1, Runs);
+        Assert.True(Directory.Exists(Path.Combine(Checkout, "app", "site", "web", "node_modules")));
+        Assert.True((await RunAsync(command)).Skipped);
+    }
+
+    [Fact]
+    public async Task A_marker_without_a_version_line_and_without_folders_is_not_a_hit()
+    {
+        File.WriteAllText(Path.Combine(Checkout, "package-lock.json"), "{\"v\":1}");
+        var first = await RunAsync();
+        Directory.CreateDirectory(Cache);
+        // An older version wrote an empty marker when it saw no install folder.
+        File.WriteAllText(Path.Combine(Cache, first.Key + ".ok"), string.Empty);
+
+        var second = await RunAsync();
+
+        Assert.False(second.Skipped);
+        Assert.Equal(2, Runs);
+    }
+
+    [Fact]
     public async Task A_changed_lock_file_runs_setup_again()
     {
         var lockFile = Path.Combine(Checkout, "package-lock.json");

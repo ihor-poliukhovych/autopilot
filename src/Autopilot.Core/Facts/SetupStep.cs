@@ -73,7 +73,7 @@ public static class SetupStep
             try
             {
                 Directory.CreateDirectory(cacheFolder!);
-                await File.WriteAllLinesAsync(marker, InstallFolders(checkoutPath), ct).ConfigureAwait(false);
+                await File.WriteAllLinesAsync(marker, InstallFolders(checkoutPath).Prepend(MarkerVersion), ct).ConfigureAwait(false);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -86,36 +86,25 @@ public static class SetupStep
 
     private static readonly string[] InstallFolderNames = [".venv", "venv", "node_modules"];
 
+    private static readonly string[] SkippedFolderNames = [".git", "bin", "obj"];
+
+    /// <summary>First line of a marker written by this version; an older marker has no such line.</summary>
+    private const string MarkerVersion = "#v2";
+
+    private const int MaxInstallDepth = 6;
+
     /// <summary>
-    /// The install folders (virtual environment, node_modules) a successful setup left inside the checkout, at the
-    /// root or one folder down. They are recorded in the cache marker: a setup that installs inside the checkout
-    /// is only skipped while the checkout still holds them, so a new checkout always runs setup.
+    /// The install folders (virtual environment, node_modules) a successful setup left inside the checkout, at any
+    /// depth up to <see cref="MaxInstallDepth"/> folders. They are recorded in the cache marker: a setup that
+    /// installs inside the checkout is only skipped while the checkout still holds them, so a new checkout always
+    /// runs setup.
     /// </summary>
     private static List<string> InstallFolders(string checkoutPath)
     {
         var found = new List<string>();
         try
         {
-            var roots = new List<string> { string.Empty };
-            foreach (var sub in Directory.EnumerateDirectories(checkoutPath).Select(Path.GetFileName).OfType<string>())
-            {
-                if (!sub.StartsWith('.') && !InstallFolderNames.Contains(sub))
-                {
-                    roots.Add(sub);
-                }
-            }
-
-            foreach (var root in roots)
-            {
-                foreach (var name in InstallFolderNames)
-                {
-                    var relative = root.Length == 0 ? name : root + "/" + name;
-                    if (Directory.Exists(Path.Combine(checkoutPath, relative)))
-                    {
-                        found.Add(relative);
-                    }
-                }
-            }
+            Scan(checkoutPath, string.Empty, 0, found);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -125,13 +114,33 @@ public static class SetupStep
         return found;
     }
 
+    private static void Scan(string folder, string relative, int depth, List<string> found)
+    {
+        foreach (var sub in Directory.EnumerateDirectories(folder))
+        {
+            var name = Path.GetFileName(sub);
+            var path = relative.Length == 0 ? name : relative + "/" + name;
+            if (InstallFolderNames.Contains(name))
+            {
+                found.Add(path);
+            }
+            else if (depth < MaxInstallDepth && !SkippedFolderNames.Contains(name) && !name.StartsWith('.'))
+            {
+                Scan(sub, path, depth + 1, found);
+            }
+        }
+    }
+
     private static bool HoldsResult(string marker, string checkoutPath)
     {
         try
         {
-            return File.ReadAllLines(marker)
-                .Where(l => !string.IsNullOrWhiteSpace(l))
-                .All(l => Directory.Exists(Path.Combine(checkoutPath, l.Trim())));
+            var lines = File.ReadAllLines(marker).Where(l => !string.IsNullOrWhiteSpace(l)).Select(l => l.Trim()).ToList();
+            var versioned = lines.Count > 0 && lines[0] == MarkerVersion;
+            var folders = lines.Where(l => l != MarkerVersion).ToList();
+
+            // An older marker with no folders may come from a setup whose install folder was too deep to see.
+            return (versioned || folders.Count > 0) && folders.All(l => Directory.Exists(Path.Combine(checkoutPath, l)));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
