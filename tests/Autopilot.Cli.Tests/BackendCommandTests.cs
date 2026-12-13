@@ -64,6 +64,20 @@ public sealed class BackendCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_status_says_no_run_is_alive_while_a_task_waits_in_the_pool_and_stays_silent_when_it_is_empty()
+    {
+        using var repo = await AddProjectAsync();
+
+        Assert.DoesNotContain("No pool run is alive", (await RunAsync("pool", "status", "--project", "demo")).Out);
+
+        Assert.Equal(0, (await RunAsync("pool", "add", "1", "--project", "demo")).Exit);
+        var text = (await RunAsync("pool", "status", "--project", "demo")).Out;
+        Assert.Contains("No pool run is alive; 1 task waits in the pool since ", text, StringComparison.Ordinal);
+        using var json = JsonDocument.Parse((await RunAsync("pool", "status", "--json", "--project", "demo")).Out);
+        Assert.Contains("1 task waits", json.RootElement.GetProperty("run").GetProperty("note").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pool_list_shows_started_tasks_first_and_marks_them()
     {
         using var repo = await AddProjectAsync();

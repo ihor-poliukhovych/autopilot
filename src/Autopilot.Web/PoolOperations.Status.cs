@@ -126,6 +126,7 @@ public sealed partial class PoolOperations
             Estimate = estimate,
             PoolAlive = alive,
             LeftOver = leftOver,
+            NoRunLine = alive ? null : NoRunLineOf(left, parked, scope),
         };
     }
 
@@ -244,6 +245,13 @@ public sealed partial class PoolOperations
             thisRun.Count,
             events.MergedTaskIds().Count);
         return new PoolTasksView(which, runId, tasks, counts);
+    }
+
+    private static string? NoRunLineOf(IReadOnlyList<PoolQueueTaskView> left, IReadOnlyList<Autopilot.Core.Pool.ParkedTask> parked, ProjectScope scope)
+    {
+        var parkedIds = parked.Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var waiting = left.Select(q => q.Id).Where(id => !parkedIds.Contains(id)).ToHashSet(StringComparer.Ordinal);
+        return PoolNoRun.Line(waiting.Count, waiting.Count == 0 ? null : new PoolService(scope.Workspace, scope.Project.Key).List().Where(e => waiting.Contains(e.WorkItemId)).Select(e => e.AddedAt).DefaultIfEmpty().Min());
     }
 
     /// <summary>The task signals of the pool status: those of the last 24 hours, newest first.</summary>

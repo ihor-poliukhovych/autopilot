@@ -187,6 +187,7 @@ export function summarySentence(status) {
   const leftOver = status?.poolAlive === false ? status?.leftOver ?? 0 : 0;
   let lead;
   if (leftOver > 0 && working === 0) lead = `Pool stopped: ${plural(leftOver, 'task')} left over`;
+  else if (status?.noRunLine && working === 0) lead = status.noRunLine.replace(/\.$/, '');
   else if (status?.pause || name === 'Paused') lead = 'Paused';
   else if (working > 0) lead = `Running: ${plural(working, 'task')}`;
   else if (name === 'Done' || name === 'ReadyForPerson') lead = 'Finished';

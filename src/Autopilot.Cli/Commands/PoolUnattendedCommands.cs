@@ -486,7 +486,9 @@ internal static class PoolUnattendedCommands
             var isAlive = context.IsProcessAlive ?? ProjectRunLock.IsAlive;
             var runAlive = state.IsRunAlive(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, isAlive, Environment.ProcessId);
             var lastBeat = state.LastHeartbeat();
-            var run = new { alive = runAlive, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid };
+            var waiting = runAlive ? [] : new PoolService(workspace, project.Key).List().Select(e => e.AddedAt).ToList();
+            var noRunLine = PoolNoRun.Line(waiting.Count, waiting.Count == 0 ? null : waiting.Min());
+            var run = new { alive = runAlive, lastHeartbeat = lastBeat?.At, pid = lastBeat?.Pid, note = noRunLine };
             if (parse.GetValue(json))
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(new { release, run, slots, pause, parked, decisions }, JsonOut)).ConfigureAwait(false);
@@ -499,6 +501,11 @@ internal static class PoolUnattendedCommands
                     ? $"Pool run: running, {beatText}."
                     : $"Pool run: running with no work in a slot, {beatText}."
                 : $"Pool run: not running, {beatText}.").ConfigureAwait(false);
+            if (noRunLine is not null)
+            {
+                await context.Out.WriteLineAsync(noRunLine).ConfigureAwait(false);
+            }
+
             await context.Out.WriteLineAsync(pause is null ? "Not paused." : $"Paused: {pause.Reason}" + (pause.RetryAt is { } at ? $" (retry after {at.ToLocalTime():yyyy-MM-dd HH:mm})" : string.Empty)).ConfigureAwait(false);
             if (release is not null)
             {
