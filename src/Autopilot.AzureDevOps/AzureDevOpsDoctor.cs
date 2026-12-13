@@ -8,6 +8,9 @@ public enum AzureDevOpsCheckStatus
     Ok,
     Fail,
     Skip,
+
+    /// <summary>Works, but a person should know something. Does not fail doctor.</summary>
+    Warn,
 }
 
 /// <summary>One doctor line for the Azure DevOps module.</summary>
@@ -94,6 +97,14 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
                 : Ok("Work item query", settings.UsesDefaultQuery
                     ? $"runs, but no item matches yet ({selection}); tag a work item \"{settings.QueryTag}\" (or change \"query\") to give the agent work"
                     : $"runs, but no item matches yet ({selection})"));
+
+            // Task 1037: one sign-in both reads the work items and publishes, so with a separate agent identity @Me means the agent.
+            if (identity is { IsPerson: false } agent && settings.Query.Contains("@Me", StringComparison.OrdinalIgnoreCase))
+            {
+                results.Add(new AzureDevOpsCheck(AzureDevOpsCheckStatus.Warn, "Work item query identity",
+                    $"the query uses @Me and the signed-in account is {agent.Label}, not a person: @Me selects the items assigned to this account, so the list may be empty",
+                    $"The identity of the publisher also reads the work items (both modules use one settings block), so @Me means the agent. Write the person's own account out in the query instead, for example [System.AssignedTo] = 'person@example.org', or select the items with a tag (docs/AZURE-DEVOPS.md)."));
+            }
         }
         catch (AzureDevOpsException ex)
         {
@@ -135,7 +146,8 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
         {
             var fix = identity is { IsPerson: true }
                 ? $"The signed-in account is {identity.Label}, a person, not a separate agent identity. Do not deny \"{portal}\" to this account: that would lock this person out. " +
-                  "Use a separate identity for the agent (a service principal with \"auth\": \"service-principal\", or a dedicated user) that has no such right, and sign in with it."
+                  "Use a separate identity for the agent (a service principal with \"auth\": \"service-principal\", or a dedicated user) that has no such right, and sign in with it. " +
+                  "That identity also reads the work items, so a query with @Me then means the agent: write the person out in the query instead."
                 : $"In {where}, set \"{portal}\" to Deny (also check the groups the identity belongs to, such as Project Administrators).";
             results.Add(await PermissionCheckAsync(token, bit, $"Agent cannot {portal} ({name})", mustHave: false, fix, ct).ConfigureAwait(false));
         }

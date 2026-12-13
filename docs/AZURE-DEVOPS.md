@@ -25,6 +25,13 @@ Pick one:
   personal access token; sign in with the Azure CLI instead (step 4, option B; also for
   a certificate) or use a client secret (option C).
 
+The agent identity also **reads the work items**: when the work item source and the publisher are both Azure DevOps,
+they use one settings block (the publisher's wins), so one sign-in does both. Giving only the publisher its own
+`azureConfigDir` therefore changes who reads the items too. A query with `@Me` then means the agent, which has
+nothing assigned, and the list is empty without an error. Write the person's account out in the query
+(`[System.AssignedTo] = 'person@contoso.example'`) or select the items with a tag (the default). `autopilot doctor`
+warns when the query uses `@Me` and the signed-in account is not a person.
+
 Do not add the identity to *Project Administrators*, *Project Collection
 Administrators* or any group that can change policies or permissions.
 
