@@ -16,7 +16,7 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 | **Verify** | Two sub-steps, dev and prod: a person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
 | **Done** | The task closes. |
 
-![From a task to a merged change: sources feed Triage, Build, Merge and Verify; a person decides at Triage and Merge](images/readme-flow.svg)
+![From a task to a merged change: sources feed Intake, Build, Gate, Merge and Done; a person decides at Intake and Merge](images/readme-flow.svg)
 
 ## The pages
 

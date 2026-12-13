@@ -18,6 +18,12 @@ npm run verify:update     # write new baselines (same as: node verify.mjs --upda
 A full run takes about 1.5 minutes. The screenshots land in `tools/ui-verify/out/` (ignored by git), named
 `<page>.<viewport>.<theme>.png`. Set `UI_VERIFY_OUT` to write them elsewhere. The exit code is 1 when any check fails.
 
+## Documentation screenshots
+
+`capture-docs.mjs` recaptures `docs/images/readme-*.png` (README and docs/UI.md) from a UI that runs on a throwaway workspace with
+`examples/library-catalogue` after a pool run. See the comment at the top of the script for the variables. It refuses ports 5291 and
+5088 and stops when a page shows an e-mail address or a user-profile path.
+
 ## What it does
 
 1. Builds the CLI in Release if it is not built yet.

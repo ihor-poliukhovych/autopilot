@@ -9,8 +9,8 @@ own git worktree, has a second agent review it and checks it with a merge gate w
 the final say on every merge. It is a local .NET tool with a local web UI. Everything around the agent (what
 it may touch, how its work is checked) is ordinary code with tests, not a prompt.
 
-![Autopilot: the Tasks page with a task open, dark theme](docs/images/readme-task-dark.png)
-*The Tasks page with one task open: its text, acceptance tests and pipeline steps.*
+![Autopilot: a task that went through the pipeline, dark theme](docs/images/readme-task-dark.png)
+*Task 3 of the example project `examples/library-catalogue`, after a pool run. Look at the five steps (Intake, Build, Gate, Merge, Done), the badge on each sub-step that says who did it (SONNET for an agent, CODE for the harness) and the gate result under them.*
 
 **Status:** early, one maintainer, in daily use on its own backlog. Target projects are .NET for now
 (Python and JavaScript are planned). The UI pages (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models: [docs/OVERVIEW.md](docs/OVERVIEW.md).
