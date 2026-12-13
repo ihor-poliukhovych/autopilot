@@ -1,4 +1,5 @@
 using Autopilot.Core.Config;
+using Autopilot.Core.Jobs;
 using Autopilot.Core.Knowledge;
 using Autopilot.Core.Prompts;
 using Autopilot.Core.Tasks;
@@ -84,4 +85,22 @@ public static class StaleTriageRetrier
 
         return new StaleRetriageResult(done, failed, ids.Count - done - failed, stopped);
     }
+
+    /// <summary>
+    /// Like <see cref="RunAsync(IReadOnlyList{string}, int, IAgentRunBudget, Func{string, CancellationToken, Task{bool}}, CancellationToken)"/>,
+    /// but an item whose triage stops at the usage limit is parked (<see cref="UsageLimitParking"/>) and triaged again after
+    /// the reset instead of counting as failed. <paramref name="triageErrors"/> returns the errors of one triage, empty when it worked.
+    /// </summary>
+    public static Task<StaleRetriageResult> RunAsync(
+        IReadOnlyList<string> ids,
+        int max,
+        IAgentRunBudget budget,
+        Func<string, CancellationToken, Task<IReadOnlyList<string>>> triageErrors,
+        Action<string, string> parked,
+        Func<TimeSpan, Task> delay,
+        TimeProvider clock,
+        TimeZoneInfo zone,
+        CancellationToken ct) =>
+        RunAsync(ids, max, budget, async (id, token) =>
+            (await UsageLimitParking.RunAsync(() => triageErrors(id, token), text => parked(id, text), delay, clock, zone).ConfigureAwait(false)).Count == 0, ct);
 }

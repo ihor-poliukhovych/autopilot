@@ -1,4 +1,6 @@
+using Autopilot.Core.Gate;
 using Autopilot.Core.Jobs;
+using Autopilot.Core.Pipeline;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Autopilot.Core.Tests;
@@ -25,6 +27,62 @@ public sealed class UsageLimitParkingTests
         Assert.Equal(2, runs);
         Assert.Equal(["Paused: usage limit, resumes at 22:00"], parked);
         Assert.Equal([TimeSpan.FromHours(3) + UsageLimitParking.ResetMargin], waits);
+    }
+
+    private static ImplementResult Result(ImplementOutcome outcome, string message, GateDecision? decision = null) =>
+        new("1", outcome, message, Decision: decision);
+
+    [Theory]
+    [InlineData(ImplementOutcome.Failed)]
+    [InlineData(ImplementOutcome.NotReady)]
+    public async Task An_implement_stopped_by_the_limit_is_parked_and_ends_with_the_outcome_of_the_new_run(ImplementOutcome stopped)
+    {
+        var runs = 0;
+        var parked = new List<string>();
+        var waits = new List<TimeSpan>();
+
+        var result = await UsageLimitParking.RunImplementAsync(
+            () => Task.FromResult(++runs == 1 ? Result(stopped, Limit) : Result(ImplementOutcome.Published, "Draft made.")),
+            parked.Add, wait => { waits.Add(wait); return Task.CompletedTask; }, ClockAt("2026-12-13T19:00:00Z"), TimeZoneInfo.Utc);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["Paused: usage limit, resumes at 22:00"], parked);
+        Assert.Equal([TimeSpan.FromHours(3) + UsageLimitParking.ResetMargin], waits);
+    }
+
+    [Fact]
+    public async Task An_implement_that_fails_for_another_reason_or_is_rejected_at_the_gate_is_not_parked()
+    {
+        foreach (var result in new[]
+        {
+            Result(ImplementOutcome.Failed, "git broke"),
+            Result(ImplementOutcome.Rejected, Limit),
+            Result(ImplementOutcome.Failed, Limit, new GateDecision(GateOutcome.Rejected, [])),
+        })
+        {
+            var runs = 0;
+            var final = await UsageLimitParking.RunImplementAsync(
+                () => { runs++; return Task.FromResult(result); },
+                _ => Assert.Fail("parked"), _ => Task.CompletedTask, ClockAt("2026-12-13T19:00:00Z"), TimeZoneInfo.Utc);
+
+            Assert.Equal(1, runs);
+            Assert.Equal(result, final);
+        }
+    }
+
+    [Theory]
+    [InlineData("Limit reached. The usage limit will reset at 2026-12-20 10:00 UTC", 1)]
+    [InlineData(Limit, UsageLimitParking.MaxAttempts)]
+    public async Task An_implement_that_waits_too_long_or_tries_too_often_ends_failed_with_the_limit(string message, int expectedRuns)
+    {
+        var runs = 0;
+        var final = await UsageLimitParking.RunImplementAsync(
+            () => { runs++; return Task.FromResult(Result(ImplementOutcome.Failed, message)); },
+            _ => { }, _ => Task.CompletedTask, ClockAt("2026-12-13T19:00:00Z"), TimeZoneInfo.Utc);
+
+        Assert.Equal(expectedRuns, runs);
+        Assert.Equal(ImplementOutcome.Failed, final.Outcome);
+        Assert.Equal(message, final.Message);
     }
 
     [Fact]

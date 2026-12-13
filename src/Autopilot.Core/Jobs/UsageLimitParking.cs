@@ -1,4 +1,5 @@
 using Autopilot.Core.Evals;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.Jobs;
@@ -54,5 +55,28 @@ public static class UsageLimitParking
         }
 
         return errors;
+    }
+
+    /// <summary>
+    /// The same parking for an implement run: a Failed or NotReady result that never reached the gate (no decision) and
+    /// whose message is the usage limit is parked and run again; every other result, a gate rejection that merely quotes
+    /// the limit included, is returned at once. Returns the result of the last run.
+    /// </summary>
+    public static async Task<ImplementResult> RunImplementAsync(
+        Func<Task<ImplementResult>> attempt,
+        Action<string> parked,
+        Func<TimeSpan, Task> delay,
+        TimeProvider clock,
+        TimeZoneInfo zone)
+    {
+        ImplementResult? last = null;
+        await RunAsync(async () =>
+        {
+            last = await attempt().ConfigureAwait(false);
+            return last.Outcome is ImplementOutcome.Failed or ImplementOutcome.NotReady && last.Decision is null && UsageLimit.IsUsageLimit(last.Message)
+                ? [last.Message]
+                : (IReadOnlyList<string>)[];
+        }, parked, delay, clock, zone).ConfigureAwait(false);
+        return last!;
     }
 }

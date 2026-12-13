@@ -49,6 +49,12 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>How often a triage job that joined another triage looks at it. Null means 2 seconds.</summary>
     public TimeSpan? JoinPollInterval { get; init; }
 
+    /// <summary>The clock and the wait of a job parked at the usage limit. Null means the system clock and <see cref="Task.Delay(TimeSpan, CancellationToken)"/>.</summary>
+    public TimeProvider? Clock { get; init; }
+
+    /// <summary>How a parked job waits for the usage limit's reset. Null means a real delay.</summary>
+    public Func<TimeSpan, Task>? UsageLimitDelay { get; init; }
+
     /// <summary>The program that scheduled and detached runs start, as file and leading arguments. Null means this program.</summary>
     public (string File, IReadOnlyList<string> Arguments)? Program { get; init; }
 
