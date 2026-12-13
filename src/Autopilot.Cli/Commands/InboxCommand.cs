@@ -94,12 +94,17 @@ public static class InboxCommand
                     .ListAsync(ct).ConfigureAwait(false);
                 var ids = StaleTriageRetrier.StaleQuestionIds(entries);
                 var budget = new PoolAgentRunBudget(new PoolStateStore(workspace, project.Key), config.Pool.Budget.MaxAgentRuns, TimeProvider.System, "retriage");
+                // An item stopped by the usage limit is parked until the reset and triaged again; it is not counted as failed.
                 var result = await StaleTriageRetrier.RunAsync(ids, max ?? config.Triage.AutoRetriageMax, budget, async (id, token) =>
                 {
                     var results = await pipeline.TriageAsync(id, token).ConfigureAwait(false);
                     await PipelineCommands.PrintTriageAsync(jobContext.Out, results).ConfigureAwait(false);
-                    return results.All(r => r.Succeeded);
-                }, ct).ConfigureAwait(false);
+                    return (IReadOnlyList<string>)[.. results.Where(r => !r.Succeeded).Select(r => r.Error ?? string.Empty)];
+                }, (id, text) =>
+                {
+                    if (job is not null) { jobs.SetStep(job.Id, text); }
+                    jobContext.Out.WriteLine($"{text}. The job waits and triages #{id} again then.");
+                }, context.UsageLimitDelay ?? (wait => Task.Delay(wait, ct)), context.Clock ?? TimeProvider.System, TimeZoneInfo.Local, ct).ConfigureAwait(false);
                 var summary = $"Re-triaged {result.Retriaged} of {ids.Count} stale question(s); {result.Failed} failed, {result.Left} left for the manual Re-triage."
                     + (result.StoppedBecause is { } why ? " Stopped: " + why : string.Empty);
                 await jobContext.Out.WriteLineAsync(summary).ConfigureAwait(false);

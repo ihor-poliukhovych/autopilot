@@ -150,7 +150,7 @@ public static class PipelineCommands
                 {
                     jobs.SetStep(jobId, text);
                     log.WriteLine($"{text}. The job waits and runs the triage again then.");
-                }, wait => Task.Delay(wait, ct), TimeProvider.System, TimeZoneInfo.Local).ConfigureAwait(false);
+                }, context.UsageLimitDelay ?? (wait => Task.Delay(wait, ct)), context.Clock ?? TimeProvider.System, TimeZoneInfo.Local).ConfigureAwait(false);
                 var errors = results.Where(r => !r.Succeeded).Select(r => r.Error).ToList();
                 if (itemId is not null && errors.Count > 0 && errors.All(e => e is not null && e.Contains(LockHeldText, StringComparison.Ordinal)))
                 {
@@ -329,8 +329,17 @@ public static class PipelineCommands
         {
             var exit = await WithPipelineAsync(target, source, jobContext, ct, async pipeline =>
             {
-                var result = await RecordedAsync(target, context, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
-                await PrintImplementAsync(log, result).ConfigureAwait(false);
+                // A usage limit parks the job until the reset and runs the implement again; it does not fail the job.
+                var result = await UsageLimitParking.RunImplementAsync(async () =>
+                {
+                    var run = await RecordedAsync(target, context, jobId, () => pipeline.ImplementAsync(itemId, ct, rework)).ConfigureAwait(false);
+                    await PrintImplementAsync(log, run).ConfigureAwait(false);
+                    return run;
+                }, text =>
+                {
+                    jobs.SetStep(jobId, text);
+                    log.WriteLine($"{text}. The job waits and runs the implement again then.");
+                }, context.UsageLimitDelay ?? (wait => Task.Delay(wait, ct)), context.Clock ?? TimeProvider.System, TimeZoneInfo.Local).ConfigureAwait(false);
                 jobs.Finish(jobId, result.Outcome == ImplementOutcome.Published ? JobStatus.Succeeded : JobStatus.Failed, result.Message);
                 return result.Outcome == ImplementOutcome.Published ? ExitCodes.Ok : ExitCodes.Failure;
             }, releaseOfItem: itemId, noPublish: noPublish, announceDraft: true).ConfigureAwait(false);

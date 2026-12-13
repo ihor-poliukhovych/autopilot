@@ -147,6 +147,45 @@ public sealed class AutoRetriageTests : IDisposable
     }
 
     [Fact]
+    public async Task An_item_stopped_by_the_usage_limit_is_parked_triaged_again_and_not_counted_as_failed()
+    {
+        const string Limit = "You've hit your 5-hour limit · resets 10pm";
+        var calls = new List<string>();
+        var parked = new List<string>();
+        var waits = new List<TimeSpan>();
+
+        var result = await StaleTriageRetrier.RunAsync(["1", "2"], 20, new CountingAgentRunBudget(10),
+            (id, _) =>
+            {
+                calls.Add(id);
+                return Task.FromResult<IReadOnlyList<string>>(id == "1" && calls.Count == 1 ? [Limit] : []);
+            },
+            (id, text) => parked.Add($"{id}: {text}"),
+            wait => { waits.Add(wait); return Task.CompletedTask; },
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-13T19:00:00Z")), TimeZoneInfo.Utc, CancellationToken.None);
+
+        Assert.Equal(["1", "1", "2"], calls);
+        Assert.Equal(["1: Paused: usage limit, resumes at 22:00"], parked);
+        Assert.Equal([TimeSpan.FromHours(3) + Autopilot.Core.Jobs.UsageLimitParking.ResetMargin], waits);
+        Assert.Equal(new StaleRetriageResult(2, 0, 0, null), result);
+    }
+
+    [Fact]
+    public async Task An_item_that_stays_at_the_limit_ends_failed_after_three_tries()
+    {
+        const string Limit = "You've hit your 5-hour limit · resets 10pm";
+        var calls = 0;
+
+        var result = await StaleTriageRetrier.RunAsync(["1"], 20, new CountingAgentRunBudget(10),
+            (_, _) => { calls++; return Task.FromResult<IReadOnlyList<string>>([Limit]); },
+            (_, _) => { }, _ => Task.CompletedTask,
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.Parse("2026-12-13T19:00:00Z")), TimeZoneInfo.Utc, CancellationToken.None);
+
+        Assert.Equal(Autopilot.Core.Jobs.UsageLimitParking.MaxAttempts, calls);
+        Assert.Equal(1, result.Failed);
+    }
+
+    [Fact]
     public async Task Agent_ready_fresh_and_text_changed_items_are_not_picked()
     {
         var (store, items) = Setup((1, Ready, true), (2, Question, false), (3, Question, true), (4, Question, false));
