@@ -227,6 +227,9 @@ public sealed record PoolStatusView(
     /// <summary>Tasks a pool that is not alive left behind in its slots (running or interrupted); 0 while the pool is alive.</summary>
     public int LeftOver { get; init; }
 
+    /// <summary>"No pool run is alive; 1 task waits in the pool since 23:11." when no run is alive and tasks wait; otherwise null (task 1034).</summary>
+    public string? NoRunLine { get; init; }
+
     /// <summary>Set when the latest run ended because the agent could not run: its reason, the task and whether signing in again may fix it.</summary>
     public PoolAgentFailureView? AgentFailure { get; init; }
 

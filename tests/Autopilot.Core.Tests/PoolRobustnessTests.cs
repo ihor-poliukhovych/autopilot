@@ -810,6 +810,22 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
+    public void An_interrupted_row_of_a_closed_task_is_dropped_even_when_its_pool_item_stayed()
+    {
+        // Task 1034: a closed task that is still in pool_items (a tracker copy closed by sync) is not "still in the pool".
+        new Autopilot.Core.Tasks.LocalTaskService(_workspace, "demo").Add("closed while interrupted");
+        InterruptTask("1");
+        using (var connection = _workspace.Open())
+        {
+            Db.Execute(connection, "UPDATE tasks SET state = 'closed' WHERE project_key = 'demo' AND number = 1");
+        }
+
+        _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1);
+
+        Assert.Empty(_state.Slots());
+    }
+
+    [Fact]
     public void An_interrupted_task_that_is_still_in_the_pool_stays_interrupted()
     {
         InterruptTask("7");

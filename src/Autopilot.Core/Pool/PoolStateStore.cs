@@ -989,9 +989,12 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     }
 
     // #537: an interrupted row says "the task is still in the pool"; when the task is not in the pool (closed, merged, removed) the row is stale.
+    // Task 1034: a task closed while its pool item stayed (a tracker copy the query no longer returns) is closed all the same.
     private void DropInterruptedOutsidePool(Microsoft.Data.Sqlite.SqliteConnection connection) =>
         Db.Execute(connection, "DELETE FROM pool_status WHERE project_key = $k AND state = 'interrupted' "
-            + "AND work_item_id NOT IN (SELECT work_item_id FROM pool_items WHERE project_key = $k)", ("$k", projectKey));
+            + "AND (work_item_id NOT IN (SELECT work_item_id FROM pool_items WHERE project_key = $k) "
+            + "OR work_item_id IN (SELECT CAST(number AS TEXT) FROM tasks WHERE project_key = $k AND state = 'closed' AND external_id IS NULL "
+            + "UNION SELECT external_id FROM tasks WHERE project_key = $k AND state = 'closed' AND external_id IS NOT NULL))", ("$k", projectKey));
 
     /// <summary>
     /// True while the pool run that owns this project's slots is alive, by the same rule as <see cref="ReleaseDead"/>:
