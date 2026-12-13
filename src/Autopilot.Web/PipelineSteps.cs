@@ -139,14 +139,24 @@ public static class PipelineSteps
     /// (an old task has no stored step for them, such as a draft merged by hand or a project that kept no agent runs). The PR review
     /// follows the Merge dot: it waits for a person while a draft does, and it fails when a person rejected the draft.
     /// </summary>
-    public static IReadOnlyList<PipelineStage> WithDots(IReadOnlyList<PipelineStage> stages, IReadOnlyList<PipelineDot> dots) =>
-        [.. stages.Select(s => dots.FirstOrDefault(d => d.Id == s.Id)?.State switch
+    public static IReadOnlyList<PipelineStage> WithDots(IReadOnlyList<PipelineStage> stages, IReadOnlyList<PipelineDot> dots)
+    {
+        // A step the live chips show as failed ends the run: the steps after it did not run, whatever the card's dots say. A run
+        // the harness rejected at Green test has a rejected gate verdict, so its Build dot is done and its Gate dot is red.
+        var failedAt = stages.ToList().FindIndex(s => s.State == DotState.Problem);
+        return [.. stages.Select((s, at) =>
         {
-            DotState.Done when s.SubSteps.Any(c => c.State is DotState.Pending or DotState.Waiting) =>
-                s with { SubSteps = [.. s.SubSteps.Select(c => c.State is DotState.Pending or DotState.Waiting ? c with { State = DotState.Done } : c)] },
-            { } state when s.Id == PipelineDisplaySteps.Merge => s with { SubSteps = [.. s.SubSteps.Select(c => PersonReview(c, state))] },
-            _ => s,
+            if (failedAt >= 0 && at == failedAt) return s;
+            if (failedAt >= 0 && at > failedAt) return s.SubSteps.All(c => c.State is DotState.Pending or PipelineLiveSteps.Off) ? s with { State = DotState.Pending } : s;
+            return dots.FirstOrDefault(d => d.Id == s.Id)?.State switch
+            {
+                DotState.Done when s.SubSteps.Any(c => c.State is DotState.Pending or DotState.Waiting) =>
+                    s with { SubSteps = [.. s.SubSteps.Select(c => c.State is DotState.Pending or DotState.Waiting ? c with { State = DotState.Done } : c)] },
+                { } state when s.Id == PipelineDisplaySteps.Merge => s with { SubSteps = [.. s.SubSteps.Select(c => PersonReview(c, state))] },
+                _ => s,
+            };
         })];
+    }
 
     private static PipelineSubStep PersonReview(PipelineSubStep chip, string merge) =>
         chip.Name != PipelineLiveSteps.PrReview || chip.State is not (DotState.Pending or DotState.Waiting) ? chip

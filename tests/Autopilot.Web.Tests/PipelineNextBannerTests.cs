@@ -107,6 +107,44 @@ public sealed class PipelineNextBannerTests
     }
 
     [Fact]
+    public void A_failure_is_said_under_the_step_that_failed_and_its_line_has_no_stray_punctuation()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const chip = (name, state) => ({ name, state });
+            const stage = (id, step, state, subSteps) => ({ id, step, state, subSteps });
+            const stages = [stage('build', 'Build', 'problem', [chip('Red test', 'done'), chip('Green test', 'problem'), chip('Review', 'pending')]),
+              stage('approve', 'Gate', 'pending', [chip('Builds', 'pending')]), stage('merge', 'Merge', 'pending', [chip('Merged', 'pending')])];
+            const c = { ...card(), stages, status: { text: 'Rejected by the harness: The merge gate rejected the change (1 finding(s)):' } };
+            const p = detailPanel('k', ready, c, { tab: 'progress' }, () => {}, [], async () => {}, { stages }, null, { from: 'pipeline' });
+            const under = find(p, e => e.attrs['data-stage']).filter(s => find(s, e => e.attrs['data-part'] === 'stage-reason').length).map(s => s.attrs['data-stage']);
+            const bar = find(p, e => e.attrs['data-part'] === 'next-bar')[0];
+            console.log(JSON.stringify({ under, say: text(find(bar, e => e.attrs['data-part'] === 'next-say')[0]), line: text(find(bar, e => e.attrs['data-part'] === 'next-line')[0] || bar) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["Build"], Strings(v.GetProperty("under")));
+        Assert.Equal("Failed at green test", v.GetProperty("say").GetString());
+        Assert.DoesNotContain(":.", v.GetProperty("line").GetString());
+    }
+
+    [Fact]
+    public void A_finished_job_that_ended_before_the_last_run_began_is_not_shown_with_that_run()
+    {
+        var r = PipelineLiveStepsTests.RunNode("""
+            const { runJobs } = await import('./pipeline.js');
+            const job = (id, finishedAt, extra = {}) => ({ job: { id, workItemId: 5, isActive: false, status: 'succeeded', kind: 'triage', startedAt: '2026-12-13T08:00:00Z', finishedAt, ...extra } });
+            const item = { id: 5, lastRun: { startedAt: '2026-12-13T09:00:00Z' } };
+            const ids = list => list.map(e => e.job.id);
+            console.log(JSON.stringify({
+              older: ids(runJobs([job('triage', '2026-12-13T08:05:00Z'), job('implement', '2026-12-13T09:30:00Z', { kind: 'implement' }), job('live', null, { isActive: true })], item)),
+              noRun: ids(runJobs([job('triage', '2026-12-13T08:05:00Z')], { id: 5, lastRun: null })),
+            }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["implement", "live"], Strings(v.GetProperty("older")));
+        Assert.Equal(["triage"], Strings(v.GetProperty("noRun")));
+    }
+
+    [Fact]
     public void While_triage_runs_the_bar_says_Triaging_and_offers_nothing_to_press()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """

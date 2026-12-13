@@ -400,7 +400,9 @@ export function tidyStage(s) {
 function stepper(allStages, reason = null, ctx = null, visible = null) {
   // Only the stages the project's pipeline runs are drawn (#413): the server's visible list when it sends one, else every stage that is not marked hidden.
   const stages = allStages.map(tidyStage).filter(s => !s.hidden && (!Array.isArray(visible) || !s.id || visible.includes(s.id)));
-  const first = reason ? stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem') : -1;
+  // A failure's reason sits under the step that failed; any other reason under the first step that has not run.
+  const failedAt = reason && ctx && ctx.failed ? stages.findIndex(s => s.state === 'problem') : -1;
+  const first = reason ? (failedAt >= 0 ? failedAt : stages.findIndex(s => s.state !== 'done' && s.state !== 'current' && s.state !== 'problem')) : -1;
   let viewer = null;
   let openChip = null;
   // A sub-step with a log folder opens the log viewer under the stepper; a second click closes it (#411).
@@ -733,6 +735,21 @@ export function jobSection(key, entry, reload) {
 /** The entries of the /runs response that belong to the selected task (matched by workItemId). */
 export function jobsForTask(jobs, id) {
   return (jobs || []).filter(e => e && e.job && String(e.job.workItemId) === String(id));
+}
+
+/**
+ * The jobs the panel shows under a task's steps: a finished job that ended before the last run began (the triage that
+ * started the task, an older attempt) is not that run's and is left out. Active jobs and tasks with no run keep theirs.
+ */
+export function runJobs(entries, item) {
+  const began = item && item.lastRun && Date.parse(item.lastRun.startedAt);
+  if (!Number.isFinite(began)) return entries;
+  return entries.filter(e => {
+    const job = e.job;
+    if (!job || job.isActive) return true;
+    const ended = Date.parse(job.finishedAt || job.startedAt || job.createdAt);
+    return !(Number.isFinite(ended) && ended < began);
+  });
 }
 
 /** Every job of the selected task, one section each. Null when the task has no jobs. */
@@ -1091,10 +1108,10 @@ export function detailPanel(key, item, c, tabState, repaint, jobs, reload, steps
     bar,
     body || h('div', { class: 'pdetail-pipeline' },
       signInBannerFor(log, note),
-      stepper(stages, stepReason(model), { key, taskId: item.id }, steps && steps.visibleStages),
+      stepper(stages, stepReason(model), { key, taskId: item.id, failed: model.state === 'failed' }, steps && steps.visibleStages),
       pipelineEmpty(item, steps, jobs, readOnly),
       questionsBlock(steps && steps.questions, null, { key, taskId: item.id, onChanged: reload, openInBar: !!question || needsAnswer(item, c) }),
-      jobsSection(key, jobsForTask(jobs, item.id), reload),
+      jobsSection(key, runJobs(jobsForTask(jobs, item.id), item), reload),
       runSection(key, item, reload, !!(c && c.byPool)),
       secHead('Result and notes'),
       resultRows({ result, note }),

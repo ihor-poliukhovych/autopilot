@@ -603,6 +603,22 @@ public sealed class PipelineLiveStepsTests
     private static readonly PipelineShape FullShape = new(true, false, false, false, false, false);
 
     [Fact]
+    public void Task_1039_a_run_rejected_at_the_green_test_draws_only_what_ran_whatever_the_card_dots_say()
+    {
+        var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1), Run(3, AgentRunRoles.GreenTest, 4, ok: false) };
+        // The harness rejected the run: the card has a rejected gate verdict, so Build is done and the Gate is red.
+        var dots = PipelineSteps.Dots(new PipelineInput(TriageLabel: "agent-ready", HasRun: true, RunOutcome: "rejected", GateVerdict: "rejected"), FullShape);
+
+        var stages = ByStep(PipelineSteps.WithDots(PipelineLiveSteps.StagesOf(runs, null, shape: FullShape, byPool: true), dots));
+
+        Assert.Equal("problem", stages["Build"].State);
+        Assert.Equal(["Red test:done", "Fix:done", "Green test:problem", "Review:pending"], Chips(stages["Build"]));
+        Assert.Equal("pending", stages["Gate"].State);
+        Assert.All(stages["Gate"].SubSteps, c => Assert.Equal("pending", c.State));
+        Assert.Equal("pending", stages["Merge"].State);
+    }
+
+    [Fact]
     public void Task_1010_a_gate_that_runs_shows_its_checks_and_no_Gate_row()
     {
         var runs = new[] { Run(1, AgentRunRoles.RedTest, 0), Run(2, AgentRunRoles.Builder, 2, 1), Run(3, AgentRunRoles.GreenTest, 4), Run(4, AgentRunRoles.Reviewer, 6, 1) };
