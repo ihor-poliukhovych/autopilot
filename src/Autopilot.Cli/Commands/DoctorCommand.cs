@@ -1118,7 +1118,8 @@ public static partial class DoctorCommand
         var module = forPublisher ? config.Modules.Publisher : config.Modules.WorkItems;
         try
         {
-            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: forPublisher, projectRemote: config.Remote);
+            using var ado = AzureDevOpsModule.Create(module, projectRoot, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config), requireRepository: forPublisher, projectRemote: config.Remote,
+                otherTargetBranches: TargetBranches(config));
             var results = new List<CheckResult>();
             if (ado.Settings.Auth == AzureDevOpsAuth.AzureCli)
             {
@@ -1176,6 +1177,22 @@ public static partial class DoctorCommand
         {
             return [new CheckResult(CheckStatus.Fail, Name, ex.Message, "Fix the module settings in .autopilot/autopilot.json; docs/AZURE-DEVOPS.md lists them.")];
         }
+    }
+
+    /// <summary>
+    /// The branches pull requests are opened into besides <c>baseBranch</c>: the branch of each release that is not shipped, and the
+    /// final pull request target of the integration branch.
+    /// </summary>
+    public static IReadOnlyList<string> TargetBranches(AutopilotConfig config)
+    {
+        var branches = new List<string>();
+        branches.AddRange(config.Releases.Items.Where(r => r.State != ReleaseStates.Shipped).Select(r => r.Branch));
+        if (config.Pool.Integration.Enabled && !string.IsNullOrWhiteSpace(config.Pool.Integration.BaseBranch))
+        {
+            branches.Add(config.Pool.Integration.BaseBranch!);
+        }
+
+        return [.. branches.Where(b => !string.IsNullOrWhiteSpace(b)).Distinct(StringComparer.Ordinal)];
     }
 
     private static CheckResult PublisherCheck(string type) =>

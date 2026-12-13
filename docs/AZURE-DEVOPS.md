@@ -485,7 +485,7 @@ this; the adapter itself is the next step and has not been written:
 | Agent can Contribute / Create branch / Contribute to pull requests | The identity has the right |
 | Agent cannot force push, edit policies, manage permissions, bypass policies when pushing, bypass policies when completing pull requests | The identity does **not** have the right; each one it has is a FAIL with the fix |
 | Azure DevOps: read work items / write work items | One item can be read, and Azure DevOps accepts an update of it (validated, not saved) |
-| Target branch needs a human approval | An enabled, required "Minimum number of reviewers" policy with at least 1 reviewer, where the author's vote does not count, applies to the base branch |
+| Target branch needs a human approval | One line per branch pull requests are opened into: the base branch, the branch of each release that is not shipped, and the final pull request target of the integration branch. Each needs an enabled, required "Minimum number of reviewers" policy with at least 1 reviewer, where the author's vote does not count |
 
 The rights are checked for the identity behind the token, with administrators not
 treated as always allowed. If the token is not allowed to run the permission check,

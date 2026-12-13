@@ -15,9 +15,13 @@ public sealed record AzureDevOpsCheck(AzureDevOpsCheckStatus Status, string Name
 
 /// <summary>
 /// Checks the Azure DevOps setup: token, project, repository, query, the agent identity's rights on the
-/// repository, and a blocking human-review policy on the target branch.
+/// repository, and a blocking human-review policy on every branch a pull request is opened into.
 /// </summary>
-public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSettings settings, string baseBranch)
+/// <param name="otherTargetBranches">
+/// The other branches pull requests target: the branch of each current release and the final pull request target of the
+/// integration branch. Each gets its own policy line after the one of <paramref name="baseBranch"/>.
+/// </param>
+public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSettings settings, string baseBranch, IReadOnlyList<string>? otherTargetBranches = null)
 {
     private const string RepoSecurityPath = "Project settings > Repositories > {0} > Security, select the agent identity";
 
@@ -141,7 +145,11 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
         }
 
         // 6. Branch policy
-        results.Add(await BranchPolicyCheckAsync(repository, ct).ConfigureAwait(false));
+        foreach (var target in TargetBranches())
+        {
+            results.Add(await BranchPolicyCheckAsync(repository, target, ct).ConfigureAwait(false));
+        }
+
         return results;
     }
 
@@ -167,9 +175,16 @@ public sealed class AzureDevOpsDoctor(AzureDevOpsClient client, AzureDevOpsSetti
         }
     }
 
-    private async Task<AzureDevOpsCheck> BranchPolicyCheckAsync(AdoRepository repository, CancellationToken ct)
+    /// <summary>The base branch first, then the other target branches, each once, as full ref names.</summary>
+    private List<string> TargetBranches() =>
+        [.. new[] { baseBranch }.Concat(otherTargetBranches ?? [])
+            .Where(b => !string.IsNullOrWhiteSpace(b))
+            .Select(b => b.Trim())
+            .Select(b => b.StartsWith("refs/heads/", StringComparison.Ordinal) ? b : "refs/heads/" + b)
+            .Distinct(StringComparer.Ordinal)];
+
+    private async Task<AzureDevOpsCheck> BranchPolicyCheckAsync(AdoRepository repository, string branch, CancellationToken ct)
     {
-        var branch = baseBranch.StartsWith("refs/heads/", StringComparison.Ordinal) ? baseBranch : "refs/heads/" + baseBranch;
         var name = $"Target branch {branch} needs a human approval";
         var fix = $"In Project settings > Repositories > {repository.Name} > Policies > Branch policies, open {branch} and turn on " +
             "\"Require a minimum number of reviewers\" with at least 1 reviewer, leave \"Allow requestors to approve their own changes\" off, and keep the policy required (not optional).";

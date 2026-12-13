@@ -11,7 +11,7 @@ public class AzureDevOpsDoctorTests
         + "\",\"properties\":{\"Account\":{\"$type\":\"System.String\",\"$value\":\"pat@example.org\"}}}}";
 
     /// <summary>A healthy setup; <paramref name="granted"/> overrides which bits the caller has.</summary>
-    private static FakeHandler Healthy(ISet<int>? granted = null, string? policyJson = null, string? connectionJson = null)
+    private static FakeHandler Healthy(ISet<int>? granted = null, string? policyJson = null, string? connectionJson = null, IReadOnlyList<string>? policySequence = null)
     {
         granted ??= new HashSet<int>(Required);
         var handler = new FakeHandler()
@@ -19,8 +19,9 @@ public class AzureDevOpsDoctorTests
             .On(HttpMethod.Get, $"{Ado.Org}/_apis/connectionData", connectionJson ?? Ado.ConnectionDataJson)
             .On(HttpMethod.Post, $"{Ado.Org}/Shop/_apis/wit/wiql", Ado.WiqlJson(3, 2, 1))
             .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/repositories/shop-api", Ado.RepositoryJson)
-            .On(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations",
-                policyJson ?? AzureDevOpsClientTests.PolicyJson(7, enabled: true, blocking: true, approvers: 1, creatorVoteCounts: false));
+            .OnSequence(HttpMethod.Get, $"{Ado.Org}/Shop/_apis/git/policy/configurations",
+                [.. (policySequence ?? [policyJson ?? AzureDevOpsClientTests.PolicyJson(7, enabled: true, blocking: true, approvers: 1, creatorVoteCounts: false)])
+                    .Select(json => (Func<HttpResponseMessage>)(() => FakeHandler.JsonResponse(json)))]);
         foreach (var bit in AllBits)
         {
             handler.On(HttpMethod.Get, $"{Ado.Org}/_apis/permissions/{GitRepositoryPermissions.NamespaceId}/{bit}?",
@@ -52,6 +53,27 @@ public class AzureDevOpsDoctorTests
         var policyRequest = handler.Requests.Single(r => r.Uri.AbsolutePath.EndsWith("/policy/configurations", StringComparison.Ordinal));
         Assert.Contains("refName=refs%2Fheads%2Fmain", policyRequest.Uri.Query, StringComparison.Ordinal);
         Assert.Contains($"policyType={PolicyTypes.MinimumReviewers}", policyRequest.Uri.Query, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Every_branch_pull_requests_target_gets_its_own_policy_line()
+    {
+        var good = AzureDevOpsClientTests.PolicyJson(7, enabled: true, blocking: true, approvers: 1, creatorVoteCounts: false);
+        var selfApproving = AzureDevOpsClientTests.PolicyJson(8, enabled: true, blocking: true, approvers: 1, creatorVoteCounts: true);
+        var handler = Healthy(policySequence: [good, selfApproving, good]);
+
+        var checks = await new AzureDevOpsDoctor(Ado.Client(handler, [], null), Ado.Settings(Ado.Repo), "main",
+            ["release/release-8.1.0", "main", "refs/heads/integration-target"]).RunAsync(default);
+
+        var lines = checks.Where(c => c.Name.StartsWith("Target branch", StringComparison.Ordinal)).ToList();
+        Assert.Equal(3, lines.Count);
+        Assert.Equal(AzureDevOpsCheckStatus.Ok, lines[0].Status);
+        Assert.Contains("refs/heads/main ", lines[0].Name, StringComparison.Ordinal);
+        Assert.Equal(AzureDevOpsCheckStatus.Fail, lines[1].Status);
+        Assert.Contains("refs/heads/release/release-8.1.0 ", lines[1].Name, StringComparison.Ordinal);
+        Assert.Contains("approve their own change", lines[1].Detail, StringComparison.Ordinal);
+        Assert.Contains("refs/heads/integration-target ", lines[2].Name, StringComparison.Ordinal);
+        Assert.Equal(3, handler.Requests.Count(r => r.Uri.AbsolutePath.EndsWith("/policy/configurations", StringComparison.Ordinal)));
     }
 
     [Theory]
