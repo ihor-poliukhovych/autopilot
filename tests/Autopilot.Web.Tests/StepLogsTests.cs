@@ -46,6 +46,21 @@ public sealed class StepLogsTests : IDisposable
     }
 
     [Fact]
+    public void The_log_line_of_a_step_names_the_mcp_servers_and_tools_its_run_folder_records()
+    {
+        Put("1-implementer", "claude-stderr.txt", "x");
+        Put("2-reviewer", "claude-stderr.txt", "x");
+        new Autopilot.Core.Mcp.ProjectMcpAccess(
+            new Dictionary<string, McpServerSpec> { ["logs"] = new("logs-server", []) }, ["mcp__logs__get_error_groups"], []).Write(Path.Combine(RunFolder, "1-implementer"), "build");
+        var runs = new[] { Run(1, AgentRunRoles.Builder, 0), Run(2, AgentRunRoles.Reviewer, 2) };
+
+        var lines = PipelineRunView.LogOf(runs, StepLogs.Map(RunFolder, "7", runs), runFolder: RunFolder).SelectMany(g => g.Lines).ToDictionary(l => l.Actor!, l => l.Message);
+
+        Assert.Contains("MCP logs: get_error_groups", lines["builder"], StringComparison.Ordinal);
+        Assert.DoesNotContain("MCP", lines["reviewer"] ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_task_with_no_run_folder_has_no_links()
     {
         var runs = new[] { Run(1, AgentRunRoles.Builder, 0) };

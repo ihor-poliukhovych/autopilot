@@ -332,7 +332,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
     private static NotFoundException NotFound(ProjectScope scope, string id) => new($"There is no schedule \"{id}\" in project {scope.Project.Key}.");
 
     /// <summary>The server names in the project's .mcp.json, which the schedule can switch on.</summary>
-    private static string[] McpServerNames(ProjectScope scope)
+    internal static string[] McpServerNames(ProjectScope scope)
     {
         var file = Path.Combine(scope.Project.RepositoryFolder, ".mcp.json");
         try

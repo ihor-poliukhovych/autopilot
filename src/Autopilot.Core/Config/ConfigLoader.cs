@@ -499,6 +499,7 @@ public static class ConfigLoader
 
         ValidateSecondOpinion(config, problems);
         ValidateInvestigate(config, problems);
+        ValidateMcp(config, problems);
 
         if (config.Sandbox?.RunAs is { } runAs && string.IsNullOrWhiteSpace(runAs))
         {
@@ -606,6 +607,45 @@ public static class ConfigLoader
             else if (tools.Any(t => string.IsNullOrWhiteSpace(t) || t.Contains('*', StringComparison.Ordinal) || t.Contains("__", StringComparison.Ordinal)))
             {
                 problems.Add($"investigate.mcp.{server} has a tool that is empty, has a wildcard or has \"__\". Name each tool exactly, as the server calls it.");
+            }
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex McpNamePattern = new("^[A-Za-z0-9_.-]+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>The <c>mcp</c> setting (ADR 0174): names only, no wildcard, the same rules as <c>investigate.mcp</c>.</summary>
+    private static void ValidateMcp(AutopilotConfig config, List<string> problems)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in config.Mcp ?? [])
+        {
+            var server = entry?.Server ?? string.Empty;
+            if (!McpNamePattern.IsMatch(server) || server.Contains("__", StringComparison.Ordinal))
+            {
+                problems.Add($"mcp has the server name \"{server}\". Use a name of the project's .mcp.json with letters, digits, \"-\", \".\" or a single \"_\", and no \"__\".");
+                continue;
+            }
+
+            if (!seen.Add(server))
+            {
+                problems.Add($"mcp lists the server \"{server}\" twice. Keep one entry.");
+            }
+
+            foreach (var (step, tools) in entry!.Tools ?? new Dictionary<string, IReadOnlyList<string>>())
+            {
+                if (!McpServerAccess.Steps.Contains(step, StringComparer.Ordinal))
+                {
+                    problems.Add($"mcp.{server} has the step \"{step}\". Use one of: {string.Join(", ", McpServerAccess.Steps)}.");
+                    continue;
+                }
+
+                foreach (var tool in tools ?? [])
+                {
+                    if (string.IsNullOrWhiteSpace(tool) || !McpNamePattern.IsMatch(tool) || tool.Contains("__", StringComparison.Ordinal))
+                    {
+                        problems.Add($"mcp.{server}.{step} has the tool \"{tool}\", which is empty, has a wildcard or other characters outside the allowed pattern, or has \"__\". Name each tool exactly, as the server calls it.");
+                    }
+                }
             }
         }
     }

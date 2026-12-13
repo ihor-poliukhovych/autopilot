@@ -65,3 +65,50 @@ Its tools (`mcp__autopilot-ado__<tool>`):
 | `branch_compare` | Commits ahead and behind between two branches, and the common commit. |
 | `repository_info` | Repository id, name, default branch, web and clone links. |
 | `project_info` | Project id and name. |
+
+## MCP servers for agents
+
+A project can give its agents the MCP servers of its own `.mcp.json` (ADR 0174, which extends ADR 0133). Every agent run starts
+with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` setting of `autopilot.json`:
+
+```json
+"mcp": [
+  {
+    "server": "logs",
+    "tools": {
+      "triage": ["get_error_groups"],
+      "build": ["get_error_groups", "get_error_details"]
+    }
+  }
+]
+```
+
+- `server` is a name from the project's `.mcp.json`. `tools` lists, per step, the exact tool names that step may call. The steps
+  are `triage`, `investigate`, `build` (the implementer and the red test), `review` and `schedule`. A step that is not listed
+  gets nothing from the server. A wildcard, an empty name, a name with `__` or one outside letters, digits, `-`, `.` and `_` is
+  refused on save, and the message names the value. Settings, section "MCP servers", edits it: a switch per server and the tools
+  per step.
+- The run passes the listed servers in its own MCP config file and allows `mcp__<server>__<tool>` for the listed tools only.
+  Nothing from the user's or the repository's own Claude settings leaks in. The pool, "Implement now", a schedule and the CLI
+  all use the same resolution. The Gate never calls an MCP tool, and Autopilot's own servers are unchanged.
+- Off by default: a project without `mcp` runs as before.
+- A listed server that `.mcp.json` does not have is skipped and the run goes on. `autopilot doctor` and the Settings page warn
+  about it; `autopilot doctor` also warns about a server that ends at once when started.
+- `investigate.mcp` keeps working. When the `investigate` entries of `mcp` list a tool, they win and `investigate.mcp` is not
+  read; otherwise `investigate.mcp` applies ([INVESTIGATE.md](INVESTIGATE.md)).
+- A schedule's own `mcpServers` still allows the whole server, as before (an older exception). The `schedule` entry of `mcp`
+  only adds the tools it lists by name.
+- Every run writes `mcp-access.json` in its run folder with the servers and tools it was given, and the task page shows them in
+  the log line of the step.
+- No secret goes into the setting: a server takes its credentials from its own environment, as `.mcp.json` does.
+- **List read-only tools only.** Autopilot cannot tell whether an outside tool writes; that is a recommendation, not a check.
+
+### Letting agents read production data
+
+- Business data (for example client feedback) comes through a read-only admin endpoint of the application. The endpoint masks
+  personal data on the server, returns structured data and has a rate limit. It is called with the identity the agent machine is
+  signed in with, under the endpoint's normal admin authorization; no separate service identity is required.
+- Logs and metrics come through the cloud provider's own API, with the identity the machine is signed in with.
+- The agent reaches either one through an MCP server listed in the project's settings, with tools allowlisted by name. The same
+  client can also be offered as a CLI command for scripts and schedules.
+- Keep no production connection strings on the machine that runs the agents.

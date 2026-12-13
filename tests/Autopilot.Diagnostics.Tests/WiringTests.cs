@@ -194,10 +194,10 @@ public sealed class PipelineDiagnosticsTests
         return (folder, root);
     }
 
-    private static AutopilotPipeline Pipeline(string root, string worktrees, IAgentRunner runner, McpServerSpec? server) => new(new AutopilotPipelineOptions
+    private static AutopilotPipeline Pipeline(string root, string worktrees, IAgentRunner runner, McpServerSpec? server, IReadOnlyList<McpServerAccess>? mcp = null) => new(new AutopilotPipelineOptions
     {
         ProjectRoot = root,
-        Config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo b", Test = "echo t" } },
+        Config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo b", Test = "echo t" }, Mcp = mcp },
         WorkItems = new LocalWorkItemSource(root),
         Runner = runner,
         Publisher = new LocalPublisher(root),
@@ -235,6 +235,40 @@ public sealed class PipelineDiagnosticsTests
 
         // The implementer keeps its own tools too.
         Assert.Superset(RoleConfig.ImplementerDefault.AllowedTools.ToHashSet(), runner.Requests[1].RoleConfig.AllowedTools.ToHashSet());
+    }
+
+    [Theory]
+    [InlineData("triage", AgentRole.Triage)]
+    [InlineData("build", AgentRole.Implementer)]
+    [InlineData("review", AgentRole.Reviewer)]
+    public async Task A_project_server_reaches_only_the_step_that_lists_its_tool(string step, AgentRole listed)
+    {
+        var (folder, root) = await CreateRepoAsync();
+        using var _ = folder;
+        File.WriteAllText(Path.Combine(root, ".mcp.json"), """{ "mcpServers": { "logs": { "command": "logs-server", "args": ["--ro"] } } }""");
+        var runner = Runner();
+        IReadOnlyList<McpServerAccess> mcp =
+            [new McpServerAccess { Server = "logs", Tools = new Dictionary<string, IReadOnlyList<string>> { [step] = ["get_error_groups"] } }];
+
+        await Pipeline(root, folder.Combine("wt"), runner, null, mcp).RunAsync(null, CancellationToken.None);
+
+        foreach (var request in runner.Requests)
+        {
+            var projectTools = request.RoleConfig.AllowedTools.Where(t => t.StartsWith("mcp__logs__", StringComparison.Ordinal)).ToList();
+            if (request.Role == listed)
+            {
+                Assert.Equal(["mcp__logs__get_error_groups"], projectTools);
+                var server = Assert.Single(request.McpServers!, s => s.Key == "logs").Value;
+                Assert.Equal("logs-server", server.Command);
+                Assert.Equal(["--ro"], server.Args);
+                Assert.Contains("get_error_groups", File.ReadAllText(Path.Combine(request.RunDirectory, "mcp-access.json")), StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Empty(projectTools);
+                Assert.Null(request.McpServers);
+            }
+        }
     }
 
     [Fact]

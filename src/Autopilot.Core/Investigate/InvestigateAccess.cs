@@ -1,5 +1,4 @@
 using Autopilot.Core.Config;
-using Autopilot.Core.Scheduling;
 
 namespace Autopilot.Core.Investigate;
 
@@ -9,25 +8,15 @@ namespace Autopilot.Core.Investigate;
 /// </summary>
 public sealed record InvestigateAccess(IReadOnlyDictionary<string, McpServerSpec> Servers, IReadOnlyList<string> Tools, IReadOnlyList<string> Missing)
 {
-    public static InvestigateAccess Resolve(InvestigateConfig config, string repositoryFolder)
+    /// <summary>
+    /// The access of an investigation. The <c>investigate</c> entries of the project's <c>mcp</c> setting win; only when it lists none
+    /// does <c>investigate.mcp</c> apply (ADR 0174).
+    /// </summary>
+    public static InvestigateAccess Resolve(InvestigateConfig config, string repositoryFolder, IReadOnlyList<McpServerAccess>? mcp = null)
     {
         ArgumentNullException.ThrowIfNull(config);
-        var wanted = config.Mcp ?? new Dictionary<string, IReadOnlyList<string>>();
-        var found = ScheduledPromptRunner.McpServersOf(repositoryFolder, [.. wanted.Keys]);
-        var tools = new List<string>();
-        var missing = new List<string>();
-        foreach (var (server, names) in wanted)
-        {
-            if (!found.ContainsKey(server))
-            {
-                missing.Add(server);
-                continue;
-            }
-
-            tools.AddRange(names.Select(t => $"mcp__{server}__{t}"));
-        }
-
-        return new InvestigateAccess(found, tools, missing);
+        var access = Mcp.ProjectMcpAccess.Resolve(mcp, "investigate", repositoryFolder, config.Mcp);
+        return new InvestigateAccess(access.Servers, access.Tools, access.Missing);
     }
 
     /// <summary>

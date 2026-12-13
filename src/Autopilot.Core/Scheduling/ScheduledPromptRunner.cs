@@ -37,7 +37,8 @@ public sealed class ScheduledPromptRunner(
     string? projectKey = null,
     string? workspaceRoot = null,
     IReadOnlyList<string>? readOnlyFolders = null,
-    Func<PromptSchedule, CancellationToken, Task<BuiltInResult>>? builtIn = null)
+    Func<PromptSchedule, CancellationToken, Task<BuiltInResult>>? builtIn = null,
+    IReadOnlyList<McpServerAccess>? projectMcp = null)
 {
     /// <summary>
     /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
@@ -262,6 +263,18 @@ public sealed class ScheduledPromptRunner(
         var commands = BaseCommands.Concat(allowedCommands ?? []).Concat(hasCli ? CliCommandsFor(projectKey!) : []).Distinct(StringComparer.Ordinal).ToList();
         var servers = McpServersOf(repositoryFolder, schedule.McpServers);
         var tools = Tools.Concat(servers.Keys.Select(name => $"mcp__{name}")).ToList();
+
+        // The project's mcp setting (ADR 0174) adds only the tools it lists for "schedule", by name. A server picked on the schedule
+        // keeps the whole server, as before.
+        var project = Mcp.ProjectMcpAccess.Resolve(projectMcp, "schedule", repositoryFolder);
+        if (project.Servers.Count > 0)
+        {
+            servers = project.MergeInto(servers)!;
+            tools.AddRange(project.Tools.Where(t => !tools.Contains(t, StringComparer.Ordinal)));
+        }
+
+        // What the run was given goes to its own folder, next to its log.
+        project.Write(Path.Combine(folder, "agent"), "schedule");
         var role = new RoleConfig { MaxToolCalls = MaxToolCalls, AllowedTools = tools, AllowedCommands = commands };
 
         // The path guard takes a read-only folder only as a full path, so the run is told those paths here.

@@ -460,6 +460,30 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
+    public async Task The_schedule_entry_of_the_mcp_setting_adds_only_its_named_tools_next_to_a_whole_server_of_the_schedule()
+    {
+        File.WriteAllText(Path.Combine(Repo, ".mcp.json"),
+            """{ "mcpServers": { "db": { "command": "dbtool" }, "logs": { "command": "logs-server" } } }""");
+        var store = Store();
+        store.Add(Hello() with { McpServers = ["db"] });
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("Hello!")));
+        IReadOnlyList<Autopilot.Core.Config.McpServerAccess> mcp =
+        [
+            new() { Server = "logs", Tools = new Dictionary<string, IReadOnlyList<string>> { ["schedule"] = ["get_error_groups"], ["build"] = ["other"] } },
+            new() { Server = "gone", Tools = new Dictionary<string, IReadOnlyList<string>> { ["schedule"] = ["x"] } },
+        ];
+
+        await new ScheduledPromptRunner(store, agent, Repo, RunsFolder, ["dotnet build"], projectMcp: mcp).RunAsync(store.Get("hello")!, false, default);
+
+        var request = Assert.Single(agent.Requests);
+        Assert.Equal(["db", "logs"], request.McpServers!.Keys.Order());
+        Assert.Contains("mcp__db", request.RoleConfig.AllowedTools);
+        Assert.Contains("mcp__logs__get_error_groups", request.RoleConfig.AllowedTools);
+        Assert.DoesNotContain("mcp__logs", request.RoleConfig.AllowedTools);
+        Assert.DoesNotContain("mcp__logs__other", request.RoleConfig.AllowedTools);
+    }
+
+    [Fact]
     public void The_policy_lets_the_file_tools_use_an_extra_folder_and_a_picked_mcp_server_only()
     {
         var worktree = Path.GetFullPath(Repo);

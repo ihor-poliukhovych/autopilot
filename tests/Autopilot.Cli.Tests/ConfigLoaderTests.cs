@@ -25,6 +25,32 @@ public sealed class ConfigLoaderTests
         Assert.Equal(["Read", "Grep", "Glob"], config.Roles.Triage.AllowedTools);
     }
 
+    [Theory]
+    [InlineData("logs", "triage", "*", "\"*\"")]
+    [InlineData("logs", "triage", "", "\"\"")]
+    [InlineData("logs", "build", "get_*", "\"get_*\"")]
+    [InlineData("logs", "build", "a__b", "\"a__b\"")]
+    [InlineData("lo__gs", "build", "get", "\"lo__gs\"")]
+    [InlineData("bad name", "build", "get", "\"bad name\"")]
+    [InlineData("logs", "deploy", "get", "\"deploy\"")]
+    public void The_mcp_setting_is_refused_on_save_and_the_message_names_the_value(string server, string step, string tool, string named)
+    {
+        var config = new AutopilotConfig
+        {
+            Mcp = [new McpServerAccess { Server = server, Tools = new Dictionary<string, IReadOnlyList<string>> { [step] = [tool] } }],
+        };
+
+        var problem = Assert.Single(ConfigLoader.Validate(config));
+
+        Assert.StartsWith("mcp", problem, StringComparison.Ordinal);
+        Assert.Contains(named, problem, StringComparison.Ordinal);
+        var good = new AutopilotConfig
+        {
+            Mcp = [new McpServerAccess { Server = "logs", Tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get_error_groups"] } }],
+        };
+        Assert.Empty(ConfigLoader.Validate(good));
+    }
+
     [Fact]
     public async Task The_remote_is_the_file_then_the_module_then_the_tracked_remote_then_origin_and_only_a_chosen_one_is_saved()
     {

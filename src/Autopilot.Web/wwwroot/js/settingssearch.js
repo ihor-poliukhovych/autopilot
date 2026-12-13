@@ -23,6 +23,7 @@ export const LABELS = {
   maxFilesChanged: 'Most files changed', maxSourceLinesChanged: 'Most source lines changed', gatePreset: 'Gate preset', requireTestChange: 'Require a test change',
   repoAssets: 'Repository agent files and skills',
   repoAssetFiles: 'Repository agent files chosen one by one',
+  mcp: 'MCP servers and tools for agents',
 };
 
 const sectionTitle = id => SECTIONS.find(s => s.id === id).title;
