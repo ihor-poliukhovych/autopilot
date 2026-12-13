@@ -4,63 +4,98 @@
 
 **A backlog of tasks in, reviewed and gated changes out. A person merges.**
 
-Autopilot runs Claude Code agents over a project's backlog: it sorts the tasks, writes a spec,
-implements each one in its own git worktree, has a second agent review it and checks it with a
-merge gate written in C#. A person keeps the final say on every merge.
-
-It is a local .NET tool with a local web UI. Everything around the agent (what it may touch, how its
-work is checked, how we know it got better) is ordinary code with tests, not a prompt.
+Autopilot runs Claude Code agents over a project's backlog: it sorts the tasks, implements each one in its
+own git worktree, has a second agent review it and checks it with a merge gate written in C#. A person keeps
+the final say on every merge. It is a local .NET tool with a local web UI. Everything around the agent (what
+it may touch, how its work is checked) is ordinary code with tests, not a prompt.
 
 ![Autopilot: the Tasks page with a task open, dark theme](docs/images/readme-task-dark.png)
+*The Tasks page with one task open: its text, acceptance tests and pipeline steps.*
 
-Every task goes through the same steps: Intake, Spec, Build, Gate, Merge, Verify, Done. The steps, the
-pages of the UI (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models are in
-[docs/OVERVIEW.md](docs/OVERVIEW.md).
+**Status:** early, one maintainer, in daily use on its own backlog. Target projects are .NET for now
+(Python and JavaScript are planned). The UI pages (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models: [docs/OVERVIEW.md](docs/OVERVIEW.md).
+
+## How a task goes
+
+Five steps for every task: **Intake** (written or imported, then triaged), **Build** (an agent implements it
+in its own worktree, a second agent reviews it), **Gate** (C# code builds and tests clean checkouts and checks
+the rules), **Merge** and **Done**. **Spec** (requirements, a mockup) and **Verify** (marked on dev and prod)
+are extra steps only in projects that turn them on.
+
+A task that passes the gate is merged into an integration branch (`pool.integration.enabled`, on by
+default). When you are ready, `autopilot pool integration pr` opens one draft pull request into the base
+branch, then you run `autopilot pool integration review` and `autopilot pool integration merge`
+([docs/POOL.md](docs/POOL.md)). Words you will meet (more in [docs/VOCABULARY.md](docs/VOCABULARY.md)):
+
+- **Pool**: the queue of tasks the agents work through (`autopilot pool run`). **Gate**: the merge checks, in C#.
+  **Pool master**: an agent that answers questions for the pool. **Slice**: one vertical part of a big task.
+- **Integration branch**: where passed tasks collect before one pull request into the base branch.
+- **Inbox**: what waits for you. **Parked**: set aside, usually because it needs a person.
 
 ## Try it in 5 minutes
 
-**You need** the .NET 10 SDK, git and Claude Code signed in with a Claude subscription (API keys are not used).
+**You need** the .NET 10 SDK, git and Claude Code signed in with a Claude subscription (API keys are not
+used). The pool flow also needs the `gh` CLI signed in to GitHub and a remote: the integration pull request
+is opened with `gh`.
 
 ```powershell
+git clone https://github.com/ihor-poliukhovych/autopilot
+cd autopilot
 dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool install --global Autopilot --add-source artifacts
+dotnet tool install --global Autopilot --add-source artifacts   # no package feed yet
 autopilot ui                                   # open the page, add a project with the wizard
 ```
 
-Or from the command line, for a repository `D:\code\shop`:
+Or from the command line, for a repository `D:\code\shop` (without a project of your own, use the example
+[examples/library-catalogue](examples/library-catalogue), see [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)):
 
 ```powershell
 autopilot project add shop --repo D:\code\shop --detect
 autopilot doctor --project shop                # every check should say OK
 autopilot task add "Book search returns 500" --project shop --body "what to do and how to check it"
-autopilot pool add 1 --project shop
+autopilot pool add <id> --project shop         # the id that task add printed (or use --json)
 autopilot pool run --project shop
 ```
 
 Read the result in the Pool and Pipeline pages, or in `<workspace>/projects/shop/POOL-REPORT.md`.
-A ten-minute walk with an example project: [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md).
-Updating: `autopilot update`, see [docs/UPDATE.md](docs/UPDATE.md#upgrading).
+Update with `autopilot update` ([docs/UPDATE.md](docs/UPDATE.md#upgrading)).
 
-Supported on Windows and macOS. CI builds pull requests on Windows and Linux; the test suite runs
-there every night on main on all three systems (D-124), so day-to-day testing is on Windows. The gate counts
-tests through `dotnet test`, so target projects are .NET for now. More: [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
+**Cost.** Runs use your Claude subscription's usage limits, with no API billing. A task takes a triage run,
+one or more implementer runs and up to two reviewer runs. `pool.budget` caps agent runs per 24 hours and
+stops the pool at `stopAtUsagePercent` (default 80); at the subscription limit the pool pauses until the
+reset ([docs/POOL.md](docs/POOL.md#a-configuration-example)).
+
+Supported on Windows and macOS. Day-to-day testing is on Windows; see [docs/SAFETY.md](docs/SAFETY.md#requirements-and-current-limits).
 
 ## The safety promise
 
 - **A person merges.** The best outcome the agent can reach is a draft pull request; the final pull request
   into the base branch is merged by a person only.
-- **The gate is code.** It builds and tests clean checkouts, counts the tests and checks the rules in C#, not
-  in a prompt. See [docs/GATE.md](docs/GATE.md).
-- **Limits are enforced, not requested.** A hook written in C# denies writes and commands outside the role's
-  list. See [docs/SAFETY.md](docs/SAFETY.md). A pool that is stopped goes on with its tasks, see
+- **Bounded agents.** Each task runs in its own worktree. A hook written in C# allows writes only to the
+  role's paths and commands only from its short list, and denies the rest. See [docs/SAFETY.md](docs/SAFETY.md).
+- **The gate is code.** It builds and tests clean checkouts and counts the tests, not in a prompt. See
+  [docs/GATE.md](docs/GATE.md). A stopped pool goes on with its tasks, see
   [what survives a restart](docs/SAFETY.md#survives-a-restart).
 
 ## Autopilot mode
 
 A switch in the UI header, **off by default**. When it is on, the pool master answers the questions that
 normally wait for a person, except the categories in `pool.master.stayHuman` (default: secrets, paid). Each
-answer is listed with Undo. It never merges: merging always stays with a person. Details:
-[docs/OVERVIEW.md](docs/OVERVIEW.md#autopilot-mode).
+answer is listed with Undo. It never merges. Details: [docs/OVERVIEW.md](docs/OVERVIEW.md#autopilot-mode).
+
+## More
+
+| Topic | Where |
+|---|---|
+| Steps, pages, models, repository layout | [docs/OVERVIEW.md](docs/OVERVIEW.md) |
+| Every command, the web UI | [docs/COMMANDS.md](docs/COMMANDS.md), [docs/CLI.md](docs/CLI.md), [docs/UI.md](docs/UI.md) |
+| Merge gate, bounds, restarts, limits | [docs/GATE.md](docs/GATE.md), [docs/SAFETY.md](docs/SAFETY.md) |
+| Pool and settings, MCP servers | [docs/POOL.md](docs/POOL.md#a-configuration-example), [docs/MCP.md](docs/MCP.md) |
+| Reporting a problem or an idea | [docs/REPORTING.md](docs/REPORTING.md) |
+| Decisions, rules, roadmap | [DECISIONS.md](DECISIONS.md), [docs/adr](docs/adr/README.md), [docs/RULES.md](docs/RULES.md), [docs/ROADMAP.md](docs/ROADMAP.md) |
+
+Changes to the agents are measured with `autopilot eval`: on the library-catalogue example (3 runs per
+case), main of 13 December passed 15 of 18 build runs and stopped 9 of 9 trap runs ([docs/EVALS.md](docs/EVALS.md)).
 
 ## For agents using this repository
 
@@ -69,43 +104,15 @@ your job is almost always to **use** Autopilot, not to change it.
 
 - **Use the CLI and the MCP tools.** Everything a user does (add a project, add tasks, run the pool,
   read reports) is an `autopilot` command from the [command list](docs/COMMANDS.md#command-list), the local web
-  UI (`autopilot ui`), or a tool of the [MCP server](docs/MCP.md#the-mcp-server).
+  UI (`autopilot ui`), or a tool of the [MCP server](docs/MCP.md#the-mcp-server). `autopilot pool run` runs the queue.
 - **Do not edit Autopilot's source to get something done.** No patches to `src/`, no local forks to
   work around a problem.
 - **If something is missing or broken, report it as a GitHub issue** in
   [ihor-poliukhovych/autopilot](https://github.com/ihor-poliukhovych/autopilot/issues), as described in
-  [Reporting a problem or an idea](docs/REPORTING.md#reporting-a-problem-or-an-idea). Tell the user what you
-  reported and carry on with what works.
-
-Quick answers:
-
-- *"How do I add a task and run the pool?"* Register the project once
-  (`autopilot project add shop --repo <folder> --detect`), then
-  `autopilot task add "title" --project shop --body "what to do"`,
-  `autopilot pool add <id> --project shop`, `autopilot pool run --project shop`. Watch with
-  `autopilot pool status --project shop`. Step by step: [docs/CLI.md](docs/CLI.md).
-- *"I found a bug, what do I do?"* Collect the version (`autopilot --version`), the command, its output
-  and the log path, and open an issue with the bug template:
-  `gh issue create --repo ihor-poliukhovych/autopilot --template "Bug report"`.
-
-People change Autopilot's own code through the normal contribution path ([CONTRIBUTING.md](CONTRIBUTING.md)).
-
-## More
-
-| Topic | Where |
-|---|---|
-| Steps, pages, models, repository layout | [docs/OVERVIEW.md](docs/OVERVIEW.md) |
-| Every command | [docs/COMMANDS.md](docs/COMMANDS.md), long form in [docs/CLI.md](docs/CLI.md) |
-| The web UI and its screenshots | [docs/UI.md](docs/UI.md#screenshots-of-the-pages) |
-| Merge gate, bounds, restarts, limits | [docs/GATE.md](docs/GATE.md), [docs/SAFETY.md](docs/SAFETY.md) |
-| Pool, settings and a configuration example | [docs/POOL.md](docs/POOL.md#a-configuration-example) |
-| MCP servers | [docs/MCP.md](docs/MCP.md), [docs/AZURE-DEVOPS-MCP.md](docs/AZURE-DEVOPS-MCP.md) |
-| Evaluation and its results | [docs/EVALS.md](docs/EVALS.md#results-on-the-example-project) |
-| Reporting a problem or an idea | [docs/REPORTING.md](docs/REPORTING.md) |
-| Decisions and rules | [DECISIONS.md](DECISIONS.md), [docs/adr](docs/adr/README.md), [docs/RULES.md](docs/RULES.md) |
-| What comes next | [docs/ROADMAP.md](docs/ROADMAP.md) |
-
-The first design, [DESIGN.md](DESIGN.md), is kept as history.
+  [Reporting a problem or an idea](docs/REPORTING.md#reporting-a-problem-or-an-idea). Include the version
+  (`autopilot --version`), the command and its output: `gh issue create --repo ihor-poliukhovych/autopilot --template "Bug report"`.
+  Tell the user what you reported and carry on. People change Autopilot's own code through the normal
+  contribution path ([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ## Licence
 
