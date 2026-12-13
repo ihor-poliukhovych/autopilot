@@ -233,14 +233,6 @@ checks again when you create the project, so a script cannot skip the checks eit
 After setup the Settings page shows the same sections, each with its own *Check* button and one
 *Save settings* button. Nothing is saved when a value is invalid, and the page lists every problem.
 
-## Screenshots
-
-| | |
-|---|---|
-| ![Pipeline, light theme](images/ui-pipeline-light.png) | ![Pipeline, dark theme](images/ui-pipeline-dark.png) |
-| ![A run with its step timeline](images/ui-run-detail-light.png) | ![A live job](images/ui-job-dark.png) |
-| ![Tasks, light theme](images/ui-tasks-light.png) | ![Pipeline at phone width](images/ui-pipeline-phone-dark.png) |
-
 ## Limits
 
 - One run at a time per project. *Start* and *Run now* are refused while another run holds the
@@ -264,16 +256,20 @@ There is no build step and no package manager.
 
 ## Screenshots of the pages
 
-Taken from the running UI of Autopilot's own project (`autopilot ui`, headless Edge). Dark and light
-follow the system theme.
+Taken from the running UI on the example project `examples/library-catalogue` after a pool run on three of its tasks
+(`autopilot ui`, headless Chromium), by `tools/ui-verify/capture-docs.mjs`. Dark and light follow the system theme.
 
 | | Dark | Light |
 |---|---|---|
 | **Tasks** | ![Tasks, dark](images/readme-tasks-dark.png) | ![Tasks, light](images/readme-tasks-light.png) |
 | **Pipeline** | ![Pipeline, dark](images/readme-pipeline-dark.png) | ![Pipeline, light](images/readme-pipeline-light.png) |
 | **Pool** | ![Pool, dark](images/readme-pool-dark.png) | ![Pool, light](images/readme-pool-light.png) |
-| **A task** | ![A task, dark](images/readme-task-dark.png) | ![A task, light](images/readme-task-light.png) |
+| **A task** (Pipeline tab: the five steps, who did each, the gate) | ![A task, dark](images/readme-task-dark.png) | ![A task, light](images/readme-task-light.png) |
 | **Inbox** | ![Inbox, dark](images/readme-inbox-dark.png) | ![Inbox, light](images/readme-inbox-light.png) |
+| **Automations** | ![Automations, dark](images/readme-automations-dark.png) | ![Automations, light](images/readme-automations-light.png) |
+| **Add a project** | ![Add a project, dark](images/readme-add-project-dark.png) | ![Add a project, light](images/readme-add-project-light.png) |
+
+What to look at: the Pool image has the integration branch and the *Open the final PR (draft)* action in the header menu; the Inbox image has two questions for a person and two answers of the pool master, each with *Undo*; the A task image has the Gate chips with the CODE badge; the Add a project image ends in "All checks passed". The example run had no gate failure or parked task, so those states are not in the images.
 
 On a phone-width screen:
 
