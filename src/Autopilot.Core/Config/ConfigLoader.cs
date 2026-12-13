@@ -373,6 +373,7 @@ public static class ConfigLoader
         ValidateAdrPath(config.Adr?.Path, problems);
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
+        ValidateAdoIntake(config.Intake?.AzureDevOps, problems);
         ValidateSync(config.Sync?.OnChange, problems);
         ValidateWriteBack(config.Sync?.WriteBack, problems);
         ValidatePool(config, problems);
@@ -837,6 +838,24 @@ public static class ConfigLoader
             {
                 problems.Add($"sync.writeBack.events.{name}.tag must be one tag without ';' or ','; got \"{tag}\".");
             }
+        }
+    }
+
+    private static void ValidateAdoIntake(AzureDevOpsIntakeConfig? ado, List<string> problems)
+    {
+        if (ado is null)
+        {
+            return;
+        }
+
+        if (ado.AutoQueue is not null && !IntakeAutoQueue.IsValid(ado.AutoQueue))
+        {
+            problems.Add($"intake.azureDevOps.autoQueue must be one of {string.Join(", ", IntakeAutoQueue.All)}; got \"{ado.AutoQueue}\".");
+        }
+
+        if (ado.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
+        {
+            problems.Add($"intake.azureDevOps.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
         }
     }
 

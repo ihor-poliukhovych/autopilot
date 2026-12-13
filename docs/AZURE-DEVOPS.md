@@ -429,6 +429,28 @@ Instead of writing the `state` of two events by hand, name the two states once (
 - Start with `"mode": "preview"`, run the pool, read the history of a task, then set `"mode": "on"`. Events seen in
   preview are not sent afterwards.
 
+### Intake on a schedule (`intake.azureDevOps`)
+
+A work item filed in Azure DevOps (by a person, or by a scheduled watch that files bugs) can be imported and triaged without
+anyone running `autopilot ado import`. The setting is off by default:
+
+```json
+"intake": { "azureDevOps": { "enabled": true, "intervalMinutes": 30, "autoQueue": "master" } }
+```
+
+- `intervalMinutes` is 5 to 1440 (default 30). `autoQueue` is `off`, `agent-ready` or `master`, with the same meaning as
+  `intake.github.autoQueue` (ADR 0116); absent behaves as `master`, and the project-level `autoQueue` guards `agent-ready`.
+- With `enabled: true` the project has the built-in automation `ado-intake` on the Automations page, with its own scheduler job.
+  Turning the setting off removes the automation and its job.
+- Each run imports the query as `autopilot ado import` does (read only), triages every item that is not triaged or whose text
+  changed (within the pool's daily agent-run budget; the rest waits for the next run), and in Autopilot mode with the pool master
+  on lets the master decide for agent-ready items, with Undo. The summary is on the Automations page. A run with nothing new
+  changes nothing.
+- Settings, "Tasks and tracker", shows the switch, the interval, auto queue, the last check and a "Check now" button, which starts
+  one run at once (`autopilot schedule run ado-intake`).
+- A run whose sign-in or import fails writes its error to the Inbox and changes no task. Azure DevOps is only read, apart from
+  what triage already writes (`recordTriage`). Decision: ADR 0175.
+
 ## 7. Looking at the query and checking the connection
 
 ```powershell

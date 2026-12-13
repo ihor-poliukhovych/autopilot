@@ -196,6 +196,15 @@ public sealed class ScheduleOperations(WebUiOptions options)
             scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["intake"] = new System.Text.Json.Nodes.JsonObject { ["github"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = enabled } } });
         }
 
+        if (schedule.Kind == ScheduleKinds.AdoIntake)
+        {
+            // The automation exists while intake.azureDevOps.enabled is true: its switch and the setting are one.
+            scope.Settings.Save(new System.Text.Json.Nodes.JsonObject { ["intake"] = new System.Text.Json.Nodes.JsonObject { ["azureDevOps"] = new System.Text.Json.Nodes.JsonObject { ["enabled"] = enabled } } });
+            var saved = scope.Settings.Read().Config.Intake.AzureDevOps;
+            await SyncAdoIntakeAsync(scope, saved.Enabled, saved.IntervalMinutes, ct).ConfigureAwait(false);
+            return saved.Enabled ? Get(scope, id) : new { id, removed = true };
+        }
+
         if (schedule.Kind == ScheduleKinds.SourceWriteBack)
         {
             // The automation exists while sync.writeBack is on or in preview: its switch and the setting are one. Off by default;
@@ -294,7 +303,49 @@ public sealed class ScheduleOperations(WebUiOptions options)
         }
     }
 
-    private const string GithubIntakeText = "Built-in automation. Each run reads the open GitHub issues with the configured labels and creates tasks, triages the new and the still untriaged from-github tasks, and in Autopilot mode lets the pool master decide pool entry (with Undo). Its summary is on this page; only a failed run goes to the Inbox. Settings, section Tasks and tracker, holds the repository, labels and interval.";
+    /// <summary>
+    /// Keeps the built-in Azure DevOps intake automation in step with <c>intake.azureDevOps</c> (ADR 0175): switched on, it is
+    /// created (or updated to the interval) and its job installed; switched off, its job is removed and it stays off in the list.
+    /// </summary>
+    public async Task SyncAdoIntakeAsync(ProjectScope scope, bool enabled, int intervalMinutes, CancellationToken ct)
+    {
+        var current = Store(scope).Get(ScheduleKinds.AdoIntakeId);
+        if (current is not null && current.Kind != ScheduleKinds.AdoIntake)
+        {
+            return; // a schedule of the person's own that uses the id
+        }
+
+        var every = Math.Clamp(intervalMinutes, ScheduleKinds.MinEveryMinutes, ScheduleKinds.MaxEveryMinutes);
+        if (current is null)
+        {
+            if (enabled)
+            {
+                await Jobs(scope).AddAsync(new PromptSchedule(ScheduleKinds.AdoIntakeId, "Azure DevOps intake", AdoIntakeText, ScheduleRepeats.Daily, "00:00")
+                {
+                    Kind = ScheduleKinds.AdoIntake,
+                    EveryMinutes = every,
+                    TimeLimitMinutes = 30,
+                    Enabled = true,
+                }, ct).ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        if (enabled)
+        {
+            await Jobs(scope).UpdateAsync(current with { EveryMinutes = every, Enabled = true }, ct).ConfigureAwait(false);
+        }
+        else
+        {
+            // Off removes the automation with its job (ADR 0175); the setting is the only place that keeps it.
+            await Jobs(scope).RemoveScheduleAsync(current.Id, ct).ConfigureAwait(false);
+        }
+    }
+
+    private const string AdoIntakeText = "Built-in automation. Each run imports the work items of the project's Azure DevOps query as `autopilot ado import` does (read only), triages the new and the not yet triaged or changed ones, and in Autopilot mode lets the pool master decide pool entry (with Undo). Its summary is on this page; only a failed run goes to the Inbox. Settings, section Tasks and tracker, holds the switch and the interval.";
+
+    private const string GithubIntakeText ="Built-in automation. Each run reads the open GitHub issues with the configured labels and creates tasks, triages the new and the still untriaged from-github tasks, and in Autopilot mode lets the pool master decide pool entry (with Undo). Its summary is on this page; only a failed run goes to the Inbox. Settings, section Tasks and tracker, holds the repository, labels and interval.";
 
     /// <summary>
     /// Starts <c>schedule run &lt;id&gt;</c> in the background, like the Pool page starts <c>pool run</c>. The process creates the
