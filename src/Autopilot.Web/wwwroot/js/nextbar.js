@@ -275,7 +275,7 @@ export function barModel(f, state = decide(f)) {
         : gate || /^Rejected by the gate/.test(status) ? 'Failed: the gate rejected the run'
           : /^Rejected by the harness/.test(status) ? 'Failed: the harness rejected the run' : plain || 'Failed';
       Object.assign(m, { dot: 'amber', say,
-        line: `${detail ? `${clip(detail, 110)}. ` : ''}${gate ? 'Read the gate report' : 'Read the log'}, then retry, or send it back with line comments on the System diff.`,
+        line: `${detail ? `${clip(detail, 110).replace(/[\s:;,.]+$/, '')}. ` : ''}${gate ? 'Read the gate report' : 'Read the log'}, then retry, or send it back with line comments on the System diff.`,
         links: gate ? [{ action: 'gate-report', label: 'Gate report ↓' }] : [{ action: 'live-log', label: 'Open log' }],
         primary: item('retry', 'Retry'),
         menu: [it.triage ? item('triage-again', 'Triage again') : null, inPool ? item('remove-from-pool', 'Remove from the pool') : null,
