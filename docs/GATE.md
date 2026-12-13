@@ -191,10 +191,15 @@ Since ADR 0071:
   when any rerun passes, and the gate log lists every rerun with its result (`rerun 2 of 3: <test>: passed`). A test in a
   changed file is not rerun.
 - The test step after each slice and after a resolved merge conflict uses the same selection, taken from the worktree's
-  changes against the merge base: one `dotnet test "<project>" --no-build` per picked project, the flaky-test rerun
+  changes against the merge base: one `dotnet test "<project>" --filter "Category!=E2E" --no-build` per picked project, the flaky-test rerun
   (D-029) per project. A build-only selection runs the build command and skips the test command; the check passes when
   the build passes. A full or fallback selection runs the configured test command unchanged. The final merge into the
   integration branch is not changed.
+
+An affected run leaves out the end-to-end test classes (`[Trait("Category", "E2E")]`, docs/TESTING.md): each per-project
+command carries `--filter "Category!=E2E"`, joined with a `--filter` the configured command already has (ADR 0165). The
+base and the branch run the same filter, so the counts compare. A test project with a changed source file that carries the E2E trait runs unfiltered, and the gate log line says so. A full run (`gate.scope: full`, a fallback to the full
+suite, the post-merge check, the pool's final check and the nightly run) has no such filter and runs every test.
 
 ## A red base and the skipped test projects
 

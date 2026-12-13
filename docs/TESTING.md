@@ -88,6 +88,9 @@ The filter only chooses what a local run includes: no test is skipped. GitHub CI
 Linux, runs this fast subset on it (ADR 0164), and runs the full suite every night on main on Windows, Linux and macOS (D-124), so the full run before a push
 is what runs the end-to-end classes before the merge. A new class of this kind gets the trait; a fast class does not.
 
+The gate of a pool task does the same when it runs with `gate.scope: affected`: the command for each picked test project
+carries `--filter "Category!=E2E"`, and the post-merge check and the pool's final check run everything (ADR 0165).
+
 ## Real processes
 
 Prefer an in-memory fake to starting `git`, `dotnet` or `claude`. Tests of the git client, of the gate and of the
