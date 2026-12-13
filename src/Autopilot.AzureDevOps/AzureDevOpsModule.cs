@@ -45,7 +45,7 @@ public sealed class AzureDevOpsModule : IDisposable
     private readonly string _branchPrefix;
     private readonly IGitPusher? _pusher;
 
-    private AzureDevOpsModule(HttpClient http, AzureDevOpsClient client, AzureDevOpsSettings settings, string projectRoot, string baseBranch, string branchPrefix, IGitPusher? pusher)
+    private AzureDevOpsModule(HttpClient http, AzureDevOpsClient client, AzureDevOpsSettings settings, string projectRoot, string baseBranch, string branchPrefix, IGitPusher? pusher, IReadOnlyList<string>? otherTargetBranches)
     {
         _http = http;
         Client = client;
@@ -55,7 +55,7 @@ public sealed class AzureDevOpsModule : IDisposable
         _branchPrefix = branchPrefix;
         _pusher = pusher;
         WorkItems = new AzureDevOpsWorkItemSource(client, settings);
-        Doctor = new AzureDevOpsDoctor(client, settings, baseBranch);
+        Doctor = new AzureDevOpsDoctor(client, settings, baseBranch, otherTargetBranches);
         Reader = new AzureDevOpsReader(client, settings);
         Writeback = new AzureDevOpsWriteback(client, settings);
         PullRequests = new AzureDevOpsPullRequests(client, settings);
@@ -102,6 +102,7 @@ public sealed class AzureDevOpsModule : IDisposable
     /// </summary>
     /// <param name="requireRepository">True when the publisher will be used; then "repository" must be set.</param>
     /// <param name="draftPullRequests">The project's <c>publisher.draft</c>.</param>
+    /// <param name="otherTargetBranches">Branches besides <paramref name="baseBranch"/> that pull requests target; doctor checks the reviewer policy of each.</param>
     public static AzureDevOpsModule Create(
         ModuleConfig module,
         string projectRoot,
@@ -110,7 +111,8 @@ public sealed class AzureDevOpsModule : IDisposable
         bool requireRepository = true,
         AzureDevOpsModuleOptions? options = null,
         string? projectRemote = null,
-        bool draftPullRequests = true)
+        bool draftPullRequests = true,
+        IReadOnlyList<string>? otherTargetBranches = null)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
@@ -132,7 +134,7 @@ public sealed class AzureDevOpsModule : IDisposable
 
         http.Timeout = TimeSpan.FromSeconds(100);
         var client = new AzureDevOpsClient(http, settings.OrganizationUrl, settings.Project, tokens, options.Delay);
-        return new AzureDevOpsModule(http, client, settings, Path.GetFullPath(projectRoot), baseBranch, branchPrefix, options.Pusher);
+        return new AzureDevOpsModule(http, client, settings, Path.GetFullPath(projectRoot), baseBranch, branchPrefix, options.Pusher, otherTargetBranches);
     }
 
     public void Dispose() => _http.Dispose();

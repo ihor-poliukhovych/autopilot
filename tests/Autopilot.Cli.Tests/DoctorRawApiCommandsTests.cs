@@ -112,4 +112,24 @@ public sealed class DoctorRawApiCommandsTests
         Assert.Contains("WARN  raw api commands:", output.ToString(), StringComparison.Ordinal);
         Assert.Contains("roles.implementer: \"curl.exe\"", output.ToString(), StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Target_branches_are_the_unshipped_releases_and_the_final_pull_request_target()
+    {
+        var config = new AutopilotConfig
+        {
+            Releases = new ReleasesConfig
+            {
+                Items =
+                [
+                    new ReleaseConfig { Name = "8.0", Branch = "release/8.0", State = ReleaseStates.Shipped },
+                    new ReleaseConfig { Name = "8.1", Branch = "release/8.1", State = ReleaseStates.Current },
+                ],
+            },
+            Pool = new PoolConfig { Integration = new IntegrationConfig { Enabled = true, BaseBranch = "release/8.1" } },
+        };
+
+        Assert.Equal(["release/8.1"], DoctorCommand.TargetBranches(config));
+        Assert.Empty(DoctorCommand.TargetBranches(new AutopilotConfig()));
+    }
 }
