@@ -778,6 +778,34 @@ public sealed class InboxPageTests
     }
 
     [Fact]
+    public void A_tracker_question_with_options_lists_them_numbered_and_read_only_when_opened_and_has_no_buttons_to_pick()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const row = id => rows().find(e => e.attrs['data-id'] === id);
+            const out = { why: find(row('52'), e => has(e, 'w-why')).map(text), openButton: find(row('52'), e => e.attrs['data-action'] === 'open-question').length,
+              link: find(row('52'), e => e.attrs['data-action'] === 'open-tracker').length };
+            find(row('52'), e => e.attrs['data-action'] === 'open-question')[0].listeners.click(); await flush();
+            const list = find(row('52'), e => e.tag === 'ol' && e.attrs['data-part'] === 'tracker-options')[0];
+            out.items = find(list, e => e.tag === 'li').map(text);
+            out.recommended = find(list, e => has(e, 'rec')).map(text);
+            out.pick = find(row('52'), e => e.tag === 'button' && (has(e, 'opt') || e.attrs['data-action'] === 'save-answer')).length;
+            out.note = find(row('52'), e => e.attrs['data-part'] === 'tracker-reason').length;
+            out.link2 = find(row('52'), e => e.attrs['data-action'] === 'open-tracker').length;
+            stop();
+            console.log(JSON.stringify(out));
+            """, TrackerLinkApi);
+        if (r is not { } v) return;
+        Assert.EndsWith(" · 2 options", v.GetProperty("why")[0].GetString());
+        Assert.Equal(1, v.GetProperty("openButton").GetInt32());
+        Assert.Equal(1, v.GetProperty("link").GetInt32());
+        Assert.Equal(["1Yes" + "Recommended", "2No"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["Recommended"], v.GetProperty("recommended").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("pick").GetInt32());
+        Assert.Equal(1, v.GetProperty("note").GetInt32());
+        Assert.Equal(1, v.GetProperty("link2").GetInt32());
+    }
+
+    [Fact]
     public void The_counters_filter_the_list_and_Answered_shows_only_the_masters_answers()
     {
         var r = PipelineLiveStepsTests.RunNode(Setup + """

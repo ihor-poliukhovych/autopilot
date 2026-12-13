@@ -582,11 +582,15 @@ export async function render({ view, key }) {
           h('span', { class: 'w-end' }, age,
             q.canAnswer === false
               // A tracker question is answered in the tracker: say so here too, and link to the item.
-              ? (q.trackerUrl
-                ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗')
-                : h('button', { type: 'button', class: 'bt', 'data-action': 'open-question', onclick: () => { openId = item.id; paint(); } }, 'Open'))
+              // With options, Open shows them read-only in place, next to the link.
+              ? [q.trackerUrl
+                ? h('a', { class: 'q-link', href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗')
+                : null,
+              !q.trackerUrl || (q.options || []).length >= 2
+                ? h('button', { type: 'button', class: 'bt', 'data-action': 'open-question', onclick: () => { openId = item.id; paint(); } }, 'Open')
+                : null]
               : h('button', { type: 'button', class: 'bt p', disabled: reviewing(item.id), title: reviewing(item.id) ? 'The master is reviewing this question. Wait until it ends.' : null, onclick: () => { openId = item.id; paint(); } }, 'Answer'))),
-        h('div', { class: 'w-why', title: q.question || '' }, firstLine(q.question) || item.parkReason || ''),
+        h('div', { class: 'w-why', title: q.question || '' }, (firstLine(q.question) || item.parkReason || '') + (q.canAnswer === false && (q.options || []).length >= 2 ? ` · ${q.options.length} options` : '')),
         masterLine(item.master),
         reviewNote(item));
       return { el: li, age };
@@ -596,6 +600,7 @@ export async function render({ view, key }) {
       h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
         h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
       h('p', { class: 'qt' }, q.question || ''),
+      q.canAnswer === false ? trackerOptions(q) : null,
       masterBox(item.master),
       reviewNote(item),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
@@ -760,6 +765,17 @@ export async function render({ view, key }) {
       notes.set(id, note);
     }
     return note;
+  }
+
+  /** The options of a tracker question, read-only and numbered in the order triage gave (task 1062). Nothing for fewer than two. */
+  function trackerOptions(q) {
+    const options = q.options || [];
+    if (options.length < 2) return null;
+    return h('ol', { class: 'q-ro', role: 'list', 'aria-label': 'Options triage gave', 'data-part': 'tracker-options' }, options.map((text, index) =>
+      h('li', { class: index === q.recommended ? 'recommended' : null },
+        h('span', { class: 'qn', 'aria-hidden': 'true' }, String(index + 1)),
+        h('span', { class: 'text' }, text),
+        index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : null)));
   }
 
   function answerForm(item, q) {

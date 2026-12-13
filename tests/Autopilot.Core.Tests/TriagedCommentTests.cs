@@ -171,6 +171,19 @@ public sealed class TriagedCommentTests : IDisposable
         Assert.DoesNotContain("What we plan to do", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(null, "recommended")]
+    [InlineData("pl", "zalecane")]
+    public async Task A_needs_human_result_with_options_lists_them_numbered_and_marks_the_recommended_one(string? language, string mark)
+    {
+        _config = _config with { Language = language };
+        await Triage(new TriageResult(TriageLabel.NeedsHuman, "Which database should it use?", [], RiskLevel.Medium, ["SQLite", "Postgres\nwith a pool"], 2));
+        await Automation().RunAsync(default);
+
+        var text = Assert.Single(_tracker.Actions).Comment!;
+        Assert.EndsWith($"\nWhich database should it use?\n1. SQLite\n2. Postgres with a pool ({mark})", text.TrimEnd().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Only_verdict_leaves_out_the_other_verdict()
     {

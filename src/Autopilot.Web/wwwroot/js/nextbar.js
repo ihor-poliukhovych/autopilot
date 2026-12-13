@@ -580,6 +580,10 @@ export function nextStep(ctx) {
     const pendingList = knownPending(ctx.item.id);
     const f = { ...barFacts(ctx.item, ctx.card, ctx.jobs, { ...ctx, pending: pendingList.length }), prUrl: ctx.prUrl || null, draftPr: ctx.draftPr };
     const model = barModel(f);
+    // A tracker task's question card has no buttons: the bar must not name them.
+    if (model.state === 'question' && ctx.question && ctx.question.querySelector && ctx.question.querySelector('[data-part="tracker-note"]')) {
+      model.line = 'Answer in a comment in the tracker. Triage reads it there on its next run.';
+    }
     const actx = { ...ctx, job: f.job, slot: f.slot, triageJob: f.triageJob, pendingList, repaint: paint,
       onChangeAnswer: () => { answering = !answering; paint(); } };
     const form = model.form === 'question' ? (ctx.question ? h('div', { class: 'nb-form nb-question', 'data-part': 'next-form' }, ctx.question) : null)

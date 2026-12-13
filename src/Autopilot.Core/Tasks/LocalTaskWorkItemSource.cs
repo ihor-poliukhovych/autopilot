@@ -30,6 +30,7 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
         // The event carries what a person reads on the tracker item (ADR 0137). A changed result is a new event, so a changed comment is
         // written once; the same result for the same task text is not recorded again.
         var (understanding, plan, testing) = Autopilot.Core.Sync.TriagedComment.Summarize(result);
+        var asksOptions = result.Label == TriageLabel.NeedsHuman && result.Options is { Count: >= 2 };
         tasks.Events.Record(Autopilot.Core.Sync.TaskEventNames.Triaged, int.Parse(item.Id, CultureInfo.InvariantCulture),
             $"{verdict}|{textHash}|{Autopilot.Core.Sync.TriagedComment.ContentHash(result)}",
             e => e with
@@ -42,6 +43,8 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
                 Plan = plan.Count == 0 ? null : plan,
                 Testing = testing.Count == 0 ? null : testing,
                 Acceptance = result.AcceptanceCriteria.Count == 0 ? null : result.AcceptanceCriteria,
+                Options = asksOptions ? result.Options : null,
+                Recommended = asksOptions ? result.Recommended : null,
             });
     }
 

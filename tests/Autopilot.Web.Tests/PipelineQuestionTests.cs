@@ -9,10 +9,11 @@ public sealed class PipelineQuestionTests
     private const string Api = """
         export const calls = [];
         const question = { id: '7', title: 'Seven', question: 'Which way?', stale: false, canAnswer: true, options: ['Left', 'Right'], recommended: 1, inPool: false };
+        const tracker = { id: '8', title: 'Eight', question: 'Which tool?', stale: false, canAnswer: false, trackerUrl: 'https://tracker.example/8', options: ['Alpha', 'Beta', 'Gamma'], recommended: 1, inPool: false };
         let answered = false;
         export const get = async url => {
           calls.push({ method: 'GET', url });
-          if (url.endsWith('/needs-human')) return answered ? [] : [question];
+          if (url.endsWith('/needs-human')) return answered ? [] : [question, tracker];
           return {};
         };
         export const post = async (url, body) => {
@@ -95,6 +96,37 @@ public sealed class PipelineQuestionTests
         Assert.Equal("Option A: Left", post.GetProperty("body").GetProperty("text").GetString());
         Assert.True(v.GetProperty("changed").GetInt32() >= 1);
         Assert.Equal([true, false, true], v.GetProperty("needs").EnumerateArray().Select(x => x.GetBoolean()));
+    }
+
+    [Fact]
+    public void A_tracker_question_shows_its_options_numbered_and_read_only_with_no_buttons_and_the_bar_names_the_tracker()
+    {
+        var r = Run("""
+            const { questionBlock } = await import('./pipeline.js');
+            const { nextStep } = await import('./nextbar.js');
+            const item = { id: 8, title: 'Eight', triage: { label: 'needs-human' } };
+            const q = await questionBlock('k', item, () => {});
+            const items = find(q.element, e => e.tag === 'li').map(text);
+            q.element.querySelector = () => find(q.element, e => e.attrs['data-part'] === 'tracker-note')[0] || null; // the fake DOM has no selectors
+            const bar = nextStep({ key: 'k', item, card: { dots: [{ step: 'Triage', id: 'triage', state: 'problem' }], stages: [], detail: { meta: [], result: '-', note: '-' } }, jobs: [], question: q.element });
+            const out = {
+              items,
+              recommended: find(q.element, e => has(e, 'badge') && text(e) === 'Recommended').length,
+              buttons: find(q.element, e => e.tag === 'button' || e.attrs['data-option']).length,
+              note: find(q.element, e => e.attrs['data-part'] === 'tracker-note').map(text),
+              link: find(q.element, e => e.tag === 'a').map(e => e.attrs.href),
+              bar: text(bar),
+            };
+            q.stop();
+            console.log(JSON.stringify(out));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(["1Alpha", "2BetaRecommended", "3Gamma"], v.GetProperty("items").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(1, v.GetProperty("recommended").GetInt32());
+        Assert.Equal(0, v.GetProperty("buttons").GetInt32());
+        Assert.Equal(["This task lives in the tracker. Answer in a comment there."], v.GetProperty("note").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(["https://tracker.example/8"], v.GetProperty("link").EnumerateArray().Select(x => x.GetString()));
+        Assert.Contains("Answer in a comment in the tracker. Triage reads it there on its next run.", v.GetProperty("bar").GetString());
     }
 
     [Fact]
