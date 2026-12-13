@@ -118,7 +118,7 @@ public sealed record PoolTaskSignalView(string TaskId, string Kind, string Verdi
     }
 }
 
-public sealed record PoolSelfCheckView(int IntervalMinutes, PoolSelfCheckEntryView? Last, DateTimeOffset? NextAt, bool Stale);
+public sealed record PoolSelfCheckView(int IntervalMinutes, PoolSelfCheckEntryView? Last, DateTimeOffset? NextAt, bool Stale, bool Idle = false);
 
 public sealed record PoolSelfCheckEntryView(DateTimeOffset At, string Verdict, string Summary, string? Reason, string? Action);
 

@@ -199,6 +199,20 @@ public sealed class PoolSelfCheckTests : IDisposable
     }
 
     [Fact]
+    public void Idle_time_before_this_run_does_not_count_as_no_merge()
+    {
+        // The last merge is 6 hours old, from before this run started: the idle time between runs is not "no merge while tasks run or wait" (#524).
+        _pool.Add("1");
+        _state.SetSlot("1", "running", null, _clock.GetUtcNow());
+        _events.Append("old-run", PoolRunEvent.TaskMerged, _clock.GetUtcNow().AddHours(-6), "9");
+
+        var result = FirstCheck();
+
+        Assert.Equal(SelfCheckVerdicts.Ok, result.Verdict);
+        Assert.Contains("last merge 6 h 20 min ago", result.Line, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void No_merge_with_nothing_to_do_is_not_a_problem()
     {
         _config = _config with { SelfCheckMinutes = 180 };

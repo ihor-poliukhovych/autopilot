@@ -297,17 +297,19 @@ public sealed class PoolSelfCheck(
         var lastMerge = lastMergeIndex >= 0 ? history[lastMergeIndex].At : (DateTimeOffset?)null;
         var sinceMerge = now - (lastMerge ?? _startedAt);
         facts.Add(lastMerge is null ? $"no merge yet (watching for {Format(sinceMerge)})" : $"last merge {Format(sinceMerge)} ago");
+        // Tasks run or wait only since this run started: the idle time between runs, before it, is not "no merge" (#524).
+        var sinceWork = lastMerge is { } merged && merged > _startedAt ? now - merged : now - _startedAt;
         var hasWork = runningIds.Count > 0 || waitingIds.Count > 0;
         if (hasWork && pause is null)
         {
-            if (sinceMerge >= NoMergeThreshold * 2)
+            if (sinceWork >= NoMergeThreshold * 2)
             {
-                Raise(SelfCheckVerdicts.Problem, $"no merge for {Format(sinceMerge)} while tasks run or wait",
+                Raise(SelfCheckVerdicts.Problem, $"no merge for {Format(sinceWork)} while tasks run or wait",
                     "open the Pipeline page and look for a task that is stuck or keeps failing");
             }
-            else if (sinceMerge >= NoMergeThreshold)
+            else if (sinceWork >= NoMergeThreshold)
             {
-                Raise(SelfCheckVerdicts.Warning, $"no merge for {Format(sinceMerge)} while tasks run or wait",
+                Raise(SelfCheckVerdicts.Warning, $"no merge for {Format(sinceWork)} while tasks run or wait",
                     "open the Pipeline page and look at the running tasks");
             }
         }

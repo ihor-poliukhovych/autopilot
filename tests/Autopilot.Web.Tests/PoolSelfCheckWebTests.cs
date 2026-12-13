@@ -54,6 +54,8 @@ public sealed class PoolSelfCheckWebTests
     {
         await using var ui = new UiFixture();
         await ui.CreateProjectAsync();
+        new Autopilot.Core.Tasks.LocalTaskService(ui.Workspace, "demo").Add("waiting");
+        new Autopilot.Core.Pool.PoolService(ui.Workspace, "demo").Add("1");
         await ui.SendAsync(HttpMethod.Put, "/api/autopilot-mode", new { enabled = true });
         WriteCheck(ui, DateTimeOffset.UtcNow.AddMinutes(-41), "Self-check: ok. pool running.");
 
@@ -154,6 +156,8 @@ public sealed class PoolSelfCheckWebTests
           ok: s.selfCheckLine(st(sc('ok')), now),
           warning: s.selfCheckLine(st(sc('warning')), now),
           stale: s.selfCheckLine(st(sc('ok', { stale: true })), now),
+          idleLine: s.selfCheckLine(st(sc('problem', { idle: true })), new Date('2026-11-30T12:00:00Z')),
+          idleBanner: s.selfCheckBanner(st(sc('problem', { idle: true })), now),
           bannerOk: s.selfCheckBanner(st(sc('ok'))),
           bannerWarning: s.selfCheckBanner(st(sc('warning'))),
           bannerProblem: s.selfCheckBanner(st(sc('problem')), now),
@@ -209,6 +213,29 @@ public sealed class PoolSelfCheckWebTests
         Assert.Equal("Self-check 5 min ago: ok. Next in 15 min.", r.GetProperty("ok").GetString());
         Assert.Equal("Self-check 5 min ago: warning, no merge for 2 h 5 min. Next in 15 min.", r.GetProperty("warning").GetString());
         Assert.Equal("Self-check 5 min ago: ok. No check since then: the pool may not be running.", r.GetProperty("stale").GetString());
+    }
+
+    [Fact]
+    public void An_idle_pool_does_not_repeat_the_old_verdict_or_suggest_it_is_down()
+    {
+        if (RunHarness() is not { } r) return;
+        Assert.Equal("The pool is idle: no run, empty queue. The self-check runs again with the next run.", r.GetProperty("idleLine").GetString());
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("idleBanner").ValueKind);
+    }
+
+    [Fact]
+    public async Task With_no_run_and_an_empty_queue_the_old_check_is_idle_and_not_stale()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.SendAsync(HttpMethod.Put, "/api/autopilot-mode", new { enabled = true });
+        WriteCheck(ui, DateTimeOffset.UtcNow.AddHours(-20), "Self-check: problem. pool running. Why: no merge for 6 h. Action: look.");
+
+        var (_, body) = await ui.GetAsync(Status);
+
+        var check = body.GetProperty("selfCheck");
+        Assert.True(check.GetProperty("idle").GetBoolean());
+        Assert.False(check.GetProperty("stale").GetBoolean());
     }
 
     [Fact]

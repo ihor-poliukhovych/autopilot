@@ -8,6 +8,8 @@ const sentence = text => (text ? text.charAt(0).toUpperCase() + text.slice(1) + 
 export function selfCheckLine(status, now = new Date()) {
   const sc = status?.selfCheck;
   if (!sc) return null;
+  // No run and an empty queue: nothing is expected to run, so an old verdict is not repeated and nothing looks down (#524).
+  if (sc.idle) return 'The pool is idle: no run, empty queue. The self-check runs again with the next run.';
   if (!sc.last) return `Self-check every ${sc.intervalMinutes} min: none yet.`;
   const ago = minutes(now - new Date(sc.last.at));
   // The reason of an old check ("no merge for 6 h") is frozen at its time, so it is not repeated.
@@ -33,7 +35,7 @@ export function outdated(sc, now = new Date()) {
 /** The banner of a problem: { reason, action }. Null for ok, a warning, an outdated check, no check yet or the mode off. */
 export function selfCheckBanner(status, now = new Date()) {
   const last = status?.selfCheck?.last;
-  if (!last || last.verdict !== 'problem' || outdated(status.selfCheck, now)) return null;
+  if (!last || status.selfCheck.idle || last.verdict !== 'problem' || outdated(status.selfCheck, now)) return null;
   return { reason: sentence(last.reason) ?? 'The self-check found a problem.', action: sentence(last.action), at: last.at };
 }
 

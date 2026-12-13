@@ -118,7 +118,7 @@ public sealed partial class PoolOperations
             ReleaseIntegrations = releases,
             Warning = RunWarning(runEvents),
             IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,
-            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start),
+            SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start, idle: !alive && queue.Count == 0),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,
             Waiting = [.. waiting.Select(PoolWaitView.Of)],
@@ -251,7 +251,7 @@ public sealed partial class PoolOperations
         [.. TaskSignal.Since(events, now.AddHours(-24)).Reverse().Select(PoolTaskSignalView.Of)];
 
     /// <summary>The self-check part of the status: null while Autopilot mode is off.</summary>
-    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now, bool poolAlive = false, DateTimeOffset? runStartedAt = null)
+    public static PoolSelfCheckView? SelfCheckView(Autopilot.Core.Config.PoolConfig pool, bool? workspaceMode, PoolRunEventStore events, DateTimeOffset now, bool poolAlive = false, DateTimeOffset? runStartedAt = null, bool idle = false)
     {
         if (!PoolSelfCheck.ModeOn(pool, workspaceMode))
         {
@@ -264,7 +264,8 @@ public sealed partial class PoolOperations
             (int)interval.TotalMinutes,
             last is null ? null : new PoolSelfCheckEntryView(last.At, last.Verdict, last.Summary, last.Reason, last.Action),
             last is null ? null : last.At + interval,
-            IsStale(last?.At, interval, now, poolAlive, runStartedAt));
+            !idle && IsStale(last?.At, interval, now, poolAlive, runStartedAt),
+            idle);
     }
 
     /// <summary>
