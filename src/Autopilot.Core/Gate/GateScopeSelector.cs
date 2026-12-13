@@ -18,6 +18,12 @@ public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProject
     /// <summary>The test projects the affected selection leaves out (ADR 0162); empty for a full or build-only plan.</summary>
     public IReadOnlyList<string> SkippedTestProjects { get; init; } = [];
 
+    /// <summary>
+    /// Test projects whose end-to-end classes run too, because a changed file of the project carries the E2E trait (ADR 0165).
+    /// The other picked projects run with the filter that leaves those classes out.
+    /// </summary>
+    public IReadOnlyList<string> UnfilteredTestProjects { get; init; } = [];
+
     /// <summary>Changed projects the configured build command does not build: the checks build each of them too (ADR 0108).</summary>
     public IReadOnlyList<string> ExtraBuilds { get; init; } = [];
 
@@ -105,7 +111,11 @@ public static class GateScopeSelector
         "global.json", "nuget.config", "nuget.config", "packages.lock.json", "NuGet.Config",
     ];
 
-    public static TestPlan Select(string? scope, IReadOnlyList<FileChange> changes, ProjectGraph graph)
+    /// <param name="scope">The value of <c>gate.scope</c>.</param>
+    /// <param name="changes">The changed files.</param>
+    /// <param name="graph">The project files of the checkout.</param>
+    /// <param name="carriesSlowTrait">Whether a changed test source (path relative to the root) carries the E2E trait; null means none does.</param>
+    public static TestPlan Select(string? scope, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, bool>? carriesSlowTrait = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         ArgumentNullException.ThrowIfNull(graph);
@@ -125,6 +135,7 @@ public static class GateScopeSelector
         }
 
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unfiltered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var change in changes)
         {
             foreach (var path in new[] { change.Path, change.OldPath })
@@ -158,6 +169,11 @@ public static class GateScopeSelector
                 }
 
                 changed.Add(project);
+                if (graph.TestProjects.Contains(project) && normalized.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+                    && carriesSlowTrait?.Invoke(normalized) == true)
+                {
+                    unfiltered.Add(project);
+                }
             }
         }
 
@@ -190,8 +206,9 @@ public static class GateScopeSelector
         var skipped = graph.TestProjects.Where(t => !picked.Contains(t)).OrderBy(t => t, StringComparer.Ordinal).ToList();
         return new TestPlan(true, tests,
             $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})"
-            + SkippedText(skipped, changedProjects))
+            + SkippedText(skipped, changedProjects) + SlowText(unfiltered, tests))
         {
+            UnfilteredTestProjects = [.. tests.Where(unfiltered.Contains)],
             ChangedProjects = changedProjects,
             UncoveredProjects = uncovered,
             SkippedTestProjects = skipped,
@@ -211,6 +228,15 @@ public static class GateScopeSelector
 
         var changed = changedProjects.Count == 0 ? "the change" : string.Join(", ", changedProjects.Select(p => Path.GetFileNameWithoutExtension(p)));
         return $"; skipped {skipped.Count}: {string.Join(", ", skipped)}: no project reference leads from them to {changed}";
+    }
+
+    /// <summary>The sentence for the gate log: a changed end-to-end test class makes its project run unfiltered (ADR 0165).</summary>
+    private static string SlowText(HashSet<string> unfiltered, IReadOnlyList<string> tests)
+    {
+        var names = tests.Where(unfiltered.Contains).ToList();
+        return names.Count == 0
+            ? string.Empty
+            : $"; end-to-end classes run too in {string.Join(", ", names)}: a changed file there carries the E2E trait";
     }
 
     private static HashSet<string> Dependents(IEnumerable<string> seed, ProjectGraph graph)

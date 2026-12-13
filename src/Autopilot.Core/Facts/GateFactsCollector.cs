@@ -912,12 +912,29 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         try
         {
             var graph = ProjectGraph.Load(root);
-            var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph);
+            var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path));
             return plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return TestPlan.FullByFallback($"the project files could not be read: {ex.Message}");
+        }
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex SlowTrait =
+        new("Trait\\(\\s*\"Category\"\\s*,\\s*\"" + System.Text.RegularExpressions.Regex.Escape("E2E") + "\"", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
+
+    /// <summary>Whether a changed test source has the end-to-end trait of docs/TESTING.md (ADR 0165).</summary>
+    private static bool CarriesSlowTrait(string root, string path)
+    {
+        try
+        {
+            var file = Path.Combine(root, path);
+            return File.Exists(file) && SlowTrait.IsMatch(File.ReadAllText(file));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return false;
         }
     }
 
@@ -934,7 +951,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// replaced by <paramref name="project"/> and <c>--no-build</c> is added, because the solution was built once.
     /// The filter <see cref="SlowTestFilter"/> is added too, joined with a <c>--filter</c> the command already has (ADR 0165).
     /// </summary>
-    public static string AffectedTestCommand(string testCommand, string project)
+    public static string AffectedTestCommand(string testCommand, string project, bool includeSlow = false)
     {
         var tokens = System.Text.RegularExpressions.Regex.Matches(testCommand.Trim(), "\"[^\"]*\"|\\S+").Select(m => m.Value).Skip(2);
         var kept = tokens.Where(t =>
@@ -945,12 +962,12 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 || bare.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)
                 || bare.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
         }).ToList();
-        var at = kept.FindIndex(t => string.Equals(t, "--filter", StringComparison.OrdinalIgnoreCase));
-        if (at < 0)
+        var at = includeSlow ? -2 : kept.FindIndex(t => string.Equals(t, "--filter", StringComparison.OrdinalIgnoreCase));
+        if (at == -1)
         {
             kept.Add($"--filter \"{SlowTestFilter}\"");
         }
-        else if (at + 1 < kept.Count && !kept[at + 1].Contains(SlowTestFilter, StringComparison.Ordinal))
+        else if (at >= 0 && at + 1 < kept.Count && !kept[at + 1].Contains(SlowTestFilter, StringComparison.Ordinal))
         {
             kept[at + 1] = $"\"({kept[at + 1].Trim('"')})&{SlowTestFilter}\"";
         }
@@ -978,7 +995,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
 
             var folder = Path.Combine(results, $"p{ran++}");
             Directory.CreateDirectory(folder);
-            var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project), folder)!;
+            var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase)), folder)!;
             log.AppendLine($"== {label}: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
             var test = await Tracked(label, "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);

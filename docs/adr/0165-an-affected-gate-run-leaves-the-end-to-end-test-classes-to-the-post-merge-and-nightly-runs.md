@@ -29,6 +29,9 @@ Two designs were possible: a second test project for the slow classes, or the ca
   `(<configured>)&Category!=E2E`; a filter that already leaves out `Category=E2E` stays as it is. The same command is used for
   the base checkout and the branch, so the counts and names compare like with like (`tests.count`, `tests.base-failing`).
   The test step after a slice or a resolved merge conflict uses the same command.
+- A test project that has a changed test source carrying the trait (`[Trait("Category", "E2E")]` in the file, read from the
+  checkout) runs without the filter, so an edit of an end-to-end class is tested by the gate. The gate log line says
+  "end-to-end classes run too in <project>: a changed file there carries the E2E trait". Other picked projects keep the filter.
 - A full run has no filter and runs every test: `gate.scope: full`, a fallback to the full suite (a shared file, a file in no
   project), the post-merge check, the pool's final check and the nightly run of ADR 0164. The end-to-end classes are therefore
   tested after the merge and every night, as ADR 0164 says for pull requests.
@@ -42,9 +45,10 @@ Good: a change in `src/Autopilot.Web` (or any project the Cli references) runs t
 end-to-end classes; the gate takes the fast part of the Cli time, not all of it. The nightly and post-merge runs still run every
 Cli test.
 
-Bad: a change that breaks only an end-to-end class is found after the merge or at night, not in the gate, and a change to an
-end-to-end test class itself is not run by an affected gate either. A person who wants them in the gate runs `gate.scope: full`
-or the full `dotnet test` before a push (docs/TESTING.md).
+Bad: a change that breaks only an end-to-end class, through a source file, is found after the merge or at night, not in the
+gate. A person who wants them in the gate runs `gate.scope: full` or the full `dotnet test` before a push (docs/TESTING.md).
+A change that edits an end-to-end test class runs the whole project, so it costs the full time of that project; only the
+trait in the changed file is looked at, not a base class or a helper the class uses.
 
 ## Alternatives considered
 

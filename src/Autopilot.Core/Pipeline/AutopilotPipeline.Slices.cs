@@ -443,7 +443,7 @@ public sealed partial class AutopilotPipeline
         var index = 0;
         foreach (var project in plan.TestProjects)
         {
-            var projectCommand = GateFactsCollector.AffectedTestCommand(command, project);
+            var projectCommand = GateFactsCollector.AffectedTestCommand(command, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase));
             Write($"{id}: {label}: test ({projectCommand})");
             var result = await RunCheckAsync(id, label, "test", command, worktree, outputBase + $"-p{index++}", ct, projectCommand).ConfigureAwait(false);
             output.AppendLine($"== {projectCommand}").AppendLine(result.Output);

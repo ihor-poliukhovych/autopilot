@@ -48,6 +48,20 @@ public sealed class GateScopeSelectorTests
     }
 
     [Fact]
+    public void A_changed_test_source_with_the_end_to_end_trait_runs_its_project_unfiltered_and_the_log_says_so()
+    {
+        var changes = new[] { Change("tests/Util.Tests/SlowTests.cs"), Change("tests/Core.Tests/FastTests.cs") };
+
+        var plan = GateScopeSelector.Select("affected", changes, Graph(), path => path.EndsWith("SlowTests.cs", StringComparison.Ordinal));
+
+        Assert.Equal(["tests/Util.Tests/Util.Tests.csproj"], plan.UnfilteredTestProjects);
+        Assert.Contains("end-to-end classes run too in tests/Util.Tests/Util.Tests.csproj", plan.Description, StringComparison.Ordinal);
+        Assert.Empty(GateScopeSelector.Select("affected", changes, Graph()).UnfilteredTestProjects);
+        Assert.Equal("dotnet test \"p.csproj\" -c Release --no-build",
+            GateFactsCollector.AffectedTestCommand("dotnet test -c Release", "p.csproj", includeSlow: true));
+    }
+
+    [Fact]
     public void Changed_source_selects_only_test_projects_that_reference_it()
     {
         var plan = Select("affected", Change("src/Util/A.cs"));
