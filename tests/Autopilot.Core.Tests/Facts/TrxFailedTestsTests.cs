@@ -61,6 +61,10 @@ public sealed class TrxFailedTestsTests : IDisposable
         var command = TrxTestCounts.RetryCommand("dotnet test Autopilot.slnx", ["A.Tests.One.Slow", "A.Tests.Nested+Inner.Case"]);
 
         Assert.Equal("dotnet test Autopilot.slnx --filter \"FullyQualifiedName~A.Tests.One.Slow|FullyQualifiedName~A.Tests.Nested+Inner.Case\"", command);
+
+        // The filter of an affected run (ADR 0165) is replaced, not doubled.
+        Assert.Equal("dotnet test \"p.csproj\" --no-build --filter \"FullyQualifiedName~A.One\"",
+            TrxTestCounts.RetryCommand("dotnet test \"p.csproj\" --filter \"Category!=E2E\" --no-build", ["A.One"]));
     }
 
     [Theory]

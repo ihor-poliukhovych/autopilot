@@ -175,6 +175,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0162](0162-the-gate-says-when-the-base-is-red-and-names-the-test-assemblies-it-skips.md) | The gate says when the base is red, and names the test assemblies it skips | accepted | 2026-12-12 |
 | [0163](0163-a-reviewer-finding-outside-the-writable-paths-becomes-a-note.md) | A reviewer finding outside the writable paths becomes a note | accepted | 2026-12-13 |
 | [0164](0164-pull-requests-and-main-run-the-fast-tests-the-end-to-end-classes-stay-nightly.md) | Pull requests and main run the fast tests; the end-to-end classes stay nightly | accepted | 2026-12-12 |
+| [0165](0165-an-affected-gate-run-leaves-the-end-to-end-test-classes-to-the-post-merge-and-nightly-runs.md) | An affected gate run leaves the end-to-end test classes to the post-merge and nightly runs | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

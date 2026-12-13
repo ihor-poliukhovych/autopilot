@@ -223,7 +223,7 @@ public sealed partial class PipelineSliceTests
             },
             RunSliceCommand = (command, worktree, _) =>
             {
-                var alone = command.Contains("--filter", StringComparison.Ordinal);
+                var alone = command.Contains("FullyQualifiedName", StringComparison.Ordinal);
                 var name = !command.StartsWith("dotnet test", StringComparison.Ordinal) ? "build" : alone ? "test alone" : "test";
                 world.Events.Add(name);
                 if (name != "build")
@@ -315,7 +315,7 @@ public sealed partial class PipelineSliceTests
         var result = await pipeline.ImplementAsync("001", CancellationToken.None);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
-        var alone = Assert.Single(world.TestCommands, c => c.Contains("--filter", StringComparison.Ordinal));
+        var alone = Assert.Single(world.TestCommands, c => c.Contains("FullyQualifiedName", StringComparison.Ordinal));
         Assert.StartsWith("dotnet test \"tests/Calc.Tests/Calc.Tests.csproj\" ", alone, StringComparison.Ordinal);
         Assert.Contains("flaky, passed when run again alone: Calc.Tests.Slow1", log.ToString(), StringComparison.Ordinal);
     }

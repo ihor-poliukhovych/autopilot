@@ -962,8 +962,8 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(3, input.Tests.TestCountBefore);
         Assert.Equal(3, input.Tests.TestCountAfter);
         Assert.Contains("gate scope: affected (1 of 2 test projects: tests/LibTests/LibTests.csproj)", input.Tests.Log);
-        Assert.Contains("\"tests/LibTests/LibTests.csproj\" --no-build", input.Tests.Log);
-        Assert.DoesNotContain("OtherTests.csproj\" --no-build", input.Tests.Log);
+        Assert.Contains("\"tests/LibTests/LibTests.csproj\" --filter \"Category!=E2E\" --no-build", input.Tests.Log);
+        Assert.DoesNotContain("OtherTests.csproj\"", input.Tests.Log);
     }
 
     [Fact]

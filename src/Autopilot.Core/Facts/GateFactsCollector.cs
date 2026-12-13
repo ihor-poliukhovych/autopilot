@@ -926,9 +926,13 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         return TrxTestCounts.IsPlainDotnetTest(command);
     }
 
+    /// <summary>The test filter an affected run adds: end-to-end classes are left to the post-merge and nightly runs (ADR 0165).</summary>
+    public const string SlowTestFilter = "Category!=E2E";
+
     /// <summary>
     /// The configured <c>dotnet test</c> command for one test project: its solution or project argument is
     /// replaced by <paramref name="project"/> and <c>--no-build</c> is added, because the solution was built once.
+    /// The filter <see cref="SlowTestFilter"/> is added too, joined with a <c>--filter</c> the command already has (ADR 0165).
     /// </summary>
     public static string AffectedTestCommand(string testCommand, string project)
     {
@@ -940,7 +944,17 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
                 || bare.EndsWith(".slnx", StringComparison.OrdinalIgnoreCase)
                 || bare.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)
                 || bare.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
-        });
+        }).ToList();
+        var at = kept.FindIndex(t => string.Equals(t, "--filter", StringComparison.OrdinalIgnoreCase));
+        if (at < 0)
+        {
+            kept.Add($"--filter \"{SlowTestFilter}\"");
+        }
+        else if (at + 1 < kept.Count && !kept[at + 1].Contains(SlowTestFilter, StringComparison.Ordinal))
+        {
+            kept[at + 1] = $"\"({kept[at + 1].Trim('"')})&{SlowTestFilter}\"";
+        }
+
         return $"dotnet test \"{project}\" {string.Join(' ', kept)} --no-build".Replace("  ", " ", StringComparison.Ordinal);
     }
 

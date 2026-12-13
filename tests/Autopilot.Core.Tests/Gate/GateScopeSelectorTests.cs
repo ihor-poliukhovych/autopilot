@@ -303,10 +303,15 @@ public sealed class GateScopeSelectorTests
     [Fact]
     public void Affected_test_command_targets_one_project_without_building_again()
     {
-        Assert.Equal("dotnet test \"tests/A/A.csproj\" -c Release --no-build",
+        Assert.Equal("dotnet test \"tests/A/A.csproj\" -c Release --filter \"Category!=E2E\" --no-build",
             GateFactsCollector.AffectedTestCommand("dotnet test \"Autopilot.slnx\" -c Release", "tests/A/A.csproj"));
-        Assert.Equal("dotnet test \"tests/A/A.csproj\" --no-build",
+        Assert.Equal("dotnet test \"tests/A/A.csproj\" --filter \"Category!=E2E\" --no-build",
             GateFactsCollector.AffectedTestCommand("dotnet test", "tests/A/A.csproj"));
+        // A filter of the configured command is kept and joined; one that already leaves out E2E is not changed.
+        Assert.Equal("dotnet test \"tests/A/A.csproj\" --filter \"(FullyQualifiedName~X)&Category!=E2E\" --no-build",
+            GateFactsCollector.AffectedTestCommand("dotnet test --filter FullyQualifiedName~X", "tests/A/A.csproj"));
+        Assert.Equal("dotnet test \"tests/A/A.csproj\" --filter \"Category!=E2E\" --no-build",
+            GateFactsCollector.AffectedTestCommand("dotnet test \"Autopilot.slnx\" --filter \"Category!=E2E\"", "tests/A/A.csproj"));
     }
 
     [Fact]
