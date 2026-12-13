@@ -346,7 +346,7 @@ export function currentStep(steps) {
   const stages = ((steps && steps.stages) || []).filter(s => s.id !== 'verify');
   for (const s of stages) {
     const x = (s.subSteps || []).find(c => c.state === 'current');
-    if (x) return { name: baseName(x.name), since: x.since || null, chip: true };
+    if (x) return { name: x.name === 'Draft PR' && x.label === 'PR' ? 'PR' : baseName(x.name), since: x.since || null, chip: true };
   }
   const stage = stages.find(s => s.state === 'current');
   return stage ? { name: stage.step, since: null, chip: false } : null;
@@ -1239,7 +1239,7 @@ export async function render({ view, key, rest, go }) {
       for (const name of Object.keys(ui.chips)) ui.chips[name].update(options[name]);
     }
     const { list, detail } = ui;
-    ui.stats.replaceChildren(...statsOf(openItems, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats)
+    ui.stats.replaceChildren(...statsOf(openItems, tasks.cards, running, Array.isArray(inbox) ? inbox.length : null, runs.stats, tasks.draftPr)
       .map(s => h('span', { class: s.hot && s.n ? 'hot' : null, title: s.title || null }, s.label, h('b', {}, String(s.n)))));
     const close = () => { selected = null; tabState.tab = null; replaceHash(link(key, 'pipeline')); paintList(); paintDetail(true); };
     // force: a person's action. A refresh (not forced) leaves an open diff frame alone, so it keeps its scroll.

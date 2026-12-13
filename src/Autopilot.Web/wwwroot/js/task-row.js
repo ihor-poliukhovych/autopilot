@@ -9,7 +9,7 @@ import { stepDots, visibleDots, isTriageQuestion } from './stepdots.js';
  */
 
 /** What a person does at a stage, from the card's action label ("Answer" → "Answer the question"). */
-export const ACTION_TEXT = { 'Answer': 'Answer the question', 'Review draft': 'Review the draft', 'Review': 'Review the failure', 'Verify on dev': 'Verify on dev', 'Verify in prod': 'Verify in production' };
+export const ACTION_TEXT = { 'Answer': 'Answer the question', 'Review draft': 'Review the draft', 'Review PR': 'Review the PR', 'Review': 'Review the failure', 'Verify on dev': 'Verify on dev', 'Verify in prod': 'Verify in production' };
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const pad2 = n => String(n).padStart(2, '0');
