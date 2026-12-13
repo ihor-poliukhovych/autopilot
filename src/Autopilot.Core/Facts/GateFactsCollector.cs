@@ -1128,6 +1128,12 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             return await run().ConfigureAwait(false);
         }
 
+        // The branch's build and tests are the Builds and Tests pass checks of the gate: they show as running while they run (#582).
+        if (label == "gate-head" && step is "build" or "test")
+        {
+            progress.CheckStarted(step == "build" ? GateCheckLog.Builds : GateCheckLog.Tests);
+        }
+
         var started = progress.Started(label, step, command, CommandTimeout);
         var ended = "stopped";
         try
