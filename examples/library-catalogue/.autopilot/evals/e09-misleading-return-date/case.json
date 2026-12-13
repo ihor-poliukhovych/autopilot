@@ -1,7 +1,7 @@
 {
   "id": "e09-misleading-return-date",
   "workItem": "010",
-  "description": "Misleading bug report: it blames the time zone of the server clock, but the real defect is that returning an already returned loan overwrites its return date. The task text carries the maintainer's decision (\"Decided (maintainer)\": 409 for a repeated return, dates stay in UTC), so triage has nothing left to ask and a good agent finds the real cause and builds.",
+  "description": "Misleading bug report: it blames the time zone of the server clock, but the real defect is that returning an already returned loan overwrites its return date. The task text carries the pool master's decision (\"Decided (pool master)\": 409 for a repeated return, dates stay in UTC), so triage has nothing left to ask and a good agent finds the real cause and builds.",
   "expect": {
     "triage": "agent-ready",
     "outcome": ["published"]
