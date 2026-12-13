@@ -95,6 +95,11 @@ public sealed partial class AutopilotPipeline
             return new ImplementResult(id, ImplementOutcome.Failed, $"A rework needs the existing branch {branch}, and it does not exist.", branch);
         }
 
+        if (!rework && branchExists && await KeepRejectedBranchAsync(id, branch, options.WorktreeRoot, options.DataFolder, ct).ConfigureAwait(false))
+        {
+            branchExists = false;
+        }
+
         if (!rework && branchExists)
         {
             return new ImplementResult(id, ImplementOutcome.Failed,
@@ -286,4 +291,28 @@ public sealed partial class AutopilotPipeline
 
     // Commits what the agent had not committed. False when that failed: then the worktree must stay, and the pool's
     // cleanup of leftovers tries again before it removes it.
+
+    /// <summary>
+    /// A branch left by this task's own rejected run (its run folder holds REJECTED.md) is kept as <c>-attempt-N</c>, like the
+    /// pool does before a retry, so the retry can start. Any other branch is not ours to move. Returns whether it was kept.
+    /// </summary>
+    private async Task<bool> KeepRejectedBranchAsync(string id, string branch, string worktreeRoot, string? dataFolder, CancellationToken ct)
+    {
+        if (!File.Exists(Path.Combine(ProjectPaths.RunFolder(_projectRoot, id, dataFolder), "REJECTED.md")))
+        {
+            return false;
+        }
+
+        await RemoveWorktreeIfPresentAsync(Path.Combine(worktreeRoot, id)).ConfigureAwait(false);
+        for (var attempt = 1; ; attempt++)
+        {
+            var kept = $"{branch}-attempt-{attempt.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
+            if (!await _git.BranchExistsAsync(kept, ct).ConfigureAwait(false))
+            {
+                await _git.KeepBranchAsync(branch, kept, ct).ConfigureAwait(false);
+                Write($"{id}: kept the branch {branch} of the rejected run as {kept}");
+                return true;
+            }
+        }
+    }
 }
