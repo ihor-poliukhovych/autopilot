@@ -138,6 +138,12 @@ public sealed record TaskEvent
     /// <summary><c>triaged</c>: the acceptance criteria (ADR 0137).</summary>
     public IReadOnlyList<string>? Acceptance { get; init; }
 
+    /// <summary><c>triaged</c>, needs-human: the options of the question, only when there are two or more.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
+
+    /// <summary><c>triaged</c>, needs-human: the recommended option, 1-based as in <c>TriageResult.Recommended</c>.</summary>
+    public int? Recommended { get; init; }
+
     /// <summary><c>queued</c>: <c>person</c>, <c>master</c> or <c>auto-queue</c>, when known.</summary>
     public string? By { get; init; }
 

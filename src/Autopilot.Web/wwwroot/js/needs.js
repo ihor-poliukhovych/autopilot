@@ -248,11 +248,24 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
           h('a', { class: 'bt', href: `#/p/${encodeURIComponent(key)}/tasks/${encodeURIComponent(item.id)}` }, 'Open task')));
     }
 
+    // A tracker task has no answer path here (task 1062): the options are read-only, numbered in the order triage gave.
+    function trackerCard() {
+      const options = item.options || [];
+      return h('div', { class: 'stack', 'data-part': 'tracker-card' },
+        options.length >= 2 ? h('ol', { class: 'q-ro', role: 'list', 'aria-label': 'Options triage gave', 'data-part': 'tracker-options' }, options.map((text, index) =>
+          h('li', { class: index === item.recommended ? 'recommended' : null },
+            h('span', { class: 'qn', 'aria-hidden': 'true' }, String(index + 1)),
+            h('span', { class: 'text' }, text),
+            index === item.recommended ? h('span', { class: 'badge info' }, 'Recommended') : null))) : null,
+        h('p', { class: 'muted', 'data-part': 'tracker-note' }, 'This task lives in the tracker. Answer in a comment there.'),
+        item.trackerUrl ? h('a', { class: 'q-link', href: item.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null);
+    }
+
     function paint() {
       if (inBar) {
         // The bar says the title and the state; the card is the question, the options and the answer buttons.
         put(clear(element), h('p', { class: 'prewrap question', 'data-part': 'bar-question' }, item.question), statusLine,
-          item.canAnswer ? buttonsHost : h('p', { class: 'muted' }, 'This task lives in the tracker. Answer in a comment there.'));
+          item.canAnswer ? buttonsHost : trackerCard());
         paintButtons();
         return;
       }
@@ -263,7 +276,7 @@ export async function render({ view, key, only = null, onChange = null, quiet = 
         h('p', { class: 'prewrap question' }, item.question),
         answerNode,
         statusLine,
-        item.canAnswer ? buttonsHost : h('p', { class: 'muted' }, 'This task lives in the tracker. Answer in a comment there.'));
+        item.canAnswer ? buttonsHost : trackerCard());
       paintButtons();
     }
     paint();

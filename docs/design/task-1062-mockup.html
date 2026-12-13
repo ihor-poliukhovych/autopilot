@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task 1062 mockup: triage question options on tracker tasks</title>
+<style>
+/* ---- Tokens copied from src/Autopilot.Web/wwwroot/app.css (light :root and dark block). Scoped per theme so both show at once. ---- */
+.theme-light {
+  --page: #faf9f8; --surface: #ffffff; --raised: #f3f2f1; --log: #f3f2f1; --line: #e1dfdd; --line-soft: #edebe9;
+  --text: #201f1e; --muted: #605e5c; --faint: #6f6d6b;
+  --blue: #0078d4; --blue-hover: #106ebe; --link: #0062ad; --green: #107c10; --amber: #c87d0a; --amber-text: #8a5300;
+  --red: #c4314b; --violet: #8764b8; --unlit: #c8c6c4; --track: #c8c6c4;
+  --q-bg: #fdf3e1; --sel: rgba(0, 120, 212, .08); --shadow: 0 1px 2px rgba(0, 0, 0, .06); --pop: 0 10px 28px rgba(0, 0, 0, .18);
+  color-scheme: light;
+}
+.theme-dark {
+  --page: #1e1e1e; --surface: #252423; --raised: #2d2c2b; --log: #1b1a19; --line: #3b3a39; --line-soft: #323130;
+  --text: #f3f2f1; --muted: #c8c6c4; --faint: #a19f9d;
+  --blue: #4fa3e3; --blue-hover: #72b6ea; --link: #4fa3e3; --green: #54b054; --amber: #f1a940; --amber-text: #f1a940;
+  --red: #e05a52; --violet: #b4a0e5; --unlit: #605e5c; --track: #605e5c;
+  --q-bg: #3a3226; --sel: rgba(79, 163, 227, .10); --shadow: 0 1px 0 rgba(0, 0, 0, .25); --pop: 0 10px 28px rgba(0, 0, 0, .45);
+  color-scheme: dark;
+}
+.theme-light, .theme-dark {
+  --blue-soft: color-mix(in srgb, var(--blue) 14%, transparent); --green-soft: color-mix(in srgb, var(--green) 14%, transparent);
+  --amber-soft: color-mix(in srgb, var(--amber) 16%, transparent); --red-soft: color-mix(in srgb, var(--red) 12%, transparent);
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s6: 32px;
+  --radius: 8px; --radius-sm: 6px; --radius-pill: 999px;
+  --fs-body: 13px; --fs-xs: 10.5px; --fs-sm: 12px; --fs-lg: 15px;
+  --sans: Sep, Overpass, "Segoe UI", system-ui, sans-serif;
+  --mono: "Overpass Mono", Consolas, "Cascadia Mono", ui-monospace, monospace;
+  --h-touch: 44px;
+  background: var(--page); color: var(--text); font: 14px/1.45 var(--sans);
+  padding: 20px; border-radius: 10px;
+}
+/* phone frame: the touch rules of app.css (max-width: 640px) applied inside it */
+.phone { width: 375px; box-sizing: border-box; border: 1px solid var(--line); border-radius: 14px; padding: 12px; background: var(--page); --fs-body: 14px; }
+.phone .bt { height: var(--h-touch); min-height: var(--h-touch); }
+
+body { margin: 0; padding: 24px; background: #8a8886; font-family: "Segoe UI", system-ui, sans-serif; }
+.doc { max-width: 1180px; margin: 0 auto; display: grid; gap: 24px; }
+.doc > header { background: #fff; color: #201f1e; padding: 16px 20px; border-radius: 10px; }
+.doc > header h1 { margin: 0 0 6px; font-size: 20px; }
+.doc > header p { margin: 4px 0; font-size: 13px; }
+.label { font: 700 11px/1 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: 18px 0 8px; }
+.label:first-child { margin-top: 0; }
+.cols { display: grid; grid-template-columns: minmax(0, 1fr) 375px; gap: 20px; align-items: start; }
+.note-x { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+
+/* ---- Product classes used as they are in app.css ---- */
+.muted { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--s4); box-shadow: var(--shadow); margin: 0; }
+.stack > * + * { margin-top: var(--s3); }
+.prewrap { white-space: pre-wrap; }
+a { color: var(--link); }
+.bt { font: 600 12px/1 var(--sans); height: 28px; min-height: 28px; padding: 0 10px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border: 1px solid var(--line); background: var(--surface); color: var(--text); white-space: nowrap; text-decoration: none; }
+.bt:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.bt.p { background: var(--blue); border-color: var(--blue); color: var(--surface); }
+.bt.quiet { border-color: transparent; background: transparent; color: var(--muted); }
+.bt.i { width: 28px; padding: 0; }
+.badge { display: inline-flex; align-items: center; gap: .3rem; padding: .05rem .55rem; border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: 600; background: var(--raised); color: var(--muted); white-space: nowrap; }
+.badge.info { background: var(--sel); color: var(--blue); }
+
+/* next-step bar and its form (app.css "nstep" block) */
+.nstep { margin: var(--s3) 0 var(--s4); }
+.nbar { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
+.nstep .nbar.has-form { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.nb-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--unlit); align-self: flex-start; margin-top: 4px; }
+.nb-dot.amber { background: var(--amber); }
+.nb-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nb-say { font-weight: 700; }
+.nb-line { font-size: var(--fs-sm); }
+.nb-acts { display: flex; align-items: center; gap: var(--s2); flex-wrap: wrap; justify-content: flex-end; }
+.nb-form { border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-sm) var(--radius-sm); padding: 10px 12px 12px; background: var(--q-bg); }
+.nb-form .question { margin: 0; font-weight: 600; }
+.phone .nb-acts { width: 100%; justify-content: flex-start; }
+
+/* panel head */
+.phead { display: flex; align-items: center; gap: 8px; }
+.phead h2 { margin: 0; font-size: var(--fs-lg); flex: 1; min-width: 0; }
+.phead .num { font-family: var(--mono); color: var(--muted); font-weight: 400; }
+.meta { font-size: var(--fs-sm); color: var(--muted); margin-top: 2px; }
+
+/* Inbox (app.css "inbox" block) */
+.inbox { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.inbox ul { list-style: none; margin: 0; padding: 0; }
+.inbox .w-row { padding: 10px 16px; border-top: 1px solid var(--line-soft); }
+.inbox .w-row:first-child { border-top: 0; }
+.inbox .w-row.open { background: var(--q-bg); box-shadow: inset 3px 0 0 var(--amber); }
+.inbox .w-line { display: flex; gap: 8px; align-items: baseline; font-size: 13px; min-width: 0; }
+.inbox .ring { width: 11px; height: 11px; border-radius: 50%; border: 2.5px solid var(--red); flex: none; align-self: center; box-sizing: border-box; }
+.inbox .ring.q { border-color: var(--amber); }
+.inbox .kind { display: inline-block; padding: 0 7px; border: 1px solid var(--line); border-radius: 10px; font-size: 11.5px; color: var(--muted); white-space: nowrap; }
+.inbox .kind.q { color: var(--amber-text); border-color: var(--amber); }
+.inbox .w-id { font-family: var(--mono); font-size: 12.5px; color: var(--muted); }
+.inbox .w-title { font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.inbox .w-end { margin-left: auto; display: flex; gap: 10px; align-items: center; white-space: nowrap; }
+.inbox .age { font-size: 12px; font-weight: 600; }
+.inbox .age.amber { color: var(--amber-text); }
+.inbox .w-why { margin: 3px 0 0 19px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inbox .w-acts { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px 19px; }
+.inbox .qt { margin: 6px 0 0 19px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inbox .qn { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: 12px; font-weight: 600; background: var(--surface); box-sizing: border-box; }
+.inbox .rec { padding: 0 7px; border-radius: 10px; border: 1px solid var(--green); color: var(--green); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.inbox .qfoot { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin: 10px 0 2px 19px; font-size: 12px; color: var(--muted); }
+.phone .inbox .w-line { flex-wrap: wrap; }
+.phone .inbox .w-title { flex-basis: 100%; order: 5; white-space: normal; }
+.phone .inbox .w-end { margin-left: 0; order: 6; flex-basis: 100%; justify-content: flex-start; }
+.phone .inbox .w-why { white-space: normal; }
+.phone .inbox .w-why, .phone .inbox .qt, .phone .inbox .q-ro, .phone .inbox .qfoot, .phone .inbox .w-acts { margin-left: 0; }
+.phone .inbox .w-end a, .phone .inbox .qfoot a, .phone .nb-form a { display: inline-flex; align-items: center; min-height: var(--h-touch); }
+
+/* ==== NEW in this task: the read-only option list (no buttons). One rule set, used by the panel card and the Inbox row. ==== */
+.q-ro { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.inbox .q-ro { margin-left: 19px; }
+.q-ro li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: 400 13px/1.45 var(--sans); }
+.q-ro li.recommended { border-color: var(--blue); }
+.q-ro .qn { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--line); font-size: 12px; font-weight: 600; background: var(--surface); box-sizing: border-box; }
+.q-ro li.recommended .qn { border-color: var(--blue); color: var(--blue); }
+.q-ro .opt-text { overflow-wrap: anywhere; min-width: 0; }
+.phone .q-ro li { grid-template-columns: 22px minmax(0, 1fr); }
+.phone .q-ro li .badge, .phone .q-ro li .rec { grid-column: 2; justify-self: start; }
+.q-tracker { margin: 10px 0 0; font-size: var(--fs-sm); color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+
+/* tracker comment preview (how a tracker renders the markdown) */
+.tc { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 16px; font-size: 14px; }
+.tc .who { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.tc p { margin: 0 0 6px; }
+.tc ol { margin: 0 0 10px; padding-left: 22px; }
+.tc ol li { margin: 2px 0; }
+.tc pre { margin: 10px 0 0; padding: 10px; background: var(--log); border-radius: 6px; font: 12px/1.5 var(--mono); white-space: pre-wrap; color: var(--text); }
+.tc .was { opacity: .75; }
+</style>
+</head>
+<body>
+<div class="doc">
+  <header>
+    <h1>Task 1062: triage question options on tracker tasks</h1>
+    <p>A tracker task that triage asked a question with options now shows them as a numbered, <b>read-only</b> list in the task panel and in its Inbox row, with the recommended one marked. No pick buttons: nothing in the UI sends an answer to the tracker yet, so the note still says to answer in a tracker comment.</p>
+    <p>The tracker comment lists each option on its own numbered line. The numbers are the same in all three places. Sample data is made up.</p>
+  </header>
+
+  <!-- ================= LIGHT ================= -->
+  <section class="theme-light" aria-label="Light theme">
+    <div class="cols">
+      <div>
+        <div class="label">Task panel · tracker task with options (desktop)</div>
+        <div class="card">
+          <div class="phead">
+            <h2><span class="num">#4821</span> Cache the price list for the order page</h2>
+            <button type="button" class="bt i" aria-label="Edit the task" title="Edit the task">✎</button>
+            <a class="bt i" href="#" aria-label="Open in a new tab" title="Open in a new tab">↗</a>
+            <button type="button" class="bt i" aria-label="Close the panel" title="Close the panel">✕</button>
+          </div>
+          <div class="meta">Azure DevOps · imported · last sync 10:42</div>
+          <div class="nstep" data-part="next-step">
+            <div class="nbar has-form">
+              <span class="nb-dot amber" aria-hidden="true"></span>
+              <div class="nb-text">
+                <span class="nb-say">The agent asks you one thing before it can go on</span>
+                <span class="nb-line muted">Answer in a comment in the tracker. Triage reads it there on its next run.</span>
+              </div>
+              <div class="nb-acts"><button type="button" class="bt i" aria-label="More actions" title="More actions">⋯</button></div>
+            </div>
+            <div class="nb-form nb-question" data-part="next-form">
+              <p class="prewrap question" data-part="bar-question">Where should the cached price list live?</p>
+              <ol class="q-ro" role="list" aria-label="Options triage gave" data-part="tracker-options">
+                <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span><span></span></li>
+                <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="badge info">Recommended</span></li>
+                <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span><span></span></li>
+              </ol>
+              <p class="q-tracker" data-part="tracker-reason">This task lives in the tracker. Answer in a comment there. <a href="#" target="_blank" rel="noopener noreferrer" data-action="open-tracker">Open in tracker ↗</a></p>
+            </div>
+          </div>
+        </div>
+        <p class="note-x">The list is an <code>&lt;ol&gt;</code>: not focusable, no hover, no buttons. Numbers follow the order triage gave; the recommended one is not moved first.</p>
+
+        <div class="label">Task panel · tracker task, question without options (unchanged)</div>
+        <div class="card">
+          <div class="nstep" style="margin:0">
+            <div class="nbar has-form">
+              <span class="nb-dot amber" aria-hidden="true"></span>
+              <div class="nb-text">
+                <span class="nb-say">The agent asks you one thing before it can go on</span>
+                <span class="nb-line muted">Answer in a comment in the tracker. Triage reads it there on its next run.</span>
+              </div>
+              <div class="nb-acts"><button type="button" class="bt i" aria-label="More actions" title="More actions">⋯</button></div>
+            </div>
+            <div class="nb-form nb-question">
+              <p class="prewrap question">Which report is meant by "the weekly report"?</p>
+              <p class="muted" style="margin:10px 0 0">This task lives in the tracker. Answer in a comment there.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="label">Inbox · tracker question: open row with options, closed row</div>
+        <div class="inbox">
+          <ul>
+            <li class="w-row open" data-kind="question">
+              <div class="w-line">
+                <span class="ring q" aria-hidden="true"></span><span class="kind q">Question</span>
+                <a class="w-id" href="#">#4821</a><span class="w-title">Cache the price list for the order page</span>
+                <span class="w-end"><span class="age amber">2h 10m</span><a href="#">Open in Pipeline</a></span>
+              </div>
+              <p class="qt">Where should the cached price list live?</p>
+              <ol class="q-ro" role="list" aria-label="Options triage gave" data-part="tracker-options">
+                <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span><span></span></li>
+                <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="rec">Recommended</span></li>
+                <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span><span></span></li>
+              </ol>
+              <p class="qfoot" data-part="tracker-reason">This project uses a tracker: answer it there, or dismiss it here. A comment written here (autopilot task comment) is read by triage as a local answer, but it is not posted to the tracker. <a href="#" target="_blank" rel="noopener noreferrer" data-action="open-tracker">Open in tracker ↗</a></p>
+              <div class="w-acts"><button type="button" class="bt">Triage again</button><button type="button" class="bt quiet">Dismiss</button></div>
+            </li>
+            <li class="w-row" data-kind="question">
+              <div class="w-line">
+                <span class="ring q" aria-hidden="true"></span><span class="kind q">Question</span>
+                <a class="w-id" href="#">#4790</a><span class="w-title">Export invoices as CSV</span>
+                <span class="w-end"><span class="age amber">1d 3h</span>
+                  <button type="button" class="bt" data-action="open-question">Open</button>
+                  <a href="#" target="_blank" rel="noopener noreferrer" data-action="open-tracker">Open in tracker ↗</a></span>
+              </div>
+              <div class="w-why">Which separator should the file use? · 2 options</div>
+            </li>
+          </ul>
+        </div>
+        <p class="note-x">Closed row with options: the question line ends with "· n options" and an <b>Open</b> button expands the row here. Without options the closed row is as today.</p>
+      </div>
+
+      <div>
+        <div class="label">Phone · 375px</div>
+        <div class="phone">
+          <div class="card" style="padding:12px">
+            <div class="phead">
+              <h2><span class="num">#4821</span> Cache the price list</h2>
+              <button type="button" class="bt i" style="width:44px" aria-label="Close the panel" title="Close the panel">✕</button>
+            </div>
+            <div class="nstep">
+              <div class="nbar has-form">
+                <span class="nb-dot amber" aria-hidden="true"></span>
+                <div class="nb-text">
+                  <span class="nb-say">The agent asks you one thing before it can go on</span>
+                  <span class="nb-line muted">Answer in a comment in the tracker. Triage reads it there on its next run.</span>
+                </div>
+                <div class="nb-acts"><button type="button" class="bt i" style="width:44px" aria-label="More actions" title="More actions">⋯</button></div>
+              </div>
+              <div class="nb-form nb-question">
+                <p class="prewrap question">Where should the cached price list live?</p>
+                <ol class="q-ro" role="list" aria-label="Options triage gave">
+                  <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span></li>
+                  <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="badge info">Recommended</span></li>
+                  <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span></li>
+                </ol>
+                <p class="q-tracker">This task lives in the tracker. Answer in a comment there. <a href="#">Open in tracker ↗</a></p>
+              </div>
+            </div>
+          </div>
+          <div class="label">Inbox on the phone</div>
+          <div class="inbox">
+            <ul>
+              <li class="w-row open">
+                <div class="w-line">
+                  <span class="ring q" aria-hidden="true"></span><span class="kind q">Question</span><a class="w-id" href="#">#4821</a>
+                  <span class="w-title">Cache the price list for the order page</span>
+                  <span class="w-end"><span class="age amber">2h 10m</span><a href="#">Open in Pipeline</a></span>
+                </div>
+                <p class="qt">Where should the cached price list live?</p>
+                <ol class="q-ro" role="list" aria-label="Options triage gave">
+                  <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span></li>
+                  <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="rec">Recommended</span></li>
+                  <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span></li>
+                </ol>
+                <p class="qfoot">This project uses a tracker: answer it there, or dismiss it here. <a href="#">Open in tracker ↗</a></p>
+                <div class="w-acts"><button type="button" class="bt">Triage again</button><button type="button" class="bt quiet">Dismiss</button></div>
+              </li>
+            </ul>
+          </div>
+          <p class="note-x">On the phone the Recommended mark wraps under the option text; the links get a 44px tall hit area.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="label">The triage comment in the tracker (TriagedComment, built-in text, English)</div>
+    <div class="cols">
+      <div class="tc">
+        <div class="who">Autopilot · comment on work item 4821</div>
+        <p><b>Open question:</b></p>
+        <p>Where should the cached price list live?</p>
+        <ol>
+          <li>In memory on each web server, refreshed every 5 minutes</li>
+          <li>In the shared cache service the checkout already uses (recommended)</li>
+          <li>Do not cache; make the price query faster instead</li>
+        </ol>
+        <pre>Open question:
+Where should the cached price list live?
+1. In memory on each web server, refreshed every 5 minutes
+2. In the shared cache service the checkout already uses (recommended)
+3. Do not cache; make the price query faster instead</pre>
+      </div>
+      <div class="tc was">
+        <div class="who">Today (for comparison)</div>
+        <p><b>Open question:</b></p>
+        <p>Where should the cached price list live? (A) in memory on each web server, refreshed every 5 minutes, (B) in the shared cache service the checkout already uses, or (C) do not cache and make the price query faster. I recommend B.</p>
+        <p class="muted" style="font-size:12px">A question without options is still written like this.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= DARK ================= -->
+  <section class="theme-dark" aria-label="Dark theme">
+    <div class="cols">
+      <div>
+        <div class="label">Task panel · tracker task with options (dark)</div>
+        <div class="card">
+          <div class="phead">
+            <h2><span class="num">#4821</span> Cache the price list for the order page</h2>
+            <button type="button" class="bt i" aria-label="Edit the task" title="Edit the task">✎</button>
+            <a class="bt i" href="#" aria-label="Open in a new tab" title="Open in a new tab">↗</a>
+            <button type="button" class="bt i" aria-label="Close the panel" title="Close the panel">✕</button>
+          </div>
+          <div class="meta">GitHub · imported · last sync 10:42</div>
+          <div class="nstep">
+            <div class="nbar has-form">
+              <span class="nb-dot amber" aria-hidden="true"></span>
+              <div class="nb-text">
+                <span class="nb-say">The agent asks you one thing before it can go on</span>
+                <span class="nb-line muted">Answer in a comment in the tracker. Triage reads it there on its next run.</span>
+              </div>
+              <div class="nb-acts"><button type="button" class="bt i" aria-label="More actions" title="More actions">⋯</button></div>
+            </div>
+            <div class="nb-form nb-question">
+              <p class="prewrap question">Where should the cached price list live?</p>
+              <ol class="q-ro" role="list" aria-label="Options triage gave">
+                <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span><span></span></li>
+                <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="badge info">Recommended</span></li>
+                <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span><span></span></li>
+              </ol>
+              <p class="q-tracker">This task lives in the tracker. Answer in a comment there. <a href="#">Open in tracker ↗</a></p>
+            </div>
+          </div>
+        </div>
+
+        <div class="label">Inbox (dark)</div>
+        <div class="inbox">
+          <ul>
+            <li class="w-row open">
+              <div class="w-line">
+                <span class="ring q" aria-hidden="true"></span><span class="kind q">Question</span>
+                <a class="w-id" href="#">#4821</a><span class="w-title">Cache the price list for the order page</span>
+                <span class="w-end"><span class="age amber">2h 10m</span><a href="#">Open in Pipeline</a></span>
+              </div>
+              <p class="qt">Where should the cached price list live?</p>
+              <ol class="q-ro" role="list" aria-label="Options triage gave">
+                <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span><span></span></li>
+                <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="rec">Recommended</span></li>
+                <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span><span></span></li>
+              </ol>
+              <p class="qfoot">This project uses a tracker: answer it there, or dismiss it here. A comment written here (autopilot task comment) is read by triage as a local answer, but it is not posted to the tracker. <a href="#">Open in tracker ↗</a></p>
+              <div class="w-acts"><button type="button" class="bt">Triage again</button><button type="button" class="bt quiet">Dismiss</button></div>
+            </li>
+            <li class="w-row">
+              <div class="w-line">
+                <span class="ring q" aria-hidden="true"></span><span class="kind q">Question</span>
+                <a class="w-id" href="#">#4790</a><span class="w-title">Export invoices as CSV</span>
+                <span class="w-end"><span class="age amber">1d 3h</span><button type="button" class="bt">Open</button><a href="#">Open in tracker ↗</a></span>
+              </div>
+              <div class="w-why">Which separator should the file use? · 2 options</div>
+            </li>
+          </ul>
+        </div>
+      </div>
+
+      <div>
+        <div class="label">Phone · 375px (dark)</div>
+        <div class="phone">
+          <div class="inbox">
+            <ul>
+              <li class="w-row open">
+                <div class="w-line">
+                  <span class="ring q" aria-hidden="true"></span><span class="kind q">Question</span><a class="w-id" href="#">#4821</a>
+                  <span class="w-title">Cache the price list for the order page</span>
+                  <span class="w-end"><span class="age amber">2h 10m</span><a href="#">Open in Pipeline</a></span>
+                </div>
+                <p class="qt">Where should the cached price list live?</p>
+                <ol class="q-ro" role="list" aria-label="Options triage gave">
+                  <li><span class="qn" aria-hidden="true">1</span><span class="opt-text">In memory on each web server, refreshed every 5 minutes</span></li>
+                  <li class="recommended"><span class="qn" aria-hidden="true">2</span><span class="opt-text">In the shared cache service the checkout already uses</span><span class="rec">Recommended</span></li>
+                  <li><span class="qn" aria-hidden="true">3</span><span class="opt-text">Do not cache; make the price query faster instead</span></li>
+                </ol>
+                <p class="qfoot">This project uses a tracker: answer it there, or dismiss it here. <a href="#">Open in tracker ↗</a></p>
+                <div class="w-acts"><button type="button" class="bt">Triage again</button><button type="button" class="bt quiet">Dismiss</button></div>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

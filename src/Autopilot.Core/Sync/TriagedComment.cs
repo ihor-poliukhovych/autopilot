@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Autopilot.Core.Config;
 using Autopilot.Core.Prompts;
+using Autopilot.Core.Tasks;
 
 namespace Autopilot.Core.Sync;
 
@@ -13,17 +14,17 @@ namespace Autopilot.Core.Sync;
 public static class TriagedComment
 {
     /// <summary>The headings of the built-in comment in one language.</summary>
-    private sealed record Words(string Understanding, string Plan, string Testing, string Question, TriageDetailText.Headings Detail);
+    private sealed record Words(string Understanding, string Plan, string Testing, string Question, TriageDetailText.Headings Detail, string Recommended);
 
     private static readonly Dictionary<string, Words> Texts = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["en"] = new("How we understand the task:", "What we plan to do:", "How to test:", "Open question:", TriageDetailText.English),
+        ["en"] = new("How we understand the task:", "What we plan to do:", "How to test:", "Open question:", TriageDetailText.English, "recommended"),
         ["pl"] = new("Jak rozumiemy zadanie:", "Co planujemy zrobi\u0107:", "Jak to przetestowa\u0107:", "Otwarte pytanie:",
-            new("Szczeg\u00f3\u0142owy opis (triage Autopilota)", "O co chodzi:", "Co pokazuje kod:", "Oczekiwane zachowanie:", "Niejasne punkty:")),
+            new("Szczeg\u00f3\u0142owy opis (triage Autopilota)", "O co chodzi:", "Co pokazuje kod:", "Oczekiwane zachowanie:", "Niejasne punkty:"), "zalecane"),
         ["ru"] = new("\u041a\u0430\u043a \u043c\u044b \u043f\u043e\u043d\u0438\u043c\u0430\u0435\u043c \u0437\u0430\u0434\u0430\u0447\u0443:", "\u0427\u0442\u043e \u043f\u043b\u0430\u043d\u0438\u0440\u0443\u0435\u043c \u0441\u0434\u0435\u043b\u0430\u0442\u044c:", "\u041a\u0430\u043a \u043f\u0440\u043e\u0432\u0435\u0440\u0438\u0442\u044c:", "\u041e\u0442\u043a\u0440\u044b\u0442\u044b\u0439 \u0432\u043e\u043f\u0440\u043e\u0441:",
-            new("Подробное описание (триаж Autopilot)", "Что просят:", "Что показывает код:", "Ожидаемое поведение:", "Открытые моменты:")),
+            new("Подробное описание (триаж Autopilot)", "Что просят:", "Что показывает код:", "Ожидаемое поведение:", "Открытые моменты:"), "рекомендуется"),
         ["uk"] = new("\u042f\u043a \u043c\u0438 \u0440\u043e\u0437\u0443\u043c\u0456\u0454\u043c\u043e \u0437\u0430\u0432\u0434\u0430\u043d\u043d\u044f:", "\u0429\u043e \u043f\u043b\u0430\u043d\u0443\u0454\u043c\u043e \u0437\u0440\u043e\u0431\u0438\u0442\u0438:", "\u042f\u043a \u043f\u0435\u0440\u0435\u0432\u0456\u0440\u0438\u0442\u0438:", "\u0412\u0456\u0434\u043a\u0440\u0438\u0442\u0435 \u043f\u0438\u0442\u0430\u043d\u043d\u044f:",
-            new("Докладний опис (triage Autopilot)", "Що просять:", "Що показує код:", "Очікувана поведінка:", "Відкриті моменти:")),
+            new("Докладний опис (triage Autopilot)", "Що просять:", "Що показує код:", "Очікувана поведінка:", "Відкриті моменти:"), "рекомендовано"),
     };
 
     /// <summary>
@@ -96,6 +97,19 @@ public static class TriagedComment
             : signature + "\n" + body;
     }
 
+    /// <summary>The question; with two or more options it is the question text and one numbered line per option, the recommended one marked.</summary>
+    private static string? QuestionText(TaskEvent evt, Words words)
+    {
+        if (evt.Options is not { Count: >= 2 } options)
+        {
+            return evt.Reason;
+        }
+
+        var question = TriageQuestion.Resolve(evt.Reason ?? string.Empty, options, evt.Recommended);
+        var lines = options.Select((o, i) => $"{i + 1}. {o.ReplaceLineEndings(" ").Trim()}" + (question.Recommended == i ? $" ({words.Recommended})" : string.Empty));
+        return question.Text + "\n" + string.Join('\n', lines);
+    }
+
     private static string? BuiltIn(TaskEvent evt, string? language)
     {
         var words = language is not null && Texts.TryGetValue(language.Trim(), out var found) ? found : Texts[WriteBackLanguages.English];
@@ -111,7 +125,7 @@ public static class TriagedComment
         Section(words.Understanding, evt.Understanding);
         if (string.Equals(evt.Verdict, WriteBackVerdicts.NeedsHuman, StringComparison.OrdinalIgnoreCase))
         {
-            Section(words.Question, evt.Reason);
+            Section(words.Question, QuestionText(evt, words));
         }
         else
         {
