@@ -722,7 +722,7 @@ public static class TaskCommand
         var add = new Option<string[]>("--add") { Description = "Labels to add. Repeat or separate with commas.", AllowMultipleArgumentsPerToken = true };
         var remove = new Option<string[]>("--remove") { Description = "Labels to remove.", AllowMultipleArgumentsPerToken = true };
         var json = JsonOption();
-        var command = new Command("label", "Add or remove labels on a task.") { id, add, remove, json };
+        var command = new Command("label", "Add or remove labels on a task. The pool honours depends-on:N for local and tracker tasks (N is the tracker id for a tracker task); a sync keeps depends-on labels on a copy, other labels follow the tracker.") { id, add, remove, json };
         command.SetAction(async (parse, _) =>
         {
             var number = Resolve(options, parse, parse.GetRequiredValue(id));

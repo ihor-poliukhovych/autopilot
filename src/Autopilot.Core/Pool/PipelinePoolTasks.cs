@@ -23,7 +23,8 @@ public sealed class PipelinePoolTasks(
     IntegrationService? integration,
     PoolStateStore? state = null,
     TimeProvider? clock = null,
-    string? worktreeRoot = null) : IPoolTasks
+    string? worktreeRoot = null,
+    LocalTaskService? copies = null) : IPoolTasks
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _triageGates = new(StringComparer.Ordinal);
 
@@ -54,7 +55,15 @@ public sealed class PipelinePoolTasks(
         var (paths, source) = declared.Count > 0 ? (declared, PathSource.Declared)
             : current?.WritePaths is { Count: > 0 } expected ? (expected, PathSource.Triage)
             : (config.WritablePaths, PathSource.Project);
-        return new PoolTaskInfo(item.Title, item.Body, paths, PoolTaskHints.DependenciesFrom(item.Labels), current?.Topic, source) { Labels = item.Labels };
+        // ADR 0166: a tracker item's depends-on:N label lives on its local copy (found by the external id), N being the tracker id.
+        IEnumerable<string> dependencyLabels = item.Labels;
+        // In a tracker project the CLI passes the copies through `copies`; `tasks` stays null so no other path treats the tracker as local.
+        if (items is not LocalTaskWorkItemSource && (copies ?? tasks)?.FindByExternalId(workItemId) is { } copy)
+        {
+            dependencyLabels = item.Labels.Concat(copy.Labels);
+        }
+
+        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels };
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>

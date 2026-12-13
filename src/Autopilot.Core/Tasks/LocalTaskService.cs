@@ -717,6 +717,14 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
         var title = RequireTitle(item.Title);
         var labels = NormalizeLabels(item.Labels);
         var existing = FindByExternalId(item.ExternalId);
+        if (existing is not null)
+        {
+            // ADR 0166: a depends-on label a person put on the copy is the pool's own; the tracker does not know it, so a sync keeps it.
+            var kept = existing.Labels.Where(l => l.StartsWith(DependencyLabelPrefix, StringComparison.OrdinalIgnoreCase)
+                && !labels.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList();
+            labels = [.. labels, .. kept];
+        }
+
         if (existing is null)
         {
             var created = Create(title, item.Body, labels, "import", item.ExternalId, item.Url, item.Closed, HistoryKind.Imported, $"Imported from {item.ExternalId}.");
@@ -769,6 +777,8 @@ public sealed class LocalTaskService(Workspace.Workspace workspace, string proje
 
         return (Get(existing.Number)!, ImportOutcome.Updated);
     }
+
+    private const string DependencyLabelPrefix = "depends-on:";
 
     private static readonly System.Text.RegularExpressions.Regex ExternalPattern =
         new("^[a-z0-9][a-z0-9-]*:.+$", System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.Singleline, TimeSpan.FromSeconds(1));

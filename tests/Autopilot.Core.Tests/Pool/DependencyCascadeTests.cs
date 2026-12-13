@@ -1,3 +1,4 @@
+using Autopilot.Core.Local;
 using Autopilot.Core.Config;
 using Autopilot.Core.Pipeline;
 using Autopilot.Core.Pool;
@@ -259,6 +260,62 @@ public sealed class DependencyCascadeTests : IDisposable
         Assert.Empty(_master.Reviewed);
         Assert.Empty(_master.Asked);
         Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+    }
+
+    // ---------- a tracker project (ADR 0166): the label is on the local copy, read through the same wiring the CLI uses ----------
+
+    // Tracker items 1 and 2; the copy of 2 carries depends-on:1. Like the CLI, no local tasks are given, only the copies.
+    private void UseTrackerItems()
+    {
+        var copies = new Autopilot.Core.Tasks.LocalTaskService(_workspace, "demo");
+        copies.Import(new Autopilot.Core.Tasks.TaskImport("1", "One", "Text.", [], false));
+        var second = copies.Import(new Autopilot.Core.Tasks.TaskImport("2", "Two", "Text.", [], false)).Task;
+        copies.ChangeLabels(second.Number, ["depends-on:1"], null);
+        var real = new PipelinePoolTasks(null!, new TrackerItems("1", "2"), new TriageStore(Path.Combine(_temp, "project")), null, null!, new AutopilotConfig(), null, _state, copies: copies);
+        _tasks.Describe = real.DescribeAsync;
+    }
+
+    [Fact]
+    public async Task A_tracker_task_waits_for_its_depends_on_root_with_free_slots_and_status_says_why()
+    {
+        UseTrackerItems();
+        _pool.Add("1");
+        _pool.Add("2");
+        var release = new TaskCompletionSource();
+        var run = Task.Run(() => RunAsync(id => { release.Task.Wait(); return Result(id, ImplementOutcome.Published); }));
+
+        await Wait.UntilAsync(() => _state.Slots().Any(s => s.WorkItemId == "2"), "task 2 to get a waiting slot");
+        Assert.Equal(["1"], Started);
+        Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == "waits for task 1 (depends-on)");
+        release.SetResult();
+        await run;
+
+        Assert.Equal(["start 1", "end 1", "start 2", "end 2"], _log);
+    }
+
+    [Fact]
+    public async Task A_tracker_task_is_parked_with_its_root_when_the_root_is_left_for_a_person()
+    {
+        UseTrackerItems();
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _pool.Add("1");
+        _pool.Add("2");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Rejected, "gate said no"));
+
+        Assert.Equal(["1"], Started);
+        AssertParkedBehind("2", "1");
+    }
+
+    private sealed class TrackerItems(params string[] ids) : IWorkItemSource
+    {
+        private WorkItem[] Items => [.. ids.Select(id => new WorkItem(id, "Item " + id, "Text.", []))];
+
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WorkItem>>(Items);
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => Task.FromResult(Items.FirstOrDefault(i => i.Id == id));
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
     }
 
     [Fact]
