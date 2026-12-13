@@ -93,7 +93,7 @@ public static class PipelineLiveSteps
         var testFirst = testFirstOverride ?? shape.Full;
         return stage switch
         {
-            Intake => ["Triage"],
+            Intake => [],
             PipelineDisplaySteps.Spec => ["Spec"],
             Build => [.. (shape.Setup ? [Setup] : Array.Empty<string>()), .. testFirst ? new[] { RedTest, Fix, GreenTest } : [Code], ReviewName],
             Approve => [Builds, Tests, Scope, .. shape.Full ? new[] { Security } : [], Evidence],
@@ -262,7 +262,8 @@ public static class PipelineLiveSteps
             // The pool is past every stage before the live one.
             foreach (var earlier in DefaultStages.TakeWhile(k => k != liveStage).Where(k => chips[k].Count == 0))
             {
-                chips[earlier].AddRange(DefaultsOf(earlier, shape, byPool, testFirst).Select(n => Planned(n, DotState.Done)));
+                // Triage has no chip of its own to show: a hidden one makes the step passed.
+                chips[earlier].AddRange((earlier == Intake ? ["Triage"] : DefaultsOf(earlier, shape, byPool, testFirst)).Select(n => Planned(n, DotState.Done)));
             }
 
             var list = chips[liveStage];
@@ -373,7 +374,10 @@ public static class PipelineLiveSteps
         // Verify reads the labels, which the caller must give; without them the card's own chips stay. A project that verifies nothing has no Verify,
         // and Spec is listed only when the project has it.
         return ChipStages.Where(s => (s != Verify || (labels is not null && shape.HasVerify)) && (s != PipelineDisplaySteps.Spec || showSpec))
-            .Select(s => new PipelineStage(PipelineDisplaySteps.NameOf(s)!, StateFor(s), chips[s], s)).ToList();
+            .Select(s => s == Intake
+                // Triage has no sub-step: the step itself says who did it, from the latest triage run (ADR 0167).
+                ? new PipelineStage(PipelineDisplaySteps.NameOf(s)!, StateFor(s), [], s) with { By = lastTriage?.By, Model = lastTriage?.Model, RunFailed = lastTriage?.State == DotState.Problem }
+                : new PipelineStage(PipelineDisplaySteps.NameOf(s)!, StateFor(s), chips[s], s)).ToList();
     }
 
     /// <summary>
@@ -511,7 +515,7 @@ public static class PipelineLiveSteps
     }
 
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
-    public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current));
+    public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current) || s.Id == Intake && s.State == DotState.Current);
 
     /// <summary>The step id of a stored role (triage: intake, implementer and reviewer: build, gate: approve); null for one without a step.</summary>
     public static string? StageOfRole(string role) => StageOf(role);
@@ -704,7 +708,8 @@ public static class PipelineLiveSteps
         PoolStages.Merging => (Merge, PoolBranch, null),
         _ when stage.StartsWith("review round ", StringComparison.Ordinal) => (Build, ReviewName, int.TryParse(stage["review round ".Length..], out var n) ? n : null),
         // A stage written with an old step name reads as the step it is now.
-        _ when PipelineDisplaySteps.IdOf(stage) is { } id && DefaultChips.TryGetValue(id, out var chips) => (id, chips[0], null),
+        _ when PipelineDisplaySteps.IdOf(stage) is Intake => (Intake, "Triage", null),
+        _ when PipelineDisplaySteps.IdOf(stage) is { } id && DefaultChips.TryGetValue(id, out var chips) && chips.Length > 0 => (id, chips[0], null),
         _ => (null, stage, null),
     };
 

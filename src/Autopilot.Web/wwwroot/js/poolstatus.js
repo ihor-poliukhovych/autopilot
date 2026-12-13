@@ -373,7 +373,7 @@ export function slotSteps(stage) {
   const round = /^review round (\d+)/.exec(word);
   // The step comes from the server's alias map (a stage such as "implementer, slice 1 of 3" reads by its first word).
   const id = stepIdOf(word);
-  // Triage is a sub-step of Intake and a review round one of Build (ADR 0158): the slot stepper still has its own dots for them.
+  // Triage is a step of its own and a review round a sub-step of Build (ADR 0158, 0167): the slot stepper still has its own dots for them.
   const at = round ? SLOT_IDS.indexOf('review') : Math.max(0, SLOT_IDS.indexOf(id));
   let label = 'Working';
   if (word.startsWith('triage')) label = 'Triage';

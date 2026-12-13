@@ -40,7 +40,7 @@ public sealed class PipelineListTests
             console.log(JSON.stringify(items.map(i => pl.stepLabel(cards[i.id], running.get(String(i.id))))));
             """);
         if (r is not { } v) return;
-        Assert.Equal(["Gate · Gate|now", "Intake · Answer the question|hold", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
+        Assert.Equal(["Gate · Gate|now", "Triage · Answer the question|hold", "Merge · Review the draft|hold", "Done|done", "Not started|idle"],
             v.EnumerateArray().Select(x => $"{x.GetProperty("text").GetString()}|{x.GetProperty("cls").GetString()}"));
     }
 
@@ -205,11 +205,11 @@ public sealed class PipelineListTests
         if (r is not { } v) return;
         string[] S(string name) => v.GetProperty(name).EnumerateArray().Select(x => x.GetString()!).ToArray();
         int[] I(JsonElement e) => e.EnumerateArray().Select(x => x.GetInt32()).ToArray();
-        Assert.Equal(["Intake:2", "Spec:0", "Build:1", "Gate:0", "Merge:1", "Verify:0", "Done:1"], S("step"));
+        Assert.Equal(["Triage:2", "Spec:0", "Build:1", "Gate:0", "Merge:1", "Verify:0", "Done:1"], S("step"));
         Assert.Equal(["Running:1", "Answer:1", "Review draft:1", "None:2"], S("next"));
         Assert.Equal(["Ihor:2", "Ana:1", "Nobody:2"], S("owner"));
         Assert.Equal([338, 527, 330, 12, 9], I(v.GetProperty("all")));
-        // A filter saved as "Triage" reads as Intake, which also holds the task nobody started.
+        // A filter saved as "Intake" or "Triage" reads as the Triage step, which also holds the task nobody started.
         Assert.Equal([527, 9], I(v.GetProperty("triage")));
         Assert.Equal([338, 330], I(v.GetProperty("ui")));
         Assert.Equal([330], I(v.GetProperty("uiAna")));

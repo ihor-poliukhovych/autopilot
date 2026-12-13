@@ -259,22 +259,22 @@ export function liveStages(stages, steps) {
   const live = new Map(((steps && steps.stages) || []).map(s => [s.id || stepIdOf(s.step), s]));
   return stages.map(s => {
     const l = live.get(s.id || stepIdOf(s.step));
-    return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [] } : s;
+    return l ? { ...s, state: l.state || s.state, subSteps: l.subSteps || [], by: l.by || null, model: l.model || null, runFailed: !!l.runFailed } : s;
   });
 }
 
 /** Each stage and chip with its state: two reads with the same text draw the same step line. */
 export function stepsSignature(steps) {
-  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.group, c.verdict, c.label, c.model, c.by, c.href])]));
+  return JSON.stringify(((steps && steps.stages) || []).map(s => [s.id || s.step, s.state, s.by || null, s.model || null, !!s.runFailed, (s.subSteps || []).map(c => [c.name, c.state, c.round, c.group, c.verdict, c.label, c.model, c.by, c.href])]));
 }
 
 /**
  * #504: a Triage step that asked a person a question waits for that person; nothing failed. Its node is the amber "needs a
- * person" one, not the red problem one. A triage that failed to run (a chip of the step is a problem) stays red.
+ * person" one, not the red problem one. A triage that failed to run (the step says runFailed, or a chip of it is a problem) stays red.
  */
 export function triageWaitStages(stages, item, c) {
   if (!needsAnswer(item, c)) return stages;
-  return stages.map(s => (s.id === 'intake' && s.state === 'problem' && !(s.subSteps || []).some(x => x.state === 'problem') ? { ...s, person: true } : s));
+  return stages.map(s => (s.id === 'intake' && s.state === 'problem' && !s.runFailed && !(s.subSteps || []).some(x => x.state === 'problem') ? { ...s, person: true } : s));
 }
 
 /**
@@ -479,7 +479,7 @@ function stepper(allStages, reason = null, ctx = null, visible = null) {
     const ringed = (s.subSteps || []).some(x => x.state === 'waiting');
     return h('li', { class: `stage ${s.person && !ringed ? 'paused' : s.state}`, 'data-stage': s.step, 'data-id': s.id || null },
       h('span', { class: 'node', title: `${s.step} · ${word}` }, h('span', { class: 'sr-only' }, `${s.step} · ${word}`)),
-      h('div', { class: 'stage-name' }, s.step),
+      h('div', { class: 'stage-name' }, s.step, whoBadge(s.by, s.model)),
       n === first ? h('div', { class: 'stage-reason muted small', 'data-part': 'stage-reason' }, reason) : null,
       list);
   }));

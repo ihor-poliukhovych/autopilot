@@ -17,7 +17,7 @@ it may touch, how its work is checked) is ordinary code with tests, not a prompt
 
 ## How a task goes
 
-Five steps for every task: **Intake** (written or imported, then triaged), **Build** (an agent implements it
+Five steps for every task: **Triage** (written or imported, then triaged), **Build** (an agent implements it
 in its own worktree, a second agent reviews it), **Gate** (C# code builds and tests clean checkouts and checks
 the rules), **Merge** and **Done**. **Spec** (requirements, a mockup) and **Verify** (marked on dev and prod)
 are extra steps only in projects that turn them on.

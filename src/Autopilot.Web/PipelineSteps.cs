@@ -109,7 +109,17 @@ public sealed record PipelineSubStep(string Name, string State, string? Time = n
     string? Model = null, string? Label = null, string? Href = null, string? By = null, int? Group = null, string? Verdict = null, string? Rules = null);
 
 /// <summary>One stage node of the detail stepper: its state follows the dot (null in a live overlay: keep the dot), plus its sub-steps.</summary>
-public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps, string Id = "");
+public sealed record PipelineStage(string Step, string? State, IReadOnlyList<PipelineSubStep> SubSteps, string Id = "")
+{
+    /// <summary>Who did the step when it has no sub-step of its own (Triage): the family of the model its run stored, or null (ADR 0167).</summary>
+    public string? By { get; init; }
+
+    /// <summary>The model the step's run recorded, for the badge's hover text; null when it recorded none.</summary>
+    public string? Model { get; init; }
+
+    /// <summary>True when the latest triage run failed to run: the step is red, not the amber wait for an answer (#504).</summary>
+    public bool RunFailed { get; init; }
+}
 
 public static class PipelineSteps
 {
@@ -304,7 +314,7 @@ public static class PipelineSteps
             .Select(l => l[ReleasePrefix.Length..].Trim()).FirstOrDefault(n => n.Length > 0);
 
     /// <summary>
-    /// Maps an item to its dots, one per step of <see cref="PipelineDisplaySteps"/> (Intake, Spec, Build, Gate (id <c>approve</c>),
+    /// Maps an item to its dots, one per step of <see cref="PipelineDisplaySteps"/> (Triage (id <c>intake</c>), Spec, Build, Gate (id <c>approve</c>),
     /// Merge, Verify, Done). Each dot is <c>done</c> (passed), <c>pending</c> (waiting), <c>current</c>
     /// (running, or needs a person when a person must act), <c>problem</c> (failed) or <c>paused</c> (Build only, when a
     /// usage limit stopped the last run; no human step is due).
@@ -376,7 +386,7 @@ public static class PipelineSteps
         var stopped = hasRun && !draft && !RunOutcomes.MadeDraft(i.RunOutcome, i.GateVerdict) && !merged && !paused && !gateRejected && !failed && !rejectedByPerson && i.RunOutcome is not null;
 
         var started = !string.IsNullOrEmpty(i.TriageLabel) || hasRun || i.InPool || i.JobActive || merged;
-        // Triage is a sub-step of Intake (ADR 0158): once the item is known, the step is in Triage's state.
+        // The first step is Triage (id intake, ADR 0167): once the item is known, the step is in the triage's state.
         var intake = !started ? DotState.Current
             : needsHuman && !hasRun && !merged ? DotState.Problem
             : ready || hasRun || merged ? DotState.Done : DotState.Current;

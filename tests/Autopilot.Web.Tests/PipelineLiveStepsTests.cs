@@ -75,14 +75,14 @@ public sealed class PipelineLiveStepsTests
             Run(5, AgentRunRoles.Reviewer, 13, 2, ok: null),
         ], null));
 
-        Assert.Equal(["Intake", "Spec", "Build", "Gate", "Merge"], PipelineRunView.StagesOf([], null).Select(s => s.Step));
-        Assert.Equal(["Triage:done"], Chips(stages["Intake"]));
+        Assert.Equal(["Triage", "Spec", "Build", "Gate", "Merge"], PipelineRunView.StagesOf([], null).Select(s => s.Step));
+        Assert.Empty(stages["Triage"].SubSteps);
         Assert.Equal(["Code:done", "Review:done", "Code:problem", "Review:current"], Chips(stages["Build"]));
         Assert.Equal(["Builds:pending", "Tests pass:pending", "Scope:pending", "Evidence:pending"], Chips(stages["Gate"]));
         Assert.Equal("5 min", stages["Build"].SubSteps[0].Time);
         Assert.Equal(T0.AddMinutes(13), stages["Build"].SubSteps[3].Since);
         Assert.Equal("current", stages["Build"].State);
-        Assert.Equal("done", stages["Intake"].State);
+        Assert.Equal("done", stages["Triage"].State);
         Assert.Equal(["Draft PR:pending", "PR review:pending", "Merged:pending"], Chips(stages["Merge"]));
     }
 
@@ -158,7 +158,8 @@ public sealed class PipelineLiveStepsTests
     public void Without_stored_steps_the_pool_slot_lights_its_stage_and_the_steps_before_it_are_done()
     {
         var gate = ByStep(PipelineRunView.StagesOf([], Slot(PoolStages.Approve, 9)));
-        Assert.Equal(["Triage:done"], Chips(gate["Intake"]));
+        Assert.Empty(gate["Triage"].SubSteps);
+        Assert.Equal("done", gate["Triage"].State);
         Assert.Equal(["Code:done", "Review:done"], Chips(gate["Build"]));
         Assert.Equal(["Builds:current", "Tests pass:pending", "Scope:pending", "Evidence:pending"], Chips(gate["Gate"]));
         Assert.Equal(T0.AddMinutes(9), gate["Gate"].SubSteps[0].Since);
@@ -197,7 +198,8 @@ public sealed class PipelineLiveStepsTests
         var slotOnly = ByStep(PipelineRunView.StagesOf([], Slot(stage, 9)));
         Assert.Equal(["Code (slice 2 of 4: Filter the list by state):current", "Review:pending"], Chips(slotOnly["Build"]));
         Assert.Equal(T0.AddMinutes(9), slotOnly["Build"].SubSteps[0].Since);
-        Assert.Equal(["Triage:done"], Chips(slotOnly["Intake"]));
+        Assert.Empty(slotOnly["Triage"].SubSteps);
+        Assert.Equal("done", slotOnly["Triage"].State);
 
         // The pool stores a running implementer round per slice: that chip names the slice too.
         var stored = ByStep(PipelineRunView.StagesOf([
@@ -227,7 +229,7 @@ public sealed class PipelineLiveStepsTests
     public void A_task_that_never_ran_shows_pending_chips_and_no_verify_note()
     {
         var stages = ByStep(PipelineRunView.StagesOf([], null));
-        Assert.Equal(["Triage:pending"], Chips(stages["Intake"]));
+        Assert.Empty(stages["Triage"].SubSteps);
         Assert.Equal(["Spec:pending"], Chips(stages["Spec"]));
         Assert.All(stages["Build"].SubSteps, x => Assert.Equal("pending", x.State));
         Assert.False(stages.ContainsKey("Verify")); // without labels the card's own chips stay
@@ -280,6 +282,57 @@ public sealed class PipelineLiveStepsTests
         Assert.Contains(chips, c => c.StartsWith("Implementer 1", StringComparison.Ordinal) && c.Contains("5 min", StringComparison.Ordinal) && c.EndsWith("sub done", StringComparison.Ordinal));
         Assert.Contains(chips, c => c.StartsWith("Review 1", StringComparison.Ordinal) && c.Contains("2 min", StringComparison.Ordinal) && c.Contains("current", StringComparison.Ordinal) && c.Contains("pulse", StringComparison.Ordinal));
         Assert.Contains(chips, c => c.StartsWith("Spec", StringComparison.Ordinal) && c.EndsWith("sub off", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-5", "opus")]
+    [InlineData("claude-sonnet-5-5", "sonnet")]
+    [InlineData(null, null)]
+    public void The_first_step_is_Triage_with_no_sub_step_and_carries_the_badge_of_the_triage_run(string? model, string? by)
+    {
+        var triage = Run(1, AgentRunRoles.Triage, 0) with { Model = model };
+
+        var stage = Assert.Single(PipelineRunView.StagesOf([triage], null), s => s.Id == "intake");
+
+        Assert.Equal("Triage", stage.Step);
+        Assert.Empty(stage.SubSteps);
+        Assert.Equal((by, model), (stage.By, stage.Model));
+    }
+
+    [Fact]
+    public void A_triage_that_runs_makes_the_step_current_and_the_panel_live()
+    {
+        var stages = PipelineRunView.StagesOf([Run(1, AgentRunRoles.Triage, 0, ok: null)], null);
+
+        Assert.Empty(stages[0].SubSteps);
+        Assert.Equal("current", stages[0].State);
+        Assert.True(PipelineLiveSteps.IsLive(stages));
+    }
+
+    [Fact]
+    public void A_task_triaged_again_shows_the_badge_of_the_latest_triage()
+    {
+        var stage = PipelineRunView.StagesOf([Run(1, AgentRunRoles.Triage, 0) with { Model = "claude-sonnet-5-5" }, Run(2, AgentRunRoles.Triage, 5) with { Model = "claude-opus-5-5" }], null)[0];
+
+        Assert.Equal("opus", stage.By);
+    }
+
+    [Fact]
+    public void The_stepper_draws_the_triage_badge_on_the_step_and_no_sub_step()
+    {
+        var r = RunNode("""
+            const { detailPanel } = await import('./pipeline.js');
+            const card = { detail: { meta: [], result: '-', note: '-' }, dots: [], stages: [{ step: 'Triage', id: 'intake', state: 'done', subSteps: [] }, { step: 'Build', id: 'build', state: 'pending', subSteps: [] }] };
+            const steps = { live: true, log: [], cost: { total: 'n/a', rows: [] }, models: [],
+              stages: [{ step: 'Triage', id: 'intake', state: 'done', by: 'opus', model: 'claude-opus-5-5', subSteps: [] }, { step: 'Build', id: 'build', state: 'pending', subSteps: [] }] };
+            const panel = detailPanel('k', { id: 7, title: 't' }, card, { tab: 'progress' }, () => {}, [], async () => {}, steps);
+            const stages = find(panel, e => e.tag === 'li' && e.attrs['data-stage'] !== undefined);
+            console.log(JSON.stringify({ chips: find(panel, e => e.tag === 'li' && has(e, 'sub')).length,
+              names: stages.map(s => text(find(s, x => has(x, 'stage-name'))[0])) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("chips").GetInt32());
+        Assert.Equal(["TriageOPUS", "Build"], v.GetProperty("names").EnumerateArray().Select(x => x.GetString()));
     }
 
     [Fact]
@@ -480,7 +533,7 @@ public sealed class PipelineLiveStepsTests
         Assert.Equal([1, 1, 1, 1, 1, 2, 2, 2], stages["Build"].SubSteps.Select(c => c.Attempt ?? 0));
         Assert.Equal(["Gate:paused", "Builds:pending", "Tests pass:pending", "Scope:pending", "Evidence:pending"], Chips(stages["Gate"]));
         Assert.Equal([1, 2, 2, 2, 2], stages["Gate"].SubSteps.Select(c => c.Attempt ?? 0));
-        Assert.All(stages["Intake"].SubSteps, c => Assert.Null(c.Attempt));
+        Assert.Empty(stages["Triage"].SubSteps);
         Assert.Equal("current", stages["Build"].State);
 
         // Several pool runs, each with attempts 1 and 2 (task 769): a group per (run, attempt) pair, in the order they ran.

@@ -26,7 +26,7 @@ public sealed class PipelineRunStepsTests
             Run(6, AgentRunRoles.Merge, 13, attempt: 1),
         ]);
 
-        Assert.Equal(["Intake", "Build", "Gate", "Merge"], log.Select(g => g.Stage));
+        Assert.Equal(["Triage", "Build", "Gate", "Merge"], log.Select(g => g.Stage));
         var build = log[1];
         Assert.Equal("2026-11-29 10:02:00 UTC", build.From);
         Assert.Equal("2026-11-29 10:09:00 UTC", build.To);
@@ -169,7 +169,7 @@ public sealed class PipelineRunStepsTests
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/7/steps");
 
         var group = Assert.Single(body.GetProperty("log").EnumerateArray());
-        Assert.Equal("Intake", group.GetProperty("stage").GetString());
+        Assert.Equal("Triage", group.GetProperty("stage").GetString());
         Assert.Equal("$0.50", body.GetProperty("cost").GetProperty("total").GetString());
         Assert.Single(body.GetProperty("cost").GetProperty("rows").EnumerateArray());
 
@@ -406,7 +406,7 @@ public sealed class PipelineRunStepsTests
             var models = PipelineRunView.ModelsOf(file);
 
             Assert.Equal(["triage", "implementer", "reviewer"], models.Select(m => m.Role));
-            Assert.Equal(new PipelineStageModel("Intake", "triage", "claude-haiku-5-5"), models[0]);
+            Assert.Equal(new PipelineStageModel("Triage", "triage", "claude-haiku-5-5"), models[0]);
             Assert.Equal("claude-opus-5-5", models[1].Model);
             Assert.Equal(PipelineRunView.DefaultModel, models[2].Model);
             Assert.Equal("default", models[2].Model);
