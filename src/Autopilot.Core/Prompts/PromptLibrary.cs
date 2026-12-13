@@ -650,9 +650,9 @@ public static class PromptLibrary
     {
         text.AppendLine("## Red tests are fixed");
         text.AppendLine();
-        text.AppendLine("These test files were written first and fail on purpose. They are fixed: the failing tests are the specification. Make them pass by changing production code.");
-        text.AppendLine("Do not delete a test, remove a test method or an assertion, add a skip or ignore attribute, or loosen an assertion (a changed expected value, a weaker check). The harness compares each file with its red version after your run and rejects the change when a test was weakened.");
-        text.AppendLine("Touch a red test file only to fix a compile error or a wrong test setup, change nothing else in it, and name each such file and the reason in your `doubts`.");
+        text.AppendLine("These test files were written first and fail on purpose, so the failing tests are the specification and the production code is what is wrong. Make them pass by changing production code.");
+        text.AppendLine("Do not change a red test file, not even to reach the same result another way: a rewritten assertion (parsing the reply differently to compare the same text, a new expected value, a weaker check) counts as a change, and so does deleting a test or adding a skip. The harness compares each file with its red version after your run and rejects the whole change when one differs, so no review, gate or pull request follows and the run is lost.");
+        text.AppendLine("If a test cannot pass without a change to it, stop, leave the file as it is, and say in your `doubts` which test and why; a person decides. The one exception is a compile error or a wrong test setup: fix only that, change nothing else in the file, and name the file and the reason in your `doubts`.");
         text.AppendLine();
         foreach (var file in redTests)
         {
