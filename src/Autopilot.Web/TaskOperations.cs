@@ -441,6 +441,57 @@ public sealed partial class TaskOperations(WebUiOptions options)
         return tasks.ChangeLabels(number, labels, null);
     }
 
+    /// <summary>
+    /// "Check again": runs the project's check of an environment for a task now (ADR 0170). A pass removes <c>verify-failed:&lt;env&gt;</c>
+    /// and sets <c>verified:&lt;env&gt;</c>; a failure stays failed with a new history line. Refused without a check command.
+    /// </summary>
+    public async Task<object> CheckAgainAsync(ProjectScope scope, string id, string? stage, CancellationToken ct)
+    {
+        var environment = stage?.Trim().ToLowerInvariant();
+        if (environment is not ("dev" or "prod"))
+        {
+            throw new ArgumentException("stage is \"dev\" or \"prod\".");
+        }
+
+        var tasks = Local(scope);
+        if (!LocalTaskService.TryParseNumber(id, out var number) || tasks.Get(number) is null)
+        {
+            throw new NotFoundException($"There is no task {id}.");
+        }
+
+        var verify = scope.Settings.Read().Config.Verify;
+        if (verify.CheckFor(environment) is null)
+        {
+            throw new ConflictException($"This project has no verify.checkCommand for {environment}.");
+        }
+
+        var runner = new VerifyCheckRunner(tasks, verify, scope.Project.RepositoryFolder, n =>
+            Autopilot.Core.Pool.IntegrationService.StoredMerges(scope.Workspace, scope.Project.Key).LastOrDefault(m => m.WorkItemId == n.ToString(System.Globalization.CultureInfo.InvariantCulture))?.Commit);
+        var outcome = await runner.RunAsync(number, environment, ct).ConfigureAwait(false);
+        return new { passed = outcome.Passed, line = outcome.Line, labels = tasks.Get(number)!.Labels };
+    }
+
+    /// <summary>Puts the end of the output of a failed check on the red Verify chip of its environment (local tasks only).</summary>
+    public IReadOnlyList<PipelineStage> WithVerifyFailures(ProjectScope scope, string id, IReadOnlyList<PipelineStage> stages)
+    {
+        if (scope.LocalTasks is not { } tasks || !LocalTaskService.TryParseNumber(id, out var number))
+        {
+            return stages;
+        }
+
+        var failures = new Dictionary<string, string>();
+        foreach (var environment in new[] { "dev", "prod" })
+        {
+            if (stages.Any(s => s.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify && s.SubSteps.Any(c => c.State == DotState.Problem && string.Equals(c.Name, environment, StringComparison.OrdinalIgnoreCase)))
+                && VerifyCheckRunner.FailureText(tasks, number, environment) is { } text)
+            {
+                failures[environment] = text;
+            }
+        }
+
+        return failures.Count == 0 ? stages : PipelineLiveSteps.WithVerifyFailures(stages, failures);
+    }
+
     /// <summary>Moves a task or group under another task, or to the root (null). Cycles and unknown ids are rejected.</summary>
     public LocalTask SetParent(ProjectScope scope, int number, int? parentId)
     {

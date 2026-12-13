@@ -27,6 +27,18 @@ public sealed class PipelineShapeTests
     }
 
     [Fact]
+    public void A_failed_check_makes_the_Verify_chip_red_with_the_end_of_the_output_and_verified_wins_over_it()
+    {
+        var chips = PipelineLiveSteps.VerifyChips(["deployed:dev", "verify-failed:dev"], true, DevOnly);
+        Assert.Equal(["dev:problem"], chips.Select(c => $"{c.Name}:{c.State}"));
+
+        var stages = PipelineLiveSteps.WithVerifyFailures([new PipelineStage("Verify", null, chips, PipelineDisplaySteps.Verify)], new Dictionary<string, string> { ["dev"] = "Check dev failed (exit code 3).\nboom" });
+        Assert.Equal("Check dev failed (exit code 3).\nboom", Assert.Single(Assert.Single(stages).SubSteps).Note);
+
+        Assert.Equal(["dev:done"], PipelineLiveSteps.VerifyChips(["verify-failed:dev", PipelineSteps.VerifiedDev], false, DevOnly).Select(c => $"{c.Name}:{c.State}"));
+    }
+
+    [Fact]
     public void Spec_and_Verify_are_listed_only_when_the_pipeline_runs_them()
     {
         Assert.Equal(["intake", "build", "approve", "merge", "done"], None.VisibleSteps(specApplies: true));

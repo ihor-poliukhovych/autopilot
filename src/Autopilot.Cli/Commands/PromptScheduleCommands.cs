@@ -298,6 +298,7 @@ internal static class PromptScheduleCommands
             // ADR 0110, section 4: the released check runs on every tick, in our own code, with no agent run.
             await ReleasedCheckHost.RunAsync(context, target, force: false, ct).ConfigureAwait(false);
             await DeployedCheckHost.RunAsync(context, target, ct).ConfigureAwait(false);
+            await VerifyCheckHost.RunAsync(context, target, ct).ConfigureAwait(false);
             var store = new PromptScheduleStore(workspace, project.Key);
             var source = context.ScheduleEvents ?? new WorkspaceScheduleEventSource(workspace, project.Key);
             if (new ScheduleTicker(store, null, source).Due().Count == 0)
