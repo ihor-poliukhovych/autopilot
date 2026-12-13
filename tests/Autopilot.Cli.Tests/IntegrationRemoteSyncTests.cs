@@ -129,6 +129,11 @@ public sealed class IntegrationRemoteSyncTests : IDisposable
         var hook = Path.Combine(bare, "hooks", "pre-receive");
         Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
         await File.WriteAllTextAsync(hook, "#!/bin/sh\necho refused-by-test >&2\nexit 1\n");
+        if (!OperatingSystem.IsWindows())
+        {
+            // Git runs a hook only when it is executable; on Windows it runs it through sh anyway.
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
         await TaskBranchAsync(repo, "autopilot/9", "src/nine.cs");
         await TaskBranchAsync(repo, "autopilot/10", "src/ten.cs");
 

@@ -160,7 +160,14 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             }
             finally
             {
-                process.StandardInput.Close();
+                try
+                {
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                    // Closing flushes what is left; if the process is already gone the pipe is broken (seen on macOS).
+                }
             }
 
             Task exit = process.WaitForExitAsync(linked.Token);

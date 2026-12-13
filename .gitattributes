@@ -2,3 +2,4 @@
 *.yml text eol=lf
 docs/adr/README.md merge=union
 DECISIONS.md merge=union
+.github/ci/* text eol=lf

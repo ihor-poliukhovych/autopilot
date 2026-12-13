@@ -7,7 +7,7 @@ using Autopilot.Core.Prompts;
 namespace Autopilot.Core.Tests.PromptBudgets;
 
 /// <summary>
-/// Each role prompt has a size budget in prompt-budget.json (UTF-8 bytes). A prompt that grows past its budget
+/// Each role prompt has a size budget in prompt-budget.json (UTF-8 bytes, line ends counted as one byte: a Windows checkout turns them into two). A prompt that grows past its budget
 /// fails the test until the budget file is updated in the same pull request.
 /// </summary>
 public sealed class PromptBudgetTests
@@ -54,7 +54,7 @@ public sealed class PromptBudgetTests
     {
         var budget = LoadBudget();
         var failures = AllPrompts()
-            .Select(p => Check(p.Name, Encoding.UTF8.GetByteCount(p.Prompt), budget))
+            .Select(p => Check(p.Name, Encoding.UTF8.GetByteCount(p.Prompt.Replace("\r\n", "\n", StringComparison.Ordinal)), budget))
             .Where(m => m is not null)
             .ToList();
 
