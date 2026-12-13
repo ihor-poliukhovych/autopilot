@@ -42,6 +42,36 @@ public sealed class PoolUnattendedWebTests
     }
 
     [Fact]
+    public async Task Settings_deployed_lists_each_configured_environment_with_its_last_read()
+    {
+        await using var ui = await WithProjectAsync();
+        var url = "/api/projects/demo/settings/deployed";
+
+        var (_, none) = await ui.GetAsync(url);
+        Assert.Empty(none.EnumerateArray());
+
+        var data = ui.Workspace.ProjectFolder("demo");
+        var config = Autopilot.Core.Config.ConfigLoader.Load(ui.RepoFolder, data);
+        Autopilot.Core.Config.ConfigLoader.Save(config with
+        {
+            Verify = config.Verify with
+            {
+                Environments = ["dev", "prod"],
+                DeployedCommitCommand = new Dictionary<string, IReadOnlyList<string>> { ["dev"] = ["cmd", "dev"], ["prod"] = ["cmd", "prod"] },
+            },
+        }, ui.RepoFolder, data);
+        new Autopilot.Core.Tasks.DeployedReadStore(Path.Combine(data, "deployed-commits.json"))
+            .Save(new Autopilot.Core.Tasks.DeployedRead("dev", "abc1234def5678", new DateTimeOffset(2026, 12, 13, 10, 15, 0, TimeSpan.Zero)));
+
+        var (status, rows) = await ui.GetAsync(url);
+        Assert.Equal(HttpStatusCode.OK, status);
+        var list = rows.EnumerateArray().ToList();
+        Assert.Equal(["dev", "prod"], list.Select(r => r.GetProperty("environment").GetString()));
+        Assert.Equal("abc1234", list[0].GetProperty("shortCommit").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, list[1].GetProperty("commit").ValueKind);
+    }
+
+    [Fact]
     public async Task A_project_without_an_override_row_gets_its_autopilot_json_defaults_with_source_project()
     {
         await using var ui = await WithProjectAsync();

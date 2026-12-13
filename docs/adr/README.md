@@ -179,6 +179,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0166](0166-depends-on-labels-on-the-copy-of-a-tracker-item-are-honoured-and-survive-sync.md) | depends-on labels on the copy of a tracker item are honoured by the pool and survive sync | accepted | 2026-12-13 |
 | [0167](0167-the-first-pipeline-step-is-triage-with-no-sub-step-and-keeps-the-id-intake.md) | The first pipeline step is Triage, with no sub-step, and keeps the id intake | accepted | 2026-12-13 |
 | [0168](0168-a-gate-check-runs-between-its-start-and-its-result-and-red-commit-txt-belongs-to-one-attempt.md) | A gate check runs between its start and its result, and red-commit.txt belongs to one attempt | accepted | 2026-12-13 |
+| [0169](0169-the-deployed-check-reads-the-commit-an-environment-runs-through-the-projects-command.md) | The deployed check reads the commit an environment runs through the project's command | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025

@@ -117,7 +117,7 @@ public static class PipelineLiveSteps
     /// implies <c>verified:dev</c>); running, which means it needs a person, when it is that sub-step's turn and
     /// <paramref name="due"/> says Verify is waiting for a person; otherwise waiting.
     /// </summary>
-    public static List<PipelineSubStep> VerifyChips(IReadOnlyList<string>? labels, bool due, PipelineShape? shape = null)
+    public static List<PipelineSubStep> VerifyChips(IReadOnlyList<string>? labels, bool due, PipelineShape? shape = null, IReadOnlyList<Autopilot.Core.Tasks.TaskHistoryEntry>? history = null)
     {
         shape ??= PipelineShape.Legacy;
         bool Has(string l) => (labels ?? []).Any(x => string.Equals(x.Trim(), l, StringComparison.OrdinalIgnoreCase));
@@ -126,8 +126,22 @@ public static class PipelineLiveSteps
         var names = PipelineDisplaySteps.Find(Verify)!.SubSteps;
         // Only the environments the project verifies get a chip; prod waits for dev only when dev is verified too.
         var chips = new List<PipelineSubStep>();
-        if (shape.Dev) chips.Add(new PipelineSubStep(names[0].Name, dev ? DotState.Done : due ? DotState.Current : DotState.Pending));
-        if (shape.Prod) chips.Add(new PipelineSubStep(names[1].Name, prod ? DotState.Done : due && (dev || !shape.Dev) ? DotState.Current : DotState.Pending));
+        // ADR 0169: a deployed:<env> label (set by the deployed check) says "deployed" on that environment's chip until it is verified.
+        // The note is "deployed <short commit>" and the time is when the deployed line was recorded (the commit is the entry's detail).
+        (string? Note, string? Time) Deployed(string env, bool verified)
+        {
+            if (verified || !Has("deployed:" + env)) return (null, null);
+            var entry = (history ?? []).Where(e => e.Kind == "deployed" && e.Summary.StartsWith($"Deployed on {env} ", StringComparison.Ordinal)).OrderBy(e => e.CreatedAt).LastOrDefault();
+            if (entry is null) return ("deployed", null);
+            var commit = entry.Detail ?? string.Empty;
+            var note = commit.Length == 0 ? "deployed" : "deployed " + commit[..Math.Min(7, commit.Length)];
+            return (note, entry.CreatedAt.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        var devDeployed = Deployed("dev", dev);
+        var prodDeployed = Deployed("prod", prod);
+        if (shape.Dev) chips.Add(new PipelineSubStep(names[0].Name, dev ? DotState.Done : due ? DotState.Current : DotState.Pending, Time: devDeployed.Time, Note: devDeployed.Note));
+        if (shape.Prod) chips.Add(new PipelineSubStep(names[1].Name, prod ? DotState.Done : due && (dev || !shape.Dev) ? DotState.Current : DotState.Pending, Time: prodDeployed.Time, Note: prodDeployed.Note));
         return chips;
     }
 
@@ -138,7 +152,7 @@ public static class PipelineLiveSteps
     /// listed when <paramref name="labels"/> are given: its two chips read the verified labels, and the card holds them.
     /// </summary>
     public static IReadOnlyList<PipelineStage> StagesOf(IReadOnlyList<AgentRunRecord> runs, PoolSlot? slot, IReadOnlyList<string>? labels = null, bool verifyDue = false, PipelineShape? shape = null, bool byPool = false, bool? specApplies = null,
-        IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? gateChecks = null, IReadOnlySet<string>? gateRunning = null)
+        IReadOnlyDictionary<string, Autopilot.Core.Facts.GateCheckResult>? gateChecks = null, IReadOnlySet<string>? gateRunning = null, IReadOnlyList<Autopilot.Core.Tasks.TaskHistoryEntry>? history = null)
     {
         shape ??= PipelineShape.Legacy;
         // Test-first when the pipeline is full and Red test was not skipped, or when a Red test ran anyway.
@@ -331,7 +345,7 @@ public static class PipelineLiveSteps
             chips[Merge].RemoveAll(c => Base(c.Name) == once && !ReferenceEquals(c, latest));
         }
 
-        chips[Verify].AddRange(VerifyChips(labels, verifyDue, shape));
+        chips[Verify].AddRange(VerifyChips(labels, verifyDue, shape, history));
 
         // A task triaged again keeps one Triage chip, the latest one: the earlier triages stay in the log.
         var triageChips = chips[Intake];
