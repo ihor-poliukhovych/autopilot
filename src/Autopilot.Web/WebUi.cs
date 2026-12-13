@@ -68,6 +68,7 @@ public static class WebUi
         builder.Services.AddSingleton<ModelOperations>();
         builder.Services.AddSingleton<NotificationOperations>();
         builder.Services.AddSingleton<IntakeOperations>();
+        builder.Services.AddSingleton<AdoIntakeOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<SignInOperations>();
         builder.Services.AddSingleton<RunOperations>();

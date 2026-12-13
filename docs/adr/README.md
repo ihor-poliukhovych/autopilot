@@ -181,6 +181,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0168](0168-a-gate-check-runs-between-its-start-and-its-result-and-red-commit-txt-belongs-to-one-attempt.md) | A gate check runs between its start and its result, and red-commit.txt belongs to one attempt | accepted | 2026-12-13 |
 | [0169](0169-the-deployed-check-reads-the-commit-an-environment-runs-through-the-projects-command.md) | The deployed check reads the commit an environment runs through the project's command | accepted | 2026-12-13 |
 | [0170](0170-autopilot-runs-the-project-check-after-deploy-and-never-deploys.md) | Autopilot runs the project's check after a deploy and never deploys | accepted | 2026-12-13 |
+| [0175](0175-the-azure-devops-intake-is-a-built-in-automation.md) | The Azure DevOps intake is a built-in automation | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 | [0174](0174-a-project-can-give-its-agents-mcp-servers-from-its-mcp-json-with-tools-allowed-per-step.md) | A project can give its agents MCP servers from its .mcp.json, with tools allowed per step | accepted | 2026-12-13 |
 

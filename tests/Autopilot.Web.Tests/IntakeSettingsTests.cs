@@ -179,6 +179,64 @@ public sealed class IntakeSettingsTests
         }
     }
 
+    private const string AdoUrl = "/api/projects/demo/intake-ado";
+
+    [Fact]
+    public async Task The_azure_devops_intake_is_off_by_default_with_no_automation_and_always_sends_the_auto_queue_choices()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (status, view) = await ui.GetAsync(AdoUrl);
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.False(view.GetProperty("enabled").GetBoolean());
+        Assert.Equal(30, view.GetProperty("intervalMinutes").GetInt32());
+        Assert.Equal("master", view.GetProperty("autoQueue").GetString());
+        Assert.Equal(3, view.GetProperty("autoQueueChoices").GetArrayLength());
+        Assert.Null(new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get("ado-intake"));
+        Assert.Empty(ui.Scheduler.Jobs);
+    }
+
+    [Fact]
+    public async Task Switching_the_azure_devops_intake_on_creates_the_automation_and_its_job_and_off_removes_both()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        await ui.SendAsync(HttpMethod.Put, AdoUrl, new { enabled = true, intervalMinutes = 15, autoQueue = "agent-ready" });
+
+        var schedule = new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get("ado-intake")!;
+        Assert.Equal(Autopilot.Core.Scheduling.ScheduleKinds.AdoIntake, schedule.Kind);
+        Assert.Equal(15, schedule.EveryMinutes);
+        Assert.Equal(15, Assert.Single(ui.Scheduler.Jobs.Values).EveryMinutes);
+        var file = new ProjectSettingsService(ui.RepoFolder, ui.Workspace.ProjectFolder("demo")).Read().Config;
+        Assert.Equal("agent-ready", file.Intake.AzureDevOps.AutoQueue);
+
+        var (bad, _) = await ui.SendAsync(HttpMethod.Put, AdoUrl, new { intervalMinutes = 2 });
+        Assert.NotEqual(HttpStatusCode.OK, bad);
+
+        await ui.SendAsync(HttpMethod.Put, AdoUrl, new { enabled = false });
+
+        Assert.Empty(ui.Scheduler.Jobs);
+        Assert.Null(new Autopilot.Core.Scheduling.PromptScheduleStore(ui.Workspace, "demo").Get("ado-intake"));
+    }
+
+    [Fact]
+    public async Task Azure_devops_check_now_starts_the_automation_and_is_refused_while_off()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var (off, _) = await ui.SendAsync(HttpMethod.Post, AdoUrl + "/check");
+        Assert.NotEqual(HttpStatusCode.OK, off);
+        await ui.SendAsync(HttpMethod.Put, AdoUrl, new { enabled = true });
+
+        var (status, _) = await ui.SendAsync(HttpMethod.Post, AdoUrl + "/check");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Contains("ado-intake", Assert.Single(ui.Launcher.Launched).Arguments);
+    }
+
     [Fact]
     public async Task Check_now_while_off_is_refused()
     {

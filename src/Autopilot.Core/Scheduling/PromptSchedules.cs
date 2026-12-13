@@ -137,6 +137,12 @@ public static class ScheduleKinds
     /// <summary>The id of the one schedule of that kind in a project.</summary>
     public const string GithubIntakeId = "github-intake";
 
+    /// <summary>The Azure DevOps intake: import the query, triage, a pool decision and a summary per run (ADR 0175).</summary>
+    public const string AdoIntake = "ado-intake";
+
+    /// <summary>The id of the one schedule of that kind in a project.</summary>
+    public const string AdoIntakeId = "ado-intake";
+
     /// <summary>The write-back to the source of a task (ADR 0110): comment and close the GitHub issue, comment and move the Azure DevOps item, from the rules of <c>sync.writeBack</c>.</summary>
     public const string SourceWriteBack = "source-writeback";
 
@@ -147,7 +153,7 @@ public static class ScheduleKinds
 
     public const int MaxEveryMinutes = 1440;
 
-    public static IReadOnlyList<string> All { get; } = [GithubIntake, SourceWriteBack];
+    public static IReadOnlyList<string> All { get; } = [GithubIntake, SourceWriteBack, AdoIntake];
 }
 
 /// <summary>The states of a run of a prompt schedule.</summary>

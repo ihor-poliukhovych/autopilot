@@ -6,6 +6,27 @@ namespace Autopilot.Core.Config;
 public sealed record IntakeConfig
 {
     public GithubIntakeConfig Github { get; init; } = new();
+
+    public AzureDevOpsIntakeConfig AzureDevOps { get; init; } = new();
+}
+
+/// <summary>
+/// <c>intake.azureDevOps</c>: for a project whose tasks come from Azure DevOps, the work items of its query are imported,
+/// triaged and offered to the pool on a schedule (ADR 0175). Off by default. The query is the project's own
+/// (<c>modules.workItems</c>); the intake reads Azure DevOps only through the existing import.
+/// </summary>
+public sealed record AzureDevOpsIntakeConfig
+{
+    public bool Enabled { get; init; }
+
+    public int IntervalMinutes { get; init; } = GithubIntakeConfig.DefaultIntervalMinutes;
+
+    /// <summary>As <see cref="GithubIntakeConfig.AutoQueue"/> (ADR 0116): null (the key is absent) behaves as <c>master</c>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AutoQueue { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string EffectiveAutoQueue => AutoQueue ?? IntakeAutoQueue.Master;
 }
 
 /// <summary>
