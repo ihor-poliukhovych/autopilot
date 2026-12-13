@@ -234,7 +234,7 @@ public sealed partial class AutopilotPipeline
         // With two sign-ins a limit message alone does not say which one was out; the job log names it.
         if (result.SignIn is { } usedSignIn)
         {
-            Write($"{id}: the {roleName} run used the Claude sign-in \"{usedSignIn}\"");
+            Write(Jobs.JobLogLines.SignIn(id, roleName, usedSignIn));
         }
 
         await AppendRunLogAsync(runFolder, number, role, result, ct).ConfigureAwait(false);
