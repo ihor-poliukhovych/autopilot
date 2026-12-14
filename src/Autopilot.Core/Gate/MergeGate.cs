@@ -386,9 +386,13 @@ public static class MergeGate
         return new TaskSizeLimits(limits.MaxFilesChanged, limits.MaxSourceLinesChanged, limits.Multiplier);
     }
 
+    // Stylesheets and their preprocessor sources: nothing a test could check.
+    private static readonly string[] StyleExtensions = [".css", ".scss", ".sass", ".less"];
+
     private static bool IsCssOrDoc(string path, IReadOnlyList<string> docPaths)
     {
-        return GlobMatcher.Normalize(path).EndsWith(".css", StringComparison.OrdinalIgnoreCase)
+        var normalized = GlobMatcher.Normalize(path);
+        return StyleExtensions.Any(e => normalized.EndsWith(e, StringComparison.OrdinalIgnoreCase))
             || GlobMatcher.IsMatch(path, docPaths);
     }
 
