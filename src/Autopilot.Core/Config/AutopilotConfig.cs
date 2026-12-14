@@ -139,6 +139,10 @@ public sealed record AutopilotConfig
         "**/*Security*/**", "**/*Security*.cs",
         "**/appsettings*.json", "**/*.csproj", "**/Directory.Build.*", "**/Directory.Packages.props",
         "**/*.props", "**/*.targets",
+        // Files that dotnet, NuGet, MSBuild or the test runners read by themselves: package sources, the SDK version,
+        // response files (more build arguments), test settings and local tools.
+        "**/nuget.config", "**/global.json", "**/*.rsp", "**/*.runsettings", "**/xunit.runner.json", "**/testconfig.json",
+        "**/.config/dotnet-tools.json",
     ];
 
     /// <summary>

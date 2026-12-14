@@ -8,7 +8,7 @@ public static class GoalCheckPolicy
 {
     /// <summary>
     /// Allowed when the shell policy of the implementer role allows it: a project command exactly as configured, or a command
-    /// of the role's allowed list, with no chaining, redirection, substitution, variables or quotes.
+    /// of the role's allowed list, with no chaining, redirection, substitution, variables, quotes or escapes.
     /// </summary>
     public static PolicyDecision Evaluate(AutopilotConfig config, string command)
     {
