@@ -514,6 +514,42 @@ public class MergeGateTests
         Assert.DoesNotContain("evidence.test-change", Rules(decision));
     }
 
+    [Theory]
+    [InlineData("scss")]
+    [InlineData("sass")]
+    [InlineData("less")]
+    public void Stylesheet_only_change_needs_no_test_change(string extension)
+    {
+        var decision = Run(Clean([Source($"src/App/styles/site.{extension}"), Source($"src/App/styles/panel.{extension.ToUpperInvariant()}")]));
+
+        Assert.DoesNotContain("evidence.test-change", Rules(decision));
+    }
+
+    [Theory]
+    [InlineData("scss")]
+    [InlineData("sass")]
+    [InlineData("less")]
+    public void Stylesheet_rename_to_a_stylesheet_needs_no_test_change(string extension)
+    {
+        var rename = new FileChange($"src/App/styles/site.{extension}", FileChangeKind.Renamed, 0, 0, OldPath: "src/App/styles/old.css");
+
+        Assert.DoesNotContain("evidence.test-change", Rules(Run(Clean([rename]))));
+    }
+
+    [Fact]
+    public void Code_renamed_to_a_stylesheet_still_needs_a_test_change()
+    {
+        var rename = new FileChange("src/App/styles/site.scss", FileChangeKind.Renamed, 0, 0, OldPath: "src/App/Service.cs");
+
+        Single(Run(Clean([rename])), "evidence.test-change");
+    }
+
+    [Fact]
+    public void Code_next_to_a_stylesheet_in_scss_still_needs_a_test_change()
+    {
+        Single(Run(Clean([Source(), Source("src/App/styles/site.scss")])), "evidence.test-change");
+    }
+
     [Fact]
     public void Doc_only_change_also_mixed_with_css_needs_no_test_change()
     {
