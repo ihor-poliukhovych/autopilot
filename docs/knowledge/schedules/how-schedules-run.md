@@ -102,6 +102,21 @@ limit).
   switch it on and check it with Run now.
 - Expected cost: $0.2-0.4 a run.
 
+## Comments on closed issues
+
+The automation `closed-issue-comments` ("Closed issue comments") reads new comments on recently closed GitHub issues once a
+day and files a labelled issue for each comment that reports something new; the GitHub intake then imports it as a task.
+It is a prompt, not intake code: comments that need a person's judgment (a new bug, a correction, thanks) are sorted by the
+agent. Its prompt is `docs/schedules/closed-issue-comments.md`.
+
+- It uses only its own extra commands (`--allow-command`, ADR 0171): `gh search issues` and `gh issue list` on this
+  repository, `gh issue view`, and `gh api repos/<owner>/<repo>/issues --input closed-issue-comment.json` to create an issue.
+  It never comments on, reopens or closes an issue.
+- The first line of each filed issue links the comment; the comment id in that link is how the next run skips it.
+- Shell arguments may not contain `:`, so the recent closed issues come from `gh search issues --sort updated`, not from a
+  `sort:` search qualifier.
+- Expected cost: under $0.1 a run.
+
 ## GitHub intake (built-in, #891)
 
 The GitHub issue intake is a built-in automation (`github-intake`), not a prompt: it runs Autopilot's own code every
