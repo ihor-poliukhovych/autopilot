@@ -91,6 +91,9 @@ public sealed record DoctorOptions
     /// <summary>Reads the open issues for the intake label check. Null skips the check.</summary>
     public Autopilot.Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
 
+    /// <summary>Reads the review rules of the GitHub base branch. Null skips the check.</summary>
+    public Autopilot.Core.Intake.IGitHubBranchRulesReader? BranchRulesReader { get; init; }
+
     /// <summary>Where doctor looks for the <c>sandbox.runAs</c> credential. Null uses Windows Credential Manager.</summary>
     public Autopilot.Core.Process.ICredentialStore? CredentialStore { get; init; }
 }
@@ -135,6 +138,7 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
                 ProjectKey = target.Project?.Key,
+                BranchRulesReader = context.BranchRulesReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.GhCliBranchRulesReader() : null),
                 IssueReader = context.IssueReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.DefaultIssueReader() : null),
                 CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
                     ? [.. new Autopilot.Core.Scheduling.PromptScheduleStore(scheduleWorkspace, scheduled.Key).List()
@@ -187,6 +191,38 @@ public static partial class DoctorCommand
         catch (Autopilot.Core.Intake.IntakeReadException ex)
         {
             return new CheckResult(CheckStatus.Skip, name, ex.Message);
+        }
+    }
+
+    /// <summary>Name of the doctor line about the review rule of the GitHub base branch.</summary>
+    public const string GitHubBaseReviewCheckName = "github base branch review";
+
+    /// <summary>
+    /// OK when a ruleset or classic protection requires at least one approving review before a merge into the base branch,
+    /// WARN when none does, SKIP when gh cannot read the rules. Null (no line) when the remote is not GitHub. Reads only.
+    /// </summary>
+    public static async Task<CheckResult?> GitHubBaseReviewCheckAsync(string? remoteUrl, string baseBranch, Autopilot.Core.Intake.IGitHubBranchRulesReader reader, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (string.IsNullOrWhiteSpace(remoteUrl)
+            || Autopilot.Core.Analysis.RemoteUrl.Parse("remote", remoteUrl) is not { Kind: Autopilot.Core.Analysis.RemoteUrl.GitHub, Project: { } owner, Repository: { } repo })
+        {
+            return null;
+        }
+
+        const string name = GitHubBaseReviewCheckName;
+        try
+        {
+            var approvals = await reader.RequiredApprovalsAsync(owner, repo, baseBranch, ct).ConfigureAwait(false);
+            return approvals >= 1
+                ? new CheckResult(CheckStatus.Ok, name, $"{baseBranch} of {owner}/{repo} requires {approvals} approving review(s) before a merge")
+                : new CheckResult(CheckStatus.Warn, name,
+                    $"no rule of {baseBranch} in {owner}/{repo} requires an approving review, so a merge into {baseBranch} needs no person",
+                    $"On GitHub open Settings > Rules > Rulesets > New branch ruleset, target the branch {baseBranch}, tick 'Require a pull request before merging' and set 'Required approvals' to at least 1. Doctor only reads; it never changes branch protection.");
+        }
+        catch (Exception ex) when (ex is Autopilot.Core.Intake.IntakeReadException or System.Text.Json.JsonException)
+        {
+            return new CheckResult(CheckStatus.Skip, name, $"the rules of {baseBranch} could not be read: {ex.Message}");
         }
     }
 
@@ -378,6 +414,15 @@ public static partial class DoctorCommand
                         $"{config.BaseBranch} is {resolution.Behind} commits behind {config.Remote}/{config.BaseBranch} and has {resolution.Ahead} commit(s) of its own; runs use the local {config.BaseBranch} ({Short(baseBranch.Commit)})",
                         $"Push the local commits or merge {config.Remote}/{config.BaseBranch} into {config.BaseBranch}, so the base contains the newer code.")).ConfigureAwait(false);
                 }
+            }
+        }
+
+        if (config is not null && isRepoRoot && options.BranchRulesReader is { } rulesReader)
+        {
+            var remoteUrl = await (options.GitConfigReader ?? ReadGitConfigAsync)(projectRoot, $"remote.{config.Remote}.url", ct).ConfigureAwait(false);
+            if (await GitHubBaseReviewCheckAsync(remoteUrl, config.BaseBranch, rulesReader, ct).ConfigureAwait(false) is { } reviewCheck)
+            {
+                await Report(reviewCheck).ConfigureAwait(false);
             }
         }
 
