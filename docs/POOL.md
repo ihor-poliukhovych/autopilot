@@ -515,7 +515,7 @@ starts the run; Cancel adds nothing. In Autopilot mode no dialog is shown: the g
 A `depends-on:N` label is honoured for tracker tasks too (ADR 0166). A person puts it on the local copy of the tracker item
 (`autopilot task label`), with N the tracker id the pool uses; the pool reads it from the copy found by the item's external id and waits,
 parks with `DependencyParked` and comes back as for a local task. A tracker sync keeps the `depends-on:` labels of a copy; its other
-labels follow the tracker. The tracker's own dependency links (Predecessor, "blocked by") are not read.
+labels follow the tracker and the next import removes them, so any other label is added as a tag in the tracker. `autopilot task label` on a tracker copy says so, says that N in `depends-on:N` is the tracker id (the work item id), not the Autopilot task number, and warns when no imported task has that tracker id. When triage asks whether a tracker item should wait for another, its question names the exact tag, for example "add the tag `depends-on:15360` to the work item". The tracker's own dependency links (Predecessor, "blocked by") are not read.
 
 Triage and investigate read the branch the task will be built on, fetched fresh: the branch of its release (the `release:<name>` label, else the iteration), else the base branch (the integration branch while one is in use). `autopilot run` builds every task on the base branch, so it reads that one. The stored result names the branch and commit read (`readBranch`, `readCommit`).
 
