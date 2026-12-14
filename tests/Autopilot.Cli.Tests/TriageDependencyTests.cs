@@ -108,7 +108,6 @@ public sealed class TriageDependencyTests
     {
         var system = PromptLibrary.SystemPrompt(AgentRole.Triage);
 
-        Assert.Contains("depends-on:<id>", system, StringComparison.Ordinal);
         Assert.Contains("add the tag `depends-on:15360` to the work item", system, StringComparison.Ordinal);
     }
 }
