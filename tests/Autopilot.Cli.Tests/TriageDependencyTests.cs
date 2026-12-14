@@ -102,4 +102,13 @@ public sealed class TriageDependencyTests
         Assert.Contains("do not ask a question", system, StringComparison.Ordinal);
         Assert.Contains("A dependency that is not declared stays a question", system, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void The_triage_instruction_says_to_name_the_exact_depends_on_tag_with_the_tracker_id()
+    {
+        var system = PromptLibrary.SystemPrompt(AgentRole.Triage);
+
+        Assert.Contains("depends-on:<id>", system, StringComparison.Ordinal);
+        Assert.Contains("add the tag `depends-on:15360` to the work item", system, StringComparison.Ordinal);
+    }
 }

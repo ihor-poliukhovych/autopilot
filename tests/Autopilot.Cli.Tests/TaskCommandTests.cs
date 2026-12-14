@@ -590,6 +590,50 @@ public sealed class TaskCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Label_on_a_tracker_task_warns_that_the_next_import_removes_a_label_other_than_depends_on()
+    {
+        using var repo = await AddProjectAsync();
+        Tasks().Import(new Autopilot.Core.Tasks.TaskImport("15360", "From the tracker", "", [], false));
+
+        var result = await RunAsync("task", "label", "1", "--add", "ui", "--project", "demo");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Contains("'ui' follows the tracker", result.Err);
+        Assert.Contains("next import removes it", result.Err);
+        Assert.Contains("tag in the tracker", result.Err);
+    }
+
+    [Fact]
+    public async Task Depends_on_label_on_a_tracker_task_says_the_id_is_the_tracker_id_and_checks_it_exists()
+    {
+        using var repo = await AddProjectAsync();
+        Tasks().Import(new Autopilot.Core.Tasks.TaskImport("15360", "Waits", "", [], false));
+        Tasks().Import(new Autopilot.Core.Tasks.TaskImport("15361", "Base", "", [], false));
+
+        var known = await RunAsync("task", "label", "1", "--add", "depends-on:15361", "--project", "demo");
+        var unknown = await RunAsync("task", "label", "1", "--add", "depends-on:99999", "--project", "demo");
+
+        Assert.Contains("15361 is the tracker id", known.Err);
+        Assert.DoesNotContain("no imported task", known.Err);
+        Assert.DoesNotContain("follows the tracker", known.Err);
+        Assert.Contains("99999 is the tracker id", unknown.Err);
+        Assert.Contains("no imported task has the tracker id 99999", unknown.Err);
+        Assert.Contains("depends-on:15361", Tasks().Get(1)!.Labels);
+    }
+
+    [Fact]
+    public async Task Label_on_a_local_task_prints_no_tracker_warning()
+    {
+        using var repo = await AddProjectAsync();
+        Assert.Equal(0, (await RunAsync("task", "add", "Local", "--project", "demo")).Exit);
+
+        var result = await RunAsync("task", "label", "1", "--add", "ui,depends-on:2", "--project", "demo");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Equal("", result.Err);
+    }
+
+    [Fact]
     public async Task Errors_are_readable()
     {
         using var repo = await AddProjectAsync();

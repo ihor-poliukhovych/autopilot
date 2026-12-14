@@ -3,6 +3,7 @@ using System.Text.Json;
 using Autopilot.Core.Config;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Cli.Commands;
@@ -733,11 +734,43 @@ public static class TaskCommand
                 throw new UsageException("Give --add and/or --remove.");
             }
 
-            var labels = Service(options, parse).ChangeLabels(number, toAdd, toRemove);
+            var service = Service(options, parse);
+            foreach (var warning in TrackerLabelWarnings(service, number, toAdd))
+            {
+                await context.Error.WriteLineAsync(warning).ConfigureAwait(false);
+            }
+
+            var labels = service.ChangeLabels(number, toAdd, toRemove);
             await Print(context, parse.GetValue(json) ? JsonSerializer.Serialize(labels, Json) : $"Task {number} labels: {(labels.Count == 0 ? "(none)" : string.Join(", ", labels))}").ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return command;
+    }
+
+    // A copy of a tracker task (it has an external id) keeps only depends-on labels through a sync; the tracker owns the rest.
+    // The label is still added (the pool reads depends-on), but a person is told what the next import does to it.
+    private static IEnumerable<string> TrackerLabelWarnings(LocalTaskService service, int number, string[]? added)
+    {
+        if (service.Get(number) is not { ExternalId: not null } task)
+        {
+            yield break;
+        }
+
+        foreach (var label in (added ?? []).SelectMany(a => a.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)))
+        {
+            if (!label.StartsWith(DependencyLinks.LabelPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                yield return $"Warning: task {number} is a copy of tracker item {task.ExternalId}. The label '{label}' follows the tracker and the next import removes it. Add it as a tag in the tracker instead.";
+                continue;
+            }
+
+            var id = label[DependencyLinks.LabelPrefix.Length..].Trim();
+            yield return $"Note: in '{label}' the id {id} is the tracker id (the work item id), not an Autopilot task number.";
+            if (service.FindByExternalId(id) is null)
+            {
+                yield return $"Warning: no imported task has the tracker id {id}, so the pool cannot wait for it.";
+            }
+        }
     }
 
     private static bool HasTaskFiles(string dataFolder) =>
