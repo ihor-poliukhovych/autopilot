@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
@@ -20,7 +21,7 @@ public interface IGateFactsCollector
 /// Builds and tests the base commit and the branch commit in fresh worktrees of their own (never the
 /// agent's worktree, which may hold files the agent did not commit) and reads the diff from git.
 /// </summary>
-public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, string worktreeRoot) : IGateFactsCollector
+public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig config, string worktreeRoot) : IGateFactsCollector
 {
     private const int MaxLogCharsPerStep = 20_000;
 
@@ -118,6 +119,9 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             TestCountsKnown: before.Counts.Found && after.Counts.Found)
         {
             TestsCutOff = cutOff,
+            CountsNotComparable = DiffDependent
+                ? "the test command picks its projects from the diff, so the base and the branch tested different project sets"
+                : null,
             Waited = before.Waited,
             WaitStarted = before.WaitStarted,
             TestNamesBefore = before.TestNames,
@@ -126,8 +130,8 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
             FailedTestsBefore = before.Counts.FailedNames,
             FailedTestsAfter = after.Counts.FailedNames,
             // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.
-            AddedTests = cutOff ? null : Without(after.TestNames, before.TestNames),
-            RemovedTests = cutOff ? null : Without(before.TestNames, after.TestNames),
+            AddedTests = cutOff || DiffDependent ? null : Without(after.TestNames, before.TestNames),
+            RemovedTests = cutOff || DiffDependent ? null : Without(before.TestNames, after.TestNames),
             NewTestsOnBase = newTestsOnBase,
             FlakyTests = after.FlakyTests ?? [],
             UncoveredProjects = after.Plan?.UncoveredProjects ?? [],
@@ -363,6 +367,18 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
+    /// <summary>
+    /// True when the project's own test command picks its projects from the diff (<c>nx affected</c>, a turbo <c>...[ref]</c> filter,
+    /// <c>--changedSince</c>). Its result depends on more than the tree, so no result of it is cached or reused as a base, and the
+    /// test counts of the base and the branch are not compared (ADR 0176).
+    /// </summary>
+    public static bool IsDiffDependent(string testCommand) => DiffDependentCommand().IsMatch(testCommand);
+
+    [GeneratedRegex(@"\bnx\s+(affected\b|.*--affected\b)|--affected\b|\bturbo\b.*(\.\.\.\[|\[[^\]\s]+\]\.\.\.|--affected\b)|--changedSince\b|--onlyChanged\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex DiffDependentCommand();
+
+    private bool DiffDependent => IsDiffDependent(config.Commands.Test);
+
     // An affected run counts only some projects, so the projects are part of the key.
     private string TestKey(TestPlan? plan) =>
         plan is { BuildOnly: true } ? config.Commands.Test + " #build-only"
@@ -372,7 +388,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
     {
         var affected = plan is { IsAffected: true };
-        if (BaseCacheFolder is null)
+        if (BaseCacheFolder is null || DiffDependent)
         {
             return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
         }
@@ -465,7 +481,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// </summary>
     private async Task<CheckoutRun?> ReusedHeadAsync(string headCommit, StringBuilder log, CancellationToken ct)
     {
-        if (BaseCacheFolder is null)
+        if (BaseCacheFolder is null || DiffDependent)
         {
             return null;
         }
@@ -514,7 +530,7 @@ public sealed class GateFactsCollector(GitClient git, AutopilotConfig config, st
     /// </summary>
     private async Task StoreHeadAsync(string headCommit, CheckoutRun run, StringBuilder log, CancellationToken ct)
     {
-        if (BaseCacheFolder is null)
+        if (BaseCacheFolder is null || DiffDependent)
         {
             return;
         }

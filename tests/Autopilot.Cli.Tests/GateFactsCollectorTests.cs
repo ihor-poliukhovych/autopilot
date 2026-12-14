@@ -850,6 +850,58 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(3, input.Tests.TestCountBefore);
     }
 
+    private static string JunitOf(int count) =>
+        "<testsuites><testsuite tests=\"" + count + "\">" + string.Concat(Enumerable.Range(1, count).Select(i => $"<testcase name=\"t{i}\"/>")) + "</testsuite></testsuites>";
+
+    [Theory]
+    [InlineData("", true)]
+    [InlineData(" && echo nx affected --base=origin/main -t test", false)]
+    public async Task A_test_command_scoped_by_the_diff_is_not_compared_with_a_base_result_of_another_project_set(string suffix, bool rejected)
+    {
+        // Task A changes a shared library: its run tests 10 tests and its head result is stored as the base of the next task.
+        // Task B changes one app: the same command tests 3 tests. With a diff-dependent command the 10 is not a base for the 3.
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["fresh.template"] = JunitOf(10) });
+        var main = await repo.Git.GetCommitAsync("main");
+        using var cache = new TempFolder();
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("fresh.template") + " > junit.xml" + suffix } };
+        var collector = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache.Path };
+
+        await repo.GitAsync("checkout", "-q", "-b", "task-a");
+        repo.Write("src/lib.cs", "class Lib {}\n");
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "a");
+        await collector.CollectAsync("001", main, await repo.Git.GetCommitAsync("task-a"), NoEvidence, CancellationToken.None);
+        await repo.GitAsync("checkout", "-q", "main");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-ff", "-m", "merge a", "task-a");
+        var merged = await repo.Git.GetCommitAsync("main");
+
+        await repo.GitAsync("checkout", "-q", "-b", "task-b");
+        repo.Write("fresh.template", JunitOf(3));
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b");
+        var input = await collector.CollectAsync("002", merged, await repo.Git.GetCommitAsync("task-b"), NoEvidence, CancellationToken.None);
+        var decision = MergeGate.Evaluate(input, config);
+
+        Assert.Equal(rejected, decision.Findings.Any(f => f.RuleId == "tests.count"));
+        if (!rejected)
+        {
+            Assert.DoesNotContain("reused the cached result", input.Tests.Log, StringComparison.Ordinal);
+            Assert.Equal(3, input.Tests.TestCountAfter);
+            Assert.Contains(decision.Warnings, f => f.RuleId == "tests.count" && f.Message.Contains("not compared", StringComparison.Ordinal));
+        }
+    }
+
+    [Theory]
+    [InlineData("npx nx affected --base=origin/main -t test --parallel=3", true)]
+    [InlineData("npx nx run-many -t test --affected", true)]
+    [InlineData("turbo run test --filter=...[origin/main]", true)]
+    [InlineData("npx jest --changedSince=origin/main", true)]
+    [InlineData("npx nx run-many -t test --all", false)]
+    [InlineData("turbo run test", false)]
+    [InlineData("dotnet test", false)]
+    public void A_test_command_that_picks_its_projects_from_the_diff_is_recognised(string command, bool expected) =>
+        Assert.Equal(expected, GateFactsCollector.IsDiffDependent(command));
+
     private const string JunitThree = "<testsuites><testsuite tests=\"3\"><testcase name=\"a\"/><testcase name=\"b\"><skipped/></testcase><testcase name=\"c\"/></testsuite></testsuites>";
 
     [Fact]

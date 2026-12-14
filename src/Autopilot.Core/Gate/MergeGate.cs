@@ -190,7 +190,12 @@ public static class MergeGate
                 warnings.Add(new(BaseRedRule, $"{char.ToUpperInvariant(baseRed.Message[0])}{baseRed.Message[1..]}, so a regression in those tests cannot show. Commit {baseRed.Commit[..Math.Min(12, baseRed.Commit.Length)]}."));
             }
 
-            if (!tests.TestCountsKnown)
+            if (tests.CountsNotComparable is { } notComparable)
+            {
+                warnings.Add(new("tests.count",
+                    $"Test count not compared ({tests.TestCountBefore} on the base, {tests.TestCountAfter} on the branch): {notComparable}. See ADR 0176."));
+            }
+            else if (!tests.TestCountsKnown)
             {
                 warnings.Add(new("tests.count",
                     "test count unknown: no supported test report (TRX, JUnit XML, Jest/Vitest JSON) was found for the base or the branch run, so the count check was skipped. See the gate log and gate.testReport."));
