@@ -58,10 +58,7 @@ public sealed record PoolWaitCounts(int You, int OtherTask, int Slot, int Pool);
 public static partial class PoolWaiting
 {
     /// <summary>Categories a person always decides (pool.alwaysAsk can name them).</summary>
-    public static readonly IReadOnlySet<string> OwnerOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "contracts", "stored-data", "rules", "settings", "secrets", "paid",
-    };
+    public static readonly IReadOnlySet<string> OwnerOnly = new HashSet<string>(Autopilot.Core.Config.PoolCategories.All, StringComparer.OrdinalIgnoreCase);
 
     private const int QuestionLength = 80;
 

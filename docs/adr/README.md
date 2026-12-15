@@ -187,6 +187,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0184](0184-triage-record-local-re-triages-with-a-local-answer-and-writes-nothing-to-the-tracker.md) | `triage --record local` re-triages with a local answer and writes nothing to the tracker | accepted | 2026-12-15 |
 | [0176](0176-a-test-command-scoped-by-the-diff-is-not-cached-as-a-base-and-its-counts-are-not-compared.md) | A test command scoped by the diff is not cached as a base and its counts are not compared | superseded by 0185 | 2026-12-14 |
 | [0185](0185-a-test-command-scoped-by-the-diff-is-compared-in-the-projects-both-runs-tested.md) | A test command scoped by the diff is compared in the projects both runs tested | accepted | 2026-12-15 |
+| [0188](0188-the-stayhuman-default-is-every-category-triage-reserves.md) | The stayHuman default is every category triage reserves | accepted | 2026-12-15 |
 | [0175](0175-the-azure-devops-intake-is-a-built-in-automation.md) | The Azure DevOps intake is a built-in automation | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
 | [0174](0174-a-project-can-give-its-agents-mcp-servers-from-its-mcp-json-with-tools-allowed-per-step.md) | A project can give its agents MCP servers from its .mcp.json, with tools allowed per step | accepted | 2026-12-13 |

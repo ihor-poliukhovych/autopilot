@@ -80,7 +80,7 @@ Supported on Windows and macOS. Day-to-day testing is on Windows; see [docs/SAFE
 ## Autopilot mode
 
 A switch in the UI header, **off by default**. When it is on, the pool master answers the questions that
-normally wait for a person, except the categories in `pool.master.stayHuman` (default: secrets, paid). Each
+normally wait for a person, except the categories in `pool.master.stayHuman` (default: secrets, stored-data, contracts, paid, settings, rules). Each
 answer is listed with Undo. It never merges. Details: [docs/OVERVIEW.md](docs/OVERVIEW.md#autopilot-mode).
 
 ## More

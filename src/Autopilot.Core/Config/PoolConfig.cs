@@ -322,5 +322,5 @@ public static class PoolCategories
     public static IReadOnlyList<string> All { get; } = [Secrets, StoredData, Contracts, Paid, Settings, Rules];
 
     /// <summary>Categories a person keeps in Autopilot mode unless the project says otherwise.</summary>
-    public static IReadOnlyList<string> DefaultStayHuman { get; } = [Secrets, Paid];
+    public static IReadOnlyList<string> DefaultStayHuman { get; } = [.. All];
 }

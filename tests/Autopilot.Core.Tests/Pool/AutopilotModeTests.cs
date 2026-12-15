@@ -75,7 +75,7 @@ public sealed class AutopilotModeTests : IDisposable
     {
         var master = new AutopilotConfig().Pool.Master;
         Assert.False(master.AnswerHumanQuestions);
-        Assert.Equal([PoolCategories.Secrets, PoolCategories.Paid], master.StayHuman);
+        Assert.Equal(["secrets", "stored-data", "contracts", "paid", "settings", "rules"], master.StayHuman);
     }
 
     [Fact]
@@ -83,7 +83,7 @@ public sealed class AutopilotModeTests : IDisposable
     {
         var config = ConfigLoader.Parse("""{ "pool": { "master": { "model": "sonnet", "maxDecisionsPerRun": 3 } } }""");
         Assert.False(config.Pool.Master.AnswerHumanQuestions);
-        Assert.Equal(["secrets", "paid"], config.Pool.Master.StayHuman);
+        Assert.Equal(["secrets", "stored-data", "contracts", "paid", "settings", "rules"], config.Pool.Master.StayHuman);
         Assert.Equal("sonnet", config.Pool.Master.Model);
     }
 
@@ -201,9 +201,23 @@ public sealed class AutopilotModeTests : IDisposable
     }
 
     [Fact]
-    public async Task With_the_mode_on_the_master_answers_an_always_ask_category_and_the_decision_carries_the_flag()
+    public async Task With_default_settings_a_stored_data_question_stays_with_a_person_and_the_park_names_the_category()
     {
         _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        Ask("1", PoolCategories.StoredData);
+        _master.Answer = _ => Answer(PoolCategories.Other);
+
+        var result = await RunAsync("1", ImplementOutcome.NotReady);
+
+        Assert.Empty(result.Decisions);
+        Assert.Empty(_state.Decisions());
+        Assert.Equal(PoolCategories.StoredData, Assert.Single(_state.Parked()).Category);
+    }
+
+    [Fact]
+    public async Task With_stored_data_removed_from_stayHuman_the_master_answers_an_always_ask_category_and_the_decision_carries_the_flag()
+    {
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true, StayHuman = ["secrets", "contracts", "paid", "settings", "rules"] } };
         Ask("1", PoolCategories.StoredData);
         _master.Answer = _ => Answer(PoolCategories.Other);
 
@@ -221,7 +235,7 @@ public sealed class AutopilotModeTests : IDisposable
     [Fact]
     public async Task With_the_mode_on_the_category_the_master_names_is_also_recorded()
     {
-        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true, StayHuman = ["secrets", "paid"] } };
         Ask("1", null);
         _master.Answer = _ => Answer(PoolCategories.Settings);
 

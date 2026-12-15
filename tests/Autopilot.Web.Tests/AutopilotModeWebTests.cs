@@ -43,7 +43,7 @@ public sealed class AutopilotModeWebTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.False(off.GetProperty("enabled").GetBoolean());
         Assert.Equal("workspace", off.GetProperty("source").GetString());
-        Assert.Equal(["secrets", "paid"], off.GetProperty("stayHuman").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["secrets", "stored-data", "contracts", "paid", "settings", "rules"], off.GetProperty("stayHuman").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]
