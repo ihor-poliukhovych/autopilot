@@ -30,6 +30,50 @@ public class DetectorTests
         Assert.Empty(new SecretDetector().Detect(In(("src/A.cs", new[] { line }))));
     }
 
+    [Theory]
+    [InlineData("private const string TokenUrl = \"https://login.example.com/oauth2/token\";")]
+    [InlineData("const secretEndpoint = 'x'; var SecretUri = \"http://idp.local/secret\";")]
+    [InlineData("var body = \"\"\"{\"token_type\":\"Bearer\",\"expires_in\":3600}\"\"\";")]
+    public void Secret_detector_does_not_flag_a_url_or_standard_token_metadata(string line)
+    {
+        Assert.Empty(new SecretDetector().Detect(In(("src/A.cs", new[] { line }))));
+    }
+
+    [Theory]
+    [InlineData("var Token = \"https://user:hunter2pass@idp.local/token\";")]
+    [InlineData("var Token = \"https://idp.local/cb?token=abcdef123456\";")]
+    [InlineData("var Token = \"fake-token-1\";")]
+    [InlineData("var token_type = \"abcd1234\";")]
+    public void Secret_detector_still_judges_the_value_outside_the_test_paths(string line)
+    {
+        var finding = Assert.Single(new SecretDetector(["tests/**"]).Detect(In(("src/A.cs", new[] { line }))));
+        Assert.Equal("secret", finding.DetectorId);
+    }
+
+    [Theory]
+    [InlineData("private const string DevSecret = \"fake-dev-secret\";")]
+    [InlineData("private const string Token = \"fake-token-1\";")]
+    public void Secret_detector_does_not_flag_a_fake_value_in_a_test_path(string line)
+    {
+        var detector = new SecretDetector(["tests/**"]);
+
+        Assert.Empty(detector.Detect(In(("tests/A.Tests.cs", new[] { line }))));
+        Assert.Single(detector.Detect(In(("tests/A.Tests.cs", new[] { "var password = \"hunter2-real\";" }))));
+    }
+
+    [Fact]
+    public void Secret_finding_names_the_line_and_masks_the_value()
+    {
+        var file = new ChangedFile("src/A.cs", ["var a = 1;", "var password = \"hunter2-real-value\";"]) { LineNumbers = [10, 42] };
+
+        var finding = Assert.Single(new SecretDetector().Detect(new DetectorInput([file])));
+
+        Assert.Equal(42, finding.Line);
+        Assert.Contains("line 42", finding.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2-real-value", finding.Message, StringComparison.Ordinal);
+        Assert.Contains("****", finding.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Dependency_detector_flags_unlisted_package()
     {
