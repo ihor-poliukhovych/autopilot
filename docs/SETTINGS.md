@@ -230,6 +230,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `secondOpinion.enabled` | bool | `false` | acts | Off by default. |
 | `secondOpinion.minRisk` | string | `"high"` | acts | The lowest triage risk that gets a second opinion. |
 | `secondOpinion.model` | string | `null` | acts | The model of the second opinion. |
+| `secretFilesReadable` | list | `[]` | acts | Secret files in the worktree (.env, .env.*, appsettings.*.json but not appsettings.json) that the agent is denied to read, unless a glob here (relative to the project root) names them (ADR 0187). |
 | `spec` | object |  | acts | The Spec step: how a UI task is recognised, and whether the step runs at all. |
 | `spec.enabled` | bool | `true` | acts |  |
 | `spec.uiPaths` | list | `[]` | acts |  |
