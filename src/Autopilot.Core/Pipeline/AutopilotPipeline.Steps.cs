@@ -1080,7 +1080,21 @@ public sealed partial class AutopilotPipeline
 
                 if (!fixResult.Changed)
                 {
-                    // Nothing was fixed, so the gate would say the same thing: it decides now, as before.
+                    // Nothing was committed, so the gate would say the same thing about the code. The round's answers still
+                    // count: the acceptance results are resolved again from the new self-review.
+                    if (atResults is not null)
+                    {
+                        var again = Autopilot.Core.Tasks.AtVerifier.Resolve(acceptanceTests, run.SelfReview, run.Review, atDiff, Autopilot.Core.Tasks.AtVerifier.RepoLookup(run.Worktree), input.Tests.ReportedTestsAfter);
+                        if (again is not null && !again.SequenceEqual(atResults))
+                        {
+                            atResults = again;
+                            evidence = evidence with { AcceptanceTestResults = again };
+                            // The decision stays as it was: the gate does not read the acceptance results, and it
+                            // already carries the security detectors' warnings.
+                            input = input with { Evidence = evidence };
+                        }
+                    }
+
                     break;
                 }
 
