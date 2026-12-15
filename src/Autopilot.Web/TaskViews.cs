@@ -226,6 +226,9 @@ public static class InboxKinds
     /// <summary>The gate found tests failing on the base commit (ADR 0162): one item per base commit, not per task. The id is the commit.</summary>
     public const string BaseRed = "base-red";
 
+    /// <summary>A gate run passed only because tests passed on a rerun (ADR 0189): one item per task, the id is the task id.</summary>
+    public const string Flaky = "flaky";
+
     public const string SyncId = "sync";
 
     /// <summary>

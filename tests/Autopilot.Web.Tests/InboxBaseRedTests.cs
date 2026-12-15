@@ -33,4 +33,23 @@ public sealed class InboxBaseRedTests
         var (_, none) = await ui.GetAsync(Inbox);
         Assert.Empty(none.EnumerateArray());
     }
+
+    [Fact]
+    public async Task A_run_with_flaky_passes_is_an_inbox_item_naming_the_task_and_the_tests_and_a_clean_run_adds_none()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var store = new FlakyTestStore(ui.Workspace.ProjectFolder("demo"));
+        var (_, before) = await ui.GetAsync(Inbox);
+        Assert.Empty(before.EnumerateArray());
+
+        store.Record(["A.One", "B.Two"], "970", new DateTimeOffset(2026, 12, 12, 9, 0, 0, TimeSpan.Zero), _ => false, _ => null);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal("flaky", item.GetProperty("kind").GetString());
+        Assert.Equal("970", item.GetProperty("id").GetString());
+        Assert.Contains("#970", item.GetProperty("title").GetString());
+        Assert.Contains("A.One, B.Two", item.GetProperty("parkReason").GetString());
+    }
 }

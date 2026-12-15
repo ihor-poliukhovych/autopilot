@@ -1019,6 +1019,11 @@ public sealed partial class AutopilotPipeline
                             p.Options.OnBaseRed?.Invoke(input.Tests.BaseRed, id);
                         }
 
+                        if (input.Tests.FlakyTests.Count > 0)
+                        {
+                            p.Options.OnFlaky?.Invoke(input.Tests.FlakyTests, id);
+                        }
+
                         if (input.Tests.TestsCutOff && (await RunCheckpoint.LoadAsync(run.RunFolder, ct).ConfigureAwait(false))?.GateCutOffs is 0)
                         {
                             // The first cut-off test run of this run judged nothing: the gate stops like on a timeout and runs

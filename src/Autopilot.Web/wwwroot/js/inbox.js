@@ -133,7 +133,7 @@ export const FILTERS = ['waits', 'parked', 'questions', 'signals', 'answered'];
 const isParked = i => i.kind === 'parked' || i.kind === 'done' || (i.kind === 'question' && !!i.parkReason);
 
 /** The kinds that tell, not ask: a person may dismiss them (#857). */
-export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update', 'base-red'];
+export const DISMISSABLE = ['schedule', 'sync', 'report', 'self-update', 'base-red', 'flaky'];
 
 const firstLine = text => String(text || '').split(/\r?\n/).find(l => l.trim()) || '';
 
@@ -696,6 +696,12 @@ export async function render({ view, key }) {
       // One entry per red base commit (ADR 0162); it goes away by itself when a gate finds a green base.
       put(li,
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Base'), title, h('span', { class: 'w-end' }, age)),
+        h('div', { class: 'w-why wrap' }, item.parkReason || ''),
+        h('div', { class: 'w-acts' }, dismissButton(item)));
+    } else if (item.kind === 'flaky') {
+      // A gate run that passed only because tests passed on a rerun (ADR 0189); a person confirms by dismissing it.
+      put(li,
+        h('div', { class: 'w-line' }, ring, h('span', { class: 'kind act' }, 'Flaky'), idLink, title, h('span', { class: 'w-end' }, age)),
         h('div', { class: 'w-why wrap' }, item.parkReason || ''),
         h('div', { class: 'w-acts' }, dismissButton(item)));
     } else if (item.kind === 'report') {

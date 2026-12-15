@@ -190,6 +190,15 @@ public static class MergeGate
                 warnings.Add(new(BaseRedRule, $"{char.ToUpperInvariant(baseRed.Message[0])}{baseRed.Message[1..]}, so a regression in those tests cannot show. Commit {baseRed.Commit[..Math.Min(12, baseRed.Commit.Length)]}."));
             }
 
+            if (tests.FlakyTests.Count > 0)
+            {
+                // A test passed only when run again alone (ADR 0161): the gate passes, but a person should see which tests (ADR 0189).
+                warnings.Add(new(FlakyRule,
+                    $"flaky: {tests.FlakyTests.Count} test(s) failed and passed only when run again alone: {string.Join(", ", tests.FlakyTests.Take(MaxNamesInMessage))}"
+                    + (tests.FlakyTests.Count > MaxNamesInMessage ? $" and {tests.FlakyTests.Count - MaxNamesInMessage} more" : string.Empty)
+                    + ". A race the change introduced could hide behind a rerun; look at them before you merge."));
+            }
+
             if (tests.CountsNotComparable is { } notComparable)
             {
                 warnings.Add(new("tests.count",
@@ -381,6 +390,9 @@ public static class MergeGate
 
     /// <summary>The rule id of the warning that the base commit has failing tests (ADR 0162).</summary>
     public const string BaseRedRule = "baseRed";
+
+    /// <summary>The rule id of the warning that tests passed only on a rerun (ADR 0189).</summary>
+    public const string FlakyRule = "tests.flaky";
 
     /// <summary>The rule id of the warning about tests that fail on the base as well.</summary>
     public const string BaseFailingRule = "tests.base-failing";

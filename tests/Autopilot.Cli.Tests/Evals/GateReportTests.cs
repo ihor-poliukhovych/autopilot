@@ -97,18 +97,34 @@ public sealed class GateReportTests
     }
 
     [Fact]
-    public void Flaky_tests_reach_the_facts_table_and_gate_json()
+    public async Task Flaky_tests_reach_the_facts_table_gate_json_warning_and_pull_request_and_the_gate_still_passes()
     {
         var input = Input() with
         {
             Tests = new TestFacts(true, true, 12, 13, 1, "log", TestCountsKnown: true) { FlakyTests = ["A.One", "B.Two"] },
         };
+        var config = new AutopilotConfig();
+        var decision = MergeGate.Evaluate(input, config);
+        var plain = MergeGate.Evaluate(Input() with { Tests = new TestFacts(true, true, 12, 13, 1, "log", TestCountsKnown: true) }, config);
 
-        var report = GateReport.Create(input, new GateDecision(GateOutcome.Passed, []), new AutopilotConfig());
+        Assert.Equal(plain.Outcome, decision.Outcome);
+        var warning = Assert.Single(decision.Warnings, w => w.RuleId == MergeGate.FlakyRule);
+        Assert.Contains("flaky", warning.Message);
+        Assert.Contains("A.One, B.Two", warning.Message);
+        Assert.DoesNotContain(plain.Warnings, w => w.RuleId == MergeGate.FlakyRule);
 
+        var report = GateReport.Create(input, decision, config);
         Assert.Contains("| Flaky tests (passed when run again alone) | 2: `A.One`, `B.Two` |", report.FactsTable());
         using var json = JsonDocument.Parse(report.ToJson());
         Assert.Equal(new[] { "A.One", "B.Two" }, json.RootElement.GetProperty("flakyTests").EnumerateArray().Select(e => e.GetString()!).ToArray());
+        Assert.Contains(json.RootElement.GetProperty("warnings").EnumerateArray(), w => w.GetProperty("ruleId").GetString() == MergeGate.FlakyRule);
+
+        using var temp = new TempFolder();
+        var result = await new LocalPublisher(temp.Path).PublishAsync(
+            new PublishRequest(new WorkItem("001", "Fix 404", "body", []), "autopilot/001", "diff", decision, Evidence, report), CancellationToken.None);
+        var pr = File.ReadAllText(Path.Combine(result.Location, "PULL_REQUEST.md"));
+        Assert.Contains("Warning [tests.flaky] flaky:", pr);
+        Assert.Contains("A.One, B.Two", pr);
     }
 
     [Fact]
