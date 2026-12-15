@@ -55,8 +55,13 @@ them again. What is kept and what is repeated, per stage: [POOL.md](POOL.md#rest
   ([POOL.md](POOL.md#restarting-the-pool-or-the-site)).
 - **What does not survive.** The red-test step starts again from a clean start; the checkpoint is ignored when
   the task text changed, when a conflict between the base and the kept branch stays unresolved, or with
-  `pool.retry.continue: false`. After a killed pool, check that none of its `claude` processes still runs
-  before you start the pool again
+  `pool.retry.continue: false`.
+- **No process is left behind** (ADR 0187). Every agent and every build or test command of a pool run starts
+  inside a containment the pool owns. On Windows it is a Job Object that ends with the pool process, so a killed
+  pool leaves none of them. On macOS and Linux each child has its own process group; Stop and Pause now end the
+  groups, and after a killed pool the next pool start ends the recorded groups of the dead run, by id, never by
+  name. The limit on those systems: until that next start the processes of a killed pool still run, and a process
+  that leaves its group itself is not reached. You do not need to look for leftover processes by hand
   ([POOL.md](POOL.md#restarting-the-pool-or-the-site), [D-065](../DECISIONS.md)).
 
 ## Requirements and current limits

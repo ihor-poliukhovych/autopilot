@@ -125,14 +125,18 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         Options.ConfigureProcess?.Invoke(startInfo);
 
         using var process = new Process { StartInfo = startInfo };
+        var containment = Autopilot.Core.Process.ProcessContainment.Current;
         try
         {
+            containment?.Prepare(startInfo);
             process.Start();
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             return ClaudeResultParser.Failure($"Could not start Claude Code at \"{executable}\": {ex.Message}", clock.Elapsed);
         }
+
+        containment?.Attach(process);
 
         TextCapture stdoutCapture = TextCapture.Start(process.StandardOutput);
         TextCapture stderrCapture = TextCapture.Start(process.StandardError);

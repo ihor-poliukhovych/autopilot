@@ -53,6 +53,15 @@ public sealed class PoolRunOptions
     /// <summary>Does the tasks labelled <c>research</c>: no triage, worktree, gate or merge; the run ends with a report for a person.</summary>
     public Research.IPoolResearch? Research { get; init; }
 
+    /// <summary>
+    /// Where a run records the process groups it started (macOS, Linux), so the next start can end those of a dead run
+    /// (ADR 0187). Setting this or <see cref="ContainmentBackend"/> puts every agent and gate process of the run in a containment.
+    /// </summary>
+    public string? ContainmentFolder { get; init; }
+
+    /// <summary>The platform part of the containment. Null uses the Job Object (Windows) or the process group (elsewhere). A test gives a fake.</summary>
+    public Process.IContainmentBackend? ContainmentBackend { get; init; }
+
     public PoolStateStore? State { get; init; }
 
     public TaskRunLock? TaskLock { get; init; }
