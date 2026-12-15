@@ -34,9 +34,15 @@ public sealed record TestFacts(
 
     /// <summary>
     /// Set when the test command picks its projects from the diff (<c>nx affected</c>, turbo <c>...[ref]</c>): the base and the
-    /// branch counted different project sets, so the count check is skipped with a warning that carries this text (ADR 0176).
+    /// branch counted different project sets, so the count check is skipped with a warning that carries this text (ADR 0176, ADR 0185: only when the reports name no project both runs tested).
     /// </summary>
     public string? CountsNotComparable { get; init; }
+
+    /// <summary>
+    /// For a diff-scoped test command whose reports name their projects: the projects both runs tested. The two test counts
+    /// then cover only these projects (ADR 0185). Null for a command that is not scoped by the diff, or when no project is shared.
+    /// </summary>
+    public IReadOnlyList<string>? CountedProjects { get; init; }
 
     /// <summary>Changed projects that no test project covers (ADR 0108). Empty when every changed project has a test or the gate scope is full.</summary>
     public IReadOnlyList<string> UncoveredProjects { get; init; } = [];

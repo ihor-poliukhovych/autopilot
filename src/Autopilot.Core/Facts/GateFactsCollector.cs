@@ -109,19 +109,23 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine($"== gate-base ({Short(baseCommit)}): {baseRed.Message}");
         }
 
+        // A command that picks its projects from the diff is compared only in the projects both runs tested (ADR 0185).
+        var shared = DiffDependent ? SharedProjects(before.Counts, after.Counts) : [];
+        var compareShared = shared.Count > 0;
         var tests = new TestFacts(
             BuildSucceeded: after.BuildSucceeded,
             TestsSucceeded: after.BuildSucceeded && after.TestsSucceeded,
-            TestCountBefore: before.Counts.Total,
-            TestCountAfter: after.Counts.Total,
+            TestCountBefore: compareShared ? shared.Sum(p => before.Counts.ProjectTotals![p]) : before.Counts.Total,
+            TestCountAfter: compareShared ? shared.Sum(p => after.Counts.ProjectTotals![p]) : after.Counts.Total,
             SkipsAdded: Math.Max(0, after.Counts.Skipped - before.Counts.Skipped),
             Log: log.ToString(),
             TestCountsKnown: before.Counts.Found && after.Counts.Found)
         {
             TestsCutOff = cutOff,
-            CountsNotComparable = DiffDependent
-                ? "the test command picks its projects from the diff, so the base and the branch tested different project sets"
+            CountsNotComparable = DiffDependent && !compareShared
+                ? "the test command picks its projects from the diff, so the base and the branch tested different project sets, and the test reports name no project both runs tested"
                 : null,
+            CountedProjects = compareShared ? shared : null,
             Waited = before.Waited,
             WaitStarted = before.WaitStarted,
             TestNamesBefore = before.TestNames,
@@ -144,6 +148,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         return new GateInput(changes, tests, evidence);
     }
+
+    /// <summary>The projects the reports of both runs name, sorted; empty when either run names none.</summary>
+    private static IReadOnlyList<string> SharedProjects(TrxCounts before, TrxCounts after) =>
+        before.ProjectTotals is { } b && after.ProjectTotals is { } a
+            ? [.. b.Keys.Where(a.ContainsKey).Order(StringComparer.Ordinal)]
+            : [];
 
     private static IReadOnlyList<string> ChangedPaths(IReadOnlyList<FileChange> changes) =>
         [.. changes.SelectMany(c => c.OldPath is null ? [c.Path] : new[] { c.Path, c.OldPath }).Distinct(StringComparer.OrdinalIgnoreCase)];

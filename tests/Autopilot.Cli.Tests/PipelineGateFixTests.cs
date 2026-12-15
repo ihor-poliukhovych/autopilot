@@ -63,6 +63,9 @@ public sealed class PipelineGateFixTests
 
         /// <summary>The task has one acceptance test; the reviewer reports it passed from this reviewer run on, else not covered.</summary>
         public int AcceptanceCoveredFromReviewerRun { get; set; }
+
+        /// <summary>When set, the first implementer run writes the test but names none; a later round names this test as passed.</summary>
+        public string? FixRoundNamesTest { get; set; }
     }
 
     private const string AcceptanceTest = "Add(2, 3) returns 5";
@@ -154,11 +157,27 @@ public sealed class PipelineGateFixTests
                         Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
                         File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// run {world.ImplementerRuns}\n");
                         File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), $"public static class Calc {{ /* {world.ImplementerRuns} */ }}\n");
+                        if (world.FixRoundNamesTest is not null && world.ImplementerRuns == 1)
+                        {
+                            File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// {AcceptanceTestName}\n");
+                        }
+
                         if (world.AcceptanceCoveredFromReviewerRun > 0 && world.ImplementerRuns > 1)
                         {
                             // The fix round adds the test that proves the acceptance test.
                             File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// {AcceptanceTestName}\n");
                         }
+                    }
+
+                    if (world.FixRoundNamesTest is { } named && world.ImplementerRuns > 1)
+                    {
+                        return FakeAgentRunner.Answer(new
+                        {
+                            summary = "Done.",
+                            testsThatProveIt = new[] { named },
+                            doubts = Array.Empty<string>(),
+                            acceptanceTestResults = new[] { new { acceptanceTest = AcceptanceTest, status = "passed", detail = named } },
+                        });
                     }
 
                     return world.ImplementerRuns >= world.SaysNotFixedFromImplementerRun
@@ -641,6 +660,28 @@ public sealed class PipelineGateFixTests
         Assert.Contains("not-covered: " + AcceptanceTest, result.Message, StringComparison.Ordinal);
         // One fix round only, then the gate decides and publishing refuses as before.
         Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2", "reviewer 2", "gate"], world.Events);
+    }
+
+    [Theory]
+    [InlineData("CalcTests.Adds_two_and_three", true)]
+    [InlineData("CalcTests.Invented_test_name", false)]
+    public async Task A_fix_round_that_commits_nothing_still_counts_its_answers_for_publishing(string named, bool publishes)
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { AcceptanceCoveredFromReviewerRun = 100, FixChangesNothing = true, FixRoundNamesTest = named });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(["implementer 1", "reviewer 1", "gate", "implementer 2"], world.Events);
+        if (publishes)
+        {
+            Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        }
+        else
+        {
+            Assert.Equal(ImplementOutcome.Failed, result.Outcome);
+            Assert.Contains("not-covered: " + AcceptanceTest, result.Message, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

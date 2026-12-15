@@ -33,6 +33,35 @@ public sealed class TestReportCountsTests : IDisposable
         "<TestRun xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"><ResultSummary><Counters total=\"5\" failed=\"1\" error=\"0\" notExecuted=\"2\"/></ResultSummary></TestRun>";
 
     [Fact]
+    public void Tests_are_counted_per_project_from_the_project_field_or_the_report_folder()
+    {
+        Write("junit-a.xml", "<testsuites project=\"app-a\"><testsuite><testcase name=\"1\"/><testcase name=\"2\"/></testsuite></testsuites>");
+        Write("libs/b/junit.xml", "<testsuites><testsuite><testcase name=\"1\"/></testsuite></testsuites>");
+        Write("test-results/apps/c/junit.xml", "<testsuites><testsuite><testcase name=\"1\"/><testcase name=\"2\"/><testcase name=\"3\"/></testsuite></testsuites>");
+        Write("apps/c/jest-results.json", "{\"numTotalTests\":4}");
+
+        var counts = Read();
+
+        Assert.Equal(10, counts.Total);
+        Assert.Equal(new Dictionary<string, int> { ["app-a"] = 2, ["apps/c"] = 7, ["libs/b"] = 1 }, counts.ProjectTotals);
+    }
+
+    [Theory]
+    [InlineData("junit.xml")]
+    [InlineData("reports/junit.xml")]
+    [InlineData("test-results/junit.xml")]
+    public void A_report_that_names_no_project_leaves_the_projects_of_the_run_unknown(string report)
+    {
+        Write("libs/b/junit.xml", "<testsuites><testsuite><testcase name=\"1\"/></testsuite></testsuites>");
+        Write(report, "<testsuites><testsuite><testcase name=\"1\"/></testsuite></testsuites>");
+
+        var counts = Read();
+
+        Assert.Equal(2, counts.Total);
+        Assert.Null(counts.ProjectTotals);
+    }
+
+    [Fact]
     public void Config_defaults_to_auto_detect_and_loads_from_json()
     {
         var defaults = new GateConfig().TestReport;
