@@ -826,7 +826,9 @@ export async function render({ view, key }) {
       }
       const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, index === null ? { text } : { text, option: index + 1 });
       writeDraft(key, id, ''); note.value = ''; chosen.delete(id); noteShown.delete(id); notes.delete(id);
-      toast(`Answer saved. #${id} is in the pool and triage runs again.`);
+      // The option ended the task (it is not in the pool): say so, with a way back.
+      if (result && result.inPool === false) reopenToast(id, `Task #${id} closed.`);
+      else toast(`Answer saved. #${id} is in the pool and triage runs again.`);
       if (result && result.note) {
         toast(result.note, true);
         // Another triage was running: triage this one as soon as that ends.
