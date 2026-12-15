@@ -850,6 +850,41 @@ public sealed class GateFactsCollectorTests
         Assert.Equal(3, input.Tests.TestCountBefore);
     }
 
+    private static string JestJunit(params string[] tests) =>
+        $"<?xml version=\"1.0\" encoding=\"UTF-8\"?><testsuites name=\"jest tests\" tests=\"{tests.Length}\" failures=\"0\"><testsuite name=\"cart\" tests=\"{tests.Length}\">"
+        + string.Concat(tests.Select(t => $"<testcase classname=\"cart {t}\" name=\"cart {t}\" time=\"0.01\"/>")) + "</testsuite></testsuites>";
+
+    [Fact]
+    public async Task A_test_removed_on_the_branch_trips_the_count_rule_on_a_full_jest_junit_run()
+    {
+        // A full (not diff-scoped) Jest run that writes a JUnit report: the base has four tests, the branch three.
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["jest.template"] = JestJunit("adds an item", "removes an item", "empties the cart", "totals the prices"),
+        });
+        var main = await repo.Git.GetCommitAsync("main");
+        var config = new AutopilotConfig
+        {
+            Commands = new CommandsConfig { Build = "echo ok", Test = Shell.PrintFile("jest.template") + " > junit.xml && echo npx jest --ci --reporters=jest-junit" },
+        };
+        await repo.GitAsync("checkout", "-q", "-b", "task-b");
+        repo.Write("jest.template", JestJunit("adds an item", "removes an item", "empties the cart"));
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b");
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot)
+            .CollectAsync("001", main, await repo.Git.GetCommitAsync("task-b"), NoEvidence, CancellationToken.None);
+        var decision = MergeGate.Evaluate(input, config);
+
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        Assert.Null(input.Tests.CountsNotComparable);
+        Assert.Equal(4, input.Tests.TestCountBefore);
+        Assert.Equal(3, input.Tests.TestCountAfter);
+        Assert.Equal(["cart totals the prices.cart totals the prices"], input.Tests.RemovedTests);
+        var finding = Assert.Single(decision.Findings, f => f.RuleId == "tests.count");
+        Assert.Contains("dropped from 4 to 3", finding.Message, StringComparison.Ordinal);
+    }
+
     private static string JunitOf(int count) =>
         "<testsuites><testsuite tests=\"" + count + "\">" + string.Concat(Enumerable.Range(1, count).Select(i => $"<testcase name=\"t{i}\"/>")) + "</testsuite></testsuites>";
 

@@ -45,6 +45,7 @@ that the branch grew.
   "A gate command that times out" below. The same limit applies to the build and test after a merge into the integration
   branch, to the slice commands and to the named-test rerun of a parked task.
 - Test counts from report files: TRX that `dotnet test` writes into a folder the gate owns, JUnit XML, or Jest/Vitest JSON.
+  Jest (`jest-junit`) and Vitest (`--reporter=junit`) can write the JUnit XML; its test names are read too, so a removed test is named.
   Summary text in the output is ignored, so a test that prints a fake summary changes
   nothing.
 - The evidence chain: the work item, the stored triage result (and a hash of the work
