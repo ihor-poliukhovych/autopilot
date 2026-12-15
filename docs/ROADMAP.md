@@ -25,6 +25,9 @@ move it to **Done** in the same pull request.
 - **The merge gate** ([GATE.md](GATE.md)): test counts from TRX, JUnit and Jest/Vitest reports, base
   comparison, reruns of flaky tests, secret scan and review rounds.
 - **Context documents, the knowledge base and project MCP servers** for agents.
+- **Gate and runner hardening:** test counts per project for diff-scoped commands, the secret detector names the line, Node and Nx monorepos, pinned Claude Code output per version (#627, #628, #611, #610).
+- **Trust:** the person's decision is worked out from what happened to the change (#604).
+- **Safety:** test children run with a fake profile and cannot read secrets (#617).
 - **Repository published**: the repository is public, with a README and a contributing guide.
 
 ## In progress
@@ -35,20 +38,13 @@ move it to **Done** in the same pull request.
 ## Next
 
 - **Install from a package feed.** #615
-- **Harder eval cases and results for every release.** #616
-- **Agent and test code run without the person's credentials.** #617
 - **React to review comments and red CI on the integration pull request.** #612
-- **Gate: a test change counts only if the test fails on the base** (#606), **a test that passes only on a
-  rerun needs a person** (#607), **test counts per project for diff-scoped commands** (#627).
-- **Gate: Node and Nx monorepos work end to end.** #611
-- **Runner: contract tests pin the Claude Code output Autopilot parses** (#610), **an API-key runner next to
-  the subscription runner** (#609).
-- **Trust: record the person's decision from what happened to the change.** #604
+- **Gate: a test change counts only if the test fails on the base** (#606), **a test that passes only on a rerun needs a person** (#607).
+- **Runner: an API-key runner next to the subscription runner.** #609
 - **Funnel page: first-pass rate, returns and time to merge.** #605
-- **Pool: one model of a task run drives the pool and the UI** (#603), **atomic pool state and lease
-  locks** (#601), **a stopped pool leaves no processes behind** (#600), **a workspace migration for every
-  table** (#602).
+- **Pool: one model of a task run drives the pool and the UI** (#603), **atomic pool state and lease locks** (#601), **a stopped pool leaves no processes behind** (#600), **a workspace migration for every table** (#602).
 - **Pool master: questions that triage leaves to a person stay with a person.** #608
+- **Project add reads the repository's own `.autopilot/autopilot.json`.** #634
 
 ## Ideas (no issue yet)
 
