@@ -32,6 +32,18 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     /// </summary>
     public IReadOnlyList<ReportedTest>? Reported { get; init; }
 
+    /// <summary>
+    /// The project one report file belongs to (the project field of a JUnit report). Set on a single file's counts only;
+    /// the sum of a run names its projects in <see cref="ProjectTotals"/>.
+    /// </summary>
+    public string? Project { get; init; }
+
+    /// <summary>
+    /// The number of tests per project in a whole run, read from the reports (ADR 0185). Null when any counted report names
+    /// no project: the projects of the run are then unknown, never "none".
+    /// </summary>
+    public IReadOnlyDictionary<string, int>? ProjectTotals { get; init; }
+
     // The names are extra detail about the counts, not part of them: two results with the same counts are equal.
     public bool Equals(TrxCounts? other) =>
         other is not null && Files == other.Files && Total == other.Total && Skipped == other.Skipped && Failed == other.Failed;

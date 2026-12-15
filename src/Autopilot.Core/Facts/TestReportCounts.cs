@@ -70,6 +70,8 @@ public static class TestReportCounts
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
         var reported = new List<ReportedTest>();
+        var projects = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        var projectsKnown = true;
         foreach (var file in Files(root, patterns))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -99,6 +101,16 @@ public static class TestReportCounts
                 reported.AddRange(fromFile);
             }
 
+            var project = counts.Project ?? ProjectOfPath(root, file);
+            if (project is null)
+            {
+                projectsKnown = false;
+            }
+            else
+            {
+                projects[project] = projects.GetValueOrDefault(project) + counts.Total;
+            }
+
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -110,7 +122,27 @@ public static class TestReportCounts
             Names = complete && files > 0 ? [.. names] : null,
             FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
             Reported = reported.Count > 0 ? reported : null,
+            ProjectTotals = projectsKnown && files > 0 ? projects : null,
         };
+    }
+
+    private static readonly string[] GenericReportFolders = ["test-results", "reports", "report", "coverage", "junit", "jest", "vitest", "results", "testresults"];
+
+    /// <summary>
+    /// The project of a report that names none itself: the folder it is in, relative to the checkout, without the generic
+    /// report folders in front (<c>test-results/apps/gam/junit.xml</c> and <c>apps/gam/junit.xml</c> are both <c>apps/gam</c>).
+    /// A report in the checkout root or only in a generic folder names no project (null).
+    /// </summary>
+    internal static string? ProjectOfPath(string root, string file)
+    {
+        var folder = GlobMatcher.Normalize(Path.GetRelativePath(root, Path.GetDirectoryName(file) ?? root));
+        var parts = folder.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(p => p != ".").ToList();
+        while (parts.Count > 0 && GenericReportFolders.Contains(parts[0], StringComparer.OrdinalIgnoreCase))
+        {
+            parts.RemoveAt(0);
+        }
+
+        return parts.Count == 0 ? null : string.Join('/', parts);
     }
 
     /// <summary>
@@ -210,8 +242,11 @@ public static class TestReportCounts
             }
         }
 
+        var project = document.Root?.Attribute("project")?.Value
+            ?? document.Descendants().FirstOrDefault(e => e.Name.LocalName == "property" && e.Attribute("name")?.Value == "project")?.Attribute("value")?.Value;
         return new TrxCounts(1, cases.Count, skipped, failed)
         {
+            Project = string.IsNullOrWhiteSpace(project) ? null : project.Trim(),
             Names = names.Count > 0 || cases.Count == 0 ? [.. names] : null,
             FailedNames = unnamedFailure ? null : [.. failedNames],
         };

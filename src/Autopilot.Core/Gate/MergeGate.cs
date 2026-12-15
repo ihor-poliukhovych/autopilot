@@ -193,7 +193,7 @@ public static class MergeGate
             if (tests.CountsNotComparable is { } notComparable)
             {
                 warnings.Add(new("tests.count",
-                    $"Test count not compared ({tests.TestCountBefore} on the base, {tests.TestCountAfter} on the branch): {notComparable}. See ADR 0176."));
+                    $"Test count not compared ({tests.TestCountBefore} on the base, {tests.TestCountAfter} on the branch): {notComparable}. See ADR 0176 and ADR 0185."));
             }
             else if (!tests.TestCountsKnown)
             {
@@ -217,7 +217,7 @@ public static class MergeGate
                 else
                 {
                     findings.Add(new("tests.count",
-                        $"Test count dropped from {tests.TestCountBefore} to {tests.TestCountAfter}."));
+                        $"Test count dropped from {tests.TestCountBefore} to {tests.TestCountAfter}{CountedIn(tests)}."));
                 }
             }
 
@@ -349,6 +349,10 @@ public static class MergeGate
 
     /// <summary>The failed tests of the branch: those the base does not have, and those it has too.</summary>
     public sealed record FailureSplit(IReadOnlyList<string> New, IReadOnlyList<string> OnBase);
+
+    /// <summary>For a diff-scoped command: " in the projects both runs tested: a, b" (ADR 0185); empty otherwise.</summary>
+    private static string CountedIn(TestFacts tests) =>
+        tests.CountedProjects is { Count: > 0 } projects ? $" in the projects both runs tested ({string.Join(", ", projects)})" : string.Empty;
 
     /// <summary>Null when no comparison can be made: no build, the failed names of a side are unknown, or the branch names none.</summary>
     public static FailureSplit? SplitFailures(TestFacts tests)
