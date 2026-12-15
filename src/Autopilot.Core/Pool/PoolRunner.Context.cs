@@ -93,6 +93,8 @@ public sealed partial class PoolRunner
         private TaskSignalActor? signalActor;
         private System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource> taskStops = null!;
         private System.Collections.Concurrent.ConcurrentDictionary<string, string> signalParked = null!;
+        // Task 1091: running tasks the loop stopped because a person closed them or took them out of the pool, with the reason.
+        private System.Collections.Concurrent.ConcurrentDictionary<string, string> goneStopped = null!;
         private System.Collections.Concurrent.ConcurrentQueue<(TaskSignal Signal, int Tries)> openSignals = null!;
         private Task signalTask = null!;
         private long signalsNotBefore;
@@ -348,6 +350,7 @@ public sealed partial class PoolRunner
                 : null;
             taskStops = new System.Collections.Concurrent.ConcurrentDictionary<string, CancellationTokenSource>(StringComparer.Ordinal);
             signalParked = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
+            goneStopped = new System.Collections.Concurrent.ConcurrentDictionary<string, string>(StringComparer.Ordinal);
             openSignals = new System.Collections.Concurrent.ConcurrentQueue<(TaskSignal Signal, int Tries)>();
             signalTask = Task.CompletedTask;
             signalsNotBefore = 0;

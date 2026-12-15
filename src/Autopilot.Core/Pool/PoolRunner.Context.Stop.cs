@@ -98,6 +98,53 @@ public sealed partial class PoolRunner
             }
         }
 
+        // Task 1091: a task that a person closed or took out of the pool while it runs is stopped at the next step boundary
+        // (its run token is cancelled), so it does not go on to build, review and publish work nobody wants.
+        async Task StopGoneRunningAsync()
+        {
+            if (_options.Tasks is not { } gate || running.Count == 0)
+            {
+                return;
+            }
+
+            var listed = pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+            foreach (var id in running.Values.Select(r => r.Id).ToList())
+            {
+                if (goneStopped.ContainsKey(id) || signalParked.ContainsKey(id) || !taskStops.TryGetValue(id, out var stop))
+                {
+                    continue;
+                }
+
+                string reason;
+                try
+                {
+                    reason = await gate.IsGoneAsync(id, ct).ConfigureAwait(false) ? "closed while running"
+                        : !listed.Contains(id) ? "removed from the pool while running" : string.Empty;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // A failing read never stops a task: the next turn looks again.
+                    continue;
+                }
+
+                if (reason.Length == 0)
+                {
+                    continue;
+                }
+
+                goneStopped[id] = reason;
+                Record(PoolRunEvent.TaskDropped, id, $"Stopped: the task was {reason}.");
+                try
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The task ended at this moment; the loop sorts its outcome out.
+                }
+            }
+        }
+
         void ClearPersonStop(string id)
         {
             try

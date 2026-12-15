@@ -1318,6 +1318,14 @@ public sealed partial class AutopilotPipeline
         {
             var id = run.Id;
             var decision = run.Decision!;
+            if (await p.Options.WorkItems.GetAsync(id, ct).ConfigureAwait(false) is not { } current || current.Finished
+                || string.Equals(current.State, "closed", StringComparison.OrdinalIgnoreCase))
+            {
+                // Task 1091: closed while it ran, so its work is not published.
+                p.Write($"{id}: closed while running, not publishing");
+                return new ImplementResult(id, ImplementOutcome.Failed, "The task was closed while it ran, so nothing is published.", run.Branch, run.RunFolder, decision);
+            }
+
             p.Write($"{id}: gate passed, publishing");
             var wording = await ReviewGuideWordingAsync(run, decision, ct).ConfigureAwait(false);
             var publishStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.DraftPr);
