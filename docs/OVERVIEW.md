@@ -12,7 +12,7 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 | **Spec** | The Spec step writes the requirements and, for a UI task, a mockup. |
 | **Build** | The implementer works in its own worktree, one slice at a time. A second agent with read-only tools then reviews the change (up to two review rounds in the default pipeline). |
 | **Gate** | Code, not an agent: it builds and tests clean checkouts, counts the tests and checks the rules, and a pull request is published. A failed gate gets one fix round on the same branch. |
-| **Merge** | The change waits for a person, then goes into the integration branch; the final pull request into the base branch is merged by a person only (`autopilot pool integration merge` is bound to the commit they reviewed). |
+| **Merge** | A task that passed the gate is merged into the integration branch and pushed automatically, without a person; the merge into the base branch is done only by a person (`autopilot pool integration merge` is bound to the commit they reviewed). `autopilot doctor` warns when the GitHub base branch has no rule that requires an approving review. |
 | **Verify** | Two sub-steps, dev and prod: a person (or a check you wire in) marks the released change `verified:dev` and then `verified:prod` on its task; the dots follow those labels. |
 | **Done** | The task closes. |
 

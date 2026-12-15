@@ -43,6 +43,7 @@ public sealed class UiBackend(CliContext context) : ISetupChecker, IAzureDevOpsP
             CheckTools = context.DoctorChecksTools,
             WorktreeRoot = context.WorktreeRoot,
             DataFolder = request.DataFolder,
+            BranchRulesReader = context.BranchRulesReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.GhCliBranchRulesReader() : null),
         };
         var results = await DoctorCommand.RunChecksAsync(request.RepositoryFolder, options, TextWriter.Null, ct).ConfigureAwait(false);
         return [.. results.Select(r => new CheckLine(
