@@ -194,7 +194,7 @@ public sealed class PoolRereadTests : IDisposable
                 {
                     change(id);
                     // A long step: only the stop of the run ends it before the next step.
-                    await Task.Delay(TimeSpan.FromSeconds(30), token);
+                    await Task.Delay(TimeSpan.FromSeconds(30), token); // pause-allowed: the run is stopped by its token, never waited out
                     finishedFirst = true;
                 }
 
