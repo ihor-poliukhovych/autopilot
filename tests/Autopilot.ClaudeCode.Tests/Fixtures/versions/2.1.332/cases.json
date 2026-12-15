@@ -1,0 +1,20 @@
+{
+  "version": "2.1.332",
+  "note": "Outputs of `claude -p --output-format json` in the shape of this version, ids and paths anonymised. The wording of the limit and sign-in texts follows what Autopilot reads (UsageLimit, InfrastructureErrors); replace a file with a real capture when one is at hand.",
+  "now": "2026-11-28T10:00:00Z",
+  "zone": "UTC",
+  "cases": [
+    { "file": "success.json", "succeeded": true },
+    { "file": "structured.json", "succeeded": true, "structured": true },
+    { "file": "hook-denied.json", "succeeded": true },
+    { "file": "usage-limit-5-hour.json", "succeeded": false, "kind": "UsageLimit", "resetAt": "2026-11-28T18:00:00Z" },
+    { "file": "usage-limit-weekly.json", "succeeded": false, "kind": "UsageLimit", "resetAt": "2026-11-28T15:30:00Z" },
+    { "file": "usage-limit-no-zone.json", "succeeded": false, "kind": "UsageLimit", "resetAt": "2026-11-28T19:00:00Z" },
+    { "file": "usage-limit-reset-iso.json", "succeeded": false, "kind": "UsageLimit", "resetAt": "2026-11-28T15:00:00Z" },
+    { "file": "usage-limit-epoch.json", "succeeded": false, "kind": "UsageLimit", "resetAt": "2026-11-30T00:53:20Z" },
+    { "file": "sign-in-not-logged-in.json", "succeeded": false, "kind": "Auth" },
+    { "file": "sign-in-invalid-key.json", "succeeded": false, "kind": "Auth" },
+    { "file": "error-model.json", "succeeded": false, "kind": "Other" },
+    { "file": "error-unknown-text.json", "succeeded": false, "kind": "Other" }
+  ]
+}

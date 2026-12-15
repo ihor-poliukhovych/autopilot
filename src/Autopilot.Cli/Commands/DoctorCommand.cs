@@ -303,8 +303,13 @@ public static partial class DoctorCommand
             }
 
             await Report(await ToolCheckAsync("git", "git --version", "Install git from https://git-scm.com and make sure it is on PATH.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
-            await Report(await ToolCheckAsync("claude", "claude --version",
-                "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            var claudeCheck = await ToolCheckAsync("claude", "claude --version",
+                "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false);
+            await Report(claudeCheck).ConfigureAwait(false);
+            if (ClaudeVersionCheck(claudeCheck) is { } untested)
+            {
+                await Report(untested).ConfigureAwait(false);
+            }
         }
         else
         {
