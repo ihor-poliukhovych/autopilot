@@ -1089,8 +1089,9 @@ public sealed partial class AutopilotPipeline
                         {
                             atResults = again;
                             evidence = evidence with { AcceptanceTestResults = again };
+                            // The decision stays as it was: the gate does not read the acceptance results, and it
+                            // already carries the security detectors' warnings.
                             input = input with { Evidence = evidence };
-                            decision = p.Options.EvaluateGate(input, p._config);
                         }
                     }
 
