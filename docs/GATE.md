@@ -159,6 +159,11 @@ failure counts as `tests.pass`.
 
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
+A test command that picks its projects from the diff (`nx affected`, turbo `...[ref]`, `--changedSince`, `--onlyChanged`) tests
+different projects on the base and on the branch (ADR 0176). The gate reads the count per project from the reports (the `project`
+attribute or property of a JUnit report, or the folder of the report file, such as `test-results/apps/gam/junit.xml`) and compares
+only the projects both runs tested, so a test removed there is a count drop (ADR 0185). When the reports name no project, or the runs
+share none, the count is not compared and the gate warns "Test count not compared".
 When no supported report is found the count is unknown: the gate records the warning "test count unknown" (written to the `warnings` list in
 `gate.json`, shown as "test count unknown" in the gate facts table, and printed by the CLI) and still applies the other rules (tests changed, build, tests passed).
 

@@ -237,6 +237,27 @@ public sealed class AtReportingTests
     }
 
     [Fact]
+    public void A_reviewer_entry_that_is_not_covered_gives_way_to_a_covered_implementer_entry()
+    {
+        var self = new SelfReview("s", [], [],
+        [
+            new AtResult("first holds", AtStatus.Passed, "Real_test_name"),
+            new AtResult("second holds", AtStatus.Passed, "Missing_test"),
+        ]);
+        var review = new ReviewResult(ReviewVerdict.Approve, [],
+        [
+            new AtResult("first holds", AtStatus.Passed, null),
+            new AtResult("second holds", AtStatus.Passed, "Gone_test"),
+        ]);
+
+        var results = AtVerifier.Resolve(["first holds", "second holds"], self, review, Diff, name => name == "Real_test_name")!;
+
+        Assert.Equal(AtStatus.Passed, results[0].Status);
+        Assert.Equal("Real_test_name", results[0].Detail);
+        Assert.Equal(AtStatus.NotCovered, results[1].Status);
+    }
+
+    [Fact]
     public void An_acceptance_test_nobody_reported_and_a_manual_without_reason_are_not_covered()
     {
         var self = new SelfReview("s", [], [], [new AtResult("first holds", AtStatus.Manual, null)]);

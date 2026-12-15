@@ -926,6 +926,41 @@ public sealed class GateFactsCollectorTests
         }
     }
 
+    private static string JunitOfProject(string project, int count) =>
+        $"<testsuites project=\"{project}\"><testsuite>" + string.Concat(Enumerable.Range(1, count).Select(i => $"<testcase name=\"t{i}\"/>")) + "</testsuite></testsuites>";
+
+    [Theory]
+    [InlineData(2, 3, "app-c", 4, true)]   // a test removed in app-a, which both runs tested: caught
+    [InlineData(3, 3, "app-c", 1, false)]  // app-a unchanged; the branch tested app-c instead of lib-b: not rejected
+    public async Task A_diff_scoped_test_command_is_compared_in_the_projects_both_runs_tested(int appAOnBranch, int appAOnBase, string otherProject, int otherCount, bool rejected)
+    {
+        // The base ran app-a (3 tests) and lib-b (10). The branch ran app-a and another project: only app-a is in both runs.
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string>
+        {
+            ["a.template"] = JunitOfProject("app-a", appAOnBase),
+            ["b.template"] = JunitOfProject("lib-b", 10),
+        });
+        var main = await repo.Git.GetCommitAsync("main");
+        var test = Shell.PrintFile("a.template") + " > junit-a.xml && " + Shell.PrintFile("b.template") + " > junit-b.xml && echo nx affected --base=origin/main -t test";
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = test } };
+        await repo.GitAsync("checkout", "-q", "-b", "task-b");
+        repo.Write("a.template", JunitOfProject("app-a", appAOnBranch));
+        repo.Write("b.template", JunitOfProject(otherProject, otherCount));
+        await repo.GitAsync("add", "-A");
+        await repo.GitAsync("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b");
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot)
+            .CollectAsync("001", main, await repo.Git.GetCommitAsync("task-b"), NoEvidence, CancellationToken.None);
+        var decision = MergeGate.Evaluate(input, config);
+
+        Assert.Equal(["app-a"], input.Tests.CountedProjects);
+        Assert.Null(input.Tests.CountsNotComparable);
+        Assert.Equal(appAOnBase, input.Tests.TestCountBefore);
+        Assert.Equal(appAOnBranch, input.Tests.TestCountAfter);
+        Assert.Equal(rejected, decision.Findings.Any(f => f.RuleId == "tests.count"));
+        Assert.DoesNotContain(decision.Warnings, f => f.RuleId == "tests.count");
+    }
+
     [Theory]
     [InlineData("npx nx affected --base=origin/main -t test --parallel=3", true)]
     [InlineData("npx nx run-many -t test --affected", true)]

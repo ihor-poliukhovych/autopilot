@@ -37,8 +37,20 @@ public static partial class AtVerifier
         var results = new List<AtResult>();
         for (var i = 0; i < tests.Count; i++)
         {
-            var reported = Find(review?.AcceptanceTestResults, tests, i) ?? Find(selfReview?.AcceptanceTestResults, tests, i);
-            results.Add(Verify(tests[i], reported, diff ?? string.Empty, testExists, ran));
+            var fromReview = Find(review?.AcceptanceTestResults, tests, i);
+            var fromImplementer = Find(selfReview?.AcceptanceTestResults, tests, i);
+            var result = Verify(tests[i], fromReview ?? fromImplementer, diff ?? string.Empty, testExists, ran);
+            if (result.Status == AtStatus.NotCovered && fromReview is not null && fromImplementer is not null)
+            {
+                // The reviewer's entry counts as not covered: the implementer's newer entry may still be covered.
+                var other = Verify(tests[i], fromImplementer, diff ?? string.Empty, testExists, ran);
+                if (other.Status != AtStatus.NotCovered)
+                {
+                    result = other;
+                }
+            }
+
+            results.Add(result);
         }
 
         return results;
