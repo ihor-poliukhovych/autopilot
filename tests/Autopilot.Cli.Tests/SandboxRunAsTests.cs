@@ -170,9 +170,16 @@ public sealed class SandboxRunAsTests
     }
 
     [Fact]
-    public void Doctor_has_no_sandbox_line_without_the_setting()
+    public void Doctor_warns_that_the_sandbox_is_off_without_the_setting()
     {
-        Assert.Null(DoctorCommand.SandboxCheck(Config(null), new FakeCredentialStore([])));
+        var check = DoctorCommand.SandboxCheck(Config(null), new FakeCredentialStore([]));
+
+        Assert.NotNull(check);
+        Assert.Equal(CheckStatus.Warn, check.Status);
+        Assert.Equal("sandbox", check.Name);
+        Assert.Contains("sandbox.runAs is not set", check.Detail, StringComparison.Ordinal);
+        Assert.Contains("fake profile", check.Detail, StringComparison.Ordinal);
+        Assert.False(string.IsNullOrWhiteSpace(check.Fix));
     }
 
     [Fact]

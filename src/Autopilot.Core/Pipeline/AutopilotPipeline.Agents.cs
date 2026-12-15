@@ -218,7 +218,8 @@ public sealed partial class AutopilotPipeline
             GateOnlyTestCommand: gateOnly ? _config.Commands!.Test : null,
             GuardedTestCommand: writesCode ? _config.Commands?.Test : null,
             SignIn: signIn,
-            MaxCostUsd: overrides is null && role == AgentRole.Investigate ? _config.Investigate.MaxCostUsd : null);
+            MaxCostUsd: overrides is null && role == AgentRole.Investigate ? _config.Investigate.MaxCostUsd : null,
+            SecretFilesReadable: _config.SecretFilesReadable);
 
         AgentRunResult result;
         var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);
