@@ -45,6 +45,33 @@ public sealed class SecurityDetectorGateTests
     }
 
     [Fact]
+    public void The_input_carries_the_line_numbers_of_the_added_lines()
+    {
+        var input = SecurityDetectorGate.InputOf(Diff("src/A.cs", "var a = 1;", "var b = 2;"));
+
+        Assert.Equal([2, 3], Assert.Single(input.Files).LineNumbers);
+    }
+
+    [Fact]
+    public void A_secret_finding_names_the_file_and_line_and_hides_the_value()
+    {
+        var decision = SecurityDetectorGate.Apply(Passed, Diff("src/Settings.cs", "var a = 1;", "var password = \"hunter2-real\";"), TestPaths);
+
+        var finding = Assert.Single(decision.Findings);
+        Assert.Contains("src/Settings.cs:3", finding.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("hunter2-real", finding.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_token_endpoint_url_and_a_fake_test_value_are_not_findings_or_warnings()
+    {
+        var diff = Diff("src/Client.cs", "private const string TokenUrl = \"https://login.example.com/oauth2/token\";")
+            + Diff("tests/ClientTests.cs", "private const string Token = \"fake-token-1\";");
+
+        Assert.Same(Passed, SecurityDetectorGate.Apply(Passed, diff, TestPaths));
+    }
+
+    [Fact]
     public void A_secret_in_a_test_file_a_new_package_and_a_controller_without_an_access_test_are_warnings()
     {
         var diff = Diff("tests/LoginTests.cs", "var password = \"fixture-pass\";")

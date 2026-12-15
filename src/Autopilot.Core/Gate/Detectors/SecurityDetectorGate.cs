@@ -25,10 +25,20 @@ public static class SecurityDetectorGate
             && checks.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(Check, StringComparer.OrdinalIgnoreCase);
     }
 
-    /// <summary>The files of a unified diff with their added lines. A deleted file adds none and is left out.</summary>
+    /// <summary>
+    /// The files of a unified diff with their added lines and the line number of each in the new file. A deleted file adds none
+    /// and is left out.
+    /// </summary>
     public static DetectorInput InputOf(string diff) =>
         new([.. UnifiedDiffParser.Parse(diff ?? string.Empty)
-            .Select(f => new ChangedFile(f.Path, [.. f.Hunks.SelectMany(h => h.Lines).Where(l => l.Kind == "add").Select(l => l.Text)]))
+            .Select(f =>
+            {
+                var added = f.Hunks.SelectMany(h => h.Lines).Where(l => l.Kind == "add").ToList();
+                return new ChangedFile(f.Path, [.. added.Select(l => l.Text)])
+                {
+                    LineNumbers = added.All(l => l.NewNumber is not null) ? [.. added.Select(l => l.NewNumber!.Value)] : null,
+                };
+            })
             .Where(f => f.AddedLines.Count > 0)]);
 
     /// <summary>
@@ -38,7 +48,7 @@ public static class SecurityDetectorGate
     public static GateDecision Apply(GateDecision decision, string diff, IReadOnlyList<string> testPaths)
     {
         ArgumentNullException.ThrowIfNull(decision);
-        var found = BuiltInDetectors.Run(InputOf(diff));
+        var found = BuiltInDetectors.Run(InputOf(diff), testPaths: testPaths);
         if (found.Count == 0)
         {
             return decision;
@@ -49,7 +59,7 @@ public static class SecurityDetectorGate
         foreach (var hit in found)
         {
             var rule = RulePrefix + hit.DetectorId;
-            var message = $"{hit.FilePath}: {hit.Message}";
+            var message = hit.Line is { } line ? $"{hit.FilePath}:{line}: {hit.Message}" : $"{hit.FilePath}: {hit.Message}";
             if (hit.DetectorId == SecretDetector.DetectorId && !GlobMatcher.IsMatch(hit.FilePath, testPaths ?? []))
             {
                 findings.Add(new GateFinding(rule, message + " Remove it and read the value from the environment; a person must check.", HighRisk: true));
