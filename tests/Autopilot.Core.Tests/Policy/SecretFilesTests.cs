@@ -4,7 +4,7 @@ using Autopilot.Core.Policy;
 
 namespace Autopilot.Core.Tests.Policy;
 
-/// <summary>ADR 0184: Read and Grep do not open the worktree's secret files unless the project allow-list names them.</summary>
+/// <summary>ADR 0187: Read and Grep do not open the worktree's secret files unless the project allow-list names them.</summary>
 public class SecretFilesTests
 {
     private static readonly string Root = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "wt");

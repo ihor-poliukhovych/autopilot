@@ -1,7 +1,7 @@
 namespace Autopilot.Core.Process;
 
 /// <summary>
-/// A per-run fake profile folder for the children that run the project's build, test and gate commands (ADR 0184). Code the
+/// A per-run fake profile folder for the children that run the project's build, test and gate commands (ADR 0187). Code the
 /// agent wrote runs in them, so they must not find the person's stored sign-ins by following <c>%USERPROFILE%</c>,
 /// <c>$HOME</c>, <c>%APPDATA%</c> or <c>%LOCALAPPDATA%</c> (CLI tokens, git credential files, NuGet feed passwords).
 /// <c>NUGET_PACKAGES</c> and <c>DOTNET_CLI_HOME</c> stay on the real folders unless the environment already names them,

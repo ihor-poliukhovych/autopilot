@@ -133,7 +133,7 @@ public sealed record AutopilotConfig
 
     /// <summary>
     /// Secret files in the worktree (<c>.env</c>, <c>.env.*</c>, <c>appsettings.*.json</c> but not <c>appsettings.json</c>) that the agent
-    /// is denied to read, unless a glob here (relative to the project root) names them (ADR 0184). Empty: none may be read.
+    /// is denied to read, unless a glob here (relative to the project root) names them (ADR 0187). Empty: none may be read.
     /// </summary>
     public IReadOnlyList<string> SecretFilesReadable { get; init; } = [];
 

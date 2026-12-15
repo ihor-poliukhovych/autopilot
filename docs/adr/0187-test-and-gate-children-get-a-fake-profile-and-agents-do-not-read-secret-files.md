@@ -1,4 +1,4 @@
-# 0184. Test and gate children get a fake profile, and agents do not read secret files
+# 0187. Test and gate children get a fake profile, and agents do not read secret files
 
 ## Status
 

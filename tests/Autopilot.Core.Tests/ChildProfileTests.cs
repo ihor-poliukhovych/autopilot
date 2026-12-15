@@ -2,7 +2,7 @@ using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Tests;
 
-/// <summary>ADR 0184: build, test and gate children get a per-run fake profile, never the person's profile folders.</summary>
+/// <summary>ADR 0187: build, test and gate children get a per-run fake profile, never the person's profile folders.</summary>
 public sealed class ChildProfileTests : IDisposable
 {
     private readonly string _parent = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N"));

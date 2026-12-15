@@ -27,7 +27,7 @@ Every tool call the agent makes goes through a PreToolUse hook written in C#
 
 The agent and the build and test runs get a clean environment without your tokens. Build, test and gate commands also get a
 per-run fake profile folder instead of your own (`USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`), so code the agent wrote
-does not find your stored sign-ins by the usual variables; Claude Code keeps its real profile ([ADR 0184](adr/0184-test-and-gate-children-get-a-fake-profile-and-agents-do-not-read-secret-files.md)).
+does not find your stored sign-ins by the usual variables; Claude Code keeps its real profile ([ADR 0187](adr/0187-test-and-gate-children-get-a-fake-profile-and-agents-do-not-read-secret-files.md)).
 Read and Grep do not open `.env`, `.env.*` or `appsettings.*.json` in the worktree unless `secretFilesReadable` names them.
 This is not an operating-system boundary; `autopilot doctor` warns while `sandbox.runAs` is not set.
 Claude Code runs with its user, project and local settings switched off, so personal

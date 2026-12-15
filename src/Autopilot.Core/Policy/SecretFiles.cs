@@ -3,7 +3,7 @@ using Autopilot.Core.Paths;
 namespace Autopilot.Core.Policy;
 
 /// <summary>
-/// Files in a worktree that hold secrets and that an agent may not read (ADR 0184): <c>.env</c> and <c>.env.*</c>, and
+/// Files in a worktree that hold secrets and that an agent may not read (ADR 0187): <c>.env</c> and <c>.env.*</c>, and
 /// <c>appsettings.*.json</c> (<c>appsettings.json</c> itself is not secret). Templates such as <c>.env.example</c> are not secret.
 /// A project lists the files it wants readable anyway in <c>secretFilesReadable</c>.
 /// </summary>
