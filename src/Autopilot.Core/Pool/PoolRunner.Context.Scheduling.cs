@@ -354,6 +354,7 @@ public sealed partial class PoolRunner
 
                     ActOnSignals();
                     await StopByPersonAsync().ConfigureAwait(false);
+                    await StopGoneRunningAsync().ConfigureAwait(false);
 
                     var waiting = new List<Task>(running.Keys);
                     waiting.Add(Task.Delay(Min(_options.PollInterval, _options.HeartbeatInterval), ct));
@@ -391,6 +392,13 @@ public sealed partial class PoolRunner
                         // The master parked the task after a task signal: its run was stopped, its work is saved on its branch.
                         _options.AgentRuns?.StopRunning(doneId, signalReason == PoolStateStore.PersonSlotStopReason ? "stopped by a person" : "stopped by the pool master");
                         outcome = new Processed(BucketParked, new ImplementResult(doneId, ImplementOutcome.Failed, signalReason), null, false, signalReason);
+                    }
+                    catch (OperationCanceledException) when (!stopNow.IsCancellationRequested && goneStopped.TryRemove(doneId, out var goneReason))
+                    {
+                        // Task 1091: the task was closed or taken out of the pool while it ran. Its run ends here, the slot is free,
+                        // and nothing is published; the next loop turn forgets it like any task that left the pool.
+                        _options.AgentRuns?.StopRunning(doneId, goneReason);
+                        outcome = new Processed(BucketSkipped, null, null, false, goneReason);
                     }
                     catch (OperationCanceledException) when (stopNow.IsCancellationRequested && !ct.IsCancellationRequested)
                     {

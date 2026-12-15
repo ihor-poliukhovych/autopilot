@@ -181,4 +181,59 @@ public sealed class PoolRereadTests : IDisposable
         Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == "2");
         Assert.Contains(events.OfKind(PoolRunEvent.TaskDropped), e => e.TaskId == "2" && e.Detail == PersonTasks.DroppedDetail);
     }
+
+    private async Task<(PoolRunResult Result, List<string> Started, bool Finished)> RunGoneWhileRunningAsync(FakeTasks tasks, Action<string> change)
+    {
+        var started = new List<string>();
+        var finishedFirst = false;
+        var result = await new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false, () => 1, TimeProvider.System), "demo",
+            async (id, token) =>
+            {
+                lock (started) { started.Add(id); }
+                if (id == "1")
+                {
+                    change(id);
+                    // A long step: only the stop of the run ends it before the next step.
+                    await Task.Delay(TimeSpan.FromSeconds(30), token);
+                    finishedFirst = true;
+                }
+
+                return Published(id);
+            },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                HeartbeatInterval = TimeSpan.FromMilliseconds(20),
+                Tasks = tasks,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
+        return (result, started, finishedFirst);
+    }
+
+    [Fact]
+    public async Task A_running_task_removed_from_the_pool_ends_its_run_and_frees_the_slot()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        var (result, started, finishedFirst) = await RunGoneWhileRunningAsync(new FakeTasks(), id => _pool.Remove(id));
+
+        Assert.False(finishedFirst);
+        Assert.Equal(["1", "2"], started);
+        Assert.Equal(["2"], result.Done.Select(d => d.WorkItemId));
+        Assert.Contains(result.NotReached, n => n.Contains("removed from the pool while running"));
+    }
+
+    [Fact]
+    public async Task A_running_task_closed_while_it_runs_ends_its_run_and_is_not_published()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        var tasks = new FakeTasks();
+        var (result, started, finishedFirst) = await RunGoneWhileRunningAsync(tasks, id => tasks.Gone.Add(id));
+
+        Assert.False(finishedFirst);
+        Assert.Equal(["1", "2"], started);
+        Assert.Equal(["2"], result.Done.Select(d => d.WorkItemId));
+        Assert.Contains(result.NotReached, n => n.Contains("closed while running"));
+    }
 }
