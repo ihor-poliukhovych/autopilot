@@ -528,7 +528,10 @@ public sealed partial class AutopilotPipeline
         public bool NeedsWorktree => true;
 
         // The test files of the base commit (matching the project's test paths), red test files left out, as they were at the base.
-        private async Task<RedTestSnapshot> ExistingTestsAsync(StepRun run, CancellationToken ct)
+        private Task<RedTestSnapshot> ExistingTestsAsync(StepRun run, CancellationToken ct) => ExistingTestsAsync(p, run, ct);
+
+        // Also read by the gate, so the default pipeline compares the existing tests too.
+        public static async Task<RedTestSnapshot> ExistingTestsAsync(AutopilotPipeline p, StepRun run, CancellationToken ct)
         {
             var testPaths = RedTestPlan.TestPaths(p._config);
             var red = run.RedTests?.Paths ?? [];
@@ -1035,6 +1038,22 @@ public sealed partial class AutopilotPipeline
                     foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
                     {
                         p.Write($"{id}: {ignored.Message}");
+                    }
+
+                    // A weakened, skipped or deleted assertion in an existing test rejects the change in every pipeline, not only the
+                    // full one. An edit the implementer did not name in its doubts only warns: ADR 0092 tells agents to extend existing
+                    // test files. Inside the try, so a read error ends the gate step.
+                    var existingTests = await GreenTestStep.ExistingTestsAsync(p, run, ct).ConfigureAwait(false);
+                    var guard = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings;
+                    var weakened = guard.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule).ToList();
+                    var unreported = guard.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule).ToList();
+                    if (weakened.Count > 0 || unreported.Count > 0)
+                    {
+                        decision = new GateDecision(weakened.Count > 0 ? GateOutcome.Rejected : decision.Outcome, [.. decision.Findings, .. weakened])
+                        {
+                            Warnings = [.. decision.Warnings, .. unreported],
+                            Limits = decision.Limits,
+                        };
                     }
                 }
                 catch (Exception ex)

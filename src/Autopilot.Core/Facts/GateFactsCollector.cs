@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
+using Autopilot.Core.Paths;
 using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Facts;
@@ -165,8 +166,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// <summary>
     /// Runs the test classes the branch added or changed on the base commit, in a worktree of its own
     /// (<c>@gate-basetests-&lt;id&gt;</c>): only those test files are copied in from the head, built, and run with a filter
-    /// limited to their classes. Advice only. Returns null when there is no such file or the step could not start;
-    /// an error or a timeout after the worktree exists is recorded as DoesNotBuildOnBase. Never throws except for a
+    /// limited to their classes. The result decides <c>evidence.test-change</c> (ADR 0191). Returns an empty list for a .NET
+    /// stack when the changed test files declare no test class (so the gate can reject), and null when the base run was not
+    /// possible: another stack, a file that could not be read, no worktree, a failed setup, a timeout, a crash or a run
+    /// without results. Only a build that failed on the base is recorded as DoesNotBuildOnBase. Never throws except for a
     /// cancellation the caller asked for.
     /// </summary>
     private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
@@ -198,7 +201,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         if (files.Count == 0)
         {
-            return null;
+            // The test files were read and none declares a test class (a helper, a data file, a comment). For a .NET stack that is
+            // a fact the gate judges, so the list is empty; for another stack, or with no changed test file at all, the run is not possible.
+            return IsDotnetTest(config.Commands.Test)
+                && changes.Any(c => c.Kind != FileChangeKind.Deleted && c.AddedLines > 0 && GlobMatcher.IsMatch(c.Path, config.Gate.TestPaths))
+                ? []
+                : null;
         }
 
         var classes = files.SelectMany(f => f.ClassNames.Select(c => (File: f.Path, Class: c))).ToList();
@@ -242,7 +250,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                     AppendLog(log, setup.Result!);
                     if (!setup.Ok)
                     {
-                        return All(BaseTestOutcome.DoesNotBuildOnBase);
+                        log.AppendLine("== gate-basetests: the setup failed on the base, so the run was not possible");
+                        return null;
                     }
                 }
             }
@@ -250,6 +259,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine($"== gate-basetests: {config.Commands.Build}");
             var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, build);
+            if (build.TimedOut)
+            {
+                log.AppendLine("== gate-basetests: the build timed out on the base, so the run was not possible");
+                return null;
+            }
+
             if (!build.Succeeded)
             {
                 return All(BaseTestOutcome.DoesNotBuildOnBase);
@@ -268,7 +283,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             AppendLog(log, test);
             if (test.TimedOut)
             {
-                return All(BaseTestOutcome.DoesNotBuildOnBase);
+                log.AppendLine("== gate-basetests: the test run timed out on the base, so the run was not possible");
+                return null;
             }
 
             var counts = ReadCounts(results, started, log);
@@ -276,7 +292,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             if (failed.Count == 0 && (!counts.Found || !test.Succeeded))
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
-                return All(BaseTestOutcome.DoesNotBuildOnBase);
+                log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");
+                return null;
             }
 
             return classes
@@ -288,8 +305,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            log.AppendLine($"== gate-basetests: the step failed, so the classes are recorded as not building on the base: {ex.Message}");
-            return All(BaseTestOutcome.DoesNotBuildOnBase);
+            log.AppendLine($"== gate-basetests: the step failed, so the run was not possible: {ex.Message}");
+            return null;
         }
         finally
         {

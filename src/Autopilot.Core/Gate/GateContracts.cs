@@ -89,7 +89,8 @@ public sealed record TestFacts(
 
     /// <summary>
     /// How the branch's new or changed test classes behave on the base commit, one entry per class. Null when the branch
-    /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
+    /// added or changed no test file, or the base run was not possible (another stack, a failed setup, a timeout, a crash).
+    /// Empty for a .NET change whose changed test files declare no test class. <c>evidence.test-change</c> reads it (ADR 0191).
     /// </summary>
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 

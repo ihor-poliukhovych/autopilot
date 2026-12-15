@@ -167,7 +167,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -211,7 +211,7 @@ public sealed class ExistingTestGuardTests
             ResolvePipeline = c =>
             {
                 var simple = PipelineRegistry.Resolve(c);
-                return simple with
+                return defaultPipeline ? simple : simple with
                 {
                     Stages =
                     [
@@ -252,6 +252,20 @@ public sealed class ExistingTestGuardTests
             var path = Path.Combine(worktree, OldPath);
             File.WriteAllText(path, File.ReadAllText(path).Replace("Assert.Equal(2, Old.Two())", "Assert.NotNull(Old.Two())", StringComparison.Ordinal));
         });
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
+    }
+
+    [Fact]
+    public async Task The_default_pipeline_gate_rejects_a_loosened_existing_test()
+    {
+        var result = await RunFixAsync(worktree =>
+        {
+            AddCalc(worktree);
+            var path = Path.Combine(worktree, OldPath);
+            File.WriteAllText(path, File.ReadAllText(path).Replace("Assert.Equal(2, Old.Two())", "Assert.NotNull(Old.Two())", StringComparison.Ordinal));
+        }, defaultPipeline: true);
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
