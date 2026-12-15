@@ -136,7 +136,7 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             return ClaudeResultParser.Failure($"Could not start Claude Code at \"{executable}\": {ex.Message}", clock.Elapsed);
         }
 
-        containment?.Attach(process);
+        using var lease = containment?.Attach(process);
 
         TextCapture stdoutCapture = TextCapture.Start(process.StandardOutput);
         TextCapture stderrCapture = TextCapture.Start(process.StandardError);

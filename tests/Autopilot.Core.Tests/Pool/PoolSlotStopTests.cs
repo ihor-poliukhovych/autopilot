@@ -110,7 +110,9 @@ public sealed class PoolSlotStopTests : IDisposable
 
         public void Prepare(System.Diagnostics.ProcessStartInfo info) => Calls.Add("prepare");
 
-        public long? Attach(System.Diagnostics.Process process) => null;
+        public long? GroupToReturn { get; set; }
+
+        public long? Attach(System.Diagnostics.Process process) => GroupToReturn;
 
         public void KillAll(IReadOnlyCollection<long> groups) => Calls.Add("killall");
 
@@ -176,6 +178,31 @@ public sealed class PoolSlotStopTests : IDisposable
         Assert.Equal(["kill 4001", "kill 4002"], backend.Calls);
         Assert.False(File.Exists(Path.Combine(folder, "run-100.txt")));
         Assert.True(File.Exists(Path.Combine(folder, "run-200.txt")));
+    }
+
+    [Fact]
+    public void A_group_is_ended_and_forgotten_when_its_process_has_ended_so_a_reused_id_is_never_killed_later()
+    {
+        var folder = Path.Combine(_temp, "containment-release");
+        var backend = new FakeBackend { GroupToReturn = 4001 };
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        var containment = new Autopilot.Core.Process.ProcessContainment(backend, folder);
+
+        var lease = containment.Attach(self);
+        backend.GroupToReturn = 4002;
+        var running = containment.Attach(self);
+        Assert.Equal(["4001", "4002"], File.ReadAllLines(Directory.GetFiles(folder).Single()).Skip(1));
+
+        lease.Dispose();
+        lease.Dispose(); // a second release does nothing
+
+        Assert.Equal(["kill 4001"], backend.Calls);
+        Assert.Equal(["4002"], File.ReadAllLines(Directory.GetFiles(folder).Single()).Skip(1));
+
+        containment.KillAll();
+        Assert.Equal(["kill 4001", "killall"], backend.Calls);
+        running.Dispose();
+        containment.Dispose();
     }
 
     [Fact]

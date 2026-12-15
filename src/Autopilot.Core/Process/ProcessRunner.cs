@@ -94,7 +94,7 @@ public static class ProcessRunner
             return new ProcessResult(-1, string.Empty, message, message, false, stopwatch.Elapsed);
         }
 
-        containment?.Attach(process);
+        using var lease = containment?.Attach(process);
 
         using var registered = ChildProcesses.Register(process);
         await WriteInputAsync(process, standardInput).ConfigureAwait(false);

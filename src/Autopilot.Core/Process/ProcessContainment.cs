@@ -64,7 +64,11 @@ public sealed class ProcessContainment : IDisposable
     }
 
     /// <summary>Called right after a process started. A failure to contain never stops the run.</summary>
-    public void Attach(System.Diagnostics.Process process)
+    /// <returns>
+    /// A lease to dispose when the process has ended: on macOS and Linux it ends what is left of the process's group and drops the
+    /// group id from the list and the record, so only groups of running processes are ever kept or killed later (a freed id may be reused).
+    /// </returns>
+    public IDisposable Attach(System.Diagnostics.Process process)
     {
         ArgumentNullException.ThrowIfNull(process);
         try
@@ -76,11 +80,51 @@ public sealed class ProcessContainment : IDisposable
                     _groups.Add(group);
                     WriteRecord();
                 }
+
+                return new Lease(this, group);
             }
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             // The process ended already, or the system refused: it stays outside, and the normal tree kill still applies.
+        }
+
+        return new Lease(this, null);
+    }
+
+    /// <summary>Ends the group of a process that has ended (its leftovers) and forgets the id.</summary>
+    private void Release(long group)
+    {
+        lock (_gate)
+        {
+            if (!_groups.Remove(group))
+            {
+                return; // already ended by KillAll/Dispose, or never kept
+            }
+
+            try
+            {
+                WriteRecord();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // The record is only a help for the next start.
+            }
+        }
+
+        _backend.KillGroup(group);
+    }
+
+    private sealed class Lease(ProcessContainment owner, long? group) : IDisposable
+    {
+        private int _done;
+
+        public void Dispose()
+        {
+            if (group is { } id && Interlocked.Exchange(ref _done, 1) == 0)
+            {
+                owner.Release(id);
+            }
         }
     }
 
