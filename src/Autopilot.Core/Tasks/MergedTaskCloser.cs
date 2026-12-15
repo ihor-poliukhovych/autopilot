@@ -31,8 +31,11 @@ public sealed class MergedTaskCloser(
     Func<IReadOnlySet<string>>? running = null, GitHubIssueCloseOnMerge? issueCloser = null,
     Func<GithubIntakeConfig>? intake = null, Func<string?>? prLink = null, ITaskPullRequestSource? pullRequests = null,
     Func<ReleasedTask, CancellationToken, Task<ReleasedDetails?>>? details = null, string remote = "origin",
-    AutopilotConfig? naming = null, string? closedCheckedFile = null)
+    AutopilotConfig? naming = null, string? closedCheckedFile = null,
+    Func<(string Ref, IReadOnlyList<IntegrationMerge> Merges)?>? integration = null)
 {
+    private readonly DecisionDeriver _decisions = new(runs, git, baseBranch, remote);
+
     /// <summary>Why the last pull request lookup fell back to the ancestor rule, or null (it worked or was not asked for).</summary>
     public string? PullRequestNote { get; private set; }
 
@@ -216,6 +219,7 @@ public sealed class MergedTaskCloser(
                     PullRequest = pullRequest,
                     MergedPullRequest = task.PullRequestUrl,
                 });
+            await DeriveAsync(() => tasks.Get(task.Number) is { } found ? _decisions.RecordMergedAsync(found.Id, ct) : System.Threading.Tasks.Task.FromResult<DecisionSource?>(null)).ConfigureAwait(false);
             if (tasks.Close(task.Number, "pool", TaskEventNames.CloseReasons.Released))
             {
                 closed++;
@@ -270,6 +274,13 @@ public sealed class MergedTaskCloser(
 
         if (proof is null)
         {
+            // With no merge proof and a lookup that worked (or no pull request source to ask), the branch never reached the base:
+            // the person closed the change instead of taking it. A failed lookup proves nothing, so it records nothing.
+            if (skipped is null || pullRequests is null)
+            {
+                await DeriveAsync(async () => await _decisions.RecordClosedUnmergedAsync(task.Id, ct).ConfigureAwait(false) ? DecisionSource.ClosedUnmerged : null).ConfigureAwait(false);
+            }
+
             return new CloseWithMergeResult(tasks.Close(number, author), null, skipped);
         }
 
@@ -278,8 +289,43 @@ public sealed class MergedTaskCloser(
     }
 
     /// <summary>Finds and closes in one step (the pool calls it after a fetch).</summary>
-    public async Task<int> CloseReleasedAsync(CancellationToken ct = default) =>
-        await CloseAsync(await FindAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+    public async Task<int> CloseReleasedAsync(CancellationToken ct = default)
+    {
+        var closed = await CloseAsync(await FindAsync(ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        await ScanIntegrationAsync(ct).ConfigureAwait(false);
+        return closed;
+    }
+
+    /// <summary>Records the tasks taken out of the integration branch or reverted in it as decisions (task 1068). Best effort.</summary>
+    public async Task ScanIntegrationAsync(CancellationToken ct = default)
+    {
+        if (integration?.Invoke() is not { } current)
+        {
+            return;
+        }
+
+        try
+        {
+            await _decisions.ScanIntegrationAsync(current.Ref, current.Merges, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The decision is a statistic: a git failure never stops tasks from closing.
+        }
+    }
+
+    // A decision worked out from git is a statistic: it never stops the task from closing.
+    private static async System.Threading.Tasks.Task DeriveAsync(Func<System.Threading.Tasks.Task<DecisionSource?>> derive)
+    {
+        try
+        {
+            await derive().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Nothing is recorded; the person can still run autopilot decide.
+        }
+    }
 
     /// <summary>The details for the final comment; null when none are wanted or reading them failed. Never stops the task from closing.</summary>
     private async Task<ReleasedDetails?> DetailsAsync(ReleasedTask task, CancellationToken ct)

@@ -17,7 +17,7 @@ public sealed record RunOverview(
     IReadOnlyList<JobView> Jobs,
     RunStatus Status);
 
-public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate, int Regressions = 0);
+public sealed record RunStatsView(int TotalRuns, int GatePassed, int GateRejected, int Decided, int Agreed, int GateTooLenient, int GateTooStrict, double? AgreementRate, int Regressions = 0, int AgreedWithChanges = 0, int Derived = 0);
 
 public sealed record JobView(JobRecord Job, string? LogTail, bool DraftPr = true);
 
@@ -40,7 +40,7 @@ public sealed class RunOperations(WebUiOptions options)
 
         return new RunOverview(
             scope.Runs.List(null, 100),
-            new RunStatsView(s.TotalRuns, s.GatePassed, s.GateRejected, s.Decided, s.Agreed, s.GateTooLenient, s.GateTooStrict, s.AgreementRate, s.Regressions),
+            new RunStatsView(s.TotalRuns, s.GatePassed, s.GateRejected, s.Decided, s.Agreed, s.GateTooLenient, s.GateTooStrict, s.AgreementRate, s.Regressions, s.AgreedWithChanges, s.Derived),
             jobs,
             TaskOperations.Status(scope));
     }

@@ -260,7 +260,7 @@ public static class PipelineSteps
         {
             run.OutcomeText,
             string.IsNullOrEmpty(run.GateVerdict) ? null : $"gate {run.GateVerdict}",
-            run.HumanDecision is { } d ? $"person {d.ToString().ToLowerInvariant()}" : null,
+            run.DecisionText is { } d ? $"person {d}" : null,
         }.Where(x => !string.IsNullOrEmpty(x)));
         var note = !string.IsNullOrWhiteSpace(item.Triage?.Reason) ? item.Triage!.Reason
             : run is { StoppedByUsageLimit: true } ? run.OutcomeText : PlainMessage(run?.Message, draft) ?? "";
@@ -296,7 +296,7 @@ public static class PipelineSteps
         {
             var at = run.HumanDecidedAt is { } t ? Stamp(t) : null;
             groups.Add(new PipelineLogGroup(PipelineDisplaySteps.NameOf(PipelineDisplaySteps.Merge)!, at, at,
-                [new PipelineLogLine(at, "person", "Decision", d.ToString().ToLowerInvariant(), null)]));
+                [new PipelineLogLine(at, "person", "Decision", d.ToString().ToLowerInvariant(), run.DecisionSource is { } src ? DecisionSources.Phrase(src) : null)]));
         }
         return groups;
     }

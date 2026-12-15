@@ -332,7 +332,7 @@ public sealed class BackendCommandTests : IDisposable
     {
         using var repo = await AddProjectAsync();
 
-        Assert.Contains("No person has decided", (await RunAsync("stats", "--project", "demo")).Out);
+        Assert.Contains("No decision yet", (await RunAsync("stats", "--project", "demo")).Out);
         Assert.Equal(1, (await RunAsync("decide", "5", "merged", "--project", "demo")).Exit);
         using var json = JsonDocument.Parse((await RunAsync("stats", "--json", "--project", "demo")).Out);
         Assert.Equal(0, json.RootElement.GetProperty("totalRuns").GetInt32());

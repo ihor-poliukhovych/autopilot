@@ -514,7 +514,7 @@ public static class BackendCommands
             var regressions = new RegressionStore(workspace, project.Key).Counts();
             foreach (var r in runs)
             {
-                await context.Out.WriteLineAsync($"{r.Id,4}  {r.WorkItemId,-8} {r.Outcome,-10} gate {r.GateVerdict ?? "-",-9} person {r.HumanDecision?.ToString().ToLowerInvariant() ?? "-",-9} regressions {regressions.GetValueOrDefault(r.WorkItemId)}").ConfigureAwait(false);
+                await context.Out.WriteLineAsync($"{r.Id,4}  {r.WorkItemId,-8} {r.Outcome,-10} gate {r.GateVerdict ?? "-",-9} person {r.DecisionText ?? "-"} regressions {regressions.GetValueOrDefault(r.WorkItemId)}").ConfigureAwait(false);
             }
 
             return ExitCodes.Ok;
@@ -537,7 +537,7 @@ public static class BackendCommands
             {
                 await context.Out.WriteLineAsync(JsonSerializer.Serialize(new
                 {
-                    stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate, stats.Regressions,
+                    stats.TotalRuns, stats.GatePassed, stats.GateRejected, stats.Decided, stats.Agreed, stats.GateTooLenient, stats.GateTooStrict, stats.AgreementRate, stats.Regressions, stats.AgreedWithChanges, stats.Derived,
                     Review = new
                     {
                         Days = period, review.Tasks, review.TasksPassed, review.Findings, review.Fixed, review.RejectedAsWrong, review.StillOpen, review.Dismissed,
@@ -551,8 +551,9 @@ public static class BackendCommands
             await context.Out.WriteLineAsync($"Runs: {stats.TotalRuns} (gate passed {stats.GatePassed}, rejected {stats.GateRejected})").ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Regressions after merge: {stats.Regressions}").ConfigureAwait(false);
             await context.Out.WriteLineAsync(stats.Decided == 0
-                ? "No person has decided on a run yet. Record it with 'autopilot decide <run-id> merged|rejected'."
-                : $"Decided by a person: {stats.Decided}. Agreed with the gate: {stats.Agreed} ({stats.AgreementRate:P0}). " +
+                ? "No decision yet. It is worked out from what happens to a change (merged, changed by a person, taken out, reverted, closed); 'autopilot decide <run-id> merged|rejected' overrides it."
+                : $"Decisions: {stats.Decided} ({stats.Derived} worked out from what happened to the change, {stats.Decided - stats.Derived} set by a person). " +
+                  $"Agreed with the gate: {stats.Agreed} ({stats.AgreementRate:P0}), {stats.AgreedWithChanges} of the merged ones after a person changed them. " +
                   $"Gate too lenient: {stats.GateTooLenient}. Gate too strict: {stats.GateTooStrict}.").ConfigureAwait(false);
             await context.Out.WriteLineAsync(review.Tasks == 0
                 ? $"Review outcomes, last {period} days: no reviewed task yet."
