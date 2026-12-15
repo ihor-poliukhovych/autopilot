@@ -530,6 +530,25 @@ public sealed class InboxPageTests
         Assert.Equal("Close it, the screenshots are not needed.", post.GetProperty("body").GetProperty("text").GetString());
     }
 
+    [Fact]
+    public void Saving_an_option_that_closes_the_task_says_it_is_closed_with_Undo()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + MenuSetup + """
+            const card = () => rows().find(e => has(e, 'open'));
+            find(card(), e => e.attrs['data-option'] === 'B')[0].listeners.click();
+            await find(card(), e => e.tag === 'button' && text(e) === 'Save and continue')[0].listeners.click();
+            await flush();
+            const undoTexts = find(document.getElementById('toasts'), e => e.attrs['data-part'] === 'undo-toast').map(text);
+            const plain = find(document.getElementById('toasts'), e => e.attrs['data-part'] !== 'undo-toast').map(text);
+            stop();
+            console.log(JSON.stringify({ toasts: undoTexts, plain }));
+            """, Api.Replace("return { triageJob: null, note: null };", "return { inPool: false, triageJob: null, note: null };", StringComparison.Ordinal));
+        if (r is not { } v) return;
+        var toasts = v.GetProperty("toasts").EnumerateArray().Select(x => x.GetString()).ToList();
+        Assert.Contains(toasts, t => t!.Contains("Task #297 closed.", StringComparison.Ordinal) && t.Contains("Undo", StringComparison.Ordinal));
+        Assert.DoesNotContain(v.GetProperty("plain").EnumerateArray(), x => x.GetString()!.Contains("is in the pool", StringComparison.Ordinal));
+    }
+
     private const string DecSetup = """
         const dialog = document.createElement('div');
         let shown = 0;
