@@ -28,7 +28,7 @@ autopilot intake github --project shop --once   # GitHub issues become Inbox tas
 autopilot implement 12 --detach     # run in the background; then: job list | job show <id> --log | job cancel <id>
 autopilot implement 12 --no-publish  # keep the draft local even with a tracker publisher; the task is still read from the tracker
 autopilot schedule set --at 02:30 --yes   # night run (Task Scheduler on Windows, crontab elsewhere)
-autopilot stats                     # how often a person agreed with the gate (record it: autopilot decide <run> merged)
+autopilot stats                     # how often a person agreed with the gate (worked out from what happens to a change, ADR 0182; `autopilot decide <run> merged` overrides it)
 ```
 
 Without `--yes`, `schedule set` only prints what it would install. One run per project at a time;
@@ -235,7 +235,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot schedule remove` | Remove the night schedule. |
 | `autopilot runs` | List the implement runs: the gate's verdict and what a person decided. |
 | `autopilot stats [--days N]` | How often the gate and the person agreed (the base for trust levels), plus review outcomes of the last N days (default 30): share of findings fixed and rejected as wrong, and rounds per task (ADR 0154). |
-| `autopilot decide` | Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted. |
+| `autopilot decide` | Record whether a person merged or rejected a run's draft, so agreement with the gate can be counted. Autopilot works the decision out itself (merged unchanged, merged after a person's commit, taken out of the integration branch, reverted, closed unmerged); this command overrides it and is marked as set by a person (ADR 0182). |
 | `autopilot mcp` | MCP servers that Claude Code starts during an agent run. |
 | `autopilot mcp diagnostics` | Serve the project's diagnostics source (modules.diagnostics) as a read-only MCP server over stdio. |
 

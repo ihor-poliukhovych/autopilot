@@ -181,6 +181,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0168](0168-a-gate-check-runs-between-its-start-and-its-result-and-red-commit-txt-belongs-to-one-attempt.md) | A gate check runs between its start and its result, and red-commit.txt belongs to one attempt | accepted | 2026-12-13 |
 | [0169](0169-the-deployed-check-reads-the-commit-an-environment-runs-through-the-projects-command.md) | The deployed check reads the commit an environment runs through the project's command | accepted | 2026-12-13 |
 | [0170](0170-autopilot-runs-the-project-check-after-deploy-and-never-deploys.md) | Autopilot runs the project's check after a deploy and never deploys | accepted | 2026-12-13 |
+| [0182](0182-the-persons-decision-is-worked-out-from-what-happened-to-the-change.md) | The person's decision is worked out from what happened to the change | accepted | 2026-12-15 |
 | [0176](0176-a-test-command-scoped-by-the-diff-is-not-cached-as-a-base-and-its-counts-are-not-compared.md) | A test command scoped by the diff is not cached as a base and its counts are not compared | accepted | 2026-12-14 |
 | [0175](0175-the-azure-devops-intake-is-a-built-in-automation.md) | The Azure DevOps intake is a built-in automation | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |

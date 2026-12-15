@@ -40,6 +40,9 @@ public sealed record ImplementResult(
     /// </summary>
     public string? PersonReason { get; init; }
 
+    /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it (task 1068).</summary>
+    public string? HeadCommit { get; init; }
+
     /// <summary>
     /// Set on a failed run whose tests failed after the base merge only in files the task did not touch, and fail the same
     /// way on a clean base worktree (ADR 0086). The pool parks the task with <c>ParkCode.BaseRed</c> instead of retrying.
