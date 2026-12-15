@@ -183,6 +183,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0170](0170-autopilot-runs-the-project-check-after-deploy-and-never-deploys.md) | Autopilot runs the project's check after a deploy and never deploys | accepted | 2026-12-13 |
 | [0182](0182-the-persons-decision-is-worked-out-from-what-happened-to-the-change.md) | The person's decision is worked out from what happened to the change | accepted | 2026-12-15 |
 | [0183](0183-the-merge-gate-secret-detector-judges-the-value-and-names-the-line.md) | The merge gate secret detector judges the value and names the line | accepted | 2026-12-15 |
+| [0184](0184-triage-record-local-re-triages-with-a-local-answer-and-writes-nothing-to-the-tracker.md) | `triage --record local` re-triages with a local answer and writes nothing to the tracker | accepted | 2026-12-15 |
 | [0176](0176-a-test-command-scoped-by-the-diff-is-not-cached-as-a-base-and-its-counts-are-not-compared.md) | A test command scoped by the diff is not cached as a base and its counts are not compared | superseded by 0185 | 2026-12-14 |
 | [0185](0185-a-test-command-scoped-by-the-diff-is-compared-in-the-projects-both-runs-tested.md) | A test command scoped by the diff is compared in the projects both runs tested | accepted | 2026-12-15 |
 | [0175](0175-the-azure-devops-intake-is-a-built-in-automation.md) | The Azure DevOps intake is a built-in automation | accepted | 2026-12-13 |

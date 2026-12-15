@@ -100,7 +100,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
    the Pipeline task panel). Pick an option, add a note if you want, and press *Save answer*;
    the task is triaged again and goes on. From the command line, answer with
    `autopilot task comment <id> "your answer" --project shop` and triage it again with
-   `autopilot triage --project shop`. Parked tasks go back with *Retry* or
+   `autopilot triage --project shop` (add `--record local` to write nothing to the tracker). Parked tasks go back with *Retry* or
    `autopilot pool unpark <id> --project shop`.
 9. **Read the results.** Nothing is merged without a person.
    - A run's draft or rejection: `<workspace>/projects/<key>/out/runs/<id>/`
@@ -118,7 +118,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 |---|---|
 | `autopilot init` | Create .autopilot/ in the project: settings, an example task and a README. |
 | `autopilot doctor` | Check the tools, the project and the settings. Prints OK, FAIL, WARN or SKIP for each check. It prints a WARN `home folder` line when the workspace home folder (`~/.autopilot/home/`, see [KNOWLEDGE.md](KNOWLEDGE.md)) exists but cannot be read, for example when it is a link; the agents then run without its entries. A missing or readable folder prints nothing, and so does a project with `"home": false`. When the configured remote is on GitHub it prints a `github base branch review` line: it reads the base branch's rulesets and classic protection with `gh api` (GET only, nothing is changed) and is OK when a rule requires at least one approving review, WARN (with how to add a ruleset) when none does, SKIP when gh cannot read the rules. The Settings page shows the same line. |
-| `autopilot triage` | Sort work items into agent-ready and needs-human. A task that is a question is also investigated (see `investigate`). |
+| `autopilot triage` | Sort work items into agent-ready and needs-human. A task that is a question is also investigated (see `investigate`). `--record local` triages with a local answer (`task comment`, an Inbox answer) and stores the result in Autopilot only: no tag, no comment and no `triaged` event reaches the tracker for that run, and the task history says the record is local. It is the way to continue a tracker item without a trace in the tracker; `recordTriage` and the default are unchanged (ADR 0184). |
 | `autopilot investigate <id>` | Investigate a task that is a question: a read-only agent reads the code, the git history and the MCP tools the project allows, and writes a report (answer, evidence, scope, options, draft reply). The task then needs a decision, can be closed, or is agent-ready. See [INVESTIGATE.md](INVESTIGATE.md). |
 | `autopilot inbox dismiss question <id>` | Hide the current question of a work item from the Inbox (tracker or local tasks). Nothing is written to the tracker; a later triage with a new question shows it again. `inbox restore question <id>` undoes it, `inbox retriage <id>` triages the item again. |
 | `autopilot implement` | Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published. |
