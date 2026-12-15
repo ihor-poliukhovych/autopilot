@@ -178,6 +178,7 @@ public sealed record PoolFailureConfig
     public int Retries { get; init; } = 1;
 
     /// <summary>What happens after the last retry. Only "park" exists.</summary>
+    [PlannedSetting("Only \"park\" exists and it is only checked when the file is read.")]
     public string Then { get; init; } = PoolFailureActions.Park;
 
     /// <summary>How long the pool stays paused after an infrastructure failure, in minutes.</summary>
@@ -285,6 +286,7 @@ public sealed record IntegrationConfig
     public string? BaseBranch { get; init; }
 
     /// <summary>How the final PR is opened. Only "draft" exists: a person marks it ready and merges it.</summary>
+    [PlannedSetting("Only \"draft\" exists and it is only checked when the file is read.")]
     public string FinalPr { get; init; } = "draft";
 
     /// <summary>

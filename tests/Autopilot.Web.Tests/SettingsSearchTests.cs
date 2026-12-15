@@ -24,7 +24,9 @@ public sealed class SettingsSearchTests
         const base = search(index, 'base branch')[0];
         const agents = search(index, 'agents at once')[0];
         const signIn = ['login', 'sign in', 'account', 'claude'].map(q => search(index, q).some(e => e.section === 'signin'));
-        console.log(JSON.stringify({ signIn, missing, byLabel, count: keys.length, base: base.section, agents: agents.section, none: search(index, 'zzzz').length, empty: search(index, '').length }));
+        const trustShown = search(buildIndex(draft), 'trust level').some(e => e.id === 'trust');
+        const trustHidden = search(buildIndex(draft, new Set(['trust'])), 'trust level').some(e => e.id === 'trust');
+        console.log(JSON.stringify({ trustShown, trustHidden, signIn, missing, byLabel, count: keys.length, base: base.section, agents: agents.section, none: search(index, 'zzzz').length, empty: search(index, '').length }));
         """;
 
     private static string Wwwroot(string relative)
@@ -82,6 +84,14 @@ public sealed class SettingsSearchTests
         Assert.Equal("pool", r.GetProperty("agents").GetString());
         Assert.Equal(0, r.GetProperty("none").GetInt32());
         Assert.Equal(0, r.GetProperty("empty").GetInt32());
+    }
+
+    [Fact]
+    public void A_planned_setting_is_left_out_of_the_search()
+    {
+        if (RunNode() is not { } r) return;
+        Assert.True(r.GetProperty("trustShown").GetBoolean());
+        Assert.False(r.GetProperty("trustHidden").GetBoolean());
     }
 
     [Fact]

@@ -89,6 +89,7 @@ answer is listed with Undo. It never merges. Details: [docs/OVERVIEW.md](docs/OV
 |---|---|
 | Steps, pages, models, repository layout | [docs/OVERVIEW.md](docs/OVERVIEW.md) |
 | Every command, the web UI | [docs/COMMANDS.md](docs/COMMANDS.md), [docs/CLI.md](docs/CLI.md), [docs/UI.md](docs/UI.md) |
+| Every setting of `autopilot.json` | [docs/SETTINGS.md](docs/SETTINGS.md) (generated) |
 | Merge gate, bounds, restarts, limits | [docs/GATE.md](docs/GATE.md), [docs/SAFETY.md](docs/SAFETY.md) |
 | Pool and settings, MCP servers | [docs/POOL.md](docs/POOL.md#a-configuration-example), [docs/MCP.md](docs/MCP.md) |
 | Reporting a problem or an idea | [docs/REPORTING.md](docs/REPORTING.md) |

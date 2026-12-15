@@ -41,6 +41,8 @@ const sectionFor = id => (id === SETUP.id ? SETUP : sectionById(id));
  */
 export async function render({ view, key, rest = [], refreshState, onChecklist = () => {} }) {
   const draft = await get(`${base(key)}/setup`);
+  // Settings that are stored and checked but that nothing acts on yet (ADR 0186) are not shown.
+  const planned = new Set(await (async () => { try { const list = await get(`${base(key)}/planned-settings`); return Array.isArray(list) ? list : []; } catch { return []; } })());
   const model = createSettingsModel(draft);
   const original = { ...draft };
   let knownModels = null;
@@ -68,7 +70,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       return button;
     }));
   // Search: covers every setting (settingssearch.js) and opens the section that holds the chosen one.
-  const searchIndex = buildIndex(draft);
+  const searchIndex = buildIndex(draft, planned);
   const results = h('ul', { class: 'set-results', role: 'listbox', 'aria-label': 'Search results', hidden: true });
   const searchBox = h('input', { type: 'search', class: 'set-search', placeholder: 'Search all settings', 'aria-label': 'Search all settings', autocomplete: 'off' });
   async function jump(entry) {
@@ -409,7 +411,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
     decorate(sectionId, body);
     return h('section', { class: 'card stack' },
       h('div', { class: 'purpose' }, def.purpose), body,
-      def.id === 3 ? [trustField(draft), trustDefault(sectionId)] : null,
+      def.id === 3 && !planned.has('trust') ? [trustField(draft), trustDefault(sectionId)] : null,
       def.id === 4 ? unsavedQueryNotice() : null,
       h('div', { class: 'row' }, checkBtn, detectBtn), results);
   }

@@ -9,6 +9,7 @@ public sealed record AutopilotConfig
     public const string FolderName = ".autopilot";
     public const string FileName = "autopilot.json";
 
+    [PlannedSetting("The file format version. Nothing branches on it yet.")]
     public int Version { get; init; } = 1;
 
     /// <summary>Branch that agent branches start from and that draft PRs target.</summary>
@@ -86,10 +87,12 @@ public sealed record AutopilotConfig
     /// <c>release/release-{major}.{minor}.*</c>. Needs a wildcard (*) or a placeholder ({major}, {minor}, {patch}).
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [PlannedSetting("Only checked when the file is read; no run picks a target branch from it yet.")]
     public string? TargetBranchTemplate { get; init; }
 
     /// <summary>The tracker field the target branch is read from, for example "iteration". Unset: not used.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [PlannedSetting("Only checked when the file is read; no run reads the tracker field yet.")]
     public string? TargetBranchField { get; init; }
 
     /// <summary>The releases the project defines by hand (name, target branch, iteration, dates, state). Empty: no releases.</summary>
@@ -164,12 +167,14 @@ public sealed record AutopilotConfig
     public IReadOnlyList<string> RepoAssetFiles { get; init; } = [];
 
     /// <summary>Who merges. Only "human" exists: the agent never merges.</summary>
+    [PlannedSetting("Only \"human\" exists and nothing branches on it: the agent never merges.")]
     public MergeConfig Merge { get; init; } = new();
 
-    /// <summary>Whether triaged items may join the pool by themselves (the behaviour comes later; the setting is read and checked now).</summary>
+    /// <summary>Whether triaged items may join the pool by themselves, and up to which risk.</summary>
     public AutoQueueConfig AutoQueue { get; init; } = new();
 
     /// <summary>How much of the gate's verdict to trust: "ask", "safe" or "high" (read and checked now; behaviour comes later).</summary>
+    [PlannedSetting("Read and checked, but no behaviour uses the trust level yet.")]
     public string Trust { get; init; } = TrustLevels.Ask;
 
     /// <summary>Name and email the agent's commits carry. Null means "Autopilot" with a local address.</summary>
@@ -283,6 +288,7 @@ public sealed record MergeConfig
 {
     public const string Human = "human";
 
+    [PlannedSetting("Only \"human\" exists and it is only checked when the file is read.")]
     public string By { get; init; } = Human;
 }
 

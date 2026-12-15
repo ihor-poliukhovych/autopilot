@@ -205,6 +205,7 @@ internal static class Endpoints
             return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
+        project.MapGet("/planned-settings", () => Autopilot.Core.Config.PlannedSettings.Paths);
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         // The servers of the project's .mcp.json for the "MCP servers" section, and the listed ones it does not have (ADR 0174).
         project.MapGet("/mcp-servers", (string key, ProjectScopes p) => McpServersView.Build(p.Get(key)));
