@@ -235,9 +235,9 @@ After setup the Settings page shows the same sections, each with its own *Check*
 
 ## Limits
 
-- One run at a time per project. *Start* and *Run now* are refused while another run holds the
-  project; the pool run is not a job, so *Stop* applies to jobs started with *Start*.
-- *Needs a person* can answer local tasks only. For Azure DevOps tasks, answer in the tracker.
+- *Start* and *Run now* are refused while another run holds the
+  project. The pool run is not a job: *Stop* applies to jobs started with *Start*; pause the pool, or stop one slot, from the Pool page. A pool run itself may work on up to four tasks at once (`concurrency`).
+- *Needs a person* answers local tasks. For tracker tasks (Azure DevOps, GitHub) the options are shown read-only; answer in the tracker.
 - The page does not refresh by itself except while a run is active.
 - The Azure DevOps step shows what `doctor` and `autopilot ado check` report (sign-in, query, work
   item read and write, branch rights, branch policy) and the same paged preview as
