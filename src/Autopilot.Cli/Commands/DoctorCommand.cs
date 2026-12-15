@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Autopilot.AzureDevOps;
 using Autopilot.Core.Analysis;
 using Autopilot.Core.Config;
+using Autopilot.Core.Evals;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
@@ -303,8 +304,13 @@ public static partial class DoctorCommand
             }
 
             await Report(await ToolCheckAsync("git", "git --version", "Install git from https://git-scm.com and make sure it is on PATH.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
-            await Report(await ToolCheckAsync("claude", "claude --version",
-                "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false)).ConfigureAwait(false);
+            var claudeCheck = await ToolCheckAsync("claude", "claude --version",
+                "Install Claude Code (https://docs.claude.com/en/docs/claude-code) and sign in once by running 'claude'.", projectRoot, ct).ConfigureAwait(false);
+            await Report(claudeCheck).ConfigureAwait(false);
+            if (ClaudeVersionCheck(claudeCheck) is { } untested)
+            {
+                await Report(untested).ConfigureAwait(false);
+            }
         }
         else
         {
@@ -581,6 +587,35 @@ public static partial class DoctorCommand
 
     [GeneratedRegex(@"\b0\s+error|\bfailed:\s*0\b|warnaserror", RegexOptions.IgnoreCase)]
     private static partial Regex NotAnError();
+
+    /// <summary>Name of the doctor line about the installed Claude Code version.</summary>
+    public const string ClaudeVersionCheckName = "claude version";
+
+    /// <summary>
+    /// A warning when the installed Claude Code (the detail of its passed tool check) is outside the range with fixtures and
+    /// contract tests, <see cref="TestedClaudeCode"/>; null when it is inside, when the check failed or names no version.
+    /// Autopilot reads the usage limit, reset time and sign-in errors from the CLI's own wording, so an untested version
+    /// may stop being understood.
+    /// </summary>
+    public static CheckResult? ClaudeVersionCheck(CheckResult claude)
+    {
+        ArgumentNullException.ThrowIfNull(claude);
+        if (claude.Status != CheckStatus.Ok)
+        {
+            return null;
+        }
+
+        return TestedClaudeCode.Compare(claude.Detail) switch
+        {
+            TestedClaudeCode.Position.Newer => new CheckResult(CheckStatus.Warn, ClaudeVersionCheckName,
+                $"{claude.Detail} is newer than the newest tested version {TestedClaudeCode.Newest}; its usage limit and sign-in wording may not be recognised",
+                "Check that a usage limit still pauses the pool; then add fixtures for the new version and raise TestedClaudeCode.Newest."),
+            TestedClaudeCode.Position.Older => new CheckResult(CheckStatus.Warn, ClaudeVersionCheckName,
+                $"{claude.Detail} is older than the oldest tested version {TestedClaudeCode.Oldest}; its usage limit and sign-in wording may not be recognised",
+                "Update Claude Code (claude update)."),
+            _ => null,
+        };
+    }
 
     /// <summary>A warning when the process runs inside an app container (a redirected %LOCALAPPDATA%), OK otherwise.</summary>
     public static CheckResult AppContainerCheck(bool redirected) => redirected
