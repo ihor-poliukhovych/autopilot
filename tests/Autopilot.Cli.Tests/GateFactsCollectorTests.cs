@@ -588,15 +588,26 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
-    public void Cache_key_is_the_v3_text_so_a_v2_entry_is_never_used()
+    public void Test_key_tells_a_run_with_end_to_end_classes_from_one_without()
+    {
+        var without = new TestPlan(true, ["tests/A.Tests/A.Tests.csproj"], "affected");
+        var with = without with { UnfilteredTestProjects = ["tests/A.Tests/A.Tests.csproj"] };
+
+        Assert.NotEqual(GateFactsCollector.TestKeyFor("dotnet test", without), GateFactsCollector.TestKeyFor("dotnet test", with));
+        Assert.EndsWith("#e2e", GateFactsCollector.TestKeyFor("dotnet test", with), StringComparison.Ordinal);
+        Assert.Equal("dotnet test #affected: tests/A.Tests/A.Tests.csproj", GateFactsCollector.TestKeyFor("dotnet test", without));
+    }
+
+    [Fact]
+    public void Cache_key_is_the_v4_text_so_a_v3_entry_is_never_used()
     {
         static string Key(string version) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes($"{version}\nabc\nbuild\ntest\n1")))[..32];
 
         var key = GateFactsCollector.BaseCacheKey("abc", "build", "test", "1");
 
-        Assert.Equal(Key("gate-base/v3"), key);
-        Assert.NotEqual(Key("gate-base/v2"), key);
+        Assert.Equal(Key("gate-base/v4"), key);
+        Assert.NotEqual(Key("gate-base/v3"), key);
     }
 
     private static string FailedTrx(int total, params string[] failed) => Trx(total, 0, failed.Length).Replace(
