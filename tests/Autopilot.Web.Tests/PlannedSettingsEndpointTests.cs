@@ -2,7 +2,7 @@ using System.Net;
 
 namespace Autopilot.Web.Tests;
 
-/// <summary>ADR 0182: the Settings page asks which settings do nothing yet, to hide them.</summary>
+/// <summary>ADR 0186: the Settings page asks which settings do nothing yet, to hide them.</summary>
 public sealed class PlannedSettingsEndpointTests
 {
     [Fact]

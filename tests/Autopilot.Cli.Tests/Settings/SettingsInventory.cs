@@ -15,7 +15,7 @@ internal sealed record SettingEntry(string Path, Type Owner, PropertyInfo Proper
 
 /// <summary>
 /// Every property of <see cref="AutopilotConfig"/> and of the records below it, with the types whose compiled code calls its getter
-/// (ADR 0182). Reading the compiled code (not the text) means a property named like another one is not mistaken for it. The
+/// (ADR 0186). Reading the compiled code (not the text) means a property named like another one is not mistaken for it. The
 /// settings records themselves, the config loader (which only validates) and the pages that copy every field do not count as readers.
 /// </summary>
 internal static class SettingsInventory

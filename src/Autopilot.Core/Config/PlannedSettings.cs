@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Autopilot.Core.Config;
 
-/// <summary>The settings marked <see cref="PlannedSettingAttribute"/>: stored and checked, but nothing acts on them yet (ADR 0182).</summary>
+/// <summary>The settings marked <see cref="PlannedSettingAttribute"/>: stored and checked, but nothing acts on them yet (ADR 0186).</summary>
 public static class PlannedSettings
 {
     private static readonly Lazy<IReadOnlyList<string>> All = new(() =>

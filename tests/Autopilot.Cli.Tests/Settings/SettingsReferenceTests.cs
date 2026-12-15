@@ -1,6 +1,6 @@
 namespace Autopilot.Cli.Tests.Settings;
 
-/// <summary>docs/SETTINGS.md is generated from the settings records (ADR 0182). Set AUTOPILOT_UPDATE_DOCS=1 to write it.</summary>
+/// <summary>docs/SETTINGS.md is generated from the settings records (ADR 0186). Set AUTOPILOT_UPDATE_DOCS=1 to write it.</summary>
 public sealed class SettingsReferenceTests
 {
     [Fact]

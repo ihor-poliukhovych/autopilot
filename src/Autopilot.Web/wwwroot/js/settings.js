@@ -41,8 +41,8 @@ const sectionFor = id => (id === SETUP.id ? SETUP : sectionById(id));
  */
 export async function render({ view, key, rest = [], refreshState, onChecklist = () => {} }) {
   const draft = await get(`${base(key)}/setup`);
-  // Settings that are stored and checked but that nothing acts on yet (ADR 0182) are not shown.
-  const planned = new Set(await get(`${base(key)}/planned-settings`).catch(() => []));
+  // Settings that are stored and checked but that nothing acts on yet (ADR 0186) are not shown.
+  const planned = new Set(await (async () => { try { const list = await get(`${base(key)}/planned-settings`); return Array.isArray(list) ? list : []; } catch { return []; } })());
   const model = createSettingsModel(draft);
   const original = { ...draft };
   let knownModels = null;
