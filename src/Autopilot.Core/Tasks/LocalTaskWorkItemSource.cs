@@ -16,13 +16,26 @@ public sealed class LocalTaskWorkItemSource(LocalTaskService tasks, TriageStore 
     public Task<WorkItem?> GetAsync(string id, CancellationToken ct) =>
         Task.FromResult(LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is { } task ? ToItemWithImages(task) : null);
 
-    public async Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct)
+    public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => RecordAsync(id, result, writeBack: true, ct);
+
+    /// <summary>
+    /// Stores the triage record and its history line, and records no <c>triaged</c> event, so the tracker write-back has nothing to
+    /// write (<c>autopilot triage --record local</c>). The history line says the answer was local.
+    /// </summary>
+    public Task RecordTriageLocalAsync(string id, TriageResult result, CancellationToken ct) => RecordAsync(id, result, writeBack: false, ct);
+
+    private async Task RecordAsync(string id, TriageResult result, bool writeBack, CancellationToken ct)
     {
         var item = await GetAsync(id, ct).ConfigureAwait(false)
             ?? throw new InvalidOperationException($"There is no task {id}.");
         await triage.SaveAsync(item, result, ct).ConfigureAwait(false);
         tasks.AppendHistory(int.Parse(item.Id, CultureInfo.InvariantCulture), LocalTaskService.HistoryKind.Triage,
-            $"Triage: {TriageStore.Label(result.Label)} ({result.Risk.ToString().ToLowerInvariant()} risk).", result.Reason);
+            $"Triage: {TriageStore.Label(result.Label)} ({result.Risk.ToString().ToLowerInvariant()} risk){(writeBack ? string.Empty : ", recorded locally from a local answer: nothing was written to the tracker")}.", result.Reason);
+        if (!writeBack)
+        {
+            return;
+        }
+
         var verdict = TriageStore.Label(result.Label);
         var risk = result.Risk.ToString().ToLowerInvariant();
         var textHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(item.Title + '\n' + item.Body)))[..16];

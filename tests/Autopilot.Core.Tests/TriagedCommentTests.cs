@@ -97,6 +97,20 @@ public sealed class TriagedCommentTests : IDisposable
     }
 
     [Fact]
+    public async Task A_local_record_stores_the_triage_and_the_history_and_writes_nothing_to_the_tracker()
+    {
+        await new LocalTriageRecordingSource(_source).RecordTriageAsync("1", Ready, default);
+
+        await Automation().RunAsync(default);
+
+        Assert.Empty(_tracker.Actions);
+        Assert.DoesNotContain(Log.OfTask(1), e => e.Event == TaskEventNames.Triaged);
+        var stored = await new TriageStore(Path.Combine(_temp, "repo"), Path.Combine(_temp, "data")).LoadAsync("1", default);
+        Assert.Equal(TriageLabel.AgentReady, stored!.Label);
+        Assert.Contains(_tasks.Show(1)!.History, h => h.Summary.Contains("recorded locally", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task The_built_in_text_has_no_mention_of_the_tool_an_agent_or_the_internals()
     {
         await Triage(Ready);

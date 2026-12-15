@@ -13,13 +13,18 @@ namespace Autopilot.Cli.Commands;
 /// <summary><c>triage [id]</c>, <c>implement &lt;id&gt;</c> and <c>run [--limit N]</c>.</summary>
 public static class PipelineCommands
 {
+    /// <summary>The one value of <c>triage --record</c>.</summary>
+    internal const string RecordLocal = "local";
+
     public static Command CreateTriage(ProjectOptions projectOption, CliContext context)
     {
         var id = new Argument<string?>("id") { Description = "One work item id. Default: every open item.", Arity = ArgumentArity.ZeroOrOne };
         var source = SourceOption();
         var job = new Option<string?>("--job") { Description = "Used by the web UI: the job this process reports to.", Hidden = true };
+        var record = new Option<string?>("--record") { Description = "Only 'local': triage again with the local answer and store the result in Autopilot only. No tag, comment or event is written to the tracker for this run; the setting recordTriage does not change." };
+        record.AcceptOnlyFromAmong(RecordLocal);
         var flags = new ModelFlags();
-        var command = new Command("triage", "Sort work items into agent-ready and needs-human.") { id, source, job };
+        var command = new Command("triage", "Sort work items into agent-ready and needs-human.") { id, source, job, record };
         flags.AddTo(command);
         command.SetAction(async (parse, ct) =>
         {
@@ -30,12 +35,18 @@ public static class PipelineCommands
                 return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
             }
 
+            var local = string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal);
+            if (local)
+            {
+                await ctx.Out.WriteLineAsync("--record local: the result is stored in Autopilot only; nothing is written to the tracker.").ConfigureAwait(false);
+            }
+
             return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
             {
                 var results = await pipeline.TriageAsync(parse.GetValue(id), ct).ConfigureAwait(false);
                 await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
                 return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
-            }, onIntegrationBranch: true).ConfigureAwait(false);
+            }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
         });
         return command;
     }
@@ -507,7 +518,7 @@ public static class PipelineCommands
         return item is null ? null : TaskBaseBranch.ReleaseBranchOf(config.Releases, target.RepoRoot, item.Labels, item.Iteration);
     }
 
-    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null, bool noPublish = false, bool announceDraft = false, bool buildsOnBaseBranch = false)
+    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null, bool noPublish = false, bool announceDraft = false, bool buildsOnBaseBranch = false, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null)
     {
         AutopilotPipeline pipeline;
         try
@@ -523,7 +534,7 @@ public static class PipelineCommands
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
                 c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
-                TriageLockFor(target, context), noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
+                TriageLockFor(target, context), wrapItems: wrapItems, noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {
