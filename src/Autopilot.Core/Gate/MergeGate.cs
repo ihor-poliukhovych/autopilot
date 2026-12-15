@@ -274,10 +274,38 @@ public static class MergeGate
                 && !(IsCssOrDoc(c.Path, docPaths) && (c.OldPath is null || IsTest(c.OldPath) || IsCssOrDoc(c.OldPath, docPaths))));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
-            if (sourceChanged && !testChanged)
+            var onBase = tests?.NewTestsOnBase;
+            if (sourceChanged && HasRefactorLabel(input.Evidence))
             {
-                findings.Add(new("evidence.test-change",
+                // Only a person's label exempts a task; triage never does (ADR 0191).
+                warnings.Add(new(TestChangeRule,
+                    $"No failing test is required: the task has the label '{RefactorLabel}', set by a person, so it is a refactor without a behaviour change."));
+            }
+            else if (sourceChanged && !testChanged)
+            {
+                findings.Add(new(TestChangeRule,
                     "Code outside tests changed but no line was added to a test file."));
+            }
+            else if (sourceChanged && onBase is { Count: 0 })
+            {
+                // .NET: the changed test files declare no test class (a helper, a data file, a comment), so nothing proves the change.
+                findings.Add(new(TestChangeRule,
+                    "Code outside tests changed but no added or changed test fails on the base: the changed test files declare no test class."));
+            }
+            else if (sourceChanged && onBase is { Count: > 0 })
+            {
+                // .NET: an added or changed test class must fail on the base, or not build there, and pass on the branch.
+                if (!onBase.Any(r => r.Outcome != BaseTestOutcome.PassesOnBase))
+                {
+                    var names = string.Join(", ", onBase.Select(r => r.ClassName).Distinct(StringComparer.Ordinal).Take(MaxNamesInMessage));
+                    findings.Add(new(TestChangeRule,
+                        $"Code outside tests changed but no added or changed test fails on the base; these test classes pass there too: {names}. A test that also passes without the change proves nothing."));
+                }
+            }
+            else if (sourceChanged && tests is not null && tests.NotRun is null)
+            {
+                warnings.Add(new(TestChangeRule,
+                    "The added tests were not run on the base (not a .NET test class, or the base run was not possible), so the rule only checked that a line was added to a test file."));
             }
         }
 
@@ -304,6 +332,16 @@ public static class MergeGate
     /// <summary>True when the task carries the <c>consolidation</c> label (case ignored).</summary>
     public static bool HasConsolidationLabel(Evidence? evidence) =>
         evidence?.Labels?.Any(l => string.Equals(l?.Trim(), ConsolidationLabel, StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>The rule id of the test-change evidence.</summary>
+    public const string TestChangeRule = "evidence.test-change";
+
+    /// <summary>The label a person sets on a refactor without a behaviour change; such a task needs no failing test (ADR 0191).</summary>
+    public const string RefactorLabel = "refactor";
+
+    /// <summary>True when the task carries the <c>refactor</c> label (case ignored). Only task labels are read, never triage.</summary>
+    public static bool HasRefactorLabel(Evidence? evidence) =>
+        evidence?.Labels?.Any(l => string.Equals(l?.Trim(), RefactorLabel, StringComparison.OrdinalIgnoreCase)) == true;
 
     /// <summary>The rule id of the reviewer's verdict.</summary>
     public const string ReviewRule = "evidence.review";

@@ -13,7 +13,11 @@ public class MergeGateTests
     private static FileChange Test(string path = "tests/App.Tests/ServiceTests.cs", int added = 20, int removed = 0) =>
         new(path, FileChangeKind.Modified, added, removed);
 
-    private static TestFacts GoodTests() => new(true, true, 10, 11, 0, "ok");
+    // The test class of the change fails on the base, as a test of a change should (evidence.test-change).
+    private static TestFacts GoodTests() => new(true, true, 10, 11, 0, "ok")
+    {
+        NewTestsOnBase = [new BaseTestResult("ServiceTests", "tests/App.Tests/ServiceTests.cs", BaseTestOutcome.FailsOnBase)],
+    };
 
     private static Evidence GoodEvidence() => new(
         "42",
@@ -504,6 +508,61 @@ public class MergeGateTests
     public void Source_change_without_test_change_is_rejected()
     {
         Single(Run(Clean([Source()])), "evidence.test-change");
+    }
+
+    private static GateInput WithBase(BaseTestOutcome outcome, Evidence? evidence = null) =>
+        Clean(tests: GoodTests() with { NewTestsOnBase = [new BaseTestResult("ServiceTests", "tests/App.Tests/ServiceTests.cs", outcome)] }, evidence: evidence);
+
+    [Fact]
+    public void Test_class_that_passes_on_the_base_is_rejected_and_named()
+    {
+        // Also the case of a test change that only adds a comment: the class passes on the base.
+        var finding = Single(Run(WithBase(BaseTestOutcome.PassesOnBase)), "evidence.test-change");
+
+        Assert.Contains("no added or changed test fails on the base", finding.Message);
+        Assert.Contains("ServiceTests", finding.Message);
+    }
+
+    [Theory]
+    [InlineData(BaseTestOutcome.FailsOnBase)]
+    [InlineData(BaseTestOutcome.DoesNotBuildOnBase)]
+    public void Test_class_that_fails_or_does_not_build_on_the_base_satisfies_the_rule(BaseTestOutcome outcome)
+    {
+        Assert.Equal(GateOutcome.Passed, Run(WithBase(outcome)).Outcome);
+    }
+
+    [Fact]
+    public void Without_a_base_run_the_added_line_check_stays_and_the_gate_warns()
+    {
+        var decision = Run(Clean(tests: GoodTests() with { NewTestsOnBase = null }));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Contains(decision.Warnings, w => w.RuleId == "evidence.test-change" && w.Message.Contains("not run on the base"));
+        Single(Run(Clean([Source(), Test(added: 0, removed: 1)], GoodTests() with { NewTestsOnBase = null })), "evidence.test-change");
+    }
+
+    [Fact]
+    public void A_dotnet_change_whose_test_files_declare_no_test_class_is_rejected()
+    {
+        // An empty list is "read, and there is no test class" (a comment in a helper, a data file); null is "not possible".
+        var decision = Run(Clean(tests: GoodTests() with { NewTestsOnBase = [] }));
+
+        var finding = Single(decision, "evidence.test-change");
+        Assert.Contains("declare no test class", finding.Message);
+    }
+
+    [Fact]
+    public void Refactor_label_set_on_the_task_needs_no_failing_test_and_is_named()
+    {
+        var evidence = GoodEvidence() with { Labels = ["Refactor"] };
+
+        var decision = Run(WithBase(BaseTestOutcome.PassesOnBase, evidence));
+
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+        Assert.Contains(decision.Warnings, w => w.RuleId == "evidence.test-change" && w.Message.Contains(MergeGate.RefactorLabel));
+        // Triage alone grants nothing: a triage note that says refactor does not exempt the task.
+        var triage = new TriageResult(TriageLabel.AgentReady, "a refactor, no behaviour change", ["works"], RiskLevel.Low);
+        Single(Run(WithBase(BaseTestOutcome.PassesOnBase, GoodEvidence() with { Triage = triage })), "evidence.test-change");
     }
 
     [Fact]

@@ -1311,10 +1311,33 @@ public sealed class GateFactsCollectorTests
 
         var input = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
 
+        // A timeout says nothing about the tests: the run was not possible, so the gate keeps the added-line check and warns.
         Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
-        Assert.NotNull(input.Tests.NewTestsOnBase);
-        Assert.All(input.Tests.NewTestsOnBase, r => Assert.Equal(BaseTestOutcome.DoesNotBuildOnBase, r.Outcome));
+        Assert.Null(input.Tests.NewTestsOnBase);
+        Assert.Contains("timed out on the base", input.Tests.Log);
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task Changed_test_files_without_a_test_class_give_an_empty_list_for_dotnet()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("tests/Demo.Tests/Helpers.cs", "namespace Demo.Tests; public static class Helpers { // a comment\n }\n");
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "helper only"))!;
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.NotNull(input.Tests.NewTestsOnBase);
+        Assert.Empty(input.Tests.NewTestsOnBase);
+        Assert.DoesNotContain("gate-basetests", input.Tests.Log);
     }
 
     [Fact]
