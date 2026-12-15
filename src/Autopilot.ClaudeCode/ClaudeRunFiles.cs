@@ -82,7 +82,9 @@ public static class ClaudeRunFileWriter
             request.ReadOnlyFolders is { Count: > 0 } readOnly ? readOnly : null,
             request.CommandLimits is { Count: > 0 } limits ? limits : null,
             request.GateOnlyTestCommand,
-            request.GuardedTestCommand);
+            request.GuardedTestCommand,
+            WorkspaceHomeFolder: null,
+            SecretFilesReadable: request.SecretFilesReadable is { Count: > 0 } secrets ? secrets : null);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>

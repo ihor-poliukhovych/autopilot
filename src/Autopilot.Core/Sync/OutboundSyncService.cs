@@ -247,7 +247,7 @@ public sealed class OutboundSyncService(
         try
         {
             var result = await ShellRunner.RunAsync(settings.Command!, workingDirectory, timeout ?? DefaultTimeout,
-                null, ct, passEnvironment(), payloadJson).ConfigureAwait(false);
+                null, ct, passEnvironment(), payloadJson, isolateProfile: false).ConfigureAwait(false);
             var error = result.TimedOut
                 ? "The command timed out and was stopped."
                 : result.Succeeded ? null : Short(result.StandardError.Length > 0 ? result.StandardError : result.Output);

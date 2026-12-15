@@ -128,6 +128,18 @@ public class ClaudeRunFilesTests : IDisposable
     }
 
     [Fact]
+    public void The_secret_files_a_project_allows_reach_the_policy_and_survive_the_json()
+    {
+        var request = TestData.Request() with { SecretFilesReadable = ["src/Api/appsettings.Development.json"] };
+
+        var policy = ClaudeRunFileWriter.BuildPolicy(request, ClaudeRunFiles.For(_dir));
+        var back = PolicyJson.Deserialize(PolicyJson.Serialize(policy));
+
+        Assert.Equal(["src/Api/appsettings.Development.json"], back.SecretFilesReadable);
+        Assert.Null(ClaudeRunFileWriter.BuildPolicy(TestData.Request(), ClaudeRunFiles.For(_dir)).SecretFilesReadable);
+    }
+
+    [Fact]
     public void Configured_commands_reach_the_policy_and_survive_the_json()
     {
         const string build = "dotnet build \"App.sln\" -p:Deterministic=true";
