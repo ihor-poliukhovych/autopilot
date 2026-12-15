@@ -35,7 +35,7 @@ public sealed partial class AutopilotPipeline
             return current;
         }
 
-        var message = $"Merge {_config.BaseBranch} into {branch}";
+        var message = CommitMessages.MergeBase(_config.BaseBranch, branch);
         Write($"{id}: {_config.BaseBranch} moved since the task started, merging its head before the gate");
         var (head, conflicts) = await _git.StartMergeAsync(worktree, current, message, ct).ConfigureAwait(false);
         if (head is not null)

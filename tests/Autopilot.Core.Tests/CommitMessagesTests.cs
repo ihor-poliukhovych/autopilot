@@ -23,6 +23,29 @@ public sealed class CommitMessagesTests
         Assert.Equal(type, CommitMessages.TypeFor([label]));
 
     [Fact]
+    public void Every_subject_autopilot_writes_itself_passes_the_commit_msg_hook()
+    {
+        var hook = new Regex(HookPattern());
+        var longBranch = "autopilot/" + new string('x', 90);
+        string[] messages =
+        [
+            CommitMessages.MergeBase("main", "autopilot/1072"),
+            CommitMessages.MergeBase("origin/Release-8.1.0", longBranch),
+            CommitMessages.Rebuild("main", "autopilot/1072", "autopilot/1072-attempt-2"),
+            CommitMessages.Rebuild("main", longBranch, "autopilot/1072-attempt-2"),
+            CommitMessages.EvalSnapshot,
+        ];
+        foreach (var message in messages)
+        {
+            var first = message.Split('\n')[0];
+            Assert.Matches(hook, first);
+            Assert.False(first.EndsWith('.'));
+        }
+
+        Assert.Contains("autopilot/1072-attempt-2", CommitMessages.Rebuild("main", "autopilot/1072", "autopilot/1072-attempt-2"));
+    }
+
+    [Fact]
     public void No_labels_means_feat_and_bug_wins_over_docs()
     {
         Assert.Equal("feat", CommitMessages.TypeFor([]));

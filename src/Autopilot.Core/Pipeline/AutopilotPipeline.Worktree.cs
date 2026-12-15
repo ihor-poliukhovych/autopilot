@@ -77,7 +77,7 @@ public sealed partial class AutopilotPipeline
                 }
 
                 await _git.AddWorktreeAsync(worktree, branch, start, ct).ConfigureAwait(false);
-                var message = $"Merge {_config.BaseBranch} into {branch}";
+                var message = CommitMessages.MergeBase(_config.BaseBranch, branch);
                 var (head, conflicts) = await _git.StartMergeAsync(worktree, baseCommit, message, ct).ConfigureAwait(false);
                 var resolved = false;
                 if (head is null && conflicts.Count > 0)
@@ -215,7 +215,7 @@ public sealed partial class AutopilotPipeline
                 }
             }
 
-            await _git.CommitAllOrEmptyAsync(worktree, $"Rebuild {branch} from {_config.BaseBranch}: only the changes to the task's paths of {kept}", ct, dropRunOutput: true).ConfigureAwait(false);
+            await _git.CommitAllOrEmptyAsync(worktree, CommitMessages.Rebuild(_config.BaseBranch, branch, kept), ct, dropRunOutput: true).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is GitException or IOException)
         {

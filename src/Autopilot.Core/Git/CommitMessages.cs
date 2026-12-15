@@ -43,6 +43,30 @@ public static class CommitMessages
             : Message(style, item.Id, TypeFor(item.Labels), ScopeFor(item.Labels), title, fit: true);
     }
 
+    /// <summary>
+    /// The message of the commit that merges the base into a task branch. Always conventional, whatever the style,
+    /// because a project's commit-msg hook rejects any other first line (a merge commit with a git-made subject is the
+    /// hook's own exception, but not every hook has it).
+    /// </summary>
+    public static string MergeBase(string baseBranch, string branch) =>
+        Housekeeping("chore", "pool", $"merge {baseBranch} into {branch}", null);
+
+    /// <summary>The message of the commit that rebuilds a kept task branch with only the changes to the task's paths.</summary>
+    public static string Rebuild(string baseBranch, string branch, string keptBranch) =>
+        Housekeeping("chore", "pool", $"rebuild {branch} from {baseBranch}",
+            $"The branch holds only the changes to the task's paths of {keptBranch}.");
+
+    /// <summary>The message of the one commit of the throw-away repository an eval runs in.</summary>
+    public const string EvalSnapshot = "chore(eval): snapshot the project";
+
+    /// <summary>A conventional first line cut to <see cref="MaxFirstLine"/>, then the optional body.</summary>
+    private static string Housekeeping(string type, string scope, string subject, string? body)
+    {
+        var first = $"{type}({scope}): ";
+        var line = first + Fit(subject, MaxFirstLine - first.Length);
+        return body is null ? line : line + "\n\n" + body;
+    }
+
     /// <summary>A line no longer than <paramref name="max"/>, cut at a word when one is near enough.</summary>
     internal static string CutAtWord(string line, int max)
     {

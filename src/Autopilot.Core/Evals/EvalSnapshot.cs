@@ -175,7 +175,7 @@ public sealed class EvalSnapshot
         await GitAsync(repositoryFolder, env, ct, "-c", "core.autocrlf=false", "add", "--all", "--force").ConfigureAwait(false);
         await GitAsync(repositoryFolder, env, ct,
             "-c", "user.name=" + Author.Name, "-c", "user.email=" + Author.Email, "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
-            "commit", "--quiet", "--no-edit", "--allow-empty", "-m", "Eval snapshot").ConfigureAwait(false);
+            "commit", "--quiet", "--no-edit", "--allow-empty", "-m", CommitMessages.EvalSnapshot).ConfigureAwait(false);
         return (await GitAsync(repositoryFolder, env, ct, "rev-parse", "HEAD").ConfigureAwait(false)).Trim();
     }
 
