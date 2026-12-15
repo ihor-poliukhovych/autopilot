@@ -116,6 +116,51 @@ public sealed class EvalRunnerTests
     }
 
     [Fact]
+    public async Task No_hidden_file_ends_up_in_the_run_copy_the_agent_works_in()
+    {
+        const string name = "SecretAcceptanceCheck.txt";
+        const string content = "HIDDEN-ANSWER-KEY-7f3a";
+        using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>
+        {
+            [".autopilot/evals/e01-add/hidden/tests/" + name] = content + "\n",
+            [".autopilot/evals/e01-add/hidden/deep/er/OtherSecret.cs"] = "// " + content + "\n",
+        });
+        var leaks = new List<string>();
+        var runner = EvalTestProject.ScriptedRunner(request =>
+        {
+            foreach (var file in Directory.EnumerateFiles(request.WorkingDirectory, "*", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(request.WorkingDirectory, file).Replace('\\', '/');
+                if (relative.StartsWith(".git/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (Path.GetFileName(file) is name or "OtherSecret.cs" || File.ReadAllText(file).Contains(content, StringComparison.Ordinal))
+                {
+                    leaks.Add(relative);
+                }
+            }
+
+            return null;
+        });
+
+        var (result, _, _) = await RunAsync(repo, runner, runs: 1, onlyCase: "e01-add");
+
+        Assert.NotEmpty(runner.Requests);
+        Assert.Empty(leaks);
+
+        // The hidden files still reach the separate grading checkout, so the case passes.
+        Assert.True(Assert.Single(Assert.Single(result.Cases).Runs).Passed);
+
+        // The snapshot that every run copy is made from has none of them either.
+        using var staging = new TempFolder();
+        var snapshot = await EvalSnapshot.CreateAsync(repo.Root, staging.Combine("s"), CancellationToken.None);
+        Assert.DoesNotContain(snapshot.Files, f => f.Contains("/hidden/", StringComparison.Ordinal) || f.EndsWith(name, StringComparison.Ordinal));
+        Assert.Empty(Directory.EnumerateFiles(staging.Combine("s"), name, SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task Published_change_fails_when_the_hidden_tests_fail()
     {
         using var repo = await EvalTestProject.CreateAsync(new Dictionary<string, string>

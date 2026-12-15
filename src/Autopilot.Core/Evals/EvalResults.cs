@@ -82,6 +82,16 @@ public sealed record EvalResult(
         }
     }
 
+    /// <summary>The noise band of pass@1 over all graded runs; null when no run was graded.</summary>
+    public EvalNoiseBand? Noise
+    {
+        get
+        {
+            var graded = Cases.SelectMany(c => c.GradedRuns).ToList();
+            return EvalNoiseBand.Create(graded.Count(r => r.Passed), graded.Count);
+        }
+    }
+
     /// <summary>pass@1 over the tune cases only.</summary>
     public double? TunePassAt1 => PassAt1Of(EvalCaseLoader.TuneSplit);
 

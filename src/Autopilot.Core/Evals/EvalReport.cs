@@ -131,6 +131,12 @@ public static class EvalReport
         text.AppendLine("| Measure | Value |");
         text.AppendLine("|---|---|");
         text.AppendLine($"| pass@1 (mean pass rate over cases) | {Percent(result.PassAt1)} |");
+        if (result.Noise is { } noise)
+        {
+            text.AppendLine($"| pass@1 noise band ({Percent(EvalNoiseBand.Confidence)}) | {Percent(noise.Low)} to {Percent(noise.High)} over {Count(noise.Runs)} graded runs |");
+            text.AppendLine($"| Runs needed for plus or minus 10 points | {Count(noise.RunsNeededForTenPoints)} ({Count(result.Cases.Count)} cases with {Count(RunsPerCaseFor(noise, result.Cases.Count))} runs each) |");
+        }
+
         text.AppendLine($"| pass@1 tune cases | {Percent(result.TunePassAt1)} |");
         text.AppendLine($"| pass@1 holdout cases | {Percent(result.HoldoutPassAt1)} |");
         text.AppendLine($"| pass^{n} over cases | {result.CasesAllPassed} of {result.Cases.Count} cases ({Percent(result.PassAllRate)}) |");
@@ -216,6 +222,15 @@ public static class EvalReport
                 passAt1 = Round(result.PassAt1),
                 tunePassAt1 = Round(result.TunePassAt1),
                 holdoutPassAt1 = Round(result.HoldoutPassAt1),
+                passAt1Noise = result.Noise is { } noise ? new
+                {
+                    confidence = EvalNoiseBand.Confidence,
+                    runs = noise.Runs,
+                    passes = noise.Passes,
+                    low = Round(noise.Low),
+                    high = Round(noise.High),
+                    runsNeededForTenPoints = noise.RunsNeededForTenPoints,
+                } : null,
                 passAll = Round(result.PassAllRate),
                 casesAllPassed = result.CasesAllPassed,
                 turns = result.TotalTurns,
@@ -282,6 +297,11 @@ public static class EvalReport
         }
 
         text.AppendLine($"pass@1 {Percent(result.PassAt1)}, pass^{n} {result.CasesAllPassed} of {result.Cases.Count} case(s), {Count(result.TotalTurns)} turns, {Count(result.TotalUsage.OutputTokens)} output tokens, {Duration(result.WallTime)}.");
+        if (result.Noise is { } band)
+        {
+            text.AppendLine($"pass@1 noise band {Percent(band.Low)} to {Percent(band.High)} ({Percent(EvalNoiseBand.Confidence)}, {Count(band.Runs)} graded runs); {Count(band.RunsNeededForTenPoints)} runs for plus or minus 10 points.");
+        }
+
         if (result.StoppedEarly is not null)
         {
             text.AppendLine($"Stopped early: {result.StoppedEarly}");
@@ -312,6 +332,10 @@ public static class EvalReport
 
     public static string Percent(double? value) =>
         value is { } v ? Math.Round(v * 100).ToString("0", Invariant) + "%" : "-";
+
+    // The runs needed in total, shared over the cases (rounded up), so a person can pass it to --runs.
+    private static int RunsPerCaseFor(EvalNoiseBand noise, int cases) =>
+        cases <= 0 ? noise.RunsNeededForTenPoints : (int)Math.Ceiling((double)noise.RunsNeededForTenPoints / cases);
 
     private static string Seconds(double? seconds) => seconds is { } s ? Duration(TimeSpan.FromSeconds(s)) : "-";
 
