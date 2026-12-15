@@ -374,6 +374,24 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Allow($"{tool} on '{relative}' is inside the writable paths");
         }
 
+        // Secret files of the worktree (.env, appsettings.*.json) are not read, whatever the role may read otherwise.
+        if (tool is "Read" or "Grep" && hasObject)
+        {
+            foreach (var (field, relative) in relativePaths)
+            {
+                if (SecretFiles.ReadProblem(relative, policy.SecretFilesReadable) is { } problem)
+                {
+                    return PolicyDecision.Deny($"{field} {problem}");
+                }
+            }
+
+            if (tool == "Grep" && input.TryGetProperty("glob", out var grepGlob) && grepGlob.ValueKind == JsonValueKind.String
+                && SecretFiles.ReadProblem(grepGlob.GetString()!, policy.SecretFilesReadable) is { } globProblem)
+            {
+                return PolicyDecision.Deny($"glob {globProblem}");
+            }
+        }
+
         if (tool == "Glob" && hasObject && input.TryGetProperty("pattern", out var pattern))
         {
             if (pattern.ValueKind != JsonValueKind.String)

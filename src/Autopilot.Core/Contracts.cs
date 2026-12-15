@@ -284,7 +284,9 @@ public sealed record AgentRunRequest(
     /// <summary>The name of the Claude Code sign-in this run must use (ADR 0074): a resumed session keeps the sign-in that started it. Null: the runner takes the next one in turn.</summary>
     string? SignIn = null,
     /// <summary>The most money this run may cost, in US dollars; the agent stops when it is reached. Null: no cap.</summary>
-    decimal? MaxCostUsd = null);
+    decimal? MaxCostUsd = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.SecretFilesReadable"/>.</summary>
+    IReadOnlyList<string>? SecretFilesReadable = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in

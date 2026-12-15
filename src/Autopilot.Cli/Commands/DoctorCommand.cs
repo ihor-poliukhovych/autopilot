@@ -893,7 +893,7 @@ public static partial class DoctorCommand
 
     /// <summary>
     /// FAIL when <c>sandbox.runAs</c> is set but Credential Manager holds no <c>autopilot-sandbox/&lt;account&gt;</c> entry
-    /// (or there is no Credential Manager on this platform). Null when the setting is absent. Never shows the password.
+    /// (or there is no Credential Manager on this platform). WARN when the setting is absent: the sandbox is off (<see cref="SandboxOffCheck"/>). Never shows the password.
     /// </summary>
     public static CheckResult? SandboxCheck(AutopilotConfig config, Autopilot.Core.Process.ICredentialStore store)
     {
@@ -901,7 +901,7 @@ public static partial class DoctorCommand
         ArgumentNullException.ThrowIfNull(store);
         if (string.IsNullOrWhiteSpace(config.Sandbox?.RunAs))
         {
-            return null;
+            return SandboxOffCheck();
         }
 
         var account = config.Sandbox!.RunAs!;

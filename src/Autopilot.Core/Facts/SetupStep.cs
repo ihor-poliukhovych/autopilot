@@ -66,7 +66,7 @@ public static class SetupStep
         }
 
         var result = run is null
-            ? await ShellRunner.RunAsync(setupCommand, checkoutPath, timeout, environment, ct, passEnvironment).ConfigureAwait(false)
+            ? await ShellRunner.RunAsync(setupCommand, checkoutPath, timeout, environment, ct, passEnvironment, isolateProfile: false).ConfigureAwait(false)
             : await run(setupCommand, checkoutPath, timeout, ct).ConfigureAwait(false);
         if (result.Succeeded && marker is not null)
         {

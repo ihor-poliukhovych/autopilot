@@ -132,6 +132,12 @@ public sealed record AutopilotConfig
     public IReadOnlyList<string> PassEnvironment { get; init; } = [];
 
     /// <summary>
+    /// Secret files in the worktree (<c>.env</c>, <c>.env.*</c>, <c>appsettings.*.json</c> but not <c>appsettings.json</c>) that the agent
+    /// is denied to read, unless a glob here (relative to the project root) names them (ADR 0184). Empty: none may be read.
+    /// </summary>
+    public IReadOnlyList<string> SecretFilesReadable { get; init; } = [];
+
+    /// <summary>
     /// Project rules and context for the agents: project-relative files or folders (for example
     /// <c>docs/agent-rules.md</c> or <c>docs/decisions/</c>). Their text is read from the base commit and
     /// added to the triage, implementer and reviewer prompts. The agent can never write these paths.

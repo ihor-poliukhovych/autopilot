@@ -66,7 +66,12 @@ public sealed record ToolPolicy(
     /// The workspace home folder (<c>~/.autopilot/home/</c>) that no write, edit or shell command may touch, whatever
     /// the extra folders say. Reads are not changed by this rule. Null: the default folder under the user profile.
     /// </summary>
-    string? WorkspaceHomeFolder = null);
+    string? WorkspaceHomeFolder = null,
+    /// <summary>
+    /// Glob patterns (relative to the worktree) of secret files (<c>.env</c>, <c>appsettings.*.json</c>) that the project lets the
+    /// agent read anyway. Other secret files are never read, see <see cref="SecretFiles"/>. Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? SecretFilesReadable = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);
