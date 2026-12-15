@@ -91,6 +91,11 @@ git config commit.template .gitmessage
 - Commit with a personal address you are happy to show publicly.
 - No generated-by or co-author trailers for tools.
 
+## Release checklist
+
+Before a release is tagged, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
+(steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
+
 ## Nightly tests
 
 Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0164). The full test suite runs every night at 02:00 UTC

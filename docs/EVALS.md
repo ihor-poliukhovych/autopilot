@@ -98,6 +98,10 @@ a short summary, and keeps each run's agent logs, gate files and hidden test log
 - totals: pass@1 (mean pass rate over cases), tune pass@1 and holdout pass@1 (`tunePassAt1` and
   `holdoutPassAt1` in report.json; each case also has its `split`), pass^N over cases (how many cases passed all N runs),
   total turns, total tokens;
+- the noise band of pass@1 (`passAt1Noise` in report.json): the 95% Wilson interval over all graded runs, and the
+  number of runs it takes to bring the band to plus or minus 10 points (`runsNeededForTenPoints`), also in the console
+  summary. With 10 cases and 3 runs each the band is about plus or minus 17 points at a 50% pass rate, so a change
+  smaller than the band is not a result. The runs of a case are treated as independent, so the real band can be wider;
 - the model per role, the tool version, the snapshot (hash of the copied files) and the date;
 - a "Failures" section with every failed run and its reasons.
 
@@ -126,6 +130,20 @@ infrastructure error are not graded: pass rate and means use the graded runs onl
 
 Runs use the Claude subscription's usage limits. `--runs` and the roles' tool-call limits
 are the only cost controls.
+
+## Release checklist: results file
+
+Every release has its numbers in the repository. Before a release is tagged, a person (never an agent, because the
+runs use the subscription's limits):
+
+1. runs `autopilot eval --runs N` on the example project, with N from "Runs needed for plus or minus 10 points" in the
+   last report divided over the cases;
+2. commits the report as `docs/eval-results/<version>.md` (the version is the tool version the report names), with the
+   noise band and a short note on cases that were unfair or failed for the wrong reason;
+3. links it from "Results on the example project" below.
+
+Choosing harder cases from real rejected or reworked tasks is also a person's work; a case is added with its answer in
+`hidden/` only, which never reaches the run copy (a test checks this).
 
 ## Lab line in the pull request description
 

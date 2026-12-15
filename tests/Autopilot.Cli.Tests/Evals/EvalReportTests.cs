@@ -84,6 +84,71 @@ public sealed class EvalReportTests
         Assert.Null(Result([tune]).HoldoutPassAt1);
     }
 
+    private static EvalResult TenCasesThreeRuns(int casesAllPassing)
+    {
+        var cases = Enumerable.Range(1, 10)
+            .Select(i => new EvalCaseResult(Case($"c{i:00}"), 3, [Run(1, i <= casesAllPassing), Run(2, i <= casesAllPassing), Run(3, i <= casesAllPassing)]))
+            .ToList();
+        return Result(cases);
+    }
+
+    [Fact]
+    public void Noise_band_of_30_runs_at_50_percent_is_about_17_points_either_side()
+    {
+        var noise = TenCasesThreeRuns(casesAllPassing: 5).Noise!;
+
+        Assert.Equal(30, noise.Runs);
+        Assert.Equal(15, noise.Passes);
+        Assert.Equal(0.5, noise.Low + (noise.High - noise.Low) / 2, 3);
+        Assert.InRange((noise.High - noise.Low) / 2, 0.165, 0.172);
+        Assert.Equal(97, noise.RunsNeededForTenPoints);
+    }
+
+    [Fact]
+    public void Noise_band_is_in_markdown_json_and_console_summary()
+    {
+        var result = TenCasesThreeRuns(casesAllPassing: 5);
+
+        var markdown = EvalReport.Markdown(result);
+        Assert.Contains("| pass@1 noise band (95%) | 33% to 67% over 30 graded runs |", markdown);
+        Assert.Contains("| Runs needed for plus or minus 10 points | 97 (10 cases with 10 runs each) |", markdown);
+
+        using var json = JsonDocument.Parse(EvalReport.Json(result));
+        var noise = json.RootElement.GetProperty("totals").GetProperty("passAt1Noise");
+        Assert.Equal(30, noise.GetProperty("runs").GetInt32());
+        Assert.Equal(15, noise.GetProperty("passes").GetInt32());
+        Assert.Equal(0.95, noise.GetProperty("confidence").GetDouble());
+        Assert.InRange(noise.GetProperty("low").GetDouble(), 0.33, 0.34);
+        Assert.InRange(noise.GetProperty("high").GetDouble(), 0.66, 0.67);
+        Assert.Equal(97, noise.GetProperty("runsNeededForTenPoints").GetInt32());
+
+        var console = EvalReport.ConsoleSummary(result, "C:/out");
+        Assert.Contains("noise band 33% to 67%", console);
+        Assert.Contains("97 runs for plus or minus 10 points", console);
+    }
+
+    [Fact]
+    public void Noise_band_is_absent_when_no_run_was_graded()
+    {
+        var none = new EvalCaseResult(Case("a"), 2, [Run(1, false, infrastructure: "Claude Code is not signed in.")]);
+        var result = Result([none]);
+
+        Assert.Null(result.Noise);
+        Assert.DoesNotContain("noise band", EvalReport.Markdown(result));
+        using var json = JsonDocument.Parse(EvalReport.Json(result));
+        Assert.Equal(JsonValueKind.Null, json.RootElement.GetProperty("totals").GetProperty("passAt1Noise").ValueKind);
+    }
+
+    [Fact]
+    public void All_runs_passing_still_leaves_a_band_below_100_percent()
+    {
+        var noise = TenCasesThreeRuns(casesAllPassing: 10).Noise!;
+
+        Assert.Equal(1.0, noise.High, 6);
+        Assert.True(noise.Low < 0.9);
+        Assert.Equal(21, noise.RunsNeededForTenPoints);
+    }
+
     private static EvalBaseline Baseline(params (string Id, string Split, double Rate)[] cases) => EvalBaseline.Parse(
         JsonSerializer.Serialize(new { cases = cases.Select(c => new { id = c.Id, split = c.Split, passRate = c.Rate }) }));
 
