@@ -98,8 +98,10 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 8. **Answer questions.** When triage needs a person, the task shows in the Inbox (and in
    the Pipeline task panel). Pick an option, add a note if you want, and press *Save answer*;
    the task is triaged again and goes on. From the command line, answer with
-   `autopilot task comment <id> "your answer" --project shop` and triage it again with
-   `autopilot triage --project shop` (add `--record local` to write nothing to the tracker). Parked tasks go back with *Retry* or
+   `autopilot task answer <id> --option 1 [--note "..."] --project shop`: it records the answer and
+   triages the task again (on a tracker project in Autopilot only; `--post` also posts it to an Azure DevOps item).
+   A free-text comment with `autopilot task comment <id> "..."` plus `autopilot triage --project shop`
+   (add `--record local` to write nothing to the tracker) does the same in two steps. Parked tasks go back with *Retry* or
    `autopilot pool unpark <id> --project shop`.
 9. **Read the results.** Nothing is merged without a person.
    - A run's draft or rejection: `<workspace>/projects/<key>/out/runs/<id>/`
@@ -165,6 +167,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot task list` | List open tasks. |
 | `autopilot task show` | Show a task with its comments and history. |
 | `autopilot task comment` | Add a comment to a task. On the copy of a tracker item the comment stays in Autopilot: triage reads it as a local answer, and the command says that it is not posted to the tracker (for Azure DevOps it names `autopilot ado workitem comment`). |
+| `autopilot task answer <id> [--option N] [--note "..."] [--post] [--no-triage]` | Answer the triage question of a task by option number (1 is option A, as the Inbox card numbers them) and triage the task again with the answer. Gives the same answer the Inbox records: a comment, and for a task of the project itself a section of its text. On a tracker project it is stored in Autopilot only and triage records locally (as `triage --record local`); the tracker gets a comment only with `--post` (Azure DevOps). `--no-triage` records without triaging. |
 | `autopilot task update` | Change the title, description or acceptance tests of an existing task that is waiting or parked. Refused for a missing, merged or running task. |
 | `autopilot task close <number> [--pr <url>]` | Close a task. It looks for a merged pull request titled `#<number> ` into the base branch (the rule of `task close-merged`, ADR 0148) and, when it finds one, records the merge (the `released` event with the pull request) before closing. `--pr <url>` records that pull request (an http or https address) without a lookup. With no proof, or when the lookup fails (one line says why), the task closes with no merge recorded. |
 | `autopilot task reopen` | Reopen a closed task. |

@@ -42,7 +42,8 @@ public sealed partial class TaskOperations
 
         // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
         // when a new triage asks again (then the verdict is no longer stale).
-        bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
+        bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null
+            || i.Triage is { Label: "needs-human", Stale: false } t && TrackerAnswered(scope, i.Id, t.TriagedAt);
         // Each item says how often the master answered it and why that did not unblock it.
         var decisions = store.Decisions(1000);
         var questions = items
@@ -414,6 +415,8 @@ public sealed partial class TaskOperations
         {
             AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
             TrackerUrl = scope.LocalTasks is null && !string.IsNullOrEmpty(i.Url) ? i.Url : null,
+            TrackerAnswer = CanAnswerTracker(scope, i.Id),
+            TrackerPost = scope.Project.TaskSource == ProjectRegistry.AzureDevOpsSource && CanAnswerTracker(scope, i.Id),
         };
     }
 

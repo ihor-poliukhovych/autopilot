@@ -129,4 +129,53 @@ public sealed class InboxQuestionDismissTests
         Assert.Equal(HttpStatusCode.NotFound, (await ui.PostAsync($"{Inbox}/question/99/dismiss")).Status);
         Assert.False((await ui.PostAsync($"{Inbox}/question/99/restore")).Body.GetProperty("restored").GetBoolean());
     }
+
+    [Fact]
+    public async Task A_tracker_question_is_answered_in_the_Inbox_as_a_local_answer_and_the_tracker_is_written_to_only_when_asked()
+    {
+        var work = new WorkItem("9001", "Old work", "Body", []);
+        await using var ui = new UiFixture(sources: new StubSources(work));
+        Assert.Equal(HttpStatusCode.Created, (await ui.PostAsync("/api/projects", ui.Draft("demo", "azure-devops"))).Status);
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var copy = tasks.Import(new TaskImport("9001", "Old work", "Body", [], false)).Task;
+        await TriageAsync(ui, work, Question, T1);
+
+        var question = Assert.Single((await ui.GetAsync(Inbox)).Body.EnumerateArray()).GetProperty("question");
+        Assert.True(question.GetProperty("trackerAnswer").GetBoolean());
+        Assert.True(question.GetProperty("trackerPost").GetBoolean());
+
+        var (status, _) = await ui.PostAsync("/api/projects/demo/tasks/9001/answer-and-continue", new { text = "Option B: by date", option = 2 });
+        Assert.Equal(HttpStatusCode.OK, status);
+
+        Assert.Equal("Answer to the triage question:\n\nOption B: by date", Assert.Single(tasks.Show(copy.Number)!.Comments).Body);
+        Assert.Equal("Body", tasks.Get(copy.Number)!.Body);
+        var launched = ui.Launcher.Launched.Single();
+        Assert.Equal(["triage", "9001"], launched.Arguments.Take(2));
+        Assert.Contains("--record", launched.Arguments);
+        Assert.Contains("local", launched.Arguments);
+        Assert.DoesNotContain("ado", launched.Arguments);
+        Assert.Empty((await ui.GetAsync(Inbox)).Body.EnumerateArray());
+
+        // A triage made after the answer that asks again shows the card again.
+        await TriageAsync(ui, work, Question with { Reason = "Which direction? (A) up, (B) down." }, DateTimeOffset.UtcNow.AddMinutes(5));
+        Assert.Single((await ui.GetAsync(Inbox)).Body.EnumerateArray());
+    }
+
+    [Fact]
+    public async Task Posting_the_answer_to_the_tracker_starts_the_ado_comment_command_only_with_the_box_ticked()
+    {
+        var work = new WorkItem("9001", "Old work", "Body", []);
+        await using var ui = new UiFixture(sources: new StubSources(work));
+        await ui.PostAsync("/api/projects", ui.Draft("demo", "azure-devops"));
+        new LocalTaskService(ui.Workspace, "demo").Import(new TaskImport("9001", "Old work", "Body", [], false));
+        await TriageAsync(ui, work, Question, T1);
+
+        var (status, _) = await ui.PostAsync("/api/projects/demo/tasks/9001/answer-and-continue", new { text = "Option A: by name", option = 1, postToTracker = true });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        var post = Assert.Single(ui.Launcher.Launched, l => l.Arguments.Contains("ado"));
+        Assert.Contains("comment", post.Arguments);
+        Assert.Contains("9001", post.Arguments);
+        Assert.Contains("--yes", post.Arguments);
+    }
 }

@@ -52,6 +52,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot task list`: List open tasks
   - `autopilot task show`: Show a task with its comments and history
   - `autopilot task comment`: Add a comment to a task
+  - `autopilot task answer`: Answer the triage question of a task by option number, then triage it again with the answer (stored in Autopilot; a tracker is written to only with --post)
   - `autopilot task update`: Change the title, description or acceptance tests of an existing task that is waiting or parked
   - `autopilot task close`: Close a task
   - `autopilot task reopen`: Reopen a closed task

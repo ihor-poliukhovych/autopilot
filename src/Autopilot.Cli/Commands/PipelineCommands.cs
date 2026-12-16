@@ -32,23 +32,28 @@ public static class PipelineCommands
             var target = projectOption.Resolve(parse);
             if (parse.GetValue(job) is { } jobId)
             {
-                return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
+                return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), ctx, ct, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal)).ConfigureAwait(false);
             }
 
-            var local = string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal);
-            if (local)
-            {
-                await ctx.Out.WriteLineAsync("--record local: the result is stored in Autopilot only; nothing is written to the tracker.").ConfigureAwait(false);
-            }
-
-            return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
-            {
-                var results = await pipeline.TriageAsync(parse.GetValue(id), ct).ConfigureAwait(false);
-                await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
-                return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
-            }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
+            return await TriageInProcessAsync(target, parse.GetValue(id), string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal), parse.GetValue(source), ctx, ct).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>Triages one item (or all) in this process. <paramref name="local"/> writes nothing to the tracker (ADR 0184).</summary>
+    internal static async Task<int> TriageInProcessAsync(ProjectTarget target, string? itemId, bool local, string? source, CliContext ctx, CancellationToken ct)
+    {
+        if (local)
+        {
+            await ctx.Out.WriteLineAsync("--record local: the result is stored in Autopilot only; nothing is written to the tracker.").ConfigureAwait(false);
+        }
+
+        return await WithPipelineAsync(target, source, ctx, ct, async pipeline =>
+        {
+            var results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
+            await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
+            return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
+        }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -138,7 +143,7 @@ public static class PipelineCommands
     /// Runs the triage the web UI started: the job row says running, then succeeded or failed with the error
     /// text, so the page that started it can show what happened.
     /// </summary>
-    private static async Task<int> TriageAsJobAsync(ProjectTarget target, string? itemId, string jobId, string? source, CliContext context, CancellationToken ct)
+    private static async Task<int> TriageAsJobAsync(ProjectTarget target, string? itemId, string jobId, string? source, CliContext context, CancellationToken ct, bool local = false)
     {
         var (project, workspace) = target.RequireRegistered();
         var jobs = new JobService(workspace, project.Key, context.IsProcessAlive);
@@ -171,7 +176,7 @@ public static class PipelineCommands
 
                 jobs.Finish(jobId, errors.Count == 0 ? JobStatus.Succeeded : JobStatus.Failed, errors.Count == 0 ? "Triage done." : string.Join(' ', errors));
                 return errors.Count == 0 ? ExitCodes.Ok : ExitCodes.Failure;
-            }, onIntegrationBranch: true).ConfigureAwait(false);
+            }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
 
             // Finish does nothing for a job that already ended, so this only marks a triage that never got that far.
             jobs.Finish(jobId, JobStatus.Failed, "The triage could not start; see the log.");

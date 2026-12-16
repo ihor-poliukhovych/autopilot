@@ -182,6 +182,15 @@ public static class AzureDevOpsWorkItemCommand
         return ExitCodes.Ok;
     }
 
+    /// <summary>Posts a comment (HTML) to the work item; the one place that writes a comment for <c>task answer --post</c>.</summary>
+    internal static Task<int> PostCommentAsync(ProjectOptions options, CliContext context, ParseResult parse, int id, string html, CancellationToken ct) =>
+        RunAsync(options, context, parse, async client =>
+        {
+            await client.AddCommentAsync(id, html, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync($"Added a comment to work item {id}.").ConfigureAwait(false);
+            return ExitCodes.Ok;
+        }, ct);
+
     private static Task<int> RunAsync(
         ProjectOptions options, CliContext context, ParseResult parse, Func<IAzureDevOpsClient, Task<int>> action, CancellationToken ct) =>
         AzureDevOpsCommand.RunAsync(options, context, parse, requireRepository: false, async (module, _) =>
