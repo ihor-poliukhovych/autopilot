@@ -67,6 +67,18 @@ public sealed class UpdateOptions
     /// <summary>Tells whether a process is alive (finds busy projects). Null asks the operating system.</summary>
     public Func<int, bool>? IsProcessAlive { get; init; }
 
+    /// <summary>Finds other running Autopilot programs of this install before it is replaced. Null reads the process table.</summary>
+    public IInstallProcessLister? Processes { get; init; }
+
+    /// <summary>How long an update waits for other running Autopilot programs of this install to end before it gives up.</summary>
+    public TimeSpan ProcessWait { get; init; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>How often the wait looks again.</summary>
+    public TimeSpan ProcessPoll { get; init; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Sleeps between two looks. Null really waits; tests make it instant.</summary>
+    public Func<TimeSpan, CancellationToken, Task>? Delay { get; init; }
+
     public Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
 
     /// <summary>The folder of global .NET tools. Null means the one of the person (.dotnet/tools).</summary>
