@@ -274,7 +274,11 @@ public sealed class BackendCommandTests : IDisposable
         var held = new Autopilot.Core.Pool.TaskRunLock(workspace, _ => true, () => 4242).AcquireTriage("demo", "1", "triage");
         var release = Task.Run(async () =>
         {
-            await Task.Delay(300); // pause-allowed: the other holder lets go while the command waits for its lock
+            // The other holder lets go only after the command has seen the lock and started waiting for it (its job
+            // step says so). A fixed delay let the command start late on a slow runner, find the lock free and triage itself.
+            var deadline = DateTime.UtcNow.AddSeconds(60);
+            while (DateTime.UtcNow < deadline && jobs.Get(job.Id)?.Step?.StartsWith("Waiting for the triage already running", StringComparison.Ordinal) != true)
+                await Task.Delay(10); // pause-allowed: bounded poll for the command's own signal
             held.Dispose();
         });
 
