@@ -58,6 +58,7 @@ public sealed partial class PoolRunner(
         {
             int? attempt = _attempts.TryGetValue(workItemId, out var number) ? number : null;
             _options.State?.SetStage(workItemId, stage, attempt, _options.Clock.GetUtcNow());
+            MoveTaskRun(workItemId, stage);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

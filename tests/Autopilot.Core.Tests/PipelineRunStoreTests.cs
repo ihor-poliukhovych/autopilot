@@ -48,6 +48,7 @@ public sealed class PipelineRunStoreTests : IDisposable
 
     [Theory]
     [InlineData(RunState.Created, RunState.Building)]
+    [InlineData(RunState.Created, RunState.Approving)]
     [InlineData(RunState.Created, RunState.Created)]
     [InlineData(RunState.Triaging, RunState.Building)]
     [InlineData(RunState.NeedsHuman, RunState.Building)]
@@ -68,7 +69,7 @@ public sealed class PipelineRunStoreTests : IDisposable
     {
         Assert.True(RunStateMachine.CanMove(RunState.Building, RunState.NeedsHuman));
         Assert.Equal(
-            [RunState.Built, RunState.NeedsHuman, RunState.Failed],
+            [RunState.Built, RunState.Approving, RunState.Researching, RunState.NeedsHuman, RunState.Parked, RunState.Stopped, RunState.Failed, RunState.Done],
             RunStateMachine.LegalFrom(RunState.Building));
         Assert.Equal([RunState.Triaging, RunState.Failed], RunStateMachine.LegalFrom(RunState.NeedsHuman));
     }
@@ -78,7 +79,10 @@ public sealed class PipelineRunStoreTests : IDisposable
     {
         Assert.True(RunStateMachine.IsTerminal(RunState.Built));
         Assert.True(RunStateMachine.IsTerminal(RunState.Failed));
+        Assert.True(RunStateMachine.IsTerminal(RunState.Stopped));
+        Assert.True(RunStateMachine.IsTerminal(RunState.Done));
         Assert.False(RunStateMachine.IsTerminal(RunState.NeedsHuman));
+        Assert.False(RunStateMachine.IsTerminal(RunState.Parked));
     }
 
     [Theory]
@@ -89,6 +93,13 @@ public sealed class PipelineRunStoreTests : IDisposable
     [InlineData(RunState.Building, NextStep.Build)]
     [InlineData(RunState.Built, NextStep.None)]
     [InlineData(RunState.Failed, NextStep.None)]
+    [InlineData(RunState.Researching, NextStep.Research)]
+    [InlineData(RunState.Approving, NextStep.Approve)]
+    [InlineData(RunState.WaitingToMerge, NextStep.Merge)]
+    [InlineData(RunState.Merging, NextStep.Merge)]
+    [InlineData(RunState.Parked, NextStep.WaitForPerson)]
+    [InlineData(RunState.Stopped, NextStep.None)]
+    [InlineData(RunState.Done, NextStep.None)]
     public void Next_step_is_fixed_per_state(RunState state, NextStep expected)
     {
         Assert.Equal(expected, RunStateMachine.NextStepFor(state));
@@ -149,7 +160,7 @@ public sealed class PipelineRunStoreTests : IDisposable
     {
         var run = _store.Create("42", T0);
 
-        Assert.Throws<IllegalTransitionException>(() => _store.Transition(run.Id, RunState.Building, T0.AddMinutes(1)));
+        Assert.Throws<IllegalTransitionException>(() => _store.Transition(run.Id, RunState.Approving, T0.AddMinutes(1)));
 
         Assert.Equal(RunState.Created, _store.Get(run.Id)!.State);
         Assert.Single(_store.Events(run.Id));
@@ -163,6 +174,68 @@ public sealed class PipelineRunStoreTests : IDisposable
 
         Assert.Throws<IllegalTransitionException>(() => _store.Transition(run.Id, RunState.Triaging, T0.AddMinutes(2)));
         Assert.Equal(2, _store.Events(run.Id).Count);
+    }
+
+    [Fact]
+    public void A_run_of_an_attempt_has_the_attempt_number_the_pool_run_and_the_reason_it_ended()
+    {
+        var first = _store.CreateForAttempt("42", "pool-a", T0);
+        _store.Transition(first.Id, RunState.Triaging, T0.AddMinutes(1));
+        _store.Transition(first.Id, RunState.Parked, T0.AddMinutes(2), null, "It failed 2 times.");
+        var second = _store.CreateForAttempt("42", "pool-b", T0.AddMinutes(10));
+        var other = _store.CreateForAttempt("43", "pool-b", T0.AddMinutes(10));
+
+        Assert.Equal([1, 2], _store.ForTask("42").Select(r => r.Attempt).ToArray());
+        Assert.Equal(1, other.Attempt);
+        var stored = _store.Get(first.Id)!;
+        Assert.Equal("pool-a", stored.PoolRunId);
+        Assert.Equal("It failed 2 times.", stored.EndedReason);
+        Assert.Equal(RunState.Parked, stored.State);
+        Assert.Equal(second.Id, _store.Current("42")!.Id);
+        Assert.Null(_store.Current("nothing"));
+        Assert.Single(_store.Events(second.Id));
+    }
+
+    [Fact]
+    public void A_move_without_a_reason_keeps_the_reason_already_stored()
+    {
+        var run = _store.CreateForAttempt("42", null, T0);
+        _store.Transition(run.Id, RunState.Triaging, T0.AddMinutes(1), null, "why");
+        _store.Transition(run.Id, RunState.Triaged, T0.AddMinutes(2));
+
+        Assert.Equal("why", _store.Get(run.Id)!.EndedReason);
+    }
+
+    [Fact]
+    public void A_run_made_by_Create_has_no_attempt_and_the_next_attempt_counts_it()
+    {
+        var plain = _store.Create("42", T0);
+
+        Assert.Null(plain.Attempt);
+        Assert.Null(_store.Get(plain.Id)!.Attempt);
+        Assert.Equal(2, _store.CreateForAttempt("42", "p", T0.AddMinutes(1)).Attempt);
+    }
+
+    [Fact]
+    public void A_workspace_at_migration_041_opens_with_the_run_model_columns_and_keeps_its_runs()
+    {
+        var run = _store.Create("42", T0);
+        using (var connection = new Ws(Path.Combine(_temp, "ws")).Open())
+        {
+            // Back to the shape of 041: no columns, no index, and the version says so.
+            Autopilot.Core.Workspace.Db.Execute(connection, "DROP INDEX ix_pipeline_runs_task");
+            Autopilot.Core.Workspace.Db.Execute(connection, "ALTER TABLE pipeline_runs DROP COLUMN attempt");
+            Autopilot.Core.Workspace.Db.Execute(connection, "ALTER TABLE pipeline_runs DROP COLUMN pool_run_id");
+            Autopilot.Core.Workspace.Db.Execute(connection, "ALTER TABLE pipeline_runs DROP COLUMN ended_reason");
+            Autopilot.Core.Workspace.Db.Execute(connection, "DELETE FROM schema_version WHERE version > 41");
+        }
+
+        var reopened = new PipelineRunStore(new Ws(Path.Combine(_temp, "ws")), "demo");
+
+        Assert.Equal(RunState.Created, reopened.Get(run.Id)!.State);
+        var next = reopened.CreateForAttempt("42", "p", T0.AddMinutes(1));
+        Assert.Equal(2, next.Attempt);
+        Assert.Equal("p", reopened.Get(next.Id)!.PoolRunId);
     }
 
     [Fact]

@@ -146,6 +146,7 @@ internal static class PoolMasterReviewCommand
             IsProcessAlive = context.IsProcessAlive,
             Clock = clock,
             AgentRuns = agentRuns,
+            TaskRuns = new Autopilot.Core.Runs.PipelineRunStore(workspace, project.Key),
         };
         var pool = new PoolService(workspace, project.Key);
         var runs = new Autopilot.Core.Runs.RunStore(workspace, project.Key);

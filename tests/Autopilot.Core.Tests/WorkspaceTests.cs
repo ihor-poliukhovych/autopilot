@@ -63,9 +63,9 @@ public sealed class WorkspaceTests : IDisposable
         Assert.True(reader.Read());
         Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(1));
         // One row per migration file; numbers may skip while two branches each add one.
-        // Migration 040 is a code step: a row and no file.
+        // Migrations 040 and 042 are code steps: a row and no file.
         var assembly = typeof(Workspace.Workspace).Assembly;
-        Assert.Equal(1 + assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
+        Assert.Equal(2 + assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
         Assert.True(File.Exists(workspace.DatabasePath));
     }
 

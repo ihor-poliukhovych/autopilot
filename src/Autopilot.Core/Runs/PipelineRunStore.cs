@@ -3,8 +3,13 @@ using Microsoft.Data.Sqlite;
 
 namespace Autopilot.Core.Runs;
 
-/// <summary>One pipeline run: the task, its state and when it last changed.</summary>
-public sealed record PipelineRun(string Id, string TaskId, RunState State, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)
+/// <summary>
+/// One run of a task: the task, its state and when it last changed. <see cref="Attempt"/> counts the task's runs from 1,
+/// <see cref="PoolRunId"/> is the pool run that did it, <see cref="EndedReason"/> says why the attempt ended (all null
+/// for a run made by <see cref="PipelineRunStore.Create"/>).
+/// </summary>
+public sealed record PipelineRun(string Id, string TaskId, RunState State, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    int? Attempt = null, string? PoolRunId = null, string? EndedReason = null)
 {
     public NextStep NextStep => RunStateMachine.NextStepFor(State);
 }
@@ -117,14 +122,13 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
     {
         using var connection = Open();
         var runs = Db.Query(connection, ReadRun,
-            "SELECT id, task_id, state, created_at, updated_at FROM pipeline_runs WHERE project_key = $k ORDER BY created_at", ("$k", projectKey));
+            "SELECT " + RunColumns + " FROM pipeline_runs WHERE project_key = $k ORDER BY created_at", ("$k", projectKey));
         return runs.Where(r => IsStalled(r, ReadLease(connection, r.Id), now, timeout)).ToList();
     }
 
     private static bool IsStalled(PipelineRun run, RunLease? lease, DateTimeOffset now, TimeSpan timeout) =>
         lease is not null
-        && !RunStateMachine.IsTerminal(run.State)
-        && run.State != RunState.NeedsHuman
+        && !RunStateMachine.EndsAttempt(run.State)
         && now - lease.HeartbeatAt > timeout;
 
     private static void RequirePositive(TimeSpan duration)
@@ -137,7 +141,7 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
 
     private PipelineRun? ReadRunOn(SqliteConnection connection, string runId) =>
         Db.Query(connection, ReadRun,
-            "SELECT id, task_id, state, created_at, updated_at FROM pipeline_runs WHERE project_key = $k AND id = $i",
+            "SELECT " + RunColumns + " FROM pipeline_runs WHERE project_key = $k AND id = $i",
             ("$k", projectKey), ("$i", runId)).FirstOrDefault();
 
     private RunLease? ReadLease(SqliteConnection connection, string runId) =>
@@ -160,11 +164,41 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
         return new PipelineRun(id, taskId, RunState.Created, at, at);
     }
 
+    /// <summary>
+    /// Starts the run of one pool attempt at a task: a new row in <see cref="RunState.Created"/> whose attempt number is one
+    /// more than the task's runs so far. A retry or a new pick of the task is a new run, never a reused one.
+    /// </summary>
+    public PipelineRun CreateForAttempt(string taskId, string? poolRunId, DateTimeOffset at)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        var id = Guid.NewGuid().ToString("N")[..12];
+        using var connection = Open();
+        var attempt = Db.Query(connection, r => r.GetInt32(0),
+            "SELECT COUNT(*) + 1 FROM pipeline_runs WHERE project_key = $k AND task_id = $t", ("$k", projectKey), ("$t", taskId))[0];
+        Db.Execute(connection,
+            "INSERT INTO pipeline_runs (id, project_key, task_id, state, created_at, updated_at, attempt, pool_run_id) VALUES ($i, $k, $t, $s, $a, $a, $n, $p)",
+            ("$i", id), ("$k", projectKey), ("$t", taskId), ("$s", RunState.Created.ToString()), ("$a", Db.Stamp(at)), ("$n", attempt), ("$p", poolRunId));
+        AppendEvent(connection, id, at, null, RunState.Created, null);
+        return new PipelineRun(id, taskId, RunState.Created, at, at, attempt, poolRunId);
+    }
+
+    /// <summary>The newest run of a task, or null when it has none.</summary>
+    public PipelineRun? Current(string taskId) => ForTask(taskId).LastOrDefault();
+
+    /// <summary>The runs of a task, oldest first.</summary>
+    public IReadOnlyList<PipelineRun> ForTask(string taskId)
+    {
+        using var connection = Open();
+        return Db.Query(connection, ReadRun,
+            "SELECT " + RunColumns + " FROM pipeline_runs WHERE project_key = $k AND task_id = $t ORDER BY created_at, rowid",
+            ("$k", projectKey), ("$t", taskId));
+    }
+
     public PipelineRun? Get(string runId)
     {
         using var connection = Open();
         return Db.Query(connection, ReadRun,
-            "SELECT id, task_id, state, created_at, updated_at FROM pipeline_runs WHERE project_key = $k AND id = $i",
+            "SELECT " + RunColumns + " FROM pipeline_runs WHERE project_key = $k AND id = $i",
             ("$k", projectKey), ("$i", runId)).FirstOrDefault();
     }
 
@@ -172,26 +206,26 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
     /// Moves the run to <paramref name="to"/> and appends the move to the event log. An illegal move throws
     /// <see cref="IllegalTransitionException"/> and changes nothing; an unknown run throws <see cref="KeyNotFoundException"/>.
     /// </summary>
-    public PipelineRun Transition(string runId, RunState to, DateTimeOffset at, string? note = null)
+    public PipelineRun Transition(string runId, RunState to, DateTimeOffset at, string? note = null, string? endedReason = null)
     {
         using var connection = Open();
         var run = Db.Query(connection, ReadRun,
-                "SELECT id, task_id, state, created_at, updated_at FROM pipeline_runs WHERE project_key = $k AND id = $i",
+                "SELECT " + RunColumns + " FROM pipeline_runs WHERE project_key = $k AND id = $i",
                 ("$k", projectKey), ("$i", runId)).FirstOrDefault()
             ?? throw new KeyNotFoundException($"No pipeline run {runId}.");
         RunStateMachine.Move(run.State, to);
 
         // The state is part of the condition, so two writers cannot both move the run from the same state.
         var changed = Db.Execute(connection,
-            "UPDATE pipeline_runs SET state = $to, updated_at = $a WHERE project_key = $k AND id = $i AND state = $from",
-            ("$to", to.ToString()), ("$a", Db.Stamp(at)), ("$k", projectKey), ("$i", runId), ("$from", run.State.ToString()));
+            "UPDATE pipeline_runs SET state = $to, updated_at = $a, ended_reason = COALESCE($er, ended_reason) WHERE project_key = $k AND id = $i AND state = $from",
+            ("$to", to.ToString()), ("$a", Db.Stamp(at)), ("$er", endedReason), ("$k", projectKey), ("$i", runId), ("$from", run.State.ToString()));
         if (changed == 0)
         {
             throw new IllegalTransitionException(Get(runId)?.State ?? run.State, to);
         }
 
         AppendEvent(connection, runId, at, run.State, to, note);
-        return run with { State = to, UpdatedAt = at };
+        return run with { State = to, UpdatedAt = at, EndedReason = endedReason ?? run.EndedReason };
     }
 
     /// <summary>
@@ -226,6 +260,9 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
 
     private SqliteConnection Open() => workspace.Open();
 
+    private const string RunColumns = "id, task_id, state, created_at, updated_at, attempt, pool_run_id, ended_reason";
+
     private static PipelineRun ReadRun(SqliteDataReader r) => new(
-        r.GetString(0), r.GetString(1), Enum.Parse<RunState>(r.GetString(2)), Db.ParseStamp(r.GetString(3)), Db.ParseStamp(r.GetString(4)));
+        r.GetString(0), r.GetString(1), Enum.Parse<RunState>(r.GetString(2)), Db.ParseStamp(r.GetString(3)), Db.ParseStamp(r.GetString(4)),
+        r.IsDBNull(5) ? null : r.GetInt32(5), Db.StringOrNull(r, 6), Db.StringOrNull(r, 7));
 }
