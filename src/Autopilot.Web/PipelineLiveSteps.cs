@@ -64,7 +64,7 @@ public static class PipelineLiveSteps
         [Tests] = "tests.pass, tests.count, tests.cut-off, tests.skips, tests.deleted",
         [Scope] = "scope.files, scope.source-lines, scope.binary, scope.task-paths, paths.allowed, paths.protected, paths.risk, paths.needs-person, paths.symlink, paths.submodule",
         [Security] = "security.secret, security.risky-dependency, security.controller-without-access-test",
-        [Evidence] = "evidence.work-item, evidence.triage, evidence.self-review, evidence.review, evidence.test-change",
+        [Evidence] = "evidence.work-item, evidence.triage, evidence.self-review, evidence.review, evidence.test-change, generated.regenerate",
     };
 
     /// <summary>A sub-step with no stored run of its own, with what it says anyway: the rules of a gate check, the person of the PR review.</summary>
