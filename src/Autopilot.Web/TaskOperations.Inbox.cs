@@ -91,6 +91,7 @@ public sealed partial class TaskOperations
                 Leftover = ParkedEndings.Leftover(p.Reason),
                 Master = MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null),
                 Approval = ApprovalAdvice(scope, p.WorkItemId),
+                AssertionChanges = ParkCodes.CodeOf(p) == ParkCode.AssertionChanges ? new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Pending(p.WorkItemId)?.Changes : null,
                 // A tracker project ends its tasks in the tracker: the card links there instead of offering endings that fail.
                 TrackerUrl = scope.LocalTasks is null ? urls.GetValueOrDefault(p.WorkItemId) ?? string.Empty : null,
             });

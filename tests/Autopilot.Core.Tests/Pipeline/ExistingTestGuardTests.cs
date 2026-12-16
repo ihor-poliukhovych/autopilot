@@ -115,7 +115,7 @@ public sealed class ExistingTestGuardTests
     [Fact]
     public void A_removed_assertion_fails()
     {
-        var text = OldText.Replace("        Assert.Equal(2, Old.Two());\n", string.Empty, StringComparison.Ordinal);
+        var text = OldText.Replace("Assert.Equal(2, Old.Two());", string.Empty, StringComparison.Ordinal);
 
         Assert.Contains(Check(text).Findings, f => f.RuleId == RedTestGuard.ExistingRemovedRule && f.Message.Contains("assertion", StringComparison.Ordinal));
     }
@@ -167,7 +167,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -177,7 +177,7 @@ public sealed class ExistingTestGuardTests
             [RedPath] = RedText,
             [OldPath] = OldText,
         });
-        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
+        repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n" + taskText);
         await RedTestSnapshot.Take(repo.Root, [RedPath]).SaveAsync(ProjectPaths.RunFolder(repo.Root, "001"), CancellationToken.None);
 
         var config = new AutopilotConfig
@@ -208,6 +208,7 @@ public sealed class ExistingTestGuardTests
             Facts = new GreenTestStepTests.PassingFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (input, _) => new GateDecision(GateOutcome.Passed, []),
+            AssertionApprovals = approvals,
             ResolvePipeline = c =>
             {
                 var simple = PipelineRegistry.Resolve(c);
@@ -269,6 +270,108 @@ public sealed class ExistingTestGuardTests
 
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains(result.Decision!.Findings, f => f.RuleId == RedTestGuard.ExistingLoosenedRule);
+    }
+
+    private static void Loosen(string worktree, string from = "Assert.Equal(2, Old.Two())", string to = "Assert.NotNull(Old.Two())")
+    {
+        AddCalc(worktree);
+        var path = Path.Combine(worktree, OldPath);
+        File.WriteAllText(path, File.ReadAllText(path).Replace(from, to, StringComparison.Ordinal));
+    }
+
+    private static AssertionApprovalStore NewStore() => new(Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]));
+
+    private static readonly AssertionChange TwoChanged = new(OldPath, "Assert.Equal(2, Old.Two());", "Assert.NotNull(Old.Two());");
+
+    [Fact]
+    public async Task A_changed_assertion_without_approval_is_held_with_the_list_not_just_rejected()
+    {
+        var store = NewStore();
+
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains($"{OldPath}: `Assert.Equal(2, Old.Two());` -> `Assert.NotNull(Old.Two());`", result.AssertionChangeReason, StringComparison.Ordinal);
+        Assert.Equal([TwoChanged], store.Pending("001")!.Changes);
+    }
+
+    [Fact]
+    public async Task The_same_change_approved_in_the_inbox_passes_the_gate()
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [TwoChanged], DateTimeOffset.UtcNow);
+        Assert.True(store.Approve("001", DateTimeOffset.UtcNow));
+
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+    }
+
+    [Fact]
+    public async Task A_new_head_with_further_assertion_changes_needs_a_new_approval()
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [TwoChanged], DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+
+        var result = await RunFixAsync(w =>
+        {
+            Loosen(w);
+            Loosen(w, "Assert.Equal(1, Old.One())", "Assert.NotNull(Old.One())");
+        }, defaultPipeline: true, approvals: store);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("Assert.Equal(1, Old.One());", result.AssertionChangeReason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Assert.Equal(2, Old.Two());", result.AssertionChangeReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_file_named_in_the_task_text_passes_and_the_syntax_is_one_line()
+    {
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, taskText: $"\nAllowed assertion changes: {OldPath}\n");
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+    }
+
+    [Fact]
+    public async Task A_loosened_assertion_in_a_file_the_task_text_does_not_name_is_still_held()
+    {
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, taskText: "\nAllowed assertion changes: tests/OtherTests.cs\n");
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.NotNull(result.AssertionChangeReason);
+    }
+
+    [Fact]
+    public async Task A_changed_assertion_does_not_hold_a_change_the_gate_rejects_for_something_else()
+    {
+        // A removed assertion is never held for approval: it is a rejection as before.
+        var result = await RunFixAsync(w =>
+        {
+            AddCalc(w);
+            var path = Path.Combine(w, OldPath);
+            File.WriteAllText(path, File.ReadAllText(path).Replace("Assert.Equal(2, Old.Two());", string.Empty, StringComparison.Ordinal));
+        }, defaultPipeline: true, approvals: NewStore());
+
+        Assert.True(result.Outcome == ImplementOutcome.Rejected, result.Message);
+        Assert.Null(result.AssertionChangeReason);
+    }
+
+    [Theory]
+    [InlineData("Allowed assertion changes: a/B.cs", new[] { "a/B.cs" })]
+    [InlineData("- allowed assertion changes: `a/B.cs`, c\\D.cs; e/F.cs", new[] { "a/B.cs", "c/D.cs", "e/F.cs" })]
+    [InlineData("nothing here", new string[0])]
+    public void The_task_line_names_the_files_whose_assertion_changes_are_allowed(string body, string[] expected)
+    {
+        Assert.Equal(expected, AssertionApprovals.PreApprovedPaths("# Task\n" + body + "\nMore text"));
+    }
+
+    [Fact]
+    public void The_guard_lists_old_and_new_line_of_each_changed_assertion()
+    {
+        var check = Check(OldText.Replace("Assert.Equal(2, Old.Two())", "Assert.Equal(3, Old.Two())", StringComparison.Ordinal));
+
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], check.Changes);
     }
 
     [Fact]

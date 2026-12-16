@@ -45,6 +45,12 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Action<IReadOnlyList<string>, string>? OnFlaky { get; init; }
 
+    /// <summary>
+    /// Where assertion changes of existing tests wait for a person and where their approvals are kept (ADR 0203). Null: a changed
+    /// assertion can only be approved in the task text, and a held change is still reported but nothing records the approval.
+    /// </summary>
+    public Gate.AssertionApprovalStore? AssertionApprovals { get; init; }
+
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 

@@ -98,6 +98,9 @@ public sealed class RedTestSnapshot
 /// <summary>What the comparison of the red tests found. <see cref="Passed"/> when there is no violation.</summary>
 public sealed record RedTestCheck(IReadOnlyList<GateFinding> Findings, IReadOnlyList<string> SetupChanges)
 {
+    /// <summary>The changed assertions behind the <c>existingtest.loosened</c> findings: file, old line, new line (ADR 0203).</summary>
+    public IReadOnlyList<AssertionChange> Changes { get; init; } = [];
+
     public bool Passed => Findings.Count == 0;
 }
 
@@ -185,6 +188,7 @@ public static partial class RedTestGuard
         ArgumentNullException.ThrowIfNull(doubts);
         var findings = new List<GateFinding>();
         var setup = new List<string>();
+        var changes = new List<AssertionChange>();
         foreach (var path in baseFiles.Paths.Order(StringComparer.Ordinal))
         {
             var full = Path.Combine(worktree, path);
@@ -200,7 +204,7 @@ public static partial class RedTestGuard
                 continue;
             }
 
-            var problems = Compare(path, baseFiles.ContentOf(path), now, existing: true);
+            var problems = Compare(path, baseFiles.ContentOf(path), now, existing: true, changes);
             if (problems.Count > 0)
             {
                 findings.AddRange(problems);
@@ -215,10 +219,30 @@ public static partial class RedTestGuard
             }
         }
 
-        return new RedTestCheck(findings, setup);
+        return new RedTestCheck(findings, setup) { Changes = changes };
     }
 
-    private static List<GateFinding> Compare(string path, string before, string now, bool existing = false)
+    /// <summary>
+    /// When the only findings are changed assertions (ADR 0203), drops those the task text or a person approved from
+    /// <paramref name="weakened"/> and returns the changes still open when <paramref name="otherwisePassed"/> (nothing else rejects the
+    /// change), so the gate holds the task for a person. Null when there is nothing to hold.
+    /// </summary>
+    public static IReadOnlyList<AssertionChange>? ApplyApprovals(List<GateFinding> weakened, RedTestCheck check, string taskId, string? taskBody, AssertionApprovalStore? store, bool otherwisePassed)
+    {
+        ArgumentNullException.ThrowIfNull(weakened);
+        ArgumentNullException.ThrowIfNull(check);
+        if (weakened.Count == 0 || weakened.Any(f => f.RuleId != ExistingLoosenedRule) || check.Changes.Count == 0)
+        {
+            return null;
+        }
+
+        var open = AssertionApprovals.Unapproved(check.Changes, taskId, taskBody, store);
+        var openFiles = open.Select(c => c.File).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        weakened.RemoveAll(f => !openFiles.Any(file => f.Message.StartsWith(file + ":", StringComparison.OrdinalIgnoreCase)));
+        return open.Count > 0 && otherwisePassed ? open : null;
+    }
+
+    private static List<GateFinding> Compare(string path, string before, string now, bool existing = false, List<AssertionChange>? changes = null)
     {
         var removedRule = existing ? ExistingRemovedRule : RemovedRule;
         var skippedRule = existing ? ExistingSkippedRule : SkippedRule;
@@ -244,6 +268,7 @@ public static partial class RedTestGuard
 
         var oldAsserts = oldLines.Where(l => AssertionPattern().IsMatch(l)).Select(Squash).ToList();
         var newAsserts = newLines.Where(l => AssertionPattern().IsMatch(l)).Select(Squash).ToList();
+        var added = new List<string>();
         var remaining = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var missing = new List<string>();
         foreach (var line in oldAsserts)
@@ -258,6 +283,25 @@ public static partial class RedTestGuard
             }
         }
 
+        // The new lines no old line accounts for, in order: what a changed assertion became.
+        var unmatched = newAsserts.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        foreach (var line in oldAsserts)
+        {
+            if (unmatched.TryGetValue(line, out var left) && left > 0)
+            {
+                unmatched[line] = left - 1;
+            }
+        }
+
+        foreach (var line in newAsserts)
+        {
+            if (unmatched.TryGetValue(line, out var left) && left > 0)
+            {
+                unmatched[line] = left - 1;
+                added.Add(line);
+            }
+        }
+
         if (newAsserts.Count < oldAsserts.Count)
         {
             found.Add(new GateFinding(removedRule, $"{path}: {oldAsserts.Count - newAsserts.Count} assertion(s) were removed."));
@@ -265,6 +309,10 @@ public static partial class RedTestGuard
         else if (missing.Count > 0)
         {
             found.Add(new GateFinding(loosenedRule, $"{path}: an assertion was loosened or changed: `{missing[0]}`."));
+            for (var i = 0; i < missing.Count; i++)
+            {
+                changes?.Add(new AssertionChange(path.Replace('\\', '/'), missing[i], i < added.Count ? added[i] : string.Empty));
+            }
         }
 
         return found;

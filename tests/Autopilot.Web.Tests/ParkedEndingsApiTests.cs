@@ -80,6 +80,29 @@ public sealed class ParkedEndingsApiTests
     }
 
     [Fact]
+    public async Task A_task_held_for_assertion_changes_shows_the_list_and_one_click_approval_records_it_and_puts_the_task_back()
+    {
+        var (ui, _, state) = await ParkedAsync();
+        await using var _ui = ui;
+        var change = new Autopilot.Core.Gate.AssertionChange("tests/OldTests.cs", "Assert.Equal(3, X.Count);", "Assert.Equal(4, X.Count);");
+        var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(ui.Workspace.ProjectFolder("demo"));
+        approvals.Hold("1", "abc123", [change], DateTimeOffset.UtcNow);
+        state.Park("1", "other", Autopilot.Core.Gate.AssertionApprovals.HoldReason([change]), DateTimeOffset.UtcNow, ParkCode.AssertionChanges);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+        var listed = Assert.Single(items.EnumerateArray()).GetProperty("assertionChanges").EnumerateArray().Single();
+        Assert.Equal("Assert.Equal(4, X.Count);", listed.GetProperty("new").GetString());
+
+        var (status, _) = await ui.PostAsync("/api/projects/demo/pool/parked/1/approve-assertions", new { });
+
+        Assert.True((int)status < 300);
+        Assert.Empty(await InboxIdsAsync(ui));
+        Assert.Contains(new PoolService(ui.Workspace, "demo").List(), e => e.WorkItemId == "1");
+        Assert.Empty(Autopilot.Core.Gate.AssertionApprovals.Unapproved([change], "1", null, approvals));
+        Assert.NotEmpty(Autopilot.Core.Gate.AssertionApprovals.Unapproved([change], "2", null, approvals));
+    }
+
+    [Fact]
     public async Task Retry_without_a_note_is_refused_and_the_card_stays()
     {
         var (ui, _, _) = await ParkedAsync();

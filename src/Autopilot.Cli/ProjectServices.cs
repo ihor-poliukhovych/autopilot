@@ -99,6 +99,7 @@ public static class ProjectServices
                 }
             },
             OnFlaky = tasks is null ? null : (names, taskId) => RecordFlaky(tasks, names, taskId),
+            AssertionApprovals = tasks is null ? null : new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)),
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),
