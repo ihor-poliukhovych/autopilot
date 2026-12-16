@@ -207,7 +207,7 @@ public static class PipelineSteps
 
     /// <summary>The card of one list entry; <paramref name="jobActive"/> says whether an implement job is running for it.</summary>
     /// <param name="budget">Task 748: how much of its budget the task used ("3 of 8 runs, 5 of 24 hours"); shown in the meta line when given.</param>
-    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true, bool released = false, bool isGroup = false)
+    public static PipelineCard CardOf(WorkItemListEntry item, bool jobActive, int eventCount = 0, bool hasSystemDiff = false, bool byPool = false, decimal? costUsd = null, string? parkReason = null, string? mergedInto = null, string? budget = null, PipelineShape? shape = null, bool hasHistory = false, bool specApplies = true, bool released = false, bool isGroup = false, TaskRunView? taskRun = null)
     {
         shape ??= PipelineShape.Legacy;
         var run = item.LastRun;
@@ -216,13 +216,66 @@ public static class PipelineSteps
             run?.HumanDecision?.ToString().ToLowerInvariant(), jobActive, item.InPool, run?.StoppedByUsageLimit == true,
             parkReason, mergedInto, run?.Message, hasHistory, specApplies, released, isGroup);
         var dots = Dots(input, shape);
+        // ADR 0202: the run model gives the dots while the task's current run is at a step, stopped or failed.
+        var fromRun = WithRun(dots, taskRun);
+        var runDriven = !ReferenceEquals(fromRun, dots);
+        dots = fromRun;
         var visible = shape.VisibleSteps(specApplies);
         var (due, label) = ActionDue(dots, item.Labels);
+        if (runDriven && taskRun is { InFlight: true, Live: true }) (due, label) = (false, null);
         if (!shape.DraftPr && label == ReviewDraft) label = ReviewPr;
         // A step the pipeline does not run is marked, not removed: a client that reads only the dots (an open page of an older build) still draws the panel's steps.
         dots = [.. dots.Select(d => visible.Contains(d.Id) ? d : d with { Hidden = true })];
-        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], PipelineLiveSteps.Worded(Stages(dots, item.Labels, shape, visible, byPool || item.InPool), shape.DraftPr), DetailOf(item, eventCount, budget, shape.DraftPr), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, Plain(StatusOf(input, dots), shape.DraftPr), visible);
+        return new PipelineCard(dots, IsOutsideAutopilot(input), ReleaseOf(item.Labels), due, label, item.Labels ?? [], PipelineLiveSteps.Worded(Stages(dots, item.Labels, shape, visible, byPool || item.InPool), shape.DraftPr), DetailOf(item, eventCount, budget, shape.DraftPr), hasSystemDiff && run is not null, byPool || item.InPool, costUsd is { } cost ? PipelineRunView.FormatCost(cost) : null, Plain(runDriven ? StatusOfRun(taskRun!) : StatusOf(input, dots), shape.DraftPr), visible);
     }
+
+    /// <summary>
+    /// The dots of a task whose current run is at a step of the pool, stopped or failed (ADR 0202): the steps before the run's step are
+    /// done, the step is current (the pool works on it), stopped (the worker is gone) or a problem (the attempt failed), the rest pending.
+    /// A run that ended its attempt another way (done, parked, needs a person, built) leaves the dots as they are: its merge, verify and
+    /// release facts are set by people on the tracker after the run, not run state. A task with no run row (all its work was done before the
+    /// run model) keeps the dots derived from the last run, labels and branches: that is the fallback of ADR 0202, kept until #603 slice 5
+    /// decides whether it stays. Returns the same list when nothing changes.
+    /// </summary>
+    public static IReadOnlyList<PipelineDot> WithRun(IReadOnlyList<PipelineDot> dots, TaskRunView? run)
+    {
+        if (run is null || dots.All(d => d.State == DotState.Skipped)) return dots;
+        if (!run.InFlight && run.Stored is not (RunState.Stopped or RunState.Failed)) return dots;
+        var at = IndexOf(StepIdOf(run.Step));
+        var state = run.Stored == RunState.Failed ? DotState.Problem : run.Shown == RunState.Stopped ? DotState.Stopped : DotState.Current;
+        return [.. PipelineDisplaySteps.All.Select((s, i) => new PipelineDot(s.Name, i < at ? DotState.Done
+            : i == at ? state
+            // Spec has no run of its own: it is passed once Build is reached.
+            : DotState.Pending, s.Id))];
+    }
+
+    private static int IndexOf(string id) => PipelineDisplaySteps.All.Select((s, i) => (s.Id, i)).First(x => x.Id == id).i;
+
+    /// <summary>The display step a run state belongs to.</summary>
+    private static string StepIdOf(RunState step) => step switch
+    {
+        RunState.Created or RunState.Triaging => PipelineDisplaySteps.Intake,
+        RunState.Approving => PipelineDisplaySteps.Approve,
+        RunState.WaitingToMerge or RunState.Merging => PipelineDisplaySteps.Merge,
+        _ => PipelineDisplaySteps.Build,
+    };
+
+    /// <summary>The line under the steps of a task driven by its run: a live run says nothing (the dots and chips say it), a stopped or failed one says why.</summary>
+    private static PipelineStatus? StatusOfRun(TaskRunView run) => run.Shown switch
+    {
+        RunState.Stopped => new PipelineStatus(run.Reason is { Length: > 0 } r ? $"Stopped: {FirstLine(r)}" : "Stopped", StatusTone.Idle),
+        RunState.Failed => new PipelineStatus(run.Reason is { Length: > 0 } r ? $"Failed: {FirstLine(r)}" : "Failed", StatusTone.Bad),
+        _ => null,
+    };
+
+    /// <summary>
+    /// Lays a stopped run over the stages of the panel: the stage of a stopped dot is stopped, and a chip that still says it runs
+    /// (its worker is gone) is stopped too.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> WithStoppedDots(IReadOnlyList<PipelineStage> stages, IReadOnlyList<PipelineDot> dots) =>
+        [.. stages.Select(s => dots.FirstOrDefault(d => d.Id == s.Id)?.State == DotState.Stopped
+            ? s with { State = DotState.Stopped, SubSteps = [.. s.SubSteps.Select(c => c.State == DotState.Current ? c with { State = DotState.Stopped, Since = null } : c)] }
+            : s)];
 
     /// <summary>The words for a person's review of a pull request that is not a draft (<c>publisher.draft</c> false): "PR waits for you", "Review PR".</summary>
     private static PipelineStatus? Plain(PipelineStatus? status, bool draft) => draft || status is null ? status

@@ -54,6 +54,7 @@ public sealed partial class PoolOperations
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
+        var runViews = TaskOperations.RunViews(scope, allSlots.Select(s => s.WorkItemId));
         var currentPause = await PoolRestarts.MarkAsync(scope, state.CurrentPause(), ct).ConfigureAwait(false);
         var personPause = PersonPauseStatus(currentPause, slotList);
         var now = DateTimeOffset.UtcNow;
@@ -94,7 +95,7 @@ public sealed partial class PoolOperations
         });
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince, PoolSlotText.Describe(s, now)))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince, PoolSlotText.Describe(s, now), RunText(runViews, s.WorkItemId)))],
             currentPause,
             parked,
             state.Decisions(50),
@@ -129,6 +130,10 @@ public sealed partial class PoolOperations
             NoRunLine = alive ? null : NoRunLineOf(left, parked, scope),
         };
     }
+
+    /// <summary>The state of the task's current run as the pages say it: a run that has not ended and has no live worker reads "Stopped".</summary>
+    private static string? RunText(IReadOnlyDictionary<string, Autopilot.Core.Runs.TaskRunView> runs, string id) =>
+        runs.TryGetValue(id, out var run) ? run.Shown.ToString() : null;
 
     // Task 663: a depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
     private static bool KeepsOwnWait(string? detail) =>
