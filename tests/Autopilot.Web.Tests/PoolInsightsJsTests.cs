@@ -11,7 +11,9 @@ public sealed class PoolInsightsJsTests
         class FakeEl {
           constructor(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.style = {}; }
           setAttribute(k, v) { this.attrs[k] = v; }
-          addEventListener() {}
+          addEventListener(t, f) { (this.l ||= {})[t] = f; }
+          fire(t, ev = {}) { return this.l?.[t]?.(ev); }
+          focus() { globalThis.focused = this; }
           set className(v) { this.cls = String(v); }
           get className() { return this.cls || ''; }
           append(...k) { this.kids.push(...k); }
@@ -21,7 +23,7 @@ public sealed class PoolInsightsJsTests
         const find = (e, pred, out = []) => { if (e && e.attrs && pred(e)) out.push(e); ((e && e.kids) || []).forEach(k => find(k, pred, out)); return out; };
         globalThis.Node = FakeEl;
         globalThis.document = { createElement: t => new FakeEl(t), createTextNode: t => ({ text: t }) };
-        const { insightsPanel, money, tokens, costText } = await import('./poolinsights.js');
+        const { insightsPanel, money, tokens, costText, funnelSection } = await import('./poolinsights.js');
 
         const line = (key, calls, tok, cost, without = 0) => ({ key, calls, tokens: tok, costUsd: cost, callsWithoutCost: without, last: null });
         const full = {
@@ -33,7 +35,53 @@ public sealed class PoolInsightsJsTests
         };
         const panel = insightsPanel(full);
         const empty = insightsPanel({ total: line('total', 0, 0, 0), tasks: [], models: [], roles: [], poolRuns: [] });
+        const cnt = (n, ids = []) => ({ count: n, taskIds: ids });
+        const val = (v, ids) => ({ value: v, taskIds: ids });
+        const emptyWeek = week => ({ week, triaged: cnt(0), agentReady: cnt(0), agentReadyShare: null, firstRuns: cnt(0), firstRunsPublished: cnt(0), firstRunShare: null,
+          runsPerTaskMedian: null, runsPerTaskWorst: null, gateRuns: cnt(0), gatePassed: cnt(0), gatePassShare: null, decided: cnt(0), agreed: cnt(0), agreeShare: null,
+          mergeHoursMedian: null, mergeHoursWorst: null });
+        const week0 = { ...emptyWeek('2026-12-07'), triaged: cnt(3, ['7', '8', '9']), agentReady: cnt(1, ['7']), agentReadyShare: 1 / 3,
+          firstRuns: cnt(2, ['7', '8']), firstRunsPublished: cnt(1, ['7']), firstRunShare: 0.5, runsPerTaskMedian: val(3, ['7', '8']), runsPerTaskWorst: val(6, ['8']),
+          mergeHoursMedian: val(19, ['7']), mergeHoursWorst: val(58, ['8']) };
+        const funnel = { hasData: true, titles: { 7: 'Sort the list' }, reasons: [{ reason: 'Build failed in N files', count: 2, taskIds: ['7', '8'] }], weeks: [week0, emptyWeek('2026-11-30')] };
+        const loaded = [];
+        const ctx = { key: 'demo', load: async n => { loaded.push(n); if (n === 12) throw new Error('boom'); return { ...funnel, weeks: [...funnel.weeks, emptyWeek('2026-11-23')] }; } };
+        const withFunnel = insightsPanel({ ...full, quality: [{ id: 'restarts', title: 'Restarts', definition: 'd', threshold: null, available: true, warn: false, trend: [], values: [] }], funnel }, ctx);
+        const block = find(withFunnel, e => e.attrs['data-part'] === 'insights-funnel')[0];
+        const row = id => find(block, e => e.attrs['data-row'] === id)[0];
+        const buttonsIn = e => find(e, x => x.tag === 'button');
+        const tick = () => new Promise(r => setTimeout(r, 0));
+        const funnelResult = await (async () => {
+          const order = withFunnel.kids.map(k => k.attrs['data-part']).filter(Boolean);
+          const rows = ['triaged', 'ready', 'first', 'runs', 'gate', 'agree', 'merge'].map(id => text(row(id)));
+          const na = find(row('gate'), e => e.attrs['data-part'] === 'funnel-na')[0];
+          const zeroCellButtons = buttonsIn(row('triaged')).length;
+          const opener = buttonsIn(row('triaged'))[0];
+          opener.fire('click');
+          const list = () => find(block, e => e.attrs['data-part'] === 'funnel-tasks')[0];
+          const open = { text: text(list()), links: find(list(), e => e.tag === 'a').map(a => a.attrs.href), expanded: buttonsIn(row('triaged'))[0].attrs['aria-expanded'] };
+          list().fire('keydown', { key: 'Escape' });
+          const closed = !list();
+          const reasonButton = buttonsIn(find(block, e => e.attrs['data-part'] === 'funnel-reasons')[0])[0];
+          const segs = () => find(block, e => e.cls === 'bt-seg')[0].kids;
+          segs()[1].fire('click');
+          await tick();
+          const eight = find(block, e => e.tag === 'th' && e.attrs.scope === 'col').length;
+          segs()[2].fire('click');
+          await tick();
+          const errorLine = find(block, e => e.attrs.role === 'alert')[0];
+          const keptWeeks = segs().filter(s => s.attrs['aria-pressed'] === 'true').map(s => text(s));
+          const empty = funnelSection({ hasData: false, weeks: [emptyWeek('2026-12-07')], reasons: [] }, { key: 'demo', weeks: 4 });
+          return {
+            order, rows, naLabel: na.attrs['aria-label'], naTitle: na.attrs.title, naText: text(na), zeroCellButtons,
+            open, closed, reasonText: text(reasonButton), eight, loaded,
+            error: text(errorLine), errorButtons: buttonsIn(errorLine).map(b => text(b)), keptWeeks,
+            emptyText: text(find(empty, e => e.attrs['data-part'] === 'funnel-empty')[0]), emptyTable: find(empty, e => e.tag === 'table').length,
+            noFunnel: funnelSection(undefined) === null,
+          };
+        })();
         console.log(JSON.stringify({
+          funnel: funnelResult,
           money: [money(0), money(0.004), money(1.234)],
           tokens: [tokens(950), tokens(12500), tokens(4500000)],
           cost: [costText(line('x', 1, 1, 2)), costText(line('x', 2, 1, 2, 1))],
@@ -90,7 +138,7 @@ public sealed class PoolInsightsJsTests
         {
             File.WriteAllText(Path.Combine(work, "package.json"), "{\"type\":\"module\"}");
             File.WriteAllText(Path.Combine(work, "check.mjs"), Script);
-            foreach (var name in new[] { "poolinsights.js", "dom.js" })
+            foreach (var name in new[] { "poolinsights.js", "dom.js", "buttons.js" })
                 File.Copy(Wwwroot("js/" + name), Path.Combine(work, name));
             var info = new ProcessStartInfo("node") { RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = System.Text.Encoding.UTF8, WorkingDirectory = work };
             info.ArgumentList.Add(Path.Combine(work, "check.mjs"));
@@ -130,6 +178,41 @@ public sealed class PoolInsightsJsTests
         Assert.Contains("#7", r.GetProperty("taskRows").GetString());
         Assert.Equal("No agent has run in this project yet.", r.GetProperty("emptyText").GetString());
         Assert.Equal(0, r.GetProperty("emptyGroups").GetInt32());
+    }
+
+    [Fact]
+    public void The_funnel_block_sits_between_quality_and_totals_shows_dashes_for_null_opens_task_links_and_says_when_it_is_empty_or_failed()
+    {
+        if (RunNode() is not { } r) return;
+        var f = r.GetProperty("funnel");
+        Assert.Equal(["insights-quality", "insights-funnel", "insights-total"], f.GetProperty("order").EnumerateArray().Select(x => x.GetString()!).Where(x => x.StartsWith("insights-")));
+        var rows = f.GetProperty("rows").EnumerateArray().Select(x => x.GetString()!).ToList();
+        Assert.Contains("Tasks triaged", rows[0]);
+        Assert.Contains("of 3 · 33%", rows[1]);
+        Assert.Contains("of 2 · 50%", rows[2]);
+        Assert.Contains("3", rows[3]);
+        Assert.Contains("6", rows[3]);
+        Assert.Contains("19 h", rows[6]);
+        Assert.Contains("2.4 d", rows[6]);
+        Assert.Equal("not available", f.GetProperty("naLabel").GetString());
+        Assert.Equal("No run reached the gate this week", f.GetProperty("naTitle").GetString());
+        Assert.Equal("—", f.GetProperty("naText").GetString());
+        Assert.Equal(1, f.GetProperty("zeroCellButtons").GetInt32());
+        var open = f.GetProperty("open");
+        Assert.Equal("true", open.GetProperty("expanded").GetString());
+        Assert.Contains("3 tasks", open.GetProperty("text").GetString());
+        Assert.Contains("Sort the list", open.GetProperty("text").GetString());
+        Assert.Equal(["#/p/demo/tasks/7", "#/p/demo/tasks/8", "#/p/demo/tasks/9"], open.GetProperty("links").EnumerateArray().Select(x => x.GetString()!));
+        Assert.True(f.GetProperty("closed").GetBoolean());
+        Assert.Equal("2 runs", f.GetProperty("reasonText").GetString());
+        Assert.Equal(4, f.GetProperty("eight").GetInt32());
+        Assert.Equal([8, 12], f.GetProperty("loaded").EnumerateArray().Select(x => x.GetInt32()));
+        Assert.Equal("Could not load 12 weeks: boom.Try again", f.GetProperty("error").GetString());
+        Assert.Equal(["Try again"], f.GetProperty("errorButtons").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal(["8 weeks"], f.GetProperty("keptWeeks").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal("No task was triaged or run in this project in the last 4 weeks.", f.GetProperty("emptyText").GetString());
+        Assert.Equal(0, f.GetProperty("emptyTable").GetInt32());
+        Assert.True(f.GetProperty("noFunnel").GetBoolean());
     }
 
     [Fact]

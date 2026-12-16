@@ -1,6 +1,12 @@
 using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Autopilot.Core;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Pipeline;
 using Autopilot.Core.Runs;
+using Autopilot.Core.Settings;
+using Autopilot.Core.Workspace;
 
 namespace Autopilot.Web.Tests;
 
@@ -41,6 +47,52 @@ public sealed class InsightsApiTests
             Assert.False(m.GetProperty("warn").GetBoolean());
             Assert.True(m.TryGetProperty("threshold", out _));
         });
+    }
+
+    [Fact]
+    public async Task The_funnel_of_a_project_without_runs_is_empty_with_200_and_weeks_default_to_four_for_a_missing_or_bad_value()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        foreach (var (query, expected) in new[] { ("", 4), ("?weeks=8", 8), ("?weeks=12", 12), ("?weeks=5", 4), ("?weeks=abc", 4), ("?weeks=-8", 4), ("?weeks=0", 4) })
+        {
+            var (status, view) = await ui.GetAsync(Url + query);
+
+            Assert.Equal(HttpStatusCode.OK, status);
+            var funnel = view.GetProperty("funnel");
+            Assert.Equal(expected, funnel.GetProperty("weeks").GetArrayLength());
+            Assert.False(funnel.GetProperty("hasData").GetBoolean());
+            Assert.Equal(0, funnel.GetProperty("reasons").GetArrayLength());
+            Assert.Equal(JsonValueKind.Null, funnel.GetProperty("weeks")[0].GetProperty("gatePassShare").ValueKind);
+        }
+    }
+
+    [Fact]
+    public async Task The_funnel_counts_only_the_tasks_of_the_selected_release()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var project = new ProjectRegistry(ui.Workspace).Get("demo")!;
+        new ProjectSettingsService(project.RepositoryFolder, ui.Workspace.ProjectFolder("demo")).Save(JsonNode.Parse("""
+            { "releases": { "items": [
+              { "name": "A", "branch": "release/A", "state": "current" },
+              { "name": "B", "branch": "release/B", "state": "upcoming" } ] } }
+            """)!.AsObject());
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "In A", labels = new[] { "release:A" } });
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "In B", labels = new[] { "release:B" } });
+        var runs = new RunStore(ui.Workspace, "demo");
+        foreach (var id in new[] { "1", "2" })
+            runs.Record(new ImplementResult(id, ImplementOutcome.Rejected, "Gate said no", "autopilot/" + id, null, new GateDecision(GateOutcome.Rejected, [])), DateTimeOffset.UtcNow);
+
+        var all = (await ui.GetAsync(Url)).Body.GetProperty("funnel");
+        var b = (await ui.GetAsync(Url + "?release=B")).Body.GetProperty("funnel");
+
+        Assert.True(all.GetProperty("hasData").GetBoolean());
+        Assert.Equal(2, all.GetProperty("weeks")[0].GetProperty("firstRuns").GetProperty("count").GetInt32());
+        Assert.Equal(["2"], b.GetProperty("weeks")[0].GetProperty("firstRuns").GetProperty("taskIds").EnumerateArray().Select(x => x.GetString()!));
+        Assert.Equal("Gate said no", Assert.Single(b.GetProperty("reasons").EnumerateArray()).GetProperty("reason").GetString());
+        Assert.Equal(["2"], b.GetProperty("reasons")[0].GetProperty("taskIds").EnumerateArray().Select(x => x.GetString()!));
     }
 
     [Fact]
