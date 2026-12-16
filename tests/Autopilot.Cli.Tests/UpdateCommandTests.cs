@@ -10,6 +10,7 @@ namespace Autopilot.Cli.Tests;
 /// <summary><c>autopilot update</c> and <c>autopilot update --check</c> against a fake commits feed and a fake git and dotnet.</summary>
 public sealed class UpdateCommandTests : IDisposable
 {
+    private const string VersionsUrl = "https://feed.test/nuget/autopilot/index.json";
     private const string HeadUrl = "https://feed.test/commits/main";
     private const string Head = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
 
@@ -34,6 +35,9 @@ public sealed class UpdateCommandTests : IDisposable
 
         public bool SameCommit { get; set; }
 
+        /// <summary>The versions the package feed lists. Null means it has none (404).</summary>
+        public string? Versions { get; set; }
+
         public int Requests { get; private set; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -42,6 +46,13 @@ public sealed class UpdateCommandTests : IDisposable
             if (Offline)
             {
                 throw new HttpRequestException("offline");
+            }
+
+            if (request.RequestUri!.ToString() == VersionsUrl)
+            {
+                return Task.FromResult(Versions is null
+                    ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                    : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"versions\":[" + Versions + "]}") });
             }
 
             var json = request.RequestUri!.ToString() == HeadUrl
@@ -76,7 +87,9 @@ public sealed class UpdateCommandTests : IDisposable
         }
     }
 
-    private async Task<(int Exit, string Out)> RunAsync(bool globalTool, params string[] args)
+    private async Task<(int Exit, string Out)> RunAsync(bool globalTool, params string[] args) => await RunAsync(globalTool, UpdateSource.Clone, args);
+
+    private async Task<(int Exit, string Out)> RunAsync(bool globalTool, UpdateSource source, params string[] args)
     {
         var tools = _temp.Combine("tools");
         var output = new StringWriter();
@@ -88,6 +101,8 @@ public sealed class UpdateCommandTests : IDisposable
             Updates = new UpdateOptions
             {
                 Current = new AppVersion("0.9.0", "abc1234"),
+                Source = source,
+                Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
                 Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = "https://feed.test/compare/{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
                 Http = new HttpClient(_feed),
                 Runner = new Runner(this),
@@ -184,6 +199,66 @@ public sealed class UpdateCommandTests : IDisposable
 
         Assert.Equal(0, exit);
         Assert.Contains(_runs, r => r[0] == "git" && r[1] == "pull");
+    }
+
+    // ---------- the package feed (the default) ----------
+
+    [Fact]
+    public async Task Check_reports_a_newer_release_on_the_feed_and_installs_nothing()
+    {
+        _feed.Versions = "\"0.9.0\",\"1.0.0\",\"1.1.0-rc.1\"";
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update", "--check");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Release 1.0.0 is available", output, StringComparison.Ordinal);
+        Assert.Empty(_runs);
+    }
+
+    [Fact]
+    public async Task Check_says_so_when_this_is_the_newest_release()
+    {
+        _feed.Versions = "\"0.9.0\"";
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update", "--check");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("This is the latest release (0.9.0).", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Update_installs_from_the_feed_by_default_and_never_touches_git()
+    {
+        _feed.Versions = "\"1.0.0\"";
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("The newest release of Autopilot is installed", output, StringComparison.Ordinal);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runs);
+    }
+
+    [Fact]
+    public async Task The_from_clone_flag_builds_from_the_clone_even_when_the_feed_is_the_default()
+    {
+        _feed.Versions = "\"1.0.0\"";
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update", "--from-clone");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Autopilot 0.9.0-main.55 is installed", output, StringComparison.Ordinal);
+        Assert.Contains(_runs, r => r is ["git", "pull", "--ff-only", "origin", "main"]);
+        Assert.Contains(_runs, r => r is ["dotnet", "pack", ..]);
+    }
+
+    [Fact]
+    public async Task Update_with_no_release_on_the_feed_says_so_and_changes_nothing()
+    {
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Could not reach NuGet.org", output, StringComparison.Ordinal);
+        Assert.Empty(_runs);
     }
 
     // ---------- a workspace database newer than this build ----------

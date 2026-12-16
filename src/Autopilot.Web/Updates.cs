@@ -20,7 +20,7 @@ public sealed record UpdateSettingsBody(bool? CheckEnabled, string? ClonePath = 
 /// </summary>
 public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifetime lifetime)
 {
-    private readonly UpdateService _service = new(options.Workspace, options.Updates);
+    private readonly UpdateService _service = new(options.Workspace, options.Updates, UpdateSource.Clone); // the banner compares commits of main, so the button builds from the clone
     private readonly Lock _gate = new();
     private bool _running;
     private UpdateResult? _last;

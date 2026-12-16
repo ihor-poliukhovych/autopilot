@@ -198,6 +198,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0191](0191-a-test-change-counts-only-if-a-test-fails-on-the-base.md) | A test change counts only if a test fails on the base | accepted | 2026-12-15 |
 | [0193](0193-pool-locks-are-leases-and-multi-statement-state-changes-run-in-one-transaction.md) | Pool locks are leases, and a multi-statement state change runs in one transaction | accepted | 2026-12-15 |
 | [0195](0195-an-agent-run-can-use-an-api-key-bedrock-or-vertex-next-to-the-subscription.md) | An agent run can use an API key, Bedrock or Vertex next to the subscription | accepted | 2026-12-16 |
+| [0196](0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md) | Autopilot is installed and updated from NuGet.org, with a release per version tag | accepted | 2026-12-16 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

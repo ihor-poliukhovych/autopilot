@@ -38,16 +38,15 @@ cancelling a job stops that job only. Unattended runs, several agents and the in
 
 For a new user. Each step has a UI way and a command line way; both work on the same data.
 
-1. **Install.** You need the .NET 10 SDK, git and Claude Code (`claude`) on PATH. From a
-   clone of this repository:
+1. **Install.** You need the .NET 10 SDK, git and Claude Code (`claude`) on PATH. From NuGet.org:
 
    ```powershell
-   dotnet pack src/Autopilot.Cli -c Release -o artifacts
-   dotnet tool install --global Autopilot --add-source artifacts
+   dotnet tool install --global Autopilot
    autopilot --version
    ```
 
-   Update later with `dotnet tool update --global Autopilot --add-source artifacts`.
+   Update later with `autopilot update` (or `dotnet tool update --global Autopilot`). To build from a
+   clone instead, see [GETTING-STARTED.md](GETTING-STARTED.md).
 2. **Open the UI** (optional, but the easiest way): `autopilot ui`. It opens
    `http://localhost:<port>` on this computer only. `autopilot ui install` starts it at
    every sign-in.
@@ -199,7 +198,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pipelines` | The pipeline strategies a project can pick with the "pipeline" setting. |
 | `autopilot pipelines list` | List the pipelines: id, name, description and steps. |
 | `autopilot pipelines show` | Print the stages and steps of one pipeline, with parameters. |
-| `autopilot update` | Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone). Sends no project or user data. |
+| `autopilot update` | Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data. |
 | `autopilot list` | List the open work items with stored triage (stale when the text changed), last run and pool membership. |
 | `autopilot pool` | The queue of work items for the agent. 'pool run' works through it one item at a time. |
 | `autopilot pool add` | Add work items to the end of the pool. |

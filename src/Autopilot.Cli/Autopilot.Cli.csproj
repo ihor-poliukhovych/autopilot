@@ -20,6 +20,15 @@
     <ToolCommandName>autopilot</ToolCommandName>
     <PackageId>Autopilot</PackageId>
     <Description>Runs a Claude Code agent over a project's backlog behind a merge gate written in code.</Description>
+    <PackageTags>claude-code;agents;automation;dotnet-tool;cli</PackageTags>
+    <PackageProjectUrl>https://github.com/ihor-poliukhovych/autopilot</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ihor-poliukhovych/autopilot</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
 </Project>
