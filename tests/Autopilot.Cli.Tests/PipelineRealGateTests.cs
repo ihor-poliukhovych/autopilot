@@ -27,13 +27,19 @@ public sealed class PipelineRealGateTests
             ["result.trx"] = GateFactsCollectorTests.Trx(2, 0),
         });
         repo.Write(".autopilot/tasks/001-add.md", "# Add numbers\nCalc.Add(a, b) should return a + b.\n");
-        var config = PipelineTests.Config with { Commands = new CommandsConfig { Build = "echo build", Test = "dotnet test" } };
+        // ADR 0191: the test class must fail on the base. Here the base lacks Calc.Add, so the build fails once the test file
+        // is copied onto it (DoesNotBuildOnBase); on the plain base (no test file) and on the head it succeeds.
+        var config = PipelineTests.Config with
+        {
+            Commands = new CommandsConfig { Build = "if exist tests\\CalcTests.cs findstr /c:\"Add(int\" src\\Calc.cs >nul", Test = "dotnet test" },
+        };
         var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
         {
             ProjectRoot = repo.Root,
             Config = config,
             WorkItems = new LocalWorkItemSource(repo.Root),
-            Runner = PipelineTests.ScriptedRunner(reviewerAsksForChanges: false),
+            Runner = PipelineTests.ScriptedRunner(reviewerAsksForChanges: false,
+                testFile: "namespace Demo.Tests;\npublic class CalcTests { [Fact] public void Add() { } }\n"),
             Publisher = new LocalPublisher(repo.Root),
             Git = repo.Git,
             Facts = new GateFactsCollector(repo.Git, config, repo.WorktreeRoot),

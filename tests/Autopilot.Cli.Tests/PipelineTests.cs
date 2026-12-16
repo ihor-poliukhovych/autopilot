@@ -50,7 +50,9 @@ public sealed class PipelineTests
         return repo;
     }
 
-    internal static FakeAgentRunner ScriptedRunner(bool reviewerAsksForChanges = true) => new((request, call) =>
+    /// <param name="reviewerAsksForChanges">Whether the first review asks for changes.</param>
+    /// <param name="testFile">The content of tests/CalcTests.cs; the default is a comment, which declares no test class.</param>
+    internal static FakeAgentRunner ScriptedRunner(bool reviewerAsksForChanges = true, string testFile = "// Add(2, 3) == 5\n") => new((request, call) =>
     {
         switch (request.Role)
         {
@@ -60,7 +62,7 @@ public sealed class PipelineTests
             case AgentRole.Implementer when call == 1:
                 File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), "public static class Calc { public static int Add(int a, int b) => a + b; }\n");
                 Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
-                File.WriteAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), "// Add(2, 3) == 5\n");
+                File.WriteAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), testFile);
                 return FakeAgentRunner.Answer(new { summary = "Added Calc.Add.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
 
             case AgentRole.Implementer:
