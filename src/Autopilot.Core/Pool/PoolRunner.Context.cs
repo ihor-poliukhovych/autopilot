@@ -82,6 +82,7 @@ public sealed partial class PoolRunner
         private CancellationTokenSource stopNow = null!;
         private CancellationTokenSource aheadCts = null!;
         private Task aheadTask = null!;
+        private Process.ProcessContainment? containment;
         private PoolParkedRecheck? recheck;
         private System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> mergedAt = null!;
         private System.Collections.Concurrent.ConcurrentQueue<(string Id, long Seq)> putBack = null!;
@@ -117,12 +118,28 @@ public sealed partial class PoolRunner
         {
             try
             {
+                // ADR 0190: every agent and gate process of this run starts inside one containment. It is made current before
+                // SetupAsync, so the look-ahead triage started there and every task started later see the same one.
+                if (_options.ContainmentFolder is not null || _options.ContainmentBackend is not null)
+                {
+                    if (_options.ContainmentFolder is { } folder)
+                    {
+                        Process.ProcessContainment.SweepDead(folder, _options.ContainmentBackend);
+                    }
+
+                    containment = new Process.ProcessContainment(_options.ContainmentBackend, _options.ContainmentFolder);
+                    Process.ProcessContainment.Use(containment);
+                }
+
                 await SetupAsync().ConfigureAwait(false);
                 await LoopAsync().ConfigureAwait(false);
                 return await FinishAsync().ConfigureAwait(false);
             }
             finally
             {
+                // Stop, pause now, an error or the normal end: nothing this run started stays alive.
+                containment?.Dispose();
+                Process.ProcessContainment.Use(null);
                 // What were `using` locals of the one big method, disposed in the reverse order of their declaration.
                 aheadCts?.Dispose();
                 stopNow?.Dispose();

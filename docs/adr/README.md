@@ -185,6 +185,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0186](0186-a-stored-setting-either-acts-or-is-marked-planned-and-hidden.md) | A stored setting either acts or is marked planned and hidden | accepted | 2026-12-15 |
 | [0183](0183-the-merge-gate-secret-detector-judges-the-value-and-names-the-line.md) | The merge gate secret detector judges the value and names the line | accepted | 2026-12-15 |
 | [0184](0184-triage-record-local-re-triages-with-a-local-answer-and-writes-nothing-to-the-tracker.md) | `triage --record local` re-triages with a local answer and writes nothing to the tracker | accepted | 2026-12-15 |
+| [0190](0190-a-pool-run-owns-its-agent-and-gate-processes.md) | A pool run owns its agent and gate processes and ends them when it stops | accepted | 2026-12-16 |
 | [0176](0176-a-test-command-scoped-by-the-diff-is-not-cached-as-a-base-and-its-counts-are-not-compared.md) | A test command scoped by the diff is not cached as a base and its counts are not compared | superseded by 0185 | 2026-12-14 |
 | [0185](0185-a-test-command-scoped-by-the-diff-is-compared-in-the-projects-both-runs-tested.md) | A test command scoped by the diff is compared in the projects both runs tested | accepted | 2026-12-15 |
 | [0188](0188-the-stayhuman-default-is-every-category-triage-reserves.md) | The stayHuman default is every category triage reserves | accepted | 2026-12-15 |

@@ -87,8 +87,10 @@ public static class ProcessRunner
         process.OutputDataReceived += (_, e) => Append(e.Data, stdout);
         process.ErrorDataReceived += (_, e) => Append(e.Data, stderr);
 
+        var containment = ProcessContainment.Current;
         try
         {
+            containment?.Prepare(startInfo);
             process.Start();
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
@@ -96,6 +98,8 @@ public static class ProcessRunner
             var message = $"Could not start '{startInfo.FileName}': {ex.Message}";
             return new ProcessResult(-1, string.Empty, message, message, false, stopwatch.Elapsed);
         }
+
+        using var lease = containment?.Attach(process);
 
         using var registered = ChildProcesses.Register(process);
         await WriteInputAsync(process, standardInput).ConfigureAwait(false);
