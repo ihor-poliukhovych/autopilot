@@ -1,5 +1,6 @@
 using Autopilot.Cli.Commands;
 using Autopilot.AzureDevOps;
+using Autopilot.Core.PullRequests;
 using Autopilot.ClaudeCode;
 using Autopilot.Core;
 using Autopilot.Core.Config;
@@ -243,10 +244,18 @@ public static class ProjectServices
     /// written; with Azure DevOps the draft pull request is opened after it.
     /// The module lives as long as the process (one command), so it is not disposed here.
     /// </summary>
-    public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null)
+    public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null, Autopilot.Core.Intake.GhProcessRun? gitHubRun = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         var (workItems, publisher) = CreateLocalModules(projectRoot, dataFolder, tasks);
+
+        if (GitHubPublisher.IsSelected(config.Modules.Publisher))
+        {
+            // ADR 0197: the local bundle first, then the branch is pushed and a pull request is opened with gh.
+            var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
+                config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, gitHubRun);
+            publisher = new LocalThenRemotePublisher(publisher, github);
+        }
 
         var adoForItems = AzureDevOpsModule.IsSelected(config.Modules.WorkItems);
         var adoForPublisher = AzureDevOpsModule.IsSelected(config.Modules.Publisher);
