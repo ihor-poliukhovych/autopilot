@@ -115,6 +115,10 @@ public sealed partial class TaskOperations
         var baseRed = new Autopilot.Core.Gate.BaseRedStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Current()
             .Select(e => new InboxItem(InboxKinds.BaseRed, e.Commit, $"The base is red: {e.Count} {(e.Count == 1 ? "test" : "tests")} fail on {e.Commit[..Math.Min(12, e.Commit.Length)]}", e.Since,
                 $"First seen by task #{e.TaskId}. {(e.Names.Count == 0 ? "The report names no test." : "Failing: " + string.Join(", ", e.Names.Take(Autopilot.Core.Gate.BaseRedFact.MaxListed)) + (e.Names.Count > Autopilot.Core.Gate.BaseRedFact.MaxListed ? $" and {e.Names.Count - Autopilot.Core.Gate.BaseRedFact.MaxListed} more." : "."))} A regression in these tests cannot show in the gate until the base is fixed.", null));
+        // A gate run in which tests passed only on a rerun (ADR 0189): one item per task, until a person dismisses it.
+        var flaky = new Autopilot.Core.Gate.FlakyTestStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Runs()
+            .Select(r => new InboxItem(InboxKinds.Flaky, r.TaskId, $"Flaky tests passed only on a rerun in task #{r.TaskId}", r.At,
+                $"Task #{r.TaskId} passed the gate, but {r.Tests.Count} {(r.Tests.Count == 1 ? "test" : "tests")} failed first and passed only when run again alone: {string.Join(", ", r.Tests)}. A race the change introduced could hide behind a rerun; look at them before you merge.", null));
         // A sign-in whose login was lost (ADR 0074) is one item each: only a person can sign in again. It ends by itself when they do.
         var lostSignIns = LostSignInItems(scope.Workspace);
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
@@ -128,7 +132,7 @@ public sealed partial class TaskOperations
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
-        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }

@@ -97,6 +97,7 @@ public static class ProjectServices
                     store.Raise(red, taskId, DateTimeOffset.UtcNow);
                 }
             },
+            OnFlaky = tasks is null ? null : (names, taskId) => RecordFlaky(tasks, names, taskId),
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),
@@ -111,6 +112,29 @@ public static class ProjectServices
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
             LocalAnswers = tasks is not null && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(tasks, id) : null,
         });
+    }
+
+    /// <summary>
+    /// Counts a gate run with flaky passes per test and files one task for a test that reached the threshold, none while an
+    /// earlier one for it is open (ADR 0189). Never fails the run: a store or task error is left out.
+    /// </summary>
+    public static IReadOnlyList<string> RecordFlaky(LocalTaskService tasks, IReadOnlyList<string> names, string taskId)
+    {
+        try
+        {
+            var store = new FlakyTestStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
+            return store.Record(names, taskId, DateTimeOffset.UtcNow,
+                id => int.TryParse(id, out var number) && tasks.Get(number) is { Closed: false },
+                test => tasks.Add(
+                    $"fix(tests): make the flaky test {test} stable",
+                    $"The gate saw `{test}` fail and pass only when it was run again alone in {FlakyTestStore.Threshold} runs (ADR 0161, ADR 0189). "
+                    + "Find why it is not stable (a race, a shared file or port, a time limit) and fix the test or the code it runs. Do not skip it.",
+                    ["flaky-test"]).Id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return [];
+        }
     }
 
     /// <summary>

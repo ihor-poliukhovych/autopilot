@@ -196,6 +196,11 @@ Since ADR 0071:
 - A test that fails on the branch in a test file the change does not touch is run again alone, up to 3 times (ADR 0161). It is flaky
   when any rerun passes, and the gate log lists every rerun with its result (`rerun 2 of 3: <test>: passed`). A test in a
   changed file is not rerun.
+- A flaky pass still passes the gate, but it is shown (ADR 0189): the decision carries the warning `tests.flaky` with the test names,
+  which is in the gate report, `PULL_REQUEST.md` and the pull request description, and the Inbox has one `flaky` item per task
+  naming the tests (a person dismisses it). Each run with a flaky pass adds 1 to a per-test count kept in `flaky-tests.json` in the
+  project's workspace folder. When a test reaches 3 such runs, one fix task is filed for it; while that task is open no second one
+  is filed. A run in which every test passed the first time has no warning, no Inbox item and no count.
 - The test step after each slice and after a resolved merge conflict uses the same selection, taken from the worktree's
   changes against the merge base: one `dotnet test "<project>" --filter "Category!=E2E" --no-build` per picked project, the flaky-test rerun
   (D-029) per project. A build-only selection runs the build command and skips the test command; the check passes when

@@ -39,6 +39,12 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Action<BaseRedFact?, string>? OnBaseRed { get; init; }
 
+    /// <summary>
+    /// Told after a gate run in which tests passed only on a rerun (ADR 0189): the test names and the task id. The workspace counts
+    /// them per test, keeps one Inbox item per task and files a fix task at the threshold. Null: nobody is told.
+    /// </summary>
+    public Action<IReadOnlyList<string>, string>? OnFlaky { get; init; }
+
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 

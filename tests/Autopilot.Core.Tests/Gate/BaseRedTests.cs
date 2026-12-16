@@ -60,6 +60,51 @@ public sealed class BaseRedTests
     }
 
     [Fact]
+    public void A_test_that_passes_only_on_a_rerun_in_three_runs_gets_one_fix_task_until_it_is_closed()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "flaky-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = new FlakyTestStore(folder);
+            var at = DateTimeOffset.UtcNow;
+            var filed = new List<string>();
+            var open = new HashSet<string>();
+            string? File(string test)
+            {
+                var id = (100 + filed.Count).ToString();
+                filed.Add(test);
+                open.Add(id);
+                return id;
+            }
+
+            IReadOnlyList<string> Run(string task, params string[] tests) => store.Record(tests, task, at, open.Contains, File);
+
+            Assert.Empty(Run("1", "A.One", "A.One"));
+            Assert.Empty(Run("2", "A.One", "B.Two"));
+            Assert.Equal(["A.One"], Run("3", "A.One"));
+            Assert.Empty(Run("4", "A.One"));
+            Assert.Empty(Run("5", "A.One"));
+            Assert.Equal(["A.One"], filed);
+            Assert.Equal(5, store.CountOf("A.One"));
+            Assert.Equal(1, store.CountOf("B.Two"));
+            Assert.Equal(["1", "2", "3", "4", "5"], store.Runs().Select(r => r.TaskId).Order());
+
+            open.Clear();
+            Assert.Equal(["A.One"], Run("6", "A.One"));
+            Assert.Equal(2, filed.Count);
+            Assert.Empty(store.Record([], "7", at, open.Contains, File));
+            Assert.DoesNotContain(store.Runs(), r => r.TaskId == "7");
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void The_store_keeps_one_entry_per_base_commit_and_is_cleared_by_a_green_base()
     {
         var folder = Path.Combine(Path.GetTempPath(), "baseRed-" + Guid.NewGuid().ToString("N"));
