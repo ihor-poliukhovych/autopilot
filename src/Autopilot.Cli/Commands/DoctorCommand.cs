@@ -239,6 +239,35 @@ public static partial class DoctorCommand
                 "Make the folder readable (it must be a real folder, not a link), or move it away; agents run without its entries until then.");
     }
 
+    /// <summary>
+    /// WARN when the repository has its own <c>.autopilot/autopilot.json</c> and the workspace copy differs from it (issue 634).
+    /// The workspace copy is the one in use; <c>project import-local</c> refreshes it. Null when either file is missing or they match.
+    /// </summary>
+    public static CheckResult? SettingsDriftCheck(string repositoryFolder, string dataFolder)
+    {
+        var repoFile = ConfigLoader.ConfigPath(repositoryFolder);
+        var workspaceFile = ConfigLoader.ConfigPath(repositoryFolder, dataFolder);
+        if (!File.Exists(repoFile) || !File.Exists(workspaceFile) || string.Equals(Path.GetFullPath(repoFile), Path.GetFullPath(workspaceFile), StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (System.Text.Json.JsonSerializer.Serialize(ConfigLoader.LoadFile(repoFile), ConfigLoader.JsonOptions) == System.Text.Json.JsonSerializer.Serialize(ConfigLoader.LoadFile(workspaceFile), ConfigLoader.JsonOptions))
+            {
+                return null;
+            }
+        }
+        catch (ConfigException)
+        {
+            return null; // an unreadable file is reported by the config check
+        }
+
+        return new CheckResult(CheckStatus.Warn, "settings copy", $"the repository's {repoFile} differs from the workspace copy {workspaceFile}; runs use the workspace copy",
+            "Run 'autopilot project import-local <repo> --key <key>' to copy the repository file over the workspace copy, or edit the workspace copy.");
+    }
+
     /// <summary>The closing line: how many checks ended OK, WARN, FAIL and SKIP.</summary>
     public static string Summary(IReadOnlyList<CheckResult> results)
     {
@@ -372,6 +401,11 @@ public static partial class DoctorCommand
         catch (ConfigException ex)
         {
             await Report(new CheckResult(CheckStatus.Fail, "config", ex.Message, "Run 'autopilot init', or fix the JSON in .autopilot/autopilot.json.")).ConfigureAwait(false);
+        }
+
+        if (options.DataFolder is not null && SettingsDriftCheck(projectRoot, options.DataFolder) is { } drift)
+        {
+            await Report(drift).ConfigureAwait(false);
         }
 
         if (options.DataFolder is not null && WorkspaceHistory.ForSettingsFile(ConfigLoader.ConfigPath(projectRoot, options.DataFolder)) is { } versioned)
