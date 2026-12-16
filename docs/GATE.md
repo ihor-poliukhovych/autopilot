@@ -108,6 +108,25 @@ without it behaves exactly as before.
   run with the venv's interpreter (`.venv/bin/python -m pytest`), Node with a lock file gets `npm ci` (or the
   manager's frozen install), .NET gets none because restore is part of build.
 
+## Generated reference files (`commands.regenerate`)
+
+A project may generate files from its code, such as a settings reference that a test compares with the settings records.
+Such a file is stale in a draft when the draft changed the code, and stale on the base when two changes merged one after
+the other. `commands.regenerate` is a list of commands that rewrite them:
+
+```json
+{ "commands": { "regenerate": ["AUTOPILOT_UPDATE_DOCS=1 dotnet test tests/Autopilot.Cli.Tests --filter SettingsReferenceTests"] } }
+```
+
+- The pipeline runs the commands in the task's worktree after the implementer's last change and before the gate, again
+  after the base branch was merged in, and again after a gate fix round. The default is no commands.
+- Files the commands changed are committed on their own as `chore(docs): regenerate reference files`.
+- Leading `NAME=value` words of a command become environment variables of the command, so the same line works on
+  every platform.
+- A command that fails (non-zero exit, or longer than 15 minutes) does not stop the run. The gate rejects with a
+  `generated.regenerate` finding that names the command, so the failure reads as "this command failed", not as a
+  failed test.
+
 ## What the wizard shows when a command fails
 
 The check explains known exit codes in words (pytest 2 interrupted, 3 internal error, 4 usage
@@ -122,6 +141,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 |---|---|---|
 | `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files, documentation (`gate.docPaths`) and the task's own design mockup do not count (ADR 0136); the message lists the counted files | |
 | `scope.source-lines` | added + removed lines outside tests, documentation (`gate.docPaths`) and the task's own design mockup above `gate.maxSourceLinesChanged` (150); test lines have no limit; the message lists each counted file with its lines (ADR 0136). `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
+| `generated.regenerate` | a `commands.regenerate` command failed; the message names it | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
 | `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |

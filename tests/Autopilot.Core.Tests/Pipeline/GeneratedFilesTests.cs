@@ -1,0 +1,108 @@
+using Autopilot.Core.Git;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Process;
+
+namespace Autopilot.Core.Tests.Pipeline;
+
+/// <summary>commands.regenerate (#659): changed generated files are committed on their own; a failed command becomes a finding. A fake runner starts no process.</summary>
+public sealed class GeneratedFilesTests : IDisposable
+{
+    private static readonly IReadOnlyDictionary<string, string?> NoEnvironment = new Dictionary<string, string?>();
+
+    private readonly string _repo = Path.Combine(Path.GetTempPath(), "autopilot-tests", "regen-" + Guid.NewGuid().ToString("N")[..8]);
+
+    public void Dispose()
+    {
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(_repo, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(_repo, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort cleanup of a temp folder.
+        }
+    }
+
+    private static ProcessResult Done(int exit) => new(exit, string.Empty, exit == 0 ? string.Empty : "boom", exit == 0 ? string.Empty : "boom", false, TimeSpan.Zero);
+
+    private async Task<GitClient> CreateAsync()
+    {
+        Directory.CreateDirectory(_repo);
+        await GitAsync("init", "-q", "-b", "main");
+        await File.WriteAllTextAsync(Path.Combine(_repo, "SETTINGS.md"), "old\n");
+        await GitAsync("add", "--all");
+        await GitAsync("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "start");
+        return new GitClient(_repo, new GitIdentity("t", "t@example.com"));
+    }
+
+    private async Task<string> GitAsync(params string[] args)
+    {
+        var result = await GitClient.RunAsync(_repo, args);
+        Assert.True(result.Succeeded, result.StandardError);
+        return result.StandardOutput.Trim();
+    }
+
+    [Fact]
+    public async Task A_changed_generated_file_is_committed_on_its_own_with_the_environment_of_the_command()
+    {
+        var git = await CreateAsync();
+        var calls = new List<(string Command, string? Flag)>();
+
+        var outcome = await GeneratedFiles.RunAsync(git, ["UPDATE_DOCS=1 gen docs"], _repo, NoEnvironment, (command, dir, environment, _, _) =>
+        {
+            calls.Add((command, environment.GetValueOrDefault("UPDATE_DOCS")));
+            File.WriteAllText(Path.Combine(dir, "SETTINGS.md"), "new\n");
+            return Task.FromResult(Done(0));
+        });
+
+        Assert.Equal([("gen docs", "1")], calls);
+        Assert.Empty(outcome.Failures);
+        Assert.NotNull(outcome.Commit);
+        Assert.Equal("chore(docs): regenerate reference files", await GitAsync("log", "-1", "--format=%s"));
+        Assert.Equal(string.Empty, await GitAsync("status", "--porcelain"));
+    }
+
+    [Fact]
+    public async Task Unchanged_files_make_no_commit_and_no_commands_make_no_call()
+    {
+        var git = await CreateAsync();
+        var head = await GitAsync("rev-parse", "HEAD");
+
+        var same = await GeneratedFiles.RunAsync(git, ["gen docs"], _repo, NoEnvironment, (_, _, _, _, _) => Task.FromResult(Done(0)));
+        var none = await GeneratedFiles.RunAsync(git, [], _repo, NoEnvironment, (_, _, _, _, _) => throw new InvalidOperationException("must not run"));
+
+        Assert.Null(same.Commit);
+        Assert.Empty(same.Failures);
+        Assert.Null(none.Commit);
+        Assert.Equal(head, await GitAsync("rev-parse", "HEAD"));
+    }
+
+    [Fact]
+    public async Task A_failed_command_is_named_in_a_failure_and_the_other_commands_still_run()
+    {
+        var git = await CreateAsync();
+        var ran = new List<string>();
+
+        var outcome = await GeneratedFiles.RunAsync(git, ["bad cmd", "good cmd"], _repo, NoEnvironment, (command, dir, _, _, _) =>
+        {
+            ran.Add(command);
+            if (command == "good cmd")
+            {
+                File.WriteAllText(Path.Combine(dir, "SETTINGS.md"), "new\n");
+            }
+
+            return Task.FromResult(Done(command == "bad cmd" ? 3 : 0));
+        });
+
+        Assert.Equal(["bad cmd", "good cmd"], ran);
+        var failure = Assert.Single(outcome.Failures);
+        Assert.Contains("\"bad cmd\"", failure, StringComparison.Ordinal);
+        Assert.Contains("exit code 3", failure, StringComparison.Ordinal);
+        Assert.NotNull(outcome.Commit);
+    }
+}

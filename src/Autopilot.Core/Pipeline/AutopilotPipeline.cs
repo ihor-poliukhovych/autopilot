@@ -54,6 +54,9 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Func<string, string, TimeSpan, CancellationToken, Task<Process.ProcessResult>>? RunSetup { get; init; }
 
+    /// <summary>Runs one <c>commands.regenerate</c> command in the worktree (#659). Null runs the real shell. Tests replace it so that no process is started.</summary>
+    public RegenerateRunner? RunRegenerate { get; init; }
+
     /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
     public Func<AutopilotConfig, PipelineDefinition> ResolvePipeline { get; init; } = PipelineRegistry.Resolve;
 

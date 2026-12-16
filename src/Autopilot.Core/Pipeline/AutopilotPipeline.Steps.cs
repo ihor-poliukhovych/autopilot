@@ -947,6 +947,7 @@ public sealed partial class AutopilotPipeline
             var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
             while (true)
             {
+                var regenerateFailures = await p.RegenerateAsync(run, ct).ConfigureAwait(false);
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
                 // The base branch may have been merged in just now: the finished change is on this head.
                 var head = headCommit;
@@ -963,7 +964,7 @@ public sealed partial class AutopilotPipeline
 
                 // A Paths: line a person wrote in the task text is an explicit scope and wins over triage's taskPaths (ADR 0061).
                 var gateTriage = Autopilot.Core.Gate.TaskScope.WithDeclaredPaths(run.Triage, run.Item.Body);
-                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested };
+                evidence = new Evidence(id, gateTriage, run.SelfReview, run.Review, atResults, run.SecondOpinion) { Delta = run.Delta?.Evidence, Labels = run.Item.Labels, TargetWarning = targetWarning, ProofRequested = run.Item.ProofRequested, RegenerateFailures = regenerateFailures };
                 Facts.GateCheckLog.Reset(run.RunFolder);
                 try
                 {

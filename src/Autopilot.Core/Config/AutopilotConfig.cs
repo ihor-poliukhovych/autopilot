@@ -345,6 +345,14 @@ public sealed record CommandsConfig
     /// <summary>Optional. Prepares a clean checkout (install dependencies); runs before build and test.</summary>
     public string? Setup { get; init; }
 
+    /// <summary>
+    /// Commands that regenerate files generated from the code (a settings reference, an API schema). The pipeline runs them in
+    /// the worktree after the implementer's last change and before the gate, and again after the base branch is merged in;
+    /// changed files are committed as "chore(docs): regenerate reference files". A command that fails is a gate finding.
+    /// A leading NAME=value sets an environment variable of the command. Default: none.
+    /// </summary>
+    public IReadOnlyList<string> Regenerate { get; init; } = [];
+
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
 

@@ -278,6 +278,11 @@ public static class MergeGate
             findings.Add(reviewFinding);
         }
 
+        foreach (var failure in evidence?.RegenerateFailures ?? [])
+        {
+            findings.Add(new(Pipeline.GeneratedFiles.Rule, failure));
+        }
+
         if (gate.RequireTestChange)
         {
             // CSS and documentation (gate.docPaths) have nothing a test could check. A rename counts by both names: code renamed to a doc is code.
