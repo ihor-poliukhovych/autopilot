@@ -57,6 +57,9 @@ public sealed partial class PoolRunner
         /// <summary>The state of the run the loop is in. The stored run moves with the stages the steps report.</summary>
         public RunState State { get; set; } = RunState.Created;
 
+        /// <summary>The newest run of the task before this attempt (the continued run itself when one is continued); null when the task has no run row.</summary>
+        public PipelineRun? Prior { get; set; }
+
         /// <summary>Failures already counted for this task, also by an earlier pool run (D-037).</summary>
         public int Attempts { get; set; }
 

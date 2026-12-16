@@ -267,6 +267,112 @@ public sealed class TaskRunModelTests : IDisposable
         Assert.Equal(RunState.Done, runs[1].State);
     }
 
+    private PipelineRun SeedEnded(string taskId, RunState ended, string? reason, params RunState[] path)
+    {
+        var run = Seed(taskId, path);
+        _runs.Transition(run.Id, ended, _clock.GetUtcNow(), null, reason);
+        return run;
+    }
+
+    [Fact]
+    public async Task A_stopped_run_whose_checkpoint_matches_the_task_is_continued_by_the_next_pick()
+    {
+        _pool.Add("1");
+        var stopped = SeedEnded("1", RunState.Stopped, "Stopped: the pool run was cancelled.", RunState.Triaging, RunState.Triaged, RunState.Building);
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        tasks.CheckpointMatches.Add("1");
+
+        await Run(tasks, (_, id, _) => Task.FromResult(Published(id)));
+
+        var run = Assert.Single(_runs.ForTask("1"));
+        Assert.Equal(stopped.Id, run.Id);
+        Assert.Equal(RunState.Done, run.State);
+        Assert.Contains(_runs.Events(run.Id), e => e.FromState == RunState.Stopped && e.ToState == RunState.Building);
+    }
+
+    [Fact]
+    public async Task A_park_ends_the_run_with_its_park_code_and_a_retry_makes_a_new_run()
+    {
+        _pool.Add("1");
+        var tasks = new FakeTasks();
+        await Run(tasks, (_, id, _) => Task.FromResult(new ImplementResult(id, ImplementOutcome.Failed, "broke")));
+        var parked = Assert.Single(_runs.ForTask("1"));
+        Assert.Equal(RunState.Parked, parked.State);
+        Assert.True(Enum.TryParse<ParkCode>(parked.EndedReason, out _), parked.EndedReason);
+
+        _pool.Add("1");
+        tasks.Integrate = _ => new IntegrationResult(true, "Merged.");
+        await Run(tasks, (_, id, _) => Task.FromResult(Published(id)));
+
+        var runs = _runs.ForTask("1");
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(parked.Id, runs[0].Id);
+        Assert.Equal(RunState.Parked, runs[0].State);
+        Assert.Equal(RunState.Done, runs[1].State);
+    }
+
+    [Fact]
+    public async Task A_run_parked_for_the_merge_goes_straight_to_the_merge_without_an_agent()
+    {
+        _pool.Add("1");
+        SeedEnded("1", RunState.Parked, nameof(ParkCode.MergeWaiting), RunState.Triaging, RunState.Triaged, RunState.Building, RunState.Approving, RunState.WaitingToMerge);
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        tasks.Gated["1"] = Published("1");
+        var implemented = 0;
+
+        await Run(tasks, (_, id, _) =>
+        {
+            implemented++;
+            return Task.FromResult(Published(id));
+        });
+
+        Assert.Equal(0, implemented);
+        var runs = _runs.ForTask("1");
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(RunState.Done, runs[1].State);
+        Assert.Contains(_runs.Events(runs[1].Id), e => e.ToState == RunState.Merging);
+    }
+
+    [Theory]
+    [InlineData(RunState.NeedsHuman, null)]
+    [InlineData(RunState.Failed, null)]
+    [InlineData(RunState.Parked, nameof(ParkCode.Interrupted))]
+    public async Task A_run_that_ended_before_the_merge_does_not_look_for_a_gated_change(RunState ended, string? reason)
+    {
+        _pool.Add("1");
+        SeedEnded("1", ended, reason, ended == RunState.NeedsHuman ? [RunState.Triaging] : []);
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        tasks.Gated["1"] = Published("1");
+        var implemented = 0;
+
+        await Run(tasks, (_, id, _) =>
+        {
+            implemented++;
+            return Task.FromResult(Published(id));
+        });
+
+        Assert.Empty(tasks.GatedAsked);
+        Assert.Equal(1, implemented);
+    }
+
+    [Fact]
+    public async Task A_task_with_no_run_row_still_looks_for_a_gated_change()
+    {
+        _pool.Add("1");
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        tasks.Gated["1"] = Published("1");
+        var implemented = 0;
+
+        await Run(tasks, (_, id, _) =>
+        {
+            implemented++;
+            return Task.FromResult(Published(id));
+        });
+
+        Assert.Equal(["1"], tasks.GatedAsked);
+        Assert.Equal(0, implemented);
+    }
+
     [Theory]
     [InlineData(PoolStages.Triage, RunState.Triaging)]
     [InlineData(PoolStages.Build, RunState.Building)]

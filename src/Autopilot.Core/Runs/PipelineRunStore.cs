@@ -244,6 +244,38 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
     }
 
     /// <summary>
+    /// ADR 0202, amendment: continues a run that a person stopped (pause now, Ctrl+C). It is the one move out of a terminal
+    /// state: <see cref="RunState.Stopped"/> goes back to the state it was stopped in (the event log says which), the end
+    /// reason is cleared and the event log gets the move. Returns null when the run is not stopped.
+    /// </summary>
+    public PipelineRun? Resume(string runId, DateTimeOffset at)
+    {
+        var run = Get(runId);
+        if (run is not { State: RunState.Stopped })
+        {
+            return null;
+        }
+
+        var back = Events(runId).LastOrDefault(e => e.ToState == RunState.Stopped)?.FromState ?? RunState.Created;
+        if (back is RunState.Stopped || RunStateMachine.IsTerminal(back))
+        {
+            back = RunState.Created;
+        }
+
+        using var connection = Open();
+        var changed = Db.Execute(connection,
+            "UPDATE pipeline_runs SET state = $to, updated_at = $a, ended_reason = NULL WHERE project_key = $k AND id = $i AND state = $from",
+            ("$to", back.ToString()), ("$a", Db.Stamp(at)), ("$k", projectKey), ("$i", runId), ("$from", RunState.Stopped.ToString()));
+        if (changed == 0)
+        {
+            return null;
+        }
+
+        AppendEvent(connection, runId, at, RunState.Stopped, back, "Continued after a stop.");
+        return run with { State = back, UpdatedAt = at, EndedReason = null };
+    }
+
+    /// <summary>
     /// Appends a note to the event log without moving the run (the event's from and to state are the current state).
     /// Used to record that a side effect, such as a posted comment, happened.
     /// </summary>

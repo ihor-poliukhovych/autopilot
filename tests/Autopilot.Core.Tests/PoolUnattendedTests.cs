@@ -296,7 +296,17 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>Published results whose merge still waits (the gated head is kept), by task id.</summary>
     public Dictionary<string, ImplementResult> Gated { get; } = [];
 
-    public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) => Task.FromResult(Gated.GetValueOrDefault(id));
+    /// <summary>The tasks whose checkpoint was made for their present text (ADR 0202): a stopped run of such a task is continued.</summary>
+    public HashSet<string> CheckpointMatches { get; } = [];
+
+    public List<string> GatedAsked { get; } = [];
+
+    public Task<bool> CheckpointMatchesTaskAsync(string id, CancellationToken ct) => Task.FromResult(CheckpointMatches.Contains(id));
+
+    public Task<ImplementResult?> GatedEarlierAsync(string id, CancellationToken ct) {
+        GatedAsked.Add(id);
+        return Task.FromResult(Gated.GetValueOrDefault(id));
+    }
 
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null)
     {

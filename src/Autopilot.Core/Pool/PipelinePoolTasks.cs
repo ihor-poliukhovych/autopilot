@@ -547,6 +547,19 @@ public sealed class PipelinePoolTasks(
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"The gate passed earlier; only the merge into {target} was left.", branch, runFolder);
     }
 
+    public async Task<bool> CheckpointMatchesTaskAsync(string workItemId, CancellationToken ct) =>
+        await RunCheckpoint.LoadAsync(RunFolder(workItemId), ct).ConfigureAwait(false) is { } checkpoint
+        && await items.GetAsync(workItemId, ct).ConfigureAwait(false) is { } item
+        && checkpoint.TextHash == TriageStore.TextHash(item);
+
+    public Task DiscardCheckpointAsync(string workItemId, CancellationToken ct)
+    {
+        var runFolder = RunFolder(workItemId);
+        RunCheckpoint.Delete(runFolder);
+        GatedRecord.Delete(runFolder);
+        return Task.CompletedTask;
+    }
+
     // The pipeline keeps its runs under the same data folder as the triage store: <data>/out/triage.
     private string RunFolder(string workItemId) =>
         ProjectPaths.RunFolder(git.RepositoryPath, workItemId, Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(triage.Folder))));

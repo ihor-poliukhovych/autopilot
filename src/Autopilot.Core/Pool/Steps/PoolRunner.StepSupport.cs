@@ -115,6 +115,7 @@ public sealed partial class PoolRunner
     private Processed Parked(string id, ImplementResult result, string? category, string reason, ParkCode code)
     {
         _options.State?.Park(id, category, reason, _options.Clock.GetUtcNow(), code);
+        _parkCodes[id] = code;
         return new Processed(BucketParked, result, null, false, reason + ((category is not null) ? $" ({category})" : string.Empty));
     }
 
