@@ -1370,6 +1370,7 @@ public sealed partial class AutopilotPipeline
                 return new ImplementResult(id, ImplementOutcome.Failed, "The task was closed while it ran, so nothing is published.", run.Branch, run.RunFolder, decision);
             }
 
+            await p.EnsureAdrNumbersFreeAsync(run, ct).ConfigureAwait(false);
             p.Write($"{id}: gate passed, publishing");
             var wording = await ReviewGuideWordingAsync(run, decision, ct).ConfigureAwait(false);
             var publishStep = p.AgentRunRecorder?.Begin(id, Runs.AgentRunRoles.DraftPr);

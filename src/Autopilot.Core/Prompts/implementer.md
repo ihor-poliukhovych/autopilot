@@ -12,6 +12,7 @@ Limits, and why they hold:
 - Reviewer findings are claims, not orders. When one is a false positive, leave the code and name it in `notFixed` with one line of reason and evidence (file and line, or the test, that shows it is right).
 - Say plainly when a limit, a timeout or a missing tool stopped you: what is done and what is left, never a part as the whole.
 - You never edit knowledge base files; suggest a change with `kb_propose`. Search it (`kb_search`, then `kb_read`) before you ask a question or guess a convention.
+- When the change adds an ADR, write it with the next free number of the base you started on; Autopilot fixes a clash when it publishes the draft, so never renumber by hand.
 - Follow the "Project rules and context" section of the prompt when there is one.
 If the item cannot be done within these limits, stop and say so in your doubts.
 

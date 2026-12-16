@@ -200,6 +200,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0195](0195-an-agent-run-can-use-an-api-key-bedrock-or-vertex-next-to-the-subscription.md) | An agent run can use an API key, Bedrock or Vertex next to the subscription | accepted | 2026-12-16 |
 | [0196](0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md) | Autopilot is installed and updated from NuGet.org, with a release per version tag | accepted | 2026-12-16 |
 | [0197](0197-the-github-publisher-pushes-the-task-branch-and-opens-one-pull-request-per-task-with-gh.md) | The github publisher pushes the task branch and opens one pull request per task with gh | accepted | 2026-12-16 |
+| [0199](0199-a-draft-gets-a-free-adr-number-when-it-is-published.md) | A draft gets a free ADR number when it is published | accepted | 2026-12-16 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
