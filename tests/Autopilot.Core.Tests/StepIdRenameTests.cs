@@ -46,7 +46,11 @@ public sealed class StepIdRenameTests : IDisposable
                 Db.Execute(connection, "INSERT INTO pool_status (project_key, work_item_id, state, since, stage) VALUES ('p', $i, 'running', '2026-12-01T00:00:00Z', $s)", ("$i", item), ("$s", stage));
             }
 
-            Db.Execute(connection, "DELETE FROM schema_version WHERE version = 37");
+            Db.Execute(connection, "ALTER TABLE task_locks DROP COLUMN token");
+            Db.Execute(connection, "ALTER TABLE task_locks DROP COLUMN expires_at");
+            Db.Execute(connection, "ALTER TABLE project_locks DROP COLUMN token");
+            Db.Execute(connection, "ALTER TABLE project_locks DROP COLUMN expires_at");
+            Db.Execute(connection, "DELETE FROM schema_version WHERE version >= 37");
         }
 
         for (var run = 0; run < 2; run++)
@@ -55,7 +59,7 @@ public sealed class StepIdRenameTests : IDisposable
             Assert.Equal(
                 ["build", "build, slice 2 of 4: title", "approve", "review round 2", "triage", "waiting to merge"],
                 Column(connection, "SELECT stage FROM pool_status ORDER BY work_item_id"));
-            Assert.Equal(37, Ws.LatestVersion);
+            Assert.Equal(38, Ws.LatestVersion);
         }
     }
 

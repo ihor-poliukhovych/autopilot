@@ -195,6 +195,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0171](0171-a-schedules-extra-commands-belong-to-that-schedule.md) | A schedule's extra commands belong to that schedule | accepted | 2026-12-13 |
 | [0187](0187-test-and-gate-children-get-a-fake-profile-and-agents-do-not-read-secret-files.md) | Test and gate children get a fake profile, and agents do not read secret files | accepted | 2026-12-15 |
 | [0191](0191-a-test-change-counts-only-if-a-test-fails-on-the-base.md) | A test change counts only if a test fails on the base | accepted | 2026-12-15 |
+| [0193](0193-pool-locks-are-leases-and-multi-statement-state-changes-run-in-one-transaction.md) | Pool locks are leases, and a multi-statement state change runs in one transaction | accepted | 2026-12-15 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

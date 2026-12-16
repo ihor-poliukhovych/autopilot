@@ -554,14 +554,14 @@ public sealed class PoolRobustnessTests : IDisposable
     public void LatestVersion_is_37_and_an_old_database_opens_with_the_new_stage_columns()
     {
         // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(37, Ws.LatestVersion);
+        Assert.Equal(38, Ws.LatestVersion);
 
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
         using (var connection = old.Open())
         {
             Run(connection, "INSERT INTO pool_status (project_key, work_item_id, state, detail, since) VALUES ('demo', '9', 'running', 'slot 1', '2026-11-28T01:00:00.0000000+00:00')");
-            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; ALTER TABLE pool_status DROP COLUMN step; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code; ALTER TABLE pool_decisions DROP COLUMN chosen_option; ALTER TABLE pool_decisions DROP COLUMN options_json; ALTER TABLE pool_decisions DROP COLUMN carried_from;");
+            Run(connection, "ALTER TABLE pool_status DROP COLUMN stage; ALTER TABLE pool_status DROP COLUMN attempt; ALTER TABLE pool_status DROP COLUMN stage_since; ALTER TABLE pool_status DROP COLUMN step; ALTER TABLE task_locks DROP COLUMN token; ALTER TABLE task_locks DROP COLUMN expires_at; ALTER TABLE project_locks DROP COLUMN token; ALTER TABLE project_locks DROP COLUMN expires_at; DELETE FROM schema_version WHERE version >= 16; DROP TABLE kb_proposals; DROP TABLE kb_rejected_proposals; ALTER TABLE pool_integration DROP COLUMN reviewed_head_sha; ALTER TABLE projects DROP COLUMN last_intake_note; ALTER TABLE projects DROP COLUMN last_intake_at; ALTER TABLE projects DROP COLUMN last_synced_at; DROP INDEX IF EXISTS ix_pool_run_events_project; ALTER TABLE pool_run_events DROP COLUMN project_key; ALTER TABLE runs DROP COLUMN model; ALTER TABLE runs DROP COLUMN model_source; ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN effort_source; ALTER TABLE pool_parked DROP COLUMN code; ALTER TABLE pool_decisions DROP COLUMN chosen_option; ALTER TABLE pool_decisions DROP COLUMN options_json; ALTER TABLE pool_decisions DROP COLUMN carried_from;");
         }
 
         SqliteConnection.ClearAllPools();
@@ -854,6 +854,121 @@ public sealed class PoolRobustnessTests : IDisposable
         using var job = new ProjectRunLock(_workspace, _ => true, () => 300, _clock).Acquire("demo", "job");
         _state.SetSlot("9", "running", null, _clock.GetUtcNow());
         Assert.Empty(_state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 1));
+    }
+
+    private int Rows(string table)
+    {
+        using var connection = _workspace.Open();
+        return Db.Query(connection, r => r.GetInt32(0), $"SELECT COUNT(*) FROM {table}").Single();
+    }
+
+    [Fact]
+    public void A_slot_whose_lease_ran_out_is_released_even_when_its_process_id_is_alive_again()
+    {
+        // A holder that never beats died; a new process got its id, so isAlive says yes. Only the lease can tell.
+        var expires = Db.Stamp(_clock.GetUtcNow() + PoolStateStore.DefaultStaleAfter);
+        using (var connection = _workspace.Open())
+        {
+            Db.Execute(connection, "INSERT INTO project_locks (project_key, pid, owner, acquired_at, token, expires_at) VALUES ('demo', 100, 'job', $t, 'a', $e)", ("$t", Db.Stamp(_clock.GetUtcNow())), ("$e", expires));
+            Db.Execute(connection, "INSERT INTO task_locks (project_key, work_item_id, pid, owner, acquired_at, token, expires_at) VALUES ('demo', '7', 100, 'job', $t, 'b', $e)", ("$t", Db.Stamp(_clock.GetUtcNow())), ("$e", expires));
+        }
+
+        _state.SetSlot("7", "running", "slot 1", _clock.GetUtcNow());
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Empty(_state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 1));
+        Assert.Equal(1, Rows("project_locks"));
+
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        Assert.Equal(["7"], _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 1));
+        Assert.Equal(0, Rows("project_locks"));
+        Assert.Equal(0, Rows("task_locks"));
+    }
+
+    [Fact]
+    public void A_lease_that_keeps_being_renewed_is_never_released_or_taken_over()
+    {
+        using var project = new ProjectRunLock(_workspace, _ => true, () => 100, _clock).Acquire("demo", "job");
+        using var task = new TaskRunLock(_workspace, _ => true, () => 100, _clock).Acquire("demo", "7", "job");
+        _state.SetSlot("7", "running", "slot 1", _clock.GetUtcNow());
+
+        for (var minute = 0; minute < 20; minute++)
+        {
+            _clock.Advance(TimeSpan.FromMinutes(1)); // the holder's own timer renews the leases
+            Assert.Empty(_state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => true, 1));
+        }
+
+        Assert.Equal("running", Assert.Single(_state.Slots()).State);
+        Assert.Throws<TaskLockHeldException>(() => new TaskRunLock(_workspace, _ => true, () => 200, _clock).Acquire("demo", "7", "other"));
+        Assert.Throws<RunLockHeldException>(() => new ProjectRunLock(_workspace, _ => true, () => 200, _clock).Acquire("demo", "other"));
+    }
+
+    [Fact]
+    public void A_heartbeat_renews_the_leases_of_its_process_and_a_release_needs_the_token()
+    {
+        var taskLocks = new TaskRunLock(_workspace, _ => true, () => 100, _clock);
+        var task = taskLocks.Acquire("demo", "7", "pool run");
+        _state.Beat(100, _clock.GetUtcNow());
+        using (var connection = _workspace.Open())
+        {
+            Db.Execute(connection, "UPDATE task_locks SET expires_at = $e", ("$e", Db.Stamp(_clock.GetUtcNow() - TimeSpan.FromSeconds(1))));
+        }
+
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        _state.Beat(100, _clock.GetUtcNow());
+        Assert.NotNull(taskLocks.Holder("demo", "7"));
+
+        // Another holder took the row over: the old handle no longer releases it.
+        using (var connection = _workspace.Open())
+        {
+            Db.Execute(connection, "UPDATE task_locks SET token = 'taken'");
+        }
+
+        task.Dispose();
+        Assert.Equal(1, Rows("task_locks"));
+    }
+
+    [Fact]
+    public void A_failure_between_two_statements_of_release_dead_leaves_the_state_as_it_was()
+    {
+        using var task = new TaskRunLock(_workspace, _ => true, () => 100, _clock).Acquire("demo", "7", "pool run");
+        _state.SetSlot("7", "running", "slot 1", _clock.GetUtcNow());
+        _state.SetSlot("8", "waiting", "shares files with task 7", _clock.GetUtcNow());
+        _state.Beat(100, _clock.GetUtcNow());
+        _clock.Advance(TimeSpan.FromMinutes(10));
+
+        _state.FaultInReleaseDead = () => throw new InvalidOperationException("injected");
+        Assert.Throws<InvalidOperationException>(() => _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1));
+
+        Assert.Equal(["running", "waiting"], _state.Slots().Select(s => s.State).Order().ToArray());
+        Assert.Single(_state.Beats());
+        Assert.Equal(1, Rows("task_locks"));
+        Assert.Empty(_state.TaskIdle());
+
+        _state.FaultInReleaseDead = null;
+        Assert.Equal(["7"], _state.ReleaseDead(_clock.GetUtcNow(), PoolStateStore.DefaultStaleAfter, _ => false, 1));
+        Assert.Equal(0, Rows("task_locks"));
+    }
+
+    [Fact]
+    public void A_failure_between_two_statements_of_park_or_unpark_leaves_the_state_as_it_was()
+    {
+        _state.Park("7", null, "first", _clock.GetUtcNow());
+        _state.SetFailures("7", 2, _clock.GetUtcNow());
+
+        _state.FaultInPark = () => throw new InvalidOperationException("injected");
+        Assert.Throws<InvalidOperationException>(() => _state.Park("7", null, "second", _clock.GetUtcNow()));
+        Assert.Equal("first", Assert.Single(_state.Parked()).Reason);
+
+        _state.FaultInUnpark = () => throw new InvalidOperationException("injected");
+        Assert.Throws<InvalidOperationException>(() => _state.Unpark("7"));
+        Assert.Single(_state.Parked());
+        Assert.Equal(2, _state.Failures("7"));
+
+        _state.FaultInUnpark = null;
+        Assert.True(_state.Unpark("7"));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(0, _state.Failures("7"));
     }
 
     [Fact]
