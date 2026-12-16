@@ -10,7 +10,7 @@ namespace Autopilot.Core.Config;
 public static class ConfigLoader
 {
     public static IReadOnlyList<string> KnownWorkItemTypes { get; } = ["local", "azure-devops"];
-    public static IReadOnlyList<string> KnownPublisherTypes { get; } = ["local", "azure-devops"];
+    public static IReadOnlyList<string> KnownPublisherTypes { get; } = ["local", "azure-devops", "github"];
     public static IReadOnlyList<string> KnownDiagnosticsTypes { get; } = ["none", "jsonl"];
 
     /// <summary>Module types that are known but not built yet.</summary>

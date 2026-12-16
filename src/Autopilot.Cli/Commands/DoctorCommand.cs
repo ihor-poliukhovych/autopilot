@@ -97,6 +97,9 @@ public sealed record DoctorOptions
     /// <summary>Reads the review rules of the GitHub base branch. Null skips the check.</summary>
     public Autopilot.Core.Intake.IGitHubBranchRulesReader? BranchRulesReader { get; init; }
 
+    /// <summary>Starts git and gh for the check of the github publisher (tests pass a fake). Null: the real process runner when <see cref="CheckTools"/> is on, else the check is skipped.</summary>
+    public Autopilot.Core.Intake.GhProcessRun? GitHubRun { get; init; }
+
     /// <summary>Where doctor looks for the <c>sandbox.runAs</c> credential. Null uses Windows Credential Manager.</summary>
     public Autopilot.Core.Process.ICredentialStore? CredentialStore { get; init; }
 }
@@ -141,6 +144,7 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
                 ProjectKey = target.Project?.Key,
+                GitHubRun = context.GitHubRun,
                 BranchRulesReader = context.BranchRulesReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.GhCliBranchRulesReader() : null),
                 IssueReader = context.IssueReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.DefaultIssueReader() : null),
                 CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
@@ -535,7 +539,14 @@ public static partial class DoctorCommand
                 await Report(localTasks).ConfigureAwait(false);
             }
 
-            if (!adoForPublisher)
+            if (Autopilot.Core.PullRequests.GitHubPublisher.IsSelected(config.Modules.Publisher))
+            {
+                foreach (var check in await GitHubPublisherChecksAsync(projectRoot, config, options.GitHubRun ?? (options.CheckTools ? Autopilot.Core.Process.ProcessRunner.RunAsync : null), ct).ConfigureAwait(false))
+                {
+                    await Report(check).ConfigureAwait(false);
+                }
+            }
+            else if (!adoForPublisher)
             {
                 await Report(PublisherCheck(config.Modules.Publisher.Type)).ConfigureAwait(false);
             }

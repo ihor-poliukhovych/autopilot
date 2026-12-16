@@ -68,6 +68,10 @@ Open `.autopilot/autopilot.json` and check at least:
 - `gate`: limits on files and lines per change.
 - `publisher.draft` (default `true`): pull requests are opened as drafts. `false` opens normal ones.
   Autopilot never votes, marks ready, sets auto-complete or merges, whatever the value.
+- `modules.publisher.type` (default `local`): where a finished task goes. `local` keeps the draft in `.autopilot/`;
+  `azure-devops` pushes the branch and opens a pull request through the Azure DevOps API; `github` pushes the branch to the
+  project's remote and opens one pull request per task with the `gh` CLI you are signed in with
+  ([docs/GITHUB-PUBLISHER.md](GITHUB-PUBLISHER.md)). Switch it on purpose: it decides whether code leaves the machine.
 - `commitStyle`: how the agent words its commits and the draft pull request title.
   `"conventional"` (the default) writes `type(scope): subject`, so a commit-msg hook that
   asks for [Conventional Commits](https://www.conventionalcommits.org/) accepts it. The
