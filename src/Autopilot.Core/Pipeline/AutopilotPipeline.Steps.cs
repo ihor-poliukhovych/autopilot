@@ -1197,6 +1197,11 @@ public sealed partial class AutopilotPipeline
                 Record(Facts.GateCheckLog.Tests, tests);
             }
 
+            if (decision.Findings.FirstOrDefault(f => f.RuleId == "tests.pass") is { } testsFinding)
+            {
+                Facts.GateCheckLog.AddDetail(runFolder, Facts.GateCheckLog.Tests, testsFinding.Message);
+            }
+
             Record(Facts.GateCheckLog.Scope, Failed(r => r.StartsWith("scope.", StringComparison.Ordinal) || r.StartsWith("paths.", StringComparison.Ordinal)));
             if (security)
             {

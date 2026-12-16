@@ -1,3 +1,4 @@
+using Autopilot.Core.Facts;
 using Autopilot.Core.Config;
 using Autopilot.Core.Paths;
 
@@ -175,12 +176,14 @@ public static class MergeGate
                     if (split.New.Count > 0)
                     {
                         findings.Add(new("tests.pass",
-                            $"Tests failed on a clean checkout of the branch that do not fail on the base: {string.Join(", ", split.New)}. See the gate log."));
+                            $"Tests failed on a clean checkout of the branch that do not fail on the base: {FailedList(split.New, tests)}. See the gate log."));
                     }
                 }
                 else
                 {
-                    findings.Add(new("tests.pass", "Tests failed on a clean checkout of the branch. See the gate log."));
+                    findings.Add(new("tests.pass", FailedList(null, tests) is { } named
+                        ? $"Tests failed on a clean checkout of the branch: {named}. See the gate log."
+                        : "Tests failed on a clean checkout of the branch. See the gate log."));
                 }
             }
 
@@ -403,6 +406,28 @@ public static class MergeGate
     /// <summary>For a diff-scoped command: " in the projects both runs tested: a, b" (ADR 0185); empty otherwise.</summary>
     private static string CountedIn(TestFacts tests) =>
         tests.CountedProjects is { Count: > 0 } projects ? $" in the projects both runs tested ({string.Join(", ", projects)})" : string.Empty;
+
+    /// <summary>
+    /// The failed tests as one line for a finding: each name with the first line of its failure message, up to
+    /// <see cref="MaxNamesInMessage"/> tests and "and N more" after. <paramref name="names"/> are the tests to name (the new
+    /// failures); null names every failed test the branch's reports gave. Null when no name can be read, so the finding keeps its short text.
+    /// </summary>
+    public static string? FailedList(IReadOnlyList<string>? names, TestFacts tests)
+    {
+        ArgumentNullException.ThrowIfNull(tests);
+        var details = tests.FailedDetailsAfter ?? [];
+        List<FailedTestDetail> entries = names is not null
+            ? [.. names.Select(n => details.FirstOrDefault(d => string.Equals(d.Name, n, StringComparison.Ordinal)) ?? new FailedTestDetail(n, string.Empty))]
+            : [.. details.Where(d => !tests.FlakyTests.Contains(d.Name, StringComparer.Ordinal))];
+        if (entries.Count == 0)
+        {
+            return null;
+        }
+
+        var shown = entries.Take(MaxNamesInMessage).Select(e => e.Message.Length > 0 ? $"{e.Name} ({e.Message})" : e.Name);
+        var text = string.Join(entries.Any(e => e.Message.Length > 0) ? "; " : ", ", shown);
+        return entries.Count > MaxNamesInMessage ? $"{text} and {entries.Count - MaxNamesInMessage} more" : text;
+    }
 
     /// <summary>Null when no comparison can be made: no build, the failed names of a side are unknown, or the branch names none.</summary>
     public static FailureSplit? SplitFailures(TestFacts tests)
