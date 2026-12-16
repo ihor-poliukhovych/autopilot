@@ -1,16 +1,21 @@
 name: Release
-# Pushing a tag vMAJOR.MINOR.PATCH (for example v1.0.0, or v1.1.0-rc.1) builds the tool, runs the fast tests, packs it with
-# the version of the tag, pushes the package `Autopilot` to NuGet.org and creates a GitHub release with the .nupkg
-# attached (ADR 0196). The push uses NuGet trusted publishing: a short-lived API key for this run, no stored secret.
+# Every push to main publishes the next patch version (ADR 0205): the highest stable tag vX.Y.Z gives X.Y.(Z+1). A pushed
+# tag vMAJOR.MINOR.PATCH (for example v1.2.0, or v1.1.0-rc.1) still releases exactly that version, so a minor or major
+# bump is a hand-pushed tag (ADR 0196). Either way the workflow builds the tool, runs the fast tests, packs it with the
+# version, pushes the package `Autopilot` to NuGet.org and creates a GitHub release with the .nupkg attached. On a push to
+# main the tag is made by the GitHub release, only after the push to NuGet.org succeeded; a commit whose message contains
+# `[skip release]`, or that already carries a version tag, publishes nothing. The push uses NuGet trusted publishing: a
+# short-lived API key for this run, no stored secret.
 # The policy on nuget.org names this repository and this file name, `release.yml`; do not rename the file.
 on:
   push:
+    branches: [main]
     tags: ["v*.*.*"]
   workflow_dispatch: # start it on a tag (choose the tag as the branch/tag of the run); it refuses any other ref
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: release # one global queue: two pushes never compute the same version
   cancel-in-progress: false
 jobs:
   release:
@@ -21,25 +26,59 @@ jobs:
       contents: write # the GitHub release
       id-token: write # the OIDC token that NuGet/login exchanges for a short-lived API key
     steps:
-      - name: Take the version from the tag
-        id: version
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
-            echo "This workflow runs on a version tag (vX.Y.Z), not on ${GITHUB_REF}." >&2
-            exit 1
-          fi
-          version="${GITHUB_REF_NAME#v}"
-          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "The tag ${GITHUB_REF_NAME} is not vMAJOR.MINOR.PATCH (optionally with a -pre-release part)." >&2
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$version" == *-* ]]; then echo "prerelease=true" >> "$GITHUB_OUTPUT"; else echo "prerelease=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: Decide the version
+        id: version
+        shell: bash
+        run: |
+          git fetch --force --tags origin
+          publish=true
+          prerelease=false
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/main" ]]; then
+            echo "mode=main" >> "$GITHUB_OUTPUT"
+            if git log -1 --format=%B "$GITHUB_SHA" | grep -qF '[skip release]'; then
+              echo "The commit message says [skip release]: nothing is published."
+              publish=false
+            elif git tag --points-at "$GITHUB_SHA" | grep -qE '^v[0-9]'; then
+              echo "The commit already carries a version tag ($(git tag --points-at "$GITHUB_SHA" | tr '\n' ' ')): nothing is published twice."
+              publish=false
+            else
+              last=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)
+              if [[ -z "$last" ]]; then
+                echo "There is no stable tag vX.Y.Z to count from. Push the first tag by hand." >&2
+                exit 1
+              fi
+              IFS=. read -r major minor patch <<< "${last#v}"
+              version="${major}.${minor}.$((patch + 1))"
+              if git rev-parse -q --verify "refs/tags/v${version}" > /dev/null; then
+                echo "The tag v${version} already exists." >&2
+                exit 1
+              fi
+              echo "Highest stable tag ${last}, so this push publishes ${version}."
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              echo "tag=v$version" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "mode=tag" >> "$GITHUB_OUTPUT"
+            if [[ "${GITHUB_REF}" != refs/tags/v* ]]; then
+              echo "This workflow runs on a push to main or on a version tag (vX.Y.Z), not on ${GITHUB_REF}." >&2
+              exit 1
+            fi
+            version="${GITHUB_REF_NAME#v}"
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+              echo "The tag ${GITHUB_REF_NAME} is not vMAJOR.MINOR.PATCH (optionally with a -pre-release part)." >&2
+              exit 1
+            fi
+            if [[ "$version" == *-* ]]; then prerelease=true; fi
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
       - name: The tag must be on main
+        if: steps.version.outputs.mode == 'tag'
         shell: bash
         run: |
           git fetch origin main
@@ -48,38 +87,49 @@ jobs:
             exit 1
           fi
       - uses: actions/setup-dotnet@v5
+        if: steps.version.outputs.publish == 'true'
         with:
           dotnet-version: 10.0.x
       - name: Build
+        if: steps.version.outputs.publish == 'true'
         run: dotnet build Autopilot.slnx --configuration Release -p:Version=${{ steps.version.outputs.version }}
       - name: Fast tests
+        if: steps.version.outputs.publish == 'true'
         run: dotnet test Autopilot.slnx --configuration Release --no-build --filter "Category!=E2E" --blame-hang-timeout 10m
       - name: Pack
+        if: steps.version.outputs.publish == 'true'
         run: >
           dotnet pack src/Autopilot.Cli --configuration Release --output artifacts
           -p:Version=${{ steps.version.outputs.version }} -p:SourceRevisionId=${{ github.sha }}
       - name: Check the package
+        if: steps.version.outputs.publish == 'true'
         shell: bash
         run: |
           ls -l artifacts
           test -f "artifacts/Autopilot.${{ steps.version.outputs.version }}.nupkg"
       # Ask for the key right before the push: it is valid for one hour.
       - name: NuGet login (OIDC to a short-lived API key)
+        if: steps.version.outputs.publish == 'true'
         uses: NuGet/login@v1
         id: login
         with:
           user: i.poliukhovych
       - name: Push to NuGet.org
+        if: steps.version.outputs.publish == 'true'
         run: >
           dotnet nuget push "artifacts/Autopilot.${{ steps.version.outputs.version }}.nupkg"
           --api-key ${{ steps.login.outputs.NUGET_API_KEY }}
           --source https://api.nuget.org/v3/index.json --skip-duplicate
       - name: GitHub release
+        if: steps.version.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
           if [[ "${{ steps.version.outputs.prerelease }}" == "true" ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "artifacts/Autopilot.${{ steps.version.outputs.version }}.nupkg" \
-            --repo "$GITHUB_REPOSITORY" --title "Autopilot ${{ steps.version.outputs.version }}" --generate-notes "${flags[@]}"
+          # On a push to main this call makes the tag v<version> on the pushed commit; a tag made with GITHUB_TOKEN starts no
+          # new workflow run. On a tag push the tag exists and --target changes nothing.
+          gh release create "${{ steps.version.outputs.tag }}" "artifacts/Autopilot.${{ steps.version.outputs.version }}.nupkg" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Autopilot ${{ steps.version.outputs.version }}" \
+            --generate-notes "${flags[@]}"

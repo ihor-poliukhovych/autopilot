@@ -93,7 +93,8 @@ git config commit.template .gitmessage
 
 ## Release checklist
 
-Before a release is tagged, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
+Every push to `main` publishes the next patch version to NuGet.org (ADR 0205; add `[skip release]` to a commit message to
+skip it), and a minor or major version is a tag `vX.Y.0` pushed by hand. Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
 
 ## Nightly tests
