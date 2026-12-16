@@ -24,6 +24,21 @@ public sealed partial class AutopilotPipeline
         {
             var id = run.Id;
             var plan = SpecPlan.For(p._config.Spec, run.Item);
+            if (!plan.Run && SpecSection.Extract(run.Item.Body) is { } named
+                && named.Contains(SpecSection.MockupPath(id), StringComparison.OrdinalIgnoreCase)
+                && !File.Exists(Path.Combine(run.Worktree, SpecSection.MockupPath(id).Replace('/', Path.DirectorySeparatorChar))))
+            {
+                // The Spec names this task's mockup, but the branch of this attempt does not hold it (a clean start from the base
+                // drops the first commit of an earlier attempt, task 664): take it back from the earlier branches, else draw it again.
+                if (await RestoreMockupAsync(run, ct).ConfigureAwait(false))
+                {
+                    return null;
+                }
+
+                p.Write($"{id}: the Spec names {SpecSection.MockupPath(id)} but no earlier branch has it; the Spec step runs again");
+                plan = new SpecPlan(true, false, true, null);
+            }
+
             if (!plan.Run)
             {
                 p.Write($"{id}: spec skipped: {plan.SkipReason}");
@@ -90,6 +105,50 @@ public sealed partial class AutopilotPipeline
             }
 
             return null;
+        }
+
+        private async Task<bool> RestoreMockupAsync(StepRun run, CancellationToken ct)
+        {
+            var path = SpecSection.MockupPath(run.Id);
+            var candidates = new List<string>();
+            for (var n = 1; await p._git.BranchExistsAsync($"{run.Branch}-attempt-{n}", ct).ConfigureAwait(false); n++)
+            {
+                candidates.Insert(0, $"{run.Branch}-attempt-{n}");
+            }
+
+            candidates.Add(run.Branch);
+            foreach (var branch in candidates)
+            {
+                string html;
+                try
+                {
+                    var commit = await p._git.TryGetCommitAsync(branch, ct).ConfigureAwait(false);
+                    if (commit is null)
+                    {
+                        continue;
+                    }
+
+                    html = await p._git.ReadFileAtAsync(commit, path, ct).ConfigureAwait(false);
+                }
+                catch (GitException)
+                {
+                    continue;
+                }
+
+                if (SpecMockup.Check(html) is not null)
+                {
+                    continue;
+                }
+
+                var file = Path.Combine(run.Worktree, path.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                await File.WriteAllTextAsync(file, html, ct).ConfigureAwait(false);
+                await p._git.CommitAllAsync(run.Worktree, CommitMessages.Mockup(p._config.CommitStyle, run.Item), ct).ConfigureAwait(false);
+                p.Write($"{run.Id}: the mockup {path} was taken back from {branch}");
+                return true;
+            }
+
+            return false;
         }
 
         // The Spec agent may write only the mockup file; anything else it changed is put back and fails the step.

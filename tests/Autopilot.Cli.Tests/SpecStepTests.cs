@@ -194,4 +194,37 @@ public sealed class SpecStepTests
         var spec = runner.Requests.Single(r => r.Role == AgentRole.Spec);
         Assert.Equal(["docs/design/task-001-mockup.html"], spec.WritablePaths);
     }
+
+    private const string NamedBody = "Make it clear.\n\n## Spec\n\n### Mockup\n\ndocs/design/task-001-mockup.html\n";
+
+    [Fact]
+    public async Task A_spec_that_names_the_mockup_gets_it_back_from_an_earlier_attempt_branch()
+    {
+        using var repo = await ProjectAsync("Redesign the update banner", NamedBody);
+        await repo.GitAsync("checkout", "-q", "-b", "autopilot/001-attempt-1");
+        repo.Write("docs/design/task-001-mockup.html", Mockup);
+        await repo.GitAsync("add", "docs");
+        await repo.GitAsync("commit", "-q", "-m", "mockup");
+        await repo.GitAsync("checkout", "-q", "main");
+        var runner = Runner();
+
+        var summary = await Pipeline(repo, runner).RunAsync(limit: null, CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, Assert.Single(summary.Implemented).Outcome);
+        Assert.DoesNotContain(runner.Requests, r => r.Role == AgentRole.Spec);
+        Assert.Contains("docs/design/task-001-mockup.html", await repo.GitAsync("diff", "--name-only", "main", "autopilot/001"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_spec_that_names_a_mockup_no_branch_has_runs_the_spec_step_again()
+    {
+        using var repo = await ProjectAsync("Redesign the update banner", NamedBody);
+        var runner = Runner();
+
+        var summary = await Pipeline(repo, runner).RunAsync(limit: null, CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, Assert.Single(summary.Implemented).Outcome);
+        Assert.Contains(runner.Requests, r => r.Role == AgentRole.Spec);
+        Assert.Contains("docs/design/task-001-mockup.html", await repo.GitAsync("diff", "--name-only", "main", "autopilot/001"), StringComparison.Ordinal);
+    }
 }
