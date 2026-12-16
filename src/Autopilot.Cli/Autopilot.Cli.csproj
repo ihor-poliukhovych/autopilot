@@ -25,10 +25,12 @@
     <RepositoryUrl>https://github.com/ihor-poliukhovych/autopilot</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
 
   <ItemGroup>
     <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <!-- The native libraries of SQLite and libgit2 come with every platform they support (mobile, 32-bit, PowerPC, ...),
