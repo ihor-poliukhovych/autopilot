@@ -36,54 +36,47 @@ public sealed class TaskRunLock(Workspace.Workspace workspace, Func<int, bool>? 
 
     public IDisposable Acquire(string projectKey, string workItemId, string owner, bool reentrant = true)
     {
-        using var connection = workspace.Open();
-        Db.Execute(connection, "BEGIN IMMEDIATE");
-        try
+        var token = LockLease.NewToken();
+        using (var connection = workspace.Open())
         {
-            var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1)),
-                "SELECT pid, owner FROM task_locks WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
-            // A holder whose process lives on but whose pool stopped beating is dead too (the process id was reused).
-            if (held.Count > 0 && (!reentrant || held[0].Pid != _pid()) && _isAlive(held[0].Pid)
-                && !PoolStateStore.IsSilent(connection, projectKey, held[0].Pid, _clock.GetUtcNow(), _staleAfter))
+            Db.Execute(connection, "BEGIN IMMEDIATE");
+            try
             {
-                throw new TaskLockHeldException(projectKey, workItemId, held[0].Pid, held[0].Owner);
+                var now = _clock.GetUtcNow();
+                var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1), Expires: Db.StringOrNull(r, 2)),
+                    "SELECT pid, owner, expires_at FROM task_locks WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+                // A lease that ran out is dead even when its process id is alive again; an old row without a lease is dead when its pool stopped beating.
+                if (held.Count > 0 && (!reentrant || held[0].Pid != _pid())
+                    && LockLease.IsLive(connection, projectKey, held[0].Pid, held[0].Expires, now, _isAlive, _staleAfter))
+                {
+                    throw new TaskLockHeldException(projectKey, workItemId, held[0].Pid, held[0].Owner);
+                }
+
+                Db.Execute(connection, "DELETE FROM task_locks WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+                Db.Execute(connection, "INSERT INTO task_locks (project_key, work_item_id, pid, owner, acquired_at, token, expires_at) VALUES ($k, $i, $p, $o, $t, $tok, $e)",
+                    ("$k", projectKey), ("$i", workItemId), ("$p", _pid()), ("$o", owner), ("$t", Db.Stamp(now)), ("$tok", token), ("$e", Db.Stamp(now + _staleAfter)));
+                Db.Execute(connection, "COMMIT");
             }
-
-            Db.Execute(connection, "DELETE FROM task_locks WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
-            Db.Execute(connection, "INSERT INTO task_locks (project_key, work_item_id, pid, owner, acquired_at) VALUES ($k, $i, $p, $o, $t)",
-                ("$k", projectKey), ("$i", workItemId), ("$p", _pid()), ("$o", owner), ("$t", Db.Stamp(_clock.GetUtcNow())));
-            Db.Execute(connection, "COMMIT");
-        }
-        catch
-        {
-            Db.Execute(connection, "ROLLBACK");
-            throw;
+            catch
+            {
+                Db.Execute(connection, "ROLLBACK");
+                throw;
+            }
         }
 
-        return new Handle(workspace, projectKey, workItemId, _pid());
+        return new LockLease.Handle(workspace, _clock, _staleAfter,
+            "UPDATE task_locks SET expires_at = $e WHERE project_key = $k AND work_item_id = $i AND token = $t",
+            "DELETE FROM task_locks WHERE project_key = $k AND work_item_id = $i AND token = $t",
+            [("$k", projectKey), ("$i", workItemId)], token);
     }
 
     /// <summary>The live holder of a task's lock, or null.</summary>
     public (int Pid, string Owner)? Holder(string projectKey, string workItemId)
     {
         using var connection = workspace.Open();
-        var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1)),
-            "SELECT pid, owner FROM task_locks WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
-        return held.Count > 0 && _isAlive(held[0].Pid) && !PoolStateStore.IsSilent(connection, projectKey, held[0].Pid, _clock.GetUtcNow(), _staleAfter) ? held[0] : null;
-    }
-
-    private sealed class Handle(Workspace.Workspace workspace, string projectKey, string workItemId, int pid) : IDisposable
-    {
-        private int _released;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _released, 1) == 0)
-            {
-                using var connection = workspace.Open();
-                Db.Execute(connection, "DELETE FROM task_locks WHERE project_key = $k AND work_item_id = $i AND pid = $p",
-                    ("$k", projectKey), ("$i", workItemId), ("$p", pid));
-            }
-        }
+        var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1), Expires: Db.StringOrNull(r, 2)),
+            "SELECT pid, owner, expires_at FROM task_locks WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
+        return held.Count > 0 && LockLease.IsLive(connection, projectKey, held[0].Pid, held[0].Expires, _clock.GetUtcNow(), _isAlive, _staleAfter)
+            ? (held[0].Pid, held[0].Owner) : null;
     }
 }

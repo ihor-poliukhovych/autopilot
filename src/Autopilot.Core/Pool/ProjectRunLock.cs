@@ -23,40 +23,49 @@ public sealed class ProjectRunLock(Workspace.Workspace workspace, Func<int, bool
     /// <summary>Takes the lock or throws <see cref="RunLockHeldException"/>. Dispose the result to release it.</summary>
     public IDisposable Acquire(string projectKey, string owner)
     {
-        using var connection = workspace.Open();
-        Db.Execute(connection, "BEGIN IMMEDIATE");
-        try
+        var token = LockLease.NewToken();
+        using (var connection = workspace.Open())
         {
-            var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1)),
-                "SELECT pid, owner FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-            // A holder whose process lives on but whose pool stopped beating is dead too (the process id was reused).
-            if (held.Count > 0 && held[0].Pid != _pid() && _isAlive(held[0].Pid)
-                && !PoolStateStore.IsSilent(connection, projectKey, held[0].Pid, _clock.GetUtcNow(), _staleAfter))
+            Db.Execute(connection, "BEGIN IMMEDIATE");
+            try
             {
-                throw new RunLockHeldException(projectKey, held[0].Pid, held[0].Owner);
+                var now = _clock.GetUtcNow();
+                var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1), Expires: Db.StringOrNull(r, 2)),
+                    "SELECT pid, owner, expires_at FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+                // A lease that ran out is dead even when its process id is alive again; an old row without a lease is dead when its pool stopped beating.
+                if (held.Count > 0 && held[0].Pid != _pid()
+                    && LockLease.IsLive(connection, projectKey, held[0].Pid, held[0].Expires, now, _isAlive, _staleAfter))
+                {
+                    throw new RunLockHeldException(projectKey, held[0].Pid, held[0].Owner);
+                }
+
+                Db.Execute(connection, "DELETE FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+                Db.Execute(connection, "INSERT INTO project_locks (project_key, pid, owner, acquired_at, token, expires_at) VALUES ($k, $p, $o, $t, $tok, $e)",
+                    ("$k", projectKey), ("$p", _pid()), ("$o", owner), ("$t", Db.Stamp(now)), ("$tok", token), ("$e", Db.Stamp(now + _staleAfter)));
+                Db.Execute(connection, "COMMIT");
             }
-
-            Db.Execute(connection, "DELETE FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-            Db.Execute(connection, "INSERT INTO project_locks (project_key, pid, owner, acquired_at) VALUES ($k, $p, $o, $t)",
-                ("$k", projectKey), ("$p", _pid()), ("$o", owner), ("$t", Db.Stamp(_clock.GetUtcNow())));
-            Db.Execute(connection, "COMMIT");
-        }
-        catch
-        {
-            Db.Execute(connection, "ROLLBACK");
-            throw;
+            catch
+            {
+                Db.Execute(connection, "ROLLBACK");
+                throw;
+            }
         }
 
-        return new Handle(this, projectKey, _pid());
+        // Jobs and CLI runs never beat; the handle renews the lease on its own timer.
+        return new LockLease.Handle(workspace, _clock, _staleAfter,
+            "UPDATE project_locks SET expires_at = $e WHERE project_key = $k AND token = $t",
+            "DELETE FROM project_locks WHERE project_key = $k AND token = $t",
+            [("$k", projectKey)], token);
     }
 
     /// <summary>The live holder of the project's lock, or null when there is none or it is stale.</summary>
     public (int Pid, string Owner)? Holder(string projectKey)
     {
         using var connection = workspace.Open();
-        var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1)),
-            "SELECT pid, owner FROM project_locks WHERE project_key = $k", ("$k", projectKey));
-        return held.Count > 0 && _isAlive(held[0].Pid) && !PoolStateStore.IsSilent(connection, projectKey, held[0].Pid, _clock.GetUtcNow(), _staleAfter) ? held[0] : null;
+        var held = Db.Query(connection, r => (Pid: r.GetInt32(0), Owner: r.GetString(1), Expires: Db.StringOrNull(r, 2)),
+            "SELECT pid, owner, expires_at FROM project_locks WHERE project_key = $k", ("$k", projectKey));
+        return held.Count > 0 && LockLease.IsLive(connection, projectKey, held[0].Pid, held[0].Expires, _clock.GetUtcNow(), _isAlive, _staleAfter)
+            ? (held[0].Pid, held[0].Owner) : null;
     }
 
     /// <summary>Removes the project's lock when the given process holds it (used when that process is cancelled).</summary>
@@ -83,24 +92,4 @@ public sealed class ProjectRunLock(Workspace.Workspace workspace, Func<int, bool
         }
     }
 
-    private sealed class Handle(ProjectRunLock owner, string key, int pid) : IDisposable
-    {
-        private int _released;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _released, 1) == 0)
-            {
-                try
-                {
-                    owner.ReleaseIfHeldBy(key, pid);
-                }
-                catch (Microsoft.Data.Sqlite.SqliteException e) when (e.SqliteErrorCode is 5 or 6)
-                {
-                    // The database stayed busy past the wait: the run has already reported it. The lock row goes stale
-                    // with the process and is taken over by the next run, so a throwing Dispose must not hide the result.
-                }
-            }
-        }
-    }
 }

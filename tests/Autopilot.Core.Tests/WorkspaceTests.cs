@@ -94,7 +94,7 @@ public sealed class WorkspaceTests : IDisposable
     /// <summary>Takes migration 006 back out, so a test can start from a database that stopped before it.</summary>
     private const string Undo006 =
         "DROP TABLE pool_decisions; DROP TABLE pool_parked; DROP TABLE pool_status; DROP TABLE pool_pause; "
-        + "DROP TABLE pool_agent_runs; DROP TABLE task_locks; DROP TABLE pool_integration; DROP TABLE pool_integration_merges; "
+        + "DROP TABLE pool_agent_runs; DROP TABLE task_locks; ALTER TABLE project_locks DROP COLUMN token; ALTER TABLE project_locks DROP COLUMN expires_at; DROP TABLE pool_integration; DROP TABLE pool_integration_merges; "
         + "ALTER TABLE schedules DROP COLUMN start_date; ALTER TABLE schedules DROP COLUMN repeat; ALTER TABLE schedules DROP COLUMN until_time; "
         + "ALTER TABLE schedules DROP COLUMN unattended; ALTER TABLE schedules DROP COLUMN last_started_at; "
         + "ALTER TABLE tasks DROP COLUMN parent_number; "
