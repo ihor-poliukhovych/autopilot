@@ -54,3 +54,19 @@ An attempt that dies without ending (a killed process) leaves its run in a non-t
 
 Keep deriving state from files and branches and fix each page: that is the cause of the disagreement. Add a second, pool
 only run table: it would leave `RunStateMachine` unused and split the model in two.
+
+## Amendment (slice 4 of #603): early exits, park and stop
+
+- A park ends the attempt as `Parked` and `ended_reason` is the park code (`ParkCode`); the message is a note on the move.
+  A person's retry, or the re-check putting the task back, starts the next attempt as a new run.
+- Pause now, Ctrl+C, a budget end and an infrastructure pause end the attempt as `Stopped`. Stopped by a person is not
+  failed, so the next pick continues that run when its checkpoint was made for the task's present text (the text hash
+  matches); the run goes back to the state it was stopped in (`PipelineRunStore.Resume`, the one move out of a terminal
+  state, logged as an event). When the checkpoint is missing or the text changed, a new run starts and the stopped one
+  stays as history.
+- The early exits read the stored run first. `FinishedEarlierAsync` runs only for a run that can have reached the merge,
+  and the merge-only pass (`GatedEarlierAsync`) only for a run waiting to merge, stopped, or parked with the
+  merge-waiting code. Their evidence (checkpoint, gated head, branches) is the payload they return. A task with no run
+  row keeps every file and branch check. `IntegratedAsync` stays a check of git, since only the branch knows what it holds.
+  The checkpoint of a run that is done is discarded.
+- Failure counting (`pool_task_failures`) stays as it is.

@@ -33,33 +33,49 @@ public sealed partial class PoolRunner
         _ => RunState.Parked,
     };
 
+    // The park code of the attempt each task ended with, by task id: the run's end reason (ADR 0202).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ParkCode> _parkCodes = new(StringComparer.Ordinal);
+
+    /// <summary>What the stored runs said about the task when the attempt began: the state the loop starts from, and the run before it.</summary>
+    private readonly record struct TaskRunStart(RunState? State, PipelineRun? Prior);
+
     // Called with the task lock held. A run of the task that did not end (a pool that died in the middle of a step leaves
-    // one) is continued: the loop of steps starts from its stored state. Otherwise the run of this attempt starts in Created.
-    // Returns the state the loop starts from, or null when no run is kept.
-    private RunState? BeginTaskRun(string id)
+    // one) is continued: the loop of steps starts from its stored state. So is a run a person stopped (pause now, Ctrl+C),
+    // when its checkpoint was made for the task's present text (ADR 0202, amendment). Otherwise the run of this attempt
+    // starts in Created. State is null when no run is kept; Prior is the newest run before this attempt (null: no run row).
+    private async Task<TaskRunStart> BeginTaskRunAsync(string id, CancellationToken ct)
     {
         if (_options.TaskRuns is not { } store)
         {
-            return null;
+            return new(null, null);
         }
 
         try
         {
             var at = _options.Clock.GetUtcNow();
-            if (store.Current(id) is { } open && !RunStateMachine.EndsAttempt(open.State))
+            var prior = store.Current(id);
+            if (prior is { } open && !RunStateMachine.EndsAttempt(open.State))
             {
                 _taskRuns[id] = open.Id;
                 store.Annotate(open.Id, at, $"Continued after a restart in state {open.State}.");
-                return open.State;
+                return new(open.State, open);
+            }
+
+            if (prior is { State: RunState.Stopped } stopped && _options.Tasks is { } tasks
+                && await tasks.CheckpointMatchesTaskAsync(id, ct).ConfigureAwait(false)
+                && store.Resume(stopped.Id, at) is { } resumed)
+            {
+                _taskRuns[id] = resumed.Id;
+                return new(resumed.State, resumed);
             }
 
             _taskRuns[id] = store.CreateForAttempt(id, CurrentRunId, at).Id;
-            return RunState.Created;
+            return new(RunState.Created, prior);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _taskRuns.TryRemove(id, out _);
-            return null;
+            return new(null, null);
         }
     }
 
@@ -108,7 +124,7 @@ public sealed partial class PoolRunner
     }
 
     // One exit: every way the attempt can end passes here, with the state it ends in and a short reason.
-    private void EndTaskRun(string id, RunState end, string? reason)
+    private void EndTaskRun(string id, RunState end, string? reason, string? note = null)
     {
         if (_options.TaskRuns is not { } store || !_taskRuns.TryRemove(id, out var runId))
         {
@@ -126,7 +142,7 @@ public sealed partial class PoolRunner
 
             if (RunStateMachine.CanMove(current.Value, end))
             {
-                store.Transition(runId, end, at, null, Shorten(reason));
+                store.Transition(runId, end, at, Shorten(note), Shorten(reason));
             }
             else
             {
@@ -148,7 +164,17 @@ public sealed partial class PoolRunner
         try
         {
             var processed = await WorkOnceCoreAsync(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, ct).ConfigureAwait(false);
-            EndTaskRun(id, EndStateOfBucket(processed.Bucket), processed.Message ?? processed.StopBecause ?? processed.Bucket);
+            var text = processed.Message ?? processed.StopBecause ?? processed.Bucket;
+            // A park ends the attempt with its park code as the reason (ADR 0202); the message stays as a note.
+            if (processed.Bucket == BucketParked && _parkCodes.TryRemove(id, out var code))
+            {
+                EndTaskRun(id, RunState.Parked, code.ToString(), text);
+            }
+            else
+            {
+                EndTaskRun(id, EndStateOfBucket(processed.Bucket), text);
+            }
+
             return processed;
         }
         catch (OperationCanceledException)
@@ -158,7 +184,7 @@ public sealed partial class PoolRunner
         }
         catch (Exception ex)
         {
-            EndTaskRun(id, RunState.Parked, $"Interrupted: {ex.GetType().Name}: {ex.Message}");
+            EndTaskRun(id, RunState.Parked, nameof(ParkCode.Interrupted), $"Interrupted: {ex.GetType().Name}: {ex.Message}");
             throw;
         }
     }

@@ -29,12 +29,14 @@ public sealed partial class PoolRunner
             }
 
             // A restart continues the stored run of the task that did not end (ADR 0202); otherwise the attempt starts a new one.
-            var resumed = BeginTaskRun(id);
+            _parkCodes.TryRemove(id, out _);
+            var begun = await BeginTaskRunAsync(id, ct).ConfigureAwait(false);
             var config = _options.Config();
             var master = unattended && config.Master.Enabled ? _options.Master : null;
             var c = new TaskRunContext(id, unattended, reserve, decisions, bugs, cleanedUp, decisionLimit, record, aheadWait, config, master, ct)
             {
-                State = resumed ?? RunState.Created,
+                State = begun.State ?? RunState.Created,
+                Prior = begun.Prior,
             };
 
             if (await StartAsync(c).ConfigureAwait(false) is { } early)
@@ -88,15 +90,20 @@ public sealed partial class PoolRunner
     // Null when the loop starts; c.State says where.
     private async Task<Processed?> StartAsync(TaskRunContext c)
     {
-        // A run that was stopped after its merge left nothing to do.
-        if (_options.Tasks is { } earlier && await earlier.FinishedEarlierAsync(c.Id, c.Ct).ConfigureAwait(false) is { } finishedEarlier)
+        // ADR 0202: the stored run says first which checks can apply; the files and branches are the evidence and the payload.
+        // A task with no run row (a run from before the model) keeps every check.
+        var prior = c.Prior?.State;
+
+        // A run that was stopped after its merge left nothing to do. A run that never reached the merge cannot have merged.
+        if (MayHaveMerged(prior) && _options.Tasks is { } earlier && await earlier.FinishedEarlierAsync(c.Id, c.Ct).ConfigureAwait(false) is { } finishedEarlier)
         {
             _options.State?.ClearFailures(c.Id);
             return new Processed(BucketDone, finishedEarlier, null, false);
         }
 
         // Task 861: the integration branch already holds the task's work (a master decision, a budget end or a person
-        // queued it again). An agent would have nothing to do, so none runs: no triage, implementer or gate.
+        // queued it again). An agent would have nothing to do, so none runs: no triage, implementer or gate. The branch
+        // content is a fact the run cannot know, so this check reads git whatever the run says.
         if (_options.Tasks is { } merging && await merging.IntegratedAsync(c.Id, c.Ct).ConfigureAwait(false) is { } integrated)
         {
             _options.State?.ClearFailures(c.Id);
@@ -105,9 +112,16 @@ public sealed partial class PoolRunner
             return new Processed(BucketDone, integrated, null, false, integrated.Message);
         }
 
+        // A run that is done keeps no checkpoint for a later run to read.
+        if (prior == RunState.Done && _options.Tasks is { } finished)
+        {
+            await finished.DiscardCheckpointAsync(c.Id, c.Ct).ConfigureAwait(false);
+        }
+
         // ADR 0051: a run whose change passed the gate and was published, but whose merge found the integration branch
         // checked out in a person's folder. Only the merge is left: its branch is kept, and no agent and no budget is used.
-        var gatedEarlier = _options.Tasks is { } waitingTasks ? await waitingTasks.GatedEarlierAsync(c.Id, c.Ct).ConfigureAwait(false) : null;
+        // The run says whether such a change can wait: it was waiting to merge, or parked with the merge-waiting code.
+        var gatedEarlier = MayWaitToMerge(c.Prior) && _options.Tasks is { } waitingTasks ? await waitingTasks.GatedEarlierAsync(c.Id, c.Ct).ConfigureAwait(false) : null;
         if (gatedEarlier is { } gated)
         {
             // Straight to the merge step: implement, review and gate are not run again and no run is reserved.
@@ -157,4 +171,20 @@ public sealed partial class PoolRunner
 
         return null;
     }
+
+    // A run that never reached the merge cannot have merged: only its end states and the merge steps keep the check.
+    private static bool MayHaveMerged(RunState? prior) =>
+        prior is null or RunState.Approving or RunState.WaitingToMerge or RunState.Merging
+            or RunState.Parked or RunState.Stopped or RunState.Done;
+
+    // The merge-only pass: a run waiting to merge, a run parked with the merge-waiting code (ADR 0051), or a run that was
+    // stopped. A park that has another code, or a run in an earlier step, has no gated change that waits.
+    private static bool MayWaitToMerge(PipelineRun? prior) => prior is null || prior.State switch
+    {
+        RunState.WaitingToMerge or RunState.Merging or RunState.Stopped => true,
+        RunState.Parked => prior.EndedReason is not { } reason
+            || reason == nameof(ParkCode.MergeWaiting)
+            || !Enum.TryParse<ParkCode>(reason, out _),
+        _ => false,
+    };
 }

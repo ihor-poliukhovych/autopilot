@@ -256,4 +256,32 @@ public sealed class PipelineRunStoreTests : IDisposable
         Assert.Equal(2, _store.Events(a.Id).Count);
         Assert.Single(_store.Events(b.Id));
     }
+
+    [Fact]
+    public void A_stopped_run_resumes_in_the_state_it_was_stopped_in()
+    {
+        var run = _store.CreateForAttempt("1", "p", T0);
+        _store.Transition(run.Id, RunState.Triaging, T0.AddMinutes(1));
+        _store.Transition(run.Id, RunState.Triaged, T0.AddMinutes(2));
+        _store.Transition(run.Id, RunState.Building, T0.AddMinutes(3));
+        _store.Transition(run.Id, RunState.Stopped, T0.AddMinutes(4), null, "cancelled");
+
+        var back = _store.Resume(run.Id, T0.AddMinutes(5));
+
+        Assert.NotNull(back);
+        Assert.Equal(RunState.Building, back.State);
+        Assert.Null(back.EndedReason);
+        Assert.Equal(RunState.Building, _store.Get(run.Id)!.State);
+        Assert.Equal((RunState.Stopped, RunState.Building), (_store.Events(run.Id)[^1].FromState!.Value, _store.Events(run.Id)[^1].ToState));
+    }
+
+    [Fact]
+    public void Only_a_stopped_run_resumes()
+    {
+        var run = _store.CreateForAttempt("1", "p", T0);
+        Assert.Null(_store.Resume(run.Id, T0));
+        _store.Transition(run.Id, RunState.Parked, T0.AddMinutes(1));
+        Assert.Null(_store.Resume(run.Id, T0.AddMinutes(2)));
+        Assert.Null(_store.Resume("nope", T0));
+    }
 }

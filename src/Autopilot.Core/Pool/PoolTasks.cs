@@ -139,6 +139,15 @@ public interface IPoolTasks
     /// </summary>
     Task<Pipeline.ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
+    /// <summary>
+    /// ADR 0202: whether the run folder holds a checkpoint made for the task's current text. A run that was stopped (pause
+    /// now, Ctrl+C) is continued by the next pick only when this is true; otherwise a new run starts.
+    /// </summary>
+    Task<bool> CheckpointMatchesTaskAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>ADR 0202: removes the checkpoint and the gated record of a run that ended for good (done), so no later run reads them.</summary>
+    Task DiscardCheckpointAsync(string workItemId, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>Why the task failed, as code reads it from the run folder and git. Null when it cannot be told.</summary>
     Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) => Task.FromResult<ParkEvidence?>(null);
 
