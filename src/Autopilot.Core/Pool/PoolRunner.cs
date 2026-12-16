@@ -86,20 +86,20 @@ public sealed partial class PoolRunner(
     // ParkedRoot: it waits for a parked root the re-check may still put back.
     private readonly record struct DependencyHold(string Text, string? Root, bool ParkedRoot);
 
-    private sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null, bool Paused = false);
+    internal sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null, bool Paused = false);
 
-    private const string BucketDone = "done";
-    private const string BucketReport = "report-ready";
-    private const string BucketRejected = "rejected";
-    private const string BucketNeedsHuman = "needs-human";
-    private const string BucketParked = "parked";
+    internal const string BucketDone = "done";
+    internal const string BucketReport = "report-ready";
+    internal const string BucketRejected = "rejected";
+    internal const string BucketNeedsHuman = "needs-human";
+    internal const string BucketParked = "parked";
 
     /// <summary>How often the master is asked about one task signal when it has no room or gives no answer.</summary>
     private const int MaxSignalTries = 3;
-    private const string BucketStopped = "stopped";
-    private const string BucketSkipped = "skipped";
+    internal const string BucketStopped = "stopped";
+    internal const string BucketSkipped = "skipped";
     // Task 747: the master's decision limit holds the task; it stays queued and waits for the window, it is not parked.
-    private const string BucketHeld = "held";
+    internal const string BucketHeld = "held";
 
     /// <param name="limit">At most this many items are tried; the rest are listed as not reached.</param>
     /// <param name="reportFolder">Where <c>POOL-REPORT.md</c> is written (the project's workspace folder).</param>

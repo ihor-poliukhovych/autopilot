@@ -83,3 +83,12 @@ only run table: it would leave `RunStateMachine` unused and split the model in t
 - The fallbacks stay: a task with no run row (all its work was done before the run model) and a run that ended its attempt
   as done, parked, needs a person or built keep the state derived from files, branches and tracker facts, and each has a test.
   `IntegratedAsync` stays a check of git.
+
+## Amendment (#695): the Runs step classes are gone
+
+The unused `Runs/TriageReadStep`, `TriageDecideStep`, `TriageCommentStep`, `BuildBranchStep` and `BuildBugRedTestStep` were
+deleted with their tests. The step handlers in `src/Autopilot.Core/Pool/Steps/` are the one implementation of a step; they
+are internal types (`PoolRunner.ResearchStep`, `TriageStep`, `BuildStep`, `MergeStep`) with a unit test each. The old
+classes' own rules were never used by the pool and are not carried over: the hold tags (`on-hold`, `blocked`) are read
+where the pool already reads them, and the red test for a bug stays the pipeline's `RedTestStep`.
+
