@@ -101,6 +101,110 @@ public sealed class PoolSlotStopTests : IDisposable
         Assert.Empty(_state.TakeSlotStops());
     }
 
+    /// <summary>A containment backend that records what the pool asks of it, so no real process is needed.</summary>
+    private sealed class FakeBackend : Autopilot.Core.Process.IContainmentBackend
+    {
+        public List<string> Calls { get; } = [];
+
+        public HashSet<long> Alive { get; } = [];
+
+        public void Prepare(System.Diagnostics.ProcessStartInfo info) => Calls.Add("prepare");
+
+        public long? GroupToReturn { get; set; }
+
+        public long? Attach(System.Diagnostics.Process process) => GroupToReturn;
+
+        public void KillAll(IReadOnlyCollection<long> groups) => Calls.Add("killall");
+
+        public bool KillGroup(long group)
+        {
+            Calls.Add("kill " + group);
+            return Alive.Remove(group);
+        }
+
+        public void Close() => Calls.Add("close");
+    }
+
+    [Fact]
+    public async Task A_run_puts_the_triage_the_agent_and_the_gate_in_one_containment_and_ends_it_with_the_run()
+    {
+        _pool.Add("1");
+        var tasks = new FakeTasks();
+        tasks.Untriaged.Add("1");
+        var seen = new System.Collections.Concurrent.ConcurrentBag<Autopilot.Core.Process.ProcessContainment?>();
+        tasks.Retriage = _ =>
+        {
+            seen.Add(Autopilot.Core.Process.ProcessContainment.Current);
+            return new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+        };
+        var backend = new FakeBackend();
+
+        var result = await new PoolRunner(_pool, new RunStore(_workspace, "demo"), new ProjectRunLock(_workspace, _ => false), "demo",
+            (id, _) =>
+            {
+                seen.Add(Autopilot.Core.Process.ProcessContainment.Current);
+                return Task.FromResult(new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id));
+            },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Unattended = true, Concurrency = 1 },
+                Tasks = tasks,
+                State = _state,
+                TaskLock = new TaskRunLock(_workspace, _ => false),
+                Clock = _clock,
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                ContainmentBackend = backend,
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+
+        Assert.Single(result.Done);
+        Assert.True(seen.Count >= 2, "the triage and the agent both ran");
+        var containment = Assert.IsType<Autopilot.Core.Process.ProcessContainment>(seen.First());
+        Assert.All(seen, c => Assert.Same(containment, c));
+        Assert.Equal(["killall", "close"], backend.Calls);
+    }
+
+    [Fact]
+    public void The_next_start_ends_the_recorded_groups_of_a_dead_run_by_id_and_skips_a_live_run()
+    {
+        var folder = Path.Combine(_temp, "containment");
+        Directory.CreateDirectory(folder);
+        File.WriteAllLines(Path.Combine(folder, "run-100.txt"), ["owner 100 5", "4001", "4002"]);
+        File.WriteAllLines(Path.Combine(folder, "run-200.txt"), ["owner 200 6", "5001"]);
+        var backend = new FakeBackend { Alive = { 4001 } }; // 4002 ended on its own
+
+        var ended = Autopilot.Core.Process.ProcessContainment.SweepDead(folder, backend, (pid, _) => pid == 200);
+
+        Assert.Equal(1, ended);
+        Assert.Equal(["kill 4001", "kill 4002"], backend.Calls);
+        Assert.False(File.Exists(Path.Combine(folder, "run-100.txt")));
+        Assert.True(File.Exists(Path.Combine(folder, "run-200.txt")));
+    }
+
+    [Fact]
+    public void A_group_is_ended_and_forgotten_when_its_process_has_ended_so_a_reused_id_is_never_killed_later()
+    {
+        var folder = Path.Combine(_temp, "containment-release");
+        var backend = new FakeBackend { GroupToReturn = 4001 };
+        using var self = System.Diagnostics.Process.GetCurrentProcess();
+        var containment = new Autopilot.Core.Process.ProcessContainment(backend, folder);
+
+        var lease = containment.Attach(self);
+        backend.GroupToReturn = 4002;
+        var running = containment.Attach(self);
+        Assert.Equal(["4001", "4002"], File.ReadAllLines(Directory.GetFiles(folder).Single()).Skip(1));
+
+        lease.Dispose();
+        lease.Dispose(); // a second release does nothing
+
+        Assert.Equal(["kill 4001"], backend.Calls);
+        Assert.Equal(["4002"], File.ReadAllLines(Directory.GetFiles(folder).Single()).Skip(1));
+
+        containment.KillAll();
+        Assert.Equal(["kill 4001", "killall"], backend.Calls);
+        running.Dispose();
+        containment.Dispose();
+    }
+
     [Fact]
     public void A_stop_is_asked_only_for_a_task_that_runs_in_a_slot()
     {
