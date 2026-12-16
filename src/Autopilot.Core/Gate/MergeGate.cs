@@ -424,6 +424,12 @@ public static class MergeGate
         List<FailedTestDetail> entries = names is not null
             ? [.. names.Select(n => details.FirstOrDefault(d => string.Equals(d.Name, n, StringComparison.Ordinal)) ?? new FailedTestDetail(n, string.Empty))]
             : [.. details.Where(d => !tests.FlakyTests.Contains(d.Name, StringComparer.Ordinal))];
+        if (entries.Count == 0 && names is null)
+        {
+            // The reports gave no details (issue 686), but the gate log names the tests that failed again.
+            entries = [.. NamesFromLog(tests.Log).Select(n => new FailedTestDetail(n, string.Empty))];
+        }
+
         if (entries.Count == 0)
         {
             return null;
@@ -432,6 +438,49 @@ public static class MergeGate
         var shown = entries.Take(MaxNamesInMessage).Select(e => e.Message.Length > 0 ? $"{e.Name} ({e.Message})" : e.Name);
         var text = string.Join(entries.Any(e => e.Message.Length > 0) ? "; " : ", ", shown);
         return entries.Count > MaxNamesInMessage ? $"{text} and {entries.Count - MaxNamesInMessage} more" : text;
+    }
+
+    /// <summary>
+    /// The tests the gate log of the branch's run says failed again and stand (the rerun line of gate-head), split at the commas
+    /// outside brackets so a theory case with arguments stays whole. Empty when the log has no such line.
+    /// </summary>
+    public static IReadOnlyList<string> NamesFromLog(string? log)
+    {
+        const string Marker = "failed tests failed again: the failure stands: ";
+        foreach (var line in (log ?? string.Empty).Split('\n'))
+        {
+            var trimmed = line.TrimEnd('\r', ' ');
+            if (!trimmed.StartsWith("== gate-head:", StringComparison.Ordinal) || trimmed.IndexOf(Marker, StringComparison.Ordinal) is not (>= 0 and var at))
+            {
+                continue;
+            }
+
+            var list = trimmed[(at + Marker.Length)..].TrimEnd('.');
+            var result = new List<string>();
+            var depth = 0;
+            var start = 0;
+            for (var i = 0; i < list.Length; i++)
+            {
+                if (list[i] is '(' or '[')
+                {
+                    depth++;
+                }
+                else if (list[i] is ')' or ']')
+                {
+                    depth = Math.Max(0, depth - 1);
+                }
+                else if (list[i] == ',' && depth == 0)
+                {
+                    result.Add(list[start..i].Trim());
+                    start = i + 1;
+                }
+            }
+
+            result.Add(list[start..].Trim());
+            return [.. result.Where(n => n.Length > 0).Distinct(StringComparer.Ordinal)];
+        }
+
+        return [];
     }
 
     /// <summary>Null when no comparison can be made: no build, the failed names of a side are unknown, or the branch names none.</summary>

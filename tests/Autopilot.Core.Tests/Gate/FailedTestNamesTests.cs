@@ -133,4 +133,32 @@ public sealed class FailedTestNamesTests : IDisposable
         Assert.False(result.Value.Passed);
         Assert.Equal(["tests.pass"], result.Value.FailedRules);
     }
+
+    private const string TwoStepLog = "== gate-head: dotnet test\nHEAD OUTPUT: Migrations_count expected 4 but found 3\n-> exit code 1\n"
+        + "== gate-head: 2 test(s) failed; running them once more alone: dotnet test --filter x (rerun 1 of 1)\nRERUN OUTPUT\n"
+        + "== gate-head: the failed tests failed again: the failure stands: Db.Tests.Migrations_count, Db.Tests.Theory(1, 2).\n"
+        + "== gate-basetests (abc): dotnet build\nBASE OUTPUT error CS1061\n-> exit code 1\n";
+
+    [Fact]
+    public void Without_details_the_finding_names_the_tests_the_gate_log_says_failed_again()
+    {
+        var tests = new TestFacts(true, false, 10, 10, 0, TwoStepLog);
+
+        var message = Assert.Single(Decide(tests).Findings, f => f.RuleId == "tests.pass").Message;
+
+        Assert.Contains("Db.Tests.Migrations_count, Db.Tests.Theory(1, 2)", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_fix_round_text_names_the_tests_and_holds_the_head_output_not_the_base_tests_output()
+    {
+        var tests = new TestFacts(true, false, 10, 10, 0, TwoStepLog);
+
+        var text = GateFix.TestFailureOutput(tests, AutopilotPipeline.TailOf(GateFix.HeadOutput(tests)));
+
+        Assert.Contains("Db.Tests.Migrations_count", text, StringComparison.Ordinal);
+        Assert.Contains("HEAD OUTPUT", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("BASE OUTPUT", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("CS1061", text, StringComparison.Ordinal);
+    }
 }
