@@ -246,7 +246,14 @@ public sealed class IntegrationService(
             return null;
         }
 
-        var branch = CurrentBranch() ?? (IsReleaseScoped ? ReleaseBranchName(Release!, now) : string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
+        var branch = CurrentBranch();
+        if (branch is null)
+        {
+            // No stored branch (first run, or after "pool integration new"): a name that is already taken is an earlier
+            // branch this run must not continue, so it gets the first free "-2", "-3", ... (#706).
+            branch = await FreeNameAsync(IsReleaseScoped ? ReleaseBranchName(Release!, now) : string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim(), ct).ConfigureAwait(false);
+        }
+
         Guard(branch);
         LastCarry = IntegrationCarryReport.Empty;
         var created = false;
@@ -306,6 +313,20 @@ public sealed class IntegrationService(
         }
 
         return branch;
+    }
+
+    /// <summary>The name itself when no local branch and no remote-tracking branch has it, else the first free <c>name-2</c>, <c>name-3</c>, ...</summary>
+    private async Task<string> FreeNameAsync(string name, CancellationToken ct)
+    {
+        for (var n = 1; ; n++)
+        {
+            var candidate = n == 1 ? name : $"{name}-{n.ToString(CultureInfo.InvariantCulture)}";
+            if (!await git.BranchExistsAsync(candidate, ct).ConfigureAwait(false)
+                && await git.TryGetCommitAsync($"refs/remotes/{config.Remote}/{candidate}", ct).ConfigureAwait(false) is null)
+            {
+                return candidate;
+            }
+        }
     }
 
     /// <summary>The tasks recorded as merged into the stored project-level branch, with their merge commits. Needs no git or config.</summary>

@@ -544,6 +544,10 @@ With `integration.enabled` (the default) the pool does not send each task to the
    `integration/<date>-group-<id>` (the usual name plus `-group-<id>`); the summary shows the same name.
    If the project already has a stored integration branch, the group run uses it and the summary shows it.
    A whole-pool run keeps the usual name.
+   After `autopilot pool integration new` the next run always starts a fresh branch from the current base branch:
+   when the name is already taken by a branch, local or on the remote (for example the one of earlier today), it
+   gets the first free suffix, `integration/<date>-2`, `-3`, and so on. A run that continues the stored branch
+   keeps its name. The same holds for a fixed `integration.branch` and for a release branch.
 2. Task branches start from the integration branch, so a task can build on the one before it.
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
