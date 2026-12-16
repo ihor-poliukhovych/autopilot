@@ -384,13 +384,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     /// <summary>
     /// The cache key for a base result: SHA-256 over the tree (the files) of the base, the build and test
-    /// command lines and the tool version. Changing any of them gives a new key, so an old result is never
+    /// command lines (with the end-to-end marker, see TestKeyFor) and the tool version. Changing any of them gives a new key, so an old result is never
     /// reused for it. The tree, not the commit: a merge commit whose files equal a branch the gate already
     /// checked has the same key, so the next task's base is not built again.
     /// </summary>
     public static string BaseCacheKey(string tree, string buildCommand, string testCommand, string toolVersion)
     {
-        var text = string.Join("\n", "gate-base/v3", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
+        var text = string.Join("\n", "gate-base/v4", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
@@ -406,10 +406,16 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     private bool DiffDependent => IsDiffDependent(config.Commands.Test);
 
-    // An affected run counts only some projects, so the projects are part of the key.
-    private string TestKey(TestPlan? plan) =>
-        plan is { BuildOnly: true } ? config.Commands.Test + " #build-only"
-        : plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
+    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan);
+
+    /// <summary>
+    /// The test part of the cache key. An affected run counts only some projects, so the projects are part of it, and so is
+    /// whether end-to-end classes ran in it (ADR 0165): a base made with them has more tests than a branch made without.
+    /// </summary>
+    public static string TestKeyFor(string testCommand, TestPlan? plan) =>
+        plan is { BuildOnly: true } ? testCommand + " #build-only"
+        : plan is { IsAffected: true } ? testCommand + " #affected: " + string.Join(",", plan.TestProjects) + (plan.UnfilteredTestProjects.Count > 0 ? " #e2e" : "")
+        : testCommand;
 
     /// <summary>The base commit's facts: from the cache when a matching entry exists, otherwise built and tested.</summary>
     private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
