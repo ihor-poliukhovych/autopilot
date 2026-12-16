@@ -140,6 +140,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
     - `autopilot pool integration merge`: Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit)
     - `autopilot pool integration new`: Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch
     - `autopilot pool integration catch-up`: Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes
+    - `autopilot pool integration feedback`: Turn review comments from allow-listed authors and red checks on the final PR into Inbox tasks (off until pullRequests.feedback.enabled; ADR 0200)
 - `autopilot job`: Background implement jobs started with 'autopilot implement <id> --detach'
   - `autopilot job list`: List the jobs, newest first
   - `autopilot job show`: Show one job

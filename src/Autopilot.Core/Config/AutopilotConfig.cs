@@ -208,6 +208,9 @@ public sealed record AutopilotConfig
     /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
     public IntakeConfig Intake { get; init; } = new();
 
+    /// <summary>Fix rounds on the integration pull request from allow-listed review comments and red checks (ADR 0200). Off by default.</summary>
+    public PullRequestsConfig PullRequests { get; init; } = new();
+
     /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
     public SyncConfig Sync { get; init; } = new();
 

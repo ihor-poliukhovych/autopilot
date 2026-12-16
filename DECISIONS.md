@@ -1021,7 +1021,7 @@ Consequences: a run works in the folder the person works in, and nothing checks 
 this computer and its Claude Code sign-in. The import needs the repository's
 `.claude/autopilot-runs/automations.json`, which only Go-OPS has.
 
-## D-074 The pull request watcher only reports and asks, and it has hard stop rules (accepted, 2026-12-03)
+## D-074 The pull request watcher only reports and asks, and it has hard stop rules (superseded by ADR 0200 for the integration pull request, 2026-12-16)
 
 Context: task 212. After a pull request opens, Autopilot should follow replies, votes and checks, but never loop for ever and
 never let text from a pull request drive an agent that pushes. The owner chose option A on the task: report only.
@@ -1048,6 +1048,8 @@ request before `Resolved` and merge mode) stays open until merge mode is decided
 
 Rejected: fix rounds that push to the agent branch (untrusted text would drive a pushing agent), and a retry counter of the
 watcher's own.
+
+Superseded for the integration pull request by [ADR 0200](docs/adr/0200-the-integration-pull-request-can-start-fix-rounds-from-allow-listed-review-comments-and-red-checks.md): fix rounds from allow-listed review comments and red checks, off by default, with guards. The watcher itself stays report only.
 
 ## D-075 An agent runner declares what it can do, and a caller checks the flag (accepted, 2026-12-03)
 

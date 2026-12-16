@@ -5,6 +5,7 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
+using Autopilot.Core.PullRequests;
 using Autopilot.Core.Scheduling;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
@@ -827,6 +828,36 @@ internal static class PoolUnattendedCommands
             }
         });
         command.Subcommands.Add(catchUp);
+
+        var feedback = new Command("feedback", "Read the open final PR once and turn review comments from the authors in pullRequests.feedback.allowedAuthors, and red checks, into Inbox tasks (ADR 0200). Off until pullRequests.feedback.enabled is true. It never merges, approves or resolves anything.");
+        feedback.SetAction(async (parse, ct) =>
+        {
+            var target = options.Resolve(parse);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
+            var settings = ConfigLoader.Load(target.RepoRoot, target.DataFolder).PullRequests.Feedback;
+            if (!settings.Enabled)
+            {
+                await context.Out.WriteLineAsync("Pull request feedback is off (pullRequests.feedback.enabled is false).").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            if (target.LocalTasks is not { } local)
+            {
+                await context.Error.WriteLineAsync("This project keeps its tasks in a tracker, so pull request feedback does not apply.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            if (!PrFeedbackService.TryParsePullRequest(service.Info().FinalPrUrl, out var repository, out var number))
+            {
+                await context.Out.WriteLineAsync("There is no open GitHub final PR to read. Open it with \"pool integration pr\".").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            var report = await new PrFeedbackService(local, context.PrFeedbackGateway ?? new GhCliPrFeedbackGateway()).RunAsync(settings, repository, number, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(report.Summary).ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        command.Subcommands.Add(feedback);
         return command;
     }
 

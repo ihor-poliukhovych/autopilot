@@ -60,6 +60,7 @@ The pool loop does not check GitHub any more.
 - With the `gh` CLI you are signed in with, run through the process runner with the arguments passed as a list (`gh issue list --repo ... --json ...`).
 - If `gh` cannot be started, with the public REST API, for a public repository, with no token.
 - No token or secret is stored. The repository name and the labels are checked against a strict pattern before they reach any command.
+- Review comments and red checks of the final pull request are a different, separate path, off by default: [Review comments and red checks on the final PR](POOL.md#review-comments-and-red-checks-on-the-final-pr-adr-0200-off-by-default) (ADR 0200).
 
 ## Closing the issue after the merge
 
