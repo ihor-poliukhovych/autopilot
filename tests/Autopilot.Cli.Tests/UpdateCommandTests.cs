@@ -91,6 +91,8 @@ public sealed class UpdateCommandTests : IDisposable
     }
 
     private string _number = "0.9.0";
+    private ScheduledProgramCliTests.FakeReadingScheduler? _scheduler;
+    private (string File, IReadOnlyList<string> Arguments)? _program;
 
     private async Task<(int Exit, string Out)> RunAsync(bool globalTool, params string[] args) => await RunAsync(globalTool, UpdateSource.Clone, args);
 
@@ -103,6 +105,10 @@ public sealed class UpdateCommandTests : IDisposable
             DoctorChecksTools = false,
             IsProcessAlive = _alive.Contains,
             JobLauncher = new Launcher(this),
+            Scheduler = _scheduler,
+            Program = _program,
+            ProgramVersionRun = (exe, _) => Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, exe == "oldcopy" ? "0.1.0\n" : "0.9.0-main.55\n", string.Empty, string.Empty, false, TimeSpan.Zero)),
+            FileExists = _ => true,
             Updates = new UpdateOptions
             {
                 Current = new AppVersion(_number, "abc1234"),
@@ -170,6 +176,27 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Contains(_runs, r => r.SequenceEqual(["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.55", "--add-source", folder, "--allow-downgrade"]));
     }
 
+
+    [Fact]
+    public async Task Update_lists_scheduled_jobs_that_still_start_an_older_copy_and_does_not_rewrite_them()
+    {
+        _scheduler = new ScheduledProgramCliTests.FakeReadingScheduler();
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
+        _program = ("oldcopy", []);
+        Assert.Equal(0, (await RunAsync(true, "project", "add", "demo", "--repo", repo.Root)).Exit);
+        Assert.Equal(0, (await RunAsync(true, "schedule", "add", "--id", "hello", "--name", "Hello", "--at", "23:59", "--prompt", "x", "--project", "demo")).Exit);
+        Assert.Equal(0, (await RunAsync(true, "schedule", "on", "hello", "--project", "demo")).Exit);
+        var before = _scheduler.Jobs["Autopilot demo schedule hello"].Command;
+        _program = ("newinstall", []);
+
+        var (exit, output) = await RunAsync(true, "update");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("1 scheduled job(s) do not start the Autopilot you just installed", output, StringComparison.Ordinal);
+        Assert.Contains("Autopilot demo schedule hello", output, StringComparison.Ordinal);
+        Assert.Contains("autopilot schedule on hello --project demo", output, StringComparison.Ordinal);
+        Assert.Equal(before, _scheduler.Jobs["Autopilot demo schedule hello"].Command);
+    }
     [Fact]
     public async Task Update_of_a_clone_with_local_changes_is_refused()
     {

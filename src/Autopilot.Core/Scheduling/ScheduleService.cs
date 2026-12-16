@@ -352,6 +352,13 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
         return new ScheduleState(stored.Plan, inOs) { LastStartedAt = stored.Last, Next = ScheduleRules.NextRun(stored.Plan, _clock.GetUtcNow(), _clock.LocalTimeZone) };
     }
 
+    /// <summary>True when the workspace stores a night schedule of the project (no call to the operating system).</summary>
+    public bool HasPlan()
+    {
+        using var connection = workspace.Open();
+        return Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM schedules WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault() > 0;
+    }
+
     /// <summary>Notes that the scheduled run started now, so the catch-up job does not start it again.</summary>
     public void MarkStarted()
     {
@@ -460,7 +467,7 @@ public static class ScheduleRules
 }
 
 /// <summary>Windows Task Scheduler through <c>schtasks.exe</c>, for the current user (no administrator rights).</summary>
-public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler
+public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler, IJobCommandReader
 {
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> _run = run ??
         ((arguments, ct) => ProcessRunner.RunAsync("schtasks.exe", arguments, Environment.CurrentDirectory, TimeSpan.FromSeconds(30), null, ct));
@@ -492,10 +499,36 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
 
     public async Task<bool> ExistsAsync(string name, CancellationToken ct) =>
         (await _run(["/Query", "/TN", name], ct).ConfigureAwait(false)).Succeeded;
+
+    /// <summary>The command of the job, read from its XML (the same on every language of Windows): the program and its arguments.</summary>
+    public async Task<string?> CommandOfAsync(string jobName, CancellationToken ct)
+    {
+        var result = await _run(["/Query", "/TN", jobName, "/XML"], ct).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            return null;
+        }
+
+        static string? Tag(string xml, string tag)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(xml, $"<{tag}>(.*?)</{tag}>", System.Text.RegularExpressions.RegexOptions.Singleline);
+            return m.Success ? System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim() : null;
+        }
+
+        var command = Tag(result.StandardOutput, "Command");
+        if (command is null)
+        {
+            return null;
+        }
+
+        // schtasks keeps the quotes of a program path with spaces; a path without quotes is made one program word by quoting it.
+        var program = command.StartsWith('"') ? command : (command.Any(char.IsWhiteSpace) ? "\"" + command + "\"" : command);
+        return Tag(result.StandardOutput, "Arguments") is { Length: > 0 } args ? program + " " + args : program;
+    }
 }
 
 /// <summary>One line in the user's crontab, marked with a comment so it can be found and replaced.</summary>
-public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler
+public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler, IJobCommandReader
 {
     private readonly Func<IReadOnlyList<string>, string?, CancellationToken, Task<ProcessResult>> _run = run ?? RunCrontabAsync;
 
@@ -534,6 +567,25 @@ public sealed class CronScheduler(Func<IReadOnlyList<string>, string?, Cancellat
 
     public async Task<bool> ExistsAsync(string name, CancellationToken ct) =>
         (await ReadAsync(ct).ConfigureAwait(false)).Any(l => IsOurs(l, name));
+
+    public async Task<string?> CommandOfAsync(string jobName, CancellationToken ct)
+    {
+        var line = (await ReadAsync(ct).ConfigureAwait(false)).FirstOrDefault(l => IsOurs(l, jobName));
+        if (line is null)
+        {
+            return null;
+        }
+
+        var body = line.TrimEnd()[..^Marker(jobName).Length].Trim();
+        if (body.StartsWith('@'))
+        {
+            return body.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(1);
+        }
+
+        // Five time fields, then the command.
+        var parts = body.Split(' ', 6, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 6 ? parts[5] : null;
+    }
 
     private static string Marker(string name) => "# " + name;
 

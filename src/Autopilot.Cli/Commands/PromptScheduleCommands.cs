@@ -3,6 +3,8 @@ using System.Globalization;
 using Autopilot.ClaudeCode;
 using Autopilot.Core.Config;
 using Autopilot.Core.Scheduling;
+using Autopilot.Core.Updates;
+using Autopilot.Core.Workspace;
 
 namespace Autopilot.Cli.Commands;
 
@@ -242,11 +244,29 @@ internal static class PromptScheduleCommands
         var command = new Command("run", "Run a prompt schedule now: one headless agent run in the repository folder.") { id, scheduled };
         command.SetAction(async (parse, ct) =>
         {
-            var target = options.Resolve(parse);
-            var (project, workspace) = target.RequireRegistered();
-            var store = new PromptScheduleStore(workspace, project.Key);
+            var isScheduled = parse.GetValue(scheduled);
             var scheduleId = parse.GetRequiredValue(id);
-            if (store.Get(scheduleId) is not { } schedule)
+            ProjectTarget target;
+            Autopilot.Core.Workspace.Workspace workspace;
+            ProjectRecord project;
+            PromptScheduleStore store;
+            PromptSchedule? found;
+            try
+            {
+                target = options.Resolve(parse);
+                (project, workspace) = target.RequireRegistered();
+                store = new PromptScheduleStore(workspace, project.Key);
+                found = store.Get(scheduleId);
+            }
+            catch (Exception ex) when (isScheduled && ex is not OperationCanceledException)
+            {
+                // Task 697: the run cannot even open the workspace (it is newer than this build). No run can be recorded, so leave a file.
+                ScheduleFailureMarkers.Write(Autopilot.Core.Workspace.Workspace.ResolveRoot(parse.GetValue(options.Workspace)),
+                    parse.GetValue(options.Project) ?? string.Empty, scheduleId, new ScheduleFailure(DateTimeOffset.UtcNow, AppVersion.Current().Display, ex.Message));
+                throw;
+            }
+
+            if (found is not { } schedule)
             {
                 await context.Error.WriteLineAsync($"There is no schedule \"{scheduleId}\" in project {project.Key}.").ConfigureAwait(false);
                 return ExitCodes.Failure;
@@ -259,11 +279,17 @@ internal static class PromptScheduleCommands
             }
             catch (ConfigException ex)
             {
+                if (isScheduled)
+                {
+                    ScheduleFailureMarkers.Write(workspace.Root, project.Key, scheduleId, new ScheduleFailure(DateTimeOffset.UtcNow, AppVersion.Current().Display, ex.Message));
+                }
+
                 await context.Error.WriteLineAsync(ex.Message).ConfigureAwait(false);
                 return ExitCodes.Failure;
             }
 
-            var isScheduled = parse.GetValue(scheduled);
+            // From here the run records itself (and its failure) in the database.
+            ScheduleFailureMarkers.Clear(workspace.Root, project.Key, scheduleId);
             var outcome = await runner.RunAsync(schedule, isScheduled, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(outcome.Line).ConfigureAwait(false);
             return ExitCodeOf(outcome, isScheduled);

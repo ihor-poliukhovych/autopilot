@@ -1,0 +1,151 @@
+using Autopilot.Core.Process;
+using Autopilot.Core.Scheduling;
+using Autopilot.Core.Updates;
+using Autopilot.Core.Workspace;
+using Workspace = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Cli.Commands;
+
+/// <summary>
+/// Task 697: the scheduled jobs of the workspace that start an older Autopilot than the one installed, and the scheduled runs that
+/// failed before they could record a run. Used by <c>doctor</c> (the lines) and <c>update</c> (the same fixes after an install).
+/// </summary>
+internal static class ScheduledProgramChecks
+{
+    internal sealed record Stale(string ProjectKey, ScheduledProgramFinding Finding);
+
+    private static Func<string, CancellationToken, Task<ProcessResult>>? VersionRun(CliContext context) =>
+        context.ProgramVersionRun ?? (context.DoctorChecksTools ? ScheduledProgramInspector.RunVersionAsync : null);
+
+    /// <summary>Every job of every project of the workspace, looked at once. Empty when the scheduler cannot tell what a job runs.</summary>
+    internal static async Task<IReadOnlyList<Stale>> InspectAsync(Workspace workspace, CliContext context, AppVersion reference, Func<string, bool>? skip, CancellationToken ct)
+    {
+        if (BackendCommands.SchedulerFor(context) is not IJobCommandReader reader || VersionRun(context) is not { } run)
+        {
+            return [];
+        }
+
+        var inspector = new ScheduledProgramInspector(reader, run, context.FileExists);
+        var all = new List<Stale>();
+        try
+        {
+            foreach (var project in new ProjectRegistry(workspace).List())
+            {
+                var names = ScheduledProgramInspector.JobNamesOf(project.Key,
+                    new ScheduleService(workspace, project.Key, BackendCommands.SchedulerFor(context)).HasPlan(),
+                    new PromptScheduleStore(workspace, project.Key).List());
+                foreach (var finding in await inspector.InspectAsync(names, reference, skip, ct).ConfigureAwait(false))
+                {
+                    all.Add(new Stale(project.Key, finding));
+                }
+            }
+        }
+        catch (WorkspaceException)
+        {
+            // A workspace this build cannot open has its own doctor line.
+        }
+
+        return all;
+    }
+
+    internal static string FixOf(Stale stale) =>
+        ScheduledProgramInspector.FixFor(stale.Finding, stale.ProjectKey, ScheduledProgramInspector.ScheduleIdOf(stale.Finding.JobName, stale.ProjectKey),
+            AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+
+    /// <summary>The doctor lines: one failed line per job that starts another build or cannot start, one per failure marker, or one OK line.</summary>
+    internal static async Task<IReadOnlyList<CheckResult>> DoctorLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
+    {
+        var lines = new List<CheckResult>();
+        var found = await InspectAsync(workspace, context, AppVersion.Current(), null, ct).ConfigureAwait(false);
+        foreach (var stale in found.Where(s => s.Finding.IsProblem))
+        {
+            lines.Add(new CheckResult(CheckStatus.Fail, "scheduled job", $"{ScheduledProgramInspector.Describe(stale.Finding)} (project {stale.ProjectKey})", FixOf(stale)));
+        }
+
+        if (found.Count > 0 && lines.Count == 0)
+        {
+            lines.Add(new CheckResult(CheckStatus.Ok, "scheduled jobs", $"{found.Count} job(s) start this version of Autopilot or a newer one"));
+        }
+
+        try
+        {
+            foreach (var project in new ProjectRegistry(workspace).List())
+            {
+                foreach (var (id, failure) in ScheduleFailureMarkers.ReadAll(workspace.Root, project.Key))
+                {
+                    lines.Add(new CheckResult(CheckStatus.Fail, "scheduled run",
+                        $"schedule {id} of project {project.Key} could not start at {failure.At.ToLocalTime():yyyy-MM-dd HH:mm} (Autopilot {failure.Version}): {failure.Message}",
+                        "Fix the reason; the next successful scheduled run of the schedule clears this line."));
+                }
+            }
+        }
+        catch (WorkspaceException)
+        {
+            // See above.
+        }
+
+        return lines;
+    }
+
+    /// <summary>
+    /// After an install: the scheduled jobs that start another program than the new install and are older than it. The job paths
+    /// are not rewritten (this command did not write them); each line says how to fix it. Prints nothing when all is well.
+    /// </summary>
+    internal static async Task ReportAfterUpdateAsync(Workspace workspace, CliContext context, string installedProgram, CancellationToken ct)
+    {
+        var run = VersionRun(context);
+        if (run is null)
+        {
+            return;
+        }
+
+        AppVersion? installed;
+        try
+        {
+            installed = ScheduledProgramInspector.VersionOf(await run(installedProgram, ct).ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            installed = null;
+        }
+
+        if (installed is null)
+        {
+            return;
+        }
+
+        var stale = (await InspectAsync(workspace, context, installed, exe => Autopilot.Core.Paths.SamePathComparer.Same(exe, installedProgram), ct).ConfigureAwait(false))
+            .Where(s => s.Finding.IsProblem).ToList();
+        if (stale.Count == 0)
+        {
+            return;
+        }
+
+        await context.Out.WriteLineAsync($"{stale.Count} scheduled job(s) do not start the Autopilot you just installed ({installed.Display}) and will fail or run old code:").ConfigureAwait(false);
+        foreach (var s in stale)
+        {
+            await context.Out.WriteLineAsync($"  {ScheduledProgramInspector.Describe(s.Finding)} (project {s.ProjectKey})").ConfigureAwait(false);
+            await context.Out.WriteLineAsync("    " + FixOf(s)).ConfigureAwait(false);
+        }
+    }
+}
+
+public static partial class DoctorCommand
+{
+    /// <summary>Adds the lines about scheduled jobs and failed scheduled runs after the other checks and prints them (task 697).</summary>
+    internal static async Task<IReadOnlyList<CheckResult>> WithScheduleChecksAsync(IReadOnlyList<CheckResult> results, Workspace? workspace, CliContext context, CancellationToken ct)
+    {
+        if (workspace is null)
+        {
+            return results;
+        }
+
+        var lines = await ScheduledProgramChecks.DoctorLinesAsync(workspace, context, ct).ConfigureAwait(false);
+        foreach (var line in lines)
+        {
+            await context.Out.WriteLineAsync(Format(line)).ConfigureAwait(false);
+        }
+
+        return [.. results, .. lines];
+    }
+}
