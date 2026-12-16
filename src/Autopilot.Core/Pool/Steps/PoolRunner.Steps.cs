@@ -9,7 +9,7 @@ namespace Autopilot.Core.Pool;
 public sealed partial class PoolRunner
 {
     /// <summary>One step of the pool's attempt at a task.</summary>
-    private interface ITaskRunStep
+    internal interface ITaskRunStep
     {
         NextStep Step { get; }
 
@@ -17,7 +17,7 @@ public sealed partial class PoolRunner
     }
 
     /// <summary>What a step answers: the state the run goes to next, or the end of the attempt.</summary>
-    private readonly record struct StepResult(RunState? Next, Processed? End)
+    internal readonly record struct StepResult(RunState? Next, Processed? End)
     {
         public static StepResult Go(RunState next) => new(next, null);
 
@@ -25,7 +25,7 @@ public sealed partial class PoolRunner
     }
 
     /// <summary>What the ten parameters and the local variables of the attempt held before the steps: shared by every step.</summary>
-    private sealed class TaskRunContext(
+    internal sealed class TaskRunContext(
         string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs,
         List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record,
         Func<string, Task> aheadWait, PoolConfig config, IPoolMaster? master, CancellationToken ct)
@@ -77,14 +77,14 @@ public sealed partial class PoolRunner
         public ImplementResult? Published { get; set; }
     }
 
-    private sealed class ResearchStep(PoolRunner runner) : ITaskRunStep
+    internal sealed class ResearchStep(PoolRunner runner) : ITaskRunStep
     {
         public NextStep Step => NextStep.Research;
 
         public Task<StepResult> RunAsync(TaskRunContext c, CancellationToken ct) => runner.ResearchAsync(c);
     }
 
-    private sealed class TriageStep(PoolRunner runner) : ITaskRunStep
+    internal sealed class TriageStep(PoolRunner runner) : ITaskRunStep
     {
         public NextStep Step => NextStep.Triage;
 
@@ -93,14 +93,14 @@ public sealed partial class PoolRunner
 
     // The implementer runs the build, the review rounds and the gate in one call, so the Approve step is this one too:
     // a run that stopped in the review continues here, from the implementer's own checkpoint.
-    private sealed class BuildStep(PoolRunner runner, NextStep step) : ITaskRunStep
+    internal sealed class BuildStep(PoolRunner runner, NextStep step) : ITaskRunStep
     {
         public NextStep Step => step;
 
         public Task<StepResult> RunAsync(TaskRunContext c, CancellationToken ct) => runner.BuildAsync(c);
     }
 
-    private sealed class MergeStep(PoolRunner runner) : ITaskRunStep
+    internal sealed class MergeStep(PoolRunner runner) : ITaskRunStep
     {
         public NextStep Step => NextStep.Merge;
 
