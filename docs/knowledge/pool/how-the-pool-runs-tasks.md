@@ -29,6 +29,15 @@ the integration branch. This entry is the short picture; the settings are in `do
    tree the gate checked, the post-merge build is skipped (`pool.integration.verify: changed`), so the lock
    lasts seconds. The slot shows "waiting to merge" while it waits for the lock, then "merging".
 
+## Where a task is: the run model (ADR 0202)
+
+Each attempt at a task is one run in the run model (`Runs/`: `RunStateMachine`, `PipelineRunStore`, tables `pipeline_runs`
+and `pipeline_run_events`). The pool moves the run from step to step (triage, build, approve, merge) and ends it as done,
+parked, needs a person, stopped, failed or built; a retry is a new run. The Pipeline and Pool pages, a restart and the early
+exits read the stored run. Task labels carry no run state: only `depends-on:*`, research, `on-hold`, `blocked`, `release:*`,
+`verified:*` and the person-task label are read, and a convention test keeps it so. A task with no run row keeps the old
+checks of files and branches.
+
 ## When tasks wait for each other
 
 - **depends-on:** a task waits until its dependency is merged; if the dependency fails, it is parked.

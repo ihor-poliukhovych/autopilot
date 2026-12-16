@@ -30,8 +30,8 @@ of the pool.
   as a note on the run's event log and goes on.
 - Run-folder files (`checkpoint.json`, `gate.json`, markers) are the payload and evidence of a step, not its state.
 - Labels carry no run state.
-- The task lock stays the lease of ADR 0193 (`task_locks`). `pipeline_run_leases` is not used by the pool and goes in a
-  later slice.
+- The task lock stays the lease of ADR 0193 (`task_locks`). `pipeline_run_leases` was not used by the pool and was dropped in
+  migration 043 (slice 5).
 - `PoolRunStateMachine` stays the model of a whole pool run, not of a task run.
 - `RunState` gains the steps of the pool: `Researching`, `Approving` (reviewers and gate), `WaitingToMerge`, `Merging`,
   and the ends `Parked`, `Stopped` and `Done`. `Failed`, `Stopped`, `Done` and `Built` are terminal. `Parked` and
@@ -70,3 +70,16 @@ only run table: it would leave `RunStateMachine` unused and split the model in t
   row keeps every file and branch check. `IntegratedAsync` stays a check of git, since only the branch knows what it holds.
   The checkpoint of a run that is done is discarded.
 - Failure counting (`pool_task_failures`) stays as it is.
+
+## Amendment (slice 5 of #603): labels carry no run state, the second lease model is gone
+
+- No code that decides run state reads a task label that says where a run is. The labels the pool and the pages still read
+  choose the kind of work or are a person's input: `depends-on:*`, research, consolidation, the person-task label
+  (`PersonTasks.HasLabel`), `on-hold`, `blocked`, `release:*` and `verified:dev|prod`. A convention test
+  (`LabelsCarryNoRunStateTests`) fails when a line in `Pool/`, `Runs/` or the run-state code of the web pages reads another
+  label. The triage verdict comes from `TriageStore`, not from the `needs-human` label.
+- The lease API of `PipelineRunStore` (`TryTakeLease`, `Heartbeat`, `ReleaseLease`, `GetLease`, `IsStalled`, `StalledRuns`)
+  and the table `pipeline_run_leases` are removed (migration 043). The lock of a task stays `task_locks` (ADR 0193).
+- The fallbacks stay: a task with no run row (all its work was done before the run model) and a run that ended its attempt
+  as done, parked, needs a person or built keep the state derived from files, branches and tracker facts, and each has a test.
+  `IntegratedAsync` stays a check of git.

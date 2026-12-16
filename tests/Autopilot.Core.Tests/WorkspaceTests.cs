@@ -78,7 +78,7 @@ public sealed class WorkspaceTests : IDisposable
         [
             "pool_decisions", "pool_put_back_undo", "pool_task_waits", "pool_task_idle", "pool_task_failures", "pool_master_reviews",
             "pool_master_review_notes", "pool_outside_triage", "pool_integration_release", "pool_slot_stops", "agent_runs",
-            "pipeline_runs", "pipeline_run_events", "pipeline_run_leases", "runs", "prompt_schedules", "prompt_runs",
+            "pipeline_runs", "pipeline_run_events", "runs", "prompt_schedules", "prompt_runs",
             "task_goal_checks", "research_read_folders", "project_aliases",
         ];
         foreach (var table in tables)
@@ -98,6 +98,25 @@ public sealed class WorkspaceTests : IDisposable
         }
 
         Assert.Equal(Workspace.Workspace.LatestVersion, Workspace.Workspace.AppliedVersion(connection));
+    }
+
+    [Fact]
+    public void A_database_at_042_with_run_leases_drops_the_table_in_043_and_keeps_the_runs()
+    {
+        var workspace = NewWorkspace();
+        using (var connection = workspace.Open())
+        {
+            Exec(connection, "CREATE TABLE pipeline_run_leases (run_id TEXT PRIMARY KEY, owner TEXT NOT NULL, taken_at TEXT NOT NULL, heartbeat_at TEXT NOT NULL, expires_at TEXT NOT NULL);"
+                + "INSERT INTO pipeline_runs (id, project_key, task_id, state, created_at, updated_at) VALUES ('r1', 'p', '1', 'Created', 't', 't');"
+                + "INSERT INTO pipeline_run_leases VALUES ('r1', 'o', 't', 't', 't');"
+                + "DELETE FROM schema_version WHERE version > 42;");
+        }
+
+        using var after = workspace.Open();
+        Assert.Equal(0, Count(after, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pipeline_run_leases'"));
+        Assert.Equal(1, Count(after, "SELECT COUNT(*) FROM pipeline_runs"));
+        Assert.Equal(Workspace.Workspace.LatestVersion, Workspace.Workspace.AppliedVersion(after));
+        Assert.True(Workspace.Workspace.LatestVersion >= 43);
     }
 
     [Fact]

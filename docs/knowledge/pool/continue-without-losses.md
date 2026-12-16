@@ -23,6 +23,9 @@ unfinished (D-065).
 
 ## Where an attempt starts (ADR 0086, task 793)
 
+The run model decides whether an attempt continues or starts new (ADR 0202): a stopped run whose checkpoint matches the task
+text is continued, any other end starts a new run. The rules below say where the new attempt's branch starts.
+
 Task 685 (3 to 6 Dec 2026) kept continuing an old 13-file branch after the pool master had rewritten it as a docs-only
 task. Four rules came out of it.
 

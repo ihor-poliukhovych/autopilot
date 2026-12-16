@@ -234,8 +234,7 @@ public static class PipelineSteps
     /// done, the step is current (the pool works on it), stopped (the worker is gone) or a problem (the attempt failed), the rest pending.
     /// A run that ended its attempt another way (done, parked, needs a person, built) leaves the dots as they are: its merge, verify and
     /// release facts are set by people on the tracker after the run, not run state. A task with no run row (all its work was done before the
-    /// run model) keeps the dots derived from the last run, labels and branches: that is the fallback of ADR 0202, kept until #603 slice 5
-    /// decides whether it stays. Returns the same list when nothing changes.
+    /// run model) keeps the dots derived from the last run, labels and branches: that is the fallback of ADR 0202 (kept, with a test). Returns the same list when nothing changes.
     /// </summary>
     public static IReadOnlyList<PipelineDot> WithRun(IReadOnlyList<PipelineDot> dots, TaskRunView? run)
     {
