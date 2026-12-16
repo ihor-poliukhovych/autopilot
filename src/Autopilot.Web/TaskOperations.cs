@@ -187,18 +187,22 @@ public sealed partial class TaskOperations(WebUiOptions options)
 
     /// <summary>
     /// The current run (the newest <c>pipeline_runs</c> row) of each of the tasks that has one (ADR 0202). A run is live while the pool beat
-    /// is alive and the task has a running slot; a run that has not ended and is not live shows as stopped. Tasks with no run are left out:
+    /// is alive and the task has a running or waiting slot; a run that has not ended and is not live shows as stopped. Tasks with no run are left out:
     /// the pages derive their state as they did before the run model.
     /// </summary>
     public static IReadOnlyDictionary<string, TaskRunView> RunViews(ProjectScope scope, IEnumerable<string> ids)
     {
         var wanted = ids.ToHashSet(StringComparer.Ordinal);
         var current = scope.PipelineRuns.CurrentByTask();
-        var running = RunningSlots(scope);
+        // Live: a live pool beat and a slot of the task that has not ended ("running", or "waiting" for a usage limit, the gate or the merge).
+        // An "interrupted" slot, or any slot of a dead pool, is not live.
+        var state = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var running = !PoolAlive(scope, state) ? new HashSet<string>(StringComparer.Ordinal)
+            : state.Slots().Where(s => s.State is "running" or "waiting").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var views = new Dictionary<string, TaskRunView>(StringComparer.Ordinal);
         foreach (var (task, run) in current.Where(c => wanted.Contains(c.Key)))
         {
-            views[task] = TaskRunView.Of(scope.PipelineRuns, run, running.ContainsKey(task))!;
+            views[task] = TaskRunView.Of(scope.PipelineRuns, run, running.Contains(task))!;
         }
 
         return views;

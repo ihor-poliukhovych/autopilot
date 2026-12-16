@@ -66,6 +66,24 @@ public sealed class RunModelPagesTests
     }
 
     [Fact]
+    public async Task A_run_whose_slot_waits_under_a_live_pool_is_live_at_its_step_not_stopped()
+    {
+        await using var ui = await ProjectAsync();
+        RunAt(Runs(ui), "1", RunState.Triaging, RunState.Triaged, RunState.Building, RunState.Approving, RunState.WaitingToMerge);
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.SetSlot("1", "waiting", "waiting for the merge lock", T0);
+        state.Beat(LivePid, DateTimeOffset.UtcNow);
+        ui.AliveProcesses.Add(LivePid);
+
+        var card = await CardAsync(ui, "1");
+
+        Assert.Equal(["done", "done", "done", "done", "current"], DotStates(card)[..5]);
+        Assert.DoesNotContain("stopped", DotStates(card));
+        var (_, status) = await ui.GetAsync("/api/projects/demo/pool/status");
+        Assert.Equal("WaitingToMerge", Assert.Single(status.GetProperty("slots").EnumerateArray()).GetProperty("run").GetString());
+    }
+
+    [Fact]
     public async Task A_stopped_run_shows_as_stopped_at_its_step_and_says_why()
     {
         await using var ui = await ProjectAsync();
