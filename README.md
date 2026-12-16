@@ -39,10 +39,8 @@ used). The pool flow also needs the `gh` CLI signed in to GitHub and a remote: t
 is opened with `gh`.
 
 ```powershell
-git clone https://github.com/ihor-poliukhovych/autopilot
-cd autopilot
-dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool install --global Autopilot --add-source artifacts   # no package feed yet
+dotnet tool install --global Autopilot         # the newest release from NuGet.org
+autopilot --version
 autopilot ui                                   # open the page, add a project with the wizard
 ```
 

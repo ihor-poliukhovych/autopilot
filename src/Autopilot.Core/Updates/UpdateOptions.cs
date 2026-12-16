@@ -29,6 +29,16 @@ public sealed class ProcessUpdateRunner : IUpdateRunner
     }
 }
 
+/// <summary>Where an update gets the new version from.</summary>
+public enum UpdateSource
+{
+    /// <summary>The newest release on NuGet.org (<c>dotnet tool update --global Autopilot</c>). The default.</summary>
+    Feed,
+
+    /// <summary>The head of main in a clone: git pull, dotnet pack, dotnet tool update from the local package.</summary>
+    Clone,
+}
+
 /// <summary>
 /// Everything the update needs from outside. The defaults are the real feed, the real <c>dotnet</c> and the real
 /// machine; tests replace the parts that use the network, start processes or depend on the operating system.
@@ -39,6 +49,12 @@ public sealed class UpdateOptions
     public AppVersion? Current { get; init; }
 
     public CommitFeedOptions Feed { get; init; } = new();
+
+    /// <summary>Where the new version comes from. The package feed unless a person asks for the clone.</summary>
+    public UpdateSource Source { get; init; } = UpdateSource.Feed;
+
+    /// <summary>Where the newest release is looked up.</summary>
+    public PackageFeedOptions Packages { get; init; } = new();
 
     /// <summary>The client for the feed and the downloads. Null makes one.</summary>
     public HttpClient? Http { get; init; }

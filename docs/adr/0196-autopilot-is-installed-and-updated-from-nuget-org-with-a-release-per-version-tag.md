@@ -1,0 +1,49 @@
+# 0196. Autopilot is installed and updated from NuGet.org, with a release per version tag
+
+## Status
+
+accepted
+
+## Date
+
+2026-12-16
+
+## Context
+
+The README installed Autopilot from a clone with `dotnet pack` and `--add-source artifacts` ("no package feed yet").
+`autopilot update` built every update from the head of main, so each installed build was a local one. Updates and
+downgrades between local builds have broken a live install before (issues 315, 320 and 452), and a new user had to
+clone and pack before the first run (issue 615).
+
+## Decision
+
+- The package `Autopilot` (tool command `autopilot`) is published on NuGet.org by `.github/workflows/release.yml`
+  when a tag `vMAJOR.MINOR.PATCH` is pushed (or the workflow is started by hand on such a tag). The workflow builds,
+  runs the fast tests, packs with the version of the tag, pushes the package and creates a GitHub release with the
+  `.nupkg` attached.
+- The push uses NuGet Trusted Publishing: the workflow asks GitHub for an OIDC token (`id-token: write`), the official
+  `NuGet/login` action swaps it for a short-lived API key, and `dotnet nuget push --skip-duplicate` uses that key. No
+  API key is stored in the repository or in a secret. The policy on NuGet.org names this repository and the file
+  `release.yml`.
+- `autopilot update` installs the newest stable release from NuGet.org (`dotnet tool update --global Autopilot`) and
+  compares the version numbers, not commits. The earlier path (git pull, `dotnet pack`, install from the local
+  package) stays as `autopilot update --from-clone` (and `--clone <folder>`, which also chooses the clone). The wait,
+  force, copy of the previous package and rollback steps are the same for both sources.
+- README and the guides install with `dotnet tool install --global Autopilot`.
+
+## Consequences
+
+Good: one command installs the latest release on a clean machine; `autopilot --version` prints the version of the tag;
+a published package cannot be changed, so an update no longer depends on a local build; no secret can leak from the
+workflow.
+
+Bad: a release is a manual step (the owner pushes the tag); the in-app "commits behind main" banner and the Update
+button of the UI still compare commits and build from the clone, so for a feed install the command line is the way to
+update; a
+version once pushed to NuGet.org cannot be replaced, only unlisted.
+
+## Alternatives considered
+
+An API key in a GitHub secret: works, but a leaked key can publish as the owner; trusted publishing needs no stored
+secret. A release on every push to main: creates a version per merge and ties users to main. Publishing to GitHub
+Packages: needs a sign-in even to install, which defeats a one-command install.

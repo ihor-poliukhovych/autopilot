@@ -59,16 +59,25 @@ public sealed class UpdateService
     private readonly CommitFeed _feed;
     private readonly HttpClient _http;
 
-    public UpdateService(Workspace.Workspace workspace, UpdateOptions? options = null)
+    private readonly UpdateSource _source;
+
+    /// <param name="source">Where the new version comes from. Null takes <see cref="UpdateOptions.Source"/> (the package feed by default).</param>
+    public UpdateService(Workspace.Workspace workspace, UpdateOptions? options = null, UpdateSource? source = null)
     {
         _workspace = workspace;
         _options = options ?? new UpdateOptions();
+        _source = source ?? _options.Source;
         _settings = new UpdateSettings(new WorkspaceSettings(workspace));
         _http = _options.Http ?? new HttpClient();
         _feed = new CommitFeed(_http, _options.Feed);
     }
 
     public UpdateSettings Settings => _settings;
+
+    public UpdateSource Source => _source;
+
+    /// <summary>The newest stable release on the package feed, or null when the feed cannot be reached.</summary>
+    public Task<string?> LatestReleaseAsync(CancellationToken ct) => new PackageFeed(_http, _options.Packages).LatestAsync(ct);
 
     public AppVersion Current => _options.Current ?? AppVersion.Current();
 
@@ -157,9 +166,15 @@ public sealed class UpdateService
         "dotnet pack src/Autopilot.Cli -c Release -o artifacts",
         "dotnet tool update --global Autopilot --add-source artifacts");
 
-    /// <summary>The command that installs a packed version from a folder.</summary>
-    public static string CommandFor(string version, string folder) =>
-        $"dotnet tool update --global Autopilot --version {version} --add-source {Quote(folder)} --allow-downgrade";
+    /// <summary>The command that installs the newest release from the package feed.</summary>
+    public const string FeedCommand = "dotnet tool update --global Autopilot --add-source " + PackageFeedOptions.SourceUrl;
+
+    /// <summary>The command that installs a packed version from a folder (or, with no folder, the newest release from the feed).</summary>
+    public static string CommandFor(string version, string? folder) => folder is null
+        ? FeedCommand
+        : $"dotnet tool update --global Autopilot --version {version} --add-source {Quote(folder)} --allow-downgrade";
+
+    private static string Label(string version, string? folder) => folder is null ? "The newest release of Autopilot" : $"Autopilot {version}";
 
     /// <summary>
     /// Does by program what a person does by hand: <c>git pull</c> of main in the clone, <c>dotnet pack</c>, then
@@ -196,7 +211,7 @@ public sealed class UpdateService
 
         try
         {
-            if (Current.Commit is null)
+            if (_source == UpdateSource.Clone && Current.Commit is null)
             {
                 return End(new UpdateResult(UpdateState.Refused, "This build does not know which commit it came from, so it cannot tell what to update."), "refused");
             }
@@ -209,6 +224,11 @@ public sealed class UpdateService
             else if (UpdateGuard.Sentence(running) is { } busy)
             {
                 return End(new UpdateResult(UpdateState.Refused, busy), "refused");
+            }
+
+            if (_source == UpdateSource.Feed)
+            {
+                return await ApplyFromFeedAsync(restart, Log, Run, ct).ConfigureAwait(false);
             }
 
             var (clone, _) = ResolveClone();
@@ -284,6 +304,37 @@ public sealed class UpdateService
         }
     }
 
+    /// <summary>The update from the package feed: <c>dotnet tool update</c> of the newest release, and a way back when it fails.</summary>
+    private async Task<UpdateResult> ApplyFromFeedAsync(UpdateRestart? restart, Action<string> log, Func<string, IReadOnlyList<string>, string, Task<RunOutcome>> run, CancellationToken ct)
+    {
+        UpdateResult End(UpdateResult result, string tag)
+        {
+            log(ResultPrefix + tag + " " + result.Message);
+            return result;
+        }
+
+        if (Install() != InstallKind.GlobalTool)
+        {
+            return End(new UpdateResult(UpdateState.Manual, "This copy of Autopilot was not installed as a global .NET tool, so it cannot update itself. Run:", FeedCommand), "manual");
+        }
+
+        var previous = SavePrevious(Current.Number, log);
+        if (!RunsInPlace)
+        {
+            return Defer("newest", null, previous, restart, FeedCommand, log);
+        }
+
+        log("Running: " + FeedCommand);
+        var result = await run("dotnet", FeedArguments, UpdatesFolder).ConfigureAwait(false);
+        if (result.ExitCode == 0)
+        {
+            return End(new UpdateResult(UpdateState.Updated, "The newest release of Autopilot is installed. Restart Autopilot to use it."), "updated");
+        }
+
+        log($"The update failed (exit code {result.ExitCode}). Checking that the previous version still works.");
+        return End(await RollBackAsync(previous, FeedCommand, log, ct).ConfigureAwait(false), "rollback");
+    }
+
     /// <summary>Reads the log of the last update, and its result line if it has one.</summary>
     public UpdateProgress ReadProgress()
     {
@@ -311,6 +362,8 @@ public sealed class UpdateService
     }
 
     // ---------- steps ----------
+
+    private static readonly string[] FeedArguments = ["tool", "update", "--global", "Autopilot", "--add-source", PackageFeedOptions.SourceUrl];
 
     private static string[] UpdateArguments(string version, string folder) =>
         ["tool", "update", "--global", "Autopilot", "--version", version, "--add-source", folder, "--allow-downgrade"];
@@ -387,10 +440,10 @@ public sealed class UpdateService
 
     // ---------- Windows: a script that finishes the update once this program has exited ----------
 
-    private UpdateResult Defer(string version, string folder, (string Version, string Folder)? previous, UpdateRestart? restart, string command, Action<string> log)
+    private UpdateResult Defer(string version, string? folder, (string Version, string Folder)? previous, UpdateRestart? restart, string command, Action<string> log)
     {
         var script = Path.Combine(UpdatesFolder, "update.cmd");
-        var unsafeText = new[] { UpdatesFolder, folder, previous?.Folder ?? string.Empty }.Any(p => p.Contains('%', StringComparison.Ordinal) || p.Contains('^', StringComparison.Ordinal) || p.Contains('!', StringComparison.Ordinal));
+        var unsafeText = new[] { UpdatesFolder, folder ?? string.Empty, previous?.Folder ?? string.Empty }.Any(p => p.Contains('%', StringComparison.Ordinal) || p.Contains('^', StringComparison.Ordinal) || p.Contains('!', StringComparison.Ordinal));
         if (unsafeText)
         {
             return new UpdateResult(UpdateState.Manual, "The update folder has a character a script cannot handle (% ^ !). The package is built. Close Autopilot, then run:", command);
@@ -399,11 +452,11 @@ public sealed class UpdateService
         File.WriteAllText(script, Script(version, folder, previous, restart, _options.OwnPid ?? Environment.ProcessId, LogPath), new UTF8Encoding(false));
         (_options.Launcher ?? new DetachedProcessLauncher()).Launch("cmd.exe", ["/c", script], UpdatesFolder);
         log("Autopilot closes now. The update finishes in the background and the log is " + LogPath);
-        return new UpdateResult(UpdateState.Scheduled, $"Autopilot {version} is being installed. Autopilot closes for a moment and starts again.");
+        return new UpdateResult(UpdateState.Scheduled, $"{Label(version, folder)} is being installed. Autopilot closes for a moment and starts again.");
     }
 
     /// <summary>The text of the helper script: wait for the program to exit, update, go back on failure, start the UI.</summary>
-    public static string Script(string version, string folder, (string Version, string Folder)? previous, UpdateRestart? restart, int pid, string logPath)
+    public static string Script(string version, string? folder, (string Version, string Folder)? previous, UpdateRestart? restart, int pid, string logPath)
     {
         var text = new StringBuilder();
         text.AppendLine("@echo off");
@@ -425,9 +478,11 @@ public sealed class UpdateService
         }
 
         text.AppendLine($">>\"%LOG%\" echo Running: {CommandFor(version, folder)}");
-        text.AppendLine($"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
+        text.AppendLine(folder is null
+            ? $"{FeedCommand} >>\"%LOG%\" 2>&1"
+            : $"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
         text.AppendLine("if errorlevel 1 goto failed");
-        text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}updated Autopilot {version} is installed.");
+        text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}updated {Label(version, folder)} is installed.");
         text.AppendLine("goto restart");
         text.AppendLine(":failed");
         if (previous is { } back)

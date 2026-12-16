@@ -1,8 +1,27 @@
 # Updating Autopilot
 
-Autopilot can tell you that `main` has moved on and update itself to it. It does what you
-would do by hand in your clone (`git pull`, `dotnet pack`, `dotnet tool update`) and never
-runs by itself: nothing is installed until you press **Update** or run `autopilot update`.
+Autopilot installs from NuGet.org and updates from it. `autopilot update` installs the newest
+release (`dotnet tool update --global Autopilot`) and never runs by itself: nothing is installed
+until you run it. The path through your clone (`git pull`, `dotnet pack`, `dotnet tool update`) is
+the fallback, `autopilot update --from-clone`; the rest of this page describes it.
+
+## Updating from the package feed (the default)
+
+```powershell
+autopilot update --check    # asks NuGet.org for the newest stable release and compares it with this build
+autopilot update            # dotnet tool update --global Autopilot --add-source https://api.nuget.org/v3/index.json
+```
+
+- The check is one plain `GET https://api.nuget.org/v3-flatcontainer/autopilot/index.json` (the list of
+  published versions). No body, no sign-in, no project data. A pre-release is never offered. A build of the
+  same number with a pre-release part (`1.0.0-main.55`) counts as older than the release `1.0.0`.
+- It refuses while a pool or a job runs, and `--wait` and `--force` work as below. It keeps the package of the
+  running version in `updates/previous/` and goes back to it when the install fails (rollback as in step 8 below).
+- A copy that was not installed as a global .NET tool is told the command to run.
+- `--from-clone` (or `--clone <folder>`, which also chooses the clone) uses the steps below instead.
+- Releases are made by pushing a tag `vX.Y.Z`; see [ADR 0196](adr/0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md).
+  The banner and the Update button of the UI still compare commits of `main` and build from the clone (the
+  steps below); a later change can move them to the feed.
 
 ## The version and the commit
 
@@ -107,9 +126,10 @@ and Linux the install runs inside Autopilot and the UI then restarts itself (`au
 ## From the command line
 
 ```powershell
-autopilot update --check             # says how far behind main this build is; installs nothing
-autopilot update                     # the same as the Update button
-autopilot update --clone <folder>    # use (and remember) this clone
+autopilot update --check             # is there a newer release on NuGet.org? installs nothing
+autopilot update                     # install the newest release
+autopilot update --from-clone        # build the head of main in your clone and install that
+autopilot update --clone <folder>    # the same, and remember this clone
 autopilot update --wait             # pool running: pause it, wait for the agents, update, start the pool again
 autopilot update --force            # pool running: stop the agents (waits for a merge), update, start the pool again
 ```
@@ -121,7 +141,9 @@ because you asked.
 
 ## Trust
 
-There is no release and no signature. What you install is whatever is on `main` of your clone after
+A release from NuGet.org is a package built by the release workflow of this repository from a version tag
+and pushed with a short-lived key (NuGet trusted publishing); NuGet.org signs the package. With `--from-clone`
+there is no release and no signature. What you install is whatever is on `main` of your clone after
 `git pull`, built on your computer: the same trust as pulling and building by hand. The check only
 reads public commit data from GitHub and never downloads code; code comes from `git pull` of the
 remote of your own clone.
@@ -135,10 +157,12 @@ remote of your own clone.
 ## Upgrading
 
 ```powershell
-autopilot update                               # git pull, dotnet pack and dotnet tool update in your clone
-# or by hand, in your clone:
-dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool update --global Autopilot --add-source artifacts
+autopilot update                               # the newest release from NuGet.org
+# or by hand:
+dotnet tool update --global Autopilot
+# from a clone instead: autopilot update --from-clone, or in your clone
+#   dotnet pack src/Autopilot.Cli -c Release -o artifacts
+#   dotnet tool update --global Autopilot --add-source artifacts
 ```
 
 The workspace database is upgraded by the newest Autopilot that opens it, and an older one refuses to

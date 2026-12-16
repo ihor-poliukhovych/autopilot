@@ -13,6 +13,7 @@ public sealed class UpdateServiceTests : IDisposable
 {
     private const string HeadUrl = "https://feed.test/commits/main";
     private const string CompareBase = "https://feed.test/compare/";
+    private const string VersionsUrl = "https://feed.test/nuget/autopilot/index.json";
     private const string Head = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
 
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
@@ -104,9 +105,11 @@ public sealed class UpdateServiceTests : IDisposable
 
     private Workspace.Workspace NewWorkspace() => new(Path.Combine(_temp, "ws"));
 
-    private UpdateService Service(Workspace.Workspace? workspace = null, string? commit = "abc1234", bool inPlace = true, bool globalTool = true, DateTimeOffset? now = null, string? clone = null) =>
+    private UpdateService Service(Workspace.Workspace? workspace = null, string? commit = "abc1234", bool inPlace = true, bool globalTool = true, DateTimeOffset? now = null, string? clone = null, UpdateSource source = UpdateSource.Clone) =>
         new(workspace ?? NewWorkspace(), new UpdateOptions
         {
+            Source = source,
+            Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
             Current = new AppVersion("0.9.0", commit),
             Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = CompareBase + "{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
             Http = new HttpClient(_feed),
@@ -377,6 +380,95 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Null(first.Latest);
         Assert.Single(_feed.Requests);
     }
+
+    // ---------- the package feed (the default source) ----------
+
+    [Fact]
+    public async Task The_default_source_is_the_package_feed()
+    {
+        Assert.Equal(UpdateSource.Feed, new UpdateOptions().Source);
+        Assert.Equal(UpdateSource.Feed, new UpdateService(NewWorkspace(), new UpdateOptions()).Source);
+        Assert.Equal(UpdateSource.Clone, new UpdateService(NewWorkspace(), new UpdateOptions(), UpdateSource.Clone).Source);
+        await Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task The_feed_update_runs_dotnet_tool_update_and_touches_no_clone()
+    {
+        StorePackage("0.9.0");
+
+        var result = await Service(source: UpdateSource.Feed, commit: null).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_failed_feed_update_puts_the_previous_version_back()
+    {
+        StorePackage("0.9.0");
+        var installs = 0;
+        _runner.Answer = call => call switch
+        {
+            ["dotnet", "tool", "update", ..] when ++installs == 1 => new RunOutcome(1, "boom"),
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, "Package Id   Version   Commands\nautopilot    0.8.0     autopilot\n"),
+            _ => new RunOutcome(0, "ok"),
+        };
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.RolledBack, result.State);
+        Assert.Contains(_runner.Calls, c => c.Contains("--version") && c.Contains("0.9.0") && c.Contains("--allow-downgrade"));
+    }
+
+    [Fact]
+    public async Task The_feed_update_of_a_copy_that_is_not_a_global_tool_prints_the_command()
+    {
+        var result = await Service(source: UpdateSource.Feed, globalTool: false).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Manual, result.State);
+        Assert.Equal(UpdateService.FeedCommand, result.Command);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task The_feed_update_on_Windows_hands_the_install_to_the_script()
+    {
+        var workspace = NewWorkspace();
+        StorePackage("0.9.0");
+
+        var result = await Service(workspace, inPlace: false, source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Scheduled, result.State);
+        var script = File.ReadAllText(Path.Combine(UpdatesFolder(workspace), "update.cmd"));
+        Assert.Contains("dotnet tool update --global Autopilot --add-source https://api.nuget.org/v3/index.json", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("--version 0.9.0-main", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_newest_release_is_the_highest_stable_version_on_the_feed()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "0.9.0", "1.0.0-rc.1", "1.2.0", "1.10.0", "1.9.0" } });
+
+        Assert.Equal("1.10.0", await Service(source: UpdateSource.Feed).LatestReleaseAsync(default));
+    }
+
+    [Fact]
+    public async Task No_release_or_no_network_is_null()
+    {
+        Assert.Null(await Service(source: UpdateSource.Feed).LatestReleaseAsync(default));
+        _feed.Failure = new HttpRequestException("offline");
+        Assert.Null(await Service(source: UpdateSource.Feed).LatestReleaseAsync(default));
+    }
+
+    [Theory]
+    [InlineData("1.0.0", "0.9.0", null, true)]
+    [InlineData("1.0.0", "1.0.0", null, false)]
+    [InlineData("1.0.0", "1.0.0-main.55", null, true)]
+    [InlineData("1.0.0", "1.1.0-main.55", null, false)]
+    [InlineData("1.0.0", "2.0.0", "abc1234", false)]
+    public void A_release_is_newer_when_its_number_is_higher_or_the_build_is_a_pre_release_of_it(string release, string installed, string? commit, bool newer) =>
+        Assert.Equal(newer, PackageFeed.IsNewer(release, new AppVersion(installed, commit)));
 
     // ---------- the update ----------
 
