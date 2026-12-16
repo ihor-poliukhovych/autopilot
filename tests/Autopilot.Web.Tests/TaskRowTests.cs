@@ -158,6 +158,21 @@ public sealed class TaskRowTests
     }
 
     [Fact]
+    public void The_compact_card_says_Review_the_pull_request_when_the_pull_request_is_not_a_draft()
+    {
+        var r = Run(Setup + """
+            const tree = [{ id: 7, title: 'Task seven', counts: null, status: 'x', children: [] }];
+            const byId = { 7: { id: '7', title: 'Task seven', labels: [], inPool: true, lastRun: { finishedAt: '2026-11-20T10:00:00Z' } } };
+            const box = document.createElement('div');
+            renderTable(box, treeRows(tree, byId, null), { narrow: true, cards: { 7: { dots: dots('done', 'done', 'current'), actionDue: true, actionLabel: 'Review PR' } }, onSelect() {}, nodes: tree });
+            const card = find(box, e => has(e, 'cc'))[0];
+            console.log(JSON.stringify({ act: text(find(card, e => has(e, 'cc-act'))[0]) }));
+            """);
+        if (r is not { } v) return;
+        Assert.Equal("Review the pull request", v.GetProperty("act").GetString());
+    }
+
+    [Fact]
     public void The_wide_row_has_the_step_dots_and_the_updated_time_and_the_compact_card_has_no_column()
     {
         var r = Run(Setup + """
