@@ -377,6 +377,11 @@ public static partial class DoctorCommand
             await Report(new CheckResult(CheckStatus.Fail, "config", ex.Message, "Run 'autopilot init', or fix the JSON in .autopilot/autopilot.json.")).ConfigureAwait(false);
         }
 
+        if (options.DataFolder is not null && SettingsDriftCheck(projectRoot, options.DataFolder) is { } drift)
+        {
+            await Report(drift).ConfigureAwait(false);
+        }
+
         if (options.DataFolder is not null && WorkspaceHistory.ForSettingsFile(ConfigLoader.ConfigPath(projectRoot, options.DataFolder)) is { } versioned)
         {
             var status = versioned.History.Status();

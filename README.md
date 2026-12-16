@@ -12,8 +12,8 @@ it may touch, how its work is checked) is ordinary code with tests, not a prompt
 ![Autopilot: a task that went through the pipeline, dark theme](docs/images/readme-task-dark.png)
 *Task 3 of the example project `examples/library-catalogue`, after a pool run. Look at the five steps (Intake, Build, Gate, Merge, Done), the badge on each sub-step that says who did it (SONNET for an agent, CODE for the harness) and the gate result under them.*
 
-**Status:** early, one maintainer, in daily use on its own backlog. Target projects are .NET for now
-(Python and JavaScript are planned). The UI pages (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models: [docs/OVERVIEW.md](docs/OVERVIEW.md).
+**Status:** early, one maintainer, in daily use on its own backlog. The gate counts tests from `dotnet test` (TRX), JUnit XML or Jest/Vitest JSON reports, set by `gate.testReport`
+([docs/GATE.md](docs/GATE.md#facts-the-gate-collects)); the implementer's defaults are .NET-first. The UI pages (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models: [docs/OVERVIEW.md](docs/OVERVIEW.md).
 
 ## How a task goes
 

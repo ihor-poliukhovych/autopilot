@@ -72,8 +72,8 @@ them again. What is kept and what is repeated, per stage: [POOL.md](POOL.md#rest
 - .NET 10 SDK, git, Claude Code signed in with a Claude subscription. API keys are not used.
 - The gate counts tests from report files: TRX for `dotnet test`, and JUnit XML or Jest/Vitest JSON for other runners
   ([GATE.md](GATE.md#facts-the-gate-collects)). A Jest or Vitest run is counted through its JUnit report, so a test removed on the
-  branch is a count drop as for .NET. The implementer's default commands and the affected-test selection are .NET-first.
-  Python support is planned.
+  branch is a count drop as for .NET. The implementer's default commands and the affected-test selection are .NET-first,
+  so a Python or JavaScript project sets its own commands and `gate.testReport`.
 - The hook controls the agent's tools, but code the agent writes runs during build and
   test with your user's rights. Use a machine or OS user without access to secrets you
   care about. A container or separate OS user sandbox is an open idea (see [ROADMAP.md](ROADMAP.md)).

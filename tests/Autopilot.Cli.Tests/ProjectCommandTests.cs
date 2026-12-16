@@ -105,6 +105,59 @@ public sealed class ProjectCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Add_seeds_the_workspace_settings_from_the_repository_file_and_says_so()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["package.json"] = "{ \"scripts\": { \"test\": \"vitest\" } }" });
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".autopilot"));
+        var text = "{ // from init\n \"baseBranch\": \"main\", \"commands\": { \"test\": \"pytest -q\" }, \"gate\": { \"testReport\": { \"kind\": \"junit\" } } }";
+        File.WriteAllText(Path.Combine(repo.Root, ".autopilot", "autopilot.json"), text);
+
+        var add = await RunAsync("project", "add", "seeded", "--repo", repo.Root);
+
+        Assert.Equal(0, add.Exit);
+        Assert.Contains("seeded from", add.Out);
+        Assert.Contains("import-local", add.Out);
+        var copy = ConfigLoader.LoadFile(Path.Combine(WorkspacePath, "projects", "seeded", "autopilot.json"));
+        Assert.Equal("pytest -q", copy.Commands.Test);
+        Assert.Equal("junit", copy.Gate.TestReport.Kind);
+    }
+
+    [Fact]
+    public async Task Add_without_a_repository_file_still_detects_the_settings()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
+
+        var add = await RunAsync("project", "add", "plain", "--repo", repo.Root);
+
+        Assert.Equal(0, add.Exit);
+        Assert.DoesNotContain("seeded from", add.Out);
+        Assert.True(File.Exists(Path.Combine(WorkspacePath, "projects", "plain", "autopilot.json")));
+    }
+
+    [Fact]
+    public async Task Doctor_warns_when_the_repository_file_differs_from_the_workspace_copy_and_import_local_refreshes_it()
+    {
+        using var repo = await TestRepo.CreateAsync();
+        Directory.CreateDirectory(Path.Combine(repo.Root, ".autopilot"));
+        var repoFile = Path.Combine(repo.Root, ".autopilot", "autopilot.json");
+        File.WriteAllText(repoFile, "{ \"baseBranch\": \"main\" }");
+        Assert.Equal(0, (await RunAsync("project", "add", "drift", "--repo", repo.Root)).Exit);
+
+        var same = await RunAsync("doctor", "--project", "drift", "--skip-build");
+        Assert.DoesNotContain("settings copy", same.Out);
+
+        File.WriteAllText(repoFile, "{ \"baseBranch\": \"main\", \"commands\": { \"test\": \"pytest -q\" } }");
+        var differs = await RunAsync("doctor", "--project", "drift", "--skip-build");
+        Assert.Contains("settings copy", differs.Out);
+        Assert.Contains("import-local", differs.Out);
+
+        var refresh = await RunAsync("project", "import-local", repo.Root, "--key", "drift");
+        Assert.Equal(0, refresh.Exit);
+        Assert.Equal("pytest -q", ConfigLoader.LoadFile(Path.Combine(WorkspacePath, "projects", "drift", "autopilot.json")).Commands.Test);
+        Assert.DoesNotContain("settings copy", (await RunAsync("doctor", "--project", "drift", "--skip-build")).Out);
+    }
+
+    [Fact]
     public async Task Project_key_selects_workspace_data_and_a_folder_still_selects_repository_data()
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });

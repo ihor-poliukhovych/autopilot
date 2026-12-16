@@ -159,7 +159,29 @@ public static class ProjectCommand
             var taskSource = sourceGiven || detected is null ? parse.GetValue(source)! : detected.TaskSource.Value;
             var branch = parse.GetValue(baseBranch)?.Trim();
             var projectKey = parse.GetRequiredValue(key);
-            var first = registry.Validate(new NewProject(projectKey, repoFolder, BaseBranch: branch ?? detected?.BaseBranch.Value ?? "main", TaskSource: taskSource));
+
+            // The repository's own settings file wins over detection (issue 634): the workspace copy starts from it.
+            AutopilotConfig? seed = null;
+            if (detected is null && ConfigLoader.Exists(repoFolder))
+            {
+                try
+                {
+                    seed = ConfigLoader.Load(repoFolder);
+                }
+                catch (ConfigException ex)
+                {
+                    throw new UsageException(ex.Message);
+                }
+
+                if (!sourceGiven)
+                {
+                    taskSource = seed.Modules.WorkItems.Type.Equals(ProjectRegistry.AzureDevOpsSource, StringComparison.OrdinalIgnoreCase)
+                        ? ProjectRegistry.AzureDevOpsSource
+                        : ProjectRegistry.LocalSource;
+                }
+            }
+
+            var first = registry.Validate(new NewProject(projectKey, repoFolder, BaseBranch: branch ?? seed?.BaseBranch ?? detected?.BaseBranch.Value ?? "main", TaskSource: taskSource));
             if (first.Count > 0)
             {
                 throw new UsageException(string.Join(Environment.NewLine, first));
@@ -171,6 +193,10 @@ public static class ProjectCommand
                 config = AnalysisApplier.ToConfig(detected);
                 config = branch is null ? config : config with { BaseBranch = branch };
                 config = ProjectProposal.WithConventions(config, conventions);
+            }
+            else if (seed is not null)
+            {
+                config = branch is null ? seed : seed with { BaseBranch = branch };
             }
             else
             {
@@ -223,14 +249,31 @@ public static class ProjectCommand
 
             var mayAsk = !parse.GetValue(yes) && (context.IsInputInteractive?.Invoke() ?? !(ReferenceEquals(context.In, Console.In) && Console.IsInputRedirected));
             // A person who is asked about the rule files decides; otherwise the auto setup below does (ADR 0105).
-            var assetsAsked = mayAsk && RepoAssetDetector.Detect(repoFolder).Any(a => a.Group == RepoAssetGroup.RulesAndInstructions);
-            var assetsChoice = await RepoAssetsPrompt.AskAsync(repoFolder, mayAsk, context, ct).ConfigureAwait(false);
-            config = config with { RepoAssets = assetsChoice.Value, RepoAssetFiles = assetsChoice.Files };
+            var assetsAsked = seed is null && mayAsk && RepoAssetDetector.Detect(repoFolder).Any(a => a.Group == RepoAssetGroup.RulesAndInstructions);
+            if (seed is null)
+            {
+                var assetsChoice = await RepoAssetsPrompt.AskAsync(repoFolder, mayAsk, context, ct).ConfigureAwait(false);
+                config = config with { RepoAssets = assetsChoice.Value, RepoAssetFiles = assetsChoice.Files };
+            }
 
             var record = registry.Add(new NewProject(projectKey, repoFolder, parse.GetValue(name) ?? detected?.DisplayName.Value, config.BaseBranch, taskSource));
             var folder = registry.Workspace.ProjectFolder(record.Key);
-            ConfigLoader.Save(config, record.RepositoryFolder, folder);
+            if (seed is not null && branch is null && sets.Length == 0)
+            {
+                // The same copy 'project import-local' makes, comments included.
+                File.Copy(ConfigLoader.ConfigPath(record.RepositoryFolder), ConfigLoader.ConfigPath(record.RepositoryFolder, folder), overwrite: true);
+            }
+            else
+            {
+                ConfigLoader.Save(config, record.RepositoryFolder, folder);
+            }
+
             await context.Out.WriteLineAsync($"Added project {record.Key} ({record.DisplayName}).").ConfigureAwait(false);
+            if (seed is not null)
+            {
+                await context.Out.WriteLineAsync($"Settings were seeded from {ConfigLoader.ConfigPath(record.RepositoryFolder)}; nothing was detected and no auto setup ran. The workspace copy is the one in use: after editing the repository file, run 'autopilot project import-local <repo> --key {record.Key}' to refresh it.").ConfigureAwait(false);
+            }
+
             await context.Out.WriteLineAsync($"  Repository:   {record.RepositoryFolder}").ConfigureAwait(false);
             await context.Out.WriteLineAsync($"  Data folder:  {folder}").ConfigureAwait(false);
             await context.Out.WriteLineAsync($"  Settings:     {ConfigLoader.ConfigPath(record.RepositoryFolder, folder)}").ConfigureAwait(false);
@@ -241,6 +284,13 @@ public static class ProjectCommand
                 await context.Out.WriteLineAsync("What was detected, and why (values in brackets say how sure the analyzer is):").ConfigureAwait(false);
                 await context.Out.WriteLineAsync(AnalysisApplier.Describe(detected)).ConfigureAwait(false);
                 await context.Out.WriteLineAsync().ConfigureAwait(false);
+            }
+
+            if (seed is not null)
+            {
+                // The repository's reviewed settings are used as they are; the auto setup would change them.
+                await context.Out.WriteLineAsync($"Auto setup was skipped. Next: 'autopilot doctor --project {record.Key}'.").ConfigureAwait(false);
+                return ExitCodes.Ok;
             }
 
             try
@@ -383,7 +433,7 @@ public static class ProjectCommand
         var folder = new Argument<string>("folder") { Description = "A repository folder that has a .autopilot/ folder." };
         var key = new Option<string?>("--key") { Description = "Project key. Default: made from the folder name." };
         var name = new Option<string?>("--name") { Description = "Display name. Default: the folder name." };
-        var command = new Command("import-local", "Register a project from an existing .autopilot/ folder: copies its settings and tasks into the workspace and leaves the source untouched.") { folder, key, name };
+        var command = new Command("import-local", "Register a project from an existing .autopilot/ folder: copies its settings and tasks into the workspace and leaves the source untouched. With --key of a project already registered for this folder, only the settings are copied again.") { folder, key, name };
         command.SetAction(async (parse, _) =>
         {
             var repo = Path.GetFullPath(parse.GetRequiredValue(folder));
@@ -408,6 +458,16 @@ public static class ProjectCommand
             var taskSource = config.Modules.WorkItems.Type.Equals(ProjectRegistry.AzureDevOpsSource, StringComparison.OrdinalIgnoreCase)
                 ? ProjectRegistry.AzureDevOpsSource
                 : ProjectRegistry.LocalSource;
+            if (registry.Get(projectKey) is { } existing
+                && string.Equals(Path.GetFullPath(existing.RepositoryFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), repo.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            {
+                // Refresh: the project is already registered for this repository, so only its settings are copied again.
+                var current = registry.Workspace.ProjectFolder(existing.Key);
+                File.Copy(ConfigLoader.ConfigPath(repo), ConfigLoader.ConfigPath(repo, current), overwrite: true);
+                await context.Out.WriteLineAsync($"Refreshed the settings of project {existing.Key} from {source}: copied to {current}. Tasks were not copied. The source was not changed.").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
             var project = new NewProject(projectKey, repo, parse.GetValue(name) ?? Path.GetFileName(repo), config.BaseBranch, taskSource);
             var problems = registry.Validate(project);
             if (problems.Count > 0)
