@@ -1032,6 +1032,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var namesComplete = true;
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
+        var details = new List<FailedTestDetail>();
         var succeeded = true;
         ProcessResult? last = null;
         var ran = 0;
@@ -1061,6 +1062,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var counts = ReadCounts(folder, started, log);
             TrxCounts.Collect(names, ref namesComplete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
+            TrxCounts.CollectDetails(details, counts);
             // A project that failed without a failed test (crash), or was aborted, has failures nobody can name.
             failedComplete &= test.Succeeded || (counts.Failed > 0 && !IsAborted(test));
             files += counts.Files;
@@ -1082,6 +1084,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             {
                 Names = namesComplete && found ? [.. names] : null,
                 FailedNames = failedComplete && found ? [.. failedNames] : null,
+                FailedDetails = details.Count > 0 ? details : null,
             };
         return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan);
