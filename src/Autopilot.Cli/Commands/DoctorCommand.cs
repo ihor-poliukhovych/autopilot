@@ -162,7 +162,7 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredMerges(recordedWorkspace, recorded.Key)
                     : [],
             };
-            var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
+            var results = await WithScheduleChecksAsync(await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false), target.Workspace, context, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
             if (target.Project is { } doctorProject && target.Workspace is { } doctorWorkspace)
             {

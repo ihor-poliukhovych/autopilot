@@ -152,6 +152,11 @@ public static class UpdateCommand
             await context.Out.WriteLineAsync("The running UI is restarting with the new version.").ConfigureAwait(false);
         }
 
+        if (result.State == UpdateState.Updated)
+        {
+            await ScheduledProgramChecks.ReportAfterUpdateAsync(workspace, context, file, ct).ConfigureAwait(false);
+        }
+
         return result.State is UpdateState.Updated or UpdateState.Scheduled ? ExitCodes.Ok : ExitCodes.Failure;
     }
 }
