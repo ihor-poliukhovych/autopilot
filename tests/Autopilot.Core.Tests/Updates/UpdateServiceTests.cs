@@ -662,7 +662,7 @@ public sealed class UpdateServiceTests : IDisposable
     [Fact]
     public void A_command_line_runs_from_the_install_when_it_names_the_tool_store_or_the_shim()
     {
-        var tools = Path.Combine("C:", "Users", "me", ".dotnet", "tools");
+        var tools = Path.Combine(_temp, "dotnet-tools");
         var store = tools.Replace('\\', '/') + "/.store/autopilot/1.0.0/autopilot/1.0.0/tools/net10.0/any/Autopilot.Cli.dll";
 
         Assert.True(SystemInstallProcessLister.RunsFromInstall("dotnet " + store + " doctor", tools));
@@ -681,6 +681,51 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.NotNull(found[0].Started);
         Assert.Null(found[1].Started);
         Assert.Equal("a | b", found[1].CommandLine);
+    }
+
+    [Fact]
+    public async Task A_program_that_starts_during_the_install_is_named_and_waited_for_and_the_install_is_tried_again()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.AddRange([[], [Doctor(9001)], [Doctor(9001)], []]);
+        var installs = 0;
+        _runner.Answer = call => call is ["dotnet", "tool", "update", ..] && ++installs == 1 ? new RunOutcome(1, "Access to the path is denied") : new RunOutcome(0, "ok");
+        var lines = new List<string>();
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), lines.Add, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Equal(2, installs);
+        Assert.Contains(lines, l => l.Contains("process 9001", StringComparison.Ordinal));
+        Assert.Contains("Trying the install again.", lines);
+    }
+
+    [Fact]
+    public async Task A_failed_install_with_no_other_program_goes_straight_to_the_rollback()
+    {
+        StorePackage("0.9.0");
+        var installs = 0;
+        _runner.Answer = call => call switch
+        {
+            ["dotnet", "tool", "update", ..] when ++installs == 1 => new RunOutcome(1, "boom"),
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, "autopilot    0.9.0     autopilot\n"),
+            _ => new RunOutcome(0, "ok"),
+        };
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.RolledBack, result.State);
+        Assert.Equal(1, installs);
+    }
+
+    [Fact]
+    public void The_windows_script_tries_the_install_again_before_it_goes_back()
+    {
+        var script = UpdateService.Script("1.0.0", null, null, null, 1, "update.log");
+
+        Assert.Contains(":install", script, StringComparison.Ordinal);
+        Assert.Contains("if %fails% GEQ 3 goto failed", script, StringComparison.Ordinal);
+        Assert.Contains("timeout /t 20", script, StringComparison.Ordinal);
     }
 
     [Fact]

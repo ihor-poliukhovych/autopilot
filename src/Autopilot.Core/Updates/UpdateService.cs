@@ -333,7 +333,7 @@ public sealed class UpdateService
             }
 
             Log("Running: " + command);
-            var run = await Run("dotnet", UpdateArguments(version, folder), UpdatesFolder).ConfigureAwait(false);
+            var run = await InstallWithRetryAsync(() => Run("dotnet", UpdateArguments(version, folder), UpdatesFolder), restart, Log, ct).ConfigureAwait(false);
             if (run.ExitCode == 0)
             {
                 return End(new UpdateResult(UpdateState.Updated, $"Autopilot {version} is installed. Restart Autopilot to use it."), "updated");
@@ -374,7 +374,7 @@ public sealed class UpdateService
         }
 
         log("Running: " + FeedCommand);
-        var result = await run("dotnet", FeedArguments, UpdatesFolder).ConfigureAwait(false);
+        var result = await InstallWithRetryAsync(() => run("dotnet", FeedArguments, UpdatesFolder), restart, log, ct).ConfigureAwait(false);
         if (result.ExitCode == 0)
         {
             return End(new UpdateResult(UpdateState.Updated, "The newest release of Autopilot is installed. Restart Autopilot to use it."), "updated");
@@ -396,10 +396,7 @@ public sealed class UpdateService
             return null;
         }
 
-        var lister = _options.Processes ?? new SystemInstallProcessLister();
-        var own = _options.OwnPid ?? Environment.ProcessId;
-        async Task<IReadOnlyList<InstallProcess>> Others() =>
-            [.. (await lister.ListAsync(_options.ToolsFolderOrDefault(), ct).ConfigureAwait(false)).Where(p => p.Pid != own && p.Pid != restart?.StopPid)];
+        async Task<IReadOnlyList<InstallProcess>> Others() => await ListOthersAsync(restart, ct).ConfigureAwait(false);
 
         var others = await Others().ConfigureAwait(false);
         if (others.Count == 0)
@@ -441,6 +438,40 @@ public sealed class UpdateService
             $"Nothing was installed: after {Minutes(limit)} these Autopilot programs still run from this install and hold its files: "
             + string.Join("; ", others.Select(o => o.Describe()))
             + ". Autopilot does not stop them. Let them finish (or stop them yourself), then run the update again.");
+    }
+
+    /// <summary>
+    /// Runs the install. When it fails and Autopilot programs of this install are running (one may have started after the
+    /// first look and now holds files), names them, waits for them to end and tries again, at most <see cref="MaxInstallTries"/>
+    /// times in all. Never stops a program. A failure with nobody to blame goes on to the rollback at once.
+    /// </summary>
+    private async Task<RunOutcome> InstallWithRetryAsync(Func<Task<RunOutcome>> install, UpdateRestart? restart, Action<string> log, CancellationToken ct)
+    {
+        var outcome = await install().ConfigureAwait(false);
+        for (var attempt = 1; outcome.ExitCode != 0 && attempt < MaxInstallTries; attempt++)
+        {
+            log($"The install failed (exit code {outcome.ExitCode}). Looking for Autopilot programs that started meanwhile.");
+            var found = (await ListOthersAsync(restart, ct).ConfigureAwait(false)).Count > 0;
+            if (await WaitForOthersAsync(restart, log, ct).ConfigureAwait(false) is { } || !found)
+            {
+                break;
+            }
+
+            log("Trying the install again.");
+            outcome = await install().ConfigureAwait(false);
+        }
+
+        return outcome;
+    }
+
+    private const int MaxInstallTries = 3;
+
+    /// <summary>The running Autopilot programs of this install other than this one and the UI the update stops itself.</summary>
+    private async Task<IReadOnlyList<InstallProcess>> ListOthersAsync(UpdateRestart? restart, CancellationToken ct)
+    {
+        var own = _options.OwnPid ?? Environment.ProcessId;
+        var lister = _options.Processes ?? new SystemInstallProcessLister();
+        return [.. (await lister.ListAsync(_options.ToolsFolderOrDefault(), ct).ConfigureAwait(false)).Where(p => p.Pid != own && p.Pid != restart?.StopPid)];
     }
 
     private static string Minutes(TimeSpan span) => span.TotalMinutes >= 1 ? $"{span.TotalMinutes:0.#} minutes" : $"{span.TotalSeconds:0} seconds";
@@ -587,11 +618,19 @@ public sealed class UpdateService
             text.AppendLine($"taskkill /PID {stop} /T /F >>\"%LOG%\" 2>&1");
         }
 
+        text.AppendLine("set /a fails=0");
+        text.AppendLine(":install");
         text.AppendLine($">>\"%LOG%\" echo Running: {CommandFor(version, folder)}");
         text.AppendLine(folder is null
             ? $"{FeedCommand} >>\"%LOG%\" 2>&1"
             : $"dotnet tool update --global Autopilot --version {version} --add-source \"{folder}\" --allow-downgrade >>\"%LOG%\" 2>&1");
-        text.AppendLine("if errorlevel 1 goto failed");
+        text.AppendLine("if not errorlevel 1 goto installed");
+        text.AppendLine("set /a fails+=1");
+        text.AppendLine("if %fails% GEQ 3 goto failed");
+        text.AppendLine(">>\"%LOG%\" echo The install failed. Another Autopilot program may have started and hold files. Waiting 20 seconds, then trying again.");
+        text.AppendLine("timeout /t 20 /nobreak >nul");
+        text.AppendLine("goto install");
+        text.AppendLine(":installed");
         text.AppendLine($">>\"%LOG%\" echo {ResultPrefix}updated {Label(version, folder)} is installed.");
         text.AppendLine("goto restart");
         text.AppendLine(":failed");
