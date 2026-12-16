@@ -109,62 +109,8 @@ public sealed class MasterReviewStore(Workspace.Workspace workspace, string proj
         public bool Ended => EndedAt is not null;
     }
 
-    // The tables and the column are made here, not by a migration: a new migration would stop older binaries from
-    // opening the workspace, and a parallel task would clash on its number.
-    private Microsoft.Data.Sqlite.SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_outside_triage (
-                project_key TEXT NOT NULL,
-                decision_id INTEGER NOT NULL,
-                triage_json TEXT NOT NULL,
-                PRIMARY KEY (project_key, decision_id)
-            )
-            """);
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_master_review_notes (
-                project_key  TEXT NOT NULL,
-                work_item_id TEXT NOT NULL,
-                outcome      TEXT NOT NULL,
-                reason       TEXT NOT NULL,
-                at           TEXT NOT NULL,
-                PRIMARY KEY (project_key, work_item_id)
-            )
-            """);
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_master_reviews (
-                project_key TEXT NOT NULL PRIMARY KEY,
-                token       TEXT NOT NULL,
-                pid         INTEGER NOT NULL,
-                started_at  TEXT NOT NULL,
-                updated_at  TEXT NOT NULL,
-                ended_at    TEXT NULL,
-                total       INTEGER NOT NULL,
-                done        INTEGER NOT NULL,
-                current_id  TEXT NULL,
-                summary     TEXT NULL
-            )
-            """);
-        EnsureDecisionColumn(connection);
-        return connection;
-    }
-
-    /// <summary>Adds <c>pool_decisions.outside_pool</c> when the workspace does not have it yet.</summary>
-    internal static void EnsureDecisionColumn(Microsoft.Data.Sqlite.SqliteConnection connection)
-    {
-        if (Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM pragma_table_info('pool_decisions') WHERE name = 'outside_pool'").FirstOrDefault() == 0)
-        {
-            try
-            {
-                Db.Execute(connection, "ALTER TABLE pool_decisions ADD COLUMN outside_pool INTEGER NULL");
-            }
-            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase))
-            {
-                // Another process added it between the check and the change.
-            }
-        }
-    }
+    // The tables and the pool_decisions.outside_pool column are made by a numbered migration (ADR 0201).
+    private Microsoft.Data.Sqlite.SqliteConnection Open() => workspace.Open();
 
     private Row? ReadRow(Microsoft.Data.Sqlite.SqliteConnection connection) =>
         Db.Query(connection,

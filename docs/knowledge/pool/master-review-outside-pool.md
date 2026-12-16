@@ -24,7 +24,7 @@ those questions, on a person's click only. There is no background sweep.
   not asked again after a person answered, not waiting for an open task, not being triaged or run now
   (`MasterReviewEligibility`). A tracker item stays with a person.
 - One review per project at a time, started from the web or the command line (`MasterReviewStore`, table
-  `pool_master_reviews`). The tables and the `pool_decisions.outside_pool` column are made in code, not by a migration.
+  `pool_master_reviews`). The tables and the `pool_decisions.outside_pool` column are made by numbered migrations (039 to 041, ADR 0201), not in code.
 - Oldest question first. Before each master run the review checks the decision limit and the agent-run budget
   (`maxAgentRuns` over 24 hours, `stopAtUsagePercent`); the re-triage after an answer counts as an agent run too. At the
   decision limit the question and all after it stay with a `held` note. A master that cannot run ends the review with that reason.

@@ -9,7 +9,7 @@ roles: [implementer, reviewer]
 ---
 # Run log by stage and the cost of a task
 
-Every step of a task's run is stored in the workspace database, table `agent_runs` (D-030). The pipeline
+Every step of a task's run is stored in the workspace database, table `agent_runs`, made by migration 039 and its columns by 040 (ADR 0201). The pipeline
 writes triage, implementer (round 1 and 2), conflicts (the run that resolves a merge with the moved base),
 reviewer (round 1 and 2), gate and publish. The pool adds the merge into the integration branch, the pool
 master adds its own runs (role `master`), and inside a pool run every row carries the pool run id and the
@@ -32,9 +32,10 @@ task's attempt.
   tokens per slice with the largest context reported. A total that includes an unknown step says so
   ("1,145 tokens, incomplete: 1 step unknown"); when no step reported usage it reads "unknown". No budget, limit or stop
   uses these numbers.
-- `AgentRunStore` (in `src/Autopilot.Core/Runs`) creates the table itself, and adds the columns `outcome`, `details`,
-  `usage_reported`, `context_tokens` and `slice` with `ALTER TABLE ADD COLUMN` (nullable); there is no numbered migration,
-  so the schema version stays and an older running pool keeps working after a UI-only deploy.
+- `AgentRunStore` (in `src/Autopilot.Core/Runs`) reads and writes the table. The table is made by migration
+  `039-store-tables.sql`, its columns `outcome`, `details`, `usage_reported`, `context_tokens`, `slice`, `sign_in` and
+  `process` are added to an older table by migration `040-store-columns`, and its indexes by `041-store-indexes.sql`
+  (ADR 0201). The store itself runs no DDL.
 - Read: `ForTask(id)`, `ForPipelineRun(runId)`, `AgentRunStore.Total(runs)`.
 
 ## On the Pipeline page

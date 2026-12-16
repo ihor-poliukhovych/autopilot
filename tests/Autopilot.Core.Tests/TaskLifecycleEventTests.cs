@@ -168,7 +168,7 @@ public sealed class TaskLifecycleEventTests : IDisposable
         var now = DateTimeOffset.UtcNow;
         new PoolRunHistoryStore(_workspace).Add(new PoolRunHistoryRecord("run-1", "shop", now, now, PoolRunEnd.Done, null, null, 2, 0, 1, 0, 3, null, "r"));
         var steps = new AgentRunStore(_workspace, "shop");
-        var step = steps.Start(task.Id, "implementer", null, 1, null, now);
+        var step = steps.Start(task.Id, AgentRunRoles.Builder, null, 1, null, now);
         steps.Finish(step, now, false, TokenUsage.Zero, null, null, "Build failed\nmore");
 
         Assert.Equal(3, await TickAsync());

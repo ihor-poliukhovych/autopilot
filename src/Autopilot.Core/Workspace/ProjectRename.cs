@@ -94,7 +94,6 @@ public sealed class ProjectRename(Workspace workspace, Func<int, bool>? isProces
 
             // The task comments and history point to tasks by (project_key, number); both sides change in this transaction.
             Execute(connection, transaction, "PRAGMA defer_foreign_keys = ON");
-            Execute(connection, transaction, ProjectRegistry.AliasTableSql);
             foreach (var (table, _) in plan.Rows.Where(r => r.Table is not ("projects" or "workspace_settings")))
             {
                 Execute(connection, transaction, $"UPDATE \"{table}\" SET project_key = $n WHERE project_key = $o", ("$n", newKey), ("$o", oldKey));

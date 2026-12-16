@@ -224,7 +224,7 @@ public sealed partial class AutopilotPipeline
             ApiKeyVariable: Config.RunnerKinds.KeyVariable(_config));
 
         AgentRunResult result;
-        var step = AgentRunRecorder?.Begin(id, recordAs ?? roleName, round, slice);
+        var step = AgentRunRecorder?.Begin(id, recordAs ?? (roleName == "implementer" ? Runs.AgentRunRoles.Builder : roleName), round, slice);
         try
         {
             result = await options.Runner.RunAsync(request, ct).ConfigureAwait(false);

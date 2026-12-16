@@ -63,11 +63,148 @@ public sealed class WorkspaceTests : IDisposable
         Assert.True(reader.Read());
         Assert.Equal(Workspace.Workspace.LatestVersion, reader.GetInt32(1));
         // One row per migration file; numbers may skip while two branches each add one.
-        // An "-- additive" script runs on every open and has no row.
+        // Migration 040 is a code step: a row and no file.
         var assembly = typeof(Workspace.Workspace).Assembly;
-        Assert.Equal(assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)
-            && !new StreamReader(assembly.GetManifestResourceStream(n)!).ReadToEnd().StartsWith("-- additive", StringComparison.Ordinal)), reader.GetInt32(0));
+        Assert.Equal(1 + assembly.GetManifestResourceNames().Count(n => n.StartsWith("Autopilot.Core.Migrations.", StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)), reader.GetInt32(0));
         Assert.True(File.Exists(workspace.DatabasePath));
+    }
+
+    [Fact]
+    public void A_new_workspace_has_every_table_and_column_the_stores_use_and_the_latest_schema_version()
+    {
+        var workspace = NewWorkspace();
+        using var connection = workspace.Open();
+        string[] tables =
+        [
+            "pool_decisions", "pool_put_back_undo", "pool_task_waits", "pool_task_idle", "pool_task_failures", "pool_master_reviews",
+            "pool_master_review_notes", "pool_outside_triage", "pool_integration_release", "pool_slot_stops", "agent_runs",
+            "pipeline_runs", "pipeline_run_events", "pipeline_run_leases", "runs", "prompt_schedules", "prompt_runs",
+            "task_goal_checks", "research_read_folders", "project_aliases",
+        ];
+        foreach (var table in tables)
+        {
+            Assert.True(Count(connection, $"SELECT COUNT(*) FROM pragma_table_info('{table}')") > 0, $"table {table} is missing");
+        }
+
+        (string Table, string Column)[] columns =
+        [
+            ("pool_decisions", "outside_pool"), ("pool_put_back_undo", "code"), ("pool_task_waits", "kind"), ("agent_runs", "outcome"),
+            ("agent_runs", "slice"), ("agent_runs", "context_tokens"), ("runs", "gated_head"), ("prompt_schedules", "allowed_commands"),
+            ("prompt_runs", "once_key"),
+        ];
+        foreach (var (table, column) in columns)
+        {
+            Assert.Equal(1, Count(connection, $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = '{column}'"));
+        }
+
+        Assert.Equal(Workspace.Workspace.LatestVersion, Workspace.Workspace.AppliedVersion(connection));
+    }
+
+    [Fact]
+    public void An_old_shape_database_with_rows_upgrades_without_losing_a_row_and_a_second_open_changes_nothing()
+    {
+        var workspace = NewWorkspace();
+        using (var connection = workspace.Open())
+        {
+            // The tables as an older build made them: no later columns, filled with rows; migrations 039 and later not recorded.
+            Exec(connection, "DROP TABLE pool_task_waits; CREATE TABLE pool_task_waits (project_key TEXT NOT NULL, work_item_id TEXT NOT NULL, started_at TEXT NOT NULL, seconds INTEGER NOT NULL);"
+                + "INSERT INTO pool_task_waits VALUES ('p', '1', 't', 5); INSERT INTO pool_task_waits VALUES ('p', '2', 't', 7);"
+                + "DROP TABLE agent_runs; CREATE TABLE agent_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, project_key TEXT NOT NULL, task_id TEXT NOT NULL, pipeline_run_id TEXT NULL,"
+                + " role TEXT NOT NULL, round INTEGER NULL, attempt INTEGER NULL, started_at TEXT NOT NULL, ended_at TEXT NULL, succeeded INTEGER NULL,"
+                + " input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0, cache_read_tokens INTEGER NOT NULL DEFAULT 0,"
+                + " cache_creation_tokens INTEGER NOT NULL DEFAULT 0, cost_usd REAL NULL, model TEXT NULL, error TEXT NULL);"
+                + "INSERT INTO agent_runs (project_key, task_id, role, started_at) VALUES ('p', '1', 'builder', 't');"
+                + "DROP TABLE prompt_schedules; CREATE TABLE prompt_schedules (project_key TEXT NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, prompt TEXT NOT NULL, repeat TEXT NOT NULL,"
+                + " at_time TEXT NOT NULL, run_date TEXT NULL, model TEXT NULL, time_limit_minutes INTEGER NOT NULL, mcp_servers TEXT NOT NULL, extra_write_folders TEXT NOT NULL,"
+                + " enabled INTEGER NOT NULL, imported_from TEXT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (project_key, id));"
+                + "INSERT INTO prompt_schedules VALUES ('p', 's', 'n', 'x', 'daily', '08:00', NULL, NULL, 10, '', '', 1, NULL, 't', 't');"
+                + "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, created_at) VALUES ('p', '1', 'answer', 'q', 'a', 'r', 't');"
+                + "ALTER TABLE pool_decisions DROP COLUMN outside_pool;"
+                + "DELETE FROM schema_version WHERE version > 38;");
+        }
+
+        string Snapshot()
+        {
+            using var connection = workspace.Open();
+            return string.Join('/',
+                Count(connection, "SELECT COUNT(*) FROM pool_task_waits"), Count(connection, "SELECT SUM(seconds) FROM pool_task_waits"),
+                Count(connection, "SELECT COUNT(*) FROM agent_runs"), Count(connection, "SELECT COUNT(*) FROM prompt_schedules"),
+                Count(connection, "SELECT COUNT(*) FROM pool_decisions"),
+                Count(connection, "SELECT COUNT(*) FROM pragma_table_info('pool_task_waits') WHERE name = 'kind'"),
+                Count(connection, "SELECT COUNT(*) FROM pragma_table_info('agent_runs') WHERE name IN ('outcome', 'slice', 'process')"),
+                Count(connection, "SELECT COUNT(*) FROM pragma_table_info('prompt_schedules') WHERE name IN ('why', 'allowed_commands')"),
+                Count(connection, "SELECT COUNT(*) FROM pragma_table_info('pool_decisions') WHERE name = 'outside_pool'"),
+                Count(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name IN ('ix_agent_runs_task', 'ux_prompt_runs_once')"),
+                Count(connection, "SELECT COUNT(*) FROM schema_version"), Workspace.Workspace.AppliedVersion(connection));
+        }
+
+        var first = Snapshot();
+        Assert.Equal($"2/12/1/1/1/1/3/2/1/2/{Workspace.Workspace.LatestVersion}/{Workspace.Workspace.LatestVersion}", first);
+        Assert.Equal(first, Snapshot());
+    }
+
+    [Fact]
+    public void An_open_of_an_up_to_date_database_applies_no_migration()
+    {
+        var workspace = NewWorkspace();
+        List<string> Rows()
+        {
+            using var connection = workspace.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT version || '|' || name || '|' || applied_at FROM schema_version ORDER BY version";
+            using var reader = command.ExecuteReader();
+            var rows = new List<string>();
+            while (reader.Read())
+            {
+                rows.Add(reader.GetString(0));
+            }
+
+            return rows;
+        }
+
+        var first = Rows();
+        Assert.Equal(Workspace.Workspace.LatestVersion, first.Count);
+
+        // A migration that ran again would put the dropped table back; an open that only checks the version leaves it dropped.
+        using (var connection = workspace.Open())
+        {
+            Exec(connection, "DROP TABLE project_aliases");
+        }
+
+        Assert.Equal(first, Rows());
+        using var after = workspace.Open();
+        Assert.Equal(0, Count(after, "SELECT COUNT(*) FROM sqlite_master WHERE name = 'project_aliases'"));
+    }
+
+    [Fact]
+    public void Only_the_workspace_migrations_create_tables_indexes_or_columns_in_src()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !root.EnumerateFiles("*.slnx").Any())
+        {
+            root = root.Parent;
+        }
+
+        Assert.NotNull(root);
+        var src = Path.Combine(root.FullName, "src");
+        var pattern = new System.Text.RegularExpressions.Regex(@"CREATE\s+(UNIQUE\s+)?(TABLE|INDEX)|ADD\s+COLUMN", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var found = Directory.EnumerateFiles(src, "*.cs", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(root.FullName, f).Replace('\\', '/'))
+            .Where(f => !f.Contains("/obj/", StringComparison.Ordinal) && !f.Contains("/bin/", StringComparison.Ordinal))
+            .Where(f => !f.StartsWith("src/Autopilot.Core/Workspace/Migrations/", StringComparison.Ordinal)
+                && f is not "src/Autopilot.Core/Workspace/Workspace.cs" // the schema_version bootstrap
+                && f is not "src/Autopilot.Core/Knowledge/KbIndex.cs") // the separate kb-index.db
+            .Where(f => pattern.IsMatch(File.ReadAllText(Path.Combine(root.FullName, f))))
+            .ToList();
+
+        Assert.True(found.Count == 0, "Tables, indexes and columns are made by numbered migrations (ADR 0201), not here:\n" + string.Join('\n', found));
+    }
+
+    private static long Count(SqliteConnection connection, string sql)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = sql;
+        return Convert.ToInt64(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     [Fact]
@@ -225,7 +362,8 @@ public sealed class WorkspaceTests : IDisposable
         using (var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False"))
         {
             connection.Open();
-            Exec(connection, "UPDATE schema_version SET name = 'foreign-change' WHERE version = (SELECT MAX(version) FROM schema_version)");
+            // An older version number with a foreign name, and the newest one not applied: the open must run the name check.
+            Exec(connection, "UPDATE schema_version SET name = 'foreign-change' WHERE version = 38; DELETE FROM schema_version WHERE version > 38");
         }
 
         var error = Assert.Throws<WorkspaceException>(() => workspace.Open());

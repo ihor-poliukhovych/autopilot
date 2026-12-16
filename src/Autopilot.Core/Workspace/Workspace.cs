@@ -126,7 +126,13 @@ public sealed class Workspace
         return connection.BeginTransaction(deferred: false);
     }
 
-    /// <summary>Opens the database, creating the folder and applying the missing migrations first.</summary>
+    // The databases this process has migrated or checked (ADR 0201). The migrations run once per process and database;
+    // every later open only reads the highest version from schema_version, so a newer build that migrated the
+    // database in the meantime is still noticed (ADR 0100).
+    private static readonly object MigrationLock = new();
+    private static readonly HashSet<string> CheckedDatabases = new(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    /// <summary>Opens the database, creating the folder and applying the missing migrations first (once per process; see ADR 0201).</summary>
     public SqliteConnection Open()
     {
         Directory.CreateDirectory(Root);
@@ -139,7 +145,21 @@ public sealed class Workspace
         try
         {
             ConfigureConnection(connection, BusyTimeout);
-            Migrate(connection);
+            lock (MigrationLock)
+            {
+                var applied = AppliedVersion(connection);
+                var latest = LatestVersion;
+                if (applied > latest)
+                {
+                    throw new WorkspaceTooNewException(Updates.AppVersion.Current().Number, applied, latest);
+                }
+
+                if (applied != latest || !CheckedDatabases.Contains(DatabasePath))
+                {
+                    Migrate(connection);
+                    CheckedDatabases.Add(DatabasePath);
+                }
+            }
         }
         catch
         {
@@ -153,9 +173,25 @@ public sealed class Workspace
     /// <summary>The highest migration number this build records in <c>schema_version</c>.</summary>
     public static int LatestVersion => Migrations().Max(m => m.Version);
 
+    /// <summary>The highest migration recorded in the database of this connection; 0 when there is none, or no <c>schema_version</c> table yet.</summary>
+    public static int AppliedVersion(SqliteConnection connection)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        using var exists = connection.CreateCommand();
+        exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_version'";
+        if (Convert.ToInt64(exists.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
+        {
+            return 0;
+        }
+
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_version";
+        return Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
     /// <summary>
-    /// Applies numbered scripts (<c>001-name.sql</c>) not applied yet, each in one transaction. A script whose first
-    /// line is <c>-- additive</c> runs every time instead and does not raise the schema version.
+    /// Applies the numbered migrations (<c>001-name.sql</c>, and the code steps in <see cref="CodeSteps"/>) not applied
+    /// yet, each in one transaction. The schema is made only by them (ADR 0201).
     /// </summary>
     public static void Migrate(SqliteConnection connection)
     {
@@ -184,8 +220,13 @@ public sealed class Workspace
         foreach (var migration in known.Where(m => m.Version > current))
         {
             using var transaction = connection.BeginTransaction();
-            using (var command = connection.CreateCommand())
+            if (migration.Code is not null)
             {
+                migration.Code(connection, transaction);
+            }
+            else
+            {
+                using var command = connection.CreateCommand();
                 command.Transaction = transaction;
                 command.CommandText = migration.Sql;
                 command.ExecuteNonQuery();
@@ -202,13 +243,6 @@ public sealed class Workspace
             }
 
             transaction.Commit();
-        }
-
-        foreach (var script in Scripts.Value.Where(IsAdditive))
-        {
-            using var command = connection.CreateCommand();
-            command.CommandText = script.Sql;
-            command.ExecuteNonQuery();
         }
     }
 
@@ -245,17 +279,25 @@ public sealed class Workspace
         }
     }
 
-    // Read once: every database open asks for the list, and the pool and its tests open the database many times a second.
-    private static readonly Lazy<List<(int Version, string Name, string Sql)>> Scripts = new(ReadMigrations);
+    // Read once: the list is asked for by every migration run and by the version checks.
+    private static readonly Lazy<List<Step>> Scripts = new(ReadMigrations);
 
-    private static bool IsAdditive((int Version, string Name, string Sql) script) => script.Sql.StartsWith("-- additive", StringComparison.Ordinal);
+    /// <summary>One migration: a script of the embedded <c>.sql</c> files, or a code step registered in <see cref="CodeSteps"/>.</summary>
+    private sealed record Step(int Version, string Name, string Sql, Action<SqliteConnection, SqliteTransaction>? Code = null);
 
-    private static List<(int Version, string Name, string Sql)> Migrations() => Scripts.Value.Where(s => !IsAdditive(s)).ToList();
+    // Steps that cannot be plain SQL, for example "add this column unless the table has it". They are ordered by number
+    // with the scripts; a number is used once.
+    private static readonly Step[] CodeSteps =
+    [
+        new(StoreColumnsMigration.Version, StoreColumnsMigration.Name, string.Empty, StoreColumnsMigration.Apply),
+    ];
 
-    private static List<(int Version, string Name, string Sql)> ReadMigrations()
+    private static List<Step> Migrations() => Scripts.Value;
+
+    private static List<Step> ReadMigrations()
     {
         var assembly = typeof(Workspace).Assembly;
-        var list = new List<(int Version, string Name, string Sql)>();
+        var list = new List<Step>();
         foreach (var resource in assembly.GetManifestResourceNames().Where(n => n.StartsWith(MigrationPrefix, StringComparison.Ordinal) && n.EndsWith(".sql", StringComparison.Ordinal)))
         {
             var file = resource[MigrationPrefix.Length..];
@@ -267,7 +309,14 @@ public sealed class Workspace
 
             using var stream = assembly.GetManifestResourceStream(resource)!;
             using var reader = new StreamReader(stream);
-            list.Add((version, file[..^4], reader.ReadToEnd()));
+            list.Add(new Step(version, file[..^4], reader.ReadToEnd()));
+        }
+
+        list.AddRange(CodeSteps);
+        var duplicate = list.GroupBy(s => s.Version).FirstOrDefault(g => g.Count() > 1);
+        if (duplicate is not null)
+        {
+            throw new InvalidOperationException($"Migration number {duplicate.Key} is used twice: {string.Join(", ", duplicate.Select(s => s.Name))}.");
         }
 
         return list.OrderBy(m => m.Version).ToList();
