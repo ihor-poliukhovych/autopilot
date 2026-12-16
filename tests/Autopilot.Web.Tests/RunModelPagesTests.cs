@@ -172,4 +172,33 @@ public sealed class RunModelPagesTests
 
         Assert.Equal(["current", "pending", "pending", "pending", "pending", "pending", "pending"], DotStates(card)[..7]);
     }
+
+    [Theory]
+    [InlineData(RunState.Done)]
+    [InlineData(RunState.Parked)]
+    [InlineData(RunState.NeedsHuman)]
+    [InlineData(RunState.Built)]
+    public async Task A_run_that_ended_its_attempt_leaves_the_dots_derived_from_the_task(RunState end)
+    {
+        await using var ui = await ProjectAsync();
+        var store = Runs(ui);
+        RunState[] path = end switch
+        {
+            RunState.NeedsHuman => [RunState.Triaging, RunState.NeedsHuman],
+            RunState.Built => [RunState.Triaging, RunState.Triaged, RunState.Building, RunState.Built],
+            _ => [RunState.Triaging, RunState.Triaged, RunState.Building, RunState.Approving, end],
+        };
+        RunAt(store, "1", path);
+        RunAt(store, "2", RunState.Triaging); // a task with a run in flight, so the lists are not all derived
+
+        var ended = DotStates(await CardAsync(ui, "1"));
+
+        var noRun = new UiFixture();
+        await noRun.CreateProjectAsync();
+        await noRun.PostAsync("/api/projects/demo/tasks", new { title = "One", body = "Do it." });
+        var derived = DotStates(await CardAsync(noRun, "1"));
+        await noRun.DisposeAsync();
+
+        Assert.Equal(derived, ended);
+    }
 }

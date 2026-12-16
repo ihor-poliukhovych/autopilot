@@ -24,7 +24,7 @@ public sealed class TriageDecideStep(PipelineRunStore store)
 {
     private const string Prefix = "decide: ";
     private const int MinDescriptionLength = 20;
-    private static readonly string[] HoldTags = ["needs-human", "blocked", "on-hold"];
+    private static readonly string[] HoldTags = ["blocked", "on-hold"];
 
     /// <summary>Pure rules over the read task.</summary>
     public static TriageDecision Decide(TriageTaskSnapshot task)

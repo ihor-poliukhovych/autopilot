@@ -23,7 +23,9 @@ failure of a task (ADR 0051, D-105). The rule for people and the commands for a 
 - **At the merge.** `MergeLockedAsync` throws the same exception. `PipelinePoolTasks.IntegrateAsync` writes
   `MergeWaiting` (the task branch) into the run's `checkpoint.json` and keeps `GatedHead`. `PoolRunner` parks the task
   with `ParkCode.MergeWaiting` and the published result: no `CountFailure`, the run row says `published`.
-- **Merge only.** `WorkOnceAsync` asks `IPoolTasks.GatedEarlierAsync` right after `FinishedEarlierAsync`. A result
+- **Merge only.** `WorkOnceAsync` asks `IPoolTasks.GatedEarlierAsync` right after `FinishedEarlierAsync`, and only for a run
+  of the run model (ADR 0202) that was waiting to merge, stopped, or parked with `ParkCode.MergeWaiting`; a task with no run
+  row is always asked. A result
   skips the leftovers clean-up, the budget end, triage and `reserve`, and enters the loop at the merge step.
   `GatedEarlierAsync` answers only when the task text hash is the same and the task branch is at `GatedHead`.
 - **Re-check.** `MergeWaiting` is an infrastructure park with `EveryPark`, so `PoolParkedRecheck` puts it back after

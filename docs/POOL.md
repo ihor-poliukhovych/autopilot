@@ -362,6 +362,10 @@ order and mark the started tasks; the number `pool list` prints is the place in 
 
 ## Restarting the pool or the site
 
+Where a restarted task continues is stored in its run (ADR 0202, the run model in `Runs/`): the next pick of a stopped run
+continues it at its stored step when its checkpoint was made for the task's present text, and any other end starts a new run.
+The checkpoint and the branch are the saved work; the run says which step comes next. Task labels never say where a run is.
+
 **The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
 below). The way that also repeats no step is to pause, wait and restart:
 
