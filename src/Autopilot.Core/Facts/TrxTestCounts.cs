@@ -7,6 +7,25 @@ namespace Autopilot.Core.Facts;
 /// <summary>A test of a report: its full name (describe and it text), its own title, and whether it failed.</summary>
 public sealed record ReportedTest(string FullName, string Title, bool Failed);
 
+/// <summary>A failed test of a report: its full name and the first line of its failure message (empty when the report has none).</summary>
+public sealed record FailedTestDetail(string Name, string Message)
+{
+    private const int MaxMessageLength = 200;
+
+    /// <summary>The first non-empty line of a failure message, without terminal colour codes, cut to a length a finding can carry.</summary>
+    public static string FirstLine(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var plain = System.Text.RegularExpressions.Regex.Replace(text, "\u001b\\[[0-9;]*m", string.Empty);
+        var line = plain.ReplaceLineEndings("\n").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
+        return line.Length <= MaxMessageLength ? line : line[..MaxMessageLength] + "...";
+    }
+}
+
 /// <summary>Test counts summed over the TRX files of one test run.</summary>
 public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
 {
@@ -25,6 +44,13 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
     /// without names, or failures it counts and does not name), never "none" for that.
     /// </summary>
     public IReadOnlyList<string>? FailedNames { get; init; }
+
+    /// <summary>
+    /// The failed tests with the first line of each failure message, in the order of the report files, each name once.
+    /// Null when no failed test could be read from the reports. Unlike <see cref="FailedNames"/> it can be partial (a failure
+    /// the report counts and does not name is missing), and it is read for Jest and Vitest reports too.
+    /// </summary>
+    public IReadOnlyList<FailedTestDetail>? FailedDetails { get; init; }
 
     /// <summary>
     /// The tests of a Jest or Vitest report with their full name, title and status, for matching the acceptance tests a
@@ -60,6 +86,18 @@ public sealed record TrxCounts(int Files, int Total, int Skipped, int Failed)
         }
 
         all.UnionWith(file.Names);
+    }
+
+    /// <summary>Adds the failed tests of one more file, keeping the first message of a name.</summary>
+    internal static void CollectDetails(List<FailedTestDetail> all, TrxCounts file)
+    {
+        foreach (var detail in file.FailedDetails ?? [])
+        {
+            if (!all.Any(d => string.Equals(d.Name, detail.Name, StringComparison.Ordinal)))
+            {
+                all.Add(detail);
+            }
+        }
     }
 
     /// <summary><see cref="Collect"/> for the failed names; a file without failures needs none.</summary>
@@ -134,6 +172,7 @@ public static class TrxTestCounts
         var complete = true;
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
+        var details = new List<FailedTestDetail>();
         foreach (var file in Directory.EnumerateFiles(resultsDirectory, "*.trx", SearchOption.AllDirectories))
         {
             if (File.GetLastWriteTimeUtc(file) < notBeforeUtc)
@@ -144,6 +183,7 @@ public static class TrxTestCounts
             var counts = ReadFile(file);
             TrxCounts.Collect(names, ref complete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
+            TrxCounts.CollectDetails(details, counts);
             files++;
             total += counts.Total;
             skipped += counts.Skipped;
@@ -154,6 +194,7 @@ public static class TrxTestCounts
         {
             Names = complete && files > 0 ? [.. names] : null,
             FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
+            FailedDetails = details.Count > 0 ? details : null,
         };
     }
 
@@ -270,6 +311,7 @@ public static class TrxTestCounts
         var names = new SortedSet<string>(StringComparer.Ordinal);
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedResults = 0;
+        var details = new List<FailedTestDetail>();
         foreach (var result in document.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"))
         {
             if (result.Attribute("testName")?.Value is { } name)
@@ -289,6 +331,12 @@ public static class TrxTestCounts
                         // With the arguments: another case of a theory that fails on the base is a new failure.
                         failedNames.Add(prefix + name.Trim());
                         failedResults++;
+                        var message = result.Descendants().FirstOrDefault(e => e.Name.LocalName == "ErrorInfo")?
+                            .Elements().FirstOrDefault(e => e.Name.LocalName == "Message")?.Value;
+                        if (!details.Any(d => d.Name == prefix + name.Trim()))
+                        {
+                            details.Add(new FailedTestDetail(prefix + name.Trim(), FailedTestDetail.FirstLine(message)));
+                        }
                     }
                 }
             }
@@ -301,6 +349,7 @@ public static class TrxTestCounts
         {
             Names = names.Count > 0 || total == 0 ? [.. names] : null,
             FailedNames = allNamed ? [.. failedNames] : null,
+            FailedDetails = details.Count > 0 ? details : null,
         };
     }
 

@@ -134,6 +134,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             ReportedTestsAfter = after.Counts.Reported,
             FailedTestsBefore = before.Counts.FailedNames,
             FailedTestsAfter = after.Counts.FailedNames,
+            FailedDetailsAfter = after.Counts.FailedDetails,
             // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.
             AddedTests = cutOff || DiffDependent ? null : Without(after.TestNames, before.TestNames),
             RemovedTests = cutOff || DiffDependent ? null : Without(before.TestNames, after.TestNames),

@@ -157,6 +157,11 @@ theory arguments included, and the base cache stores them. When the names are no
 entry, a Jest report, a counted failure without a name, an aborted run, a failed test command chained with `&&`), every
 failure counts as `tests.pass`.
 
+A `tests.pass` finding names the failing tests, up to 10 ("and N more" after), each with the first line of its failure
+message, read from the same TRX, JUnit XML or Jest/Vitest JSON report. The names are in the gate report, `REJECTED.md`,
+the failure the pool master reads, the notes of the next attempt and the fix round, and `gate-checks.txt` (a line
+`Tests pass.detail=...` that the readers skip). When no name can be read, the finding keeps its short text and points to the gate log.
+
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
 A test command that picks its projects from the diff (`nx affected`, turbo `...[ref]`, `--changedSince`, `--onlyChanged`) tests

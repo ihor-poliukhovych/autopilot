@@ -75,6 +75,9 @@ public sealed record TestFacts(
     /// <summary>The tests that failed on the branch; null when their names are unknown.</summary>
     public IReadOnlyList<string>? FailedTestsAfter { get; init; }
 
+    /// <summary>The failed tests of the branch run with the first line of each failure message, read from the same reports; null when none could be read (issue 665).</summary>
+    public IReadOnlyList<Facts.FailedTestDetail>? FailedDetailsAfter { get; init; }
+
     /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
     public IReadOnlyList<string>? AddedTests { get; init; }
 
