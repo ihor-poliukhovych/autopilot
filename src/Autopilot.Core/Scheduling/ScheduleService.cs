@@ -329,10 +329,13 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
         return at < 0 ? plan.Command : plan.Command[..at] + " schedule catch-up";
     }
 
-    public async Task<ScheduleState?> ShowAsync(CancellationToken ct)
+    /// <summary>The stored plan, read from the workspace database only (the operating system's scheduler is not asked). Null when there is none.</summary>
+    public SchedulePlan? StoredPlan() => ReadStored().Plan;
+
+    private (SchedulePlan Plan, DateTimeOffset? Last) ReadStored()
     {
         using var connection = workspace.Open();
-        var stored = Db.Query(connection,
+        return Db.Query(connection,
             r => (Plan: new SchedulePlan(projectKey, JobName(projectKey), r.GetString(0), r.IsDBNull(1) ? null : r.GetInt32(1), r.GetString(2), scheduler.Description)
             {
                 Date = Db.StringOrNull(r, 3),
@@ -342,6 +345,11 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
                 CatchUp = !r.IsDBNull(4),
             }, Last: Db.ParseStampOrNull(r, 7)),
             "SELECT at_time, run_limit, command, start_date, repeat, until_time, unattended, last_started_at FROM schedules WHERE project_key = $k", ("$k", projectKey)).FirstOrDefault();
+    }
+
+    public async Task<ScheduleState?> ShowAsync(CancellationToken ct)
+    {
+        var stored = ReadStored();
         if (stored.Plan is null)
         {
             return null;

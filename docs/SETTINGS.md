@@ -103,6 +103,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pipeline` | string | `"simple"` | acts | The pipeline strategy this project uses (a built-in id such as "simple" or "full"). |
 | `pool` | object |  | acts | Unattended mode, the pool master, budget, concurrency and the integration branch. |
 | `pool.alwaysAsk` | list | `["secrets","stored-data","contracts","paid","settings","r...` | acts | Categories of question the master never decides: the task is parked for a person and the pool goes on. |
+| `pool.autoStart` | bool | `true` | acts | pool.autoStart (default true): in Autopilot mode a task that is put into the pool starts a pool run when none is going and the pool is not paused (ADR 0204). |
 | `pool.budget` | object |  | acts |  |
 | `pool.budget.maxAgentRuns` | number | `null` | acts | Most agent runs (implement attempts and master calls) in 24 hours. |
 | `pool.budget.stopAtUsagePercent` | number | `80` | acts | The pool stops starting tasks when the subscription usage reaches this percent, when it is known. |
