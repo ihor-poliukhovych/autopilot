@@ -25,6 +25,56 @@ public class ClaudeEnvironmentTests
         Assert.Equal(["DOTNET_ROOT", "MSBUILDDEBUGPATH", "MY_TOOL_HOME", "Path"], env.Keys.Order(StringComparer.Ordinal));
     }
 
+    private const string FakeKey = "sk-test-not-a-real-key-123";
+
+    [Fact]
+    public void An_api_runner_puts_the_key_from_its_variable_on_the_claude_environment_only()
+    {
+        var parent = new Dictionary<string, string?> { ["MY_KEY"] = FakeKey };
+        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["ANTHROPIC_API_KEY"] = "other", ["Path"] = "p" };
+        ClaudeEnvironment.Apply(env);
+
+        var problem = ClaudeEnvironment.ApplyRunner(env, RunnerKinds.Api, "MY_KEY", name => parent.GetValueOrDefault(name));
+
+        Assert.Null(problem);
+        Assert.Equal(FakeKey, env["ANTHROPIC_API_KEY"]);
+
+        // Gate, build and test commands use ChildEnvironment, which never lets ANTHROPIC_* through, also when it is named.
+        var child = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["ANTHROPIC_API_KEY"] = FakeKey, ["MY_KEY"] = FakeKey, ["Path"] = "p" };
+        Autopilot.Core.Process.ChildEnvironment.Apply(child, ["ANTHROPIC_API_KEY"]);
+        Assert.Equal(["Path"], child.Keys);
+    }
+
+    [Fact]
+    public void The_subscription_runner_adds_nothing_and_a_missing_key_is_a_problem_without_the_value()
+    {
+        var env = new Dictionary<string, string?>();
+
+        Assert.Null(ClaudeEnvironment.ApplyRunner(env, RunnerKinds.Subscription, null, _ => FakeKey));
+        Assert.Empty(env);
+
+        var problem = ClaudeEnvironment.ApplyRunner(env, RunnerKinds.Api, "MY_KEY", _ => null);
+        Assert.Contains("MY_KEY", problem);
+        Assert.Empty(env);
+    }
+
+    [Fact]
+    public void Bedrock_and_vertex_set_their_switch_and_copy_their_usual_variables()
+    {
+        var parent = new Dictionary<string, string?> { ["AWS_REGION"] = "eu-west-1", ["CLOUD_ML_REGION"] = "us-east5", ["GITHUB_TOKEN"] = "x" };
+        var bedrock = new Dictionary<string, string?>();
+        var vertex = new Dictionary<string, string?>();
+
+        Assert.Null(ClaudeEnvironment.ApplyRunner(bedrock, RunnerKinds.Bedrock, null, name => parent.GetValueOrDefault(name)));
+        Assert.Null(ClaudeEnvironment.ApplyRunner(vertex, RunnerKinds.Vertex, null, name => parent.GetValueOrDefault(name)));
+
+        Assert.Equal("1", bedrock["CLAUDE_CODE_USE_BEDROCK"]);
+        Assert.Equal("eu-west-1", bedrock["AWS_REGION"]);
+        Assert.Equal("1", vertex["CLAUDE_CODE_USE_VERTEX"]);
+        Assert.Equal("us-east5", vertex["CLOUD_ML_REGION"]);
+        Assert.DoesNotContain("GITHUB_TOKEN", bedrock.Keys.Concat(vertex.Keys));
+    }
+
     [Fact]
     public void Apply_works_on_process_start_info_environment()
     {
@@ -142,6 +192,62 @@ public class ClaudeCodeRunnerTests : IDisposable
 
         Assert.False(result.Succeeded);
         Assert.Contains("does not exist", result.Error);
+    }
+
+    [Fact]
+    public async Task An_api_run_without_its_key_variable_does_not_start_and_names_the_variable()
+    {
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        var started = false;
+        var runner = new ClaudeCodeRunner(TestData.Options() with
+        {
+            ClaudeExecutable = Environment.ProcessPath!,
+            GetEnvironmentVariable = _ => null,
+            ConfigureProcess = _ => started = true,
+        });
+
+        var result = await runner.RunAsync(
+            TestData.Request(workingDirectory: wt, runDirectory: Path.Combine(_dir, "run")) with { Runner = RunnerKinds.Api, ApiKeyVariable = "MY_KEY" },
+            CancellationToken.None);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("MY_KEY", result.Error);
+        Assert.False(started);
+    }
+
+    [Fact]
+    public async Task An_api_run_gives_the_key_to_the_claude_process_only_and_writes_it_to_no_run_file()
+    {
+        const string key = "sk-test-not-a-real-key-123";
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        string run = Path.Combine(_dir, "run");
+        IDictionary<string, string?>? seen = null;
+        var runner = new ClaudeCodeRunner(TestData.Options() with
+        {
+            ClaudeExecutable = Environment.ProcessPath!,
+            GetEnvironmentVariable = name => name == "MY_KEY" ? key : null,
+            ConfigureProcess = psi =>
+            {
+                seen = new Dictionary<string, string?>(psi.Environment, StringComparer.OrdinalIgnoreCase);
+
+                // Not Claude Code: the test host's own program, which fails at once on these arguments.
+                psi.ArgumentList.Clear();
+                psi.ArgumentList.Add("--version");
+            },
+        });
+
+        var result = await runner.RunAsync(
+            TestData.Request(workingDirectory: wt, runDirectory: run) with { Runner = RunnerKinds.Api, ApiKeyVariable = "MY_KEY" },
+            CancellationToken.None);
+
+        Assert.NotNull(seen);
+        Assert.Equal(key, seen["ANTHROPIC_API_KEY"]);
+        Assert.DoesNotContain("MY_KEY", seen.Keys);
+        Assert.DoesNotContain(key, result.Error ?? string.Empty);
+        foreach (var file in Directory.EnumerateFiles(run, "*", SearchOption.AllDirectories))
+        {
+            Assert.DoesNotContain(key, File.ReadAllText(file));
+        }
     }
 
     /// <summary>

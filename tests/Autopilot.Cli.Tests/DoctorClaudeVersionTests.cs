@@ -9,6 +9,25 @@ public sealed class DoctorClaudeVersionTests
     private static CheckResult Claude(string detail, CheckStatus status = CheckStatus.Ok) => new(status, "claude", detail);
 
     [Fact]
+    public void An_api_runner_without_its_key_variable_fails_and_never_shows_a_value()
+    {
+        var config = new Autopilot.Core.Config.AutopilotConfig
+        {
+            ApiKeyVariable = "MY_KEY",
+            Roles = new Autopilot.Core.Config.RolesConfig { Implementer = Autopilot.Core.Config.RoleConfig.ImplementerDefault with { Runner = "api" } },
+        };
+
+        var missing = DoctorCommand.RunnerCheck(config, _ => null);
+        var present = DoctorCommand.RunnerCheck(config, name => name == "MY_KEY" ? "sk-test-not-a-real-key-123" : null);
+
+        Assert.Equal(CheckStatus.Fail, missing!.Status);
+        Assert.Contains("MY_KEY", missing.Detail, StringComparison.Ordinal);
+        Assert.Equal(CheckStatus.Ok, present!.Status);
+        Assert.DoesNotContain("sk-test", present.Detail, StringComparison.Ordinal);
+        Assert.Null(DoctorCommand.RunnerCheck(new Autopilot.Core.Config.AutopilotConfig(), _ => null));
+    }
+
+    [Fact]
     public void A_newer_version_than_the_newest_tested_one_warns_and_names_both()
     {
         var check = DoctorCommand.ClaudeVersionCheck(Claude("99.0.0 (Claude Code)"));

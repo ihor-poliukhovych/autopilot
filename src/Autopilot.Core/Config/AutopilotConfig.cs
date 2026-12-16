@@ -106,6 +106,19 @@ public sealed record AutopilotConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Effort { get; init; }
 
+    /// <summary>
+    /// The runner of every role that sets none: subscription (default, the Claude sign-in), api (the key in the environment variable
+    /// <c>apiKeyVariable</c>), bedrock or vertex (their usual environment settings). A role's own <c>runner</c> wins.
+    /// </summary>
+    public string Runner { get; init; } = RunnerKinds.Subscription;
+
+    /// <summary>
+    /// Name of the environment variable that holds the API key of an api runner. Unset: ANTHROPIC_API_KEY. Only the name is
+    /// stored, never the key; the key goes to the claude process of an api run and nowhere else.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApiKeyVariable { get; init; }
+
     /// <summary>The pipeline strategy this project uses (a built-in id such as "simple" or "full"). The runner runs its steps (see <see cref="Autopilot.Core.Pipeline.PipelineRegistry"/>).</summary>
     public string Pipeline { get; init; } = Autopilot.Core.Pipeline.PipelineRegistry.DefaultId;
 
@@ -530,6 +543,10 @@ public sealed record RoleConfig
 {
     /// <summary>Claude Code model name or alias. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
+
+    /// <summary>The runner of this role: subscription, api, bedrock or vertex. Null: the project's <c>runner</c>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Runner { get; init; }
 
     /// <summary>
     /// The hard ceiling of tool calls in one run; the hook denies every call after it and says so. It is high on purpose:

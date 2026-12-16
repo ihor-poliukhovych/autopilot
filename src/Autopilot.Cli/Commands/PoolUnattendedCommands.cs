@@ -236,7 +236,7 @@ internal static class PoolUnattendedCommands
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
                         config.Roles.Research, git, () => taskBase, worktreeRoot,
-                        new Autopilot.Core.Research.ResearchFolderApprovalStore(workspace, project.Key))),
+                        new Autopilot.Core.Research.ResearchFolderApprovalStore(workspace, project.Key), config)),
                 State = state,
                 ContainmentFolder = Path.Combine(workspace.ProjectFolder(project.Key), "containment"),
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),

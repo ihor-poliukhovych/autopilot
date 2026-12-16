@@ -688,6 +688,13 @@ autopilot schedule set | show | remove | catch-up
 - The subscription usage percentage is not available from `claude -p`, so `stopAtUsagePercent`
   only acts where a usage reading exists (the runner takes a provider; the command line has none yet).
   `budget.maxAgentRuns` always applies.
+- **API-key runner (ADR 0195).** `runner` (project) and `roles.<role>.runner` choose `subscription` (default), `api`,
+  `bedrock` or `vertex`. With `api` the key is read from the environment variable named by `apiKeyVariable` (default
+  `ANTHROPIC_API_KEY`) and goes to the `claude` process of that run only; gate, build and test commands never get
+  `ANTHROPIC_*`. Bedrock and Vertex use their usual environment settings. Without the key variable, `autopilot doctor`
+  fails and runs on that runner do not start. A run's cost is the one it reports. **Not built yet (follow-up):** the pool
+  budget in money, and the optional fallback that continues on the API runner when the subscription limit is hit, up to a
+  money cap.
 - Standalone `autopilot implement` and detached jobs still use the project-wide run lock; the
   per-task lock is taken by the pool.
 - The final PR is opened with `gh` (GitHub). For Azure DevOps, open it from the pushed integration

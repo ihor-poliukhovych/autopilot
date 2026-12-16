@@ -24,7 +24,7 @@ public sealed class AdrStructureTests
     {
         { 1, "A tool, not a demo", "accepted", "Not recorded" },
         { 2, "Written from scratch", "accepted", "Not recorded" },
-        { 3, "Agent runs through Claude Code on a subscription", "accepted", "Not recorded" },
+        { 3, "Agent runs through Claude Code on a subscription", "superseded by 0195", "Not recorded" },
         { 4, "Local tasks by default, integrations as modules", "accepted", "Not recorded" },
         { 5, "Project settings live in the project, out of the agent's reach", "accepted", "Not recorded" },
         { 6, "Secrets", "accepted", "Not recorded" },
