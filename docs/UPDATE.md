@@ -19,7 +19,10 @@ autopilot update            # dotnet tool update --global Autopilot --add-source
   running version in `updates/previous/` and goes back to it when the install fails (rollback as in step 8 below).
 - A copy that was not installed as a global .NET tool is told the command to run.
 - `--from-clone` (or `--clone <folder>`, which also chooses the clone) uses the steps below instead.
-- Releases are made by pushing a tag `vX.Y.Z`; see [ADR 0196](adr/0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md).
+- Every push to `main` publishes the next patch version (the highest stable tag `vX.Y.Z` gives `X.Y.(Z+1)`); a minor or major
+  bump is a hand-pushed tag `vX.Y.0`, and a commit message with `[skip release]` publishes nothing. See
+  [ADR 0205](adr/0205-every-push-to-main-publishes-the-next-patch-version-to-nuget-org.md) and
+  [ADR 0196](adr/0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md).
 - The banner, the Update button of the UI and `autopilot pool self-update` use the same source as `autopilot update`:
   the newest release on NuGet.org, unless the clone is asked for (`--from-clone`, `--clone`), a clone was chosen in
   Settings (and is remembered in the workspace), or the running build is a clone build (its version has a `-main.`
@@ -161,7 +164,7 @@ because you asked.
 
 ## Trust
 
-A release from NuGet.org is a package built by the release workflow of this repository from a version tag
+A release from NuGet.org is a package built by the release workflow of this repository from a commit of main or a version tag
 and pushed with a short-lived key (NuGet trusted publishing); NuGet.org signs the package. With `--from-clone`
 there is no release and no signature. What you install is whatever is on `main` of your clone after
 `git pull`, built on your computer: the same trust as pulling and building by hand. The check only

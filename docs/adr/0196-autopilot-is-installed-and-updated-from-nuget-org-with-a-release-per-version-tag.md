@@ -45,6 +45,9 @@ Amended (issue 670): the UI banner, the Update button and `autopilot pool self-u
 and remembered in the workspace, or when the running build is a clone build (its version has a `-main.` pre-release
 part). The banner names the release version (feed) or the commits of main (clone).
 
+Amended (issue 708, ADR 0205): a push to main also publishes the next patch version; a minor or major bump is still a
+hand-pushed tag. The "release on every push to main" alternative below is no longer rejected.
+
 ## Alternatives considered
 
 An API key in a GitHub secret: works, but a leaked key can publish as the owner; trusted publishing needs no stored

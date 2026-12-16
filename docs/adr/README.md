@@ -206,6 +206,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0202](0202-one-model-of-a-task-run-runstatemachine-and-pipelinerunstore.md) | One model of a task run: RunStateMachine and PipelineRunStore | accepted | 2026-12-16 |
 | [0203](0203-a-changed-assertion-of-an-existing-test-is-held-for-a-person-not-rejected.md) | A changed assertion of an existing test is held for a person, not rejected | accepted | 2026-12-16 |
 | [0204](0204-a-task-put-into-the-pool-starts-a-run-when-none-is-alive.md) | A task put into the pool starts a run when none is alive | accepted | 2026-12-16 |
+| [0205](0205-every-push-to-main-publishes-the-next-patch-version-to-nuget-org.md) | Every push to main publishes the next patch version to NuGet.org | accepted | 2026-12-16 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
