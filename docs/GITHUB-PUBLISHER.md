@@ -28,4 +28,4 @@ task is not lost. `--no-publish` and `--source local` keep the draft local.
 - The GitHub CLI `gh`, signed in (`gh auth login`), and git able to push with that sign-in (`gh auth setup-git`).
 - A git remote on github.com. No token is stored by Autopilot.
 
-`autopilot doctor` checks both when the publisher is `github`.
+`autopilot doctor` checks both when the publisher is `github`. The project Settings page offers it too: the card "Where drafts go" has a "Push drafts as pull requests to GitHub" choice that runs the same two checks when you pick it (and with "Check again") and shows the result; saving the choice sets `modules.publisher.type` to `github`.

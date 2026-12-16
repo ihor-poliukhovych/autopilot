@@ -118,6 +118,7 @@ public sealed class ModelSettingsTests
         var unknown = (draft with { Publisher = "ftp" }).PublisherProblem(local);
         Assert.Contains("local", unknown);
         Assert.Contains("azure-devops", unknown);
+        Assert.Contains("github", unknown);
     }
 
     [Theory]
