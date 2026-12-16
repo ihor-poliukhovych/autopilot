@@ -132,9 +132,15 @@ async function start(box, status, reload, mode = null) {
   await follow(box, status.current.number);
 }
 
-function releaseText(status) {
+/** "Release 1.0.1 is available" (the release feed) or "4 commits behind main" (a clone). */
+export function headlineOf(status) {
+  if (status.latest.release) return `Release ${status.latest.release} is available`;
   const n = status.latest.behind;
-  const headline = n ? `${n} commit${n === 1 ? '' : 's'} behind main` : 'main has moved on';
+  return n ? `${n} commit${n === 1 ? '' : 's'} behind main` : 'main has moved on';
+}
+
+function releaseText(status) {
+  const headline = headlineOf(status);
   return h('span', {}, `${headline}. `,
     h('a', { href: status.latest.compareUrl, target: '_blank', rel: 'noopener noreferrer' }, 'What\'s new'));
 }
@@ -170,8 +176,8 @@ export async function updateBanner(host) {
   if (footer) footer.textContent = versionLabel(status) + ' · ';
   if (!status.latest) { host.hidden = true; host.replaceChildren(); return; }
 
-  const n = status.latest.behind;
-  const headline = n ? `${n} commit${n === 1 ? '' : 's'} behind main` : 'main has moved on';
+  const n = status.latest.release ? null : status.latest.behind;
+  const headline = headlineOf(status);
   const box = h('div', { class: 'update-progress' });
   const popId = 'update-pop';
   const pill = h('button', { type: 'button', class: 'update-pill', 'aria-expanded': 'false', 'aria-controls': popId, 'aria-haspopup': 'dialog', 'aria-label': `Update available: ${headline}` },
@@ -205,7 +211,7 @@ export async function updateBanner(host) {
   host.replaceChildren(pill, pop);
 }
 
-/** The clone Update pulls from: the one this build came from, or one chosen here. */
+/** The clone Update pulls from when the source is the clone: the one this build came from, or one chosen here. */
 function cloneField(status, draw) {
   const input = h('input', { type: 'text', class: 'mono', id: 'update-clone', placeholder: 'Folder of your clone of the repository', 'aria-label': 'Clone folder', value: status.cloneSource === 'chosen' ? status.clone : '' });
   const save = h('button', { type: 'button' }, 'Remember');
@@ -214,18 +220,24 @@ function cloneField(status, draw) {
     catch (e) { toast(e.message, true); }
   }));
   return h('div', { class: 'stack' },
-    h('p', { class: 'small muted' }, status.clone ? `Updates are pulled in ${status.clone}${status.cloneSource === 'built' ? ' (the clone this build came from).' : '.'}` : 'Autopilot does not know the clone this build came from. Enter it below.'),
+    h('p', { class: 'small muted' }, status.source === 'feed'
+      ? 'Updates install the newest release from NuGet.org. To update from a clone of the repository instead (the head of main), enter its folder below.'
+      : status.clone ? `Updates are pulled in ${status.clone}${status.cloneSource === 'built' ? ' (the clone this build came from).' : '.'}` : 'Autopilot does not know the clone this build came from. Enter it below.'),
     h('div', { class: 'row' }, input, save));
 }
 
 /** The Settings block: the version, the check switch, "Check for updates" and the same Update flow. */
 export function updateBlock() {
   const body = h('div', { class: 'stack', 'aria-live': 'polite' }, h('p', { class: 'muted' }, 'Reading the version...'));
+  const purpose = h('div', { class: 'purpose' }, 'Autopilot looks for a newer version once a day. It sends nothing about your projects, paths or you, and it never updates by itself.');
   const card = h('section', { class: 'card stack' },
-    h('div', { class: 'purpose' }, 'Autopilot looks at the latest commit of main on GitHub once a day. It sends nothing about your projects, paths or you, and it never updates by itself. Update does what you would do by hand: git pull in your clone, dotnet pack, dotnet tool update.'),
+    purpose,
     body);
 
   async function draw(status) {
+    purpose.textContent = status.source === 'feed'
+      ? 'Autopilot asks NuGet.org for the newest release once a day. It sends nothing about your projects, paths or you, and it never updates by itself. Update does what autopilot update does: dotnet tool update --global Autopilot.'
+      : 'Autopilot looks at the latest commit of main on GitHub once a day. It sends nothing about your projects, paths or you, and it never updates by itself. Update builds from your clone, as autopilot update --from-clone does: git pull, dotnet pack, dotnet tool update.';
     const box = h('div', { class: 'update-progress' });
     const check = h('button', { type: 'button' }, 'Check for updates');
     check.addEventListener('click', () => busy(check, async () => {
@@ -256,11 +268,11 @@ export function updateBlock() {
     const where = status.install === 'tool' ? null : h('p', { class: 'small muted' },
       'This copy was not installed as a global .NET tool, so Autopilot cannot replace itself. Update shows the commands to run.');
     fill(clear(body),
-      h('p', {}, h('b', {}, versionLabel(status)), ' ', status.latest ? badge('behind main', 'warn') : badge('up to date', 'ok')),
+      h('p', {}, h('b', {}, versionLabel(status)), ' ', status.latest ? badge(status.latest.release ? 'update available' : 'behind main', 'warn') : badge('up to date', 'ok')),
       status.latest ? h('p', {}, releaseText(status)) : null,
       status.latest ? commitList(status) : null,
       h('p', { class: 'small muted' }, status.checkedAt ? `Last checked ${ago(status.checkedAt)}.` : 'Not checked yet.'),
-      h('label', { class: 'row small', for: 'update-check-on' }, toggle, 'Check for new commits of main once a day'),
+      h('label', { class: 'row small', for: 'update-check-on' }, toggle, status.source === 'feed' ? 'Check for a new release once a day' : 'Check for new commits of main once a day'),
       cloneField(status, draw),
       where,
       h('div', { class: 'row' }, ...row),

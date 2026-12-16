@@ -20,7 +20,7 @@ public sealed record UpdateSettingsBody(bool? CheckEnabled, string? ClonePath = 
 /// </summary>
 public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifetime lifetime)
 {
-    private readonly UpdateService _service = new(options.Workspace, options.Updates, UpdateSource.Clone); // the banner compares commits of main, so the button builds from the clone
+    private readonly UpdateService _service = new(options.Workspace, options.Updates); // the same source as "autopilot update": the release feed, or the clone (see UpdateService.ChooseSource)
     private readonly Lock _gate = new();
     private bool _running;
     private UpdateResult? _last;
@@ -75,7 +75,9 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         var status = _service.Snapshot();
         if (status.Latest is not { } release)
         {
-            throw new ConflictException("There is nothing newer on main to install. Press \"Check for updates\" first.");
+            throw new ConflictException(_service.Source == UpdateSource.Feed
+                ? "There is no newer release to install. Press \"Check for updates\" first."
+                : "There is nothing newer on main to install. Press \"Check for updates\" first.");
         }
 
         if (!force && poolMode == PoolUpdateMode.Refuse && UpdateGuard.Sentence(Busy()) is { } busy)
@@ -223,13 +225,14 @@ public sealed class UpdateOperations(WebUiOptions options, IHostApplicationLifet
         current = new { number = status.Current.Number, commit = status.Current.Commit, display = status.Current.Display },
         checkEnabled = status.CheckEnabled,
         checkedAt = status.CheckedAt,
-        latest = status.Latest is null ? null : new { head = status.Latest.HeadShort, behind = status.Latest.Behind, compareUrl = status.Latest.CompareUrl, commits = status.Latest.Commits.Select(c => new { sha = c.Sha, subject = c.Subject }) },
+        source = status.Source == UpdateSource.Feed ? "feed" : "clone",
+        latest = status.Latest is null ? null : new { release = status.Latest.IsRelease ? status.Latest.Head : null, head = status.Latest.HeadShort, behind = status.Latest.Behind, compareUrl = status.Latest.CompareUrl, commits = status.Latest.Commits.Select(c => new { sha = c.Sha, subject = c.Subject }) },
         clone = status.ClonePath,
         cloneSource = status.CloneSource,
         install = status.Install == InstallKind.GlobalTool ? "tool" : "other",
         outcome = status.Outcome?.ToString().ToLowerInvariant(),
         busy = Busy().Select(b => new { key = b.Key, reason = b.Reason }),
         pools = Coordinator.Running().Select(p => new { key = p.Key, reason = p.Reason, pool = p.IsPool, agents = p.Agents, tasks = p.Tasks, merging = p.Merging, restartable = p.Restartable, command = p.Command }),
-        manualCommands = UpdateService.ManualCommands(status.ClonePath),
+        manualCommands = status.Source == UpdateSource.Feed ? UpdateService.FeedCommand : UpdateService.ManualCommands(status.ClonePath),
     };
 }

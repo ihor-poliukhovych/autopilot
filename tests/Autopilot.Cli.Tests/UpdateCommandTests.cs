@@ -40,9 +40,12 @@ public sealed class UpdateCommandTests : IDisposable
 
         public int Requests { get; private set; }
 
+        public List<string> Urls { get; } = [];
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests++;
+            Urls.Add(request.RequestUri!.ToString());
             if (Offline)
             {
                 throw new HttpRequestException("offline");
@@ -87,6 +90,8 @@ public sealed class UpdateCommandTests : IDisposable
         }
     }
 
+    private string _number = "0.9.0";
+
     private async Task<(int Exit, string Out)> RunAsync(bool globalTool, params string[] args) => await RunAsync(globalTool, UpdateSource.Clone, args);
 
     private async Task<(int Exit, string Out)> RunAsync(bool globalTool, UpdateSource source, params string[] args)
@@ -100,7 +105,7 @@ public sealed class UpdateCommandTests : IDisposable
             JobLauncher = new Launcher(this),
             Updates = new UpdateOptions
             {
-                Current = new AppVersion("0.9.0", "abc1234"),
+                Current = new AppVersion(_number, "abc1234"),
                 Source = source,
                 Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
                 Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = "https://feed.test/compare/{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
@@ -259,6 +264,57 @@ public sealed class UpdateCommandTests : IDisposable
         Assert.Equal(0, exit);
         Assert.Contains("Could not reach NuGet.org", output, StringComparison.Ordinal);
         Assert.Empty(_runs);
+    }
+
+    // ---------- the one source rule (issue 670) ----------
+
+    [Fact]
+    public async Task A_clone_build_updates_from_commits_of_main_without_any_flag()
+    {
+        _number = "0.9.0-main.40";
+        _feed.Versions = "\"1.0.0\"";
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "update", "--check");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("2 commits behind main", output, StringComparison.Ordinal);
+        Assert.DoesNotContain("Release 1.0.0", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_clone_chosen_once_is_remembered_and_the_next_update_uses_it()
+    {
+        _feed.Versions = "\"1.0.0\"";
+
+        await RunAsync(true, UpdateSource.Feed, "update", "--check", "--clone", _temp.Combine("clone"));
+        var (_, output) = await RunAsync(true, UpdateSource.Feed, "update", "--check");
+
+        Assert.Contains("2 commits behind main", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Pool_self_update_of_a_feed_install_looks_for_a_newer_release_not_for_commits()
+    {
+        _feed.Versions = "\"1.0.0\"";
+        await RunAsync(true, UpdateSource.Feed, "pool", "self-update", "--on");
+
+        var (exit, output) = await RunAsync(true, UpdateSource.Feed, "pool", "self-update", "--check");
+
+        Assert.Equal(0, exit);
+        Assert.Contains("Would update 0.9.0 to 1.0.0", output, StringComparison.Ordinal);
+        Assert.Empty(_runs); // no git fetch, no gh
+        Assert.DoesNotContain(_feed.Urls, r => r.Contains("commits", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Pool_self_update_of_a_clone_build_still_reads_origin_main()
+    {
+        _number = "0.9.0-main.40";
+        await RunAsync(true, UpdateSource.Feed, "pool", "self-update", "--on");
+
+        await RunAsync(true, UpdateSource.Feed, "pool", "self-update", "--check");
+
+        Assert.Contains(_runs, r => r is ["git", "fetch", "origin", "main"]);
     }
 
     // ---------- a workspace database newer than this build ----------

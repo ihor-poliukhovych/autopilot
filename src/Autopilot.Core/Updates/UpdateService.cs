@@ -36,7 +36,7 @@ public enum UpdateState
 public sealed record UpdateResult(UpdateState State, string Message, string? Command = null);
 
 /// <summary>What the page and <c>autopilot update --check</c> show.</summary>
-public sealed record UpdateStatus(AppVersion Current, bool CheckEnabled, DateTimeOffset? CheckedAt, UpdateInfo? Latest, InstallKind Install, UpdateOutcome? Outcome, string? ClonePath, string? CloneSource);
+public sealed record UpdateStatus(AppVersion Current, bool CheckEnabled, DateTimeOffset? CheckedAt, UpdateInfo? Latest, InstallKind Install, UpdateOutcome? Outcome, string? ClonePath, string? CloneSource, UpdateSource Source = UpdateSource.Clone);
 
 /// <summary>The program that starts Autopilot's UI again after an update, and a UI process that must be stopped first (Windows locks its files).</summary>
 /// <param name="AlsoStart">Programs the helper starts after the update, such as pool runs that were stopped for it (Windows).</param>
@@ -59,14 +59,14 @@ public sealed class UpdateService
     private readonly CommitFeed _feed;
     private readonly HttpClient _http;
 
-    private readonly UpdateSource _source;
+    private readonly UpdateSource? _explicitSource;
 
-    /// <param name="source">Where the new version comes from. Null takes <see cref="UpdateOptions.Source"/> (the package feed by default).</param>
+    /// <param name="source">Where the new version comes from. Null chooses it by <see cref="ChooseSource"/>: the package feed unless this is a clone build or a clone was chosen.</param>
     public UpdateService(Workspace.Workspace workspace, UpdateOptions? options = null, UpdateSource? source = null)
     {
         _workspace = workspace;
         _options = options ?? new UpdateOptions();
-        _source = source ?? _options.Source;
+        _explicitSource = source;
         _settings = new UpdateSettings(new WorkspaceSettings(workspace));
         _http = _options.Http ?? new HttpClient();
         _feed = new CommitFeed(_http, _options.Feed);
@@ -74,7 +74,44 @@ public sealed class UpdateService
 
     public UpdateSettings Settings => _settings;
 
-    public UpdateSource Source => _source;
+    /// <summary>Where releases are looked up (the real NuGet.org feed unless a test points it elsewhere).</summary>
+    public PackageFeedOptions PackageOptions => _options.Packages;
+
+    /// <summary>Where this service looks for and installs the new version: what the caller asked for, else the rule of <see cref="ChooseSource"/>.</summary>
+    public UpdateSource Source => _explicitSource ?? ChooseSource(Current, _options.Source, _settings.Clone, fromClone: false);
+
+    /// <summary>
+    /// The one rule of every update path (<c>autopilot update</c>, the UI banner and button, <c>pool self-update</c>): the newest
+    /// release on NuGet.org, unless the clone is asked for (<c>--from-clone</c>, <c>--clone</c>), a clone was chosen and
+    /// remembered in the workspace, or the running build is itself a clone build (its version has a <c>-main.</c> pre-release part).
+    /// </summary>
+    public static UpdateSource ChooseSource(AppVersion current, UpdateSource configured, string? rememberedClone, bool fromClone) =>
+        fromClone || configured == UpdateSource.Clone || rememberedClone is { Length: > 0 } || IsCloneBuild(current)
+            ? UpdateSource.Clone
+            : UpdateSource.Feed;
+
+    /// <summary>True for a build packed from a clone by an update (<c>1.0.0-main.1942</c>).</summary>
+    public static bool IsCloneBuild(AppVersion current) => current.Number.Contains("-main.", StringComparison.Ordinal);
+
+    /// <summary>The page of a release, which says what is new in it.</summary>
+    public static string ReleaseNotesUrl(string release) => $"https://github.com/{CommitFeedOptions.Repository}/releases/tag/v{release}";
+
+    /// <summary>The release on the feed as a finding, so the banner and the update treat both sources alike.</summary>
+    public UpdateInfo ReleaseInfo(string release) => new(release, null, [], ReleaseNotesUrl(release)) { From = Current.Number, IsRelease = true };
+
+    private async Task<UpdateCheck> CheckAsync(CancellationToken ct)
+    {
+        if (Source != UpdateSource.Feed)
+        {
+            return await _feed.CheckAsync(Current, ct).ConfigureAwait(false);
+        }
+
+        return await LatestReleaseAsync(ct).ConfigureAwait(false) is not { } release
+            ? new UpdateCheck(UpdateOutcome.Unknown, null)
+            : PackageFeed.IsNewer(release, Current)
+                ? new UpdateCheck(UpdateOutcome.Available, ReleaseInfo(release))
+                : new UpdateCheck(UpdateOutcome.UpToDate, null);
+    }
 
     /// <summary>The newest stable release on the package feed, or null when the feed cannot be reached.</summary>
     public Task<string?> LatestReleaseAsync(CancellationToken ct) => new PackageFeed(_http, _options.Packages).LatestAsync(ct);
@@ -119,14 +156,14 @@ public sealed class UpdateService
 
         if (force || _settings.Due(now))
         {
-            var check = await _feed.CheckAsync(Current, ct).ConfigureAwait(false);
+            var check = await CheckAsync(ct).ConfigureAwait(false);
             _settings.Record(check, now);
             outcome = check.Outcome;
             if (_settings.DatabaseTooNew)
             {
                 // The finding could not be stored; answer from the check itself.
                 var (path, source) = ResolveClone();
-                return new UpdateStatus(Current, _settings.Enabled, now, check.Outcome == UpdateOutcome.Available ? check.Latest : null, Install(), outcome, path, source);
+                return new UpdateStatus(Current, _settings.Enabled, now, check.Outcome == UpdateOutcome.Available ? check.Latest : null, Install(), outcome, path, source, Source);
             }
         }
 
@@ -139,11 +176,12 @@ public sealed class UpdateService
         var cached = _settings.Cached();
         var stillNewer = cached is not null && IsForThisBuild(cached);
         var (clone, source) = ResolveClone();
-        return new UpdateStatus(Current, _settings.Enabled, _settings.CheckedAt, stillNewer ? cached : null, Install(), outcome, clone, source);
+        return new UpdateStatus(Current, _settings.Enabled, _settings.CheckedAt, stillNewer ? cached : null, Install(), outcome, clone, source, Source);
     }
 
-    private bool IsForThisBuild(UpdateInfo info) =>
-        Current.Commit is { } commit && string.Equals(info.From, commit, StringComparison.OrdinalIgnoreCase);
+    private bool IsForThisBuild(UpdateInfo info) => Source == UpdateSource.Feed
+        ? info.IsRelease && string.Equals(info.From, Current.Number, StringComparison.Ordinal) && PackageFeed.IsNewer(info.Head, Current)
+        : !info.IsRelease && Current.Commit is { } commit && string.Equals(info.From, commit, StringComparison.OrdinalIgnoreCase);
 
     // ---------- the update ----------
 
@@ -211,7 +249,8 @@ public sealed class UpdateService
 
         try
         {
-            if (_source == UpdateSource.Clone && Current.Commit is null)
+            var source = Source;
+            if (source == UpdateSource.Clone && Current.Commit is null)
             {
                 return End(new UpdateResult(UpdateState.Refused, "This build does not know which commit it came from, so it cannot tell what to update."), "refused");
             }
@@ -226,7 +265,7 @@ public sealed class UpdateService
                 return End(new UpdateResult(UpdateState.Refused, busy), "refused");
             }
 
-            if (_source == UpdateSource.Feed)
+            if (source == UpdateSource.Feed)
             {
                 return await ApplyFromFeedAsync(restart, Log, Run, ct).ConfigureAwait(false);
             }

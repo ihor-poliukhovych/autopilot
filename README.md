@@ -1,6 +1,6 @@
 # Autopilot
 
-[![Build and test](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml/badge.svg)](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml)
+[![Build and test](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml/badge.svg)](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml) [![NuGet](https://img.shields.io/nuget/v/Autopilot)](https://www.nuget.org/packages/Autopilot)
 
 **A backlog of tasks in, reviewed and gated changes out. A person merges.**
 

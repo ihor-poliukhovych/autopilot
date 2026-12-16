@@ -37,10 +37,13 @@ Good: one command installs the latest release on a clean machine; `autopilot --v
 a published package cannot be changed, so an update no longer depends on a local build; no secret can leak from the
 workflow.
 
-Bad: a release is a manual step (the owner pushes the tag); the in-app "commits behind main" banner and the Update
-button of the UI still compare commits and build from the clone, so for a feed install the command line is the way to
-update; a
-version once pushed to NuGet.org cannot be replaced, only unlisted.
+Bad: a release is a manual step (the owner pushes the tag); a version once pushed to NuGet.org cannot be replaced,
+only unlisted.
+
+Amended (issue 670): the UI banner, the Update button and `autopilot pool self-update` follow the same source rule as
+`autopilot update`: the newest release on NuGet.org by default, the clone when it is asked for, when a clone was chosen
+and remembered in the workspace, or when the running build is a clone build (its version has a `-main.` pre-release
+part). The banner names the release version (feed) or the commits of main (clone).
 
 ## Alternatives considered
 

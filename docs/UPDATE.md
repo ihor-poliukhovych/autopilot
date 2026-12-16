@@ -20,8 +20,14 @@ autopilot update            # dotnet tool update --global Autopilot --add-source
 - A copy that was not installed as a global .NET tool is told the command to run.
 - `--from-clone` (or `--clone <folder>`, which also chooses the clone) uses the steps below instead.
 - Releases are made by pushing a tag `vX.Y.Z`; see [ADR 0196](adr/0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md).
-  The banner and the Update button of the UI still compare commits of `main` and build from the clone (the
-  steps below); a later change can move them to the feed.
+- The banner, the Update button of the UI and `autopilot pool self-update` use the same source as `autopilot update`:
+  the newest release on NuGet.org, unless the clone is asked for (`--from-clone`, `--clone`), a clone was chosen in
+  Settings (and is remembered in the workspace), or the running build is a clone build (its version has a `-main.`
+  part, such as `1.0.0-main.1942`). In feed mode the banner says *Release 1.0.1 is available* with a link to the release
+  notes, and the daily check is the same single `GET` of the version list as `autopilot update --check`; Update runs
+  `dotnet tool update --global Autopilot`. In clone mode everything below applies: the banner counts commits behind
+  `main` and Update builds from the clone. The sections *The check*, *The banner* and steps 2 to 8 of *What Update
+  does* describe the clone mode; the wait, pause and restart of step 1 and step 9 are the same in both.
 
 ## The version and the commit
 
@@ -43,7 +49,7 @@ A build made without git (a source archive) has no commit; it cannot compare its
   the computer, as with any web request.
 - Offline, rate limited or an answer it cannot read means silence: no banner, no error. The failed
   attempt also counts as today's check, so an offline computer does not retry on every page.
-- **Switch it off:** untick *Check for new commits of main once a day* in Settings, **Autopilot
+- **Switch it off:** untick *Check for a new release once a day* (in clone mode: *Check for new commits of main once a day*) in Settings, **Autopilot
   version**. Nothing is sent after that, except when you press *Check for updates* or run
   `autopilot update`. It is a workspace setting (`update.check`) and applies to every project.
 - The finding is kept in the workspace (`update.latest`, `update.checkedAt`); nothing is written to a repository.
