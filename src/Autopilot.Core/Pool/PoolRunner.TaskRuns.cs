@@ -33,21 +33,33 @@ public sealed partial class PoolRunner
         _ => RunState.Parked,
     };
 
-    // Called with the task lock held: the run of this attempt starts in Created.
-    private void BeginTaskRun(string id)
+    // Called with the task lock held. A run of the task that did not end (a pool that died in the middle of a step leaves
+    // one) is continued: the loop of steps starts from its stored state. Otherwise the run of this attempt starts in Created.
+    // Returns the state the loop starts from, or null when no run is kept.
+    private RunState? BeginTaskRun(string id)
     {
         if (_options.TaskRuns is not { } store)
         {
-            return;
+            return null;
         }
 
         try
         {
-            _taskRuns[id] = store.CreateForAttempt(id, CurrentRunId, _options.Clock.GetUtcNow()).Id;
+            var at = _options.Clock.GetUtcNow();
+            if (store.Current(id) is { } open && !RunStateMachine.EndsAttempt(open.State))
+            {
+                _taskRuns[id] = open.Id;
+                store.Annotate(open.Id, at, $"Continued after a restart in state {open.State}.");
+                return open.State;
+            }
+
+            _taskRuns[id] = store.CreateForAttempt(id, CurrentRunId, at).Id;
+            return RunState.Created;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _taskRuns.TryRemove(id, out _);
+            return null;
         }
     }
 

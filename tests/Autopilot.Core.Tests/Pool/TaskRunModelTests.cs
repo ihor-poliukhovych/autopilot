@@ -170,6 +170,103 @@ public sealed class TaskRunModelTests : IDisposable
         Assert.Contains(_runs.Events(run.Id), e => e.Note is { } note && note.StartsWith("Refused move", StringComparison.Ordinal));
     }
 
+    // A pool that died in the middle of a step leaves its run in the state of that step.
+    private PipelineRun Seed(string taskId, params RunState[] path)
+    {
+        var run = _runs.CreateForAttempt(taskId, null, _clock.GetUtcNow());
+        foreach (var state in path)
+        {
+            _runs.Transition(run.Id, state, _clock.GetUtcNow());
+        }
+
+        return run;
+    }
+
+    [Fact]
+    public async Task A_restart_in_the_review_continues_the_stored_run_and_does_not_triage_again()
+    {
+        _pool.Add("1");
+        var left = Seed("1", RunState.Triaging, RunState.Triaged, RunState.Building, RunState.Approving);
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        tasks.Untriaged.Add("1");
+        var implemented = 0;
+
+        await Run(tasks, (_, id, _) =>
+        {
+            implemented++;
+            return Task.FromResult(Published(id));
+        });
+
+        Assert.Equal(1, implemented);
+        Assert.Empty(tasks.Triaged);
+        var run = Assert.Single(_runs.ForTask("1"));
+        Assert.Equal(left.Id, run.Id);
+        Assert.Equal(RunState.Done, run.State);
+        Assert.Contains(_runs.Events(run.Id), e => e.Note is { } note && note.StartsWith("Continued after a restart in state Approving", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_restart_before_the_triage_ran_triages_the_task_in_the_stored_run()
+    {
+        _pool.Add("1");
+        var left = Seed("1");
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        tasks.Untriaged.Add("1");
+        tasks.Retriage = id =>
+        {
+            tasks.Untriaged.Remove(id);
+            return new PoolTriage(PoolTriageState.AgentReady, "Clear.");
+        };
+
+        await Run(tasks, (_, id, _) => Task.FromResult(Published(id)));
+
+        var run = Assert.Single(_runs.ForTask("1"));
+        Assert.Equal(left.Id, run.Id);
+        Assert.Equal(RunState.Done, run.State);
+    }
+
+    [Fact]
+    public async Task A_restart_in_a_merge_state_without_a_published_change_builds_again_in_the_same_run()
+    {
+        _pool.Add("1");
+        var left = Seed("1", RunState.Triaging, RunState.Triaged, RunState.Building, RunState.Approving, RunState.WaitingToMerge);
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+        var implemented = 0;
+
+        await Run(tasks, (_, id, _) =>
+        {
+            implemented++;
+            return Task.FromResult(Published(id));
+        });
+
+        Assert.Equal(1, implemented);
+        Assert.Equal(left.Id, Assert.Single(_runs.ForTask("1")).Id);
+        Assert.Equal(RunState.Done, _runs.Current("1")!.State);
+    }
+
+    [Theory]
+    [InlineData(RunState.Stopped)]
+    [InlineData(RunState.Parked)]
+    [InlineData(RunState.NeedsHuman)]
+    [InlineData(RunState.Failed)]
+    public async Task A_run_that_ended_is_not_continued_a_new_run_starts(RunState ended)
+    {
+        _pool.Add("1");
+        var path = ended == RunState.NeedsHuman
+            ? new[] { RunState.Triaging, RunState.NeedsHuman }
+            : new[] { ended };
+        var old = Seed("1", path);
+        var tasks = new FakeTasks { Integrate = _ => new IntegrationResult(true, "Merged.") };
+
+        await Run(tasks, (_, id, _) => Task.FromResult(Published(id)));
+
+        var runs = _runs.ForTask("1");
+        Assert.Equal(2, runs.Count);
+        Assert.Equal(old.Id, runs[0].Id);
+        Assert.Equal(ended, runs[0].State);
+        Assert.Equal(RunState.Done, runs[1].State);
+    }
+
     [Theory]
     [InlineData(PoolStages.Triage, RunState.Triaging)]
     [InlineData(PoolStages.Build, RunState.Building)]
