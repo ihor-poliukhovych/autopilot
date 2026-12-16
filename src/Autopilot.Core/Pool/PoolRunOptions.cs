@@ -66,6 +66,9 @@ public sealed class PoolRunOptions
 
     public TaskRunLock? TaskLock { get; init; }
 
+    /// <summary>Where the pool writes the run of each attempt at a task (ADR 0202). Null writes none. Nothing reads it yet.</summary>
+    public Autopilot.Core.Runs.PipelineRunStore? TaskRuns { get; init; }
+
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
     /// <summary>

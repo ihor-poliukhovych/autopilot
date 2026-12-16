@@ -11,7 +11,7 @@ namespace Autopilot.Core.Pool;
 
 public sealed partial class PoolRunner
 {
-    private async Task<Processed> WorkOnceAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
+    private async Task<Processed> WorkOnceCoreAsync(string id, bool unattended, Func<string?, string, string?> reserve, List<PoolDecision> decisions, List<string> bugs, List<string> cleanedUp, PoolDecisionLimit decisionLimit, Action<PoolRunEvent, string?, string?> record, Func<string, Task> aheadWait, CancellationToken ct)
     {
         IDisposable? taskLock = null;
         try
@@ -28,6 +28,7 @@ public sealed partial class PoolRunner
                 }
             }
 
+            BeginTaskRun(id);
             var config = _options.Config();
             var master = unattended && config.Master.Enabled ? _options.Master : null;
             var clock = _options.Clock;

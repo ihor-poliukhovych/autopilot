@@ -290,6 +290,7 @@ public sealed class Workspace
     private static readonly Step[] CodeSteps =
     [
         new(StoreColumnsMigration.Version, StoreColumnsMigration.Name, string.Empty, StoreColumnsMigration.Apply),
+        new(RunModelMigration.Version, RunModelMigration.Name, string.Empty, RunModelMigration.Apply),
     ];
 
     private static List<Step> Migrations() => Scripts.Value;
