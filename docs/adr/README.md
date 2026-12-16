@@ -204,6 +204,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0200](0200-the-integration-pull-request-can-start-fix-rounds-from-allow-listed-review-comments-and-red-checks.md) | The integration pull request can start fix rounds from allow-listed review comments and red checks | accepted | 2026-12-16 |
 | [0201](0201-workspace-tables-columns-and-indexes-are-made-only-by-numbered-migrations.md) | Workspace tables, columns and indexes are made only by numbered migrations | accepted | 2026-12-16 |
 | [0202](0202-one-model-of-a-task-run-runstatemachine-and-pipelinerunstore.md) | One model of a task run: RunStateMachine and PipelineRunStore | accepted | 2026-12-16 |
+| [0203](0203-a-changed-assertion-of-an-existing-test-is-held-for-a-person-not-rejected.md) | A changed assertion of an existing test is held for a person, not rejected | accepted | 2026-12-16 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

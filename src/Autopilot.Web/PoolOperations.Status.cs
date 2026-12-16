@@ -443,6 +443,20 @@ public sealed partial class PoolOperations
     public bool RetryParked(ProjectScope scope, string id, string? note, bool byMaster = false, string? reason = null) =>
         End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
 
+    /// <summary>Approves the changed assertions of existing tests the gate held the task for; the task goes back to the gate (ADR 0203).</summary>
+    public bool ApproveAssertionChanges(ProjectScope scope, string id) =>
+        End(scope, id, (tasks, state, number) =>
+        {
+            try
+            {
+                ParkedEndings.ApproveAssertionChanges(tasks, state, scope.Pool, new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)), number, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new ConflictException(ex.Message);
+            }
+        });
+
     /// <summary>Closes a parked task: as done, or as not needed. The card leaves the Inbox.</summary>
     public bool CloseParked(ProjectScope scope, string id, bool done, bool byMaster = false, string? reason = null) =>
         End(scope, id, (tasks, state, number) => ParkedEndings.Close(tasks, state, scope.Pool, number, done, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));

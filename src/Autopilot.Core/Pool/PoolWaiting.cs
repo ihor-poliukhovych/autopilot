@@ -252,6 +252,8 @@ public static partial class PoolWaiting
                 return "its budget is used up: the pool master chooses its outcome when it has room";
             case ParkCode.FindingStands:
                 return "a review finding the agents could not fix: you decide";
+            case ParkCode.AssertionChanges:
+                return "assertion changes of existing tests wait for your approval";
             case ParkCode.BaseRed:
                 return "the base branch is red: the same tests fail without this task";
             case ParkCode.BudgetSplit:

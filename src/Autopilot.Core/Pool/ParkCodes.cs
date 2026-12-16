@@ -148,6 +148,12 @@ public enum ParkCode
     /// puts it back after each such park.
     /// </summary>
     HostFailure,
+
+    /// <summary>
+    /// The gate passed everything except changed assertions of existing tests (ADR 0203). The reason lists each change; a person
+    /// approves them in the Inbox (the task goes back to the gate) or sends the task back. The re-check never puts it back.
+    /// </summary>
+    AssertionChanges,
 }
 
 /// <summary>
@@ -208,6 +214,8 @@ public static class ParkCodes
         [ParkCode.FindingStands] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // ADR 0086: the base branch itself is red; no retry of the task changes that.
         [ParkCode.BaseRed] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        // ADR 0203: only a person's approval of the listed assertion changes lets the gate pass them.
+        [ParkCode.AssertionChanges] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         [ParkCode.HostFailure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 

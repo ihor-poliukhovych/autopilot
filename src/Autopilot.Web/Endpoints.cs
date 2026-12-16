@@ -525,6 +525,7 @@ internal static class Endpoints
         pool.MapPost("/parked/{id}/retry", (string key, string id, TextBody b, ProjectScopes p, PoolOperations o) => new { retried = o.RetryParked(p.Get(key), id, b.Text) });
         pool.MapPost("/parked/{id}/close-done", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, true) });
         pool.MapPost("/parked/{id}/close-not-needed", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, false) });
+        pool.MapPost("/parked/{id}/approve-assertions", (string key, string id, ProjectScopes p, PoolOperations o) => new { approved = o.ApproveAssertionChanges(p.Get(key), id) });
         pool.MapPost("/parked/{id}/take", (string key, string id, ProjectScopes p, PoolOperations o) => new { taken = o.TakeParked(p.Get(key), id) });
         pool.MapPost("/slots/{taskId}/stop", (string key, string taskId, ProjectScopes p, PoolOperations o) => new { stopped = o.StopSlot(p.Get(key), taskId) });
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });

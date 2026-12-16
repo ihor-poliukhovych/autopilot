@@ -591,7 +591,8 @@ public sealed partial class AutopilotPipeline
                     var doubts = run.SelfReview?.Doubts ?? [];
                     var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts).Findings);
                     var existing = await ExistingTestsAsync(run, ct).ConfigureAwait(false);
-                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts).Findings);
+                    // A changed assertion is not rejected here: the gate holds it for a person when everything else passes (ADR 0203).
+                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts).Findings.Where(f => f.RuleId != RedTestGuard.ExistingLoosenedRule));
                     findings.AddRange(guard);
                     if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
@@ -941,12 +942,15 @@ public sealed partial class AutopilotPipeline
             GateDecision decision;
             string headCommit;
             Evidence evidence;
+            // The changed assertions of existing tests, when approving them is all that is left (ADR 0203).
+            IReadOnlyList<AssertionChange>? held = null;
             // Advice only (task 806): the draft targets the base branch of this run, which may not be the branch of the
             // task's own release. The release is the task's, never the one selected in the UI.
             var releases = new Config.ReleaseCatalog(p._config.Releases);
             var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
             while (true)
             {
+                held = null;
                 var regenerateFailures = await p.RegenerateAsync(run, ct).ConfigureAwait(false);
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
                 // The base branch may have been merged in just now: the finished change is on this head.
@@ -1050,9 +1054,13 @@ public sealed partial class AutopilotPipeline
                     // full one. An edit the implementer did not name in its doubts only warns: ADR 0092 tells agents to extend existing
                     // test files. Inside the try, so a read error ends the gate step.
                     var existingTests = await GreenTestStep.ExistingTestsAsync(p, run, ct).ConfigureAwait(false);
-                    var guard = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? []).Findings;
+                    var existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? []);
+                    var guard = existingCheck.Findings;
                     var weakened = guard.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule).ToList();
                     var unreported = guard.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule).ToList();
+                    // Changed assertions the task text or a person approved are dropped; the rest is held for a person when nothing else rejects (ADR 0203).
+                    held = RedTestGuard.ApplyApprovals(weakened, existingCheck, id, run.Item.Body, p.Options.AssertionApprovals, decision.Outcome == GateOutcome.Passed && decision.Findings.Count == 0);
+
                     if (weakened.Count > 0 || unreported.Count > 0)
                     {
                         decision = new GateDecision(weakened.Count > 0 ? GateOutcome.Rejected : decision.Outcome, [.. decision.Findings, .. weakened])
@@ -1157,8 +1165,16 @@ public sealed partial class AutopilotPipeline
                 await p.SaveRedCommitAsync(run.RunFolder, headCommit, ct).ConfigureAwait(false);
                 await File.WriteAllTextAsync(Path.Combine(run.RunFolder, "change.patch"), diff, ct).ConfigureAwait(false);
                 await report.WriteAsync(run.RunFolder, ct).ConfigureAwait(false);
-                await WriteRejectedAsync(run.RunFolder, run.Item, branch, "The merge gate rejected the change.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped, targetWarning).ConfigureAwait(false);
-                return new ImplementResult(id, ImplementOutcome.Rejected, RejectedMessage(decision, run.Review?.Findings, run.Review?.Dropped), branch, run.RunFolder, decision) { HeadCommit = headCommit };
+                // Held for a person (ADR 0203): the changed assertions are all that rejects the change.
+                var holdReason = held is { Count: > 0 } && decision.Findings.All(f => f.RuleId == RedTestGuard.ExistingLoosenedRule) ? AssertionApprovals.HoldReason(held) : null;
+                if (holdReason is not null)
+                {
+                    p.Options.AssertionApprovals?.Hold(id, headCommit, held!, DateTimeOffset.UtcNow);
+                    p.Write($"{id}: merge gate: held for a person, who approves the changed assertions");
+                }
+
+                await WriteRejectedAsync(run.RunFolder, run.Item, branch, holdReason is null ? "The merge gate rejected the change." : "The merge gate holds the change: a person approves its changed assertions.", decision.Findings, decision, report, run.Review?.Findings, run.Review?.Dropped, targetWarning).ConfigureAwait(false);
+                return new ImplementResult(id, ImplementOutcome.Rejected, holdReason ?? RejectedMessage(decision, run.Review?.Findings, run.Review?.Dropped), branch, run.RunFolder, decision) { HeadCommit = headCommit, AssertionChangeReason = holdReason };
             }
 
             await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { GatedHead = headCommit }, ct).ConfigureAwait(false);

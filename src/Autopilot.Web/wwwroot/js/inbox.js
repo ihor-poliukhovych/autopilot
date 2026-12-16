@@ -536,6 +536,8 @@ export async function render({ view, key }) {
           h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
         h('div', { class: 'w-why', 'data-part': 'leftover', title: item.parkReason || '' }, item.leftover || item.parkReason || ''),
         masterLine(item.master),
+        item.assertionChanges?.length ? h('ul', { class: 'w-why', 'data-part': 'assertion-changes' }, ...item.assertionChanges.map(c =>
+          h('li', {}, `${c.file}: `, h('code', {}, c.old), ' → ', h('code', {}, c.new)))) : null,
         item.approval ? h('div', { class: 'w-why muted small', 'data-part': 'approval', title: 'Advice only: it blocks nothing and a person still merges.' }, 'Approval: ' + item.approval) : null,
         tracker
           ? h('p', { class: 'qfoot', 'data-part': 'tracker' }, 'This task lives in its tracker. End it there.',
@@ -543,6 +545,8 @@ export async function render({ view, key }) {
           : h('div', { class: 'w-acts' }, note,
             h('button', { type: 'button', class: 'bt', 'data-action': 'take-it', title: 'Remove it from the pool and label it person',
               onclick: end('take', undefined, `#${item.id} is yours: it left the pool and has the label person.`) }, 'Take it myself'),
+            item.assertionChanges?.length ? h('button', { type: 'button', class: 'bt p', 'data-action': 'approve-assertions', title: 'Record these changes as approved; the task goes back to the gate',
+              onclick: end('approve-assertions', undefined, `The assertion changes of #${item.id} are approved: the task is back at the gate.`) }, 'Approve these assertion changes') : null,
             h('button', { type: 'button', class: 'bt p', 'data-action': 'retry-with-note', onclick: () => {
               const text = (note.value || '').trim();
               if (!text) { toast('Write the note first.', true); return undefined; }

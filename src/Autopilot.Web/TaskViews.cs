@@ -248,6 +248,9 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
 {
+    /// <summary>The changed assertions of existing tests a parked task waits for a person to approve (ADR 0203); null for the other items.</summary>
+    public IReadOnlyList<Autopilot.Core.Gate.AssertionChange>? AssertionChanges { get; init; }
+
     /// <summary>The task signal of a <see cref="InboxKinds.Signal"/> item; null for the other kinds.</summary>
     public PoolTaskSignalView? Signal { get; init; }
 
