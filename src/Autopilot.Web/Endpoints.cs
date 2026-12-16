@@ -27,7 +27,7 @@ public sealed record SignalDismissBody(string? Kind, string? Head = null);
 public sealed record MasterReviewBody(string? Id);
 
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
-public sealed record AnswerBody(string? Text, int? Option = null);
+public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null);
 
 public sealed record IdBody(string? Id);
 
@@ -391,7 +391,7 @@ internal static class Endpoints
             return t.DetailAsync(p.Get(key), number, ct);
         });
         tasks.MapPost("/{number:int}/answer-and-continue", (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
-            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option));
+            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true));
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>

@@ -186,6 +186,12 @@ public sealed record NeedsHumanItem(
 
     /// <summary>The page of the item in its tracker, set only when the question cannot be answered here (<see cref="CanAnswer"/> is false) and the tracker gave a link.</summary>
     public string? TrackerUrl { get; init; }
+
+    /// <summary>True on a tracker project when the Inbox can record an answer here (Autopilot keeps a copy of the item); the answer stays in Autopilot (issue 703).</summary>
+    public bool TrackerAnswer { get; init; }
+
+    /// <summary>True when the answer may also be posted to the tracker item (Azure DevOps); the card offers it behind a box that is off.</summary>
+    public bool TrackerPost { get; init; }
 }
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>

@@ -16,8 +16,13 @@ public sealed partial class TaskOperations
     /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
     /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
     /// </summary>
-    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null)
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null, bool postToTracker = false)
     {
+        if (TrackerCopies(scope) is { } copies)
+        {
+            return await AnswerTrackerAsync(scope, copies, number, answer, postToTracker, ct).ConfigureAwait(false);
+        }
+
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
@@ -108,10 +113,8 @@ public sealed partial class TaskOperations
         }
 
         var tasks = Local(scope);
-        var task = tasks.Get(number) ?? throw new NotFoundException($"There is no task {number}.");
-        var text = answer.Trim();
-        tasks.Comment(number, "Answer to the triage question:\n\n" + text, Author());
-        tasks.Update(number, null, task.Body.TrimEnd() + "\n\n## Answer from a person\n\n" + text + "\n", Author());
+        _ = tasks.Get(number) ?? throw new NotFoundException($"There is no task {number}.");
+        TriageAnswer.Record(tasks, number, answer, Author());
     }
 
     internal static void RequireIdle(ProjectScope scope)

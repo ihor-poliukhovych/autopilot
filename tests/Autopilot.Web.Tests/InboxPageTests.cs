@@ -1012,4 +1012,72 @@ public sealed class InboxPageTests
         Assert.Equal("/projects/k/tasks/297/answer", post.GetProperty("url").GetString());
         Assert.Equal("Option A: Split into three", post.GetProperty("body").GetProperty("text").GetString());
     }
+
+    private const string TrackerAnswerApi = """
+        export const calls = [];
+        let items = [{ kind: 'question', id: '60', title: 'Tracker task', createdAt: '2026-12-01T10:00:00Z', parkReason: null,
+          question: { id: '60', title: 'Tracker task', question: 'Where does it go?', stale: false, canAnswer: false, trackerAnswer: true, trackerPost: true,
+            trackerUrl: 'https://tracker.example/items/60', options: ['Header menu', 'Footer'], recommended: 0, inPool: false } }];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          if (url.endsWith('/answer-and-continue')) items = [];
+          return { inPool: true, note: null };
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_tracker_question_can_be_answered_in_the_Inbox_and_posts_to_the_tracker_only_when_the_box_is_ticked()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const open = () => rows().find(e => has(e, 'open'));
+            const out = { tracker: find(open(), e => e.attrs['data-part'] === 'tracker-reason').length };
+            const box = find(open(), e => e.attrs['data-action'] === 'post-to-tracker')[0];
+            out.boxes = find(open(), e => e.attrs['data-action'] === 'post-to-tracker').length;
+            out.boxOn = !!box.attrs.checked;
+            out.command = find(open(), e => e.tag === 'code').map(text);
+            out.onlySave = find(open(), e => e.attrs['data-action'] === 'save-only').length;
+            find(open(), e => e.attrs['data-option'] === 'B')[0].listeners.click();
+            await find(open(), e => e.attrs['data-action'] === 'save-continue')[0].listeners.click(); await flush();
+            out.posts = api.calls.filter(c => c.method === 'POST');
+            out.left = rows().length;
+            stop();
+            console.log(JSON.stringify(out));
+            """, TrackerAnswerApi);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("tracker").GetInt32());
+        Assert.Equal(1, v.GetProperty("boxes").GetInt32());
+        Assert.False(v.GetProperty("boxOn").GetBoolean());
+        Assert.Equal(["autopilot task answer 60 --option N"], v.GetProperty("command").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("onlySave").GetInt32());
+        var post = Assert.Single(v.GetProperty("posts").EnumerateArray());
+        Assert.Equal("/projects/k/tasks/60/answer-and-continue", post.GetProperty("url").GetString());
+        Assert.Equal("Option B: Footer", post.GetProperty("body").GetProperty("text").GetString());
+        Assert.False(post.GetProperty("body").TryGetProperty("postToTracker", out _));
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    [Fact]
+    public void Ticking_the_post_box_sends_postToTracker_with_the_answer()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const open = () => rows().find(e => has(e, 'open'));
+            await find(open(), e => e.attrs['data-action'] === 'post-to-tracker')[0].listeners.change({ target: { checked: true } });
+            find(open(), e => e.attrs['data-option'] === 'A')[0].listeners.click();
+            await find(open(), e => e.attrs['data-action'] === 'save-continue')[0].listeners.click(); await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            stop();
+            console.log(JSON.stringify(posts));
+            """, TrackerAnswerApi);
+        if (r is not { } v) return;
+        var body = Assert.Single(v.EnumerateArray()).GetProperty("body");
+        Assert.True(body.GetProperty("postToTracker").GetBoolean());
+        Assert.Equal("Option A: Header menu", body.GetProperty("text").GetString());
+    }
 }

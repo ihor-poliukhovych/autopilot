@@ -240,14 +240,14 @@ public sealed class AzureDevOpsWorkItemCommandTests : IDisposable
         Assert.Empty(result.Out);
     }
 
-    private sealed class FixedToken : IAzureDevOpsTokenProvider
+    internal sealed class FixedToken : IAzureDevOpsTokenProvider
     {
         public Task<AzureDevOpsCredential> GetCredentialAsync(CancellationToken ct) => Task.FromResult(AzureDevOpsCredential.FromPat("dummytoken"));
 
         public string Describe() => "test token";
     }
 
-    private sealed class FakeWorkItemClient : IAzureDevOpsClient
+    internal sealed class FakeWorkItemClient : IAzureDevOpsClient
     {
         public List<string> Calls { get; } = [];
 

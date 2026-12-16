@@ -1,0 +1,137 @@
+using Autopilot.AzureDevOps;
+using Autopilot.Core;
+using Autopilot.Core.Config;
+using Autopilot.Core.Local;
+using Autopilot.Core.Tasks;
+using Autopilot.Core.Workspace;
+using Microsoft.Data.Sqlite;
+
+namespace Autopilot.Cli.Tests;
+
+/// <summary>Issue 703: <c>task answer</c> records the answer to a triage question by option number, on a local and on a tracker project.</summary>
+public sealed class TaskAnswerCommandTests : IDisposable
+{
+    private readonly TempFolder _temp = new();
+    private readonly AzureDevOpsWorkItemCommandTests.FakeWorkItemClient _client = new();
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        _temp.Dispose();
+    }
+
+    private string WorkspacePath => _temp.Combine("ws");
+
+    private string DataFolder => Path.Combine(WorkspacePath, "projects", "demo");
+
+    private async Task<(int Exit, string Out, string Err)> RunAsync(params string[] args)
+    {
+        var output = new StringWriter();
+        var error = new StringWriter();
+        var context = new CliContext(TextReader.Null, output, error)
+        {
+            DoctorChecksTools = false,
+            AzureDevOps = new AzureDevOpsModuleOptions { Tokens = new AzureDevOpsWorkItemCommandTests.FixedToken() },
+            AzureDevOpsClient = _client,
+        };
+        var exit = await CliApp.RunAsync([.. args, "--project", "demo", "--workspace", WorkspacePath], context);
+        return (exit, output.ToString(), error.ToString());
+    }
+
+    private async Task<TestRepo> SetUpAsync(string source)
+    {
+        var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["a.cs"] = "class A {}" });
+        var output = new StringWriter();
+        Assert.Equal(0, await CliApp.RunAsync(["project", "add", "demo", "--repo", repo.Root, "--source", source, "--workspace", WorkspacePath], new CliContext(TextReader.Null, output, output) { DoctorChecksTools = false }));
+        if (source == ProjectRegistry.AzureDevOpsSource)
+        {
+            ConfigLoader.Save(new AutopilotConfig
+            {
+                Modules = new ModulesConfig
+                {
+                    WorkItems = new ModuleConfig
+                    {
+                        Type = "azure-devops",
+                        Settings = new Dictionary<string, string> { ["organizationUrl"] = "https://dev.azure.com/contoso", ["project"] = "Shop", ["repository"] = "shop-api" },
+                    },
+                },
+            }, repo.Root, DataFolder);
+        }
+
+        return repo;
+    }
+
+    private LocalTaskService Tasks() => new(new Workspace(WorkspacePath), "demo");
+
+    private async Task StoreQuestionAsync(string repoRoot, string itemId)
+    {
+        var item = new WorkItem(itemId, "Sign out", "Add a button", []);
+        await new TriageStore(repoRoot, DataFolder).SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Where does it go?", [], RiskLevel.Low, ["Header menu", "Footer"], 1), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task On_a_tracker_project_the_option_is_recorded_as_a_local_comment_and_nothing_is_posted()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        var copy = Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+        await StoreQuestionAsync(repo.Root, "4321");
+
+        var result = await RunAsync("task", "answer", "4321", "--option", "2", "--note", "Footer is fine.", "--no-triage");
+
+        Assert.Equal(0, result.Exit);
+        var comment = Assert.Single(Tasks().Show(copy.Number)!.Comments);
+        Assert.Equal("Answer to the triage question:\n\nOption B: Footer\n\nFooter is fine.", comment.Body);
+        Assert.Equal("Add a button", Tasks().Get(copy.Number)!.Body);
+        Assert.Equal(["Answer to the triage question:\n\nOption B: Footer\n\nFooter is fine."], ProjectServices.LocalAnswersOf(Tasks(), "4321"));
+        Assert.Empty(_client.Comments);
+        Assert.Contains("nothing was written to the tracker", result.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Post_sends_the_answer_to_the_tracker_item_only_when_asked()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false));
+        await StoreQuestionAsync(repo.Root, "4321");
+
+        var result = await RunAsync("task", "answer", "4321", "--option", "1", "--post", "--no-triage");
+
+        Assert.Equal(0, result.Exit);
+        var posted = Assert.Single(_client.Comments);
+        Assert.Equal(4321, posted.Id);
+        Assert.Contains("Option A: Header menu", posted.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_option_that_does_not_exist_and_an_empty_answer_are_refused_and_record_nothing()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        var copy = Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+        await StoreQuestionAsync(repo.Root, "4321");
+
+        var tooBig = await RunAsync("task", "answer", "4321", "--option", "3", "--no-triage");
+        var none = await RunAsync("task", "answer", "4321", "--no-triage");
+
+        Assert.NotEqual(0, tooBig.Exit);
+        Assert.Contains("There is no option 3", tooBig.Err, StringComparison.Ordinal);
+        Assert.NotEqual(0, none.Exit);
+        Assert.Empty(Tasks().Show(copy.Number)!.Comments);
+    }
+
+    [Fact]
+    public async Task On_a_local_project_the_answer_is_a_comment_and_a_section_of_the_text_like_the_Inbox_saves_it()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        var task = Tasks().Add("Sign out", "Add a button", [], "ihor");
+        await StoreQuestionAsync(repo.Root, task.Id);
+
+        var result = await RunAsync("task", "answer", task.Id, "--option", "1", "--no-triage");
+
+        Assert.Equal(0, result.Exit);
+        Assert.StartsWith("Answer to the triage question:", Assert.Single(Tasks().Show(task.Number)!.Comments).Body, StringComparison.Ordinal);
+        Assert.Contains("## Answer from a person\n\nOption A: Header menu", Tasks().Get(task.Number)!.Body, StringComparison.Ordinal);
+        var post = await RunAsync("task", "answer", task.Id, "--note", "x", "--post", "--no-triage");
+        Assert.NotEqual(0, post.Exit);
+        Assert.Single(Tasks().Show(task.Number)!.Comments);
+    }
+}

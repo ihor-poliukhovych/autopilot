@@ -165,6 +165,7 @@ export async function render({ view, key }) {
   const expandedAnswers = new Set();
   const chosen = new Map();   // question id -> picked option index
   const noteShown = new Set();
+  const posts = new Set();    // tracker question id -> the post box is ticked (off by default)
   const notes = new Map();    // question id -> its textarea, kept so typed text and focus survive a refresh
   const working = new Set();
   const rows = new Map();     // row key -> { sig, el, age }
@@ -584,7 +585,7 @@ export async function render({ view, key }) {
       put(li, 
         h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
           h('span', { class: 'w-end' }, age,
-            q.canAnswer === false
+            q.canAnswer === false && !q.trackerAnswer
               // A tracker question is answered in the tracker: say so here too, and link to the item.
               // With options, Open shows them read-only in place, next to the link.
               ? [q.trackerUrl
@@ -604,11 +605,11 @@ export async function render({ view, key }) {
       h('div', { class: 'w-line' }, ring, h('span', { class: 'kind q' }, 'Question'), parkedChip, masterChip(item.master), reviewChip(item), idLink, title,
         h('span', { class: 'w-end' }, age, h('a', { href: pipelineTaskHref(key, item.id) }, 'Open in Pipeline'))),
       h('p', { class: 'qt' }, q.question || ''),
-      q.canAnswer === false ? trackerOptions(q) : null,
+      q.canAnswer === false && !q.trackerAnswer ? trackerOptions(q) : null,
       masterBox(item.master),
       reviewNote(item),
       item.parkReason ? h('p', { class: 'w-why wrap' }, `Parked: ${item.parkReason}`) : null,
-      q.canAnswer === false
+      q.canAnswer === false && !q.trackerAnswer
         ? h('p', { class: 'qfoot', 'data-part': 'tracker-reason' }, 'This project uses a tracker: answer it there, or dismiss it here. A comment written here (autopilot task comment) is read by triage as a local answer, but it is not posted to the tracker.',
           q.trackerUrl ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null)
         : q.askedAgain ? askedAgainCard(item, q) : answerForm(item, q),
@@ -802,14 +803,29 @@ export async function render({ view, key }) {
           h('span', { class: 'opt-text' }, text),
           index === q.recommended ? h('span', { class: 'rec' }, 'Recommended') : h('span', {})))) : null,
       noteShown.has(id) ? note : null,
+      q.trackerAnswer ? trackerAnswerPart(item, q, busy) : null,
       // The same card as the task panel (#857): the blue step first, the quiet ones after it, ⋯ at the end.
       h('div', { class: 'qfoot' },
         reviewOneButton(item),
         h('button', { type: 'button', class: 'bt p', 'data-action': 'save-continue', disabled: busy, title: reviewing(id) ? 'The master is reviewing this question. Wait until it ends.' : busy ? 'Saving the answer…' : 'Save the answer; the task goes back in the pool and triage runs again', onclick: () => save(item, q) }, busy ? 'Saving…' : 'Save and continue'),
-        h('button', { type: 'button', class: 'bt quiet', 'data-action': 'save-only', disabled: busy, title: 'Save the answer on the task; triage does not run and the task stays out of the pool', onclick: () => save(item, q, true) }, 'Only save the answer'),
+        q.trackerAnswer ? null : h('button', { type: 'button', class: 'bt quiet', 'data-action': 'save-only', disabled: busy, title: 'Save the answer on the task; triage does not run and the task stays out of the pool', onclick: () => save(item, q, true) }, 'Only save the answer'),
         noteShown.has(id) ? null : h('button', { type: 'button', class: 'bt quiet', 'data-action': 'add-note', onclick: () => { noteShown.add(id); paint(); note.focus(); } }, options.length ? '+ Add a note' : '+ Write an answer'),
-        h('span', { class: 'sp' }, closeMenu(item, busy))),
+        q.trackerAnswer ? h('span', { class: 'sp' }) : h('span', { class: 'sp' }, closeMenu(item, busy))),
     ];
+  }
+
+  /** Tracker project (issue 703): the answer stays in Autopilot; posting it to the tracker is a box that is off, and the card names the CLI command. */
+  function trackerAnswerPart(item, q, busy) {
+    const id = item.id;
+    return h('div', { class: 'q-tracker', 'data-part': 'tracker-answer' },
+      q.trackerPost ? h('label', { class: 'q-post' },
+        h('input', { type: 'checkbox', 'data-action': 'post-to-tracker', checked: posts.has(id), disabled: busy,
+          onchange: e => { if (e.target.checked) posts.add(id); else posts.delete(id); } }),
+        ' Also post the answer to the tracker') : null,
+      h('p', { class: 'qfoot', 'data-part': 'tracker-note' },
+        'The answer stays in Autopilot and triage reads it; nothing is written to the tracker unless you tick the box. From an agent session: ',
+        h('code', {}, `autopilot task answer ${id} --option N`)),
+      q.trackerUrl ? h('a', { href: q.trackerUrl, target: '_blank', rel: 'noopener noreferrer', 'data-action': 'open-tracker' }, 'Open in tracker ↗') : null);
   }
 
   /** The ⋯ of a question: Close task (red), with Undo in the toast. */
@@ -834,12 +850,17 @@ export async function render({ view, key }) {
         await load().catch(() => paint());
         return;
       }
-      const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, index === null ? { text } : { text, option: index + 1 });
+      const body = index === null ? { text } : { text, option: index + 1 };
+      if (q.trackerAnswer && posts.has(id)) body.postToTracker = true;
+      const result = await post(`${base(key)}/tasks/${encodeURIComponent(id)}/answer-and-continue`, body);
+      posts.delete(id);
       writeDraft(key, id, ''); note.value = ''; chosen.delete(id); noteShown.delete(id); notes.delete(id);
       // The option ended the task (it is not in the pool): say so, with a way back.
       if (result && result.inPool === false) reopenToast(id, `Task #${id} closed.`);
+      else if (q.trackerAnswer) toast(`Answer saved on #${id}. Triage runs again; ${body.postToTracker ? 'the answer is posted to the tracker' : 'nothing is written to the tracker'}.`);
       else toast(`Answer saved. #${id} is in the pool and triage runs again.`);
-      if (result && result.note) {
+      if (result && result.note && q.trackerAnswer) toast(result.note, true);
+      else if (result && result.note) {
         toast(result.note, true);
         // Another triage was running: triage this one as soon as that ends.
         triageAndWait(key, id, () => stopped, () => {}).then(() => load()).catch(e => toast(e.message, true));
