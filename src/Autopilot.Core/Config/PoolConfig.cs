@@ -18,6 +18,12 @@ public sealed record PoolConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Effort { get; init; }
 
+    /// <summary>
+    /// pool.autoStart (default true): in Autopilot mode a task that is put into the pool starts a pool run when none is going and the
+    /// pool is not paused (ADR 0204). The run is unattended, under the project's schedule: its limit and stop time.
+    /// </summary>
+    public bool AutoStart { get; init; } = true;
+
     public PoolMasterConfig Master { get; init; } = new();
 
     public PoolFailureConfig OnFailure { get; init; } = new();

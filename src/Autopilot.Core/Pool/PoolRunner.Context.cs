@@ -220,6 +220,11 @@ public sealed partial class PoolRunner
 
             Record(PoolRunEvent.Enqueue);
             Record(PoolRunEvent.Start, null, _options.Release); // task 804: the release this run covers
+            if (_options.StartedBy is { Length: > 0 } startedBy)
+            {
+                Record(PoolRunEvent.AutoStart, null, startedBy); // ADR 0204
+            }
+
             await DropGoneParkedAsync(ct).ConfigureAwait(false);
             var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
             foreach (var queuedId in queue)

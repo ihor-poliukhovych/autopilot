@@ -116,6 +116,7 @@ public sealed partial class PoolOperations
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Release = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail,
+            StartedBy = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.AutoStart)?.Detail,
             ReleaseIntegrations = releases,
             Warning = RunWarning(runEvents),
             IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,

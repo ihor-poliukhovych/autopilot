@@ -131,6 +131,9 @@ public enum PoolRunEvent
 
     /// <summary>The pool moved to a newer build by the self-update (ADR 0067); the detail says from which build to which. No state change.</summary>
     SelfUpdate,
+
+    /// <summary>The run was started by a task put into the pool, not by a person or the schedule (ADR 0204); the detail says which task. No state change.</summary>
+    AutoStart,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

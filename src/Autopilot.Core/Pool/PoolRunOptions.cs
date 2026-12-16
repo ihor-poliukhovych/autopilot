@@ -41,6 +41,9 @@ public sealed class PoolRunOptions
     /// </summary>
     public string? Release { get; init; }
 
+    /// <summary>What started this run when it was not a person or the schedule, e.g. "auto-start after task 7 was queued" (ADR 0204). Recorded as an <see cref="PoolRunEvent.AutoStart"/> event.</summary>
+    public string? StartedBy { get; init; }
+
     /// <summary>The name of the release a task belongs to (<see cref="Config.ReleaseCatalog.ReleaseOf"/>), or null when it has none. Used with <see cref="Release"/>.</summary>
     public Func<string, CancellationToken, Task<string?>>? ReleaseOf { get; init; }
 

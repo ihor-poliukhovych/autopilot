@@ -263,6 +263,9 @@ public sealed record PoolStatusView(
     /// <summary>The release the latest run covers: a release name or "none"; null when it has no scope.</summary>
     public string? Release { get; init; }
 
+    /// <summary>What started the latest run when it was not a person or the schedule, e.g. "auto-start after task 7 was queued" (ADR 0204); null otherwise.</summary>
+    public string? StartedBy { get; init; }
+
     /// <summary>The integration branches of the releases that have one; <c>Integration</c> is the project's own.</summary>
     public IReadOnlyList<ReleaseIntegrationView> ReleaseIntegrations { get; init; } = [];
 
