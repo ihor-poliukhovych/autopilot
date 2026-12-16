@@ -188,7 +188,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         };
         var newId = InWriteTransaction(connection =>
         {
-            MasterReviewStore.EnsureDecisionColumn(connection);
             Db.Execute(connection,
                 "INSERT INTO pool_decisions (project_key, work_item_id, kind, question, answer, reason, category, created_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool) VALUES ($k, $i, $kind, $q, $a, $r, $c, $t, $s, $co, $oj, $cf, $op)",
                 ("$k", projectKey), ("$i", workItemId), ("$kind", marker is not null ? DecisionKinds.Failure : kind), ("$q", question), ("$a", answer), ("$r", reason),
@@ -209,7 +208,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<PoolDecision> Decisions(int? limit = null)
     {
         using var connection = workspace.Open();
-        MasterReviewStore.EnsureDecisionColumn(connection);
         return Db.Query(connection, ReadDecision,
             "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool FROM pool_decisions WHERE project_key = $k ORDER BY id DESC" + (limit is { } n ? $" LIMIT {n}" : string.Empty),
             ("$k", projectKey));
@@ -218,7 +216,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public PoolDecision? Decision(long id)
     {
         using var connection = workspace.Open();
-        MasterReviewStore.EnsureDecisionColumn(connection);
         return Db.Query(connection, ReadDecision,
             "SELECT id, work_item_id, kind, question, answer, reason, category, created_at, reverted_at, self_answered_for_human, chosen_option, options_json, carried_from, outside_pool FROM pool_decisions WHERE project_key = $k AND id = $id",
             ("$k", projectKey), ("$id", id)).FirstOrDefault();
@@ -354,17 +351,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- failures counted against the retries ----------
 
-    // The store creates this table itself, so an older binary sharing the workspace keeps opening it (D-030, D-037).
-    private const string CreateFailures = """
-        CREATE TABLE IF NOT EXISTS pool_task_failures (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            failures     INTEGER NOT NULL,
-            updated_at   TEXT NOT NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        );
-        """;
-
     /// <summary>
     /// How many failed attempts of a task have used up a retry. Kept in the workspace, so a pool restart or the task
     /// being picked again does not give it a fresh set of retries (D-037).
@@ -372,7 +358,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public int Failures(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateFailures);
         return Db.Query(connection, r => r.GetInt32(0),
             "SELECT failures FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId))
             .FirstOrDefault();
@@ -382,7 +367,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateFailures);
             Db.Execute(connection,
                 "INSERT INTO pool_task_failures (project_key, work_item_id, failures, updated_at) VALUES ($k, $i, $f, $t) " +
                 "ON CONFLICT (project_key, work_item_id) DO UPDATE SET failures = excluded.failures, updated_at = excluded.updated_at",
@@ -395,28 +379,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void ClearFailures(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateFailures);
         Db.Execute(connection, "DELETE FROM pool_task_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
     // ---------- agent failures (the agent could not run) ----------
-
-    private const string CreateAgentFailures = """
-        CREATE TABLE IF NOT EXISTS pool_agent_failures (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            reason       TEXT NOT NULL,
-            at           TEXT NOT NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        );
-        """;
 
     /// <summary>Records that the agent of a task ended in an error (not signed in, claude missing, exit code), with the first useful line of it.</summary>
     public void SetAgentFailure(string workItemId, string reason, DateTimeOffset at)
     {
         InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateAgentFailures);
             Db.Execute(connection,
                 "INSERT INTO pool_agent_failures (project_key, work_item_id, reason, at) VALUES ($k, $i, $r, $t) " +
                 "ON CONFLICT (project_key, work_item_id) DO UPDATE SET reason = excluded.reason, at = excluded.at",
@@ -429,7 +401,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void ClearAgentFailure(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateAgentFailures);
         Db.Execute(connection, "DELETE FROM pool_agent_failures WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
@@ -437,7 +408,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyDictionary<string, string> AgentFailures()
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateAgentFailures);
         return Db.Query(connection, r => (Id: r.GetString(0), Reason: r.GetString(1)),
             "SELECT work_item_id, reason FROM pool_agent_failures WHERE project_key = $k", ("$k", projectKey))
             .ToDictionary(x => x.Id, x => x.Reason, StringComparer.Ordinal);
@@ -473,12 +443,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return InWriteTransaction(connection =>
         {
             var where = " WHERE project_key = $k AND work_item_id = $i";
-            Db.Execute(connection, CreateFailures);
             Db.Execute(connection, "DELETE FROM pool_task_failures" + where, ("$k", projectKey), ("$i", workItemId));
-            Db.Execute(connection, CreateParkReviews);
             Db.Execute(connection, "DELETE FROM pool_park_reviews" + where, ("$k", projectKey), ("$i", workItemId));
             FaultInUnpark?.Invoke();
-            Db.Execute(connection, CreateMasterAnswers);
             Db.Execute(connection, "DELETE FROM pool_master_answers" + where, ("$k", projectKey), ("$i", workItemId));
             return Db.Execute(connection, "DELETE FROM pool_parked" + where, ("$k", projectKey), ("$i", workItemId)) > 0;
         });
@@ -491,21 +458,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- answers of the master that left the task needs-human ----------
 
-    // The store creates the table itself, like pool_park_reviews (D-030).
-    private const string CreateMasterAnswers = """
-        CREATE TABLE IF NOT EXISTS pool_master_answers (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            answers      INTEGER NOT NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        );
-        """;
-
     /// <summary>How many answers of the master left this task needs-human since a person last put it back.</summary>
     public int MasterAnswersLeftOpen(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateMasterAnswers);
         return Db.Query(connection, r => r.GetInt32(0),
             "SELECT answers FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i",
             ("$k", projectKey), ("$i", workItemId)).FirstOrDefault();
@@ -516,7 +472,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         return InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateMasterAnswers);
             Db.Execute(connection,
                 "INSERT INTO pool_master_answers (project_key, work_item_id, answers) VALUES ($k, $i, 1) "
                 + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET answers = answers + 1",
@@ -531,27 +486,15 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void ClearMasterAnswers(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateMasterAnswers);
         Db.Execute(connection, "DELETE FROM pool_master_answers WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
     // ---------- free pauses for a failed helper run (task 745) ----------
 
-    // The store creates the table itself, like pool_master_answers.
-    private const string CreateHelperPauses = """
-        CREATE TABLE IF NOT EXISTS pool_helper_pauses (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            pauses       INTEGER NOT NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        );
-        """;
-
     /// <summary>How many free pauses in a row a failed helper run (master or triage) has caused for this task.</summary>
     public int HelperPauses(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateHelperPauses);
         return Db.Query(connection, r => r.GetInt32(0),
             "SELECT pauses FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i",
             ("$k", projectKey), ("$i", workItemId)).FirstOrDefault();
@@ -562,7 +505,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         return InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateHelperPauses);
             Db.Execute(connection,
                 "INSERT INTO pool_helper_pauses (project_key, work_item_id, pauses) VALUES ($k, $i, 1) "
                 + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET pauses = pauses + 1",
@@ -577,27 +519,16 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void ClearHelperPauses(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateHelperPauses);
         Db.Execute(connection, "DELETE FROM pool_helper_pauses WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
     // ---------- the master's decision window (task 747) ----------
-
-    // One row per real master decision; the store creates the table itself, like pool_master_answers.
-    private const string CreateMasterDecisions = """
-        CREATE TABLE IF NOT EXISTS pool_master_decisions (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            decided_at   TEXT NOT NULL
-        );
-        """;
 
     /// <summary>Counts one real decision of the pool master; rows older than <paramref name="keepSince"/> are dropped.</summary>
     public void CountMasterDecision(string workItemId, DateTimeOffset at, DateTimeOffset keepSince)
     {
         InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateMasterDecisions);
             Db.Execute(connection, "DELETE FROM pool_master_decisions WHERE project_key = $k AND decided_at < $old", ("$k", projectKey), ("$old", Db.Stamp(keepSince.ToUniversalTime())));
             Db.Execute(connection, "INSERT INTO pool_master_decisions (project_key, work_item_id, decided_at) VALUES ($k, $i, $t)",
                 ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at.ToUniversalTime())));
@@ -609,7 +540,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<DateTimeOffset> MasterDecisionsSince(DateTimeOffset since)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateMasterDecisions);
         return Db.Query(connection, r => Db.ParseStamp(r.GetString(0)),
             "SELECT decided_at FROM pool_master_decisions WHERE project_key = $k AND decided_at > $s ORDER BY decided_at",
             ("$k", projectKey), ("$s", Db.Stamp(since.ToUniversalTime())));
@@ -624,34 +554,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- what the re-check of parked tasks remembers ----------
 
-    // The store creates both tables itself, like pool_task_failures (D-030).
-    private const string CreateParkReviews = """
-        CREATE TABLE IF NOT EXISTS pool_park_reviews (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            extra_used   INTEGER NOT NULL,
-            held         INTEGER NOT NULL,
-            reviewed_at  TEXT NULL,
-            blocked      TEXT NOT NULL,
-            done_proven  INTEGER NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        );
-        CREATE TABLE IF NOT EXISTS pool_put_back_undo (
-            project_key TEXT NOT NULL,
-            decision_id INTEGER NOT NULL,
-            category    TEXT NULL,
-            reason      TEXT NOT NULL,
-            failures    INTEGER NOT NULL,
-            note        TEXT NULL,
-            PRIMARY KEY (project_key, decision_id)
-        );
-        """;
-
     /// <summary>What the re-check remembers about a task; <see cref="ParkReviewState.None"/> when it remembers nothing.</summary>
     public ParkReviewState ParkReview(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateParkReviews);
         return Db.Query(connection,
             r => new ParkReviewState(
                 r.GetInt64(0) != 0, r.GetInt64(1) != 0, Db.ParseStampOrNull(r, 2),
@@ -666,7 +572,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         ArgumentNullException.ThrowIfNull(review);
         InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateParkReviews);
             Db.Execute(connection,
                 "INSERT INTO pool_park_reviews (project_key, work_item_id, extra_used, held, reviewed_at, blocked, done_proven) VALUES ($k, $i, $e, $h, $r, $b, $d) "
                 + "ON CONFLICT (project_key, work_item_id) DO UPDATE SET extra_used = $e, held = $h, reviewed_at = $r, blocked = $b, done_proven = $d",
@@ -682,26 +587,14 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     {
         ArgumentNullException.ThrowIfNull(undo);
         using var connection = workspace.Open();
-        EnsureUndoCode(connection);
         Db.Execute(connection,
             "INSERT OR REPLACE INTO pool_put_back_undo (project_key, decision_id, category, reason, failures, note, code) VALUES ($k, $d, $c, $r, $f, $n, $code)",
             ("$k", projectKey), ("$d", decisionId), ("$c", undo.Category), ("$r", undo.Reason), ("$f", undo.Failures), ("$n", undo.Note), ("$code", undo.Code));
     }
 
-    // The table is created by the store, not by a migration, so a table made before task 744 gets its code column here.
-    private static void EnsureUndoCode(SqliteConnection connection)
-    {
-        Db.Execute(connection, CreateParkReviews);
-        if (Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM pragma_table_info('pool_put_back_undo') WHERE name = 'code'").FirstOrDefault() == 0)
-        {
-            Db.Execute(connection, "ALTER TABLE pool_put_back_undo ADD COLUMN code TEXT NULL");
-        }
-    }
-
     public PutBackUndo? PutBackUndoOf(long decisionId)
     {
         using var connection = workspace.Open();
-        EnsureUndoCode(connection);
         return Db.Query(connection, r => new PutBackUndo(Db.StringOrNull(r, 0), r.GetString(1), r.GetInt32(2), Db.StringOrNull(r, 3), Db.StringOrNull(r, 4)),
             "SELECT category, reason, failures, note, code FROM pool_put_back_undo WHERE project_key = $k AND decision_id = $d",
             ("$k", projectKey), ("$d", decisionId)).FirstOrDefault();
@@ -822,16 +715,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>The park reason of a task a person stopped in its slot; the task is parked as interrupted.</summary>
     public const string PersonSlotStopReason = "Stopped by a person";
 
-    // The store creates the table itself, like pool_master_answers: the web process asks, the pool run stops the agent.
-    private const string CreateSlotStops = """
-        CREATE TABLE IF NOT EXISTS pool_slot_stops (
-            project_key  TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            requested_at TEXT NOT NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        );
-        """;
-
     /// <summary>
     /// Asks the pool run to stop the agent of one running slot. Returns false, and asks nothing, when the task does not
     /// run in a slot. The run picks the request up at its next turn (<see cref="TakeSlotStops"/>).
@@ -844,7 +727,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
 
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateSlotStops);
         Db.Execute(connection, "INSERT OR REPLACE INTO pool_slot_stops (project_key, work_item_id, requested_at) VALUES ($k, $i, $t)",
             ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at)));
         return true;
@@ -856,7 +738,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         // One transaction: a request is either taken and removed, or left for the next turn.
         return InWriteTransaction(connection =>
         {
-            Db.Execute(connection, CreateSlotStops);
             var ids = Db.Query(connection, r => r.GetString(0),
                 "SELECT work_item_id FROM pool_slot_stops WHERE project_key = $k ORDER BY requested_at", ("$k", projectKey));
             foreach (var id in ids)
@@ -872,7 +753,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void ClearSlotStop(string workItemId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateSlotStops);
         Db.Execute(connection, "DELETE FROM pool_slot_stops WHERE project_key = $k AND work_item_id = $i", ("$k", projectKey), ("$i", workItemId));
     }
 
@@ -889,7 +769,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         {
             Db.Execute(connection, "INSERT OR REPLACE INTO pool_heartbeats (project_key, pid, beat_at) VALUES ($k, $p, $t)",
                 ("$k", projectKey), ("$p", pid), ("$t", Db.Stamp(at)));
-            Db.Execute(connection, CreateLastBeat);
             Db.Execute(connection, "INSERT OR REPLACE INTO pool_last_beat (project_key, pid, beat_at) VALUES ($k, $p, $t)",
                 ("$k", projectKey), ("$p", pid), ("$t", Db.Stamp(at)));
             // The beat renews the leases this run holds (a lease row has a token and an expiry).
@@ -931,27 +810,10 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         }
     }
 
-    // The store creates these tables itself (D-030). The last beat survives the end of a run and the clean-up of a dead one,
-    // so "pool status" can say when the pool was last seen even when no run is left. The stop notes say why a run ended.
-    private const string CreateLastBeat = """
-        CREATE TABLE IF NOT EXISTS pool_last_beat (
-            project_key TEXT NOT NULL PRIMARY KEY,
-            pid         INTEGER NOT NULL,
-            beat_at     TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS pool_stop_notes (
-            project_key TEXT NOT NULL,
-            pid         INTEGER NOT NULL,
-            reason      TEXT NOT NULL,
-            at          TEXT NOT NULL
-        );
-        """;
-
     /// <summary>The last time any pool run of this project recorded that it is alive; null when none ever did.</summary>
     public (int Pid, DateTimeOffset At)? LastHeartbeat()
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateLastBeat);
         var rows = Db.Query(connection, r => (Pid: r.GetInt32(0), At: Db.ParseStamp(r.GetString(1))),
             "SELECT pid, beat_at FROM pool_last_beat WHERE project_key = $k", ("$k", projectKey));
         return rows.Count > 0 ? rows[0] : null;
@@ -964,7 +826,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void NoteStop(int pid, string reason, DateTimeOffset at)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateLastBeat);
         Db.Execute(connection, "INSERT INTO pool_stop_notes (project_key, pid, reason, at) VALUES ($k, $p, $r, $t)",
             ("$k", projectKey), ("$p", pid), ("$r", reason), ("$t", Db.Stamp(at)));
     }
@@ -1111,7 +972,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>Why a run that died stopped, when that is known: a note an updater left, a usage limit, or a restart of the machine. Null otherwise.</summary>
     private string? StopReason(SqliteConnection connection, IReadOnlySet<int> deadPids, DateTimeOffset? lastBeat, DateTimeOffset now, DateTimeOffset? hostBooted)
     {
-        Db.Execute(connection, CreateLastBeat);
         var notes = Db.Query(connection, r => (Pid: r.GetInt32(0), Reason: r.GetString(1)),
             "SELECT pid, reason FROM pool_stop_notes WHERE project_key = $k ORDER BY at DESC", ("$k", projectKey));
         if (notes.FirstOrDefault(n => deadPids.Contains(n.Pid)) is { Reason: not null } note)
@@ -1275,15 +1135,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     // ---------- the budget of one task (task 748) ----------
 
-    private const string CreateTaskBudgets = """
-        CREATE TABLE IF NOT EXISTS pool_task_budgets (
-            project_key TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            since TEXT NOT NULL,
-            PRIMARY KEY (project_key, work_item_id)
-        )
-        """;
-
     /// <summary>
     /// The agent runs of the tasks since each task's budget started (the start of time when it never was reset), oldest
     /// first. <paramref name="workItemId"/> narrows it to one task.
@@ -1291,7 +1142,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<(string WorkItemId, string Kind, DateTimeOffset StartedAt)> TaskRuns(string? workItemId = null)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateTaskBudgets);
         var starts = Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1))),
                 "SELECT work_item_id, since FROM pool_task_budgets WHERE project_key = $k", ("$k", projectKey))
             .ToDictionary(p => p.Item1, p => p.Item2, StringComparer.Ordinal);
@@ -1301,35 +1151,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return [.. rows.Where(r => !starts.TryGetValue(r.Item1, out var since) || r.Item3 > since).OrderBy(r => r.Item3)];
     }
 
-    private const string CreateTaskWaits = """
-        CREATE TABLE IF NOT EXISTS pool_task_waits (
-            project_key TEXT NOT NULL,
-            work_item_id TEXT NOT NULL,
-            started_at TEXT NOT NULL,
-            seconds INTEGER NOT NULL
-        )
-        """;
-
-    // The kind column came with task 817; a row without one (or written by an older build) is a gate wait.
-    // pool_task_idle holds the one interval of a task that is still going on.
-    private static void EnsureWaits(SqliteConnection connection)
-    {
-        Db.Execute(connection, CreateTaskWaits);
-        if (Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM pragma_table_info('pool_task_waits') WHERE name = 'kind'").FirstOrDefault() == 0)
-        {
-            Db.Execute(connection, "ALTER TABLE pool_task_waits ADD COLUMN kind TEXT NULL");
-        }
-
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_task_idle (
-                project_key TEXT NOT NULL,
-                work_item_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                since TEXT NOT NULL,
-                PRIMARY KEY (project_key, work_item_id)
-            )
-            """);
-    }
 
     /// <summary>
     /// Stores time the task was not active, from <paramref name="started"/> for <paramref name="waited"/>: its gate waited
@@ -1349,7 +1170,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             return;
         }
 
-        EnsureWaits(connection);
         Db.Execute(connection, "INSERT INTO pool_task_waits (project_key, work_item_id, started_at, seconds, kind) VALUES ($k, $i, $t, $s, $kind)",
             ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(started)), ("$s", (long)Math.Round(waited.TotalSeconds)), ("$kind", kind));
     }
@@ -1358,7 +1178,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public IReadOnlyList<(string WorkItemId, DateTimeOffset StartedAt, TimeSpan Waited, string Kind)> TaskWaits(string? workItemId = null)
     {
         using var connection = workspace.Open();
-        EnsureWaits(connection);
         var rows = Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1)), TimeSpan.FromSeconds(r.GetInt64(2)), Db.StringOrNull(r, 3) ?? TaskWaitKinds.Gate),
             "SELECT work_item_id, started_at, seconds, kind FROM pool_task_waits WHERE project_key = $k" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
             ("$k", projectKey), ("$i", workItemId));
@@ -1391,7 +1210,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             AddTaskWait(connection, workItemId, open.Since, at - open.Since, open.Kind);
         }
 
-        EnsureWaits(connection);
         Db.Execute(connection, "INSERT OR REPLACE INTO pool_task_idle (project_key, work_item_id, kind, since) VALUES ($k, $i, $kind, $t)",
             ("$k", projectKey), ("$i", workItemId), ("$kind", kind), ("$t", Db.Stamp(at)));
     }
@@ -1422,7 +1240,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     private IReadOnlyList<(string WorkItemId, string Kind, DateTimeOffset Since)> TaskIdle(SqliteConnection connection, string? workItemId)
     {
-        EnsureWaits(connection);
         return Db.Query(connection, r => (r.GetString(0), r.GetString(1), Db.ParseStamp(r.GetString(2))),
             "SELECT work_item_id, kind, since FROM pool_task_idle WHERE project_key = $k" + (workItemId is null ? string.Empty : " AND work_item_id = $i"),
             ("$k", projectKey), ("$i", workItemId));
@@ -1439,30 +1256,15 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public void ResetTaskBudget(string workItemId, DateTimeOffset at)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateTaskBudgets);
         Db.Execute(connection, "INSERT OR REPLACE INTO pool_task_budgets (project_key, work_item_id, since) VALUES ($k, $i, $t)",
             ("$k", projectKey), ("$i", workItemId), ("$t", Db.Stamp(at)));
     }
-
-    private const string CreateBudgetEndUndo = """
-        CREATE TABLE IF NOT EXISTS pool_budget_end_undo (
-            project_key TEXT NOT NULL,
-            decision_id INTEGER NOT NULL,
-            outcome TEXT NOT NULL,
-            title TEXT NULL,
-            body TEXT NULL,
-            created TEXT NOT NULL,
-            failures INTEGER NOT NULL,
-            PRIMARY KEY (project_key, decision_id)
-        )
-        """;
 
     /// <summary>Keeps how the task stood before its final outcome, so Undo can restore it.</summary>
     public void SetBudgetEndUndo(long decisionId, BudgetEndUndo undo)
     {
         ArgumentNullException.ThrowIfNull(undo);
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateBudgetEndUndo);
         Db.Execute(connection,
             "INSERT OR REPLACE INTO pool_budget_end_undo (project_key, decision_id, outcome, title, body, created, failures) VALUES ($k, $d, $o, $t, $b, $c, $f)",
             ("$k", projectKey), ("$d", decisionId), ("$o", undo.Outcome), ("$t", undo.Title), ("$b", undo.Body), ("$c", string.Join('\n', undo.Created)), ("$f", undo.Failures));
@@ -1471,7 +1273,6 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     public BudgetEndUndo? BudgetEndUndoOf(long decisionId)
     {
         using var connection = workspace.Open();
-        Db.Execute(connection, CreateBudgetEndUndo);
         return Db.Query(connection, r => new BudgetEndUndo(r.GetString(0), Db.StringOrNull(r, 1), Db.StringOrNull(r, 2),
                 r.GetString(3).Split('\n', StringSplitOptions.RemoveEmptyEntries), r.GetInt32(4)),
             "SELECT outcome, title, body, created, failures FROM pool_budget_end_undo WHERE project_key = $k AND decision_id = $d",

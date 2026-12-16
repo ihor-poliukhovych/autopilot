@@ -225,56 +225,6 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     /// <summary>How long a once-only automation that ran stays in the list, greyed.</summary>
     public static readonly TimeSpan OnceExpiry = TimeSpan.FromDays(14);
 
-    /// <summary>Columns added after the first version of the tables; an older table gets them on first use.</summary>
-    private static readonly (string Table, string Column, string Type)[] AddedColumns =
-    [
-        ("prompt_schedules", "why", "TEXT NULL"),
-        ("prompt_schedules", "next_step", "TEXT NULL"),
-        ("prompt_schedules", "event_kind", "TEXT NULL"),
-        ("prompt_schedules", "event_label", "TEXT NULL"),
-        ("prompt_schedules", "ran_at", "TEXT NULL"),
-        ("prompt_runs", "once_key", "TEXT NULL"),
-        ("prompt_schedules", "kind", "TEXT NULL"),
-        ("prompt_schedules", "every_minutes", "INTEGER NULL"),
-        ("prompt_schedules", "event_source", "TEXT NULL"),
-        ("prompt_schedules", "event_reason", "TEXT NULL"),
-        ("prompt_schedules", "allowed_commands", "TEXT NULL"),
-    ];
-
-    private const string CreateTables = """
-        CREATE TABLE IF NOT EXISTS prompt_schedules (
-            project_key         TEXT NOT NULL,
-            id                  TEXT NOT NULL,
-            name                TEXT NOT NULL,
-            prompt              TEXT NOT NULL,
-            repeat              TEXT NOT NULL,
-            at_time             TEXT NOT NULL,
-            run_date            TEXT NULL,
-            model               TEXT NULL,
-            time_limit_minutes  INTEGER NOT NULL,
-            mcp_servers         TEXT NOT NULL,
-            extra_write_folders TEXT NOT NULL,
-            enabled             INTEGER NOT NULL,
-            imported_from       TEXT NULL,
-            created_at          TEXT NOT NULL,
-            updated_at          TEXT NOT NULL,
-            PRIMARY KEY (project_key, id)
-        );
-        CREATE TABLE IF NOT EXISTS prompt_runs (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            project_key TEXT NOT NULL,
-            schedule_id TEXT NOT NULL,
-            started_at  TEXT NOT NULL,
-            finished_at TEXT NULL,
-            state       TEXT NOT NULL,
-            summary     TEXT NULL,
-            cost_usd    REAL NULL,
-            log_path    TEXT NULL,
-            scheduled   INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS ix_prompt_runs_schedule ON prompt_runs (project_key, schedule_id, started_at);
-        """;
-
     /// <summary>True for a slug: lower-case letters, digits and '-', 1 to 64 characters, starting with a letter or digit.</summary>
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
@@ -580,27 +530,8 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
     private SqliteConnection Open()
     {
-        var connection = workspace.Open();
-        try
-        {
-            Db.Execute(connection, CreateTables);
-            foreach (var (table, column, type) in AddedColumns)
-            {
-                var have = Db.Query(connection, r => r.GetString(1), $"PRAGMA table_info({table})");
-                if (!have.Contains(column, StringComparer.OrdinalIgnoreCase))
-                {
-                    Db.Execute(connection, $"ALTER TABLE {table} ADD COLUMN {column} {type}");
-                }
-            }
-
-            Db.Execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS ux_prompt_runs_once ON prompt_runs (project_key, schedule_id, once_key) WHERE once_key IS NOT NULL");
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
+        // The tables, the added columns and the indexes come from numbered migrations (ADR 0201).
+        return workspace.Open();
     }
 
     private static PromptSchedule ReadSchedule(SqliteDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4))

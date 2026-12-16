@@ -364,8 +364,8 @@ public sealed class ReleaseRunTests : IDisposable
             using var command = connection.CreateCommand();
             command.CommandText = "INSERT INTO pool_integration (project_key, branch, base_branch, created_at) VALUES ('demo', 'integration/old', 'main', '2026-12-01T00:00:00Z')";
             command.ExecuteNonQuery();
-            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pool_integration_release'";
-            Assert.Equal(0L, command.ExecuteScalar());
+            command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE name = 'pool_integration_release' AND 0 = (SELECT COUNT(*) FROM pool_integration_release)";
+            Assert.Equal(1L, command.ExecuteScalar());
         }
 
         foreach (var name in new[] { null, "none" })

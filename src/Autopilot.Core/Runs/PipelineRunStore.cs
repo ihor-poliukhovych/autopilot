@@ -20,38 +20,11 @@ public sealed record RunEvent(long Id, string RunId, DateTimeOffset At, RunState
 
 /// <summary>
 /// Stores pipeline runs (table <c>pipeline_runs</c>) and their append-only event log (table <c>pipeline_run_events</c>).
-/// The store creates the tables itself, as <see cref="AgentRunStore"/> does, so the schema version stays (D-030).
+/// The tables are made by a numbered migration (ADR 0201).
 /// There is no update or delete of an event.
 /// </summary>
 public sealed class PipelineRunStore(Workspace.Workspace workspace, string projectKey)
 {
-    private const string CreateTables = """
-        CREATE TABLE IF NOT EXISTS pipeline_runs (
-            id          TEXT PRIMARY KEY,
-            project_key TEXT NOT NULL,
-            task_id     TEXT NOT NULL,
-            state       TEXT NOT NULL,
-            created_at  TEXT NOT NULL,
-            updated_at  TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS pipeline_run_events (
-            id         INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_id     TEXT NOT NULL,
-            at         TEXT NOT NULL,
-            from_state TEXT NULL,
-            to_state   TEXT NOT NULL,
-            note       TEXT NULL
-        );
-        CREATE INDEX IF NOT EXISTS ix_pipeline_run_events_run ON pipeline_run_events (run_id, id);
-        CREATE TABLE IF NOT EXISTS pipeline_run_leases (
-            run_id       TEXT PRIMARY KEY,
-            owner        TEXT NOT NULL,
-            taken_at     TEXT NOT NULL,
-            heartbeat_at TEXT NOT NULL,
-            expires_at   TEXT NOT NULL
-        );
-        """;
-
     /// <summary>
     /// Takes the lease of a run for <paramref name="owner"/> until <paramref name="at"/> + <paramref name="duration"/>.
     /// Returns null when another owner holds a valid lease, when the run is finished or when it does not exist.
@@ -251,21 +224,7 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
             "INSERT INTO pipeline_run_events (run_id, at, from_state, to_state, note) VALUES ($r, $a, $f, $t, $n)",
             ("$r", runId), ("$a", Db.Stamp(at)), ("$f", from?.ToString()), ("$t", to.ToString()), ("$n", note));
 
-    private SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        try
-        {
-            Db.Execute(connection, CreateTables);
-            Workspace.StepIdRename.Apply(connection);
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
+    private SqliteConnection Open() => workspace.Open();
 
     private static PipelineRun ReadRun(SqliteDataReader r) => new(
         r.GetString(0), r.GetString(1), Enum.Parse<RunState>(r.GetString(2)), Db.ParseStamp(r.GetString(3)), Db.ParseStamp(r.GetString(4)));

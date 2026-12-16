@@ -53,13 +53,14 @@ public sealed class StepIdRenameTests : IDisposable
             Db.Execute(connection, "DELETE FROM schema_version WHERE version >= 37");
         }
 
+
         for (var run = 0; run < 2; run++)
         {
             using var connection = _workspace.Open();
             Assert.Equal(
                 ["build", "build, slice 2 of 4: title", "approve", "review round 2", "triage", "waiting to merge"],
                 Column(connection, "SELECT stage FROM pool_status ORDER BY work_item_id"));
-            Assert.Equal(38, Ws.LatestVersion);
+            Assert.Equal(Ws.LatestVersion, Convert.ToInt32(Column(connection, "SELECT MAX(version) FROM schema_version")[0], System.Globalization.CultureInfo.InvariantCulture));
         }
     }
 
@@ -79,7 +80,9 @@ public sealed class StepIdRenameTests : IDisposable
 
             Db.Execute(connection, "UPDATE pipeline_runs SET state = 'Implementing'");
             Db.Execute(connection, "INSERT INTO pipeline_run_events (run_id, at, from_state, to_state) VALUES ('x', '2026-12-01T00:00:00Z', 'Qualified', 'Implementing')");
+            Db.Execute(connection, "DELETE FROM schema_version WHERE version > 38");
         }
+
 
         for (var run = 0; run < 2; run++)
         {

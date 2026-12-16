@@ -149,9 +149,6 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         return reader.Read() ? Read(reader) : null;
     }
 
-    /// <summary>SQL that creates the alias table. It is created on first use, with no numbered migration, so an older running pool keeps working (ADR 0087).</summary>
-    public const string AliasTableSql = "CREATE TABLE IF NOT EXISTS project_aliases (alias TEXT NOT NULL PRIMARY KEY, key TEXT NOT NULL, created_at TEXT NOT NULL)";
-
     /// <summary>The project an old key now points to, or null when the key is not an alias.</summary>
     public string? AliasTarget(string alias)
     {
@@ -161,15 +158,6 @@ public sealed partial class ProjectRegistry(Workspace workspace)
         }
 
         using var connection = Workspace.Open();
-        using (var exists = connection.CreateCommand())
-        {
-            exists.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'project_aliases'";
-            if (Convert.ToInt32(exists.ExecuteScalar(), CultureInfo.InvariantCulture) == 0)
-            {
-                return null;
-            }
-        }
-
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT key FROM project_aliases WHERE alias = $a";
         command.Parameters.AddWithValue("$a", alias);

@@ -72,6 +72,9 @@ public sealed record DoctorOptions
     /// <summary>The tasks merged into the stored integration branch, with their commits (task 916).</summary>
     public IReadOnlyList<Autopilot.Core.Pool.IntegrationMerge> IntegrationMergeRecords { get; init; } = [];
 
+    /// <summary>The schema version of the workspace database (ADR 0201). Null skips the check (no workspace yet).</summary>
+    public WorkspaceSchemaInfo? WorkspaceSchema { get; init; }
+
     /// <summary>Reads an environment variable for the runner check (the key of an api runner). Null: the real environment. For tests.</summary>
     public Func<string, string?>? GetEnvironmentVariable { get; init; }
 
@@ -145,6 +148,7 @@ public static partial class DoctorCommand
                     : null,
                 ProjectKey = target.Project?.Key,
                 GitHubRun = context.GitHubRun,
+                WorkspaceSchema = target.Workspace is { } schemaWorkspace ? WorkspaceSchemaInfo.Read(schemaWorkspace) : null,
                 BranchRulesReader = context.BranchRulesReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.GhCliBranchRulesReader() : null),
                 IssueReader = context.IssueReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.DefaultIssueReader() : null),
                 CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
@@ -395,6 +399,7 @@ public static partial class DoctorCommand
                     "Fix the reason above; the next settings save tries again. 'autopilot workspace history' shows what is recorded.")).ConfigureAwait(false);
         }
 
+        if (options.WorkspaceSchema is { } schema) { await Report(SchemaCheck(schema)).ConfigureAwait(false); }
         // Base branch: a local branch, origin/<base> when the local one is only behind it, or a remote-tracking one (accepted with a note).
         ResolvedBranch? baseBranch = null;
         BaseResolution? resolution = null;

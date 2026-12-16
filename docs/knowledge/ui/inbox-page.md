@@ -43,8 +43,8 @@ Part 4 of the new look (#573, D-052), built on the shared base (`look-base.md`).
 - Dismiss posts `inbox/signals/{n}/dismiss` with the shown `{kind, head}`, without a confirm. That (task, kind, head)
   never comes back, nor do the task's signals as old as it; a newer one with another head or kind shows again.
 - Dismissals are in the workspace database, table `inbox_signal_dismissals`, created by migration
-  `032-inbox-signal-dismissals.sql`. The script is marked `-- additive`: it runs on every open and is not recorded in
-  `schema_version`, so an older running pool keeps working after a UI-only deploy. Nothing is stored in the browser.
+  `032-inbox-signal-dismissals.sql` (and by `039-store-tables.sql` in a database that is already past 032). It is an
+  ordinary numbered migration (ADR 0201); there are no `-- additive` scripts any more. Nothing is stored in the browser.
 - Tests: `InboxSignalTests`, `TaskSignalInboxTests`.
 
 ## For you: tasks labelled person (#910)

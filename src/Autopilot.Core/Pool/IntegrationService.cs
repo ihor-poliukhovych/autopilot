@@ -121,7 +121,6 @@ public sealed class IntegrationService(
     public static IReadOnlyList<StoredReleaseBranch> StoredReleases(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = workspace.Open();
-        EnsureReleaseTable(connection);
         return Db.Query(connection, r => new StoredReleaseBranch(r.GetString(0), r.GetString(1), r.GetString(2)),
             $"SELECT release, branch, base_branch FROM {ReleaseTable} WHERE project_key = $k ORDER BY release", ("$k", projectKey));
     }
@@ -176,10 +175,6 @@ public sealed class IntegrationService(
         return IntegrationConfig.BranchPrefix + now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "-release-" + safe;
     }
 
-    // Created here, like the carry table, so no numbered migration is needed and the old rows stay as they are.
-    private static void EnsureReleaseTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
-        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_release (project_key TEXT NOT NULL, release TEXT NOT NULL, branch TEXT NOT NULL, base_branch TEXT NOT NULL, created_at TEXT NOT NULL, final_pr_url TEXT, reviewed_head_sha TEXT, PRIMARY KEY (project_key, release))");
-
     /// <summary>The branch name for a new integration branch: the configured one, with <c>{date}</c> filled in, or <c>integration/{date}</c>.</summary>
     public string NewBranchName(DateTimeOffset now) => BranchNameFor(config.Pool.Integration, now);
 
@@ -230,7 +225,6 @@ public sealed class IntegrationService(
         }
 
         using var connection = workspace.Open();
-        EnsureReleaseTable(connection);
         return Db.Query(connection, r => r.GetString(0), $"SELECT branch FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault();
     }
 
@@ -275,7 +269,6 @@ public sealed class IntegrationService(
 
         using (var connection = workspace.Open())
         {
-            EnsureCarryTable(connection);
             if (created)
             {
                 // A new branch may take the name of an earlier one (same day, same release): what was merged into that one is
@@ -286,7 +279,6 @@ public sealed class IntegrationService(
 
             if (IsReleaseScoped)
             {
-                EnsureReleaseTable(connection);
                 Db.Execute(connection, $"INSERT OR IGNORE INTO {ReleaseTable} (project_key, release, branch, base_branch, created_at) VALUES ($k, $r, $b, $base, $t)",
                     ("$k", projectKey), ("$r", Release), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
             }
@@ -456,14 +448,10 @@ public sealed class IntegrationService(
         }
     }
 
-    // Created here, like the run log table, so no numbered migration is needed. A row means: the carry of this branch has not finished.
-    private static void EnsureCarryTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
-        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_carry_pending (project_key TEXT NOT NULL, branch TEXT NOT NULL, PRIMARY KEY (project_key, branch))");
-
+    // A row in pool_integration_carry_pending means: the carry of this branch has not finished.
     private bool CarryPending(string branch)
     {
         using var connection = workspace.Open();
-        EnsureCarryTable(connection);
         return Db.Query(connection, r => r.GetInt32(0), "SELECT 1 FROM pool_integration_carry_pending WHERE project_key = $k AND branch = $b", ("$k", projectKey), ("$b", branch)).Count > 0;
     }
 
@@ -909,11 +897,6 @@ public sealed class IntegrationService(
     public IntegrationInfo Info()
     {
         using var connection = workspace.Open();
-        if (IsReleaseScoped)
-        {
-            EnsureReleaseTable(connection);
-        }
-
         var row = IsReleaseScoped
             ? Db.Query(connection, r => (Branch: r.GetString(0), Url: Db.StringOrNull(r, 1)),
                 $"SELECT branch, final_pr_url FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault()
@@ -936,11 +919,9 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             return Db.Execute(connection, $"DELETE FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)) > 0;
         }
 
-        EnsureCarryTable(connection);
         Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k", ("$k", projectKey));
         return Db.Execute(connection, "DELETE FROM pool_integration WHERE project_key = $k", ("$k", projectKey)) > 0;
     }
@@ -950,7 +931,6 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             Db.Execute(connection, $"UPDATE {ReleaseTable} SET final_pr_url = $u WHERE project_key = $k AND release = $r", ("$u", url), ("$k", projectKey), ("$r", Release));
             return;
         }
@@ -1064,7 +1044,6 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             return Db.Query(connection, r => Db.StringOrNull(r, 0), $"SELECT reviewed_head_sha FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault();
         }
 
@@ -1093,7 +1072,6 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             Db.Execute(connection, $"UPDATE {ReleaseTable} SET reviewed_head_sha = $s WHERE project_key = $k AND release = $r", ("$s", local), ("$k", projectKey), ("$r", Release));
             return local;
         }
