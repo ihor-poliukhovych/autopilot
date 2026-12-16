@@ -244,6 +244,8 @@ public sealed class PipelineLiveStepsTests
         var state = new PoolStateStore(ui.Workspace, "demo");
         state.SetSlot("7", "running", "slot 1", T0);
         state.SetStage("7", PoolStages.MergeWait, 1, T0.AddMinutes(3));
+        state.Beat(4242, DateTimeOffset.UtcNow); // a live pool owns the slot (#575, ADR 0202)
+        ui.AliveProcesses.Add(4242);
 
         var (_, body) = await ui.GetAsync("/api/projects/demo/tasks/7/steps");
 

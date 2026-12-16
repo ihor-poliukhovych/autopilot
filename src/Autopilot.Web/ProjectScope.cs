@@ -23,6 +23,7 @@ public sealed class ProjectScope
         Pool = new PoolService(Workspace, project.Key);
         Runs = new RunStore(Workspace, project.Key);
         AgentRuns = new AgentRunStore(Workspace, project.Key);
+        PipelineRuns = new PipelineRunStore(Workspace, project.Key);
         Jobs = new JobService(Workspace, project.Key, options.IsProcessAlive);
         Lock = new ProjectRunLock(Workspace, options.IsProcessAlive);
         Settings = new ProjectSettingsService(project.RepositoryFolder, DataFolder, project.Key, () => new ProjectRegistry(options.Workspace).List().Select(p => p.Key).ToList());
@@ -55,6 +56,9 @@ public sealed class ProjectScope
 
     /// <summary>The stored steps of task runs: the log by stage, the cost and the live sub-steps of the Pipeline panel.</summary>
     public AgentRunStore AgentRuns { get; }
+
+    /// <summary>The run model of the tasks (ADR 0202): the pages read the step and status of a task run from here.</summary>
+    public PipelineRunStore PipelineRuns { get; }
 
     public JobService Jobs { get; }
 

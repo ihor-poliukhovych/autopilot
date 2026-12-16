@@ -96,10 +96,11 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var config = scope.Settings.Read().Config;
         var shape = PipelineShape.Of(config);
         var slots = RunningSlots(scope);
+        var runs = RunViews(scope, items.Select(i => i.Id));
         // A draft a person merged on the tracker reads as merged (#495), from the cached answer: the list never waits for the tracker.
         items = [.. items.Select(i => DraftMerges.Notice(scope, i, config))];
         return new TaskListView(items, scope.LocalTasks is not null, scope.LegacyTaskFiles, active, Status(scope), total, page, pageSize, counts, triageJobs,
-            items.ToDictionary(i => i.Id, i => Following(history, slots, i.Id, active.ContainsKey(i.Id), shape, PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), facts.ReleasedOf(i), facts.IsGroup(i.Id))), StringComparer.Ordinal),
+            items.ToDictionary(i => i.Id, i => Following(history, slots, i.Id, active.ContainsKey(i.Id), shape, runs.GetValueOrDefault(i.Id), PipelineSteps.CardOf(i, active.ContainsKey(i.Id), eventCounts.GetValueOrDefault(i.Id), i.LastRun is not null && HasSystemDiff(scope, i.Id), byPool.Contains(i.Id), costs.TryGetValue(i.Id, out var cost) ? cost : null, facts.ParkReasonOf(i.Id), facts.MergedIntoOf(i), budgets.GetValueOrDefault(i.Id), history.ShapeOf(shape, i.Id), history.HasHistory(i.Id), history.SpecApplies(config.Spec, i), facts.ReleasedOf(i), facts.IsGroup(i.Id), runs.GetValueOrDefault(i.Id))), StringComparer.Ordinal),
             PoolRunning(scope), scope.Options.ListCache.NoticeFor(scope.Project.Key), config.Publisher.Draft);
     }
 
@@ -167,25 +168,58 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var config = scope.Settings.Read().Config;
         var facts = PipelineFacts.Read(scope);
         var shape = PipelineShape.Of(config);
-        return new TaskCardView(item, Following(history, RunningSlots(scope), id, active, shape, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
+        var run = RunViews(scope, [id]).GetValueOrDefault(id);
+        return new TaskCardView(item, Following(history, RunningSlots(scope), id, active, shape, run, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
             scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, facts.ParkReasonOf(id), facts.MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
-            history.ShapeOf(shape, id), history.HasHistory(id), history.SpecApplies(config.Spec, item), facts.ReleasedOf(item), facts.IsGroup(id))));
+            history.ShapeOf(shape, id), history.HasHistory(id), history.SpecApplies(config.Spec, item), facts.ReleasedOf(item), facts.IsGroup(id), run)));
     }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
-    private static Dictionary<string, Autopilot.Core.Pool.PoolSlot> RunningSlots(ProjectScope scope) =>
-        new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
-            .Where(s => s.State == "running" && s.WorkItemId is not null)
-            .GroupBy(s => s.WorkItemId!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+    // Running slots left behind by a pool that died do not count as running (#575, ADR 0202).
+    private static Dictionary<string, Autopilot.Core.Pool.PoolSlot> RunningSlots(ProjectScope scope)
+    {
+        var state = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
+        return !PoolAlive(scope, state) ? new Dictionary<string, Autopilot.Core.Pool.PoolSlot>(StringComparer.Ordinal)
+            : state.Slots()
+                .Where(s => s.State == "running" && s.WorkItemId is not null)
+                .GroupBy(s => s.WorkItemId!, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// The current run (the newest <c>pipeline_runs</c> row) of each of the tasks that has one (ADR 0202). A run is live while the pool beat
+    /// is alive and the task has a running slot; a run that has not ended and is not live shows as stopped. Tasks with no run are left out:
+    /// the pages derive their state as they did before the run model.
+    /// </summary>
+    public static IReadOnlyDictionary<string, TaskRunView> RunViews(ProjectScope scope, IEnumerable<string> ids)
+    {
+        var wanted = ids.ToHashSet(StringComparer.Ordinal);
+        var current = scope.PipelineRuns.CurrentByTask();
+        var running = RunningSlots(scope);
+        var views = new Dictionary<string, TaskRunView>(StringComparer.Ordinal);
+        foreach (var (task, run) in current.Where(c => wanted.Contains(c.Key)))
+        {
+            views[task] = TaskRunView.Of(scope.PipelineRuns, run, running.ContainsKey(task))!;
+        }
+
+        return views;
+    }
 
     // A task a pool slot or a job runs now draws the dots its panel draws; any other card stays as it is.
-    private static PipelineCard Following(TaskHistory history, Dictionary<string, Autopilot.Core.Pool.PoolSlot> slots, string id, bool jobActive, PipelineShape shape, PipelineCard card)
+    private static PipelineCard Following(TaskHistory history, Dictionary<string, Autopilot.Core.Pool.PoolSlot> slots, string id, bool jobActive, PipelineShape shape, TaskRunView? run, PipelineCard card)
     {
         var slot = slots.GetValueOrDefault(id);
         if (slot is null && !jobActive) return card;
-        var live = PipelineLiveSteps.StagesOf([.. history.Runs[id]], slot, shape: history.ShapeOf(shape, id), byPool: card.ByPool);
+        var live = PipelineLiveSteps.StagesOf(OfCurrentRun(history.Runs[id], run), slot, shape: history.ShapeOf(shape, id), byPool: card.ByPool);
         return card with { Dots = PipelineSteps.FollowRun(card.Dots, live), Detail = PipelineSteps.WhileRunning(card.Detail, slot) };
     }
+
+    /// <summary>
+    /// The agent steps that belong to the task's current run (ADR 0202), so a step of an earlier attempt is never shown as current: those
+    /// started before the run was made. Only while the run is at a step of the pool; a run that has ended, and a task with no run row, keep all steps.
+    /// </summary>
+    public static IReadOnlyList<Autopilot.Core.Runs.AgentRunRecord> OfCurrentRun(IEnumerable<Autopilot.Core.Runs.AgentRunRecord> agentRuns, TaskRunView? run) =>
+        run is not { InFlight: true } ? [.. agentRuns]
+            : [.. agentRuns.Where(r => r.StartedAt >= run.Run.CreatedAt && (run.Run.PoolRunId is null || r.PipelineRunId is null || r.PipelineRunId == run.Run.PoolRunId))];
 
     private sealed record TaskHistory(HashSet<string> Tasks, HashSet<string> SpecRan, HashSet<string> SpecAny, ILookup<string, string> Roles, ILookup<string, Autopilot.Core.Runs.AgentRunRecord> Runs)
     {

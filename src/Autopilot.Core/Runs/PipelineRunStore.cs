@@ -194,6 +194,21 @@ public sealed class PipelineRunStore(Workspace.Workspace workspace, string proje
             ("$k", projectKey), ("$t", taskId));
     }
 
+    /// <summary>The newest run of every task of the project, by task id (one query, for the lists of the pages).</summary>
+    public IReadOnlyDictionary<string, PipelineRun> CurrentByTask()
+    {
+        using var connection = Open();
+        var runs = Db.Query(connection, ReadRun,
+            "SELECT " + RunColumns + " FROM pipeline_runs WHERE project_key = $k ORDER BY created_at, rowid", ("$k", projectKey));
+        var result = new Dictionary<string, PipelineRun>(StringComparer.Ordinal);
+        foreach (var run in runs)
+        {
+            result[run.TaskId] = run;
+        }
+
+        return result;
+    }
+
     public PipelineRun? Get(string runId)
     {
         using var connection = Open();

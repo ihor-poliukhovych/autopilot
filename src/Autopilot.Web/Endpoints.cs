@@ -324,8 +324,10 @@ internal static class Endpoints
         tasks.MapGet("/{id}/steps", async (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
             var scope = p.Get(key);
-            var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
-                .FirstOrDefault(s => s.WorkItemId == id && s.State == "running");
+            var poolState = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
+            // A running slot a dead pool left behind is not running (#575, ADR 0202).
+            var slot = TaskOperations.PoolAlive(scope, poolState)
+                ? poolState.Slots().FirstOrDefault(s => s.WorkItemId == id && s.State == "running") : null;
             var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Path.Combine(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), "runs.jsonl")
                 : null;
@@ -358,19 +360,20 @@ internal static class Endpoints
             var detail = scope.Project.TaskSource == ProjectRegistry.LocalSource && int.TryParse(id, out var number)
                 ? (scope.LocalTasks ?? new Autopilot.Core.Tasks.LocalTaskService(scope.Workspace, scope.Project.Key)).Show(number) : null;
             var deployed = detail is not null && detail.Task.Labels.Any(l => l.StartsWith(Autopilot.Core.Tasks.DeployedCheck.LabelPrefix, StringComparison.OrdinalIgnoreCase)) ? detail : null;
+            var taskRun = TaskOperations.RunViews(scope, [id]).GetValueOrDefault(id);
             var steps = PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
                 new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause(),
                 PipelineShape.Of(scope.Settings.Read().Config).ForTask(scope.AgentRuns.ForTask(id).Select(r => r.Role)),
                 new Autopilot.Core.Pool.PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
                 scope.AgentRuns.ForTask(id).Any(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped),
                 deployed?.Task.Labels, deployed?.History,
-                card?.Dots.FirstOrDefault(d => d.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify)?.State == DotState.Current) with
+                card?.Dots.FirstOrDefault(d => d.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify)?.State == DotState.Current, taskRun) with
             {
                 Questions = TaskQuestions.For(scope, id),
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
             steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus, scope.Settings.Read().Config.Publisher.Draft) };
-            steps = card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
+            steps = card is null ? steps : steps with { Stages = PipelineSteps.WithStoppedDots(PipelineSteps.WithDots(steps.Stages, card.Dots), card.Dots) };
             return steps with { Stages = t.WithVerifyFailures(scope, id, steps.Stages) };
         });
         tasks.MapPost("/{id}/check-again", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
