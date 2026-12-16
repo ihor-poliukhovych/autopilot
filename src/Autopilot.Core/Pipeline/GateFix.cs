@@ -29,6 +29,44 @@ public sealed record GateFix(bool Review, bool BuildFailed, bool TestsFailed, IR
             .ToList();
 
     /// <summary>
+    /// The part of the gate log that belongs to one step (<c>gate-head</c>, <c>gate-basetests</c>): its marker lines and the command
+    /// output under them, in order. Empty when the log has no such step. The gate log runs several steps one after the other, and the
+    /// last of them (<c>gate-basetests</c>) is not the one that failed (issue 686).
+    /// </summary>
+    public static string StepLog(string? log, string step)
+    {
+        var kept = new List<string>();
+        var inStep = false;
+        foreach (var line in (log ?? string.Empty).Split('\n'))
+        {
+            if (line.StartsWith("== ", StringComparison.Ordinal))
+            {
+                var rest = line.AsSpan(3);
+                var end = rest.IndexOfAny(':', ' ');
+                var label = end < 0 ? rest : rest[..end];
+                if (label.StartsWith("gate-", StringComparison.Ordinal))
+                {
+                    inStep = label.Equals(step, StringComparison.Ordinal);
+                }
+            }
+
+            if (inStep)
+            {
+                kept.Add(line.TrimEnd('\r'));
+            }
+        }
+
+        return string.Join('\n', kept).Trim();
+    }
+
+    /// <summary>The output of the failing step for the fix round: the branch's own run (<c>gate-head</c>), else the whole log.</summary>
+    public static string HeadOutput(TestFacts tests)
+    {
+        ArgumentNullException.ThrowIfNull(tests);
+        return StepLog(tests.Log, "gate-head") is { Length: > 0 } head ? head : tests.Log;
+    }
+
+    /// <summary>
     /// What the implementer is told about failed tests. When some of them fail on the base too, the log would name those
     /// as well, so only the new failures are given; otherwise <paramref name="logTail"/>.
     /// </summary>
