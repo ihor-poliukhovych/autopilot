@@ -320,6 +320,11 @@ public sealed class UpdateService
                 return End(new UpdateResult(UpdateState.Failed, "dotnet pack failed, so nothing was installed and the installed version is unchanged. The clone itself was updated."), "failed");
             }
 
+            if (await WaitForOthersAsync(restart, Log, ct).ConfigureAwait(false) is { } held)
+            {
+                return End(held, "refused");
+            }
+
             var command = CommandFor(version, folder);
             var previous = SavePrevious(Current.Number, Log);
             if (!RunsInPlace)
@@ -357,6 +362,11 @@ public sealed class UpdateService
             return End(new UpdateResult(UpdateState.Manual, "This copy of Autopilot was not installed as a global .NET tool, so it cannot update itself. Run:", FeedCommand), "manual");
         }
 
+        if (await WaitForOthersAsync(restart, log, ct).ConfigureAwait(false) is { } held)
+        {
+            return End(held, "refused");
+        }
+
         var previous = SavePrevious(Current.Number, log);
         if (!RunsInPlace)
         {
@@ -373,6 +383,67 @@ public sealed class UpdateService
         log($"The update failed (exit code {result.ExitCode}). Checking that the previous version still works.");
         return End(await RollBackAsync(previous, FeedCommand, log, ct).ConfigureAwait(false), "rollback");
     }
+
+    /// <summary>
+    /// Names the other running Autopilot programs of this install (they hold its files, and the install would fail and roll back)
+    /// and waits for them to end, for at most <see cref="UpdateOptions.ProcessWait"/>. Never stops one. Null when the way is clear;
+    /// a refusal that lists them when they are still there after the wait.
+    /// </summary>
+    private async Task<UpdateResult?> WaitForOthersAsync(UpdateRestart? restart, Action<string> log, CancellationToken ct)
+    {
+        if (Install() != InstallKind.GlobalTool)
+        {
+            return null;
+        }
+
+        var lister = _options.Processes ?? new SystemInstallProcessLister();
+        var own = _options.OwnPid ?? Environment.ProcessId;
+        async Task<IReadOnlyList<InstallProcess>> Others() =>
+            [.. (await lister.ListAsync(_options.ToolsFolderOrDefault(), ct).ConfigureAwait(false)).Where(p => p.Pid != own && p.Pid != restart?.StopPid)];
+
+        var others = await Others().ConfigureAwait(false);
+        if (others.Count == 0)
+        {
+            return null;
+        }
+
+        log($"Other Autopilot programs of this install are running and hold its files ({others.Count}):");
+        foreach (var other in others)
+        {
+            log("  " + other.Describe());
+        }
+
+        var limit = _options.ProcessWait;
+        log($"Waiting up to {Minutes(limit)} for them to end. They are not stopped.");
+        var waited = TimeSpan.Zero;
+        var delay = _options.Delay ?? ((span, token) => Task.Delay(span, token));
+        while (others.Count > 0 && waited < limit)
+        {
+            var step = _options.ProcessPoll < limit - waited ? _options.ProcessPoll : limit - waited;
+            await delay(step, ct).ConfigureAwait(false);
+            waited += step;
+            var now = await Others().ConfigureAwait(false);
+            if (now.Count > 0 && now.Count != others.Count)
+            {
+                log($"Still running: {string.Join(", ", now.Select(p => p.Pid))}");
+            }
+
+            others = now;
+        }
+
+        if (others.Count == 0)
+        {
+            log("They have ended. Installing now.");
+            return null;
+        }
+
+        return new UpdateResult(UpdateState.Refused,
+            $"Nothing was installed: after {Minutes(limit)} these Autopilot programs still run from this install and hold its files: "
+            + string.Join("; ", others.Select(o => o.Describe()))
+            + ". Autopilot does not stop them. Let them finish (or stop them yourself), then run the update again.");
+    }
+
+    private static string Minutes(TimeSpan span) => span.TotalMinutes >= 1 ? $"{span.TotalMinutes:0.#} minutes" : $"{span.TotalSeconds:0} seconds";
 
     /// <summary>Reads the log of the last update, and its result line if it has one.</summary>
     public UpdateProgress ReadProgress()

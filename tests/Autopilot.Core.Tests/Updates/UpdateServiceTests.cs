@@ -21,6 +21,7 @@ public sealed class UpdateServiceTests : IDisposable
     private readonly FakeRunner _runner = new();
     private readonly FakeLauncher _launcher = new();
     private readonly HashSet<int> _alive = [];
+    private readonly FakeLister _lister = new();
 
     public UpdateServiceTests()
     {
@@ -76,6 +77,21 @@ public sealed class UpdateServiceTests : IDisposable
         public bool Ran(string file, string firstArgument) => Calls.Any(c => c[0] == file && c.Length > 1 && c[1] == firstArgument);
     }
 
+    /// <summary>The other Autopilot programs of the install, one answer per look; the last answer repeats.</summary>
+    private sealed class FakeLister : IInstallProcessLister
+    {
+        public List<InstallProcess[]> Looks { get; } = [];
+
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyList<InstallProcess>> ListAsync(string toolsFolder, CancellationToken ct)
+        {
+            var look = Looks.Count == 0 ? [] : Looks[Math.Min(Calls, Looks.Count - 1)];
+            Calls++;
+            return Task.FromResult<IReadOnlyList<InstallProcess>>(look);
+        }
+    }
+
     private sealed class FakeLauncher : IJobLauncher
     {
         public List<(string File, string[] Arguments)> Launched { get; } = [];
@@ -116,6 +132,8 @@ public sealed class UpdateServiceTests : IDisposable
             Runner = _runner,
             Launcher = _launcher,
             IsProcessAlive = _alive.Contains,
+            Processes = _lister,
+            Delay = (_, _) => Task.CompletedTask,
             ToolsFolder = ToolsFolder,
             ProcessPath = globalTool ? Path.Combine(ToolsFolder, "autopilot.exe") : Path.Combine(_temp, "elsewhere", "autopilot.exe"),
             RunsInPlace = inPlace,
@@ -405,6 +423,8 @@ public sealed class UpdateServiceTests : IDisposable
             Runner = _runner,
             Launcher = _launcher,
             IsProcessAlive = _alive.Contains,
+            Processes = _lister,
+            Delay = (_, _) => Task.CompletedTask,
             ToolsFolder = ToolsFolder,
             ProcessPath = Path.Combine(ToolsFolder, "autopilot.exe"),
             RunsInPlace = true,
@@ -575,6 +595,92 @@ public sealed class UpdateServiceTests : IDisposable
 
         Assert.Equal(UpdateState.RolledBack, result.State);
         Assert.Contains(_runner.Calls, c => c.Contains("--version") && c.Contains("0.9.0") && c.Contains("--allow-downgrade"));
+    }
+
+    // ---------- other Autopilot programs hold the install (issue 666) ----------
+
+    private static InstallProcess Doctor(int pid = 4242) => new(pid, "autopilot doctor --project demo", new DateTimeOffset(2026, 11, 30, 9, 30, 0, TimeSpan.Zero));
+
+    [Fact]
+    public async Task The_update_names_other_running_autopilot_programs_waits_for_them_and_then_installs()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.Add([Doctor()]);
+        _lister.Looks.Add([Doctor()]);
+        _lister.Looks.Add([]);
+        var lines = new List<string>();
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), lines.Add, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Contains(lines, l => l.Contains("process 4242", StringComparison.Ordinal) && l.Contains("autopilot doctor --project demo", StringComparison.Ordinal) && l.Contains("2026-11-30 09:30:00", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("Waiting up to", StringComparison.Ordinal) && l.Contains("not stopped", StringComparison.Ordinal));
+        Assert.Contains(_runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+    }
+
+    [Fact]
+    public async Task The_update_gives_up_after_the_wait_with_the_list_and_installs_nothing()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.Add([Doctor()]);
+        var workspace = NewWorkspace();
+
+        var result = await Service(workspace, source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Contains("process 4242", result.Message, StringComparison.Ordinal);
+        Assert.Contains("autopilot doctor --project demo", result.Message, StringComparison.Ordinal);
+        Assert.Contains("does not stop them", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+        Assert.Contains("RESULT refused", File.ReadAllText(Path.Combine(UpdatesFolder(workspace), "update.log")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_clone_update_also_waits_for_other_programs_before_installing()
+    {
+        var workspace = NewWorkspace();
+        _lister.Looks.Add([Doctor()]);
+
+        var result = await Service(workspace).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.DoesNotContain(_runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+    }
+
+    [Fact]
+    public async Task The_update_does_not_wait_for_itself_or_for_the_ui_it_stops()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.Add([Doctor(777), Doctor(555)]);
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), null, new UpdateRestart("autopilot", ["ui"], StopPid: 555), default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Equal(1, _lister.Calls);
+    }
+
+    [Fact]
+    public void A_command_line_runs_from_the_install_when_it_names_the_tool_store_or_the_shim()
+    {
+        var tools = Path.Combine("C:", "Users", "me", ".dotnet", "tools");
+        var store = tools.Replace('\\', '/') + "/.store/autopilot/1.0.0/autopilot/1.0.0/tools/net10.0/any/Autopilot.Cli.dll";
+
+        Assert.True(SystemInstallProcessLister.RunsFromInstall("dotnet " + store + " doctor", tools));
+        Assert.True(SystemInstallProcessLister.RunsFromInstall("\"" + Path.Combine(tools, "autopilot.exe") + "\" doctor", tools));
+        Assert.False(SystemInstallProcessLister.RunsFromInstall(Path.Combine(tools, "autopilotx.exe"), tools));
+        Assert.False(SystemInstallProcessLister.RunsFromInstall("dotnet other.dll", tools));
+    }
+
+    [Fact]
+    public void Lines_of_the_process_table_are_read_with_id_start_and_command_line()
+    {
+        var found = SystemInstallProcessLister.Parse("12|2026-11-30T09:30:00.0000000Z|autopilot doctor\n13||a | b\nbad line\n");
+
+        Assert.Equal([12, 13], found.Select(p => p.Pid));
+        Assert.Equal("autopilot doctor", found[0].CommandLine);
+        Assert.NotNull(found[0].Started);
+        Assert.Null(found[1].Started);
+        Assert.Equal("a | b", found[1].CommandLine);
     }
 
     [Fact]

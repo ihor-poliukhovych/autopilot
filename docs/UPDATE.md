@@ -103,6 +103,15 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
 
 The log of the last update is `updates/update.log` in the workspace.
 
+### Other Autopilot programs of the install
+
+Before it installs, the update looks for other running programs of this install: a long `autopilot doctor`
+or its test hosts hold files in the tool store, and `dotnet tool update` would fail on them and roll back. It
+writes each one to the log and the progress (process id, start time, command line), then waits for them to end,
+for up to 15 minutes. It never stops a program it did not start. If they are still there after the wait, nothing
+is installed and the message lists them; let them finish, then run the update again. The UI process the
+update stops itself, and the update's own process, are not counted.
+
 ### Where it cannot run: the commands instead
 
 It does not fail; it shows what to run yourself:
