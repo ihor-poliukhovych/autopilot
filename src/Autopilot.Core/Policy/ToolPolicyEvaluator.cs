@@ -522,6 +522,47 @@ public static class ToolPolicyEvaluator
     // after '=' or ':', so one that follows a name inside the --filter value is plain text.
     private static readonly Regex FilterContains = new(@"(?<=(?:^|\s)--filter(?:\s+|=)[^\s]*[A-Za-z0-9_.!])~", RegexOptions.CultureInvariant);
 
+    private static readonly Regex EnvironmentText = new(
+        @"(?:^|[\s(])\$?env:|\$env\b|\$\{?env\b|ANTHROPIC_|/proc/[^\s]*/environ|\[(?:system\.)?environment\]|GetEnvironmentVariable",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    /// <summary>
+    /// True when a shell command lists or prints the environment: <c>env</c>, <c>printenv</c>, <c>set</c>, a variable
+    /// reference such as <c>echo $ANTHROPIC_API_KEY</c>, the PowerShell <c>env:</c> drive, or <c>/proc/self/environ</c>.
+    /// It looks at the first word of every part of a line (split at ; | &amp; and newlines) and at the whole text.
+    /// </summary>
+    public static bool ReadsEnvironment(string command)
+    {
+        if (EnvironmentText.IsMatch(command))
+        {
+            return true;
+        }
+
+        foreach (var part in command.Split([';', '|', '&', '\n', '\r', '(', '`'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var words = part.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length == 0)
+            {
+                continue;
+            }
+
+            var program = Path.GetFileName(words[0].Trim('"', '\'')).ToLowerInvariant();
+            if (program.EndsWith(".exe", StringComparison.Ordinal))
+            {
+                program = program[..^4];
+            }
+
+            // "echo", "cat", "ls" and the like only read the environment when they name a variable or a path of it;
+            // those are caught by the text check above. "env", "printenv" and "set" always do.
+            if (program is "env" or "printenv" or "set" or "export" or "declare" or "typeset" or "compgen" or "setenv")
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static PolicyDecision EvaluateBash(JsonElement input, ToolPolicy policy)
     {
         var allowed = policy.AllowedCommands ?? [];
@@ -546,6 +587,11 @@ public static class ToolPolicyEvaluator
         if (command.Length == 0)
         {
             return PolicyDecision.Deny("empty shell command");
+        }
+
+        if (policy.DenyEnvironmentReads && ReadsEnvironment(command))
+        {
+            return PolicyDecision.Deny("the command reads the environment, which can hold a key; agents cannot list or print environment variables");
         }
 
         if (ShellTouchesWorkspaceHome(command, policy))

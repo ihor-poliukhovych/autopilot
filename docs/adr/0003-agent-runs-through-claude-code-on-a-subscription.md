@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+superseded by 0195
 
 ## Date
 
@@ -18,6 +18,10 @@ line, isolated settings sources, and a PreToolUse hook that checks every call.
 
 The agent runs as Claude Code in headless mode (`claude -p`), signed in with a
 Claude subscription. No API key is needed or supported for now.
+
+Superseded in part by 0195: the subscription stays the default and the signed-in `claude -p`
+stays the runner unless a project or role opts in to `api`, `bedrock` or `vertex`. The
+statement "no API key is supported" no longer holds; the rest of this record still does.
 
 ## Consequences
 

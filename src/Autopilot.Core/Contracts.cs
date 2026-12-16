@@ -286,7 +286,11 @@ public sealed record AgentRunRequest(
     /// <summary>The most money this run may cost, in US dollars; the agent stops when it is reached. Null: no cap.</summary>
     decimal? MaxCostUsd = null,
     /// <summary>See <see cref="Policy.ToolPolicy.SecretFilesReadable"/>.</summary>
-    IReadOnlyList<string>? SecretFilesReadable = null);
+    IReadOnlyList<string>? SecretFilesReadable = null,
+    /// <summary>The runner of this run (<see cref="Config.RunnerKinds"/>): subscription, api, bedrock or vertex. Null: subscription.</summary>
+    string? Runner = null,
+    /// <summary>The name of the environment variable that holds the key of an api runner. Never the key. Null: ANTHROPIC_API_KEY.</summary>
+    string? ApiKeyVariable = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in

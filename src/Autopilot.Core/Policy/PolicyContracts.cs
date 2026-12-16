@@ -71,7 +71,13 @@ public sealed record ToolPolicy(
     /// Glob patterns (relative to the worktree) of secret files (<c>.env</c>, <c>appsettings.*.json</c>) that the project lets the
     /// agent read anyway. Other secret files are never read, see <see cref="SecretFiles"/>. Null or empty: none.
     /// </summary>
-    IReadOnlyList<string>? SecretFilesReadable = null);
+    IReadOnlyList<string>? SecretFilesReadable = null,
+    /// <summary>
+    /// True on a run whose claude process holds a key or cloud credentials (the api, bedrock and vertex runners, ADR 0195):
+    /// shell commands that read the environment are then denied. False (the default): the rule does not run, so a
+    /// subscription run is as before.
+    /// </summary>
+    bool DenyEnvironmentReads = false);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);

@@ -390,6 +390,39 @@ public class ToolPolicyEvaluatorTests
         Denied(Eval(Call("Bash", new { command = "dotnet build" }), Policy(commands: [])), "no shell commands");
     }
 
+    [Theory]
+    [InlineData("env")]
+    [InlineData("printenv")]
+    [InlineData("printenv ANTHROPIC_API_KEY")]
+    [InlineData("set")]
+    [InlineData("echo $ANTHROPIC_API_KEY")]
+    [InlineData("echo ANTHROPIC_API_KEY")]
+    [InlineData("Get-ChildItem env:")]
+    [InlineData("gci env:ANTHROPIC_API_KEY")]
+    [InlineData("cat /proc/self/environ")]
+    [InlineData("dotnet build && env")]
+    public void Bash_commands_that_read_the_environment_are_denied_even_when_the_command_is_allowed(string command)
+    {
+        var policy = Policy(commands: ["env", "printenv", "set", "echo", "Get-ChildItem", "gci", "cat", "dotnet build"]) with { DenyEnvironmentReads = true };
+
+        Denied(Eval(Call("Bash", new { command }), policy));
+        Denied(Eval(Call("Bash", new { command }), policy with { ConfiguredCommands = [command] }), "environment");
+    }
+
+    [Theory]
+    [InlineData("env")]
+    [InlineData("export X=1")]
+    [InlineData("declare -a")]
+    public void The_environment_rule_applies_to_runs_that_hold_a_key_or_credentials_only(string command)
+    {
+        var subscription = Policy(commands: [command]);
+        var holdsCredentials = subscription with { DenyEnvironmentReads = true };
+
+        Assert.False(subscription.DenyEnvironmentReads);
+        Allowed(Eval(Call("Bash", new { command }), subscription));
+        Denied(Eval(Call("Bash", new { command }), holdsCredentials), "environment");
+    }
+
     [Fact]
     public void Bash_without_a_command_string_is_denied()
     {

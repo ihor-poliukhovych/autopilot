@@ -89,6 +89,20 @@ public class ClaudeRunFilesTests : IDisposable
         Assert.False(File.Exists(Path.Combine(run, ClaudeRunFiles.CounterFileName)));
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("subscription", false)]
+    [InlineData("api", true)]
+    [InlineData("bedrock", true)]
+    [InlineData("vertex", true)]
+    public void The_environment_rule_is_on_for_runners_that_hold_a_key_or_credentials(string? runner, bool expected)
+    {
+        var policy = ClaudeRunFileWriter.BuildPolicy(TestData.Request() with { Runner = runner }, ClaudeRunFiles.For(_dir));
+
+        Assert.Equal(expected, policy.DenyEnvironmentReads);
+        Assert.Equal(expected, PolicyJson.Deserialize(PolicyJson.Serialize(policy)).DenyEnvironmentReads);
+    }
+
     [Fact]
     public void Policy_json_round_trips_with_role_as_text()
     {

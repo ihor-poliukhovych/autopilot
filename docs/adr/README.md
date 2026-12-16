@@ -30,7 +30,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 |--------|-------|--------|------|
 | [0001](0001-a-tool-not-a-demo.md) | A tool, not a demo | accepted | Not recorded |
 | [0002](0002-written-from-scratch.md) | Written from scratch | accepted | Not recorded |
-| [0003](0003-agent-runs-through-claude-code-on-a-subscription.md) | Agent runs through Claude Code on a subscription | accepted | Not recorded |
+| [0003](0003-agent-runs-through-claude-code-on-a-subscription.md) | Agent runs through Claude Code on a subscription | superseded by 0195 | Not recorded |
 | [0004](0004-local-tasks-by-default-integrations-as-modules.md) | Local tasks by default, integrations as modules | accepted | Not recorded |
 | [0005](0005-project-settings-live-in-the-project.md) | Project settings live in the project, out of the agent's reach | accepted | Not recorded |
 | [0006](0006-secrets.md) | Secrets | accepted | Not recorded |
@@ -197,6 +197,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0187](0187-test-and-gate-children-get-a-fake-profile-and-agents-do-not-read-secret-files.md) | Test and gate children get a fake profile, and agents do not read secret files | accepted | 2026-12-15 |
 | [0191](0191-a-test-change-counts-only-if-a-test-fails-on-the-base.md) | A test change counts only if a test fails on the base | accepted | 2026-12-15 |
 | [0193](0193-pool-locks-are-leases-and-multi-statement-state-changes-run-in-one-transaction.md) | Pool locks are leases, and a multi-statement state change runs in one transaction | accepted | 2026-12-15 |
+| [0195](0195-an-agent-run-can-use-an-api-key-bedrock-or-vertex-next-to-the-subscription.md) | An agent run can use an API key, Bedrock or Vertex next to the subscription | accepted | 2026-12-16 |
 
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number

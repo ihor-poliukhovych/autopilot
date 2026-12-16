@@ -43,11 +43,14 @@ public sealed class PipelinePoolResearchTests : IDisposable
 
         public int MostAtOnce { get; private set; }
 
+        public AgentRunRequest? Last { get; private set; }
+
         /// <summary>A run works until this completes.</summary>
         public Task Release { get; init; } = Task.CompletedTask;
 
         public async Task<AgentRunResult> RunAsync(AgentRunRequest request, CancellationToken ct)
         {
+            Last = request;
             var now = Interlocked.Increment(ref _active);
             MostAtOnce = Math.Max(MostAtOnce, now);
             await Release.WaitAsync(ct);
@@ -65,6 +68,19 @@ public sealed class PipelinePoolResearchTests : IDisposable
     private PipelinePoolResearch Adapter(SlowAgent agent, params WorkItem[] items) => new(
         new Items(items), _tasks,
         new ResearchRunner(agent, Path.Combine(_temp, "repo"), Path.Combine(_temp, "research"), Path.Combine(_temp, "runs")));
+
+    [Fact]
+    public async Task A_research_run_passes_the_runner_and_key_variable_of_the_config()
+    {
+        var agent = new SlowAgent();
+        var runner = new ResearchRunner(agent, Path.Combine(_temp, "repo"), Path.Combine(_temp, "research"), Path.Combine(_temp, "runs"),
+            config: new AutopilotConfig { Runner = RunnerKinds.Api, ApiKeyVariable = "MY_KEY" });
+
+        await runner.RunAsync("1", "A", "", CancellationToken.None);
+
+        Assert.Equal(RunnerKinds.Api, agent.Last!.Runner);
+        Assert.Equal("MY_KEY", agent.Last.ApiKeyVariable);
+    }
 
     [Fact]
     public async Task Two_research_runs_never_work_at_the_same_time()

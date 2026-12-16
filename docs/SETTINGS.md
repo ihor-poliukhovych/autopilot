@@ -8,6 +8,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 |---|---|---|---|---|
 | `adr` | object |  | acts | Where the project keeps its architecture decision records (markdown files). |
 | `adr.path` | string | `"docs/adr"` | acts | Folder of the ADR files, relative to the project root. |
+| `apiKeyVariable` | string | `null` | acts | Name of the environment variable that holds the API key of an api runner. |
 | `approval` | object |  | acts | Approval policy by risk tier. |
 | `approval.tiers` | list |  | acts | Empty or missing: Defaults. |
 | `approval.tiers[].botMayApprove` | bool | `false` | acts |  |
@@ -173,6 +174,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.implementer.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.implementer.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.implementer.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.implementer.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.implementer.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.implementer.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.investigate` | object |  | acts | The investigation agent: reads the code and the git history, no write tool; MCP tools only as investigate.mcp allows. |
@@ -180,6 +182,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.investigate.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.investigate.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.investigate.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.investigate.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.investigate.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.investigate.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.redTest` | object |  | acts | The test-first step's agent: writes failing tests only, in the test paths. |
@@ -187,6 +190,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.redTest.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.redTest.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.redTest.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.redTest.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.redTest.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.redTest.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.research` | object |  | acts | The research agent: reads the web and the repository, returns a report as its answer, writes nothing. |
@@ -194,6 +198,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.research.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.research.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.research.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.research.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.research.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.research.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.reviewGuide` | object |  | acts | The review-guide wording agent: gets facts in the prompt, needs no tool, returns prose only. |
@@ -201,6 +206,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.reviewGuide.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.reviewGuide.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.reviewGuide.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.reviewGuide.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.reviewGuide.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.reviewGuide.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.reviewer` | object |  | acts |  |
@@ -208,6 +214,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.reviewer.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.reviewer.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.reviewer.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.reviewer.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.reviewer.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.reviewer.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.spec` | object |  | acts | The Spec step's agent: writes the mockup file of a task and nothing else. |
@@ -215,6 +222,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.spec.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.spec.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.spec.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.spec.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.spec.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.spec.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
 | `roles.triage` | object |  | acts |  |
@@ -222,8 +230,10 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `roles.triage.allowedTools` | list | `[]` | acts | Claude Code tool names the role may use, for example Read, Grep, Glob, Edit, Write, Bash. |
 | `roles.triage.maxToolCalls` | number | `300` | acts | The hard ceiling of tool calls in one run; the hook denies every call after it and says so. |
 | `roles.triage.model` | string | `null` | acts | Claude Code model name or alias. |
+| `roles.triage.runner` | string | `null` | acts | The runner of this role: subscription, api, bedrock or vertex. |
 | `roles.triage.stallCalls` | number | `40` | acts | The stall check: a run that can change files stops when it makes this many tool calls in a row with no new file change and no new build or test run. |
 | `roles.triage.timeoutMinutes` | number | `null` | acts | Minutes one run of the role may take before it is stopped. |
+| `runner` | string | `"subscription"` | acts | The runner of every role that sets none: subscription (default, the Claude sign-in), api (the key in the environment variable apiKeyVariable), bedrock or vertex (their usual environment settings). |
 | `sandbox` | object |  | acts | Where the gate's build and test commands run. |
 | `sandbox.runAs` | string | `null` | acts |  |
 | `secondOpinion` | object |  | acts | The optional second-opinion reviewer: off by default. |

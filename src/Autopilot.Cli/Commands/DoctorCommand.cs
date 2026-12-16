@@ -72,6 +72,9 @@ public sealed record DoctorOptions
     /// <summary>The tasks merged into the stored integration branch, with their commits (task 916).</summary>
     public IReadOnlyList<Autopilot.Core.Pool.IntegrationMerge> IntegrationMergeRecords { get; init; } = [];
 
+    /// <summary>Reads an environment variable for the runner check (the key of an api runner). Null: the real environment. For tests.</summary>
+    public Func<string, string?>? GetEnvironmentVariable { get; init; }
+
     /// <summary>The ids of prompt schedules that only run <c>task close-merged</c>; the built-in released check replaced them (ADR 0110). Doctor suggests removing each.</summary>
     public IReadOnlyList<string> CloseMergedSchedules { get; init; } = [];
     public string? ProjectKey { get; init; }
@@ -429,6 +432,11 @@ public static partial class DoctorCommand
             {
                 await Report(reviewCheck).ConfigureAwait(false);
             }
+        }
+
+        if (RunnerCheck(config, options.GetEnvironmentVariable) is { } runnerCheck)
+        {
+            await Report(runnerCheck).ConfigureAwait(false);
         }
 
         await Report(await IntegrationBranchCheckAsync(config, git, options.IntegrationBranch,

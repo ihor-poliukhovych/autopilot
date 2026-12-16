@@ -1,4 +1,5 @@
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Process;
 
 namespace Autopilot.ClaudeCode;
@@ -38,6 +39,69 @@ public static class ClaudeEnvironment
 
         // Without this, a command that reaches its time limit moves to the background and keeps the run open.
         environment[DisableBackgroundTasksVariable] = "1";
+    }
+
+    /// <summary>The key variable the claude process of an api run reads. Set on that one process only (ADR 0195).</summary>
+    public const string ApiKeyTarget = "ANTHROPIC_API_KEY";
+
+    /// <summary>What a Bedrock run copies from Autopilot's own environment into its claude process, besides the switch itself.</summary>
+    public static IReadOnlyList<string> BedrockVariables { get; } =
+    [
+        "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+        "AWS_BEARER_TOKEN_BEDROCK", "AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE",
+    ];
+
+    /// <summary>What a Vertex run copies from Autopilot's own environment into its claude process, besides the switch itself.</summary>
+    public static IReadOnlyList<string> VertexVariables { get; } =
+    [
+        "ANTHROPIC_VERTEX_PROJECT_ID", "CLOUD_ML_REGION", "GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS",
+    ];
+
+    /// <summary>
+    /// Adds what the runner of a run needs to the environment of its <c>claude</c> process, after <see cref="ApplyForRun"/>:
+    /// the key of an api runner, or the provider switch and settings of Bedrock or Vertex. Returns why the run cannot start
+    /// (never the value), or null. The subscription runner adds nothing, so ANTHROPIC_* stays removed. Build, test and gate
+    /// commands never go through here, so they never get these variables (ADR 0195).
+    /// </summary>
+    public static string? ApplyRunner(IDictionary<string, string?> environment, string? runner, string? keyVariable, Func<string, string?> getEnvironmentVariable)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(getEnvironmentVariable);
+        switch (runner)
+        {
+            case null or "" or RunnerKinds.Subscription:
+                return null;
+            case RunnerKinds.Api:
+                var variable = string.IsNullOrWhiteSpace(keyVariable) ? RunnerKinds.DefaultKeyVariable : keyVariable;
+                if (RunnerKinds.MissingKeyProblem(runner, variable, getEnvironmentVariable) is { } problem)
+                {
+                    return problem;
+                }
+
+                environment[ApiKeyTarget] = getEnvironmentVariable(variable);
+                return null;
+            case RunnerKinds.Bedrock:
+                environment["CLAUDE_CODE_USE_BEDROCK"] = "1";
+                Copy(environment, BedrockVariables, getEnvironmentVariable);
+                return null;
+            case RunnerKinds.Vertex:
+                environment["CLAUDE_CODE_USE_VERTEX"] = "1";
+                Copy(environment, VertexVariables, getEnvironmentVariable);
+                return null;
+            default:
+                return $"the runner \"{runner}\" is not known. Use one of: {string.Join(", ", RunnerKinds.All)}.";
+        }
+    }
+
+    private static void Copy(IDictionary<string, string?> environment, IEnumerable<string> names, Func<string, string?> get)
+    {
+        foreach (var name in names)
+        {
+            if (get(name) is { Length: > 0 } value)
+            {
+                environment[name] = value;
+            }
+        }
     }
 
     /// <summary>
