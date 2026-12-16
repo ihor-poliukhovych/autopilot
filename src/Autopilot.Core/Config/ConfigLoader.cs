@@ -373,6 +373,7 @@ public static class ConfigLoader
         ValidateAdrPath(config.Adr?.Path, problems);
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
+        ValidatePullRequestFeedback(config.PullRequests?.Feedback, problems);
         ValidateAdoIntake(config.Intake?.AzureDevOps, problems);
         ValidateSync(config.Sync?.OnChange, problems);
         ValidateWriteBack(config.Sync?.WriteBack, problems);
@@ -873,6 +874,27 @@ public static class ConfigLoader
         if (ado.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
         {
             problems.Add($"intake.azureDevOps.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
+        }
+    }
+
+    private static void ValidatePullRequestFeedback(PullRequestFeedbackConfig? feedback, List<string> problems)
+    {
+        if (feedback is null)
+        {
+            return;
+        }
+
+        foreach (var author in feedback.AllowedAuthors ?? [])
+        {
+            if (!PullRequestFeedbackConfig.IsLogin(author))
+            {
+                problems.Add($"pullRequests.feedback.allowedAuthors entry \"{author}\" is not a GitHub login.");
+            }
+        }
+
+        if (feedback.MaxRounds is < 1 or > PullRequestFeedbackConfig.MaxRoundsCeiling)
+        {
+            problems.Add($"pullRequests.feedback.maxRounds must be between 1 and {PullRequestFeedbackConfig.MaxRoundsCeiling}.");
         }
     }
 

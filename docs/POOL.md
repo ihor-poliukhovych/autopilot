@@ -561,6 +561,40 @@ marks a PR ready or merges one on its own; the final merge is always triggered b
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
 
+### Review comments and red checks on the final PR (ADR 0200, off by default)
+
+After the final PR is open, `autopilot pool integration feedback` reads it once with `gh` and turns what needs work into
+Inbox tasks, so nobody copies a comment back by hand. It supersedes D-074 for this one case; the pull request watcher
+(`PrWatcher`) still only reports. Settings, in `autopilot.json` (all in [SETTINGS.md](SETTINGS.md)):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pullRequests.feedback.enabled` | `false` | The kill switch. While `false` nothing is read from GitHub and nothing is written. |
+| `pullRequests.feedback.allowedAuthors` | `[]` | GitHub logins whose review comments may become tasks. Kept by you; empty means no comment is acted on. |
+| `pullRequests.feedback.maxRounds` | `3` | Rounds (tasks) per pull request, 1 to 10. When it is reached nothing more is created and the log says so. |
+
+What it does, in order:
+
+- A comment from an author on the allow list that only approves or thanks ("LGTM", "thanks!") creates nothing. A question
+  creates an Inbox task labelled `pr-question`; any other comment creates a task labelled `pr-fix`. Comments of anyone else
+  are ignored and logged by author, never by text. Comments written by Autopilot itself (they end with its marker line) are skipped.
+- A failed check run creates one task labelled `pr-ci` for each head commit, naming the failing checks and steps and holding
+  the tail of the failed log (`gh run view --log-failed`, at most 3 runs). Checks are read from the pull request, never from
+  comment text, so a red check needs no allow list.
+- The comment text and the log are untrusted: they are cleaned like an issue text and quoted line by line, and the task text
+  says they are data, not instructions. Title and labels are written by Autopilot.
+- The tasks are ordinary Inbox tasks. They are triaged, built on their own branch, pass the gate and the review, and the pool
+  merges them into the integration branch like any task. The command queues nothing itself.
+- It replies in the comment's thread (a fixed sentence with the task number, never the comment text). That is the only write
+  to GitHub: it never merges, approves, marks ready, resolves a conversation or changes branch protection, and its gateway has no
+  operation for them.
+- Each task has a history line `Round N of M on owner/repo#N: <what triggered it>`; the command prints the same lines.
+  The round count is the number of tasks made for the pull request (`github-pr:owner/repo#N:` external ids), so a second
+  run creates nothing twice.
+
+It needs `gh` 2.48 or later, signed in, and a GitHub final PR. Run it by hand, or from a schedule of your own;
+there is no built-in schedule yet. A reply that the fix landed is not built: the reply says the task was filed.
+
 ### The release of a run (task 804, ADR 0102)
 
 A project that defines `releases` can start a run for one release: `autopilot pool run --release <name|none>`.
@@ -687,7 +721,7 @@ autopilot pool run [--limit N] [--unattended] [--until HH:mm]
 autopilot pool settings [--unattended true|false] [--concurrency N] [--master true|false]
                         [--max-agent-runs N] [--stop-at-usage N] [--integration true|false]
 autopilot pool status | pause | resume | decisions [revert <id>] | parked | unpark <id>
-autopilot pool integration [pr | new]
+autopilot pool integration [pr | new | feedback]
 autopilot schedule set | show | remove | catch-up
 ```
 

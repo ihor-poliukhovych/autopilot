@@ -150,6 +150,11 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `prTitleTemplate` | string | `null` | acts | Optional pull request title template (same placeholders). |
 | `publisher` | object |  | acts | How the pull requests Autopilot opens look (ADR for publisher.draft). |
 | `publisher.draft` | bool | `true` | acts | True (default): Autopilot opens draft pull requests. |
+| `pullRequests` | object |  | acts | Fix rounds on the integration pull request from allow-listed review comments and red checks (ADR 0200). |
+| `pullRequests.feedback` | object |  | acts |  |
+| `pullRequests.feedback.allowedAuthors` | list | `[]` | acts | GitHub logins whose review comments may become tasks, kept by the owner. |
+| `pullRequests.feedback.enabled` | bool | `false` | acts | The kill switch. |
+| `pullRequests.feedback.maxRounds` | number | `3` | acts | Rounds (tasks) per pull request, 1 to 10. |
 | `related` | list |  | acts | Other projects of the same workspace whose repositories triage and the implementer may read (read-only, at the base branch). |
 | `related[].project` | string | `""` | acts |  |
 | `related[].why` | string | `""` | acts |  |
