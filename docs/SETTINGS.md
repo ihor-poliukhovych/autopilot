@@ -29,6 +29,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `commands` | object |  | acts |  |
 | `commands.build` | string | `"dotnet build"` | acts |  |
 | `commands.fullTestsInGateOnly` | bool | `false` | acts | True: agents may not run the whole test suite, only the tests of their change; the merge gate runs everything (ADR 0068). |
+| `commands.regenerate` | list | `[]` | acts | Commands that regenerate files generated from the code (a settings reference, an API schema). |
 | `commands.setup` | string | `null` | acts | Optional. |
 | `commands.test` | string | `"dotnet test"` | acts |  |
 | `commitStyle` | string | `"conventional"` | acts | How the agent's commits and draft pull request titles are worded: "conventional" (a Conventional Commits subject, accepted by the usual commit-msg hooks), "id-conventional" (the same with the task id first, #784 fix(g... |

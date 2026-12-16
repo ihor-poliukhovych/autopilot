@@ -54,6 +54,19 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void Failed_regenerate_command_is_a_finding_that_names_it()
+    {
+        var failed = GoodEvidence() with
+        {
+            RegenerateFailures = ["The command \"gen docs\" that regenerates generated files failed (exit code 1)."],
+        };
+
+        var finding = Single(Run(Clean(evidence: failed)), "generated.regenerate");
+
+        Assert.Contains("\"gen docs\"", finding.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Protected_paths_cover_autopilot_folder()
     {
         Assert.Contains(".autopilot/**", MergeGate.ProtectedPaths);
