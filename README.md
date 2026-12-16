@@ -9,7 +9,7 @@ own git worktree, has a second agent review it and checks it with a merge gate w
 the final say on every merge. It is a local .NET tool with a local web UI. Everything around the agent (what
 it may touch, how its work is checked) is ordinary code with tests, not a prompt.
 
-![Autopilot: a task that went through the pipeline, dark theme](docs/images/readme-task-dark.png)
+![Autopilot: a task that went through the pipeline, dark theme](https://raw.githubusercontent.com/ihor-poliukhovych/autopilot/main/docs/images/readme-task-dark.png)
 *Task 3 of the example project `examples/library-catalogue`, after a pool run. Look at the five steps (Intake, Build, Gate, Merge, Done), the badge on each sub-step that says who did it (SONNET for an agent, CODE for the harness) and the gate result under them.*
 
 **Status:** early, one maintainer, in daily use on its own backlog. The gate counts tests from `dotnet test` (TRX), JUnit XML or Jest/Vitest JSON reports, set by `gate.testReport`

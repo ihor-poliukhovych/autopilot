@@ -11,10 +11,10 @@ on:
 permissions:
   contents: read
 concurrency:
-  # Pull request and push runs cancel older runs of the same ref. Scheduled and manual runs get their own group per
-  # run, so they never cancel each other or a pull request run.
+  # A newer pull request run cancels the older run of the same pull request. Runs on main (push) are never cancelled:
+  # a cancelled run turns the README badge red. Scheduled and manual runs get their own group per run.
   group: build-${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   # Required checks: the job names must stay `windows-latest` and `ubuntu-latest`.
   build:
