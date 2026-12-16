@@ -23,12 +23,13 @@ public static class UpdateCommand
             var workspace = projectOption.OpenWorkspace(parse);
             var options = context.Updates ?? new UpdateOptions();
             var chosenClone = parse.GetValue(clone) is { Length: > 0 } c0 ? c0 : null;
-            var source = parse.GetValue(fromClone) || chosenClone is not null ? UpdateSource.Clone : options.Source;
-            var service = new UpdateService(workspace, options, source);
+            var service = new UpdateService(workspace, options, parse.GetValue(fromClone) || chosenClone is not null ? UpdateSource.Clone : null);
             if (chosenClone is not null)
             {
                 service.Settings.SetClone(Path.GetFullPath(chosenClone));
             }
+
+            var source = service.Source;
 
             UpdateInfo? latest;
             if (source == UpdateSource.Feed)
@@ -53,9 +54,9 @@ public static class UpdateCommand
                     return ExitCodes.Ok;
                 }
 
-                var notes = $"https://github.com/{CommitFeedOptions.Repository}/releases/tag/v{release}";
+                var notes = UpdateService.ReleaseNotesUrl(release);
                 await context.Out.WriteLineAsync($"Release {release} is available. What's new: {notes}").ConfigureAwait(false);
-                latest = new UpdateInfo(release, null, [], notes);
+                latest = service.ReleaseInfo(release);
             }
             else
             {

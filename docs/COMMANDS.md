@@ -113,7 +113,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot sync`: Outbound sync of task events to another system (see docs/SYNC.md)
   - `autopilot sync log`: List the last deliveries of the sync.onChange command: event, task, exit code, time and result
   - `autopilot sync write-back`: List the last write-backs to tracker items (sync.writeBack): event, task, time and result
-- `autopilot update`: Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone)
+- `autopilot update`: Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data.
 - `autopilot list`: List the open work items with stored triage (stale when the text changed), last run and pool membership
 - `autopilot pool`: The queue of work items for the agent
   - `autopilot pool add`: Add work items to the end of the pool
@@ -127,7 +127,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
   - `autopilot pool link-plan`: Ask the planner which of the given open tasks must wait for another because of what the other adds (read only; no worktree, no writes)
-  - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
+  - `autopilot pool self-update`: Move the pool to the newest release from NuGet.org (a clone build: a newer, green build of origin/main) between tasks, with a way back (off unless `pool.selfUpdate` is on)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours

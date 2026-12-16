@@ -392,6 +392,162 @@ public sealed class UpdateServiceTests : IDisposable
         await Task.CompletedTask;
     }
 
+    // ---------- the source rule shared by autopilot update, the UI banner and pool self-update (issue 670) ----------
+
+    /// <summary>A service that chooses its own source, as the UI does: no source given, the default options.</summary>
+    private UpdateService Chosen(string number, Workspace.Workspace? workspace = null, string? commit = "abc1234") =>
+        new(workspace ?? NewWorkspace(), new UpdateOptions
+        {
+            Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
+            Current = new AppVersion(number, commit),
+            Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = CompareBase + "{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
+            Http = new HttpClient(_feed),
+            Runner = _runner,
+            Launcher = _launcher,
+            IsProcessAlive = _alive.Contains,
+            ToolsFolder = ToolsFolder,
+            ProcessPath = Path.Combine(ToolsFolder, "autopilot.exe"),
+            RunsInPlace = true,
+            BuiltFrom = Clone,
+            Now = () => new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero),
+        });
+
+    [Theory]
+    [InlineData("1.0.0", UpdateSource.Feed, null, false, UpdateSource.Feed)]
+    [InlineData("1.0.0", UpdateSource.Feed, null, true, UpdateSource.Clone)]
+    [InlineData("1.0.0", UpdateSource.Feed, "D:/clone", false, UpdateSource.Clone)]
+    [InlineData("1.0.0", UpdateSource.Feed, "", false, UpdateSource.Feed)]
+    [InlineData("1.0.0-main.1942", UpdateSource.Feed, null, false, UpdateSource.Clone)]
+    [InlineData("1.0.0-rc.1", UpdateSource.Feed, null, false, UpdateSource.Feed)]
+    [InlineData("1.0.0", UpdateSource.Clone, null, false, UpdateSource.Clone)]
+    public void The_source_is_the_feed_unless_the_clone_is_asked_for_chosen_or_the_build_came_from_one(string number, UpdateSource configured, string? remembered, bool fromClone, UpdateSource expected) =>
+        Assert.Equal(expected, UpdateService.ChooseSource(new AppVersion(number, "abc1234"), configured, remembered, fromClone));
+
+    [Fact]
+    public async Task A_feed_install_is_offered_the_newest_release_by_version_and_asks_only_the_feed()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "0.9.0", "1.0.0", "1.9.0-main.3" } });
+        var service = Chosen("0.9.0");
+
+        var status = await service.StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateSource.Feed, status.Source);
+        Assert.Equal(UpdateOutcome.Available, status.Outcome);
+        Assert.True(status.Latest!.IsRelease);
+        Assert.Equal("1.0.0", status.Latest.Head);
+        Assert.Equal("1.0.0", status.Latest.HeadShort);
+        Assert.Empty(status.Latest.Commits);
+        Assert.Equal("https://github.com/ihor-poliukhovych/autopilot/releases/tag/v1.0.0", status.Latest.CompareUrl);
+        Assert.Equal([VersionsUrl], _feed.Requests.Select(r => r.RequestUri!.ToString()));
+    }
+
+    [Fact]
+    public async Task A_long_release_number_is_not_cut_like_a_commit()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "10.10.100" } });
+
+        var status = await Chosen("1.0.0").StatusAsync(force: true, default);
+
+        Assert.Equal("10.10.100", status.Latest!.HeadShort);
+    }
+
+    [Fact]
+    public async Task A_feed_install_on_the_newest_release_has_nothing_to_update()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+
+        var status = await Chosen("1.0.0").StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.UpToDate, status.Outcome);
+        Assert.Null(status.Latest);
+    }
+
+    [Fact]
+    public async Task An_unreachable_feed_is_silence_and_keeps_the_last_finding()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+        await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+        _feed.Failure = new HttpRequestException("offline");
+
+        var status = await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.Unknown, status.Outcome);
+        Assert.Equal("1.0.0", status.Latest!.Head);
+    }
+
+    [Fact]
+    public async Task The_daily_check_of_a_feed_install_asks_once_a_day_and_not_when_switched_off()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+
+        await Chosen("0.9.0", workspace).StatusAsync(force: false, default);
+        await Chosen("0.9.0", workspace).StatusAsync(force: false, default);
+        Assert.Single(_feed.Requests);
+
+        Chosen("0.9.0", workspace).Settings.SetEnabled(false);
+        Chosen("0.9.0", workspace).Settings.Forget();
+        await Chosen("0.9.0", workspace).StatusAsync(force: false, default);
+        Assert.Single(_feed.Requests);
+    }
+
+    [Fact]
+    public async Task A_finding_of_the_release_feed_is_not_shown_once_the_build_has_caught_up()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+        await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+
+        Assert.Null(Chosen("1.0.0", workspace).Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task A_clone_build_compares_commits_of_main_and_never_asks_the_package_feed()
+    {
+        MainIsAhead();
+        var service = Chosen("1.0.0-main.1942");
+
+        var status = await service.StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateSource.Clone, status.Source);
+        Assert.False(status.Latest!.IsRelease);
+        Assert.Equal(2, status.Latest.Behind);
+        Assert.DoesNotContain(_feed.Requests, r => r.RequestUri!.ToString() == VersionsUrl);
+    }
+
+    [Fact]
+    public async Task A_remembered_clone_moves_a_feed_install_to_commits_and_the_release_finding_is_not_offered_as_commits()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+        await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+
+        Chosen("0.9.0", workspace).Settings.SetClone(Clone);
+        var chosen = Chosen("0.9.0", workspace);
+
+        Assert.Equal(UpdateSource.Clone, chosen.Source);
+        Assert.Null(chosen.Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task Update_of_a_feed_install_installs_the_release_and_a_clone_build_pulls_and_packs()
+    {
+        StorePackage("0.9.0");
+        var feedResult = await Chosen("0.9.0").ApplyAsync(Chosen("0.9.0").ReleaseInfo("1.0.0"), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, feedResult.State);
+        Assert.DoesNotContain(_runner.Calls, c => c[0] == "git");
+
+        _runner.Calls.Clear();
+        StorePackage("1.0.0-main.5");
+        var cloneResult = await Chosen("1.0.0-main.5").ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, cloneResult.State);
+        Assert.Contains(_runner.Calls, c => c is ["git", "pull", ..]);
+        Assert.Contains(_runner.Calls, c => c is ["dotnet", "pack", ..]);
+    }
+
     [Fact]
     public async Task The_feed_update_runs_dotnet_tool_update_and_touches_no_clone()
     {

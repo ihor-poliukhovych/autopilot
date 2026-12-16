@@ -402,6 +402,14 @@ an update would run. One update does this (ADR 0067, D-120):
    must pass.
 3. Publish it into `app-<sha>` next to the running build. The running folder is never touched, and an existing folder
    is never published over.
+
+The source is the same as for `autopilot update` (ADR 0196): the newest release on NuGet.org by default, and the
+steps above only for a clone build (its version has a `-main.` part) or when a clone was chosen (`autopilot update
+--clone`). From the feed, step 1 asks NuGet.org for the newest stable release and does nothing unless it is newer
+than the running version; step 2 is skipped (the release workflow tested it); step 3 is
+`dotnet tool install Autopilot --tool-path app-<version> --version <version>`. A release's database migrations are
+not known beforehand, so it is treated as one with a migration: when it is not healthy there is no rollback (steps 4
+to 6 are the same).
 4. Pause the pools and wait for the running tasks; after 90 minutes "pause now" saves their work (D-059). Stop the UI.
    Old and new build never run at the same time.
 5. Start pool and UI from the new folder (a cmd script through WMI, outside the app container, logging to
