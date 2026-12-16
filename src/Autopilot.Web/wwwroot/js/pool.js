@@ -708,7 +708,7 @@ export async function render({ view, key, rest = [] }) {
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
         h('div', { class: 'pool-col' }, events, facts)),
-      ...(nextInsights ? [insightsPanel(nextInsights)] : []));
+      ...(nextInsights ? [insightsPanel(nextInsights, { key, load: async weeks => (await get(releaseUrl(key, `${base(key)}/insights?weeks=${weeks}`))).funnel })] : []));
   }
 
   await load();

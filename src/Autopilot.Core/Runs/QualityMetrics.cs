@@ -46,9 +46,179 @@ public sealed record QualityInput(
     IReadOnlyList<QualityDecision> Decisions,
     DateTimeOffset Now);
 
+/// <summary>A count and the distinct ids of the tasks it counts, newest activity first (task 1069).</summary>
+public sealed record FunnelCount(int Count, IReadOnlyList<string> TaskIds);
+
+/// <summary>A measured value (a count or hours) and the ids of the tasks it comes from.</summary>
+public sealed record FunnelValue(double Value, IReadOnlyList<string> TaskIds);
+
+/// <summary>One reason a run did not publish: its normalised text, the number of runs and the distinct tasks.</summary>
+public sealed record FunnelReason(string Reason, int Count, IReadOnlyList<string> TaskIds);
+
+/// <summary>
+/// The numbers of one week (Monday UTC). A share or a value is null when there is nothing to measure: shown as "not
+/// available", never 0.
+/// </summary>
+public sealed record FunnelWeek(
+    string Week,
+    FunnelCount Triaged,
+    FunnelCount AgentReady,
+    double? AgentReadyShare,
+    FunnelCount FirstRuns,
+    FunnelCount FirstRunsPublished,
+    double? FirstRunShare,
+    FunnelValue? RunsPerTaskMedian,
+    FunnelValue? RunsPerTaskWorst,
+    FunnelCount GateRuns,
+    FunnelCount GatePassed,
+    double? GatePassShare,
+    FunnelCount Decided,
+    FunnelCount Agreed,
+    double? AgreeShare,
+    FunnelValue? MergeHoursMedian,
+    FunnelValue? MergeHoursWorst);
+
+/// <summary>The funnel: the weeks newest first, the top reasons of the whole window and the titles of the tasks named.</summary>
+public sealed record QualityFunnel(IReadOnlyList<FunnelWeek> Weeks, IReadOnlyList<FunnelReason> Reasons)
+{
+    /// <summary>False when the window holds no triaged task and no run.</summary>
+    public bool HasData { get; init; }
+
+    public IReadOnlyDictionary<string, string> Titles { get; init; } = new Dictionary<string, string>();
+}
+
+/// <summary>A stored triage record as the funnel sees it.</summary>
+public sealed record FunnelTriage(string TaskId, string? Title, DateTimeOffset TriagedAt, bool AgentReady);
+
+/// <summary>A stored run as the funnel sees it.</summary>
+public sealed record FunnelRun(
+    string TaskId,
+    DateTimeOffset StartedAt,
+    DateTimeOffset FinishedAt,
+    string Outcome,
+    string? GateVerdict,
+    bool WouldMerge,
+    bool? PersonMerged,
+    DateTimeOffset? DecidedAt,
+    string? Message,
+    bool StoppedByUsageLimit);
+
+/// <summary>An agent call that counts: not the master, not a harness step, not skipped.</summary>
+public sealed record FunnelCall(string TaskId, DateTimeOffset StartedAt);
+
+public sealed record FunnelInput(DateTimeOffset Now, IReadOnlyList<FunnelTriage> Triage, IReadOnlyList<FunnelRun> Runs, IReadOnlyList<FunnelCall> Calls);
+
 /// <summary>The seven speed and quality metrics with the definitions and warning thresholds of the research report (task 678).</summary>
 public static class QualityMetrics
 {
+    public const int FunnelTopReasons = 10;
+    public const int FunnelReasonLength = 120;
+
+    /// <summary>The funnel of the current week and the <paramref name="weeks"/> - 1 before it, newest first (task 1069). Pure.</summary>
+    public static QualityFunnel Funnel(FunnelInput input, int weeks)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        weeks = Math.Max(1, weeks);
+        var current = WeekStart(input.Now);
+        var windowStart = current.AddDays(-7 * (weeks - 1));
+        var windowEnd = current.AddDays(7);
+        static bool In(DateTimeOffset at, DateTimeOffset from) => at >= from && at < from.AddDays(7);
+        static FunnelCount Count(IEnumerable<(string Id, DateTimeOffset At)> items)
+        {
+            var ids = items.GroupBy(i => i.Id, StringComparer.Ordinal).Select(g => (Id: g.Key, At: g.Max(x => x.At)))
+                .OrderByDescending(x => x.At).ThenBy(x => x.Id, StringComparer.Ordinal).Select(x => x.Id).ToList();
+            return new FunnelCount(ids.Count, ids);
+        }
+
+        // Count is the number of runs (so "x of y" matches the share); TaskIds stays distinct.
+        static FunnelCount OfRuns(IEnumerable<(string Id, DateTimeOffset At)> items)
+        {
+            var list = items.ToList();
+            return new FunnelCount(list.Count, Count(list).TaskIds);
+        }
+
+        static double? Share(int part, int total) => total == 0 ? null : (double)part / total;
+        static (FunnelValue? Median, FunnelValue? Worst) Spread(List<(string Id, double Value, DateTimeOffset At)> values)
+        {
+            if (values.Count == 0) return (null, null);
+            var order = values.OrderByDescending(v => v.At).ThenBy(v => v.Id, StringComparer.Ordinal).ToList();
+            var worstValue = values.Max(v => v.Value);
+            var median = new FunnelValue(Median(values.Select(v => v.Value))!.Value, [.. order.Select(v => v.Id).Distinct(StringComparer.Ordinal)]);
+            var worst = new FunnelValue(worstValue, [.. order.Where(v => v.Value == worstValue).Select(v => v.Id).Distinct(StringComparer.Ordinal)]);
+            return (median, worst);
+        }
+
+        var firstRuns = input.Runs.Where(r => !r.StoppedByUsageLimit).GroupBy(r => r.TaskId, StringComparer.Ordinal)
+            .Select(g => g.OrderBy(r => r.StartedAt).First()).ToList();
+        var agentReady = input.Triage.Where(t => t.AgentReady).GroupBy(t => t.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.TriagedAt).First(), StringComparer.Ordinal);
+
+        var result = new List<FunnelWeek>();
+        for (var i = 0; i < weeks; i++)
+        {
+            var start = current.AddDays(-7 * i);
+            var triaged = input.Triage.Where(t => In(t.TriagedAt, start)).ToList();
+            var ready = triaged.Where(t => t.AgentReady).ToList();
+            var first = firstRuns.Where(r => In(r.StartedAt, start)).ToList();
+            var published = first.Where(r => IsPublished(r.Outcome)).ToList();
+            var perTask = input.Calls.Where(c => In(c.StartedAt, start)).GroupBy(c => c.TaskId, StringComparer.Ordinal)
+                .Select(g => (Id: g.Key, Value: (double)g.Count(), At: g.Max(c => c.StartedAt))).ToList();
+            var (runsMedian, runsWorst) = Spread(perTask);
+            var gated = input.Runs.Where(r => r.GateVerdict is not null && In(r.FinishedAt, start)).ToList();
+            var passed = gated.Where(r => string.Equals(r.GateVerdict, "passed", StringComparison.OrdinalIgnoreCase)).ToList();
+            var decided = input.Runs.Where(r => r.PersonMerged is not null && r.DecidedAt is { } d && In(d, start)).ToList();
+            var agreed = decided.Where(r => r.WouldMerge == r.PersonMerged).ToList();
+            var merges = new List<(string Id, double Value, DateTimeOffset At)>();
+            foreach (var group in decided.Where(r => r.PersonMerged == true).GroupBy(r => r.TaskId, StringComparer.Ordinal))
+            {
+                var at = group.Max(r => r.DecidedAt!.Value);
+                if (agentReady.TryGetValue(group.Key, out var t) && t.TriagedAt <= at) merges.Add((group.Key, (at - t.TriagedAt).TotalHours, at));
+            }
+
+            var (mergeMedian, mergeWorst) = Spread(merges);
+            result.Add(new FunnelWeek(
+                start.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Count(triaged.Select(t => (t.TaskId, t.TriagedAt))),
+                Count(ready.Select(t => (t.TaskId, t.TriagedAt))),
+                Share(ready.Count, triaged.Count),
+                OfRuns(first.Select(r => (r.TaskId, r.StartedAt))),
+                OfRuns(published.Select(r => (r.TaskId, r.StartedAt))),
+                Share(published.Count, first.Count),
+                runsMedian, runsWorst,
+                OfRuns(gated.Select(r => (r.TaskId, r.FinishedAt))),
+                OfRuns(passed.Select(r => (r.TaskId, r.FinishedAt))),
+                Share(passed.Count, gated.Count),
+                OfRuns(decided.Select(r => (r.TaskId, r.DecidedAt!.Value))),
+                OfRuns(agreed.Select(r => (r.TaskId, r.DecidedAt!.Value))),
+                Share(agreed.Count, decided.Count),
+                mergeMedian, mergeWorst));
+        }
+
+        var failed = input.Runs.Where(r => r.FinishedAt >= windowStart && r.FinishedAt < windowEnd && !IsPublished(r.Outcome) && !r.StoppedByUsageLimit)
+            .GroupBy(r => FunnelReasonOf(r), StringComparer.Ordinal)
+            .Select(g => (Reason: g.Key, Runs: g.Count(), Last: g.Max(r => r.FinishedAt), Ids: Count(g.Select(r => (r.TaskId, r.FinishedAt))).TaskIds))
+            .OrderByDescending(g => g.Runs).ThenByDescending(g => g.Last).ThenBy(g => g.Reason, StringComparer.Ordinal)
+            .Take(FunnelTopReasons).Select(g => new FunnelReason(g.Reason, g.Runs, g.Ids)).ToList();
+
+        var hasData = input.Triage.Any(t => t.TriagedAt >= windowStart && t.TriagedAt < windowEnd)
+            || input.Runs.Any(r => (r.StartedAt >= windowStart && r.StartedAt < windowEnd) || (r.FinishedAt >= windowStart && r.FinishedAt < windowEnd))
+            || input.Calls.Any(c => c.StartedAt >= windowStart && c.StartedAt < windowEnd);
+        var titles = input.Triage.Where(t => !string.IsNullOrWhiteSpace(t.Title)).GroupBy(t => t.TaskId, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.TriagedAt).First().Title!, StringComparer.Ordinal);
+        return new QualityFunnel(result, failed) { HasData = hasData, Titles = titles };
+    }
+
+    private static bool IsPublished(string outcome) => string.Equals(outcome, "published", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The first line of the message, trimmed, cut to 120 characters, digit runs as N; the outcome word without a message.</summary>
+    public static string FunnelReasonOf(FunnelRun run)
+    {
+        var line = (run.Message ?? string.Empty).Split('\n')[0].Trim();
+        if (line.Length == 0) return run.Outcome.ToLowerInvariant();
+        if (line.Length > FunnelReasonLength) line = line[..FunnelReasonLength];
+        return System.Text.RegularExpressions.Regex.Replace(line, "[0-9]+", "N");
+    }
+
     public const double WaitMedianHoursLimit = 24;
     public const int WaitOpenLimit = 5;
     public const double DiffRiseLimit = 0.30;
