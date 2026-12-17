@@ -112,6 +112,36 @@ public sealed class ScheduledProgramCliTests : IDisposable
     }
 
     [Fact]
+    public async Task The_night_jobs_that_cannot_open_the_workspace_leave_their_own_failure_file_and_doctor_shows_it()
+    {
+        using var repo = await AddScheduledProjectAsync();
+        var ws = _temp.Combine("ws");
+
+        Assert.NotEqual(0, (await RunAsync("pool", "run", "--scheduled", "--project", "elsewhere")).Exit);
+        Assert.NotEqual(0, (await RunAsync("pool", "run", "--resume-limit", "--project", "elsewhere")).Exit);
+        Assert.NotEqual(0, (await RunAsync("schedule", "catch-up", "--project", "elsewhere")).Exit);
+        Assert.NotEqual(0, (await RunAsync("kb", "keeper", "--trigger", "daily", "--project", "elsewhere")).Exit);
+        // A person's own run leaves nothing behind.
+        Assert.NotEqual(0, (await RunAsync("pool", "run", "--project", "other")).Exit);
+
+        Assert.Equal(["_catch-up", "_keeper", "_pool", "_resume"], ScheduleFailureMarkers.ReadAll(ws, "elsewhere").Keys);
+        Assert.Empty(ScheduleFailureMarkers.ReadAll(ws, "other"));
+        var pool = ScheduleFailureMarkers.Read(ws, "elsewhere", ScheduleFailureMarkers.PoolJob)!;
+        Assert.False(string.IsNullOrWhiteSpace(pool.Message));
+        Assert.False(string.IsNullOrWhiteSpace(pool.Version));
+
+        ScheduleFailureMarkers.Write(ws, "demo", ScheduleFailureMarkers.PoolJob, pool);
+        var doctor = await RunAsync("doctor", "--skip-build", "--project", "demo");
+        Assert.Contains("night pool run of project demo could not start", doctor.Out);
+
+        // The next run of the job that opens the workspace deletes its file.
+        ScheduleFailureMarkers.Write(ws, "demo", ScheduleFailureMarkers.CatchUpJob, pool);
+        await RunAsync("schedule", "catch-up", "--project", "demo");
+        Assert.Null(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.CatchUpJob));
+        Assert.NotNull(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.PoolJob));
+    }
+
+    [Fact]
     public async Task A_later_scheduled_run_that_gets_going_clears_the_marker()
     {
         using var repo = await AddScheduledProjectAsync();
