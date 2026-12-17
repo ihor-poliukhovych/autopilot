@@ -28,7 +28,7 @@ public enum CheckStatus
 public sealed record CheckResult(CheckStatus Status, string Name, string Detail, string? Fix = null);
 
 /// <summary>How doctor runs.</summary>
-public sealed record DoctorOptions
+public sealed partial record DoctorOptions
 {
     /// <summary>Do not run the build and test commands.</summary>
     public bool SkipBuild { get; init; }
@@ -149,6 +149,7 @@ public static partial class DoctorCommand
                 ProjectKey = target.Project?.Key,
                 GitHubRun = context.GitHubRun,
                 WorkspaceSchema = target.Workspace is { } schemaWorkspace ? WorkspaceSchemaInfo.Read(schemaWorkspace) : null,
+                AutopilotMode = target.Workspace is { } modeWorkspace ? new WorkspaceSettings(modeWorkspace).AutopilotModeValue() : null,
                 BranchRulesReader = context.BranchRulesReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.GhCliBranchRulesReader() : null),
                 IssueReader = context.IssueReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.DefaultIssueReader() : null),
                 CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
@@ -235,19 +236,6 @@ public static partial class DoctorCommand
         {
             return new CheckResult(CheckStatus.Skip, name, $"the rules of {baseBranch} could not be read: {ex.Message}");
         }
-    }
-
-    /// <summary>
-    /// WARN when the workspace home folder exists but cannot be read, so its entries never reach the agents (ADR 0129).
-    /// Null when the folder is missing or readable, or the project opted out with <c>"home": false</c>.
-    /// </summary>
-    public static CheckResult? HomeFolderCheck(AutopilotConfig? config, string? folder = null)
-    {
-        var loaded = Autopilot.Core.Knowledge.HomeKnowledge.Load(Autopilot.Core.Knowledge.HomeKnowledge.Resolve(config), folder);
-        return loaded.Warning is null
-            ? null
-            : new CheckResult(CheckStatus.Warn, "home folder", loaded.Warning,
-                "Make the folder readable (it must be a real folder, not a link), or move it away; agents run without its entries until then.");
     }
 
     /// <summary>The closing line: how many checks ended OK, WARN, FAIL and SKIP.</summary>
@@ -515,9 +503,9 @@ public static partial class DoctorCommand
             await Report(intakeCheck).ConfigureAwait(false);
         }
 
-        if (HomeFolderCheck(config, options.HomeFolder) is { } homeCheck)
+        foreach (var late in HomeAndStayHumanChecks(config, options))
         {
-            await Report(homeCheck).ConfigureAwait(false);
+            await Report(late).ConfigureAwait(false);
         }
 
         // Build and tests.

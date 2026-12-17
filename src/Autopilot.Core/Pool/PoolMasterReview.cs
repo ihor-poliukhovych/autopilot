@@ -1,5 +1,6 @@
 using System.Globalization;
 using Autopilot.Core.Config;
+using Autopilot.Core.Evals;
 using Autopilot.Core.Local;
 using Autopilot.Core.Tasks;
 
@@ -128,10 +129,31 @@ public static class MasterArrival
         ArgumentNullException.ThrowIfNull(state);
         var notes = state.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
         var decisions = state.Decisions(1000);
-        return [.. MasterReviewEligibility.Eligible(entries, scope).Where(e => IsNew(e, notes, decisions, now))];
+        var limitReset = state.CurrentPause() is { IsUsageLimit: true, RetryAt: { } at } ? at : (DateTimeOffset?)null;
+        return [.. MasterReviewEligibility.Eligible(entries, scope).Where(e => IsNew(e, notes, decisions, now, limitReset))];
     }
 
-    private static bool IsNew(WorkItemListEntry entry, IReadOnlyDictionary<string, MasterReviewNote> notes, IReadOnlyList<PoolDecision> decisions, DateTimeOffset now)
+    /// <summary>
+    /// A <c>not-run</c> note is not a review (ADR 0214): after a usage limit the question is looked at again once the
+    /// limit has reset (the time in the note, else the pool's pause), never before; after any other failure after
+    /// <see cref="RetryAfter"/>.
+    /// </summary>
+    public static bool NotRunMayRetry(MasterReviewNote note, DateTimeOffset now, DateTimeOffset? poolLimitReset)
+    {
+        if (UsageLimit.IsUsageLimit(note.Reason))
+        {
+            var reset = UsageLimit.ResetTimeAt(note.Reason, note.At, TimeZoneInfo.Local)
+                ?? (poolLimitReset is { } pool && pool > note.At ? pool : null);
+            if (reset is { } at)
+            {
+                return now >= at;
+            }
+        }
+
+        return now - note.At >= RetryAfter;
+    }
+
+    private static bool IsNew(WorkItemListEntry entry, IReadOnlyDictionary<string, MasterReviewNote> notes, IReadOnlyList<PoolDecision> decisions, DateTimeOffset now, DateTimeOffset? limitReset)
     {
         var person = PersonTasks.HasLabel(entry.Labels);
         // A person task is decided once; a question once per triage (an undone answer too: a person looks at it).
@@ -143,7 +165,8 @@ public static class MasterArrival
         }
 
         return MasterReviewStore.Live(notes, entry.Id, since) is not { } note
-            || (note.Outcome is MasterReviewOutcomes.Held or MasterReviewOutcomes.NotRun && now - note.At >= RetryAfter);
+            || (note.Outcome == MasterReviewOutcomes.Held && now - note.At >= RetryAfter)
+            || (note.Outcome == MasterReviewOutcomes.NotRun && NotRunMayRetry(note, now, limitReset));
     }
 }
 
