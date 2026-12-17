@@ -43,6 +43,23 @@ public class ToolPolicyEvaluatorTests
     }
 
     [Fact]
+    public void Shell_refusals_name_their_rule_and_nothing_is_loosened()
+    {
+        var policy = Policy(commands: ["dotnet build", "yt-dlp"]);
+        string Reason(string command) => Eval(Call("Bash", new { command }), policy).Reason;
+
+        Assert.Contains("(rule: allowed-commands", Reason("curl x"), StringComparison.Ordinal);
+        Assert.Contains("'dotnet build', 'yt-dlp'", Reason("curl x"), StringComparison.Ordinal);
+        Assert.Contains("(rule: forbidden-text)", Reason("dotnet build && curl x"), StringComparison.Ordinal);
+        Assert.Contains("(rule: forbidden-argument)", Reason("dotnet build --output bin2"), StringComparison.Ordinal);
+        Assert.Contains("(rule: environment-read)", Eval(Call("Bash", new { command = "env" }), policy with { DenyEnvironmentReads = true }).Reason, StringComparison.Ordinal);
+        Assert.Contains("(rule: git-rm)", Reason("git rm -r src"), StringComparison.Ordinal);
+        Assert.Contains("(rule: background)", Eval(Call("Bash", new { command = "dotnet build", run_in_background = true }), policy).Reason, StringComparison.Ordinal);
+        Assert.True(Eval(Call("Bash", new { command = "yt-dlp --version" }), policy).Allowed);
+        Assert.True(Eval(Call("Bash", new { command = "yt-dlp --skip-download --write-auto-subs --sub-langs ru --sub-format vtt --paths tmp-subs --no-update -- dQw4w9WgXcQ" }), policy).Allowed);
+    }
+
+    [Fact]
     public void Structured_output_is_allowed_without_being_listed_and_after_the_limit()
     {
         var policy = Policy(tools: ["Read"]);

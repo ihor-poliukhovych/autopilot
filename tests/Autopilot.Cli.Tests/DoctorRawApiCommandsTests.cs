@@ -63,6 +63,22 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
+    public void An_implementer_command_whose_program_is_not_on_path_is_a_warning_and_built_ins_are_not()
+    {
+        bool OnPath(string program) => program is "dotnet" or "git";
+
+        var warn = DoctorCommand.AllowedCommandsOnPathCheck(WithImplementerCommands("yt-dlp --version", "echo hi", "git status"), OnPath);
+
+        Assert.NotNull(warn);
+        Assert.Equal(CheckStatus.Warn, warn.Status);
+        Assert.Contains("\"yt-dlp --version\"", warn.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("echo", warn.Detail, StringComparison.Ordinal);
+        Assert.DoesNotContain("git status", warn.Detail, StringComparison.Ordinal);
+        Assert.Null(DoctorCommand.AllowedCommandsOnPathCheck(WithImplementerCommands("yt-dlp", "echo hi"), _ => true));
+        Assert.Null(DoctorCommand.AllowedCommandsOnPathCheck(WithImplementerCommands("cd src", "echo hi"), p => p == "dotnet"));
+    }
+
+    [Fact]
     public void Default_role_configs_are_ok()
     {
         var check = DoctorCommand.RawApiCommandsCheck(new AutopilotConfig());

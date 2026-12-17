@@ -72,6 +72,30 @@ public class PreToolUseHookTests : IDisposable
         Assert.Contains("at most 3", fourth.Stderr);
     }
 
+    [Theory]
+    [InlineData("yt-dlp --version", true)]
+    [InlineData("yt-dlp --skip-download --write-auto-subs --sub-langs ru --sub-format vtt --paths tmp-subs --no-update -- dQw4w9WgXcQ", true)]
+    [InlineData("yt-dlpx --version", false)]
+    [InlineData("curl https://example.com", false)]
+    public async Task A_hyphenated_allowed_entry_allows_its_commands_and_a_refusal_names_rule_entries_and_policy_file(string command, bool allowed)
+    {
+        File.WriteAllText(_policyFile, PolicyJson.Serialize(_policy with { AllowedTools = ["Bash"], AllowedCommands = ["dotnet build", "yt-dlp"] }));
+        var call = JsonSerializer.Serialize(new { hook_event_name = "PreToolUse", tool_name = "Bash", tool_input = new { command } });
+        var stderr = new StringWriter();
+
+        var code = await PreToolUseHook.RunAsync(_policyFile, new StringReader(call), new StringWriter(), stderr);
+
+        Assert.Equal(allowed ? 0 : 2, code);
+        if (!allowed)
+        {
+            var reason = stderr.ToString();
+            Assert.StartsWith($"shell command '{command}' is not on the allowed list", reason, StringComparison.Ordinal);
+            Assert.Contains("rule: allowed-commands", reason, StringComparison.Ordinal);
+            Assert.Contains("'dotnet build', 'yt-dlp'", reason, StringComparison.Ordinal);
+            Assert.Contains(Path.GetFullPath(_policyFile), reason, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public async Task Allow_writes_nothing_and_returns_zero()
     {

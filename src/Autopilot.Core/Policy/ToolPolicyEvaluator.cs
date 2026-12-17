@@ -573,7 +573,7 @@ public static class ToolPolicyEvaluator
             .ToList();
         if (allowed.Count == 0 && configured.Count == 0)
         {
-            return PolicyDecision.Deny($"no shell commands are allowed for the {policy.Role} role");
+            return PolicyDecision.Deny($"no shell commands are allowed for the {policy.Role} role (rule: no-shell-commands)");
         }
 
         if (input.ValueKind != JsonValueKind.Object
@@ -591,12 +591,12 @@ public static class ToolPolicyEvaluator
 
         if (policy.DenyEnvironmentReads && ReadsEnvironment(command))
         {
-            return PolicyDecision.Deny("the command reads the environment, which can hold a key; agents cannot list or print environment variables");
+            return PolicyDecision.Deny("the command reads the environment, which can hold a key; agents cannot list or print environment variables (rule: environment-read)");
         }
 
         if (ShellTouchesWorkspaceHome(command, policy))
         {
-            return PolicyDecision.Deny("the command names the workspace home folder, which agents cannot write");
+            return PolicyDecision.Deny("the command names the workspace home folder, which agents cannot write (rule: workspace-home)");
         }
 
         // A background shell keeps Claude Code open after the final answer and wakes the agent again.
@@ -605,7 +605,7 @@ public static class ToolPolicyEvaluator
                 || (background.ValueKind == JsonValueKind.String
                     && string.Equals(background.GetString(), "true", StringComparison.OrdinalIgnoreCase))))
         {
-            return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer");
+            return PolicyDecision.Deny("run it in the foreground; background shells keep the session open after your answer (rule: background)");
         }
 
         var filterAllowed = false;
@@ -613,7 +613,7 @@ public static class ToolPolicyEvaluator
         {
             if (IsWholeTestSuite(command, suite))
             {
-                return PolicyDecision.Deny("the merge gate runs the whole test suite; run only the tests of your change, for example 'dotnet test <project> --filter FullyQualifiedName~<TestClass>'");
+                return PolicyDecision.Deny("the merge gate runs the whole test suite; run only the tests of your change, for example 'dotnet test <project> --filter FullyQualifiedName~<TestClass>' (rule: whole-test-suite)");
             }
 
             filterAllowed = command.StartsWith("dotnet test ", StringComparison.Ordinal);
@@ -643,12 +643,13 @@ public static class ToolPolicyEvaluator
         var textProblem = ForbiddenTextProblem(Unfiltered(command));
         if (textProblem is not null)
         {
-            return PolicyDecision.Deny(textProblem);
+            return PolicyDecision.Deny($"{textProblem} (rule: forbidden-text)");
         }
 
         if (command.Equals("git rm", StringComparison.Ordinal) || command.StartsWith("git rm ", StringComparison.Ordinal))
         {
-            return EvaluateGitRemove(command["git rm".Length..], policy);
+            var removal = EvaluateGitRemove(command["git rm".Length..], policy);
+            return removal.Allowed ? removal : PolicyDecision.Deny($"{removal.Reason} (rule: git-rm)");
         }
 
         foreach (var entry in allowed)
@@ -667,11 +668,13 @@ public static class ToolPolicyEvaluator
                     ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
-                    : PolicyDecision.Deny($"shell command '{command}': {argumentProblem}");
+                    : PolicyDecision.Deny($"shell command '{command}': {argumentProblem} (rule: forbidden-argument)");
             }
         }
 
-        return PolicyDecision.Deny($"shell command '{command}' is not on the allowed list");
+        var entries = allowed.Select(e => e?.Trim()).Where(e => !string.IsNullOrEmpty(e)).ToList();
+        var listed = entries.Count == 0 ? "none" : string.Join(", ", entries.Select(e => $"'{e}'"));
+        return PolicyDecision.Deny($"shell command '{command}' is not on the allowed list (rule: allowed-commands, no entry matches; allowed entries of the {policy.Role} role: {listed})");
     }
 
     /// <summary>
