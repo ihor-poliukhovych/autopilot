@@ -23,6 +23,12 @@ public sealed class AzureDevOpsKbPullRequestsTests
             return Task.FromResult(new DraftPullRequestResult(pullRequestId, "https://dev.azure.com/o/p/_git/r/pullrequest/9", false, true));
         }
 
+        public Task<bool> PostThreadAsync(int pullRequestId, string text, string key, CancellationToken ct)
+        {
+            Calls.Add($"thread {pullRequestId}");
+            return Task.FromResult(true);
+        }
+
         public Task<bool> PostLineThreadAsync(int pullRequestId, string filePath, int line, string side, string text, string key, CancellationToken ct)
         {
             Calls.Add($"line {pullRequestId} {filePath}:{line}");

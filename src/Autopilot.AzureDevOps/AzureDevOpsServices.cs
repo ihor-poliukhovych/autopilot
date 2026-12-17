@@ -165,6 +165,12 @@ public interface IAzureDevOpsPullRequests
     /// idempotency key: a thread that already carries it is not posted again. Returns true when a thread was created.
     /// </summary>
     Task<bool> PostLineThreadAsync(int pullRequestId, string filePath, int line, string side, string text, string key, CancellationToken ct);
+
+    /// <summary>
+    /// Posts one comment thread under the pull request, tied to no file. <paramref name="key"/> is the idempotency key: a
+    /// thread that already carries it is not posted again. Returns true when a thread was created.
+    /// </summary>
+    Task<bool> PostThreadAsync(int pullRequestId, string text, string key, CancellationToken ct);
 }
 
 // ---------- Connection checks ----------
