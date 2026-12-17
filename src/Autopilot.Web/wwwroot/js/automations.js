@@ -154,12 +154,15 @@ export async function render({ view, key }) {
 
   // The pool's own night schedule: read-only, no switch; its name links to the Pool page where it is changed.
   function poolRow(p) {
+    const failures = p.failures || [];
     return h('tr', { class: 'pool-row' },
       h('td', {}, h('div', { class: 'name' }, h('a', { href: p.href }, p.name)), h('div', { class: 'sub' }, 'pool schedule · changed on the Pool page')),
       h('td', {}, p.when),
       h('td', { class: 'mono' }, p.nextRun ? whenShort(p.nextRun) : '—'),
       h('td', {}, h('span', { class: 'sub' }, p.lastStartedAt ? `started ${whenShort(p.lastStartedAt)}` : 'not started yet')),
-      h('td', {}, ''),
+      h('td', {}, failures.length ? h('div', { class: 'pool-failures' },
+        h('span', { class: 'chip bad' }, 'failed'),
+        ...failures.map(f => h('div', { class: 'sub auto-why' }, `${f.job} · ${whenShort(f.at)} · Autopilot ${f.version}: ${firstLine(f.message, 240)}`))) : ''),
       h('td', {}, h('span', { class: 'chip' + (p.installed ? ' ok' : '') }, p.installed ? 'in the scheduler' : 'not installed')));
   }
 
