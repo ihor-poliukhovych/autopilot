@@ -22,9 +22,10 @@ internal static class PoolMasterReviewCommand
         var id = new Option<string?>("--id") { Description = "Review only the question of this task." };
         var json = new Option<bool>("--json") { Description = "Print JSON." };
         var claim = new Option<string?>("--claim") { Description = "The claim a web start made before it launched this process.", Hidden = true };
+        var arrivals = new Option<bool>("--arrivals") { Description = "Review only the questions the master has not looked at yet.", Hidden = true };
         var command = new Command("master-review",
             "Let the pool master answer the Inbox questions of tasks outside the pool, under the pool's rules (always-ask categories, stayHuman, security, risk paths and paid work stay with a person; the decision limit and the agent-run budget apply). Each answer is a decision with Undo. Nothing is added to the pool. Exit 0 when the review ran, also when some questions stay.")
-        { id, json, claim };
+        { id, json, claim, arrivals };
         command.SetAction(async (parse, ct) =>
         {
             var target = options.Resolve(parse);
@@ -41,7 +42,7 @@ internal static class PoolMasterReviewCommand
             }
             try
             {
-                var result = await RunAsync(target, project, workspace, context, parse.GetValue(id), parse.GetValue(claim), asJson, ct).ConfigureAwait(false);
+                var result = await RunAsync(target, project, workspace, context, parse.GetValue(id), parse.GetValue(claim), asJson, parse.GetValue(arrivals), ct).ConfigureAwait(false);
                 if (asJson)
                 {
                     await context.Out.WriteLineAsync(JsonSerializer.Serialize(new
@@ -76,7 +77,7 @@ internal static class PoolMasterReviewCommand
     }
 
     private static async Task<MasterReviewResult> RunAsync(ProjectTarget target, Autopilot.Core.Workspace.ProjectRecord project, Autopilot.Core.Workspace.Workspace workspace,
-        CliContext context, string? id, string? claim, bool quiet, CancellationToken ct)
+        CliContext context, string? id, string? claim, bool quiet, bool arrivals, CancellationToken ct)
     {
         var clock = TimeProvider.System;
         if (target.LocalTasks is not { } local)
@@ -154,6 +155,6 @@ internal static class PoolMasterReviewCommand
             token => new WorkItemListService(items, triage, pool, runs).ListAsync(token),
             entries => MasterReviewScope.Create(entries, state, local, new QuestionDismissals(workspace, project.Key), taskLock, project.Key),
             triage);
-        return await review.RunAsync(id, claim, quiet ? null : line => context.Out.WriteLine(line.ToString()), ct).ConfigureAwait(false);
+        return await review.RunAsync(id, claim, quiet ? null : line => context.Out.WriteLine(line.ToString()), ct, arrivals).ConfigureAwait(false);
     }
 }

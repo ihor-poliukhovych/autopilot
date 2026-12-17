@@ -412,6 +412,19 @@ public sealed class PipelinePoolTasks(
         return Task.FromResult(tasks.Close(task.Number, "pool master"));
     }
 
+    public async Task<CitedWork?> CheckCitedWorkAsync(string reason, CancellationToken ct) =>
+        await DoneCitation.CheckAsync(git, config.BaseBranch, reason, ct).ConfigureAwait(false);
+
+    public Task RemovePersonLabelAsync(string workItemId, CancellationToken ct)
+    {
+        if (WorkspaceTask(workItemId) is { } task)
+        {
+            tasks!.ChangeLabels(task.Number, null, [PersonTasks.Label]);
+        }
+
+        return Task.CompletedTask;
+    }
+
     public Task<bool> CloseDoneAsync(string workItemId, string evidence, CancellationToken ct)
     {
         if (WorkspaceTask(workItemId) is not { } task)

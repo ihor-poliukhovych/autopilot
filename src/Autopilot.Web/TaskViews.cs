@@ -197,6 +197,9 @@ public sealed record NeedsHumanItem(
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
 public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
 /// <summary>The note of a review on an Inbox question: <c>left-to-you</c>, <c>held</c> or <c>not-run</c>, and why (#843).</summary>
+/// <summary>One week of the master's answers and of what it left to you, by reason category.</summary>
+public sealed record MasterWeek(string Week, int Answered, IReadOnlyDictionary<string, int> Left);
+
 public sealed record MasterReviewNoteView(string Outcome, string Reason, DateTimeOffset At);
 
 

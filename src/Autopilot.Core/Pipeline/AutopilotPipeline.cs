@@ -17,6 +17,9 @@ namespace Autopilot.Core.Pipeline;
 /// <summary>Everything the pipeline needs. The CLI builds the real set; tests pass fakes.</summary>
 public sealed record AutopilotPipelineOptions
 {
+    /// <summary>Autopilot mode answers questions: triage is told so (ADR 0207). Null means off.</summary>
+    public Func<bool>? AutopilotMode { get; init; }
+
     /// <summary>Project root; must be the git repository's top-level folder.</summary>
     public required string ProjectRoot { get; init; }
 
