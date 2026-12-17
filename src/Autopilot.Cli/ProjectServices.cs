@@ -104,6 +104,7 @@ public static class ProjectServices
             DiagnosticsServer = diagnosticsServer,
             AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),
             AcquireTriageLock = acquireTriageLock,
+            AutopilotMode = tasks is null ? null : () => Autopilot.Core.Pool.IntakePoolReview.Active(config.Pool, new Autopilot.Core.Pool.PoolStateStore(tasks.Workspace, tasks.ProjectKey)),
             ReadTaskRelease = readTaskRelease,
             GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),

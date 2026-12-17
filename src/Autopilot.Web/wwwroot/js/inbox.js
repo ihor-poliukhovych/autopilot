@@ -229,6 +229,7 @@ export async function render({ view, key }) {
   const answeredBody = h('div', { class: 'dec-list' });
   let waitsSection = null;
   let answeredSection = null;
+  let weekly = [];            // ADR 0207: per week, answered by the master and left to you by reason; empty with Autopilot mode off
   const live = liveIndicator({ every: 10, onRefresh: async () => {
     try { await load(); live.beat(true); } catch (e) { live.beat(false); throw e; }
   } });
@@ -236,11 +237,13 @@ export async function render({ view, key }) {
   const questions = () => items.filter(i => i.kind === 'question');
 
   async function load() {
-    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou, nextPool] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
+    const [nextItems, nextAnswered, nextReview, nextSignals, nextForYou, nextPool, nextWeekly] = await Promise.all([get(releaseUrl(key, `${base(key)}/inbox`)), get(`${base(key)}/inbox/answered?all=true`).catch(() => answered),
       get(`${base(key)}/inbox/master-review`).catch(() => review),
       get(releaseUrl(key, `${base(key)}/inbox/signals`)).catch(() => signals),
       get(releaseUrl(key, `${base(key)}/inbox/for-you`)).catch(() => forYou),
-      get(`${base(key)}/pool/status`).catch(() => null)]);
+      get(`${base(key)}/pool/status`).catch(() => null),
+      get(`${base(key)}/inbox/master-weekly`).catch(() => weekly)]);
+    weekly = Array.isArray(nextWeekly) ? nextWeekly : [];
     if (stopped) return;
     poolStatus = nextPool;
     forYou = Array.isArray(nextForYou) ? nextForYou : [];
@@ -335,8 +338,22 @@ export async function render({ view, key }) {
   /** The waiting items the filter lets through. */
   const filtered = () => filter === 'parked' ? items.filter(isParked) : filter === 'questions' ? questions() : items;
 
+  const REASONS = { 'always-ask': 'always-ask category', security: 'security and the gate', money: 'money and accounts', 'outside-write': 'outside write',
+    'proposed-adr': 'proposed ADR', ambiguous: 'unclear intent', irreversible: 'hard to take back', 'person-only': 'only a person can', 'done-check': '"done" not proven' };
+
+  function paintWeekly() {
+    weeklyBody.hidden = weekly.length === 0;
+    clear(weeklyBody).append(...weekly.map(w => {
+      const left = Object.entries(w.left || {});
+      const total = left.reduce((sum, [, n]) => sum + n, 0);
+      return h('div', { class: 'w-why', style: 'white-space:normal' }, `Week of ${w.week}: the master answered ${w.answered}, left ${total} to you`
+        + (total ? ` (${left.map(([reason, n]) => `${REASONS[reason] || reason} ${n}`).join(', ')})` : ''));
+    }));
+  }
+
   function paint() {
     setBadge(key, items.length);
+    paintWeekly();
     paintReview();
     if (filter === 'signals' && !signals.length) filter = 'waits';
     paintStats();
@@ -938,6 +955,7 @@ export async function render({ view, key }) {
     }
   }
 
+  const weeklyBody = h('div', { 'data-part': 'master-weekly', hidden: true });
   await load();
   live.beat(true);
   mountLive(live);
@@ -947,7 +965,7 @@ export async function render({ view, key }) {
     waitsBody);
   answeredSection = h('section', { class: 'panel', 'data-part': 'answered', 'aria-label': 'Answered by the master' },
     h('div', { class: 'w-head' }, h('h3', {}, 'Answered by the master'), answeredCount, h('span', { class: 'sub' }, 'newest first')),
-    answeredBody);
+    weeklyBody, answeredBody);
   leftColumn = h('div', { class: 'inbox-left' }, waitsSection);
   placeSignals();
   view.append(h('div', { class: 'inbox', 'data-page': 'inbox' },
