@@ -672,8 +672,10 @@ A one-time job is installed as a daily one that the command's `--only-on <date>`
 that date only, and it removes itself afterwards (the date format of `schtasks /SD` depends on the
 computer's region). A run missed because the computer was off is started by a second job that runs at
 sign-in (`autopilot schedule catch-up`), if the stop time of that run has not passed (without
-`--until`, within 12 hours of its start). If the second job cannot be installed (Task Scheduler may
-need more rights for sign-in triggers) you get a note, and you can run `schedule catch-up` by hand.
+`--until`, within 12 hours of its start). On Windows the sign-in job is installed for the current user
+without elevation (a task XML with a logon trigger limited to you, `schtasks /Create /XML`). If Task
+Scheduler still refuses it, the note names the `schtasks /Create ... /SC ONLOGON` command to run from an
+elevated prompt, and you can run `schedule catch-up` by hand.
 
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
