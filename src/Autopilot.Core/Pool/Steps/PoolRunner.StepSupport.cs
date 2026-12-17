@@ -11,6 +11,8 @@ namespace Autopilot.Core.Pool;
 
 public sealed partial class PoolRunner
 {
+    private readonly UnknownRunnerErrors _unknownErrors = new();
+
     private async Task<Processed?> BudgetEndAsync(TaskRunContext c)
     {
         if (!c.Unattended || _options.State is not { } budgetState || _options.Tasks is not { } budgetTasks)
