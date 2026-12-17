@@ -213,3 +213,4 @@ Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 001
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
+| [0213](0213-closeonmerge-also-comments-the-pull-request-on-the-issue-when-it-opens.md) | closeOnMerge also comments the pull request on the issue when it opens | accepted | 2026-12-17 |

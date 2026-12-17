@@ -41,11 +41,17 @@ public sealed class SourceWriteBackTests : IDisposable
         public List<string> Comments { get; } = [];
         public int CloseCalls { get; set; }
         public bool FailClose { get; set; }
+        public bool FailComment { get; set; }
 
         public Task<bool> IsClosedAsync(string repository, int number, CancellationToken ct) => Task.FromResult(Closed.Contains(number));
 
         public Task CommentAsync(string repository, int number, string body, CancellationToken ct)
         {
+            if (FailComment)
+            {
+                throw new GitHubWriteException("gh issue comment failed (exit 1)");
+            }
+
             Comments.Add(body);
             return Task.CompletedTask;
         }
@@ -100,6 +106,72 @@ public sealed class SourceWriteBackTests : IDisposable
         Assert.Equal(1, _gh.CloseCalls);
         Assert.Contains("nothing new", second.Text);
         Assert.Single(_gh.Comments);
+    }
+
+    [Fact]
+    public void Close_on_merge_adds_a_pull_request_rule_with_only_the_link_and_changes_no_other_event()
+    {
+        var effective = new SyncWriteBackConfig().WithCloseOnMerge(true);
+
+        var rule = Assert.IsType<WriteBackRule>(effective.RuleFor(SyncEvents.PullRequest));
+        Assert.Equal("Work started: {pullRequest}.", rule.Comment);
+        Assert.Equal("github", rule.Source);
+        Assert.Null(rule.Tag);
+        Assert.Null(rule.State);
+        Assert.Null(rule.Close);
+        Assert.Equal(DefaultRule, effective.Events[SyncEvents.Released]);
+        Assert.Equal(2, effective.Events.Count);
+
+        var withReleased = _writeBack.WithCloseOnMerge(true);
+        Assert.Equal(DefaultRule, withReleased.Events[SyncEvents.Released]);
+        Assert.Equal("Work started: {pullRequest}.", withReleased.RuleFor(SyncEvents.PullRequest)!.Comment);
+    }
+
+    [Fact]
+    public void A_pull_request_rule_of_the_project_wins_and_with_close_on_merge_off_nothing_is_added()
+    {
+        var own = new WriteBackRule { Comment = "PR: {pullRequest}", Tag = "in-review" };
+        var config = _writeBack with { Events = new Dictionary<string, WriteBackRule> { ["released"] = DefaultRule, ["pull-request"] = own } };
+
+        Assert.Same(config, config.WithCloseOnMerge(true));
+        Assert.Equal(own, config.WithCloseOnMerge(true).RuleFor(SyncEvents.PullRequest));
+        var off = new SyncWriteBackConfig();
+        Assert.Same(off, off.WithCloseOnMerge(false));
+        Assert.Null(_writeBack.WithCloseOnMerge(false).RuleFor(SyncEvents.PullRequest));
+    }
+
+    private TrackerWriteBackService PoolService() =>
+        new("shop", () => new SyncWriteBackConfig().WithCloseOnMerge(true), n => _tasks.Get(n),
+            () => new SourceRoutedWriteBackConnector(() => new GitHubWriteBackConnector(() => new GithubIntakeConfig { Repository = "acme/widgets" }, _gh), () => null),
+            new SyncOutbox(Path.Combine(_temp, "outbox")), delay: (_, _) => Task.CompletedTask, backoff: [TimeSpan.Zero],
+            audit: (n, s, d) => _tasks.AppendHistory(n, "write-back", s, d));
+
+    [Fact]
+    public async Task The_pull_request_event_of_a_github_task_posts_one_comment_with_the_link_and_a_second_firing_posts_none()
+    {
+        var task = _tasks.Import(new TaskImport("github:acme/widgets#7", "Fix the widget", "body", [], false)).Task;
+        var number = task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var evt = new Autopilot.Core.Sync.TaskSyncEvent(number, SyncEvents.PullRequest, "pull-request", "autopilot/1", Link);
+
+        await PoolService().PublishAsync(evt, CancellationToken.None);
+        await PoolService().PublishAsync(evt, CancellationToken.None);
+
+        var comment = Assert.Single(_gh.Comments);
+        Assert.StartsWith($"Work started: {Link}.", comment);
+        Assert.Empty(_gh.Closed);
+    }
+
+    [Fact]
+    public async Task A_failed_pull_request_comment_is_one_history_line_and_throws_nothing()
+    {
+        _gh.FailComment = true;
+        var task = _tasks.Import(new TaskImport("github:acme/widgets#7", "Fix the widget", "body", [], false)).Task;
+        var evt = new Autopilot.Core.Sync.TaskSyncEvent(task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), SyncEvents.PullRequest, "pull-request", "autopilot/1", Link);
+
+        await PoolService().PublishAsync(evt, CancellationToken.None);
+
+        Assert.Empty(_gh.Comments);
+        Assert.Single(_tasks.Show(task.Number)!.History, h => h.Summary.Contains("failed", StringComparison.Ordinal));
     }
 
     [Fact]

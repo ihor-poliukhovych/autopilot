@@ -242,6 +242,11 @@ public sealed class TrackerWriteBackService(
             return false;
         }
 
+        if (!rule.Matches(TaskEventNames.Sources.Of(externalId), syncEvent.Reason))
+        {
+            return false;
+        }
+
         var comment = string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, task.Title, syncEvent);
         var detail = string.Join('|', syncEvent.State, syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason);
         var key = OutboundSyncService.IdempotencyKey(projectKey, number, externalId, "write-back:" + syncEvent.Event, detail);
