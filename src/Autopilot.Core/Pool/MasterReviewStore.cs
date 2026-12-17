@@ -13,6 +13,9 @@ public static class MasterReviewOutcomes
 
     /// <summary>The review ended before the question: a limit was used up or the master could not run.</summary>
     public const string NotRun = "not-run";
+
+    /// <summary>"Already done" whose cited work is not on the base: the task was triaged again, once (ADR 0207).</summary>
+    public const string Rechecked = "rechecked";
 }
 
 /// <summary>Why a question stayed with a person after a review.</summary>
@@ -144,6 +147,23 @@ public sealed class MasterReviewStore(Workspace.Workspace workspace, string proj
     /// <summary>The note of a task, unless the task's triage verdict is newer than the note.</summary>
     public static MasterReviewNote? Live(IReadOnlyDictionary<string, MasterReviewNote> notes, string id, DateTimeOffset triagedAt) =>
         notes.TryGetValue(id, out var note) && note.At >= triagedAt ? note : null;
+
+    // ---------- what was left to a person, for the weekly counts ----------
+
+    public void AddDeferral(string workItemId, string question, string category, DateTimeOffset at)
+    {
+        using var connection = Open();
+        Db.Execute(connection,
+            "INSERT OR IGNORE INTO pool_master_deferrals (project_key, work_item_id, question, category, at) VALUES ($k, $i, $q, $c, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$q", question), ("$c", category), ("$t", Db.Stamp(at)));
+    }
+
+    public IReadOnlyList<(string Category, DateTimeOffset At)> Deferrals(DateTimeOffset since)
+    {
+        using var connection = Open();
+        return [.. Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1))),
+            "SELECT category, at FROM pool_master_deferrals WHERE project_key = $k", ("$k", projectKey)).Where(d => d.Item2 >= since)];
+    }
 
     // ---------- the verdict saved with a decision ----------
 

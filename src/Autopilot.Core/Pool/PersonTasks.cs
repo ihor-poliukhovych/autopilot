@@ -8,6 +8,8 @@ namespace Autopilot.Core.Pool;
 /// </summary>
 public static class PersonTasks
 {
+    public const string Label = OptionAction.PersonLabel;
+
     /// <summary>True when the labels hold <c>person</c> (the label alone; the text of the task does not count).</summary>
     public static bool HasLabel(IEnumerable<string>? labels) =>
         (labels ?? []).Contains(OptionAction.PersonLabel, StringComparer.OrdinalIgnoreCase);

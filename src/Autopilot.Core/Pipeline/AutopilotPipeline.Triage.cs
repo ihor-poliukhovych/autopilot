@@ -289,7 +289,8 @@ public sealed partial class AutopilotPipeline
         }
 
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate, branchWork,
-            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id), _config.WritablePaths);
+            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id), _config.WritablePaths,
+            options.AutopilotMode?.Invoke() == true ? await RecentBaseCommitsAsync(ct).ConfigureAwait(false) : null);
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
@@ -351,5 +352,12 @@ public sealed partial class AutopilotPipeline
         await options.WorkItems.RecordTriageAsync(item.Id, triage, ct).ConfigureAwait(false);
         await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);
         return new TriageItemResult(item.Id, item.Title, triage, null);
+    }
+
+    // The latest commits of the base, so an "already done" triage can cite one (ADR 0207).
+    private async Task<IReadOnlyList<string>> RecentBaseCommitsAsync(CancellationToken ct)
+    {
+        var log = await GitClient.RunAsync(_git.RepositoryPath, ["log", "-n", "60", "--format=%h %s", _config.BaseBranch, "--"], ct).ConfigureAwait(false);
+        return log.Succeeded ? log.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
     }
 }

@@ -171,6 +171,19 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<bool> IsPersonAsync(string id, CancellationToken ct) => Task.FromResult(Person.Contains(id));
 
+    /// <summary>What the check of the cited work of an "already done" reason finds; null as a source that cannot check.</summary>
+    public CitedWork? Cited { get; set; }
+
+    public Task<CitedWork?> CheckCitedWorkAsync(string reason, CancellationToken ct) => Task.FromResult(Cited);
+
+    public List<string> Unlabelled { get; } = [];
+
+    public Task RemovePersonLabelAsync(string id, CancellationToken ct)
+    {
+        Unlabelled.Add(id);
+        return Task.CompletedTask;
+    }
+
     /// <summary>A real describe in place of <see cref="Infos"/>, for a test that goes through the tracker wiring.</summary>
     public Func<string, CancellationToken, Task<PoolTaskInfo?>>? Describe { get; set; }
 

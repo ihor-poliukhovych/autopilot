@@ -38,6 +38,11 @@ Every task moves through the same steps, shown as the dots of the **Pipeline** p
 that normally wait for a person, except the categories in `pool.master.stayHuman` (default: secrets,
 paid). Each answer is listed with Undo. Merging always stays with a person.
 
+It also reviews a question as soon as it arrives in the Inbox (while the web page runs), tasks labelled
+`person` included, closes "already done" questions whose cited commit and tests are on the base branch, and
+leaves a question to you only by rule. The Inbox counts per week what it answered and what it left, by reason
+([ADR 0207](adr/0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md)).
+
 ## Models per role
 
 Defaults from `src/Autopilot.Core/Prompts/models.json`, all at medium effort. Change them per project,

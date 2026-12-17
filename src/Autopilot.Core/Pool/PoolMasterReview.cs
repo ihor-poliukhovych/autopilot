@@ -14,6 +14,18 @@ public sealed record MasterReviewScope(
     Func<WorkItemListEntry, bool> AskedAgain,
     Func<string, bool> IsBusy)
 {
+    /// <summary>Autopilot mode answers questions: tasks labelled <c>person</c> are reviewed too (ADR 0207).</summary>
+    public bool ByRule { get; init; }
+
+    /// <summary>A pool run is alive; it answers the questions of the tasks in the pool.</summary>
+    public bool PoolRunAlive { get; init; } = true;
+
+    /// <summary>This scope with what Autopilot mode adds, read from the settings and the pool state.</summary>
+    public MasterReviewScope ForMode(PoolConfig config, PoolStateStore state, Func<int, bool>? isProcessAlive, DateTimeOffset now) =>
+        IntakePoolReview.Active(config, state)
+            ? this with { ByRule = true, PoolRunAlive = state.IsRunAlive(now, PoolStateStore.DefaultStaleAfter, isProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId) }
+            : this;
+
     /// <summary>
     /// Builds the scope of a project from the open items. <paramref name="busy"/> says whether a triage or a run holds the
     /// task right now (the web adds its own triage jobs to it).
@@ -49,7 +61,9 @@ public static class MasterReviewEligibility
     {
         ArgumentNullException.ThrowIfNull(entry);
         ArgumentNullException.ThrowIfNull(scope);
-        if (entry.Triage is not { Label: "needs-human" } triage)
+        var person = scope.ByRule && PersonTasks.HasLabel(entry.Labels);
+        var triage = entry.Triage;
+        if (!person && triage is not { Label: "needs-human" })
         {
             return $"Task {entry.Id} has no question waiting for a person.";
         }
@@ -59,7 +73,7 @@ public static class MasterReviewEligibility
             return $"Task {entry.Id} is not a task of this project's own task list; its question stays with a person.";
         }
 
-        if (entry.InPool)
+        if (entry.InPool && (!scope.ByRule || scope.PoolRunAlive || person))
         {
             return $"Task {entry.Id} is in the pool; the pool's own master answers it.";
         }
@@ -69,12 +83,12 @@ public static class MasterReviewEligibility
             return $"Task {entry.Id} is parked; the pool's own flow handles it.";
         }
 
-        if (triage.Stale)
+        if (!person && triage!.Stale)
         {
             return $"The question of task {entry.Id} is out of date; it is triaged again first.";
         }
 
-        if (QuestionDismissals.Hides(entry.Id, triage.TriagedAt, scope.Dismissed))
+        if (triage is not null && QuestionDismissals.Hides(entry.Id, triage.TriagedAt, scope.Dismissed))
         {
             return $"The question of task {entry.Id} was dismissed.";
         }
@@ -99,7 +113,38 @@ public static class MasterReviewEligibility
 
     /// <summary>The eligible questions, oldest first (the order of the Inbox).</summary>
     public static IReadOnlyList<WorkItemListEntry> Eligible(IReadOnlyList<WorkItemListEntry> entries, MasterReviewScope scope) =>
-        [.. entries.Where(e => Refusal(e, scope) is null).OrderBy(e => e.Triage!.TriagedAt)];
+        [.. entries.Where(e => Refusal(e, scope) is null).OrderBy(e => e.Triage?.TriagedAt ?? DateTimeOffset.MinValue)];
+}
+
+/// <summary>Autopilot mode: the questions the master has not looked at yet, so a review starts when one arrives (ADR 0207).</summary>
+public static class MasterArrival
+{
+    /// <summary>A question a limit or a failed run kept from the master is tried again after this long.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(30);
+
+    /// <summary>The eligible questions the master has not looked at in their current version.</summary>
+    public static IReadOnlyList<WorkItemListEntry> New(IReadOnlyList<WorkItemListEntry> entries, MasterReviewScope scope, PoolStateStore state, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        var notes = state.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
+        var decisions = state.Decisions(1000);
+        return [.. MasterReviewEligibility.Eligible(entries, scope).Where(e => IsNew(e, notes, decisions, now))];
+    }
+
+    private static bool IsNew(WorkItemListEntry entry, IReadOnlyDictionary<string, MasterReviewNote> notes, IReadOnlyList<PoolDecision> decisions, DateTimeOffset now)
+    {
+        var person = PersonTasks.HasLabel(entry.Labels);
+        // A person task is decided once; a question once per triage (an undone answer too: a person looks at it).
+        var since = person ? DateTimeOffset.MinValue : entry.Triage!.TriagedAt;
+        if (decisions.Any(d => d.WorkItemId == entry.Id && d.CreatedAt >= since
+            && (person ? d.Kind == DecisionKinds.PersonTask : d.OutsidePool && d.Kind == DecisionKinds.Answer)))
+        {
+            return false;
+        }
+
+        return MasterReviewStore.Live(notes, entry.Id, since) is not { } note
+            || (note.Outcome is MasterReviewOutcomes.Held or MasterReviewOutcomes.NotRun && now - note.At >= RetryAfter);
+    }
 }
 
 /// <summary>The review cannot start: the master is off or the task is not eligible. The message is the reason.</summary>
@@ -135,7 +180,7 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
         PoolSettingsResolver.Resolve(config, state.Override(), state.AutopilotMode()).MasterEnabled.Value;
 
     /// <summary>Reviews all eligible questions, or the one of <paramref name="id"/>. <paramref name="token"/> is a claim a web start made.</summary>
-    public async Task<MasterReviewResult> RunAsync(string? id, string? token, Action<MasterReviewLine>? report, CancellationToken ct)
+    public async Task<MasterReviewResult> RunAsync(string? id, string? token, Action<MasterReviewLine>? report, CancellationToken ct, bool arrivals = false)
     {
         var state = options.State ?? throw new InvalidOperationException("The review needs the pool state.");
         var clock = options.Clock;
@@ -146,7 +191,7 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
         }
 
         var entries = await list(ct).ConfigureAwait(false);
-        var known = scope(entries);
+        var known = scope(entries).ForMode(config, state, options.IsProcessAlive, clock.GetUtcNow());
         IReadOnlyList<WorkItemListEntry> candidates;
         if (id is not null)
         {
@@ -156,7 +201,7 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
         }
         else
         {
-            candidates = MasterReviewEligibility.Eligible(entries, known);
+            candidates = arrivals ? MasterArrival.New(entries, known, state, clock.GetUtcNow()) : MasterReviewEligibility.Eligible(entries, known);
         }
 
         var store = state.Review(options.IsProcessAlive);
@@ -208,19 +253,43 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
                 store.Progress(token, index, taskId, clock.GetUtcNow());
                 var now = clock.GetUtcNow();
                 var question = await tasks.TriageStateAsync(taskId, ct).ConfigureAwait(false);
-                if (question.State != PoolTriageState.NeedsHuman)
+                var person = known.ByRule && PersonTasks.HasLabel(item.Labels);
+                if (!person && question.State != PoolTriageState.NeedsHuman)
                 {
                     continue;
                 }
 
                 var info = await tasks.DescribeAsync(taskId, ct).ConfigureAwait(false);
                 var json = File.Exists(triage.JsonPath(taskId)) ? await File.ReadAllTextAsync(triage.JsonPath(taskId), ct).ConfigureAwait(false) : null;
+                if (known.ByRule && !person && question.AlreadyDone
+                    && await triage.LoadRecordAsync(taskId, ct).ConfigureAwait(false) is { Result.AlreadyDone: true } record)
+                {
+                    var done = await CloseDoneAsync(tasks, taskId, info, record.Result, config, limit, Reserve, ct).ConfigureAwait(false);
+                    if (done.Outcome == "answered")
+                    {
+                        store.ClearNote(taskId);
+                        answered++;
+                    }
+                    else
+                    {
+                        store.SetNote(taskId, done.Outcome, done.Text, clock.GetUtcNow());
+                        if (done.Outcome == MasterReviewOutcomes.LeftToYou)
+                        {
+                            store.AddDeferral(taskId, question.Detail, done.Rule ?? DeferRules.DoneCheck, clock.GetUtcNow());
+                            left++;
+                        }
+                    }
+
+                    Add(new MasterReviewLine(taskId, done.Outcome, done.Text));
+                    continue;
+                }
+
                 MasterAnswering.AnswerVerdict verdict;
                 try
                 {
-                    var parsed = TriageQuestion.Resolve(question.Detail, question.Options, question.Recommended);
-                    verdict = await answering.AnswerAsync(taskId, info, question.Detail, parsed.Options, parsed.Recommended is { } zero ? zero + 1 : null, master, config,
-                        Reserve, decisions, limit, tasks, ct, new ReviewAnswer(json)).ConfigureAwait(false);
+                    var (asked, choices, recommended) = Ask(question, person);
+                    verdict = await answering.AnswerAsync(taskId, info, asked, choices, recommended, master, config,
+                        Reserve, decisions, limit, tasks, ct, new ReviewAnswer(json, person)).ConfigureAwait(false);
                 }
                 catch (InvalidOperationException ex)
                 {
@@ -261,6 +330,10 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
 
                 answered++;
                 store.ClearNote(taskId);
+                if (person)
+                {
+                    await tasks.RemovePersonLabelAsync(taskId, ct).ConfigureAwait(false);
+                }
                 var made = decisions.LastOrDefault(d => d.WorkItemId == taskId);
                 Add(new MasterReviewLine(taskId, "answered", made?.Answer ?? "(answered)"));
                 if (Reserve(taskId, "triage") is { } budget)
@@ -299,6 +372,80 @@ public sealed class PoolMasterReview(PoolRunOptions options, Func<CancellationTo
             store.End(token, Summary(answered, left, held, "the review stopped on an error"), clock.GetUtcNow());
             throw;
         }
+    }
+
+    public const string PersonQuestion = "This task is labelled person: it was set aside for a person. Decide it if it is an ordinary design choice; "
+        + "leave it to a person if it needs a person's own hands, accounts or one of your rules.";
+
+    public const string PersonDecide = "Decide the choice and let the agents build it.";
+
+    public const string PersonLeave = "Leave it to a person: only a person can do this.";
+
+    // The question, its options and the 1-based recommended one. A person task keeps triage's question when it has one.
+    private static (string Question, IReadOnlyList<string> Options, int? Recommended) Ask(PoolTriage triaged, bool person)
+    {
+        if (triaged.State != PoolTriageState.NeedsHuman)
+        {
+            return (PersonQuestion, [PersonDecide, PersonLeave], null);
+        }
+
+        var parsed = TriageQuestion.Resolve(triaged.Detail, triaged.Options, triaged.Recommended);
+        var recommended = parsed.Recommended is { } zero ? zero + 1 : (int?)null;
+        if (!person)
+        {
+            return (triaged.Detail, parsed.Options, recommended);
+        }
+
+        IReadOnlyList<string> options = parsed.Options.Count > 0 ? [.. parsed.Options, PersonLeave] : [PersonDecide, PersonLeave];
+        return ($"{PersonQuestion}\n{triaged.Detail}", options, recommended);
+    }
+
+    // "Already done" (ADR 0207): closed when the cited commit is on the base and the cited tests exist; else triaged again,
+    // once, and after that left to a person.
+    private async Task<(string Outcome, string Text, string? Rule)> CloseDoneAsync(IPoolTasks tasks, string id, PoolTaskInfo? info, TriageResult said,
+        PoolConfig config, PoolDecisionLimit limit, Func<string?, string, string?> reserve, CancellationToken ct)
+    {
+        var state = options.State!;
+        if (AlreadyDoneClose.HeldFor(info, options.RiskPaths?.Invoke() ?? []) is { } held)
+        {
+            return (MasterReviewOutcomes.LeftToYou, held, DeferRules.Security);
+        }
+
+        var cited = await tasks.CheckCitedWorkAsync(said.Reason, ct).ConfigureAwait(false);
+        if (cited is { Holds: true })
+        {
+            if (!limit.TryReserve())
+            {
+                return (MasterReviewOutcomes.Held, limit.WaitText(), null);
+            }
+
+            var now = options.Clock.GetUtcNow();
+            var title = info?.Title ?? id;
+            var (decision, why) = await AlreadyDoneClose.TryCloseAsync(state, tasks, options.RiskPaths?.Invoke() ?? [], options.Clock,
+                new ParkedTask(id, null, said.Reason, now), new DoneQuestion(id, title, info?.Body ?? string.Empty, said.Reason, []), new DoneProof(true, cited.Lines), ct).ConfigureAwait(false);
+            if (decision is null)
+            {
+                limit.Unused();
+                return (MasterReviewOutcomes.LeftToYou, why ?? "The task could not be closed.", DeferRules.DoneCheck);
+            }
+
+            limit.Made(id);
+            return ("answered", AlreadyDoneClose.ClosedAnswer, null);
+        }
+
+        var missing = cited is null ? "The cited work cannot be checked here." : string.Join(' ', cited.Lines);
+        if (cited is null || state.Review().Notes().Any(n => n.WorkItemId == id && n.Outcome == MasterReviewOutcomes.Rechecked))
+        {
+            return (MasterReviewOutcomes.LeftToYou, $"Already done could not be checked: {missing}", DeferRules.DoneCheck);
+        }
+
+        if (reserve(id, "triage") is { } budget)
+        {
+            return (MasterReviewOutcomes.NotRun, budget, null);
+        }
+
+        await tasks.RetriageAsync(id, ct).ConfigureAwait(false);
+        return (MasterReviewOutcomes.Rechecked, $"Triaged again: {missing}", null);
     }
 
     /// <summary>The sentence the page shows: parts with 0 are left out.</summary>

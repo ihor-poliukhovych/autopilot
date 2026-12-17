@@ -160,7 +160,8 @@ public sealed partial class TaskOperations
     {
         var triaging = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Triage).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
         return MasterReviewScope.Create(entries, store, scope.LocalTasks, new QuestionDismissals(scope.Workspace, scope.Project.Key),
-            new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains);
+            new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains)
+            .ForMode(scope.Settings.Read().Config.Pool, store, options.IsProcessAlive, DateTimeOffset.UtcNow);
     }
 
     /// <summary>The progress of the review of this project, for the Inbox: running or last result, and whether the master is on.</summary>
@@ -177,7 +178,7 @@ public sealed partial class TaskOperations
     /// process and returns how many questions it will look at. 400 when the master is off or nothing is eligible; 409 while
     /// a review of this project runs, started here or from the command line.
     /// </summary>
-    public async Task<object> StartMasterReviewAsync(ProjectScope scope, string? id, CancellationToken ct)
+    public async Task<object> StartMasterReviewAsync(ProjectScope scope, string? id, CancellationToken ct, bool arrivals = false)
     {
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
         if (!PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store))
@@ -200,7 +201,7 @@ public sealed partial class TaskOperations
         }
         else
         {
-            eligible = MasterReviewEligibility.Eligible(entries, known);
+            eligible = arrivals ? MasterArrival.New(entries, known, store, DateTimeOffset.UtcNow) : MasterReviewEligibility.Eligible(entries, known);
             if (eligible.Count == 0)
             {
                 throw new ArgumentException("No question of the Inbox can be reviewed by the master outside the pool.");
@@ -221,6 +222,11 @@ public sealed partial class TaskOperations
                 args.AddRange(["--id", id]);
             }
 
+            if (arrivals)
+            {
+                args.Add("--arrivals");
+            }
+
             store.Review().SetPid(token, options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -230,6 +236,86 @@ public sealed partial class TaskOperations
         }
 
         return new { total = eligible.Count };
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _arrivals = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Autopilot mode: starts a review when the Inbox holds a question the master has not looked at (ADR 0207). Nothing when
+    /// the mode or the master is off, a review or a pool pause stands, or a limit leaves no room. True when one started.
+    /// </summary>
+    public async Task<bool> ReviewArrivalsAsync(ProjectScope scope, CancellationToken ct)
+    {
+        if (scope.LocalTasks is null)
+        {
+            return false;
+        }
+
+        var config = scope.Settings.Read().Config.Pool;
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var now = DateTimeOffset.UtcNow;
+        if (!IntakePoolReview.Active(config, store) || !PoolMasterReview.MasterOn(config, store)
+            || store.Review(options.IsProcessAlive).Current() is { Running: true }
+            || store.CurrentPause() is { } pause && (PoolStateStore.IsPersonPause(pause) || pause.RetryAt is not { } until || until > now)
+            || config.Budget.MaxAgentRuns is { } max && store.AgentRunsInLastDay(now) >= max)
+        {
+            return false;
+        }
+
+        var limit = new PoolDecisionLimit(() => config.Master, store, TimeProvider.System);
+        if (!limit.TryReserve())
+        {
+            return false;
+        }
+
+        limit.Unused();
+        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        // A review that died before it left a note must not be started again every minute for the same questions.
+        var fresh = MasterArrival.New(entries, ReviewScope(scope, entries, store), store, now)
+            .Select(e => $"{scope.Project.Key}|{e.Id}|{e.Triage?.TriagedAt:O}")
+            .Where(k => !_arrivals.TryGetValue(k, out var tried) || now - tried >= MasterArrival.RetryAfter)
+            .ToList();
+        if (fresh.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var arrival in fresh)
+        {
+            _arrivals[arrival] = now;
+        }
+
+        await StartMasterReviewAsync(scope, null, ct, arrivals: true).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Autopilot mode: per week (from Monday), how many questions the master answered and how many it left to you, by
+    /// reason category. The last <c>8</c> weeks that have any; empty with the mode off.
+    /// </summary>
+    public object MasterWeekly(ProjectScope scope)
+    {
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!IntakePoolReview.Active(scope.Settings.Read().Config.Pool, store))
+        {
+            return Array.Empty<MasterWeek>();
+        }
+
+        static DateOnly Week(DateTimeOffset at)
+        {
+            var day = DateOnly.FromDateTime(at.ToLocalTime().DateTime);
+            return day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+        }
+
+        var since = DateTimeOffset.UtcNow.AddDays(-56);
+        var answered = store.Decisions(1000)
+            .Where(d => d.RevertedAt is null && d.CreatedAt >= since && d.Kind is DecisionKinds.Answer or DecisionKinds.AlreadyDone or DecisionKinds.PersonTask)
+            .Select(d => Week(d.CreatedAt)).ToList();
+        var left = store.Review().Deferrals(since).Select(d => (Week: Week(d.At), d.Category)).ToList();
+        return answered.Concat(left.Select(l => l.Week)).Distinct().OrderDescending()
+            .Select(w => new MasterWeek(w.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), answered.Count(a => a == w),
+                left.Where(l => l.Week == w).GroupBy(l => l.Category, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal)))
+            .ToArray();
     }
 
     /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
@@ -278,10 +364,25 @@ public sealed partial class TaskOperations
     public async Task<IReadOnlyList<InboxItem>> InboxForYouAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var reviewScope = ReviewScope(scope, items, store);
+        var notes = store.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
         return [.. items
             .Where(i => PersonTasks.HasLabel(i.Labels) && ReleaseCatalog.Matches(release, i.Release))
-            .Select(i => new InboxItem(InboxKinds.ForYou, i.Id, i.Title, scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : DateTimeOffset.UtcNow, null, null))
+            .Select(i => ForYou(scope, i, reviewScope, notes))
             .OrderBy(i => i.CreatedAt)];
+    }
+
+    // In Autopilot mode the master reviews these too: the item says so, and why it was left to you.
+    private static InboxItem ForYou(ProjectScope scope, WorkItemListEntry i, MasterReviewScope reviewScope, IReadOnlyDictionary<string, MasterReviewNote> notes)
+    {
+        var at = scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : DateTimeOffset.UtcNow;
+        var item = new InboxItem(InboxKinds.ForYou, i.Id, i.Title, at, null, null);
+        return !reviewScope.ByRule ? item : item with
+        {
+            MasterReviewEligible = MasterReviewEligibility.Refusal(i, reviewScope) is null,
+            MasterReview = notes.TryGetValue(i.Id, out var note) ? new MasterReviewNoteView(note.Outcome, note.Reason, note.At) : null,
+        };
     }
 
     /// <summary>The signal items of the Inbox, newest first, in the selected release (see <see cref="SignalItems"/>).</summary>
