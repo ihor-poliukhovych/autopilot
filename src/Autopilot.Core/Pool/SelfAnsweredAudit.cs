@@ -51,6 +51,16 @@ public static class SelfAnsweredAudit
             return AlreadyDoneClose.Undo(state, tasks, decision, author, at);
         }
 
+        if (decision.Kind == DecisionKinds.PersonTask)
+        {
+            if (tasks is not null && LocalTaskService.TryParseNumber(decision.WorkItemId, out var labelled) && tasks.Get(labelled) is not null)
+            {
+                tasks.ChangeLabels(labelled, [PersonTasks.Label], null);
+            }
+
+            return UndoOutsidePool(state, tasks, decision, author, at, triage);
+        }
+
         if (decision.Kind == DecisionKinds.DependsOn)
         {
             return DependencyLinks.Undo(state, tasks, decision, at);

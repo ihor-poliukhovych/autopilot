@@ -8,7 +8,8 @@ namespace Autopilot.Core.Pool;
 /// <summary>A question a task is waiting on. <see cref="Question"/> is the triage's reason, with its options and recommendation if it has any.</summary>
 /// <param name="Options">Triage's options in order; the master answers by the number (1-based) of one of them. Null or empty when triage listed none.</param>
 /// <param name="Recommended">The 1-based number of the option triage recommends (the safe default); null when none.</param>
-public sealed record MasterQuestion(string WorkItemId, string Title, string TaskText, string Question, IReadOnlyList<string>? Options = null, int? Recommended = null);
+/// <param name="ByRule">Autopilot mode: the master defers only by the rules of <see cref="DeferRules"/> (ADR 0207).</param>
+public sealed record MasterQuestion(string WorkItemId, string Title, string TaskText, string Question, IReadOnlyList<string>? Options = null, int? Recommended = null, bool ByRule = false);
 
 /// <summary>
 /// What the master said about a question. The pool checks it in code (see <see cref="MasterGuard"/>):
@@ -16,7 +17,10 @@ public sealed record MasterQuestion(string WorkItemId, string Title, string Task
 /// </summary>
 /// <param name="Failure">The error of the master run when it could not run at all (for example a usage limit); null otherwise.</param>
 /// <param name="NoAnswer">True when the master run failed or gave no structured answer (task 745): the pool asks again after a pause.</param>
-public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible, string? Failure = null, bool NoAnswer = false);
+/// <param name="Rule">By-rule questions only: the rule of <see cref="DeferRules"/> the master defers by, or null or <c>none</c>.</param>
+/// <param name="Adr">By-rule questions only: the answer sets an internal contract that the change records in an ADR.</param>
+public sealed record MasterAnswer(bool Decide, int? Option, string Answer, string Reason, string Category, bool Reversible, string? Failure = null, bool NoAnswer = false,
+    string? Rule = null, bool Adr = false);
 
 public enum FailureKind
 {
@@ -197,6 +201,38 @@ public static class MasterGuard
         return null;
     }
 
+    /// <summary>
+    /// The guard of Autopilot mode (ADR 0207): the question stays with a person only by a rule. A master that says no but names
+    /// no rule, and picked a listed option, is taken at its option. <c>Used</c> is the answer to write when <c>Park</c> is null.
+    /// </summary>
+    public static (string? Park, string? Rule, MasterAnswer Used) ByRule(MasterAnswer answer, IReadOnlyList<string> alwaysAsk, IReadOnlyList<string> options)
+    {
+        var rule = string.IsNullOrWhiteSpace(answer.Rule) || answer.Rule == DeferRules.None ? null : answer.Rule;
+        var listed = answer.Option is { } n && n >= 1 && n <= options.Count;
+        if (alwaysAsk.Contains(answer.Category, StringComparer.OrdinalIgnoreCase))
+        {
+            return ($"The pool master says the question is about {answer.Category}, which is always left to a person.", DeferRules.AlwaysAsk, answer);
+        }
+
+        if (rule is not null)
+        {
+            return ($"The pool master left it to a person ({rule}): {answer.Reason}", rule, answer);
+        }
+
+        if (options.Count > 0 ? !listed : !answer.Decide || string.IsNullOrWhiteSpace(answer.Answer))
+        {
+            return ($"The pool master did not decide: {answer.Reason}", DeferRules.Ambiguous, answer);
+        }
+
+        if (!answer.Reversible && !answer.Adr)
+        {
+            return ("The pool master called the answer irreversible, so a person decides.", DeferRules.Irreversible, answer);
+        }
+
+        var reason = answer.Adr ? answer.Reason.Trim() + " The change records this contract in a new ADR in docs/adr." : answer.Reason;
+        return (null, null, answer with { Decide = true, Reason = reason });
+    }
+
     /// <summary>The text written into the task: <c>Answer: option N (pool master)</c> with the reason.</summary>
     public static string AnswerLine(MasterAnswer answer, string reason, IReadOnlyList<string>? options = null)
     {
@@ -313,6 +349,39 @@ public sealed class ClaudePoolMaster(
            "reason":{"type":"string","description":"why this answer, in one or two sentences"},
            "category":{"type":"string","enum":["secrets","stored-data","contracts","paid","settings","rules","other"]},
            "reversible":{"type":"boolean","description":"true when the answer can be changed later without harm"}}}
+        """;
+
+    private const string ByRuleSchema = """
+        {"type":"object","additionalProperties":false,
+         "required":["decide","option","answer","reason","category","reversible","rule","adr"],
+         "properties":{
+           "decide":{"type":"boolean","description":"false only when one of the rules applies"},
+           "option":{"type":["integer","null"],"description":"number of the chosen option, when the question lists options"},
+           "answer":{"type":"string","description":"the answer in one or two sentences"},
+           "reason":{"type":"string","description":"why this answer, in one or two sentences"},
+           "category":{"type":"string","enum":["secrets","stored-data","contracts","paid","settings","rules","other"]},
+           "reversible":{"type":"boolean","description":"true when the answer can be changed later without harm"},
+           "rule":{"type":"string","enum":["none","security","money","outside-write","proposed-adr","ambiguous"],"description":"the rule that leaves the question to a person; none when you decide"},
+           "adr":{"type":"boolean","description":"true when the answer sets an internal contract that the change must record in an ADR"}}}
+        """;
+
+    internal const string ByRulePrompt = """
+        You are the pool master of Autopilot. Nobody is watching. A task waits on a question. Decide it: choose the answer
+        that is safest and easiest to undo, using the project rules and the task text. If the question lists options and a
+        recommendation, prefer the recommendation unless it breaks a rule, and answer by setting option to the number of one
+        listed option.
+        A question that says a person must decide or approve is not a reason to leave it. Neither is a label such as idea.
+        Leave a question to a person (decide false) only by one of these rules, and name it in "rule":
+        - security: security, authentication, secrets, or loosening a check of the merge gate, a risk path or a protected path.
+        - money: money, billing, accounts or access for a person or a service.
+        - outside-write: a write to an outside service that the project has not allowed.
+        - proposed-adr: a proposed (not accepted) ADR says that a person must accept it.
+        - ambiguous: it is really unclear what the owner wants, and the task text and the project rules do not settle it.
+        Otherwise set rule to "none". Classify the question into one category; use "other" unless the decision itself is about
+        one of them. "contracts" is a public API or file format that others depend on. An internal contract (a command line
+        option, a file format, a config key) is "other": decide it and set adr to true, so the change records it in an ADR.
+        Set reversible to false when the answer cannot be undone cheaply, such as deleting data.
+        Never invent facts about secrets, money, stored data or public contracts.
         """;
 
     private const string FailureSchema = """
@@ -628,7 +697,8 @@ public sealed class ClaudePoolMaster(
             .AppendLine()
             .AppendLine("Project rules:").AppendLine(string.IsNullOrWhiteSpace(rules) ? "(none given)" : rules)
             .ToString();
-        var (result, error) = await RunAsync(AnswerPrompt, prompt, AnswerSchema, "answer-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
+        var (result, error) = await RunAsync(question.ByRule ? ByRulePrompt : AnswerPrompt, prompt, question.ByRule ? ByRuleSchema : AnswerSchema,
+            "answer-" + question.WorkItemId, question.WorkItemId, ct).ConfigureAwait(false);
         if (result is not { } json)
         {
             return new MasterAnswer(false, null, string.Empty, NoAnswerReason, PoolCategories.Other, false, error, NoAnswer: true);
@@ -640,7 +710,9 @@ public sealed class ClaudePoolMaster(
             Text(json, "answer"),
             Text(json, "reason"),
             Text(json, "category") is { Length: > 0 } category ? category : PoolCategories.Other,
-            Bool(json, "reversible"));
+            Bool(json, "reversible"),
+            Rule: NullIfEmpty(Text(json, "rule")),
+            Adr: Bool(json, "adr"));
     }
 
     public async Task<FailureVerdict> ClassifyFailureAsync(FailureInfo failure, CancellationToken ct)

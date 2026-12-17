@@ -26,7 +26,8 @@ public static class PromptLibrary
         TaskBranchWork? branchWork = null,
         GatedText? gated = null,
         IReadOnlyList<string>? localAnswers = null,
-        IReadOnlyList<string>? writablePaths = null)
+        IReadOnlyList<string>? writablePaths = null,
+        IReadOnlyList<string>? autopilotBaseCommits = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
@@ -56,8 +57,35 @@ public static class PromptLibrary
             text.AppendLine(GatedTextSection(gated));
         }
 
+        if (autopilotBaseCommits is not null)
+        {
+            AppendAutopilotMode(text, autopilotBaseCommits);
+        }
+
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
+    }
+
+    // Autopilot mode (ADR 0207): the master reads the question, so triage does not tell it to defer, and an "already done"
+    // claim names what code can check.
+    private static void AppendAutopilotMode(StringBuilder text, IReadOnlyList<string> baseCommits)
+    {
+        text.AppendLine("## Autopilot mode");
+        text.AppendLine();
+        text.AppendLine("A master agent answers the question of a `needs-human` item. Do not write in the reason or the options that a person must decide or approve. Write it only when the decision is about security, secrets or loosening a check of the merge gate; money, accounts or access; a write to an outside service the project has not allowed; a proposed ADR that asks for a person; or when it is really unclear what the owner wants. Otherwise just ask the question.");
+        text.AppendLine();
+        text.AppendLine("When `alreadyDone` is true, cite in the reason the hash of each commit on the base branch that did the work, and the test files or test class names that prove it.");
+        if (baseCommits.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine("Recent commits of the base branch:");
+            foreach (var commit in baseCommits)
+            {
+                text.AppendLine("- " + commit);
+            }
+        }
+
+        text.AppendLine();
     }
 
     /// <summary>The prompt of the investigation of a work item that is a question (ADR 0133).</summary>

@@ -95,6 +95,12 @@ public interface IPoolTasks
     /// <summary>Reads the stored triage of the task without running an agent. Missing when there is none for the current text.</summary>
     Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct);
 
+    /// <summary>Checks the commit and tests an "already done" reason cites against the base branch. Null when the source cannot.</summary>
+    Task<CitedWork?> CheckCitedWorkAsync(string reason, CancellationToken ct) => Task.FromResult<CitedWork?>(null);
+
+    /// <summary>Takes the <c>person</c> label off a task the master decided. A source that cannot does nothing.</summary>
+    Task RemovePersonLabelAsync(string workItemId, CancellationToken ct) => Task.CompletedTask;
+
     /// <summary>Appends text (an answer, notes for a retry) to the task so the next triage and implement see it.</summary>
     Task AnswerAsync(string workItemId, string text, CancellationToken ct);
 

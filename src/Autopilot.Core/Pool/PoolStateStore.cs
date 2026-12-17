@@ -32,6 +32,9 @@ public static class DecisionKinds
 
     /// <summary>The master closed a task whose work is already in the base branch, with the proof (see <see cref="AlreadyDoneClose"/>).</summary>
     public const string AlreadyDone = "already-done";
+
+    /// <summary>The master decided the design choice of a task labelled <c>person</c> and took the label off (ADR 0207).</summary>
+    public const string PersonTask = "person-task";
 }
 
 /// <summary>One thing the pool master decided: the task, the question, the answer and why.</summary>
@@ -171,6 +174,8 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
 
     private const string AlreadyDoneMarker = "@already-done";
 
+    private const string PersonTaskMarker = "@person-task";
+
     public PoolDecision AddDecision(string workItemId, string kind, string question, string answer, string reason, string? category, DateTimeOffset at, bool selfAnsweredForHuman = false,
         string? chosenOption = null, IReadOnlyList<string>? options = null, long? carriedFrom = null, bool outsidePool = false)
     {
@@ -184,6 +189,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             DecisionKinds.DependsOn => DependsOnMarker,
             DecisionKinds.IntakeEntry => IntakeEntryMarker,
             DecisionKinds.AlreadyDone => AlreadyDoneMarker,
+            DecisionKinds.PersonTask => PersonTaskMarker,
             _ => null,
         };
         var newId = InWriteTransaction(connection =>
@@ -250,6 +256,7 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
             DependsOnMarker => DecisionKinds.DependsOn,
             IntakeEntryMarker => DecisionKinds.IntakeEntry,
             AlreadyDoneMarker => DecisionKinds.AlreadyDone,
+            PersonTaskMarker => DecisionKinds.PersonTask,
             _ => null,
         };
         return new(r.GetInt64(0), r.GetString(1), kind ?? r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), kind is not null ? null : category,
