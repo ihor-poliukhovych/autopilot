@@ -151,7 +151,7 @@ public sealed class DependencyCascadeTests : IDisposable
                 return false;
             }
 
-            Thread.Sleep(20);
+            Thread.Sleep(20); // pause-allowed: polls a row the running pool writes from another thread
         }
 
         return true;
