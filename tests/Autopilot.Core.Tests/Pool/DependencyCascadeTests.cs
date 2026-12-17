@@ -100,6 +100,64 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_dependent_parked_and_unparked_during_the_run_gets_its_waiting_row_again()
+    {
+        // Issue 712: 2 waits for 1 (row "waiting"), 1 fails and 2 is parked (row cleared). A person answers 1, adds it again and
+        // unparks 2: its wait text is the same as before the park, and it still needs a row.
+        _config = new PoolConfig { Unattended = false, Concurrency = 3 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("9");
+        var firstRun = true;
+        var rowBack = false;
+
+        await RunAsync(id =>
+        {
+            if (id == "9")
+            {
+                WaitUntil(() => _state.Parked().Any(p => p.WorkItemId == "2"));
+                _state.Unpark("1");
+                _pool.Add("1");
+                _state.Unpark("2");
+                _pool.Add("2");
+                return Result(id, ImplementOutcome.Published);
+            }
+
+            if (firstRun)
+            {
+                firstRun = false;
+                WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+                return Result(id, ImplementOutcome.Rejected, "gate said no");
+            }
+
+            if (id == "1")
+            {
+                rowBack = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("task 1", StringComparison.Ordinal)));
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowBack);
+    }
+
+    private static bool WaitUntil(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(5);
+        while (!condition())
+        {
+            if (DateTime.UtcNow > until)
+            {
+                return false;
+            }
+
+            Thread.Sleep(20);
+        }
+
+        return true;
+    }
+
+    [Fact]
     public async Task A_dependency_parked_in_an_earlier_run_does_not_count_as_done()
     {
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
