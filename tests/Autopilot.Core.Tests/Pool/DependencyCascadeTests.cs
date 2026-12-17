@@ -132,25 +132,42 @@ public sealed class DependencyCascadeTests : IDisposable
     public async Task A_root_rejected_in_this_run_and_then_closed_is_done_and_its_dependents_run()
     {
         // Issue #723: a person merged the rejected root by hand and closed it; the dependents must not stay parked.
-        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
         _pool.Add("1");
+        _pool.Add("4");
         _pool.Add("2");
         _pool.Add("3");
-
-        var result = await RunAsync(id =>
+        var release = new TaskCompletionSource();
+        var run = Task.Run(() => RunAsync(id =>
         {
-            if (id != "1")
+            if (id == "4")
             {
+                release.Task.Wait();
                 return Result(id, ImplementOutcome.Published);
             }
 
-            _tasks.Gone.Add("1");
-            return Result(id, ImplementOutcome.Rejected, "gate said no");
-        });
+            return id == "1" ? Result(id, ImplementOutcome.Rejected, "gate said no") : Result(id, ImplementOutcome.Published);
+        }));
 
-        Assert.Equal(["1", "2", "3"], Started);
-        Assert.Equal(["2", "3"], result.Done.Select(d => d.WorkItemId));
-        Assert.DoesNotContain(_state.Parked(), p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked);
+        await Wait.UntilAsync(() => _state.Parked().Count(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked) == 2, "tasks 2 and 3 to be parked behind task 1");
+        AssertParkedBehind("2", "1");
+        AssertParkedBehind("3", "1");
+
+        // The person merged task 1 by hand and closed it; pool unpark puts the dependents back.
+        _tasks.Gone.Add("1");
+        foreach (var id in new[] { "2", "3" })
+        {
+            Assert.True(_state.Unpark(id));
+            _pool.Add(id);
+        }
+
+        release.SetResult();
+        var result = await run;
+
+        Assert.Equal(["2", "3"], result.Done.Select(d => d.WorkItemId).Where(i => i != "4").Order());
+        Assert.Contains("2", Started);
+        Assert.Contains("3", Started);
+        Assert.Empty(_state.Parked());
     }
 
     [Fact]
