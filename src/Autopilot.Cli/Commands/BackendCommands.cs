@@ -228,8 +228,8 @@ public static class BackendCommands
                 throw new UsageException("--limit must be greater than 0.");
             }
 
-            var target = options.Resolve(parse);
-            target.RequireRegistered();
+            var resuming = parse.GetValue(extra.ResumeLimit);
+            var target = NightJobFailureFile.Open(options, parse, resuming ? ScheduleFailureMarkers.ResumeJob : ScheduleFailureMarkers.PoolJob, parse.GetValue(extra.Scheduled) || resuming);
             return await PoolUnattendedCommands.RunPoolAsync(target, runContext, extra, max, parse.GetValue(extra.Unattended), parse.GetValue(extra.Until),
                 parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), parse.GetValue(extra.LinkTasks), parse.GetValue(extra.StartedBy), ct).ConfigureAwait(false);
         });
@@ -419,7 +419,7 @@ public static class BackendCommands
         var catchUp = new Command("catch-up", "Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed.");
         catchUp.SetAction(async (parse, ct) =>
         {
-            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var (project, workspace) = NightJobFailureFile.Open(options, parse, ScheduleFailureMarkers.CatchUpJob, true).RequireRegistered();
             var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
             var missed = await service.MissedAsync(ct).ConfigureAwait(false);
             if (missed is null)
