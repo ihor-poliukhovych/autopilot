@@ -32,7 +32,13 @@ public sealed class AutopilotModeOperations(WebUiOptions options)
             stayHuman = [.. (enabled ? Autopilot.Core.Config.PoolCategories.AutopilotStayHuman : Autopilot.Core.Config.PoolCategories.DefaultStayHuman)];
         }
 
-        return new AutopilotModeView(enabled, source, stayHuman);
+        // The list that applies once the mode is on: the switch-on confirmation shows this one.
+        var whenOn = configs.Count == 0
+            ? [.. Autopilot.Core.Config.PoolCategories.AutopilotStayHuman]
+            : configs.SelectMany(c => Autopilot.Core.Config.PoolCategories.EffectiveStayHuman(c.Pool.Master, true))
+                .Distinct(StringComparer.Ordinal).ToList();
+
+        return new AutopilotModeView(enabled, source, stayHuman, whenOn);
     }
 
     /// <summary>

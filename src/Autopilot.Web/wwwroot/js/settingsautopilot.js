@@ -13,7 +13,8 @@ onSwitchedOn(() => { try { warp(); } catch { /* the animation is decoration; the
 const listeners = new Set();
 let current = { enabled: false, stayHuman: ['secrets', 'stored-data', 'contracts', 'paid', 'settings', 'rules'] };
 function publish(view) {
-  current = { enabled: !!view.enabled, stayHuman: view.stayHuman || current.stayHuman };
+  current = { enabled: !!view.enabled, stayHuman: view.stayHuman || current.stayHuman,
+    stayHumanWhenOn: view.stayHumanWhenOn || view.stayHuman || current.stayHumanWhenOn };
   for (const fn of [...listeners]) {
     // An element that was on the page and was removed (the page was redrawn) stops listening.
     if (fn.el.isConnected) fn.attached = true;
@@ -38,7 +39,7 @@ const STAY_LABELS = { secrets: 'Secrets, passwords and keys', paid: 'Anything th
   'stored-data': 'Stored data', contracts: 'Contracts other code relies on', settings: 'Settings', rules: 'Rules' };
 
 /** The confirmation. Resolves true after one click on the confirm button; Cancel and Esc resolve false. */
-export function confirmAutopilot(stayHuman = current.stayHuman) {
+export function confirmAutopilot(stayHuman = current.stayHumanWhenOn || current.stayHuman) {
   const dialog = document.getElementById('dialog');
   return new Promise(resolve => {
     let settled = false;
