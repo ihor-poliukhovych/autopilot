@@ -76,6 +76,28 @@ public sealed partial class AutopilotPipeline
     /// <summary>What a run of a role changes: the second opinion reuses the reviewer's role but has its own model, prompt, schema and read-only tools.</summary>
     private sealed record AgentOverrides(string Name, string Model, string SystemPrompt, string OutputSchema, RoleConfig RoleConfig);
 
+    private static RoleConfig WithCommands(RoleConfig roleConfig, IEnumerable<string> commands) =>
+        roleConfig with { AllowedCommands = roleConfig.AllowedCommands.Concat(commands).Distinct(StringComparer.Ordinal).ToList() };
+
+    /// <summary>The full list of commands the implementer may run, built the same way for its run and for triage.</summary>
+    private IReadOnlyList<string> ImplementerCommands()
+    {
+        var roleConfig = _config.Roles.For(AgentRole.Implementer);
+        var hasBash = roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal);
+        if (hasBash)
+        {
+            roleConfig = WithCommands(roleConfig, Policy.ToolPolicyEvaluator.ReadOnlyGitCommands);
+        }
+
+        roleConfig = WithCommands(roleConfig, ConfiguredCommands(_config));
+        if (hasBash && options.AdrNumbers is { } numbers)
+        {
+            roleConfig = WithCommands(roleConfig, numbers.Commands);
+        }
+
+        return roleConfig.AllowedCommands;
+    }
+
     private async Task<AgentRunResult> RunAgentOnceAsync(
         string id, AgentRole role, string workingDirectory, string prompt, IReadOnlyList<string> writablePaths, CancellationToken ct,
         string? recordAs, int? round, Func<Task<string?>>? postCheck, string? sessionId, bool resumeSession, IReadOnlyList<WorkItemImage>? images,
@@ -127,10 +149,7 @@ public sealed partial class AutopilotPipeline
         // Every role that has the shell may read the history: the read-only git commands are always allowed.
         if (overrides is null && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
         {
-            roleConfig = roleConfig with
-            {
-                AllowedCommands = roleConfig.AllowedCommands.Concat(Policy.ToolPolicyEvaluator.ReadOnlyGitCommands).Distinct(StringComparer.Ordinal).ToList(),
-            };
+            roleConfig = WithCommands(roleConfig, Policy.ToolPolicyEvaluator.ReadOnlyGitCommands);
         }
 
         // The implementer and the reviewer may always run the project's own commands (setup, build, test), exactly as configured,
@@ -139,10 +158,7 @@ public sealed partial class AutopilotPipeline
         if (overrides is null && role is AgentRole.Implementer or AgentRole.RedTest or AgentRole.Reviewer)
         {
             configuredCommands = ConfiguredCommands(_config);
-            roleConfig = roleConfig with
-            {
-                AllowedCommands = roleConfig.AllowedCommands.Concat(configuredCommands).Distinct(StringComparer.Ordinal).ToList(),
-            };
+            roleConfig = WithCommands(roleConfig, configuredCommands);
         }
 
         var writesCode = overrides is null && role is AgentRole.Implementer or AgentRole.RedTest;
@@ -157,7 +173,7 @@ public sealed partial class AutopilotPipeline
         AgentEnvironment? environment = null;
         if (overrides is null && role == AgentRole.Implementer && options.AdrNumbers is { } numbers && roleConfig.AllowedTools.Contains("Bash", StringComparer.Ordinal))
         {
-            roleConfig = roleConfig with { AllowedCommands = roleConfig.AllowedCommands.Concat(numbers.Commands).Distinct(StringComparer.Ordinal).ToList() };
+            roleConfig = WithCommands(roleConfig, numbers.Commands);
             environment = numbers.Environment;
             prompt += numbers.PromptNote;
         }
