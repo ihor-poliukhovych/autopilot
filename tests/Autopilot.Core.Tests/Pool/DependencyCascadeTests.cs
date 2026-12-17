@@ -129,6 +129,31 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_root_rejected_in_this_run_and_then_closed_is_done_and_its_dependents_run()
+    {
+        // Issue #723: a person merged the rejected root by hand and closed it; the dependents must not stay parked.
+        _config = new PoolConfig { Unattended = false, Concurrency = 1 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+
+        var result = await RunAsync(id =>
+        {
+            if (id != "1")
+            {
+                return Result(id, ImplementOutcome.Published);
+            }
+
+            _tasks.Gone.Add("1");
+            return Result(id, ImplementOutcome.Rejected, "gate said no");
+        });
+
+        Assert.Equal(["1", "2", "3"], Started);
+        Assert.Equal(["2", "3"], result.Done.Select(d => d.WorkItemId));
+        Assert.DoesNotContain(_state.Parked(), p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked);
+    }
+
+    [Fact]
     public async Task A_closed_task_parked_behind_a_closed_root_does_not_park_its_dependent()
     {
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
