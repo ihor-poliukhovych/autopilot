@@ -431,13 +431,13 @@ public sealed partial class PoolOperations
 
     public bool Unpark(ProjectScope scope, string id)
     {
-        var removed = new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
-        if (removed)
+        var result = PoolUnpark.Run(scope.Workspace, scope.Project.Key, id);
+        if (result.WasParked && !result.Unparked && result.Blocked.Count > 0)
         {
-            scope.Pool.Add(id);
+            throw new Autopilot.Core.Workspace.WorkspaceException(result.Message(id));
         }
 
-        return removed;
+        return result.Unparked;
     }
 
     /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-069).</summary>
