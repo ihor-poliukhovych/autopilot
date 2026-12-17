@@ -1,5 +1,6 @@
 using Autopilot.Core;
 using Autopilot.Core.Config;
+using Autopilot.Core.PullRequests;
 
 namespace Autopilot.AzureDevOps;
 
@@ -82,6 +83,9 @@ public sealed class AzureDevOpsModule : IDisposable
 
     /// <summary>Pull requests (needs the "repository" setting). Cannot mark ready or complete.</summary>
     public IAzureDevOpsPullRequests PullRequests { get; }
+
+    /// <summary>The tracker-neutral pull request connector (ADR 0206) over <see cref="PullRequests"/>.</summary>
+    public IPullRequestConnector PullRequestConnector => new AzureDevOpsPullRequestConnector(PullRequests);
 
     /// <summary>Connection checks for doctor and for a setup wizard.</summary>
     public IAzureDevOpsConnectionChecker Checks { get; }

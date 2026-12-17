@@ -238,6 +238,20 @@ public sealed partial class AzureDevOpsClient
         return doc.RootElement.TryGetProperty("id", out var id) && id.TryGetInt32(out var value) ? value : 0;
     }
 
+    /// <summary>Opens one comment thread under a pull request, tied to no file. Returns the new thread id.</summary>
+    public async Task<int> CreateThreadAsync(string repositoryId, int pullRequestId, string content, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(repositoryId);
+        var body = Json(new
+        {
+            comments = new[] { new { parentCommentId = 0, content, commentType = 1 } },
+            status = 1,
+        });
+        var url = ProjectUrl($"_apis/git/repositories/{Uri.EscapeDataString(repositoryId)}/pullrequests/{Id(pullRequestId)}/threads");
+        using var doc = await SendJsonAsync($"comment on pull request {pullRequestId}", HttpMethod.Post, url, body, ct).ConfigureAwait(false);
+        return doc.RootElement.TryGetProperty("id", out var id) && id.TryGetInt32(out var value) ? value : 0;
+    }
+
     // ---------- Branches ----------
 
     /// <summary>Lists branches whose name starts with <paramref name="pattern"/> (all branches when empty).</summary>
