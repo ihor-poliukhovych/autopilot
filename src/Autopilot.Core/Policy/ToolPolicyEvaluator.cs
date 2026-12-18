@@ -122,8 +122,12 @@ public static class ToolPolicyEvaluator
     /// The web tools only reach public https pages: no other scheme, no credentials in the address, no port other than 443,
     /// no local or private host (loopback, link-local, private ranges, single-label and .local/.internal names).
     /// A name that resolves to a private address cannot be seen here; the roles that get these tools have no shell and no write access.
+    /// A scheduled prompt that was given WebFetch (ADR 0224) carries <paramref name="hosts"/>: the address must also be on one of
+    /// them or on a subdomain of one, and a private or local address is denied even when it is listed. The research role has no
+    /// list (null), so its rules are unchanged. A scheduled run has a shell, so a listed name that resolves to a private address
+    /// is not caught here either; the list is the person's own choice of public sites.
     /// </summary>
-    private static PolicyDecision EvaluateWeb(string tool, JsonElement input)
+    private static PolicyDecision EvaluateWeb(string tool, JsonElement input, IReadOnlyList<string>? hosts = null)
     {
         if (input.ValueKind != JsonValueKind.Object)
         {
@@ -169,7 +173,12 @@ public static class ToolPolicyEvaluator
         var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
         if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip))
         {
-            return IsPublicAddress(ip) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny("WebFetch must not reach a private or local address");
+            if (!IsPublicAddress(ip))
+            {
+                return PolicyDecision.Deny("WebFetch must not reach a private or local address");
+            }
+
+            return OnHostList(host, hosts) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny($"WebFetch host {host} is not on this schedule's host list");
         }
 
         if (!host.Contains('.', StringComparison.Ordinal)
@@ -180,8 +189,13 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny("WebFetch must not reach a local host name");
         }
 
-        return PolicyDecision.Allow("web fetch");
+        return OnHostList(host, hosts) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny($"WebFetch host {host} is not on this schedule's host list");
     }
+
+    /// <summary>True when there is no host list (null; an empty list allows nothing), or the host is a listed host or a subdomain of one.</summary>
+    private static bool OnHostList(string host, IReadOnlyList<string>? hosts) =>
+        hosts is null
+        || hosts.Any(h => host.Equals(h, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsPublicAddress(System.Net.IPAddress ip)
     {
@@ -253,7 +267,7 @@ public static class ToolPolicyEvaluator
 
         if (tool is "WebFetch" or "WebSearch")
         {
-            return EvaluateWeb(tool, call.ToolInput);
+            return EvaluateWeb(tool, call.ToolInput, policy.WebFetchHosts);
         }
 
         var input = call.ToolInput;

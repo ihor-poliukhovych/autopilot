@@ -99,6 +99,68 @@ public sealed class PromptScheduleTests : IDisposable
         Assert.Equal(agent.Requests[1].RoleConfig.AllowedCommands, ["git status", "git diff", "git log", "dotnet build", .. ScheduledPromptRunner.CliCommandsFor("demo")]);
     }
 
+    [Fact]
+    public async Task Web_tools_are_stored_with_the_schedule_and_only_a_schedule_with_them_gets_them()
+    {
+        var store = Store();
+        store.Add(Hello("web") with { McpServers = ["db"], WebFetch = true, WebSearch = true, WebHosts = [" WWW.SEC.gov ", "sec.gov", "www.sec.gov"] });
+        store.Add(Hello("search") with { WebSearch = true });
+        store.Add(Hello("plain"));
+        var agent = new FakeAgent((_, _) => Task.FromResult(Ok("done")));
+
+        var web = store.Get("web")!;
+        Assert.True(web.WebFetch);
+        Assert.True(web.WebSearch);
+        Assert.Equal(["www.sec.gov", "sec.gov"], web.WebHosts);
+        Assert.Equal(["db"], web.McpServers);
+        Assert.False(store.Get("plain")!.WebFetch);
+        await Runner(store, agent).RunAsync(web, false, default);
+        await Runner(store, agent).RunAsync(store.Get("search")!, false, default);
+        await Runner(store, agent).RunAsync(store.Get("plain")!, false, default);
+
+        Assert.Equal(["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill", "WebFetch", "WebSearch"], agent.Requests[0].RoleConfig.AllowedTools.Where(t => !t.StartsWith("mcp__", StringComparison.Ordinal)));
+        Assert.Equal(["www.sec.gov", "sec.gov"], agent.Requests[0].WebFetchHosts);
+        Assert.Equal(["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill", "WebSearch"], agent.Requests[1].RoleConfig.AllowedTools);
+        Assert.Null(agent.Requests[1].WebFetchHosts);
+        Assert.Equal(["Read", "Grep", "Glob", "Bash", "Write", "Edit", "Skill"], agent.Requests[2].RoleConfig.AllowedTools);
+        Assert.False(WebFetchAllowed(agent.Requests[2], "https://www.sec.gov/"));
+        Assert.True(WebFetchAllowed(agent.Requests[0], "https://www.sec.gov/"));
+        Assert.False(WebFetchAllowed(agent.Requests[0], "https://example.com/"));
+    }
+
+    private static bool WebFetchAllowed(AgentRunRequest request, string url)
+    {
+        var role = request.RoleConfig;
+        var policy = new Autopilot.Core.Policy.ToolPolicy(AgentRole.Implementer, Path.GetFullPath(request.WorkingDirectory), role.AllowedTools, ["**"], [], role.AllowedCommands, 100,
+            Path.Combine(Path.GetTempPath(), "counter-" + Guid.NewGuid().ToString("N")), WebFetchHosts: request.WebFetchHosts);
+        return Autopilot.Core.Policy.ToolPolicyEvaluator.Evaluate(
+            new Autopilot.Core.Policy.ToolCall("WebFetch", System.Text.Json.JsonSerializer.SerializeToElement(new { url, prompt = "x" })), policy, 1).Allowed;
+    }
+
+    [Theory]
+    [InlineData(true, "", "at least one allowed host")]
+    [InlineData(false, "www.sec.gov", "only applies with")]
+    [InlineData(true, "https://www.sec.gov/x", "web host")]
+    [InlineData(true, "intranet.local", "web host")]
+    [InlineData(true, "localhost", "web host")]
+    public void WebFetch_without_a_valid_host_list_is_refused(bool fetch, string host, string message)
+    {
+        var ex = Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() =>
+            Store().Add(Hello() with { WebFetch = fetch, WebHosts = host.Length == 0 ? [] : [host] }));
+
+        Assert.Contains(message, ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData("@web-fetch")]
+    [InlineData("@web-host:com")]
+    public void A_reserved_web_entry_cannot_be_given_as_an_mcp_server(string name)
+    {
+        var ex = Assert.Throws<Autopilot.Core.Workspace.WorkspaceException>(() => Store().Add(Hello() with { McpServers = [name] }));
+
+        Assert.Contains("reserved", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Theory]
     [InlineData("mytool query && rm x")]
     [InlineData("mytool query | sh")]

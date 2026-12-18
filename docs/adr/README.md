@@ -217,3 +217,4 @@ in its Context.
 | [0221](0221-an-agent-may-read-its-own-sessions-tool-results-folder.md) | An agent may read its own session's tool-results folder | accepted | 2026-12-18 |
 | [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
 | [0220](0220-url-arguments-are-allowed-by-host-and-task-add-titles-may-contain-colons.md) | URL arguments are allowed by host, and task add titles may contain colons | accepted | 2026-12-18 |
+| [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |

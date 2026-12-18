@@ -247,6 +247,41 @@ public class ToolPolicyEvaluatorTests
         Denied(Eval(Call("WebFetch", new { url = "https://example.com", prompt = "x" })), "WebFetch");
     }
 
+    [Theory]
+    [InlineData("https://www.sec.gov/cgi-bin/browse", true)]
+    [InlineData("https://sec.gov/x", true)]
+    [InlineData("https://data.sec.gov/x", true)]
+    [InlineData("https://notsec.gov/x", false)]
+    [InlineData("https://example.com/", false)]
+    [InlineData("http://www.sec.gov/x", false)]
+    [InlineData("https://user:pw@www.sec.gov/x", false)]
+    [InlineData("https://www.sec.gov:8443/x", false)]
+    [InlineData("https://127.0.0.1/", false)]
+    [InlineData("https://10.0.0.1/", false)]
+    [InlineData("https://169.254.169.254/", false)]
+    [InlineData("https://intranet.local/", false)]
+    [InlineData("https://localhost/", false)]
+    public void WebFetch_of_a_schedule_must_be_on_its_host_list_and_keeps_the_public_https_rules(string url, bool allowed)
+    {
+        // The private and local names are on the list on purpose: the list never opens them.
+        var policy = Policy(tools: ["WebFetch", "WebSearch"]) with { WebFetchHosts = ["sec.gov", "127.0.0.1", "10.0.0.1", "169.254.169.254", "intranet.local", "localhost"] };
+
+        Assert.Equal(allowed, Eval(Call("WebFetch", new { url, prompt = "x" }), policy).Allowed);
+        Allowed(Eval(Call("WebSearch", new { query = "quarterly report" }), policy));
+    }
+
+    [Fact]
+    public void WebFetch_without_a_host_list_keeps_the_research_rules_and_stays_denied_when_not_allowed()
+    {
+        var research = Policy(tools: ["WebFetch"]);
+
+        Allowed(Eval(Call("WebFetch", new { url = "https://example.com/", prompt = "x" }), research));
+        Denied(Eval(Call("WebFetch", new { url = "https://127.0.0.1/", prompt = "x" }), research));
+        Denied(Eval(Call("WebFetch", new { url = "https://www.sec.gov/", prompt = "x" }), Policy() with { WebFetchHosts = ["sec.gov"] }), "WebFetch");
+        // An empty host list allows nothing; only null means "no list".
+        Denied(Eval(Call("WebFetch", new { url = "https://example.com/", prompt = "x" }), research with { WebFetchHosts = [] }));
+    }
+
     [Fact]
     public void Tool_names_are_case_sensitive()
     {
