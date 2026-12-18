@@ -42,6 +42,7 @@ alias of anything, even when something today sounds close.
 | update | Update Autopilot itself. | `autopilot update` | Available |
 | list | List the open work items with their state. | `autopilot list` | Available |
 | pool | Manage and run the queue of work items for the agent. | `autopilot pool` | Available |
+| publish | Publish the existing local draft of a task. | `autopilot publish` | Available |
 | job | Manage background implement jobs. | `autopilot job` | Available |
 | schedule | Run the pool or a prompt on a timer. | `autopilot schedule` | Available |
 | runs | List the implement runs and their verdicts. | `autopilot runs` | Available |
@@ -157,6 +158,7 @@ Each current name and the glossary word it belongs to.
 | update | The command keeps its name. | `autopilot update` | Available |
 | list | The command keeps its name. | `autopilot list` | Available |
 | pool | The command keeps its name. | `autopilot pool` | Available |
+| publish | The command keeps its name. | `autopilot publish` | Available |
 | job | The command keeps its name. | `autopilot job` | Available |
 | schedule | The command keeps its name. | `autopilot schedule` | Available |
 | runs | The command keeps its name. | `autopilot runs` | Available |

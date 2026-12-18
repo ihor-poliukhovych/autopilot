@@ -245,6 +245,13 @@ public sealed class LocalTaskTests : IDisposable
 
         var kinds = tasks.Show(1)!.History.Select(h => h.Kind).ToList();
         Assert.Equal(["created", "gate", "draft"], kinds);
+        Assert.Contains("local branch autopilot/1, not pushed", tasks.Show(1)!.History.Last().Summary);
+
+        var remote = new TaskHistoryPublisher(new StubPublisher("https://github.com/o/r/pull/7"), tasks);
+        await remote.PublishAsync(request, default);
+        var line = tasks.Show(1)!.History.Last().Summary;
+        Assert.Contains("https://github.com/o/r/pull/7", line);
+        Assert.DoesNotContain("not pushed", line);
     }
 
     [Fact]
@@ -301,9 +308,9 @@ public sealed class LocalTaskTests : IDisposable
         Assert.Contains("task_history", tables);
     }
 
-    private sealed class StubPublisher : IPublisher
+    private sealed class StubPublisher(string location = "/out/1") : IPublisher
     {
-        public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) => Task.FromResult(new PublishResult(true, "/out/1", null));
+        public Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct) => Task.FromResult(new PublishResult(true, location, null));
     }
 
     private sealed class RecordingTracker : IWorkItemTracker

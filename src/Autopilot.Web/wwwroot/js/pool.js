@@ -291,7 +291,18 @@ export async function render({ view, key, rest = [] }) {
     const you = status?.waiting?.filter(x => x.group === 'you') ?? [];
     const youCount = w ? w.you : status?.parked?.length ?? 0;
     const i = status?.integration;
-    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    // Task 1134: "PRs go to <base>" only when the publisher pushes; a local publisher keeps every draft on this computer.
+    const drafts = status?.drafts;
+    const pushes = drafts ? drafts.pushes : true;
+    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`)
+      : pushes ? `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`
+        : 'no integration branch, drafts stay local (local branch autopilot/N, not pushed)';
+    const waitingDrafts = drafts?.waiting ?? [];
+    const draftsLine = !drafts ? null : h('li', { class: 'pool-drafts', 'data-part': 'pool-drafts' },
+      pushes ? null : h('span', { 'data-part': 'pool-drafts-local' }, `Publisher: local. ${waitingDrafts.length ? waitingDrafts.length + ' draft' + (waitingDrafts.length === 1 ? '' : 's') + ' stay' + (waitingDrafts.length === 1 ? 's' : '') + ' as a local branch, not pushed. ' : 'A draft stays a local branch, not pushed. '}Choose where drafts go in `, h('a', { href: `#/p/${encodeURIComponent(key)}/settings/tasks` }, 'Settings'), '.'),
+      drafts.warning ? h('span', { class: 'warn-text', role: 'status', 'data-part': 'pool-drafts-warning' }, ' ' + drafts.warning) : null,
+      pushes && waitingDrafts.length ? `${waitingDrafts.length} local draft${waitingDrafts.length === 1 ? '' : 's'} not pushed yet (${waitingDrafts.map(x => '#' + x).join(', ')}). ` : null,
+      pushes && waitingDrafts.length ? h('button', { type: 'button', class: 'bt g', 'data-part': 'publish-waiting-drafts', onclick: ev => publishWaitingDrafts(ev.currentTarget, waitingDrafts.length) }, 'Publish waiting drafts') : null);
     const finalPr = finalPrControl(key, i);
     const merged = mergedTasks(i);
     const role = projectBranchRole(status);
@@ -355,6 +366,7 @@ export async function render({ view, key, rest = [] }) {
       h('ul', { class: 'pool-meta meta', 'data-part': 'pool-meta' }, [
         started ? h('li', {}, `Started ${hhmm(started)}`) : null,
         role === 'current' ? h('li', {}, h('code', { class: 'pool-branch' }, branch)) : null,
+        draftsLine,
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         role === 'current' && finalPr ? h('li', {}, finalPr) : null,
         role === 'current' && merged ? h('li', {}, merged) : null,
@@ -368,6 +380,20 @@ export async function render({ view, key, rest = [] }) {
         check ? h('li', { class: 'pool-selfcheck', 'data-part': 'pool-selfcheck', 'data-verdict': status.selfCheck.last?.verdict ?? 'none' }, check) : null,
         signalLink ? h('li', { class: 'pool-signal-link', 'data-part': 'pool-signal-link' }, h('a', { href: inboxHref(), title: 'Open the task signals in the Inbox' }, signalLink)) : null].filter(Boolean)));
 
+  }
+
+  // Publish waiting drafts (task 1134): pushes each branch and opens its pull request with the publisher in the settings. Asks first.
+  async function publishWaitingDrafts(button, count) {
+    const ok = await ask({ title: 'Publish waiting drafts?', confirm: 'Publish', body: [
+      h('p', {}, `${count} local draft${count === 1 ? '' : 's'} will be pushed and get a pull request with the publisher in the settings. Code leaves this computer.`)] });
+    if (!ok) return;
+    await busyRun(button, async () => {
+      try {
+        const r = await post(`${base(key)}/drafts/publish`);
+        toast(r?.summary || 'Done.', (r?.failed ?? 0) > 0);
+        await refresh(true);
+      } catch (e) { toast(e.message, true); }
+    });
   }
 
   // ----- running now: one 34px row per working slot: slot, #id and title, step dots, time, a quiet ⋯ -----
@@ -520,11 +546,7 @@ export async function render({ view, key, rest = [] }) {
         // ADR 0075: a task whose pipeline has started runs before the tasks that have not, whatever its place in the list.
         row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
         h('span', { class: 'ttl', title: row.title }, row.title)),
-      // Task 1133: a parked dependent names the task it waits on, as a link to it.
-      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' },
-        v.waitsFor && note === `Waits for #${v.waitsFor}`
-          ? ['Waits for ', h('a', { class: 'id', 'data-part': 'pool-q-waits-link', href: pipelineTaskHref(key, v.waitsFor) }, '#' + v.waitsFor)]
-          : note),
+      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
       v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
         : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage')
           : v.action === 'answer' ? h('a', { class: 'pool-answer', 'data-part': 'pool-q-action', href: inboxHref(), title: 'Answer it in the Inbox' }, 'Answer ↗') : h('span'),
@@ -618,12 +640,18 @@ export async function render({ view, key, rest = [] }) {
     return JSON.stringify([nextItems, nextStatus, nextCounts ?? null, verdict && verdict !== 'ok' ? selfCheckLine(nextStatus, new Date()) : null]);
   }
 
+  // The status plus where drafts go (task 1134): `drafts` says whether the publisher pushes and which local drafts wait.
+  const readStatus = async () => {
+    const [s, drafts] = await Promise.all([get(`${base(key)}/pool/status`), get(`${base(key)}/drafts`).catch(() => null)]);
+    return { ...s, drafts: typeof drafts?.pushes === 'boolean' ? drafts : null };
+  };
+
   /** Reads the real queue and the live parts of the page again. The settings fields are left alone. */
   async function refresh(loud = false) {
     try {
       // One status request feeds both this page and the unattended panel.
       const [next, nextStatus, nextTasks] = await Promise.all([
-        get(releaseUrl(key, `${base(key)}/pool${loud ? '?fresh=true' : ''}`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null)]);
+        get(releaseUrl(key, `${base(key)}/pool${loud ? '?fresh=true' : ''}`)), readStatus(), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null)]);
       if (stopped) return; // the page was left (another project, another tab) while this read was out
       live.beat(true);
       // Draw again only when something changed: a redraw drops the focus from the button a person tabbed to.
@@ -670,7 +698,9 @@ export async function render({ view, key, rest = [] }) {
       const branch = from ? status.releaseIntegrations?.find(r => r.release === picked)?.integration.branch : i.branch;
       put(clear(branchCell), i.enabled
         ? [h('code', {}, branch ?? `new branch from ${target}`), h('br'), h('span', { class: 'muted' }, `One final ${i.draft === false ? '' : 'draft '}PR into ${target}. A person merges it.`)]
-        : [`None. Each task PR goes straight to ${target}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]);
+        : status.drafts && !status.drafts.pushes
+          ? ['None. Each draft stays a local branch, not pushed.', h('br'), h('span', { class: 'muted' }, 'Choose a publisher in Settings to open pull requests.')]
+          : [`None. Each task PR goes straight to ${target}.`, h('br'), h('span', { class: 'muted' }, 'A person merges every one.')]);
     };
     runRelease = runReleaseControl(key, drawBranch);
     drawBranch();
@@ -700,7 +730,7 @@ export async function render({ view, key, rest = [] }) {
   }
 
   async function load() {
-    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), get(`${base(key)}/pool/status`), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(releaseUrl(key, `${base(key)}/insights`)).catch(() => null)]);
+    const [nextItems, nextStatus, nextTasks, nextInsights] = await Promise.all([get(releaseUrl(key, `${base(key)}/pool`)), readStatus(), get(releaseUrl(key, `${base(key)}/pool/tasks`)).catch(() => null), get(releaseUrl(key, `${base(key)}/insights`)).catch(() => null)]);
     items = nextItems;
     status = nextStatus;
     counts = nextTasks?.counts ?? null;

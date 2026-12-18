@@ -102,7 +102,7 @@ public sealed partial class GitHubPublisher : IPublisher
     /// </summary>
     public string Body(PublishRequest request, string repository)
     {
-        var lines = LocalPublisher.PullRequestText(request).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        var lines = (request.BodyMarkdown ?? LocalPublisher.PullRequestText(request)).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         if (lines.Count > 0 && lines[0].StartsWith("# ", StringComparison.Ordinal))
         {
             lines.RemoveAt(0);

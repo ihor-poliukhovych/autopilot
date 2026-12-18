@@ -259,15 +259,36 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       }
       if (!await confirmGate(id, draft, model.saved(), ask)) return; // a risky switch needs a confirm; no is no save
       touched.clear();
+      const publisherBefore = model.saved().publisher;
       await put(`${base(key)}/setup`, model.sectionPayload(id));
       model.markSaved(id);
       await refreshState();
       toast(`Saved ${sectionById(id).title}.`);
       paintBar();
       await loadChecklist();
+      const publisherNow = model.saved().publisher;
+      if (id === 'tasks' && publisherBefore === 'local' && publisherNow && publisherNow !== 'local') await offerPublishWaiting();
     } catch (e) {
       result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
     }
+  }
+
+  /**
+   * The publisher changed from local to a remote one (task 1134): offers to publish the drafts that wait on this computer.
+   * Nothing is pushed unless the person confirms; "Cancel" leaves them local (Pool, "Publish waiting drafts", or `autopilot publish`).
+   */
+  async function offerPublishWaiting() {
+    let drafts;
+    try { drafts = await get(`${base(key)}/drafts`); } catch { return; }
+    const waiting = drafts?.waiting ?? [];
+    if (!waiting.length) return;
+    const ok = await ask({ title: 'Publish waiting drafts?', confirm: 'Publish them',
+      body: `${waiting.length} draft${waiting.length === 1 ? '' : 's'} made before this change ${waiting.length === 1 ? 'is' : 'are'} still a local branch (${waiting.map(x => '#' + x).join(', ')}). Publishing pushes each branch and opens its pull request. Code leaves this computer.` });
+    if (!ok) return;
+    try {
+      const r = await post(`${base(key)}/drafts/publish`);
+      toast(r?.summary || 'Done.', (r?.failed ?? 0) > 0);
+    } catch (e) { toast(e.message, true); }
   }
 
   /** Saves the Pool section: only the changed fields, under the names PUT /pool/settings accepts. */
@@ -488,7 +509,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
           connectAzureDevOps(draft, { onSourceChange: () => open(id) })));
       }
     }
-    if (id === 'tasks') body.append(publisherCard(draft, () => model.saved().publisher, `${base(key)}/publisher/github-check`));
+    if (id === 'tasks') body.append(publisherCard(draft, () => model.saved().publisher, `${base(key)}/publisher/github-check`, `${base(key)}/drafts`));
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'tasks' && draft.taskSource === 'azure-devops') body.append(adoIntakePanel({ url: `${base(key)}/intake-ado` }));

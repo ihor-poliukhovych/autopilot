@@ -1,5 +1,5 @@
 import { h, clear, badge, put } from './dom.js';
-import { post } from './api.js';
+import { get, post } from './api.js';
 
 const LOCAL = 'local';
 const ADO = 'azure-devops';
@@ -11,11 +11,12 @@ const GITHUB = 'github';
  * shown read only and kept on save. Choosing GitHub (ADR 0197) runs the doctor checks of that publisher through
  * `checkUrl` (a POST that returns the check lines) and shows them; "Check again" runs them again.
  */
-export function publisherCard(draft, savedType, checkUrl = null) {
+export function publisherCard(draft, savedType, checkUrl = null, draftsUrl = null) {
   const box = h('section', { class: 'card stack', 'data-part': 'publisher' });
   const ado = draft.ado || {};
   const hasConnection = draft.taskSource === ADO || savedType() === ADO;
   let checks = null; // null: not run; 'running'; { lines } or { error }
+  let drafts = null; // where drafts go, read once from draftsUrl (task 1134): { warning, waiting }
 
   async function runChecks() {
     if (!checkUrl) return;
@@ -63,6 +64,10 @@ export function publisherCard(draft, savedType, checkUrl = null) {
     const leaving = saved === LOCAL && (picked === ADO || picked === GITHUB);
     put(box,
       h('div', { class: 'purpose' }, 'Where a finished draft goes when the gate passes. Changing the task source does not change this.'),
+      // The GitHub intake promises a pull request while the publisher is local (same text as `autopilot doctor`).
+      saved === LOCAL && drafts?.warning ? h('div', { class: 'banner warn', role: 'status', 'data-part': 'local-publisher-warning' }, drafts.warning) : null,
+      saved === LOCAL && drafts?.waiting?.length ? h('p', { class: 'hint', 'data-part': 'waiting-drafts' },
+        `${drafts.waiting.length} draft${drafts.waiting.length === 1 ? '' : 's'} stay${drafts.waiting.length === 1 ? 's' : ''} as a local branch, not pushed (${drafts.waiting.map(x => '#' + x).join(', ')}). After you pick a publisher and save, you can publish them.`) : null,
       h('fieldset', {}, h('legend', {}, 'Where drafts go'),
         option(LOCAL, 'Keep drafts on this computer', 'A local branch and a bundle under .autopilot/. Nothing is pushed.'),
         adoOption, githubOption, other),
@@ -79,6 +84,9 @@ export function publisherCard(draft, savedType, checkUrl = null) {
   }
 
   paint();
+  if (draftsUrl) {
+    get(draftsUrl).then(d => { drafts = d; paint(); }).catch(() => { /* the card works without the hint */ });
+  }
   if (savedType() === GITHUB && (draft.publisher ?? GITHUB) === GITHUB) runChecks();
   return box;
 }

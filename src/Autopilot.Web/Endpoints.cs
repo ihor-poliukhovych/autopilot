@@ -240,6 +240,8 @@ internal static class Endpoints
         project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
+        project.MapGet("/drafts", (string key, ProjectScopes p, DraftOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
+        project.MapPost("/drafts/publish", (string key, ProjectScopes p, DraftOperations o, CancellationToken ct) => o.PublishWaitingAsync(p.Get(key), ct));
         project.MapPost("/publisher/github-check", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.CheckAsync(p.Get(key), ct));
         project.MapGet("/intake-ado", (string key, ProjectScopes p, AdoIntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-ado", (string key, AdoIntakeChangeBody b, ProjectScopes p, AdoIntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));

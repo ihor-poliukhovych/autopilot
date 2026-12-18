@@ -256,7 +256,7 @@ public static class ProjectServices
             // ADR 0197: the local bundle first, then the branch is pushed and a pull request is opened with gh.
             var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
                 config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, gitHubRun);
-            publisher = new LocalThenRemotePublisher(publisher, github);
+            publisher = new LocalThenRemotePublisher(publisher, github, id => ProjectPaths.RunFolder(projectRoot, id, dataFolder));
         }
 
         var adoForItems = AzureDevOpsModule.IsSelected(config.Modules.WorkItems);
@@ -280,7 +280,7 @@ public static class ProjectServices
 
             if (adoForPublisher)
             {
-                publisher = new LocalThenRemotePublisher(publisher, ado.CreatePublisher());
+                publisher = new LocalThenRemotePublisher(publisher, ado.CreatePublisher(), id => ProjectPaths.RunFolder(projectRoot, id, dataFolder));
             }
         }
         catch (AzureDevOpsSettingsException ex)
@@ -289,6 +289,46 @@ public static class ProjectServices
         }
 
         return (workItems, publisher);
+    }
+
+    /// <summary>
+    /// The service that publishes the waiting local drafts of a project with its current publisher (task 1134). With the local
+    /// publisher it is still built; its calls refuse and say why.
+    /// </summary>
+    public static DraftPublishService CreateDraftPublishService(string projectRoot, AutopilotConfig config, string? dataFolder, LocalTaskService? tasks, Autopilot.Core.Intake.GhProcessRun? run = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var (workItems, _) = CreateLocalModules(projectRoot, dataFolder, tasks);
+        IPublisher remote = new LocalPublisher(projectRoot, dataFolder);
+        if (GitHubPublisher.IsSelected(config.Modules.Publisher))
+        {
+            remote = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
+                config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, run);
+        }
+        else if (AzureDevOpsModule.IsSelected(config.Modules.Publisher))
+        {
+            try
+            {
+                var ado = AzureDevOpsModule.Create(config.Modules.Publisher, projectRoot, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
+                    requireRepository: true, new AzureDevOpsModuleOptions { LegacyTriageComment = !config.Sync.WriteBack.IsConfigured }, config.Remote, config.Publisher.Draft);
+                remote = ado.CreatePublisher();
+            }
+            catch (AzureDevOpsSettingsException ex)
+            {
+                throw new ProjectSetupException(ex.Message);
+            }
+        }
+
+        return new DraftPublishService(projectRoot, dataFolder, config, remote, workItems, run ?? Autopilot.Core.Process.ProcessRunner.RunAsync)
+        {
+            OnPublished = (id, branch, location) =>
+            {
+                if (tasks is not null && LocalTaskService.TryParseNumber(id, out var number) && tasks.Get(number) is not null)
+                {
+                    tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, $"Draft on branch {branch} published: {location}", null);
+                }
+            },
+        };
     }
 
     /// <summary>
@@ -375,7 +415,7 @@ public static class ProjectServices
 }
 
 /// <summary>Writes the local bundle first (the audit trail), then publishes remotely.</summary>
-public sealed class LocalThenRemotePublisher(IPublisher local, IPublisher remote) : IPublisher
+public sealed class LocalThenRemotePublisher(IPublisher local, IPublisher remote, Func<string, string>? runFolderOf = null) : IPublisher
 {
     public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
     {
@@ -386,6 +426,12 @@ public sealed class LocalThenRemotePublisher(IPublisher local, IPublisher remote
         }
 
         var remoteResult = await remote.PublishAsync(request, ct).ConfigureAwait(false);
+        if (remoteResult.Succeeded && runFolderOf is not null && ProjectPaths.IsValidId(request.WorkItem.Id))
+        {
+            // The draft left this computer: it is not a waiting local draft any more (task 1134).
+            DraftPublishService.WriteMarker(runFolderOf(request.WorkItem.Id), remoteResult.BranchName ?? request.BranchName, remoteResult.Location);
+        }
+
         return remoteResult.Succeeded
             ? remoteResult
             : remoteResult with { Error = $"{remoteResult.Error} (the local bundle is in {localResult.Location})" };

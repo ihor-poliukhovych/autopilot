@@ -51,6 +51,7 @@ public static class UiCommand
                 ClaudeAccount = backend,
                 KbAsk = project => KbAskFor(context, workspace, project),
                 Updates = context.Updates,
+                DraftPublishers = ProjectServices.CreateDraftPublishService,
                 Program = new ProgramInfo(file, arguments),
                 Launcher = context.JobLauncher ?? new Autopilot.Core.Jobs.DetachedProcessLauncher(),
                 Killer = context.ProcessKiller ?? new Autopilot.Core.Jobs.ProcessTreeKiller(),
