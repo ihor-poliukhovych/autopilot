@@ -319,7 +319,13 @@ public static class ToolPolicyEvaluator
                 if (check.Error is not null && Path.IsPathRooted(raw))
                 {
                     // A full path may lie in a read-only folder (the run folders of the scheduled run's own project).
-                    foreach (var folder in policy.ReadOnlyFolders ?? [])
+                    var readOnlyFolders = (policy.ReadOnlyFolders ?? []).ToList();
+                    if (SessionToolResultsFolder(call) is { } toolResults)
+                    {
+                        readOnlyFolders.Add(toolResults);
+                    }
+
+                    foreach (var folder in readOnlyFolders)
                     {
                         if (!string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder))
                         {
@@ -414,6 +420,44 @@ public static class ToolPolicyEvaluator
         return relativePaths.Count > 0
             ? PolicyDecision.Allow($"{tool} inside the worktree")
             : PolicyDecision.Allow($"{tool} is allowed for the {policy.Role} role");
+    }
+
+    /// <summary>
+    /// The folder where Claude Code saves the large tool output of the current session:
+    /// <c>&lt;config&gt;/projects/&lt;slug&gt;/&lt;session id&gt;/tool-results</c>, worked out from the hook input's transcript path
+    /// (<c>&lt;config&gt;/projects/&lt;slug&gt;/&lt;session id&gt;.jsonl</c>). Null when there is no transcript path, it has another shape,
+    /// or a given session id does not match its file name. Only the file tools may read it (ADR 0221).
+    /// </summary>
+    internal static string? SessionToolResultsFolder(ToolCall call)
+    {
+        var transcript = call.TranscriptPath;
+        if (string.IsNullOrWhiteSpace(transcript) || transcript.Contains('\0') || !Path.IsPathFullyQualified(transcript))
+        {
+            return null;
+        }
+
+        var full = Path.GetFullPath(transcript);
+        if (!string.Equals(Path.GetExtension(full), ".jsonl", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var session = Path.GetFileNameWithoutExtension(full);
+        if (session.Length == 0 || session.StartsWith('.')
+            || (!string.IsNullOrWhiteSpace(call.SessionId) && !string.Equals(call.SessionId, session, StringComparison.Ordinal)))
+        {
+            return null;
+        }
+
+        var slugFolder = Path.GetDirectoryName(full);
+        var projects = slugFolder is null ? null : Path.GetDirectoryName(slugFolder);
+        if (slugFolder is null || projects is null
+            || !string.Equals(Path.GetFileName(projects), "projects", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return Path.Combine(slugFolder, session, "tool-results");
     }
 
     /// <summary>The default workspace home folder, the one the agents read: <see cref="Knowledge.HomeKnowledge.Folder"/>.</summary>
