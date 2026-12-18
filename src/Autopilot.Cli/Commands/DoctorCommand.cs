@@ -561,6 +561,17 @@ public static partial class DoctorCommand
                 await Report(PublisherCheck(config.Modules.Publisher.Type)).ConfigureAwait(false);
             }
 
+            // Task 1134: the GitHub intake promises a pull request while every draft stays a local branch.
+            if (Autopilot.Core.PullRequests.LocalDraftAdvice.IsLocal(config.Modules.Publisher) && Autopilot.Core.PullRequests.LocalDraftAdvice.IntakePromisesPullRequests(config))
+            {
+                var kind = await Autopilot.Core.PullRequests.LocalDraftAdvice.RemoteKindAsync(projectRoot, config.Remote, options.GitHubRun ?? Autopilot.Core.Process.ProcessRunner.RunAsync, ct).ConfigureAwait(false);
+                if (Autopilot.Core.PullRequests.LocalDraftAdvice.Warning(config, kind) is { } localWarning)
+                {
+                    await Report(new CheckResult(CheckStatus.Warn, Autopilot.Core.PullRequests.LocalDraftAdvice.CheckName, localWarning,
+                        "Set modules.publisher.type to \"github\" (Settings, \"Where drafts go\"), then run 'autopilot publish --waiting' for the drafts already made.")).ConfigureAwait(false);
+                }
+            }
+
             if (adoForItems || adoForPublisher)
             {
                 foreach (var check in await AzureDevOpsChecksAsync(projectRoot, config, adoForItems, adoForPublisher, ct).ConfigureAwait(false))

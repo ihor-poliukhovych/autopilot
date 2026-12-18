@@ -44,6 +44,13 @@ public sealed class WebUiOptions
     /// <summary>Reads the remote branches a repository already knows, for releases found by <c>releases.branchPattern</c>. Null means the real reader; tests give a fixed list.</summary>
     public Autopilot.Core.Git.IRemoteBranchReader? RemoteBranches { get; init; }
 
+    /// <summary>
+    /// Builds the service that publishes the waiting local drafts with the project's publisher (task 1134): repository folder, settings,
+    /// data folder, local tasks and the process runner of the git and gh calls. Null: the GitHub publisher only (the Azure DevOps
+    /// publisher is built by the command line host).
+    /// </summary>
+    public Func<string, Autopilot.Core.Config.AutopilotConfig, string, Autopilot.Core.Tasks.LocalTaskService?, Autopilot.Core.Intake.GhProcessRun?, Autopilot.Core.PullRequests.DraftPublishService>? DraftPublishers { get; init; }
+
     public IJobLauncher Launcher { get; init; } = new DetachedProcessLauncher();
 
     public IProcessKiller Killer { get; init; } = new ProcessTreeKiller();

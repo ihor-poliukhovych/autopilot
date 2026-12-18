@@ -70,6 +70,7 @@ public static class WebUi
         builder.Services.AddSingleton<IntakeOperations>();
         builder.Services.AddSingleton<AdoIntakeOperations>();
         builder.Services.AddSingleton<GitHubPublisherOperations>();
+        builder.Services.AddSingleton<DraftOperations>();
         builder.Services.AddSingleton<AutopilotModeOperations>();
         builder.Services.AddSingleton<SignInOperations>();
         builder.Services.AddSingleton<RunOperations>();

@@ -52,6 +52,40 @@ public sealed class DoctorGitHubPublisherTests
         Assert.Equal(CheckStatus.Skip, Assert.Single(results).Status);
     }
 
+    private static async Task<IReadOnlyList<CheckResult>> DoctorAsync(string publisher, bool intake, string remote)
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/App.cs"] = "class App { }\n" });
+        Assert.Equal(0, await CliApp.RunAsync(["init", "--project", repo.Root], new CliContext(TextReader.Null, new StringWriter(), new StringWriter())));
+        ConfigLoader.Save(ConfigLoader.Load(repo.Root) with
+        {
+            Commands = new CommandsConfig { Build = "echo built", Test = "echo tested" },
+            Modules = new ModulesConfig { Publisher = new ModuleConfig { Type = publisher } },
+            Intake = new IntakeConfig { Github = new GithubIntakeConfig { Enabled = intake, Repository = "acme/widgets" } },
+        }, repo.Root);
+        var options = new DoctorOptions
+        {
+            SkipBuild = true,
+            CheckTools = false,
+            WorktreeRoot = repo.WorktreeRoot,
+            AppContainerDetector = () => false,
+            GitConfigReader = (_, _, _) => Task.FromResult<string?>("true"),
+            GitHubRun = Run(remote, Ok("Logged in")),
+        };
+        return await DoctorCommand.RunChecksAsync(repo.Root, options, new StringWriter(), CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task Doctor_warns_when_the_github_intake_is_on_the_remote_is_github_and_the_publisher_is_local()
+    {
+        var warning = Assert.Single(await DoctorAsync("local", intake: true, "https://github.com/acme/widgets.git"), r => r.Name == Autopilot.Core.PullRequests.LocalDraftAdvice.CheckName);
+        Assert.Equal(CheckStatus.Warn, warning.Status);
+        Assert.Contains("stays a local branch", warning.Detail, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(await DoctorAsync("github", intake: true, "https://github.com/acme/widgets.git"), r => r.Name == Autopilot.Core.PullRequests.LocalDraftAdvice.CheckName);
+        Assert.DoesNotContain(await DoctorAsync("local", intake: false, "https://github.com/acme/widgets.git"), r => r.Name == Autopilot.Core.PullRequests.LocalDraftAdvice.CheckName);
+        Assert.DoesNotContain(await DoctorAsync("local", intake: true, "https://dev.azure.com/o/p/_git/r"), r => r.Name == Autopilot.Core.PullRequests.LocalDraftAdvice.CheckName);
+    }
+
     [Fact]
     public void The_github_publisher_type_is_a_known_type()
     {

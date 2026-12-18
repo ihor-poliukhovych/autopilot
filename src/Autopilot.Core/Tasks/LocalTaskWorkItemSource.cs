@@ -81,7 +81,11 @@ public sealed class TaskHistoryPublisher(IPublisher inner, LocalTaskService task
             tasks.AppendHistory(number, LocalTaskService.HistoryKind.Gate, $"Gate: {request.Decision.Outcome}.", string.Join('\n', findings));
             if (result.Succeeded)
             {
-                tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, $"Draft on branch {result.BranchName ?? request.BranchName}.", result.Location);
+                var branch = result.BranchName ?? request.BranchName;
+                var pushed = Uri.TryCreate(result.Location, UriKind.Absolute, out var uri) && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
+                // Task 1134: say where the draft went: a local branch that was not pushed, or the pull request.
+                var line = pushed ? $"Draft published as a pull request: {result.Location}" : $"Draft on local branch {branch}, not pushed.";
+                tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, line, result.Location);
             }
         }
 

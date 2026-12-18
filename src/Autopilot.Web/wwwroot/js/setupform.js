@@ -459,7 +459,16 @@ export const STEPS = [
             : 'Read work items from Azure DevOps and write back labels, comments and draft pull requests.',
           where ? badge('detected', 'info') : null));
       renderAdo();
-      return h('div', { class: 'stack' }, h('div', { role: 'radiogroup', 'aria-label': 'Task source' }, source), adoBox);
+      // Task 1134: a GitHub remote with the local publisher keeps every draft on this computer. Only a notice: no publisher is saved (ADR 0147).
+      const onGitHub = ((ctx && ctx.analysis && ctx.analysis.remotes) || []).some(r => r && r.kind === 'github');
+      const publisherNotice = onGitHub
+        ? h('div', { class: 'banner warn', role: 'status', 'data-part': 'local-publisher-notice' },
+          'This repository is on GitHub. Drafts stay on this computer as local branches until you choose the GitHub publisher; nothing is pushed and no pull request is opened. This setup does not change it. ',
+          ctx.projectKey
+            ? h('a', { href: `#/p/${encodeURIComponent(ctx.projectKey)}/settings/tasks`, 'data-part': 'publisher-settings-link' }, 'Open the publisher card in Settings')
+            : 'After the project is added, choose "Where drafts go" in its Settings.')
+        : null;
+      return h('div', { class: 'stack' }, h('div', { role: 'radiogroup', 'aria-label': 'Task source' }, source), publisherNotice, adoBox);
     },
   },
   {

@@ -219,3 +219,4 @@ in its Context.
 | [0221](0221-an-agent-may-read-its-own-sessions-tool-results-folder.md) | An agent may read its own session's tool-results folder | accepted | 2026-12-18 |
 | [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |
 | [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |
+| [0223](0223-existing-local-drafts-are-published-later-by-an-explicit-command-or-button.md) | Existing local drafts are published later by an explicit command or button | accepted | 2026-12-18 |

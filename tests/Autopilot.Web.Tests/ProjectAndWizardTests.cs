@@ -25,6 +25,14 @@ public sealed class ProjectAndWizardTests
         Assert.Equal(MergeConfig.Human, config.Merge.By);
         // Nothing is written into the repository.
         Assert.Equal([".git"], Directory.GetFileSystemEntries(ui.RepoFolder).Select(p => Path.GetFileName(p)!).ToArray());
+
+        // Task 1134, ADR 0147: the wizard only warns about the local publisher; a GitHub remote saves no publisher value.
+        File.AppendAllText(Path.Combine(ui.RepoFolder, ".git", "config"), "[remote \"origin\"]\n\turl = https://github.com/o/r.git\n");
+        var (_, again) = await ui.PostAsync("/api/projects", ui.Draft("second"));
+        Assert.Equal("second", again.GetProperty("key").GetString());
+        var saved = File.ReadAllText(ConfigLoader.ConfigPath(ui.RepoFolder, ui.Workspace.ProjectFolder("second")));
+        Assert.DoesNotContain("\"publisher\"", saved, StringComparison.Ordinal);
+        Assert.Equal("local", ConfigLoader.Load(ui.RepoFolder, ui.Workspace.ProjectFolder("second")).Modules.Publisher.Type);
     }
 
     [Fact]
