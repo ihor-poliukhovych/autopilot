@@ -2330,8 +2330,11 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.Equal(["/Create", "/TN", "autopilot-demo", "/TR", "run", "/SC", "WEEKLY", "/D", "MON,FRI", "/ST", "02:30", "/F"], calls[0]);
         // Task 1119: the logon job is no longer `/SC ONLOGON` (needs elevation) but a per-user task XML.
-        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML", calls[1][^2], "/F"], calls[1]);
-        Assert.EndsWith(".xml", calls[1][^2], StringComparison.OrdinalIgnoreCase);
+        // The temp file name is random, so the call is compared in two exact parts around it.
+        Assert.Equal(6, calls[1].Length);
+        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML"], calls[1][..4]);
+        Assert.EndsWith(".xml", calls[1][4], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("/F", calls[1][5]);
     }
 
     [Fact]
