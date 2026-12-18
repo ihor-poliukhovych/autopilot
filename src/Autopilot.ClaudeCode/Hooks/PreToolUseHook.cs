@@ -174,7 +174,10 @@ public static class PreToolUseHook
             ? ti.Clone()
             : JsonDocument.Parse("{}").RootElement.Clone();
 
-        return new ToolCall(name.GetString()!, toolInput);
+        static string? Text(JsonElement parent, string property) =>
+            parent.TryGetProperty(property, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+
+        return new ToolCall(name.GetString()!, toolInput, Text(root, "transcript_path"), Text(root, "session_id"));
     }
 
     /// <summary>The command of a Bash call, cut to <see cref="LoggedCommandLength"/> characters; null for every other call.</summary>

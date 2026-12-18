@@ -43,6 +43,56 @@ public class ToolPolicyEvaluatorTests
     }
 
     [Fact]
+    public void The_own_session_tool_results_folder_is_readable_and_nothing_else_of_the_config_folder()
+    {
+        var config = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "cfg");
+        var slug = Path.Combine(config, "projects", "slug");
+        const string Session = "11111111-1111-1111-1111-111111111111";
+        var transcript = Path.Combine(slug, Session + ".jsonl");
+        var results = Path.Combine(slug, Session, "tool-results");
+        ToolCall WithSession(string tool, object input, string? transcriptPath = null, string? sessionId = Session) =>
+            new(tool, JsonSerializer.SerializeToElement(input), transcriptPath ?? transcript, sessionId);
+
+        var file = Path.Combine(results, "abc.txt");
+        Assert.True(Eval(WithSession("Read", new { file_path = file })).Allowed);
+        Assert.True(Eval(WithSession("Grep", new { pattern = "x", path = file })).Allowed);
+        Assert.True(Eval(WithSession("Grep", new { pattern = "x", path = results })).Allowed);
+        Assert.True(Eval(WithSession("Glob", new { pattern = "*.txt", path = results })).Allowed);
+
+        // No writes and no shell there.
+        Assert.False(Eval(WithSession("Write", new { file_path = file, content = "x" })).Allowed);
+        Assert.False(Eval(WithSession("Edit", new { file_path = file, old_string = "a", new_string = "b" })).Allowed);
+        Assert.False(Eval(WithSession("NotebookEdit", new { notebook_path = file, new_source = "x" })).Allowed);
+        Assert.False(Eval(WithSession("Bash", new { command = $"git diff {file}" })).Allowed);
+
+        // Other sessions, other slugs, and the rest of the config folder stay denied.
+        var denied = new[]
+        {
+            Path.Combine(slug, "22222222-2222-2222-2222-222222222222", "tool-results", "abc.txt"),
+            Path.Combine(config, "projects", "other", Session, "tool-results", "abc.txt"),
+            Path.Combine(config, ".credentials.json"),
+            Path.Combine(config, "settings.json"),
+            transcript,
+            slug,
+            Path.Combine(slug, Session),
+            Path.Combine(results, "..", "..", "22222222-2222-2222-2222-222222222222", "tool-results", "abc.txt"),
+            Path.Combine(results, "..", "..", "..", "..", ".credentials.json"),
+        };
+        foreach (var path in denied)
+        {
+            var decision = Eval(WithSession("Read", new { file_path = path }));
+            Assert.False(decision.Allowed, path);
+            Assert.Contains("outside the worktree", decision.Reason, StringComparison.Ordinal);
+        }
+
+        // No transcript path, a transcript of another shape or another session id: the old behaviour.
+        Assert.False(Eval(Call("Read", new { file_path = file })).Allowed);
+        Assert.False(Eval(WithSession("Read", new { file_path = file }, sessionId: "33333333-3333-3333-3333-333333333333")).Allowed);
+        Assert.False(Eval(WithSession("Read", new { file_path = file }, transcriptPath: Path.Combine(config, "x", Session + ".jsonl"))).Allowed);
+        Assert.False(Eval(WithSession("Read", new { file_path = file }, transcriptPath: "relative.jsonl")).Allowed);
+    }
+
+    [Fact]
     public void Shell_refusals_name_their_rule_and_nothing_is_loosened()
     {
         var policy = Policy(commands: ["dotnet build", "yt-dlp"]);

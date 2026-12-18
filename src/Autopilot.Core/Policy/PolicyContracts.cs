@@ -85,7 +85,7 @@ public sealed record ToolPolicy(
     IReadOnlyList<string>? AllowedUrlHosts = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
-public sealed record ToolCall(string ToolName, JsonElement ToolInput);
+public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null);
 
 public sealed record PolicyDecision(bool Allowed, string Reason)
 {
