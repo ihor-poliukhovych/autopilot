@@ -30,7 +30,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var triageId = parse.GetValue(id) is { } given ? ResolveItemId(target, given) : null;
+            var triageId = parse.GetValue(id) is { } given ? ResolveItemId(target, given, parse.GetValue(source)) : null;
             if (parse.GetValue(job) is { } jobId)
             {
                 return await TriageAsJobAsync(target, triageId, jobId, parse.GetValue(source), ctx, ct, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal)).ConfigureAwait(false);
@@ -74,7 +74,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var itemId = ResolveItemId(target, parse.GetRequiredValue(id));
+            var itemId = ResolveItemId(target, parse.GetRequiredValue(id), parse.GetValue(source));
             if (parse.GetValue(job) is { } jobId)
             {
                 return await InvestigateAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
@@ -246,7 +246,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var itemId = ResolveItemId(target, parse.GetRequiredValue(id));
+            var itemId = ResolveItemId(target, parse.GetRequiredValue(id), parse.GetValue(source));
             var rework = ReadReworkFile(parse.GetValue(reworkFile));
             if (parse.GetValue(detach))
             {
@@ -271,11 +271,11 @@ public static class PipelineCommands
     /// <summary>
     /// The work item id the pipeline takes for the id a person typed. On a tracker project the id is a tracker id (kept as
     /// it is when a local copy has it) or an Autopilot task number, which becomes the tracker id the copy stores. A local
-    /// project passes the id through unchanged.
+    /// project, or a run with <c>--source local</c> (which reads tasks by number), passes the id through unchanged.
     /// </summary>
-    public static string ResolveItemId(ProjectTarget target, string given)
+    public static string ResolveItemId(ProjectTarget target, string given, string? source = null)
     {
-        if (target.Project is not { } project || target.Workspace is not { } workspace || project.TaskSource == Autopilot.Core.Workspace.ProjectRegistry.LocalSource)
+        if (string.Equals(source, ProjectServices.LocalSource, StringComparison.OrdinalIgnoreCase) || target.Project is not { } project || target.Workspace is not { } workspace || project.TaskSource == Autopilot.Core.Workspace.ProjectRegistry.LocalSource)
         {
             return given;
         }

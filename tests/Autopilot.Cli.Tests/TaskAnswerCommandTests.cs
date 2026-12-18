@@ -69,10 +69,10 @@ public sealed class TaskAnswerCommandTests : IDisposable
         await new TriageStore(repoRoot, DataFolder).SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Where does it go?", [], RiskLevel.Low, ["Header menu", "Footer"], 1), CancellationToken.None);
     }
 
-    private string ResolveItem(TestRepo repo, string given)
+    private string ResolveItem(TestRepo repo, string given, string? source = null)
     {
         var workspace = new Workspace(WorkspacePath);
-        return Autopilot.Cli.Commands.PipelineCommands.ResolveItemId(new ProjectTarget(repo.Root, DataFolder, new ProjectRegistry(workspace).Get("demo"), workspace), given);
+        return Autopilot.Cli.Commands.PipelineCommands.ResolveItemId(new ProjectTarget(repo.Root, DataFolder, new ProjectRegistry(workspace).Get("demo"), workspace), given, source);
     }
 
     [Fact]
@@ -84,6 +84,8 @@ public sealed class TaskAnswerCommandTests : IDisposable
         Assert.Equal("4321", ResolveItem(repo, copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         Assert.Equal("4321", ResolveItem(repo, "#" + copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
         Assert.Equal("4321", ResolveItem(repo, "4321"));
+        var number = copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(number, ResolveItem(repo, number, "local"));
         var unknown = Assert.Throws<UsageException>(() => ResolveItem(repo, "99999"));
         Assert.Contains("tracker id or an Autopilot task number", unknown.Message, StringComparison.Ordinal);
     }
