@@ -38,7 +38,8 @@ public sealed class ScheduledPromptRunner(
     string? workspaceRoot = null,
     IReadOnlyList<string>? readOnlyFolders = null,
     Func<PromptSchedule, CancellationToken, Task<BuiltInResult>>? builtIn = null,
-    IReadOnlyList<McpServerAccess>? projectMcp = null)
+    IReadOnlyList<McpServerAccess>? projectMcp = null,
+    IReadOnlyList<string>? allowedUrlHosts = null)
 {
     /// <summary>
     /// The Autopilot commands a scheduled run may use (D-073, extended): reads, a task comment, closing merged tasks and the
@@ -313,6 +314,7 @@ public sealed class ScheduledPromptRunner(
             ReadOnlyFolders: hasCli && readOnlyFolders is { Count: > 0 } ? readOnlyFolders : null,
             Environment: hasCli ? new AgentEnvironment(buildFolder, Path.Combine(buildFolder!, OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot"), workspaceRoot) : null,
             CommandLimits: hasCli ? Policy.CommandLimits.For(projectKey!, MaxTaskAdds) : null,
+            AllowedUrlHosts: allowedUrlHosts,
             WebFetchHosts: schedule.WebFetch ? schedule.WebHosts : null);
     }
 

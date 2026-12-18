@@ -87,6 +87,7 @@ public static class ClaudeRunFileWriter
             WorkspaceHomeFolder: null,
             SecretFilesReadable: request.SecretFilesReadable is { Count: > 0 } secrets ? secrets : null,
             DenyEnvironmentReads: request.Runner is RunnerKinds.Api or RunnerKinds.Bedrock or RunnerKinds.Vertex,
+            AllowedUrlHosts: request.AllowedUrlHosts is { Count: > 0 } hosts ? hosts : null,
             WebFetchHosts: request.WebFetchHosts);
     }
 

@@ -292,7 +292,9 @@ public sealed record AgentRunRequest(
     /// <summary>The name of the environment variable that holds the key of an api runner. Never the key. Null: ANTHROPIC_API_KEY.</summary>
     string? ApiKeyVariable = null,
     /// <summary>See <see cref="Policy.ToolPolicy.AllowedUrlHosts"/>.</summary>
-    IReadOnlyList<string>? AllowedUrlHosts = null);
+    IReadOnlyList<string>? AllowedUrlHosts = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.WebFetchHosts"/>.</summary>
+    IReadOnlyList<string>? WebFetchHosts = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in

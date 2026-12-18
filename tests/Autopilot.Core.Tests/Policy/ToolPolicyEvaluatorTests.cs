@@ -43,6 +43,56 @@ public class ToolPolicyEvaluatorTests
     }
 
     [Fact]
+    public void The_own_session_tool_results_folder_is_readable_and_nothing_else_of_the_config_folder()
+    {
+        var config = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "cfg");
+        var slug = Path.Combine(config, "projects", "slug");
+        const string Session = "11111111-1111-1111-1111-111111111111";
+        var transcript = Path.Combine(slug, Session + ".jsonl");
+        var results = Path.Combine(slug, Session, "tool-results");
+        ToolCall WithSession(string tool, object input, string? transcriptPath = null, string? sessionId = Session) =>
+            new(tool, JsonSerializer.SerializeToElement(input), transcriptPath ?? transcript, sessionId);
+
+        var file = Path.Combine(results, "abc.txt");
+        Assert.True(Eval(WithSession("Read", new { file_path = file })).Allowed);
+        Assert.True(Eval(WithSession("Grep", new { pattern = "x", path = file })).Allowed);
+        Assert.True(Eval(WithSession("Grep", new { pattern = "x", path = results })).Allowed);
+        Assert.True(Eval(WithSession("Glob", new { pattern = "*.txt", path = results })).Allowed);
+
+        // No writes and no shell there.
+        Assert.False(Eval(WithSession("Write", new { file_path = file, content = "x" })).Allowed);
+        Assert.False(Eval(WithSession("Edit", new { file_path = file, old_string = "a", new_string = "b" })).Allowed);
+        Assert.False(Eval(WithSession("NotebookEdit", new { notebook_path = file, new_source = "x" })).Allowed);
+        Assert.False(Eval(WithSession("Bash", new { command = $"git diff {file}" })).Allowed);
+
+        // Other sessions, other slugs, and the rest of the config folder stay denied.
+        var denied = new[]
+        {
+            Path.Combine(slug, "22222222-2222-2222-2222-222222222222", "tool-results", "abc.txt"),
+            Path.Combine(config, "projects", "other", Session, "tool-results", "abc.txt"),
+            Path.Combine(config, ".credentials.json"),
+            Path.Combine(config, "settings.json"),
+            transcript,
+            slug,
+            Path.Combine(slug, Session),
+            Path.Combine(results, "..", "..", "22222222-2222-2222-2222-222222222222", "tool-results", "abc.txt"),
+            Path.Combine(results, "..", "..", "..", "..", ".credentials.json"),
+        };
+        foreach (var path in denied)
+        {
+            var decision = Eval(WithSession("Read", new { file_path = path }));
+            Assert.False(decision.Allowed, path);
+            Assert.Contains("outside the worktree", decision.Reason, StringComparison.Ordinal);
+        }
+
+        // No transcript path, a transcript of another shape or another session id: the old behaviour.
+        Assert.False(Eval(Call("Read", new { file_path = file })).Allowed);
+        Assert.False(Eval(WithSession("Read", new { file_path = file }, sessionId: "33333333-3333-3333-3333-333333333333")).Allowed);
+        Assert.False(Eval(WithSession("Read", new { file_path = file }, transcriptPath: Path.Combine(config, "x", Session + ".jsonl"))).Allowed);
+        Assert.False(Eval(WithSession("Read", new { file_path = file }, transcriptPath: "relative.jsonl")).Allowed);
+    }
+
+    [Fact]
     public void Shell_refusals_name_their_rule_and_nothing_is_loosened()
     {
         var policy = Policy(commands: ["dotnet build", "yt-dlp"]);
@@ -57,6 +107,47 @@ public class ToolPolicyEvaluatorTests
         Assert.Contains("(rule: background)", Eval(Call("Bash", new { command = "dotnet build", run_in_background = true }), policy).Reason, StringComparison.Ordinal);
         Assert.True(Eval(Call("Bash", new { command = "yt-dlp --version" }), policy).Allowed);
         Assert.True(Eval(Call("Bash", new { command = "yt-dlp --skip-download --write-auto-subs --sub-langs ru --sub-format vtt --paths tmp-subs --no-update -- dQw4w9WgXcQ" }), policy).Allowed);
+    }
+
+    [Theory]
+    [InlineData("yt-dlp --flat-playlist -J --playlist-end 15 https://www.youtube.com/@somechannel/videos", true, "")]
+    [InlineData("yt-dlp HTTPS://WWW.YOUTUBE.COM/watch?v=abc", true, "")]
+    [InlineData("yt-dlp https://www.youtube.com/@somechannel/videos", false, "")]
+    [InlineData("yt-dlp https://other.example/x", false, "'other.example' is not in the allowedUrlHosts setting")]
+    [InlineData("yt-dlp https://www.youtube.com.evil.example/x", false, "allowedUrlHosts")]
+    [InlineData("yt-dlp https://evil.www.youtube.com/x", false, "allowedUrlHosts")]
+    [InlineData("yt-dlp https://user@www.youtube.com/x", false, "plain http")]
+    [InlineData("yt-dlp https://www.youtube.com\\@evil.example/x", false, "plain http")]
+    [InlineData("yt-dlp ftp://www.youtube.com/x", false, "contains ':'")]
+    [InlineData("yt-dlp https://www.youtube.com/../x", false, "'..'")]
+    [InlineData("yt-dlp --output=https://www.youtube.com/x", false, "not allowed")]
+    [InlineData("yt-dlp C:\\Windows\\System32", false, "contains ':'")]
+    [InlineData("yt-dlp D:/other/file", false, "contains ':'")]
+    public void A_url_argument_needs_its_host_in_the_allowed_url_hosts(string command, bool allowed, string reason)
+    {
+        var hosts = command.Contains("somechannel", StringComparison.Ordinal) && !allowed ? null : new[] { "www.youtube.com" };
+        var decision = Eval(Call("Bash", new { command }), Policy(commands: ["yt-dlp"]) with { AllowedUrlHosts = hosts });
+
+        Assert.Equal(allowed, decision.Allowed);
+        Assert.Contains(reason, decision.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("autopilot task add --project x --label y area: what changes", true)]
+    [InlineData("autopilot task add --project x --label y docs: fix the link", true)]
+    [InlineData("autopilot task add --label y area: what changes", true)]
+    [InlineData("autopilot task add --label y C:\\Windows\\System32", false)]
+    [InlineData("autopilot task add --label y D:/other/file", false)]
+    [InlineData("autopilot task add --label y a:b", false)]
+    [InlineData("autopilot task add --label y --project other area: x", false)]
+    [InlineData("autopilot task add --label y --workspace w area: x", false)]
+    [InlineData("autopilot task add --label y --label z area: x", false)]
+    [InlineData("autopilot task list area: x", false)]
+    public void A_title_word_ending_in_a_colon_is_allowed_only_for_task_add(string command, bool allowed)
+    {
+        var policy = Policy(commands: ["autopilot task add --project x --label y", "autopilot task add --label y", "autopilot task list"]);
+
+        Assert.Equal(allowed, Eval(Call("Bash", new { command }), policy).Allowed);
     }
 
     [Fact]
