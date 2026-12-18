@@ -213,4 +213,5 @@ Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 001
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
+| [0209](0209-the-same-unrecognised-runner-error-in-two-tasks-within-an-hour-pauses-the-pool.md) | The same unrecognised runner error in two tasks within an hour pauses the pool | accepted | 2026-12-17 |
 | [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
