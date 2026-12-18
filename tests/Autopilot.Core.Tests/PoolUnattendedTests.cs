@@ -113,6 +113,11 @@ internal sealed class FakeTasks : IPoolTasks
 
     public List<string> Triaged { get; } = [];
 
+    /// <summary>Tasks that were published but are not merged into the branch a dependent starts from (issue 726).</summary>
+    public HashSet<string> Unmerged { get; } = [];
+
+    public Task<string?> UnmergedBranchAsync(string workItemId, CancellationToken ct) => Task.FromResult<string?>(Unmerged.Contains(workItemId) ? "autopilot/" + workItemId : null);
+
     public Func<ImplementResult, IntegrationResult?> Integrate { get; set; } = _ => null;
 
     public List<(string Id, string Text)> Answers { get; } = [];
