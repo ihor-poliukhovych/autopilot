@@ -135,6 +135,51 @@ public sealed class PoolUsageLimitShownAsPauseTests : IDisposable
         Assert.Equal($"{UsageLimit.Reason} Paused until 19:00, 158 minutes.", ended.Detail);
     }
 
+    private const string Unknown = "Claude Code reported an error (error_during_execution, unknown): The widget exploded";
+
+    private static ImplementResult Other(string id, string message) => Result(id, ImplementOutcome.Failed, message) with { Kind = AgentFailureKind.Other };
+
+    [Fact]
+    public async Task One_task_failing_with_an_unrecognised_error_fails_and_uses_a_retry_without_a_pause()
+    {
+        _pool.Remove("2");
+        var runs = 0;
+        await RunAsync(id => { runs++; return Task.FromResult(Other(id, Unknown)); });
+
+        Assert.True(runs >= 2);
+        Assert.Null(_state.CurrentPause());
+        Assert.Contains(_state.Parked(), p => p.WorkItemId == "1");
+        Assert.True(_state.Failures("1") >= 1);
+    }
+
+    [Fact]
+    public async Task The_same_unrecognised_error_in_two_tasks_within_an_hour_pauses_the_pool_and_quotes_it()
+    {
+        await RunAsync(id => Task.FromResult(Other(id, Unknown)));
+
+        var pause = _state.CurrentPause()!;
+        Assert.Contains("The widget exploded", pause.Reason, StringComparison.Ordinal);
+        Assert.NotNull(pause.RetryAt);
+        Assert.False(PoolStateStore.IsPersonPause(pause));
+        Assert.Single(Events(), e => e.Event == PoolRunEvent.PauseInfrastructure && e.Detail!.Contains("The widget exploded", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Two_tasks_more_than_an_hour_apart_do_not_pause()
+    {
+        await RunAsync(id => { _clock.Advance(TimeSpan.FromMinutes(61)); return Task.FromResult(Other(id, Unknown)); });
+
+        Assert.Null(_state.CurrentPause());
+    }
+
+    [Fact]
+    public async Task A_subtype_the_task_causes_never_counts_toward_the_pause()
+    {
+        await RunAsync(id => Task.FromResult(Other(id, "Claude Code reported an error (error_max_turns, max_turns): Reached the turn limit")));
+
+        Assert.Null(_state.CurrentPause());
+    }
+
     [Theory]
     [InlineData(1, "until 19:00, 1 minute")]
     [InlineData(97, "until 19:00, 97 minutes")]

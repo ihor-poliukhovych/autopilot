@@ -125,6 +125,12 @@ that cannot start). The pool pauses with the reason and a retry time. Other fail
   `<branch>-attempt-N`), then the task is parked;
 - **defect in Autopilot**: a `bug` task with a log excerpt is created, the task is parked, the pool goes on.
 
+**The same unknown error in two tasks pauses the pool** (ADR 0209). A failure that no rule recognises still fails the
+attempt and uses a retry. When the same first line of error text fails two different tasks within one hour, the pool
+pauses and the Inbox "paused" item quotes the text. `error_max_turns`, `error_max_budget_usd` and
+`error_max_structured_output_retries` (the task causes them) never count, nor does one task failing twice. The pause ends at
+its retry time, by "Resume now" or by `autopilot pool resume`.
+
 A pause blocks new runs until its retry time or until `autopilot pool resume`.
 
 **A usage limit starts the pool again by itself.** When an unattended run ends because the subscription's usage
