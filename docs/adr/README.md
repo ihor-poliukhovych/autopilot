@@ -213,3 +213,4 @@ Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 001
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
+| [0208](0208-an-answer-cannot-allow-a-change-on-a-blocked-path-and-a-finding-there-goes-to-a-person.md) | An answer cannot allow a change on a blocked path, and a finding there goes to a person | accepted | 2026-12-18 |

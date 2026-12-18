@@ -115,6 +115,8 @@ public sealed partial class AutopilotPipeline
 
         var demoted = Autopilot.Core.Review.OutOfScopeFindings.Apply(review, _config.WritablePaths, triage.TaskPaths, BlockedPaths());
         var moved = review.Findings.Count - demoted.Findings.Count;
+        // A finding on a blocked path cannot be fixed by the fix round either; it is kept for a person (ADR 0208).
+        demoted = Autopilot.Core.Review.OutOfScopeFindings.ApplyBlocked(demoted, BlockedPaths());
         if (moved > 0)
         {
             Write($"{id}: {moved} reviewer finding(s) outside the writable paths became notes for a person; the fix round cannot write there");

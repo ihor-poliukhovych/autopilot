@@ -238,8 +238,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     // The images of a tracker item, saved in the run folder of the task whose agents open them.
     // It also marks a UI task (the Spec rule), so the implementer is asked for proof of the change (ADR 0159).
 
-    /// <summary>The paths the tool policy blocks for every run: the always-protected ones and the project's context files.</summary>
-    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList();
+    /// <summary>The paths the tool policy blocks for every run: the always-protected ones, the project's risk paths and its context files (ADR 0208).</summary>
+    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(_config.RiskPaths).Concat(ContextPaths.ProtectedPatterns(_config.Context)).Distinct(StringComparer.Ordinal).ToList();
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> _labels = new(StringComparer.Ordinal);
 
