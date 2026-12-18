@@ -32,3 +32,12 @@ came back to the Inbox as if unanswered.
 
 A person's decision is never asked again for the same text. `PoolTaskInfo.PersonDecidedAt` carries the date, set by
 `PipelinePoolTasks.DescribeAsync` from `EarlierAnswers.PersonDecidedAt`.
+
+Good: the person's decision is respected and the task runs. Bad: a person who answered loosely cannot be second-guessed
+by the master for the same text; they must edit the task or undo to bring the hold back.
+
+## Alternatives considered
+
+- Lift every `stayHuman` category: rejected, secrets, paid and the others carry risks a single answer does not cover.
+- Let a master answer lift the rule too: rejected, the rule exists so a person decides.
+- Remember the answer without comparing the text: rejected, an edited task may be a different change.
