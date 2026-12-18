@@ -104,10 +104,11 @@ public sealed class TriageDependencyTests
         public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
     }
 
-    private static async Task<(AutopilotPipeline Pipeline, StringWriter Log)> CutPipelineAsync(TestRepo repo, CutComment cut)
+    private static async Task<(AutopilotPipeline Pipeline, StringWriter Log)> CutPipelineAsync(TestRepo repo, CutComment cut, object? answer = null)
     {
         var log = new StringWriter();
-        var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" }));
+        var reply = answer ?? new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" };
+        var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(reply));
         await Task.CompletedTask;
         return (new AutopilotPipeline(new AutopilotPipelineOptions
         {
@@ -127,10 +128,13 @@ public sealed class TriageDependencyTests
     public async Task A_cut_newest_comment_is_warned_about_and_makes_triage_needs_human_whatever_the_agent_said()
     {
         using var repo = await CreateRepoAsync("bug", mergeDependency: false);
-        var (pipeline, log) = await CutPipelineAsync(repo, new CutComment("Ann", "2026-12-08", 1234, Newest: true));
+        var (pipeline, log) = await CutPipelineAsync(repo, new CutComment("Ann", "2026-12-08", 1234, Newest: true),
+            new { label = "needs-human", reason = "Which one?", acceptanceCriteria = new[] { "x" }, risk = "low", options = new[] { "A", "B" }, recommended = 1 });
 
         var result = Assert.Single(await pipeline.TriageAsync("7", CancellationToken.None));
 
+        Assert.Null(result.Triage!.Options);
+        Assert.Null(result.Triage.Recommended);
         Assert.Contains("Ann", log.ToString(), StringComparison.Ordinal);
         Assert.Contains("2026-12-08", log.ToString(), StringComparison.Ordinal);
         Assert.Contains("1234 characters", log.ToString(), StringComparison.Ordinal);

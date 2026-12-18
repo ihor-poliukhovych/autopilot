@@ -338,7 +338,20 @@ public sealed partial class AutopilotPipeline
         // Limits and exceptions come last: a cut newest comment is never judged agent-ready, whatever the agent answered (ADR 0215).
         if (item.CutComments?.FirstOrDefault(c => c.Newest) is { } cutNewest)
         {
-            triage = triage with { Label = TriageLabel.NeedsHuman, Reason = cutNewest.NeedsHumanReason };
+            // The agent's own question, options and plan answer another question; none of them may survive.
+            triage = triage with
+            {
+                Label = TriageLabel.NeedsHuman,
+                Reason = cutNewest.NeedsHumanReason,
+                Options = null,
+                Recommended = null,
+                OptionActions = null,
+                OptionProjects = null,
+                Topic = null,
+                AlreadyDone = false,
+                Slices = null,
+                TaskPaths = null,
+            };
         }
 
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.
