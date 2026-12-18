@@ -506,6 +506,67 @@ public sealed class PipelineTests
         Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer, AgentRole.Implementer, AgentRole.Reviewer], runner.Requests.Select(r => r.Role));
     }
 
+    [Fact]
+    public async Task A_run_whose_only_open_finding_is_on_a_risk_path_ends_as_needs_a_person_and_is_not_rejected_after_rounds()
+    {
+        // ADR 0208: the missing migration can only be fixed under a risk path, which the tool policy blocks.
+        using var repo = await CreateProjectAsync();
+        List<AgentRole> roles = [];
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            roles.Add(request.Role);
+            switch (request.Role)
+            {
+                case AgentRole.Triage:
+                    return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" });
+                case AgentRole.Implementer:
+                    File.WriteAllText(Path.Combine(request.WorkingDirectory, "src", "Calc.cs"), "public static class Calc { int Added; }\n");
+                    return FakeAgentRunner.Answer(new { summary = "Done.", testsThatProveIt = new[] { "CalcTests.Add" }, doubts = Array.Empty<string>() });
+                default:
+                    return FakeAgentRunner.Answer(new
+                    {
+                        verdict = "request-changes",
+                        findings = new object[]
+                        {
+                            new
+                            {
+                                severity = "major",
+                                file = "src/Data/Migrations/001_Add.cs",
+                                line = 1,
+                                text = "the additive migration for the new column is missing",
+                                scenario = "An existing database has no Added column, so the app fails at start.",
+                                fix = "Add the migration.",
+                            },
+                        },
+                        notes = Array.Empty<string>(),
+                    });
+            }
+        });
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = Config with { RiskPaths = ["**/Migrations/**"] },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new FakeFactsCollector(),
+            WorktreeRoot = repo.WorktreeRoot,
+            EvaluateGate = PassWhenApproved,
+            Log = TextWriter.Null,
+        });
+
+        await pipeline.TriageAsync("001", CancellationToken.None);
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.NotNull(result.PersonReason);
+        Assert.Contains("a person must make that change", result.PersonReason, StringComparison.Ordinal);
+        Assert.Contains("the additive migration for the new column is missing", result.PersonReason, StringComparison.Ordinal);
+        Assert.DoesNotContain("did not change the branch", result.PersonReason, StringComparison.Ordinal);
+        Assert.Equal([AgentRole.Triage, AgentRole.Implementer, AgentRole.Reviewer], roles);
+    }
+
     [Theory]
     [InlineData("deep", true)]
     [InlineData("standard", false)]

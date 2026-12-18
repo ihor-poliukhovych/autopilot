@@ -88,6 +88,44 @@ public sealed class TriageReleaseBranchTests
     }
 
     [Fact]
+    public async Task An_agent_ready_answer_that_writes_under_a_risk_path_becomes_needs_human_and_names_the_path()
+    {
+        using var repo = await CreateRepoAsync();
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = new AutopilotConfig
+            {
+                BaseBranch = "main",
+                Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
+                WritablePaths = ["src/**"],
+                RiskPaths = ["**/Migrations/**"],
+            },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new
+            {
+                label = "agent-ready",
+                reason = "A person answered: the agent writes the additive migration.",
+                acceptanceCriteria = new[] { "x" },
+                risk = "low",
+                writePaths = new[] { "src/Data/Migrations/**", "src/Data/Model.cs" },
+            })),
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new NoFacts(),
+            WorktreeRoot = repo.WorktreeRoot,
+            Log = TextWriter.Null,
+        });
+
+        var result = Assert.Single(await pipeline.TriageAsync("002", CancellationToken.None));
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.Contains("src/Data/Migrations/**", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("person must make that change", result.Triage.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Each_task_of_a_full_triage_is_read_on_its_own_branch()
     {
         using var repo = await CreateRepoAsync();
