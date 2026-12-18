@@ -470,11 +470,13 @@ public sealed class PoolUnattendedTests : IDisposable
     [Fact]
     public async Task A_triage_that_went_stale_because_the_branch_moved_is_run_again_and_not_parked()
     {
+        // ADR 0212: a moved branch no longer makes a triage stale in the pool's store; a Missing result (here: no result
+        // the first time) is still asked again, once, and the task runs.
         Add("1");
         _tasks.Untriaged.Add("1");
         var triages = 0;
         _tasks.Retriage = _ => ++triages == 1
-            ? new PoolTriage(PoolTriageState.Missing, "The base branch moved since the task was triaged.") { BranchMoved = true }
+            ? new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.") { Why = "the task text changed" }
             : new PoolTriage(PoolTriageState.AgentReady, "Clear.");
 
         var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
@@ -486,18 +488,18 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
-    public async Task A_branch_that_keeps_moving_stops_the_triage_after_a_fixed_number_of_runs_with_a_clear_reason()
+    public async Task A_triage_run_that_gives_no_result_does_not_park_with_a_branch_kept_moving_reason()
     {
         Add("1");
         _tasks.Untriaged.Add("1");
-        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The base branch moved since the task was triaged.") { BranchMoved = true };
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The triage gave no result.");
 
         var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
 
         Assert.Empty(result.Done);
-        Assert.Equal(4, _tasks.Triaged.Count);
-        Assert.Equal(4, result.AgentRuns);
-        Assert.Contains("kept moving", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.Equal(3, _tasks.Triaged.Count); // the triage and its two helper-failure retries, never a branch-moved loop
+        Assert.Equal(3, result.AgentRuns);
+        Assert.DoesNotContain("kept moving", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
     }
 
     [Fact]

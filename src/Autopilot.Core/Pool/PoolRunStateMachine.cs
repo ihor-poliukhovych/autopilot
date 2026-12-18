@@ -134,6 +134,9 @@ public enum PoolRunEvent
 
     /// <summary>The run was started by a task put into the pool, not by a person or the schedule (ADR 0204); the detail says which task. No state change.</summary>
     AutoStart,
+
+    /// <summary>A task was triaged again for a stored result; the detail says why (ADR 0212). No state change.</summary>
+    Retriage,
 }
 
 /// <summary>The result of a transition: allowed with the new state, or refused with a reason.</summary>

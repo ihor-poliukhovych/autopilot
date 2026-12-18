@@ -68,6 +68,7 @@ public sealed class StaleRetriageTests : IDisposable
                 Clock = _clock,
                 PollInterval = TimeSpan.FromMilliseconds(20),
                 StaleRetriageMax = () => cap,
+                Events = new PoolRunEventStore(_workspace, "demo"),
             });
         return runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
     }
@@ -80,6 +81,21 @@ public sealed class StaleRetriageTests : IDisposable
         Assert.Equal(["1"], _tasks.Triaged);
         Assert.Single(result.Done);
         Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task A_retriage_records_why_it_ran_again_as_a_Retriage_run_event()
+    {
+        // ADR 0212: the reason is a run event, never a task note an agent would read.
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.AgentReady, "Clear.") { RetriageReason = "the task text changed" };
+
+        await RunAsync("1", staleTimes: 1);
+
+        var events = new PoolRunEventStore(_workspace, "demo");
+        var again = Assert.Single(events.OfKind(PoolRunEvent.Retriage));
+        Assert.Equal("1", again.TaskId);
+        Assert.Equal("Triaged again: the task text changed.", again.Detail);
+        Assert.Empty(_state.Notes("1"));
     }
 
     [Fact]

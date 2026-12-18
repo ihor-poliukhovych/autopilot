@@ -110,13 +110,25 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
     [Fact]
     public async Task An_unanswered_needs_human_triage_is_stale_once_the_base_branch_moved_and_the_message_says_base()
     {
+        // ADR 0212 supersedes the branch-moved rule of ADR 0131: the question waits for a person, so it stays current.
         var setup = await CreateAsync(integrationOn: false);
         await MoveAsync(setup);
 
         var triage = await setup.Tasks.TriageStateAsync(Id, CancellationToken.None);
 
-        Assert.Equal(PoolTriageState.Missing, triage.State);
-        Assert.Equal("The base branch moved since the task was triaged.", triage.Detail);
+        Assert.Equal(PoolTriageState.NeedsHuman, triage.State);
+        Assert.Equal("src/Tree.cs does not exist.", triage.Detail);
+        await AssertEditedTextIsMissingAsync(setup);
+    }
+
+    // The old rule made a moved branch stale; now only an edit of the text (or the labels) does.
+    private async Task AssertEditedTextIsMissingAsync(Setup setup)
+    {
+        var edited = await TasksFor(setup, _item with { Body = "Show the tree in the UI, and sort it." }).TriageStateAsync(Id, CancellationToken.None);
+
+        Assert.Equal(PoolTriageState.Missing, edited.State);
+        Assert.Equal("The text of the task changed since it was triaged.", edited.Detail);
+        Assert.Equal("the task text changed", edited.Why);
     }
 
     [Fact]
@@ -127,8 +139,9 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
 
         var triage = await setup.Tasks.TriageStateAsync(Id, CancellationToken.None);
 
-        Assert.Equal(PoolTriageState.Missing, triage.State);
-        Assert.Equal("The integration branch moved since the task was triaged.", triage.Detail);
+        Assert.Equal(PoolTriageState.NeedsHuman, triage.State);
+        Assert.Equal("src/Tree.cs does not exist.", triage.Detail);
+        await AssertEditedTextIsMissingAsync(setup);
     }
 
     [Fact]
@@ -149,9 +162,8 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
         await GitAsync(setup.Root, "update-ref", "refs/heads/main", await GitAsync(setup.Root, "commit-tree", "main^{tree}", "-p", "main", "-m", "unrelated"));
         var triage = await tasks.TriageStateAsync(Id, CancellationToken.None);
 
-        Assert.Equal(PoolTriageState.Missing, triage.State);
-        Assert.True(triage.BranchMoved);
-        Assert.Equal("The base branch moved since the task was triaged.", triage.Detail);
+        Assert.Equal(PoolTriageState.NeedsHuman, triage.State);
+        await AssertEditedTextIsMissingAsync(setup);
     }
 
     [Fact]
@@ -206,7 +218,9 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
     public async Task A_needs_human_task_whose_base_branch_moves_during_its_triage_is_triaged_again_and_runs_not_parked()
     {
         var setup = await CreateAsync(integrationOn: false);
-        await MoveAsync(setup); // the stored needs-human result is stale, so the pool triages
+        // The stored needs-human result was made with other labels, so it is stale and the pool triages (a moved branch alone would not).
+        await new TriageStore(setup.Root, Path.Combine(_temp, "data")).SaveAsync(_item with { Labels = ["old"] },
+            new TriageResult(TriageLabel.NeedsHuman, "Unclear.", [], RiskLevel.Low), CancellationToken.None);
         var tasks = new MovingTriageTasks(setup, _item, () => MoveAsync(setup));
         var workspace = new Ws(Path.Combine(_temp, "ws"));
         var pool = new PoolService(workspace, "demo");
@@ -225,9 +239,12 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
 
         var result = await runner.RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
 
-        Assert.Equal(2, tasks.Triages);
-        Assert.Single(result.Done);
-        Assert.Empty(setup.State.Parked());
+        // ADR 0212: the base moved while the triage ran, yet the needs-human result stays current: one triage, no loop,
+        // and the question waits for a person (this master gives no answer).
+        Assert.Equal(1, tasks.Triages);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(setup.State.Parked());
+        Assert.DoesNotContain("kept moving", parked.Reason, StringComparison.Ordinal);
     }
 
     [Theory]
@@ -249,7 +266,9 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
         setup.State.AddNote(Id, "Answer: option 1 (pool master) Reason: old.", DateTimeOffset.UtcNow.AddDays(-1));
         await MoveAsync(setup);
 
-        Assert.Equal(PoolTriageState.Missing, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+        // ADR 0212: a moved branch alone never makes a needs-human triage stale, answered or not.
+        Assert.Equal(PoolTriageState.NeedsHuman, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+        await AssertEditedTextIsMissingAsync(setup);
     }
 
     [Theory]
@@ -261,6 +280,63 @@ public sealed class NeedsHumanTriageStalenessTests : IDisposable
         setup.State.AddNote(Id, note, DateTimeOffset.UtcNow.AddMinutes(1));
         await MoveAsync(setup);
 
-        Assert.Equal(PoolTriageState.Missing, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+        Assert.Equal(PoolTriageState.NeedsHuman, (await setup.Tasks.TriageStateAsync(Id, CancellationToken.None)).State);
+        await AssertEditedTextIsMissingAsync(setup);
+    }
+
+    private PipelinePoolTasks TasksFor(Setup setup, WorkItem item) =>
+        new(null!, new OneItem(item), new TriageStore(setup.Root, Path.Combine(_temp, "data")), null, setup.Git, new AutopilotConfig { BaseBranch = "main" }, null, setup.State);
+
+    [Fact]
+    public async Task A_needs_human_triage_is_missing_when_the_text_or_the_labels_changed_and_an_agent_ready_one_ignores_labels()
+    {
+        var setup = await CreateAsync(integrationOn: false);
+        await MoveAsync(setup);
+
+        var text = await TasksFor(setup, _item with { Body = "Show the tree in the UI, and sort it." }).TriageStateAsync(Id, CancellationToken.None);
+        var labels = await TasksFor(setup, _item with { Labels = ["risk"] }).TriageStateAsync(Id, CancellationToken.None);
+        var sameLabelsOtherCase = await TasksFor(setup, _item).TriageStateAsync(Id, CancellationToken.None);
+
+        Assert.Equal(PoolTriageState.Missing, text.State);
+        Assert.Equal("the task text changed", text.Why);
+        Assert.Equal(PoolTriageState.Missing, labels.State);
+        Assert.Equal("the task labels changed", labels.Why);
+        Assert.Equal(PoolTriageState.NeedsHuman, sameLabelsOtherCase.State);
+
+        var ready = new TriageStore(setup.Root, Path.Combine(_temp, "data"));
+        await ready.SaveAsync(_item, new TriageResult(TriageLabel.AgentReady, "Clear.", [], RiskLevel.Low), CancellationToken.None);
+        Assert.Equal(PoolTriageState.AgentReady, (await TasksFor(setup, _item with { Labels = ["risk"] }).TriageStateAsync(Id, CancellationToken.None)).State);
+    }
+
+    [Fact]
+    public async Task A_task_whose_base_gets_commits_between_cycles_is_triaged_once()
+    {
+        var setup = await CreateAsync(integrationOn: false);
+        // The stored result was made with other labels, so the first pass triages again; later passes find it current.
+        await new TriageStore(setup.Root, Path.Combine(_temp, "data")).SaveAsync(_item with { Labels = ["old"] },
+            new TriageResult(TriageLabel.NeedsHuman, "Unclear.", [], RiskLevel.Low), CancellationToken.None);
+        var tasks = new MovingTriageTasks(setup, _item, () => MoveAsync(setup));
+        var workspace = new Ws(Path.Combine(_temp, "ws"));
+        var pool = new PoolService(workspace, "demo");
+        var runner = new PoolRunner(pool, new RunStore(workspace, "demo"), new ProjectRunLock(workspace, _ => false), "demo",
+            (task, _) => Task.FromResult(new ImplementResult(task, ImplementOutcome.Published, "ok", "autopilot/" + task)),
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Unattended = true },
+                Master = null,
+                Tasks = tasks,
+                State = setup.State,
+                TaskLock = new TaskRunLock(workspace, _ => false),
+                PollInterval = TimeSpan.FromMilliseconds(20),
+            });
+
+        for (var cycle = 0; cycle < 3; cycle++)
+        {
+            pool.Add(Id);
+            await runner.RunAsync(null, Path.Combine(_temp, "report" + cycle), CancellationToken.None);
+            await MoveAsync(setup);
+        }
+
+        Assert.Equal(1, tasks.Triages);
     }
 }

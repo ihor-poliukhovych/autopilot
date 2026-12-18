@@ -448,6 +448,10 @@ imported closed state) takes it off the parked list and out of the queue in the 
 so; a running task is left alone. `task reopen` does not put it back in either. A pool run also drops parked and queue
 records of closed or missing tasks when it reads its state, which cleans up what was written before this rule.
 
+**A stored needs-human triage waits for a person (ADR 0212).** A moved base or integration branch alone does not
+make it stale and does not start another triage. The pool triages the task again only when its text or its labels
+changed, or when a person asks; each such triage writes a `Retriage` pool event that says why.
+
 **An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
 still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
 decision a person already made, a count only a person can run). Each such answer counts. After two of them
