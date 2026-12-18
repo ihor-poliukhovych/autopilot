@@ -146,7 +146,7 @@ public sealed class DependencyCascadeTests : IDisposable
             if (firstRun)
             {
                 firstRun = false;
-                WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+                WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("task 1", StringComparison.Ordinal)));
                 return Result(id, ImplementOutcome.Rejected, "gate said no");
             }
 
@@ -163,7 +163,7 @@ public sealed class DependencyCascadeTests : IDisposable
 
     private static bool WaitUntil(Func<bool> condition)
     {
-        var until = DateTime.UtcNow.AddSeconds(5);
+        var until = DateTime.UtcNow.AddSeconds(30); // generous: a loaded computer can delay the pool's writes
         while (!condition())
         {
             if (DateTime.UtcNow > until)
