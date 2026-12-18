@@ -34,3 +34,8 @@ be used, and a task title in the project's own form `area: what changes` was ref
 
 - A project that wants `yt-dlp` on a channel lists `www.youtube.com` in `allowedUrlHosts`.
 - The colon rule is unchanged for every other command and for the configured build and test lines.
+
+## Alternatives considered
+
+- Treat every http(s) URL as safe: refused, because an allowed command could then send data to any host.
+- Allow colons in every argument: refused, because `C:\...` paths would pass.
