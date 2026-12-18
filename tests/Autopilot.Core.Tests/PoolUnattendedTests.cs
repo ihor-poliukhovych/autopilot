@@ -2326,7 +2326,7 @@ public sealed class PoolUnattendedTests : IDisposable
         await scheduler.InstallAsync(new ScheduledJob("autopilot-demo-catchup", "02:30", "catch") { OnLogon = true }, CancellationToken.None);
 
         Assert.Equal(["/Create", "/TN", "autopilot-demo", "/TR", "run", "/SC", "WEEKLY", "/D", "MON,FRI", "/ST", "02:30", "/F"], calls[0]);
-        Assert.Equal("/XML", calls[1][3]);
+        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML", calls[1][4], "/F"], calls[1]);
     }
 
     [Fact]
