@@ -154,6 +154,12 @@ public enum ParkCode
     /// approves them in the Inbox (the task goes back to the gate) or sends the task back. The re-check never puts it back.
     /// </summary>
     AssertionChanges,
+
+    /// <summary>
+    /// The pool rejected the task and left it for a person (task 1133): the reason is the head of its REJECTED.md. Without a
+    /// park row nothing showed it in the Inbox or in <c>pool parked</c>. The re-check never puts it back.
+    /// </summary>
+    Rejected,
 }
 
 /// <summary>
@@ -216,6 +222,8 @@ public static class ParkCodes
         [ParkCode.BaseRed] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // ADR 0203: only a person's approval of the listed assertion changes lets the gate pass them.
         [ParkCode.AssertionChanges] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        // Task 1133: a rejected task is left for a person; its REJECTED.md is the reason.
+        [ParkCode.Rejected] = new(null, PoolWaitGroup.You, PoolWaitCodes.GateFinding, true),
         [ParkCode.HostFailure] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
     };
 

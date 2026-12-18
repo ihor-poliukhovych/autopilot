@@ -146,7 +146,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0128](0128-repository-agent-files-can-be-chosen-one-by-one.md) | Repository agent files can be chosen one by one | accepted | 2026-12-08 |
 | [0129](0129-the-workspace-home-folder-is-read-into-agent-prompts-after-project-knowledge.md) | The workspace home folder is read into agent prompts after project knowledge | accepted | 2026-12-09 |
 | [0130](0130-tests-that-fail-on-the-base-too-do-not-reject-a-change.md) | Tests that fail on the base too do not reject a change | accepted | 2026-12-08 |
-| [0131](0131-an-answered-needs-human-triage-stays-current-when-the-branch-moves.md) | An answered needs-human triage stays current when the branch moves | accepted | 2026-12-09 |
+| [0131](0131-an-answered-needs-human-triage-stays-current-when-the-branch-moves.md) | An answered needs-human triage stays current when the branch moves | superseded by 0212 | 2026-12-09 |
 | [0132](0132-tracker-copies-can-be-named-by-the-trackers-number.md) | Tracker copies can be named by the tracker's number | accepted | 2026-12-09 |
 | [0133](0133-a-task-that-is-a-question-is-investigated-read-only-before-anything-is-decided.md) | A task that is a question is investigated read-only before anything is decided | accepted | 2026-12-09 |
 | [0134](0134-the-rule-file-secret-check-looks-at-values-not-words.md) | The rule-file secret check looks at values, not words | accepted | 2026-12-09 |
@@ -214,3 +214,9 @@ are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
 | [0213](0213-closeonmerge-also-comments-the-pull-request-on-the-issue-when-it-opens.md) | closeOnMerge also comments the pull request on the issue when it opens | accepted | 2026-12-17 |
+| [0209](0209-the-same-unrecognised-runner-error-in-two-tasks-within-an-hour-pauses-the-pool.md) | The same unrecognised runner error in two tasks within an hour pauses the pool | accepted | 2026-12-17 |
+| [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
+| [0220](0220-url-arguments-are-allowed-by-host-and-task-add-titles-may-contain-colons.md) | URL arguments are allowed by host, and task add titles may contain colons | accepted | 2026-12-18 |
+| [0221](0221-an-agent-may-read-its-own-sessions-tool-results-folder.md) | An agent may read its own session's tool-results folder | accepted | 2026-12-18 |
+| [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |
+| [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |

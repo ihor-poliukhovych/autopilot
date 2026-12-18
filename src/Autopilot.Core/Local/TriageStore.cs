@@ -20,7 +20,7 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
     public async Task SaveAsync(WorkItem item, TriageResult result, CancellationToken ct)
     {
         Directory.CreateDirectory(Folder);
-        var record = new TriageRecord(item.Id, item.Title, DateTimeOffset.UtcNow, result, TextHash(item), Prompts.TriagePromptVersion.Current);
+        var record = new TriageRecord(item.Id, item.Title, DateTimeOffset.UtcNow, result, TextHash(item), Prompts.TriagePromptVersion.Current, LabelHash(item));
         await File.WriteAllTextAsync(JsonPath(item.Id), JsonSerializer.Serialize(record, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
         await File.WriteAllTextAsync(MarkdownPath(item.Id), ToMarkdown(item.Id, item.Title, result), ct).ConfigureAwait(false);
     }
@@ -75,6 +75,23 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
         var written = Spec.SpecSection.Strip(Investigate.InvestigationStore.StripBrief(notes >= 0 ? body[..notes] : body));
         var text = (item.Title ?? string.Empty) + "\n" + written;
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    }
+
+    /// <summary>The message of a stored triage that is stale because the labels changed (ADR 0212).</summary>
+    public const string LabelsChangedDetail = "The labels of the task changed since it was triaged.";
+
+    /// <summary>The reason recorded when the pool triages again because the labels changed (ADR 0212).</summary>
+    public const string LabelsChangedWhy = "the task labels changed";
+
+    /// <summary>
+    /// SHA-256 (lower-case hex) of the item's labels, sorted and compared without case: the labels the triage was made with
+    /// (ADR 0212). A needs-human triage whose labels changed is triaged again.
+    /// </summary>
+    public static string LabelHash(WorkItem item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var labels = (item.Labels ?? []).Select(l => l.Trim().ToLowerInvariant()).Where(l => l.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', labels))));
     }
 
     public static string ToMarkdown(string id, string title, TriageResult result)
@@ -143,5 +160,5 @@ public sealed class TriageStore(string projectRoot, string? dataFolder = null)
     public static string Label(TriageLabel label) => label == TriageLabel.AgentReady ? "agent-ready" : "needs-human";
 
     /// <summary>What <c>&lt;id&gt;.json</c> holds. TextHash and PromptVersion are null in records written before they existed.</summary>
-    public sealed record TriageRecord(string Id, string Title, DateTimeOffset TriagedAt, TriageResult Result, string? TextHash = null, string? PromptVersion = null);
+    public sealed record TriageRecord(string Id, string Title, DateTimeOffset TriagedAt, TriageResult Result, string? TextHash = null, string? PromptVersion = null, string? LabelHash = null);
 }

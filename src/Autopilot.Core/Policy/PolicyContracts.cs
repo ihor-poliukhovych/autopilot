@@ -77,10 +77,20 @@ public sealed record ToolPolicy(
     /// shell commands that read the environment are then denied. False (the default): the rule does not run, so a
     /// subscription run is as before.
     /// </summary>
-    bool DenyEnvironmentReads = false);
+    bool DenyEnvironmentReads = false,
+    /// <summary>
+    /// Host names whose http and https URLs an allowed shell command may take as an argument (<c>allowedUrlHosts</c>, ADR 0220).
+    /// Exact match, ignoring case. Null or empty: no URL argument is allowed.
+    /// </summary>
+    IReadOnlyList<string>? AllowedUrlHosts = null,
+    /// <summary>
+    /// The hosts WebFetch may reach in this run (a scheduled prompt with web tools, ADR 0224): an address must be on one of them or
+    /// on a subdomain, on top of the public-https rules. Null: no host list (the research role).
+    /// </summary>
+    IReadOnlyList<string>? WebFetchHosts = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
-public sealed record ToolCall(string ToolName, JsonElement ToolInput);
+public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null);
 
 public sealed record PolicyDecision(bool Allowed, string Reason)
 {

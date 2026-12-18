@@ -22,7 +22,7 @@ public sealed class PipelineWorktreeSetupTests
 
     private sealed record SetupCall(string Command, string WorkingDirectory, TimeSpan Timeout);
 
-    private sealed record Outcome(ImplementResult Result, List<SetupCall> Calls, List<string> Order, string Log, int ImplementerRuns, IReadOnlyList<AgentRunRecord> Steps);
+    private sealed record Outcome(ImplementResult Result, List<SetupCall> Calls, List<string> Order, string Log, int ImplementerRuns, IReadOnlyList<AgentRunRecord> Steps, List<int> Builds);
 
     private static ProcessResult Done(int exit, bool timedOut = false) =>
         new(exit, "out", exit == 0 ? string.Empty : "boom", "out", timedOut, TimeSpan.Zero);
@@ -42,11 +42,15 @@ public sealed class PipelineWorktreeSetupTests
         return repo;
     }
 
-    private static async Task<Outcome> RunAsync(TestRepo repo, string? setup, Func<ProcessResult> fake, params string[] ids)
+    private static Task<Outcome> RunAsync(TestRepo repo, string? setup, Func<ProcessResult> fake, params string[] ids) =>
+        RunAsync(repo, setup, fake, new SliceCommandResult(true, "Build succeeded."), "dotnet build", ids);
+
+    private static async Task<Outcome> RunAsync(TestRepo repo, string? setup, Func<ProcessResult> fake, SliceCommandResult build, string? buildCommand, params string[] ids)
     {
         var calls = new List<SetupCall>();
         var order = new List<string>();
         var runs = 0;
+        var builds = new List<int>(); // the number of implementer runs so far at each build command call
         var runner = new FakeAgentRunner((request, _) =>
         {
             switch (request.Role)
@@ -69,7 +73,7 @@ public sealed class PipelineWorktreeSetupTests
             Config = new AutopilotConfig
             {
                 BaseBranch = "main",
-                Commands = new CommandsConfig { Build = "dotnet build", Test = "dotnet test", Setup = setup },
+                Commands = new CommandsConfig { Build = buildCommand!, Test = "dotnet test", Setup = setup },
                 WritablePaths = ["src/**", "tests/**"],
             },
             WorkItems = new LocalWorkItemSource(repo.Root),
@@ -80,6 +84,11 @@ public sealed class PipelineWorktreeSetupTests
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
             Log = log,
+            RunWorktreeBuild = (command, _, _) =>
+            {
+                builds.Add(runs);
+                return Task.FromResult(build);
+            },
             RunSetup = (command, dir, timeout, _) =>
             {
                 calls.Add(new SetupCall(command, dir, timeout));
@@ -101,7 +110,7 @@ public sealed class PipelineWorktreeSetupTests
                 steps.AddRange(store.ForTask(id).Where(r => r.Role == AgentRunRoles.Setup));
             }
 
-            return new Outcome(result, calls, order, log.ToString(), runs, steps);
+            return new Outcome(result, calls, order, log.ToString(), runs, steps, builds);
         }
         finally
         {
@@ -198,6 +207,54 @@ public sealed class PipelineWorktreeSetupTests
         Assert.Equal(0, outcome.ImplementerRuns);
         Assert.NotNull(InfrastructureErrors.Classify(outcome.Result.Message));
     }
+
+    [Fact]
+    public async Task A_project_load_error_in_the_first_build_stops_the_run_before_the_agent_and_keeps_the_log()
+    {
+        using var repo = await ProjectAsync("001");
+
+        var outcome = await RunAsync(repo, null, () => Done(0), new SliceCommandResult(false, "error MSB4025: The project file could not be loaded."), "dotnet build", "001");
+
+        Assert.Equal(ImplementOutcome.Failed, outcome.Result.Outcome);
+        Assert.Equal(0, outcome.ImplementerRuns);
+        Assert.Equal([0], outcome.Builds);
+        Assert.StartsWith(InfrastructureErrors.SetupFailedMarker, outcome.Result.Message, StringComparison.Ordinal);
+        Assert.Contains("MSB4025", File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.WorktreeBuildOutputFileName)), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(false, "error CS0246: The type or namespace name 'X' could not be found")]
+    [InlineData(true, "Build succeeded.")]
+    public async Task Another_red_build_or_a_green_one_goes_on_to_the_agent(bool succeeded, string output)
+    {
+        using var repo = await ProjectAsync("001");
+
+        var outcome = await RunAsync(repo, null, () => Done(0), new SliceCommandResult(succeeded, output), "dotnet build", "001");
+
+        Assert.Equal(1, outcome.ImplementerRuns);
+        Assert.Equal(0, outcome.Builds[0]); // the first build ran before the agent
+        Assert.False(File.Exists(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), AutopilotPipeline.WorktreeBuildOutputFileName)));
+    }
+
+    [Fact]
+    public async Task No_build_runs_before_the_agent_without_a_build_command()
+    {
+        using var repo = await ProjectAsync("001");
+
+        var outcome = await RunAsync(repo, null, () => Done(0), new SliceCommandResult(false, "error MSB4025"), null, "001");
+
+        Assert.Equal(1, outcome.ImplementerRuns);
+        Assert.Empty(outcome.Builds);
+    }
+
+    [Theory]
+    [InlineData("error MSB4025: The project file could not be loaded.", "MSB4025")]
+    [InlineData("error MSB4019: The imported project was not found.", "MSB4019")]
+    [InlineData("error NETSDK1004: Assets file 'obj/project.assets.json' not found.", "NETSDK1004")]
+    [InlineData("error CS0246: The type or namespace name could not be found", null)]
+    [InlineData("", null)]
+    public void Project_load_errors_are_found_by_code(string output, string? expected) =>
+        Assert.Equal(expected, ProjectLoadErrors.Find(output));
 
     [Fact]
     public void The_gate_setup_failure_message_is_not_an_infrastructure_error()

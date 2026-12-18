@@ -17,6 +17,8 @@ public static class StallTracker
 {
     public const string FileName = "stall.state";
 
+    private static readonly HashSet<string> WriteTools = new(["Edit", "Write", "MultiEdit", "NotebookEdit"], StringComparer.Ordinal);
+
     private sealed record State(int Quiet, string Signature);
 
     /// <summary>
@@ -37,7 +39,8 @@ public static class StallTracker
             var now = (signature ?? WorktreeSignature)(policy.WorktreeRoot);
             var progress = now is null || IsProjectCheck(call, policy);
             var quiet = Update(stateFile, now ?? Guid.NewGuid().ToString("N"), progress);
-            return quiet >= policy.StallCalls
+            // A file write is never denied: it is the way out of a stall, and the work a run has must be saved (ADR 0216).
+            return quiet >= policy.StallCalls && !WriteTools.Contains(call.ToolName)
                 ? $"stall check: {quiet} tool calls in a row with no new file change and no new build or test run (the limit is {policy.StallCalls}). " +
                   "Change a file, run the build or the tests, or give your final answer now."
                 : null;

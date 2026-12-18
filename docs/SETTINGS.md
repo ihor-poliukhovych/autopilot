@@ -8,6 +8,7 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 |---|---|---|---|---|
 | `adr` | object |  | acts | Where the project keeps its architecture decision records (markdown files). |
 | `adr.path` | string | `"docs/adr"` | acts | Folder of the ADR files, relative to the project root. |
+| `allowedUrlHosts` | list | `[]` | acts | Host names whose http:// or https:// URLs an allowed shell command may take as an argument (ADR 0220). |
 | `apiKeyVariable` | string | `null` | acts | Name of the environment variable that holds the API key of an api runner. |
 | `approval` | object |  | acts | Approval policy by risk tier. |
 | `approval.tiers` | list |  | acts | Empty or missing: Defaults. |

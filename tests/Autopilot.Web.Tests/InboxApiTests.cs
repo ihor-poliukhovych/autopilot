@@ -122,6 +122,41 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task A_needs_human_task_in_the_pool_is_shown_when_its_dependency_is_merged_but_still_open()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        tasks.Add("base");                               // 1, merged by the pool, still open
+        tasks.Add("waits", labels: ["depends-on:1"]);    // 2
+        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(2)!),
+            new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
+        new PoolService(ui.Workspace, "demo").Add("2");
+        new PoolRunEventStore(ui.Workspace, "demo").Append("run1", PoolRunEvent.TaskMerged, DateTimeOffset.UtcNow, "1");
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal(("2", "question"), (item.GetProperty("id").GetString(), item.GetProperty("kind").GetString()));
+    }
+
+    [Fact]
+    public async Task A_rejected_task_left_for_a_person_is_listed_with_its_reason()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        new LocalTaskService(ui.Workspace, "demo").Add("rejected");  // 1
+        new PoolStateStore(ui.Workspace, "demo").Park("1", null, "The reviewer's finding is still open, so a person decides.", DateTimeOffset.UtcNow, ParkCode.Rejected);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal(("1", "parked"), (item.GetProperty("id").GetString(), item.GetProperty("kind").GetString()));
+        Assert.Equal("The reviewer's finding is still open, so a person decides.", item.GetProperty("parkReason").GetString());
+    }
+
+    [Fact]
     public async Task A_closed_task_drops_its_parked_entry_and_question_but_an_open_one_stays()
     {
         await using var ui = new UiFixture();

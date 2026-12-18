@@ -470,11 +470,13 @@ public sealed class PoolUnattendedTests : IDisposable
     [Fact]
     public async Task A_triage_that_went_stale_because_the_branch_moved_is_run_again_and_not_parked()
     {
+        // ADR 0212: a moved branch no longer makes a triage stale in the pool's store; a Missing result (here: no result
+        // the first time) is still asked again, once, and the task runs.
         Add("1");
         _tasks.Untriaged.Add("1");
         var triages = 0;
         _tasks.Retriage = _ => ++triages == 1
-            ? new PoolTriage(PoolTriageState.Missing, "The base branch moved since the task was triaged.") { BranchMoved = true }
+            ? new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.") { Why = "the task text changed" }
             : new PoolTriage(PoolTriageState.AgentReady, "Clear.");
 
         var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
@@ -486,18 +488,18 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
-    public async Task A_branch_that_keeps_moving_stops_the_triage_after_a_fixed_number_of_runs_with_a_clear_reason()
+    public async Task A_triage_run_that_gives_no_result_does_not_park_with_a_branch_kept_moving_reason()
     {
         Add("1");
         _tasks.Untriaged.Add("1");
-        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The base branch moved since the task was triaged.") { BranchMoved = true };
+        _tasks.Retriage = _ => new PoolTriage(PoolTriageState.Missing, "The triage gave no result.");
 
         var result = await RunAsync(id => Task.FromResult(Result(id, ImplementOutcome.Published)));
 
         Assert.Empty(result.Done);
-        Assert.Equal(4, _tasks.Triaged.Count);
-        Assert.Equal(4, result.AgentRuns);
-        Assert.Contains("kept moving", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
+        Assert.Equal(3, _tasks.Triaged.Count); // the triage and its two helper-failure retries, never a branch-moved loop
+        Assert.Equal(3, result.AgentRuns);
+        Assert.DoesNotContain("kept moving", Assert.Single(_state.Parked()).Reason, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1976,7 +1978,10 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.Equal(["1"], calls);
         Assert.Single(result.Rejected);
-        Assert.Equal("2", Assert.Single(_state.Parked()).WorkItemId);
+        // Task 1133: the rejected task itself is now listed too, for a person, next to the dependent behind it.
+        Assert.Equal(["1", "2"], _state.Parked().Select(p => p.WorkItemId).Order());
+        Assert.Equal(ParkCodes.Name(ParkCode.Rejected), Assert.Single(_state.Parked(), p => p.WorkItemId == "1").Code);
+        Assert.Equal("2", Assert.Single(_state.Parked(), p => p.WorkItemId != "1").WorkItemId);
     }
 
     [Fact]
@@ -2221,7 +2226,7 @@ public sealed class PoolUnattendedTests : IDisposable
 
     // ---------- schedule ----------
 
-    private ScheduleService NewSchedule(FakeSchedulerForTests scheduler) => new(_workspace, "demo", scheduler, _clock);
+    private ScheduleService NewSchedule(IScheduler scheduler) => new(_workspace, "demo", scheduler, _clock);
 
     [Fact]
     public async Task A_dated_one_time_schedule_is_planned_without_installing_and_rejects_the_past()
@@ -2326,7 +2331,64 @@ public sealed class PoolUnattendedTests : IDisposable
         await scheduler.InstallAsync(new ScheduledJob("autopilot-demo-catchup", "02:30", "catch") { OnLogon = true }, CancellationToken.None);
 
         Assert.Equal(["/Create", "/TN", "autopilot-demo", "/TR", "run", "/SC", "WEEKLY", "/D", "MON,FRI", "/ST", "02:30", "/F"], calls[0]);
-        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/TR", "catch", "/SC", "ONLOGON", "/F"], calls[1]);
+        // Task 1119: the logon job is no longer `/SC ONLOGON` (needs elevation) but a per-user task XML.
+        // The temp file name is random, so the call is compared in two exact parts around it.
+        Assert.Equal(6, calls[1].Length);
+        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML"], calls[1][..4]);
+        Assert.EndsWith(".xml", calls[1][4], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("/F", calls[1][5]);
+    }
+
+    [Fact]
+    public async Task Windows_creates_the_catch_up_job_from_a_per_user_xml_and_deletes_the_file()
+    {
+        string[]? call = null;
+        string? xml = null;
+        string? file = null;
+        var scheduler = new WindowsTaskScheduler((args, _) =>
+        {
+            call = [.. args];
+            file = args[Array.IndexOf(call, "/XML") + 1];
+            xml = File.ReadAllText(file);
+            return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+        });
+
+        await scheduler.InstallAsync(new ScheduledJob("autopilot-demo-catchup", "02:30", "\"C:\\Program Files\\autopilot.exe\" --project demo schedule catch-up") { OnLogon = true }, CancellationToken.None);
+
+        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML", file!, "/F"], call!);
+        Assert.Contains("<LogonTrigger>", xml, StringComparison.Ordinal);
+        Assert.Contains("<UserId>" + Environment.UserDomainName + "\\" + Environment.UserName + "</UserId>", xml, StringComparison.Ordinal);
+        Assert.Contains("<LogonType>InteractiveToken</LogonType>", xml, StringComparison.Ordinal);
+        Assert.Contains("<RunLevel>LeastPrivilege</RunLevel>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Command>&quot;C:\\Program Files\\autopilot.exe&quot;</Command>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Arguments>--project demo schedule catch-up</Arguments>", xml, StringComparison.Ordinal);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task A_refused_windows_catch_up_names_the_elevated_command_and_still_deletes_the_file()
+    {
+        string? file = null;
+        var scheduler = new WindowsTaskScheduler((args, _) =>
+        {
+            var at = Array.IndexOf([.. args], "/XML");
+            if (at < 0)
+            {
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            }
+
+            file = args[at + 1];
+            return Task.FromResult(new Autopilot.Core.Process.ProcessResult(1, string.Empty, "ERROR: Access is denied.", string.Empty, false, TimeSpan.Zero));
+        });
+        var service = NewSchedule(scheduler);
+
+        var note = await service.SetAsync(service.Plan(new ScheduleRequest("2026-11-28 02:00"), "autopilot --project demo"), CancellationToken.None);
+
+        Assert.Contains("from an elevated prompt: schtasks /Create /TN \"autopilot-demo-catchup\"", note, StringComparison.Ordinal);
+        Assert.Contains("/SC ONLOGON", note, StringComparison.Ordinal);
+        Assert.Contains("autopilot schedule catch-up", note, StringComparison.Ordinal);
+        Assert.NotNull(file);
+        Assert.False(File.Exists(file));
     }
 
     private sealed class FakeSchedulerForTests : IScheduler
