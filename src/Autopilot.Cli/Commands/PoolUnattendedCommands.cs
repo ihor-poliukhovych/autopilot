@@ -49,7 +49,7 @@ internal static class PoolUnattendedCommands
                 : throw new UsageException($"--until \"{until}\" is not a time of day. Use HH:mm, for example 06:00.");
         }
 
-        var schedule = new ScheduleService(workspace, project.Key, context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler()));
+        var schedule = new ScheduleService(workspace, project.Key, context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler()), null, JobDefaults.WorkingDirectory(workspace));
         if (scheduled)
         {
             schedule.MarkStarted();
@@ -484,16 +484,7 @@ internal static class PoolUnattendedCommands
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key);
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
-            var slots = state.Slots().ToList();
-            // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.
-            foreach (var entry in new PoolService(workspace, project.Key).List())
-            {
-                if (slots.All(s => s.WorkItemId != entry.WorkItemId))
-                {
-                    slots.Add(new PoolSlot(entry.WorkItemId, "queued", "queued, waiting for a slot", entry.AddedAt));
-                }
-            }
-
+            var slots = state.Slots();
             var pause = state.CurrentPause();
             var parked = state.Parked();
             var decisions = state.Decisions(10);
@@ -694,9 +685,14 @@ internal static class PoolUnattendedCommands
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var taskId = parse.GetRequiredValue(id);
-            var result = PoolUnpark.Run(workspace, project.Key, taskId);
-            await context.Out.WriteLineAsync(result.Message(taskId)).ConfigureAwait(false);
-            return result.Unparked ? ExitCodes.Ok : ExitCodes.Failure;
+            var removed = new PoolStateStore(workspace, project.Key).Unpark(taskId);
+            if (removed)
+            {
+                new PoolService(workspace, project.Key).Add(taskId);
+            }
+
+            await context.Out.WriteLineAsync(removed ? $"{taskId} is back in the pool." : $"{taskId} was not parked.").ConfigureAwait(false);
+            return removed ? ExitCodes.Ok : ExitCodes.Failure;
         });
         return command;
     }

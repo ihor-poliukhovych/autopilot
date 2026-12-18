@@ -140,6 +140,44 @@ public sealed class ScheduledProgramInspectorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_job_with_a_working_directory_is_installed_from_an_xml_definition_and_health_is_read_back()
+    {
+        var calls = new List<IReadOnlyList<string>>();
+        string? written = null;
+        var scheduler = new WindowsTaskScheduler((args, _) =>
+        {
+            calls.Add(args);
+            if (args.Contains("/XML") && args[0] == "/Create")
+            {
+                written = File.ReadAllText(args[Array.IndexOf(args.ToArray(), "/XML") + 1]);
+            }
+
+            return Task.FromResult(new ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+        });
+        var command = JobDefaults.CommandLine("C:\\My Tools\\autopilot.exe", [], "p", "C:\\ws") + " schedule run x --scheduled";
+
+        await scheduler.InstallAsync(new ScheduledJob("job", "00:00", command) { EveryMinutes = 15, WorkingDirectory = "C:\\ws" }, default);
+
+        var create = Assert.Single(calls);
+        Assert.Equal(["/Create", "/TN", "job"], create.Take(3));
+        Assert.DoesNotContain("/TR", create);
+        Assert.Contains("<WorkingDirectory>C:\\ws</WorkingDirectory>", written);
+        Assert.Contains("<Command>C:\\My Tools\\autopilot.exe</Command>", written);
+        Assert.Contains("<Interval>PT15M</Interval>", written);
+        Assert.False(File.Exists(create[Array.IndexOf(create.ToArray(), "/XML") + 1]));
+
+        var xml = "<Task><Actions><Exec><Command>a.exe</Command></Exec></Actions></Task>";
+        var csv = "\"HOST\",\"\\job\",\"N/A\",\"Ready\",\"Interactive only\",\"12/1/2026 5:00:00 AM\",\"-2147024894\",\"me\"";
+        var reader = new WindowsTaskScheduler((args, _) => Task.FromResult(new ProcessResult(0, args.Contains("/XML") ? xml : csv, string.Empty, string.Empty, false, TimeSpan.Zero)));
+        var health = await reader.HealthOfAsync("job", default);
+        Assert.Equal(new JobHealth(null, -2147024894), health);
+        Assert.Equal(2, JobHealthRules.Problems(health!, false).Count);
+        Assert.Single(JobHealthRules.Problems(health! with { WorkingDirectory = "C:\\ws" }, false));
+        Assert.Empty(JobHealthRules.Problems(health! with { WorkingDirectory = "C:\\ws" }, true));
+        Assert.Empty(JobHealthRules.Problems(new JobHealth("C:\\ws", 0x41303), false));
+    }
+
+    [Fact]
     public async Task Cron_job_command_is_read_from_its_line()
     {
         const string table = "30 3 * * * /opt/ap/autopilot --project p pool run # autopilot-p\n@reboot /opt/ap/autopilot --project p schedule catch-up # autopilot-p-catchup\n";

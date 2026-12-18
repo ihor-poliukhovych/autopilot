@@ -20,6 +20,22 @@ public sealed record ScheduledJob(string Name, string AtTime, string Command)
 
     /// <summary>Repeat every this many minutes (5 to 1440) instead of at a time of day. Null: at <see cref="AtTime"/>.</summary>
     public int? EveryMinutes { get; init; }
+
+    /// <summary>The folder the job starts in (ADR 0219). When set, Windows installs the job from an XML definition that carries it.</summary>
+    public string? WorkingDirectory { get; init; }
+}
+
+/// <summary>What the CLI and the web server share when they install a job: one command line and one working directory (ADR 0219).</summary>
+public static class JobDefaults
+{
+    /// <summary>The program with the global options a scheduled run needs, each part quoted when it has a space.</summary>
+    public static string CommandLine(string file, IEnumerable<string> leading, string projectKey, string workspaceRoot) =>
+        string.Join(' ', new[] { file }.Concat(leading).Concat(["--project", projectKey, "--workspace", workspaceRoot]).Select(Quote));
+
+    /// <summary>The folder every job starts in: the workspace folder, which exists whenever the job can run.</summary>
+    public static string WorkingDirectory(Workspace.Workspace workspace) => workspace.Root;
+
+    private static string Quote(string part) => part.Length > 0 && part.All(c => !char.IsWhiteSpace(c) && c != '"') ? part : "\"" + part + "\"";
 }
 
 public static class ScheduleRepeats
@@ -134,7 +150,7 @@ public sealed record ScheduleState(SchedulePlan Plan, bool InstalledInOs)
 /// scheduler (no administrator rights). The plan is kept in the workspace database; the OS is asked whether
 /// the job is still there.
 /// </summary>
-public sealed partial class ScheduleService(Workspace.Workspace workspace, string projectKey, IScheduler scheduler, TimeProvider? clock = null)
+public sealed partial class ScheduleService(Workspace.Workspace workspace, string projectKey, IScheduler scheduler, TimeProvider? clock = null, string? workingDirectory = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
@@ -177,7 +193,7 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
     public Task InstallResumeAsync(DateTimeOffset at, string command, CancellationToken ct)
     {
         var start = TimeZoneInfo.ConvertTime(at, _clock.LocalTimeZone).AddMinutes(1);
-        return scheduler.InstallAsync(new ScheduledJob(ResumeJobName(projectKey), start.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), command), ct);
+        return scheduler.InstallAsync(new ScheduledJob(ResumeJobName(projectKey), start.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture), command) { WorkingDirectory = workingDirectory }, ct);
     }
 
     public Task<bool> RemoveResumeAsync(CancellationToken ct) => scheduler.RemoveAsync(ResumeJobName(projectKey), ct);
@@ -284,21 +300,17 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
     {
         await scheduler.RemoveAsync(LegacyJobName(projectKey), ct).ConfigureAwait(false);
         await scheduler.RemoveAsync(CatchUpJobName(projectKey), ct).ConfigureAwait(false);
-        await scheduler.InstallAsync(new ScheduledJob(plan.JobName, plan.AtTime, plan.Command) { Repeat = plan.Repeat, Date = plan.Date }, ct).ConfigureAwait(false);
+        await scheduler.InstallAsync(new ScheduledJob(plan.JobName, plan.AtTime, plan.Command) { Repeat = plan.Repeat, Date = plan.Date, WorkingDirectory = workingDirectory }, ct).ConfigureAwait(false);
         string? note = null;
         if (plan.CatchUp)
         {
             try
             {
-                await scheduler.InstallAsync(new ScheduledJob(CatchUpJobName(projectKey), plan.AtTime, CatchUpCommand(plan)) { OnLogon = true }, ct).ConfigureAwait(false);
+                await scheduler.InstallAsync(new ScheduledJob(CatchUpJobName(projectKey), plan.AtTime, CatchUpCommand(plan)) { OnLogon = true, WorkingDirectory = workingDirectory }, ct).ConfigureAwait(false);
             }
             catch (WorkspaceException ex)
             {
-                var catchUpCommand = CatchUpCommand(plan);
-                var elevated = scheduler is WindowsTaskScheduler
-                    ? $" To install it, run this from an elevated prompt: {WindowsTaskScheduler.ElevatedLogonCommand(CatchUpJobName(projectKey), catchUpCommand)}"
-                    : string.Empty;
-                note = $"The run is installed, but the catch-up job (start a missed run at sign-in) was not: {ex.Message}{elevated} You can run 'autopilot schedule catch-up' by hand.";
+                note = $"The run is installed, but the catch-up job (start a missed run at sign-in) was not: {ex.Message} You can run 'autopilot schedule catch-up' by hand.";
             }
         }
 
@@ -307,7 +319,7 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
         {
             try
             {
-                await scheduler.InstallAsync(new ScheduledJob(KeeperJobName(projectKey), KeeperTime(plan.AtTime), KeeperCommand(plan)), ct).ConfigureAwait(false);
+                await scheduler.InstallAsync(new ScheduledJob(KeeperJobName(projectKey), KeeperTime(plan.AtTime), KeeperCommand(plan)) { WorkingDirectory = workingDirectory }, ct).ConfigureAwait(false);
             }
             catch (WorkspaceException ex)
             {
@@ -479,7 +491,7 @@ public static class ScheduleRules
 }
 
 /// <summary>Windows Task Scheduler through <c>schtasks.exe</c>, for the current user (no administrator rights).</summary>
-public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler, IJobCommandReader
+public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>>? run = null) : IScheduler, IJobCommandReader, IJobHealthReader
 {
     private readonly Func<IReadOnlyList<string>, CancellationToken, Task<ProcessResult>> _run = run ??
         ((arguments, ct) => ProcessRunner.RunAsync("schtasks.exe", arguments, Environment.CurrentDirectory, TimeSpan.FromSeconds(30), null, ct));
@@ -488,9 +500,9 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
 
     public async Task InstallAsync(ScheduledJob job, CancellationToken ct)
     {
-        if (job.OnLogon && !(job.EveryMinutes is { } e && e < 1440))
+        if (!string.IsNullOrWhiteSpace(job.WorkingDirectory))
         {
-            await InstallOnLogonAsync(job, ct).ConfigureAwait(false);
+            await InstallFromXmlAsync(job, ct).ConfigureAwait(false);
             return;
         }
 
@@ -498,6 +510,8 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
         // (the date format of /SD depends on the computer's region settings).
         IReadOnlyList<string> arguments = job.EveryMinutes is { } every && every < 1440
             ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "MINUTE", "/MO", every.ToString(System.Globalization.CultureInfo.InvariantCulture), "/F"]
+            : job.OnLogon
+            ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "ONLOGON", "/F"]
             : job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None
                 ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "DAILY", "/ST", job.AtTime, "/F"]
                 : ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "WEEKLY", "/D", string.Join(',', (ScheduleRepeats.DaysOf(job.Repeat) ?? []).Select(WindowsDay)), "/ST", job.AtTime, "/F"];
@@ -508,16 +522,13 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
         }
     }
 
-    /// <summary>
-    /// A logon job made with <c>/SC ONLOGON</c> needs elevation. A task XML whose trigger and principal are the current user
-    /// may be registered by a normal user, so the catch-up job is created from one.
-    /// </summary>
-    private async Task InstallOnLogonAsync(ScheduledJob job, CancellationToken ct)
+    /// <summary>ADR 0219: <c>schtasks /Create /XML</c>, because <c>/TR</c> cannot write a working directory.</summary>
+    private async Task InstallFromXmlAsync(ScheduledJob job, CancellationToken ct)
     {
-        var file = Path.Combine(Path.GetTempPath(), "autopilot-task-" + Guid.NewGuid().ToString("N") + ".xml");
+        var file = Path.Combine(Path.GetTempPath(), "autopilot-job-" + Guid.NewGuid().ToString("N") + ".xml");
         try
         {
-            await File.WriteAllTextAsync(file, LogonTaskXml(job.Command, CurrentUser()), System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
+            await File.WriteAllTextAsync(file, DefinitionXml(job, DateTime.Now), System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
             var result = await _run(["/Create", "/TN", job.Name, "/XML", file, "/F"], ct).ConfigureAwait(false);
             if (!result.Succeeded)
             {
@@ -526,76 +537,61 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
         }
         finally
         {
-            try
-            {
-                File.Delete(file);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            File.Delete(file);
         }
     }
 
-    private static string CurrentUser() => Environment.UserDomainName + "\\" + Environment.UserName;
+    /// <summary>The task definition of a job: its trigger, the program, its arguments and the working directory.</summary>
+    public static string DefinitionXml(ScheduledJob job, DateTime now)
+    {
+        ArgumentNullException.ThrowIfNull(job);
+        static string E(string text) => System.Security.SecurityElement.Escape(text) ?? string.Empty;
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        var time = TimeOnly.TryParseExact(job.AtTime, "HH:mm", culture, System.Globalization.DateTimeStyles.None, out var at) ? at : new TimeOnly(0, 0);
+        var date = job.Date is { } text && DateOnly.TryParseExact(text, "yyyy-MM-dd", culture, System.Globalization.DateTimeStyles.None, out var d) ? d : DateOnly.FromDateTime(now);
+        var start = date.ToString("yyyy-MM-dd", culture) + "T" + time.ToString("HH:mm", culture) + ":00";
+        string trigger;
+        if (job.EveryMinutes is { } every && every < 1440)
+        {
+            trigger = $"<TimeTrigger><Repetition><Interval>PT{every.ToString(culture)}M</Interval></Repetition><StartBoundary>{DateOnly.FromDateTime(now).ToString("yyyy-MM-dd", culture)}T00:00:00</StartBoundary></TimeTrigger>";
+        }
+        else if (job.OnLogon)
+        {
+            trigger = "<LogonTrigger><Enabled>true</Enabled></LogonTrigger>";
+        }
+        else if (job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None)
+        {
+            trigger = $"<CalendarTrigger><StartBoundary>{start}</StartBoundary><ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay></CalendarTrigger>";
+        }
+        else
+        {
+            var days = string.Concat((ScheduleRepeats.DaysOf(job.Repeat) ?? []).Select(day => $"<{day}/>"));
+            trigger = $"<CalendarTrigger><StartBoundary>{start}</StartBoundary><ScheduleByWeek><DaysOfWeek>{days}</DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek></CalendarTrigger>";
+        }
 
-    /// <summary>The command to run from an elevated prompt to install the logon job when the per-user one was refused.</summary>
-    public static string ElevatedLogonCommand(string name, string command) =>
-        $"schtasks /Create /TN \"{name}\" /TR \"{command.Replace("\"", "\\\"", StringComparison.Ordinal)}\" /SC ONLOGON /F";
+        var (program, arguments) = SplitCommand(job.Command);
+        return "<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n"
+            + "<Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\">"
+            + $"<Triggers>{trigger}</Triggers>"
+            + "<Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
+            + "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
+            + "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT72H</ExecutionTimeLimit></Settings>"
+            + $"<Actions Context=\"Author\"><Exec><Command>{E(program)}</Command>"
+            + (arguments.Length > 0 ? $"<Arguments>{E(arguments)}</Arguments>" : string.Empty)
+            + $"<WorkingDirectory>{E(job.WorkingDirectory ?? string.Empty)}</WorkingDirectory></Exec></Actions></Task>";
+    }
 
-    /// <summary>Splits a command line into the program (quoted when it was) and its arguments.</summary>
-    internal static (string Program, string Arguments) SplitCommand(string command)
+    /// <summary>The first word of a command line (quoted when it starts with a quote) and the rest.</summary>
+    private static (string Program, string Arguments) SplitCommand(string command)
     {
         var text = command.Trim();
-        if (text.StartsWith('"'))
+        if (text.StartsWith('"') && text.IndexOf('"', 1) is var close and > 0)
         {
-            var close = text.IndexOf('"', 1);
-            if (close > 0)
-            {
-                return (text[..(close + 1)], text[(close + 1)..].Trim());
-            }
+            return (text[1..close], text[(close + 1)..].Trim());
         }
 
-        var space = text.IndexOf(' ', StringComparison.Ordinal);
+        var space = text.IndexOf(' ');
         return space < 0 ? (text, string.Empty) : (text[..space], text[(space + 1)..].Trim());
-    }
-
-    internal static string LogonTaskXml(string command, string user)
-    {
-        var (program, arguments) = SplitCommand(command);
-        var u = System.Security.SecurityElement.Escape(user);
-        var args = arguments.Length > 0 ? $"\n      <Arguments>{System.Security.SecurityElement.Escape(arguments)}</Arguments>" : string.Empty;
-        return $"""
-            <?xml version="1.0" encoding="UTF-16"?>
-            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-              <Triggers>
-                <LogonTrigger>
-                  <Enabled>true</Enabled>
-                  <UserId>{u}</UserId>
-                </LogonTrigger>
-              </Triggers>
-              <Principals>
-                <Principal id="Author">
-                  <UserId>{u}</UserId>
-                  <LogonType>InteractiveToken</LogonType>
-                  <RunLevel>LeastPrivilege</RunLevel>
-                </Principal>
-              </Principals>
-              <Settings>
-                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-              </Settings>
-              <Actions Context="Author">
-                <Exec>
-                  <Command>{System.Security.SecurityElement.Escape(program)}</Command>{args}
-                </Exec>
-              </Actions>
-            </Task>
-            """;
     }
 
     private static string WindowsDay(DayOfWeek day) => day.ToString()[..3].ToUpperInvariant();
@@ -605,6 +601,35 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
 
     public async Task<bool> ExistsAsync(string name, CancellationToken ct) =>
         (await _run(["/Query", "/TN", name], ct).ConfigureAwait(false)).Succeeded;
+
+    /// <summary>
+    /// The working directory from the job's XML and the last result from the verbose CSV listing. The CSV is read by position
+    /// ("Last Result" is the 7th column), because its header text depends on the language of Windows.
+    /// </summary>
+    public async Task<JobHealth?> HealthOfAsync(string jobName, CancellationToken ct)
+    {
+        var xml = await _run(["/Query", "/TN", jobName, "/XML"], ct).ConfigureAwait(false);
+        if (!xml.Succeeded)
+        {
+            return null;
+        }
+
+        var folder = System.Text.RegularExpressions.Regex.Match(xml.StandardOutput, "<WorkingDirectory>(.*?)</WorkingDirectory>", System.Text.RegularExpressions.RegexOptions.Singleline);
+        var directory = folder.Success ? System.Net.WebUtility.HtmlDecode(folder.Groups[1].Value).Trim() : null;
+        int? last = null;
+        var csv = await _run(["/Query", "/TN", jobName, "/V", "/FO", "CSV", "/NH"], ct).ConfigureAwait(false);
+        if (csv.Succeeded)
+        {
+            var line = csv.StandardOutput.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault();
+            var columns = line is null ? [] : line.Split("\",\"", StringSplitOptions.None);
+            if (columns.Length > 6 && int.TryParse(columns[6].Trim('"'), System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var code))
+            {
+                last = code;
+            }
+        }
+
+        return new JobHealth(directory, last);
+    }
 
     /// <summary>The command of the job, read from its XML (the same on every language of Windows): the program and its arguments.</summary>
     public async Task<string?> CommandOfAsync(string jobName, CancellationToken ct)
