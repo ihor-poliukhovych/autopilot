@@ -6,7 +6,7 @@ namespace Autopilot.Cli.Commands;
 
 /// <summary>
 /// Opens the project of a scheduled night-plan job (pool run, resume start, catch-up, keeper) and keeps its failure file (task 697,
-/// ADR 0208): a scheduled run that cannot open the workspace (for example the database is newer than this build) writes
+/// ADR 0225): a scheduled run that cannot open the workspace (for example the database is newer than this build) writes
 /// <c>schedules/&lt;project&gt;/&lt;job&gt;.last-failure.json</c> and still fails; a scheduled run that opens it deletes the file.
 /// </summary>
 internal static class NightJobFailureFile

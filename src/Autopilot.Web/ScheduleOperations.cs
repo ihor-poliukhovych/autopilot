@@ -110,7 +110,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
                 nextRun = pool.Next,
                 lastStartedAt = pool.LastStartedAt,
                 href = $"#/p/{scope.Project.Key}/pool",
-                // ADR 0208: a night-plan job that could not open the workspace left a file; it counts while it is newer than the last recorded start.
+                // ADR 0225: a night-plan job that could not open the workspace left a file; it counts while it is newer than the last recorded start.
                 failures = ScheduleFailureMarkers.ReadAll(scope.Workspace.Root, scope.Project.Key)
                     .Where(f => ScheduleFailureMarkers.IsNightJob(f.Key) && (pool.LastStartedAt is not { } last || f.Value.At > last))
                     .OrderByDescending(f => f.Value.At)

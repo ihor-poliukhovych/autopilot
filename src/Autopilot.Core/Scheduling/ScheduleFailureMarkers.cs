@@ -15,7 +15,7 @@ public static class ScheduleFailureMarkers
 {
     public const string Suffix = ".last-failure.json";
 
-    /// <summary>The ids of the night-plan jobs. They start with an underscore, which no prompt schedule id can (ADR 0208).</summary>
+    /// <summary>The ids of the night-plan jobs. They start with an underscore, which no prompt schedule id can (ADR 0225).</summary>
     public const string PoolJob = "_pool";
 
     public const string ResumeJob = "_resume";

@@ -420,7 +420,7 @@ public static class BackendCommands
         var catchUp = new Command("catch-up", "Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed.");
         catchUp.SetAction(async (parse, ct) =>
         {
-            // The catch-up job is started by the scheduler at sign-in, so it always counts as scheduled (ADR 0208).
+            // The catch-up job is started by the scheduler at sign-in, so it always counts as scheduled (ADR 0225).
             var (project, workspace) = NightJobFailureFile.Open(options, parse, ScheduleFailureMarkers.CatchUpJob, true).RequireRegistered();
             var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
             var missed = await service.MissedAsync(ct).ConfigureAwait(false);

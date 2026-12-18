@@ -159,7 +159,7 @@ export async function render({ view, key }) {
       h('td', {}, p.when),
       h('td', { class: 'mono' }, p.nextRun ? whenShort(p.nextRun) : '—'),
       h('td', {}, h('span', { class: 'sub' }, p.lastStartedAt ? `started ${whenShort(p.lastStartedAt)}` : 'not started yet')),
-      // ADR 0208: a night job that could not open the workspace shows as failed, with the reason from its failure file.
+      // ADR 0225: a night job that could not open the workspace shows as failed, with the reason from its failure file.
       h('td', {}, ...(p.failures || []).map(f => h('div', {},
         h('span', { class: 'chip bad' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), 'failed'), ' ',
         h('span', { class: 'sub' }, `${f.job}, ${whenShort(f.at)}, Autopilot ${f.version}: ${f.message}`)))),

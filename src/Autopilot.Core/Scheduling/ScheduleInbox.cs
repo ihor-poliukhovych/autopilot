@@ -30,7 +30,7 @@ public static class ScheduleInbox
     }
 
     /// <summary>
-    /// One item per failure file of a project (ADR 0208): a scheduled job that could not open the workspace. It names the job, the
+    /// One item per failure file of a project (ADR 0225): a scheduled job that could not open the workspace. It names the job, the
     /// time, the Autopilot version and the reason, and it is gone when the next run of the job clears the file.
     /// </summary>
     public static IReadOnlyList<ScheduleInboxEntry> StartFailures(string workspaceRoot, string projectKey) =>
