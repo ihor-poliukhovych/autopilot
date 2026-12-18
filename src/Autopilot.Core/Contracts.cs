@@ -30,9 +30,28 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ItemType { get; init; }
 
+    /// <summary>The comments of the tracker item that were cut or left out of <see cref="Body"/>; null or empty: none (ADR 0215).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<CutComment>? CutComments { get; init; }
+
     /// <summary>True when the implementer is asked for proof of the change (a UI task, ADR 0159). Set by the pipeline from the Spec rule; it is not part of the task.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ProofRequested { get; init; }
+}
+
+/// <summary>
+/// A comment of a tracker item that did not reach the task text whole. <paramref name="Newest"/> is true when it is the newest
+/// comment or newer than a comment that was kept whole: such a comment may hold the limits and exceptions.
+/// </summary>
+public sealed record CutComment(string Author, string Date, int LeftOut, bool Newest)
+{
+    /// <summary>The warning line printed by triage and implement.</summary>
+    public string Warning(string itemId) =>
+        $"{itemId}: warning: the comment of {Author} from {Date} was cut, {LeftOut} characters were left out" + (Newest ? " (one of the newest comments)." : ".");
+
+    /// <summary>The reason triage gives when a newest comment was cut.</summary>
+    public string NeedsHumanReason =>
+        $"The comment of {Author} from {Date} was cut ({LeftOut} characters left out), so the limits or exceptions at its end may be missing. Split the comment into shorter ones or shorten it.";
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
