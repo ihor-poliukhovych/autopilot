@@ -252,6 +252,29 @@ public sealed class PromptScheduleCliTests : IDisposable
         Assert.DoesNotContain("still on", (await RunAsync("schedule", "on", "mine", "--project", "demo")).Err);
     }
 
+    [Fact]
+    public async Task Schedule_on_github_intake_uses_the_interval_of_the_config_file()
+    {
+        using var repo = await AddProjectAsync();
+        var store = new PromptScheduleStore(new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")), "demo");
+        store.Add(new PromptSchedule(ScheduleKinds.GithubIntakeId, "GitHub issue intake", "x", ScheduleRepeats.Daily, "00:00")
+        {
+            Kind = ScheduleKinds.GithubIntake,
+            EveryMinutes = 30,
+        });
+
+        var path = Autopilot.Core.Config.ConfigLoader.ConfigPath(repo.Root, new Autopilot.Core.Workspace.Workspace(_temp.Combine("ws")).ProjectFolder("demo"));
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, """{ "intake": { "github": { "intervalMinutes": 10 } } }""");
+
+        var on = await RunAsync("schedule", "on", ScheduleKinds.GithubIntakeId, "--project", "demo");
+
+        Assert.Equal(0, on.Exit);
+        Assert.Contains("Schedule github-intake is on: every 10 min", on.Out);
+        Assert.Equal(10, Assert.Single(_scheduler.Jobs.Values).EveryMinutes);
+        Assert.Equal(10, store.Get(ScheduleKinds.GithubIntakeId)!.EveryMinutes);
+    }
+
     private sealed class FakeJobScheduler : IScheduler
     {
         public Dictionary<string, ScheduledJob> Jobs { get; } = [];
