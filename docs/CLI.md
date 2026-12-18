@@ -100,12 +100,12 @@ For a new user. Each step has a UI way and a command line way; both work on the 
    the task is triaged again and goes on. From the command line, answer with
    `autopilot task answer <id> --option 1 [--note "..."] --project shop`: it records the answer and
    triages the task again (on a tracker project in Autopilot only; `--post` also posts it to an Azure DevOps item).
-   Like *Save and continue* it also puts the task back in the pool when it was in the pool or parked before, or when the
-   new triage says agent-ready, and unparks the tasks parked only because they waited on it (one line is printed per
-   task put back). `--no-pool` keeps the old behaviour: the pool and the parked list stay as they are.
    A free-text comment with `autopilot task comment <id> "..."` plus `autopilot triage --project shop`
    (add `--record local` to write nothing to the tracker) does the same in two steps. Parked tasks go back with *Retry* or
    `autopilot pool unpark <id> --project shop`.
+   An answer in a tracker work item comment is read by triage up to 12,000 characters of comments in all (newest first,
+   at most 8,000 for one comment). A cut comment is named in a warning, and a cut newest comment makes triage ask you to
+   split or shorten it.
 9. **Read the results.** Nothing is merged without a person.
    - A run's draft or rejection: `<workspace>/projects/<key>/out/runs/<id>/`
      (`PULL_REQUEST.md`, `change.patch`, `gate.json`, or `REJECTED.md` with the reasons);

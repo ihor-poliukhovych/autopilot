@@ -93,6 +93,76 @@ public sealed class TriageDependencyTests
         Assert.DoesNotContain("Declared dependencies", prompt, StringComparison.Ordinal);
     }
 
+    private sealed class CutSource(CutComment cut) : IWorkItemSource
+    {
+        private readonly WorkItem _item = new("7", "Seven", "Do it.", []) { CutComments = [cut] };
+
+        public Task<IReadOnlyList<WorkItem>> ListOpenAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<WorkItem>>([_item]);
+
+        public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => Task.FromResult<WorkItem?>(_item);
+
+        public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    private static async Task<(AutopilotPipeline Pipeline, StringWriter Log)> CutPipelineAsync(TestRepo repo, CutComment cut)
+    {
+        var log = new StringWriter();
+        var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" }));
+        await Task.CompletedTask;
+        return (new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = new AutopilotConfig { BaseBranch = "main", WritablePaths = ["src/**"] },
+            WorkItems = new CutSource(cut),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new NoFacts(),
+            WorktreeRoot = repo.WorktreeRoot,
+            Log = log,
+        }), log);
+    }
+
+    [Fact]
+    public async Task A_cut_newest_comment_is_warned_about_and_makes_triage_needs_human_whatever_the_agent_said()
+    {
+        using var repo = await CreateRepoAsync("bug", mergeDependency: false);
+        var (pipeline, log) = await CutPipelineAsync(repo, new CutComment("Ann", "2026-12-08", 1234, Newest: true));
+
+        var result = Assert.Single(await pipeline.TriageAsync("7", CancellationToken.None));
+
+        Assert.Contains("Ann", log.ToString(), StringComparison.Ordinal);
+        Assert.Contains("2026-12-08", log.ToString(), StringComparison.Ordinal);
+        Assert.Contains("1234 characters", log.ToString(), StringComparison.Ordinal);
+        Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.Contains("was cut", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("Split", result.Triage.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_cut_older_comment_is_warned_about_but_triage_keeps_the_agents_verdict()
+    {
+        using var repo = await CreateRepoAsync("bug", mergeDependency: false);
+        var (pipeline, log) = await CutPipelineAsync(repo, new CutComment("Bo", "2026-12-01", 50, Newest: false));
+
+        var result = Assert.Single(await pipeline.TriageAsync("7", CancellationToken.None));
+
+        Assert.Contains("50 characters", log.ToString(), StringComparison.Ordinal);
+        Assert.Equal(TriageLabel.AgentReady, result.Triage!.Label);
+    }
+
+    [Fact]
+    public async Task Implement_prints_the_same_cut_warning()
+    {
+        using var repo = await CreateRepoAsync("bug", mergeDependency: false);
+        var cut = new CutComment("Ann", "2026-12-08", 1234, Newest: true);
+        var (pipeline, log) = await CutPipelineAsync(repo, cut);
+
+        await pipeline.ImplementAsync("7", CancellationToken.None);
+
+        Assert.Contains(cut.Warning("7"), log.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_triage_instruction_says_a_declared_unmerged_dependency_is_not_a_question()
     {

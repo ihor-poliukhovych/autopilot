@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the per-comment cap of 2000 characters is replaced by [0215](0215-the-comments-of-a-tracker-item-are-capped-as-a-whole-newest-first.md))
 
 ## Date
 
