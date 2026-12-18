@@ -1976,7 +1976,10 @@ public sealed class PoolUnattendedTests : IDisposable
 
         Assert.Equal(["1"], calls);
         Assert.Single(result.Rejected);
-        Assert.Equal("2", Assert.Single(_state.Parked()).WorkItemId);
+        // Task 1133: the rejected task itself is now listed too, for a person, next to the dependent behind it.
+        Assert.Equal(["1", "2"], _state.Parked().Select(p => p.WorkItemId).Order());
+        Assert.Equal(ParkCodes.Name(ParkCode.Rejected), Assert.Single(_state.Parked(), p => p.WorkItemId == "1").Code);
+        Assert.Equal("2", Assert.Single(_state.Parked(), p => p.WorkItemId != "1").WorkItemId);
     }
 
     [Fact]

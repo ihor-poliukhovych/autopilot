@@ -520,7 +520,11 @@ export async function render({ view, key, rest = [] }) {
         // ADR 0075: a task whose pipeline has started runs before the tasks that have not, whatever its place in the list.
         row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
         h('span', { class: 'ttl', title: row.title }, row.title)),
-      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
+      // Task 1133: a parked dependent names the task it waits on, as a link to it.
+      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' },
+        v.waitsFor && note === `Waits for #${v.waitsFor}`
+          ? ['Waits for ', h('a', { class: 'id', 'data-part': 'pool-q-waits-link', href: pipelineTaskHref(key, v.waitsFor) }, '#' + v.waitsFor)]
+          : note),
       v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
         : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage')
           : v.action === 'answer' ? h('a', { class: 'pool-answer', 'data-part': 'pool-q-action', href: inboxHref(), title: 'Answer it in the Inbox' }, 'Answer ↗') : h('span'),
