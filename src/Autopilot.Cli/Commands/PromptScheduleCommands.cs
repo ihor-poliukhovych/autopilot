@@ -3,6 +3,7 @@ using System.Globalization;
 using Autopilot.ClaudeCode;
 using Autopilot.Core.Config;
 using Autopilot.Core.Scheduling;
+using Autopilot.Core.Settings;
 using Autopilot.Core.Updates;
 using Autopilot.Core.Workspace;
 
@@ -96,6 +97,23 @@ internal static class PromptScheduleCommands
         {
             var jobs = Jobs(options, parse, context);
             var scheduleId = parse.GetRequiredValue(id);
+            if (enabled && scheduleId == ScheduleKinds.GithubIntakeId)
+            {
+                // The built-in intake takes its interval from intake.github.intervalMinutes, never from an older stored value.
+                var target = options.Resolve(parse);
+                var (project, workspace) = target.RequireRegistered();
+                var store = new PromptScheduleStore(workspace, project.Key);
+                if (store.Get(scheduleId) is { Kind: ScheduleKinds.GithubIntake } stored)
+                {
+                    var every = Math.Clamp(new ProjectSettingsService(target.RepoRoot, target.DataFolder).Read().Config.Intake.Github.IntervalMinutes,
+                        ScheduleKinds.MinEveryMinutes, ScheduleKinds.MaxEveryMinutes);
+                    if (stored.EveryMinutes != every)
+                    {
+                        store.Update(stored with { EveryMinutes = every });
+                    }
+                }
+            }
+
             var done = await jobs.SetEnabledAsync(scheduleId, enabled, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(enabled ? $"Schedule {done.Id} is on: {done.When}." : $"Schedule {done.Id} is off.").ConfigureAwait(false);
             if (enabled && done.ImportedFrom is { } from

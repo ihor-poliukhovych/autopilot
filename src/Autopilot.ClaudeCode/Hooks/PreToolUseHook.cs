@@ -83,6 +83,12 @@ public static class PreToolUseHook
             decision = evaluate(call, policy, callNumber.Value)
                 ?? throw new InvalidOperationException("The policy evaluator returned no decision.");
 
+            // A refusal for a missing allowed entry says which policy file the hook read.
+            if (!decision.Allowed && decision.Reason.Contains("is not on the allowed list", StringComparison.Ordinal))
+            {
+                decision = PolicyDecision.Deny($"{decision.Reason} (policy file read: {Path.GetFullPath(policyFile)})");
+            }
+
             // Every call is recorded, so the count of calls without progress is right; only an allowed call can be denied for it.
             if (stallCheck?.Invoke(call, policy) is { } stalled && decision.Allowed)
             {

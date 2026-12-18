@@ -97,6 +97,14 @@ public sealed partial class PoolRunner
 
                 return StepResult.Finish(InfrastructurePause(c, result.Message, config, result.Kind) ?? Pause(c, c.Id, failure.Reason, config));
             }
+
+            // ADR 0209: the same unrecognised runner error in two different tasks within an hour pauses the pool. The attempt
+            // still fails as before; only the second task's failure pauses instead of using a retry.
+            if (c.Unattended && result.Outcome == ImplementOutcome.Failed && result.Kind == AgentFailureKind.Other
+                && _unknownErrors.Record(c.Id, result.Message, _options.Clock.GetUtcNow(), out var quoted))
+            {
+                return StepResult.Finish(Pause(c, c.Id, $"Claude Code failed two different tasks within an hour with the same unrecognised error: \"{quoted}\"", config));
+            }
         }
 
         switch (result.Outcome)

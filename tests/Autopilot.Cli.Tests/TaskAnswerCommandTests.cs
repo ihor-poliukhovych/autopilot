@@ -2,6 +2,7 @@ using Autopilot.AzureDevOps;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
@@ -69,6 +70,43 @@ public sealed class TaskAnswerCommandTests : IDisposable
         await new TriageStore(repoRoot, DataFolder).SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Where does it go?", [], RiskLevel.Low, ["Header menu", "Footer"], 1), CancellationToken.None);
     }
 
+    private string ResolveItem(TestRepo repo, string given, string? source = null)
+    {
+        var workspace = new Workspace(WorkspacePath);
+        return Autopilot.Cli.Commands.PipelineCommands.ResolveItemId(new ProjectTarget(repo.Root, DataFolder, new ProjectRegistry(workspace).Get("demo"), workspace), given, source);
+    }
+
+    [Fact]
+    public async Task Triage_implement_and_investigate_take_a_task_number_or_a_tracker_id_on_a_tracker_project()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        var copy = Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+
+        Assert.Equal("4321", ResolveItem(repo, copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal("4321", ResolveItem(repo, "#" + copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal("4321", ResolveItem(repo, "4321"));
+        var number = copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Equal(number, ResolveItem(repo, number, "local"));
+        var unknown = Assert.Throws<UsageException>(() => ResolveItem(repo, "99999"));
+        Assert.Contains("tracker id or an Autopilot task number", unknown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_task_number_without_a_tracker_id_is_named_in_the_error()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        var local = Tasks().Add("Local only");
+        var error = Assert.Throws<UsageException>(() => ResolveItem(repo, local.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Contains("has no tracker id", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_local_project_passes_the_id_through()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        Assert.Equal("44", ResolveItem(repo, "44"));
+    }
+
     [Fact]
     public async Task On_a_tracker_project_the_option_is_recorded_as_a_local_comment_and_nothing_is_posted()
     {
@@ -116,6 +154,53 @@ public sealed class TaskAnswerCommandTests : IDisposable
         Assert.Contains("There is no option 3", tooBig.Err, StringComparison.Ordinal);
         Assert.NotEqual(0, none.Exit);
         Assert.Empty(Tasks().Show(copy.Number)!.Comments);
+    }
+
+    private static string DependencyReason(string root) => $"depends on a task that did not finish (task {root} was parked)";
+
+    [Fact]
+    public async Task A_parked_task_is_put_back_with_the_dependents_parked_behind_it_and_other_parks_stay()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        var task = Tasks().Add("Sign out", "Add a button", [], "ihor");
+        await StoreQuestionAsync(repo.Root, task.Id);
+        var state = new PoolStateStore(new Workspace(WorkspacePath), "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.Park(task.Id, "needs-human", "Where does it go?", now);
+        state.Park("90", null, DependencyReason(task.Id), now, ParkCode.DependencyParked);
+        state.Park("91", null, DependencyReason("90"), now, ParkCode.DependencyParked);
+        state.Park("92", null, "Needs a person", now, ParkCode.NotReady);
+        var pool = new PoolService(new Workspace(WorkspacePath), "demo");
+        pool.Add("90");
+
+        var result = await RunAsync("task", "answer", task.Id, "--option", "1", "--no-triage");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Equal(new[] { task.Id, "90", "91" }.Order(), pool.List().Select(p => p.WorkItemId).Order());
+        Assert.Equal(["92"], state.Parked().Select(p => p.WorkItemId).ToArray());
+        Assert.Equal(3, result.Out.Split('\n').Count(l => l.Contains("is back in the pool", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task No_pool_and_a_task_that_was_not_in_the_pool_leave_the_pool_and_the_parked_list_alone()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        var parkedTask = Tasks().Add("Sign out", "Add a button", [], "ihor");
+        var freeTask = Tasks().Add("Other", "Add another", [], "ihor");
+        await StoreQuestionAsync(repo.Root, parkedTask.Id);
+        await StoreQuestionAsync(repo.Root, freeTask.Id);
+        var state = new PoolStateStore(new Workspace(WorkspacePath), "demo");
+        state.Park(parkedTask.Id, "needs-human", "Where does it go?", DateTimeOffset.UtcNow);
+        state.Park("90", null, DependencyReason(parkedTask.Id), DateTimeOffset.UtcNow, ParkCode.DependencyParked);
+
+        var noPool = await RunAsync("task", "answer", parkedTask.Id, "--option", "1", "--no-triage", "--no-pool");
+        var notQueued = await RunAsync("task", "answer", freeTask.Id, "--option", "1", "--no-triage");
+
+        Assert.Equal(0, noPool.Exit);
+        Assert.Equal(0, notQueued.Exit);
+        Assert.Equal([parkedTask.Id, "90"], state.Parked().Select(p => p.WorkItemId).Order().ToArray());
+        Assert.Empty(new PoolService(new Workspace(WorkspacePath), "demo").List());
+        Assert.DoesNotContain("back in the pool", noPool.Out + notQueued.Out, StringComparison.Ordinal);
     }
 
     [Fact]
