@@ -382,7 +382,7 @@ public static class BackendCommands
             var target = options.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
             var service = new ScheduleService(workspace, project.Key, SchedulerFor(context), null, JobDefaults.WorkingDirectory(workspace));
-            var when =parse.GetRequiredValue(at);
+            var when = parse.GetRequiredValue(at);
             var program = ProgramCommandLine(context, project.Key, workspace);
             var poolUnattended = false;
             try

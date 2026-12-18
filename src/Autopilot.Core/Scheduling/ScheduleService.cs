@@ -310,7 +310,11 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
             }
             catch (WorkspaceException ex)
             {
-                note = $"The run is installed, but the catch-up job (start a missed run at sign-in) was not: {ex.Message} You can run 'autopilot schedule catch-up' by hand.";
+                var catchUpCommand = CatchUpCommand(plan);
+                var elevated = scheduler is WindowsTaskScheduler
+                    ? $" To install it, run this from an elevated prompt: {WindowsTaskScheduler.ElevatedLogonCommand(CatchUpJobName(projectKey), catchUpCommand)}"
+                    : string.Empty;
+                note = $"The run is installed, but the catch-up job (start a missed run at sign-in) was not: {ex.Message}{elevated} You can run 'autopilot schedule catch-up' by hand.";
             }
         }
 
@@ -506,12 +510,16 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
             return;
         }
 
+        if (job.OnLogon && !(job.EveryMinutes is { } e && e < 1440))
+        {
+            await InstallOnLogonAsync(job, ct).ConfigureAwait(false);
+            return;
+        }
+
         // A one-time job is a daily one that the command's --only-on guard lets run on one date only
         // (the date format of /SD depends on the computer's region settings).
         IReadOnlyList<string> arguments = job.EveryMinutes is { } every && every < 1440
             ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "MINUTE", "/MO", every.ToString(System.Globalization.CultureInfo.InvariantCulture), "/F"]
-            : job.OnLogon
-            ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "ONLOGON", "/F"]
             : job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None
                 ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "DAILY", "/ST", job.AtTime, "/F"]
                 : ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "WEEKLY", "/D", string.Join(',', (ScheduleRepeats.DaysOf(job.Repeat) ?? []).Select(WindowsDay)), "/ST", job.AtTime, "/F"];
@@ -522,13 +530,90 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
         }
     }
 
+    /// <summary>
+    /// A logon job made with <c>/SC ONLOGON</c> needs elevation. A task XML whose trigger and principal are the current user
+    /// may be registered by a normal user, so the catch-up job is created from one.
+    /// </summary>
+    private async Task InstallOnLogonAsync(ScheduledJob job, CancellationToken ct)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "autopilot-task-" + Guid.NewGuid().ToString("N") + ".xml");
+        try
+        {
+            await File.WriteAllTextAsync(file, LogonTaskXml(job.Command, CurrentUser()), System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
+            var result = await _run(["/Create", "/TN", job.Name, "/XML", file, "/F"], ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                throw new WorkspaceException($"Task Scheduler refused the job (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+            }
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static string CurrentUser() => Environment.UserDomainName + "\\" + Environment.UserName;
+
+    /// <summary>The command to run from an elevated prompt to install the logon job when the per-user one was refused.</summary>
+    public static string ElevatedLogonCommand(string name, string command) =>
+        $"schtasks /Create /TN \"{name}\" /TR \"{command.Replace("\"", "\\\"", StringComparison.Ordinal)}\" /SC ONLOGON /F";
+
+    internal static string LogonTaskXml(string command, string user, string? workingDirectory = null)
+    {
+        var (program, arguments) = SplitCommand(command);
+        var u = System.Security.SecurityElement.Escape(user);
+        var args = arguments.Length > 0 ? $"\n      <Arguments>{System.Security.SecurityElement.Escape(arguments)}</Arguments>" : string.Empty;
+        var folder = string.IsNullOrWhiteSpace(workingDirectory) ? string.Empty : $"\n      <WorkingDirectory>{System.Security.SecurityElement.Escape(workingDirectory)}</WorkingDirectory>";
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Triggers>
+                <LogonTrigger>
+                  <Enabled>true</Enabled>
+                  <UserId>{u}</UserId>
+                </LogonTrigger>
+              </Triggers>
+              <Principals>
+                <Principal id="Author">
+                  <UserId>{u}</UserId>
+                  <LogonType>InteractiveToken</LogonType>
+                  <RunLevel>LeastPrivilege</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+              </Settings>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>{System.Security.SecurityElement.Escape(program)}</Command>{args}{folder}
+                </Exec>
+              </Actions>
+            </Task>
+            """;
+    }
+
     /// <summary>ADR 0219: <c>schtasks /Create /XML</c>, because <c>/TR</c> cannot write a working directory.</summary>
     private async Task InstallFromXmlAsync(ScheduledJob job, CancellationToken ct)
     {
         var file = Path.Combine(Path.GetTempPath(), "autopilot-job-" + Guid.NewGuid().ToString("N") + ".xml");
         try
         {
-            await File.WriteAllTextAsync(file, DefinitionXml(job, DateTime.Now), System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
+            var xml = job.OnLogon && !(job.EveryMinutes is { } e && e < 1440)
+                ? LogonTaskXml(job.Command, CurrentUser(), job.WorkingDirectory)
+                : DefinitionXml(job, DateTime.Now);
+            await File.WriteAllTextAsync(file, xml, System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
             var result = await _run(["/Create", "/TN", job.Name, "/XML", file, "/F"], ct).ConfigureAwait(false);
             if (!result.Succeeded)
             {
@@ -576,18 +661,18 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
             + "<Principals><Principal id=\"Author\"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>"
             + "<Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
             + "<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT72H</ExecutionTimeLimit></Settings>"
-            + $"<Actions Context=\"Author\"><Exec><Command>{E(program)}</Command>"
+            + $"<Actions Context=\"Author\"><Exec><Command>{E(program.Trim('"'))}</Command>"
             + (arguments.Length > 0 ? $"<Arguments>{E(arguments)}</Arguments>" : string.Empty)
             + $"<WorkingDirectory>{E(job.WorkingDirectory ?? string.Empty)}</WorkingDirectory></Exec></Actions></Task>";
     }
 
     /// <summary>The first word of a command line (quoted when it starts with a quote) and the rest.</summary>
-    private static (string Program, string Arguments) SplitCommand(string command)
+    internal static (string Program, string Arguments) SplitCommand(string command)
     {
         var text = command.Trim();
         if (text.StartsWith('"') && text.IndexOf('"', 1) is var close and > 0)
         {
-            return (text[1..close], text[(close + 1)..].Trim());
+            return (text[..(close + 1)], text[(close + 1)..].Trim());
         }
 
         var space = text.IndexOf(' ');

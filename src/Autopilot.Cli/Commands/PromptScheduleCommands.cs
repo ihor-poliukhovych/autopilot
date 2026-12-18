@@ -3,6 +3,7 @@ using System.Globalization;
 using Autopilot.ClaudeCode;
 using Autopilot.Core.Config;
 using Autopilot.Core.Scheduling;
+using Autopilot.Core.Settings;
 using Autopilot.Core.Updates;
 using Autopilot.Core.Workspace;
 
@@ -96,6 +97,23 @@ internal static class PromptScheduleCommands
         {
             var jobs = Jobs(options, parse, context);
             var scheduleId = parse.GetRequiredValue(id);
+            if (enabled && scheduleId == ScheduleKinds.GithubIntakeId)
+            {
+                // The built-in intake takes its interval from intake.github.intervalMinutes, never from an older stored value.
+                var target = options.Resolve(parse);
+                var (project, workspace) = target.RequireRegistered();
+                var store = new PromptScheduleStore(workspace, project.Key);
+                if (store.Get(scheduleId) is { Kind: ScheduleKinds.GithubIntake } stored)
+                {
+                    var every = Math.Clamp(new ProjectSettingsService(target.RepoRoot, target.DataFolder).Read().Config.Intake.Github.IntervalMinutes,
+                        ScheduleKinds.MinEveryMinutes, ScheduleKinds.MaxEveryMinutes);
+                    if (stored.EveryMinutes != every)
+                    {
+                        store.Update(stored with { EveryMinutes = every });
+                    }
+                }
+            }
+
             var done = await jobs.SetEnabledAsync(scheduleId, enabled, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync(enabled ? $"Schedule {done.Id} is on: {done.When}." : $"Schedule {done.Id} is off.").ConfigureAwait(false);
             if (enabled && done.ImportedFrom is { } from
@@ -127,7 +145,9 @@ internal static class PromptScheduleCommands
         var eventSource = new Option<string?>("--source") { Description = "Only events of tasks from this source: github, azure-devops or local." };
         var eventReason = new Option<string?>("--reason") { Description = "Only events with this reason (task-closed, task-parked, task-failed, task-needs-human)." };
         var allow = new Option<string[]>("--allow-command") { Description = "An extra shell command this schedule's run may use, as a prefix such as \"mytool query\". Repeat for more. No shell operators and no autopilot command.", AllowMultipleArgumentsPerToken = false };
-        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason, allow };
+        var allowTool = new Option<string[]>("--allow-tool") { Description = "A web tool this schedule's run may use: WebFetch or WebSearch. WebFetch needs --web-host. Repeat for both.", AllowMultipleArgumentsPerToken = false };
+        var webHost = new Option<string[]>("--web-host") { Description = "A host WebFetch may reach (and its subdomains), such as www.sec.gov. Repeat for more. Public https pages only.", AllowMultipleArgumentsPerToken = false };
+        var command = new Command("add", "Add a prompt schedule. It starts off.") { id, name, at, repeat, date, promptFile, prompt, model, limit, why, nextStep, onEvent, eventLabel, eventSource, eventReason, allow, allowTool, webHost };
         command.SetAction(async (parse, ct) =>
         {
             var jobs = Jobs(options, parse, context);
@@ -146,6 +166,12 @@ internal static class PromptScheduleCommands
                 text = parse.GetValue(prompt) ?? throw new UsageException("Give the prompt with --prompt-file <path> or --prompt <text>.");
             }
 
+            var tools = parse.GetValue(allowTool) ?? [];
+            if (tools.FirstOrDefault(t => t is not ("WebFetch" or "WebSearch")) is { } badTool)
+            {
+                throw new UsageException($"--allow-tool accepts WebFetch or WebSearch, not \"{badTool}\".");
+            }
+
             var repeatValue = parse.GetValue(repeat) ?? (parse.GetValue(date) is null ? ScheduleRepeats.Daily : ScheduleRepeats.None);
             // A new schedule starts off, so no job is installed yet; AddAsync installs one for a schedule that is on.
             var time = parse.GetValue(at) ?? (parse.GetValue(onEvent) is null ? throw new UsageException("Give the time of day with --at HH:mm.") : "00:00");
@@ -161,6 +187,9 @@ internal static class PromptScheduleCommands
                 EventSource = parse.GetValue(eventSource),
                 EventReason = parse.GetValue(eventReason),
                 AllowedCommands = parse.GetValue(allow) ?? [],
+                WebFetch = tools.Contains("WebFetch"),
+                WebSearch = tools.Contains("WebSearch"),
+                WebHosts = parse.GetValue(webHost) ?? [],
             }, ct).ConfigureAwait(false);
             await context.Out.WriteLineAsync($"Added schedule {added.Id}: {added.When}, off.").ConfigureAwait(false);
             return ExitCodes.Ok;
@@ -213,6 +242,12 @@ internal static class PromptScheduleCommands
         if (s.AllowedCommands.Count > 0)
         {
             await context.Out.WriteLineAsync($"  extra commands: {string.Join(", ", s.AllowedCommands)}").ConfigureAwait(false);
+        }
+
+        if (s.WebFetch || s.WebSearch)
+        {
+            var tools = string.Join(", ", new[] { s.WebFetch ? "WebFetch" : null, s.WebSearch ? "WebSearch" : null }.OfType<string>());
+            await context.Out.WriteLineAsync($"  web tools: {tools}{(s.WebFetch ? $"; WebFetch hosts: {string.Join(", ", s.WebHosts)}" : string.Empty)}").ConfigureAwait(false);
         }
 
         await context.Out.WriteLineAsync($"  prompt: {PromptRunRules.FirstLine(s.Prompt)}").ConfigureAwait(false);
@@ -313,7 +348,7 @@ internal static class PromptScheduleCommands
                 ScheduleKinds.SourceWriteBack =>SourceWriteBackAutomationHost.RunAsync(context, target, token),
                 _ => Task.FromResult(new BuiltInResult(false, $"Unknown built-in automation {schedule.Kind}.")),
             },
-            projectMcp: config.Mcp);
+            projectMcp: config.Mcp, allowedUrlHosts: config.AllowedUrlHosts);
     }
 
     /// <summary>
