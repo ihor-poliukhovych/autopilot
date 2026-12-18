@@ -63,6 +63,28 @@ public sealed class ParkedEndingsApiTests
     }
 
     [Fact]
+    public async Task Unpark_refuses_a_task_whose_open_dependency_is_not_in_the_pool_and_leaves_it_parked()
+    {
+        var (ui, tasks, state) = await ParkedAsync();
+        await using var _ui = ui;
+        tasks.Add("dependency"); // 2, open, not in the pool
+        tasks.ChangeLabels(1, ["depends-on:2"], null);
+
+        var (status, body) = await ui.PostAsync("/api/projects/demo/pool/parked/1/unpark");
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, status);
+        Assert.Contains("1 waits for 2, which is not in the pool: add 2 first", body.ToString(), StringComparison.Ordinal);
+        Assert.Contains(state.Parked(), p => p.WorkItemId == "1");
+        Assert.Empty(new PoolService(ui.Workspace, "demo").List());
+
+        new PoolService(ui.Workspace, "demo").Add("2");
+        var (ok, _) = await ui.PostAsync("/api/projects/demo/pool/parked/1/unpark");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, ok);
+        Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "1");
+    }
+
+    [Fact]
     public async Task Retry_with_a_note_adds_the_comment_resets_the_retries_and_the_card_leaves()
     {
         var (ui, tasks, state) = await ParkedAsync();

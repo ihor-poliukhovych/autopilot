@@ -694,14 +694,9 @@ internal static class PoolUnattendedCommands
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var taskId = parse.GetRequiredValue(id);
-            var removed = new PoolStateStore(workspace, project.Key).Unpark(taskId);
-            if (removed)
-            {
-                new PoolService(workspace, project.Key).Add(taskId);
-            }
-
-            await context.Out.WriteLineAsync(removed ? $"{taskId} is back in the pool." : $"{taskId} was not parked.").ConfigureAwait(false);
-            return removed ? ExitCodes.Ok : ExitCodes.Failure;
+            var result = PoolUnpark.Run(workspace, project.Key, taskId);
+            await context.Out.WriteLineAsync(result.Message(taskId)).ConfigureAwait(false);
+            return result.Unparked ? ExitCodes.Ok : ExitCodes.Failure;
         });
         return command;
     }
