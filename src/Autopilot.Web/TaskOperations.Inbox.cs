@@ -38,7 +38,10 @@ public sealed partial class TaskOperations
         foreach (var p in parkedEntries) reasons[p.WorkItemId] = p.Reason;
         // A question of a task whose depends-on task is still open is not shown: the code it asks about does not exist
         // yet, and the task is triaged again when that task is done.
-        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
+        // Task 1133: a dependency the pool merged is finished although it stays open until it is closed, so it hides nothing.
+        var merged = new PoolRunEventStore(scope.Workspace, scope.Project.Key).OfKind(PoolRunEvent.TaskMerged)
+            .Select(e => e.TaskId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(d => titles.ContainsKey(d) && !merged.Contains(d));
 
         // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
         // when a new triage asks again (then the verdict is no longer stale).
