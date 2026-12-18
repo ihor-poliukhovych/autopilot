@@ -44,6 +44,25 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_lists_the_commands_the_implementer_may_run_and_asks_about_a_missing_program()
+    {
+        // Issue 710: a task that needs yt-dlp was agent-ready and failed only after the run.
+        var item = new WorkItem("1", "Subtitles", "Download them with `yt-dlp ...`.", []);
+
+        var prompt = PromptLibrary.TriagePrompt(item, allowedCommands: ["dotnet build", "git diff"]);
+
+        Assert.Contains(PromptLibrary.AllowedCommandsHeading, prompt, StringComparison.Ordinal);
+        Assert.Contains("- `dotnet build`", prompt, StringComparison.Ordinal);
+        Assert.Contains("- `git diff`", prompt, StringComparison.Ordinal);
+        Assert.Contains("matches none of these commands, answer `needs-human`", prompt, StringComparison.Ordinal);
+        Assert.Contains("allow the program in the project settings", prompt, StringComparison.Ordinal);
+        Assert.Contains("rewrite the task", prompt, StringComparison.Ordinal);
+        Assert.Contains("only mentions, or gives as an example, does not count", prompt, StringComparison.Ordinal);
+        Assert.DoesNotContain(PromptLibrary.AllowedCommandsHeading, PromptLibrary.TriagePrompt(item), StringComparison.Ordinal);
+        Assert.DoesNotContain(PromptLibrary.AllowedCommandsHeading, PromptLibrary.TriagePrompt(item, allowedCommands: []), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Triage_follows_the_path_that_uses_a_thing_before_it_says_the_thing_does_not_exist()
     {
         // Issue 521: triage said a role-to-scope mapping did not exist; it is a lookup table read at run time.
