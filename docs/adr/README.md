@@ -139,7 +139,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0117](0117-a-research-run-reads-only-private-folders-a-person-approved-in-the-workspace.md) | A research run reads only private folders a person approved in the workspace | accepted | 2026-12-08 |
 | [0119](0119-an-auto-accepted-code-style-rule-goes-into-the-workspace-knowledge-store.md) | An auto-accepted code style rule goes into the workspace knowledge store | accepted | 2026-12-08 |
 | [0121](0121-a-merged-pull-request-titled-with-the-task-number-also-counts-as-released.md) | A merged pull request titled with the task number also counts as released | proposed | 2026-12-08 |
-| [0123](0123-tracker-comments-are-untrusted-prompt-data.md) | Comments of a tracker item are untrusted prompt data | accepted | 2026-12-08 |
+| [0123](0123-tracker-comments-are-untrusted-prompt-data.md) | Comments of a tracker item are untrusted prompt data | accepted (the per-comment cap of 2000 characters is replaced by [0215](0215-the-comments-of-a-tracker-item-are-capped-as-a-whole-newest-first.md)) | 2026-12-08 |
 | [0124](0124-the-integration-branch-is-pushed-after-each-task-merge-and-a-moved-remote-copy-is-never-overwritten.md) | The integration branch is pushed after each task merge, and a moved remote copy is never overwritten | accepted | 2026-12-08 |
 | [0126](0126-the-publisher-of-a-run-is-chosen-independently-of-the-work-item-source.md) | The publisher of a run is chosen independently of the work item source | accepted | 2026-12-08 |
 | [0127](0127-a-usage-limit-pauses-the-whole-pool-before-any-step-start-and-does-not-count-against-the-budget.md) | A usage limit pauses the whole pool before any step start and does not count against the budget | accepted | 2026-12-08 |
