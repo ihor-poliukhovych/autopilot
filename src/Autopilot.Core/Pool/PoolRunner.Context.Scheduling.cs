@@ -49,7 +49,6 @@ public sealed partial class PoolRunner
                         var parkedNow = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
                         foreach (var again in readded.Where(r => !parkedNow.Contains(r)))
                         {
-                            lastWait.Remove(again);
                             putBack.Enqueue((again, Interlocked.Increment(ref seq)));
                         }
                     }
@@ -72,7 +71,6 @@ public sealed partial class PoolRunner
                         infos.Remove(back);
                         parked.RemoveAll(p => p.WorkItemId == back);
                         needsHuman.RemoveAll(r => r.WorkItemId == back);
-                        lastWait.Remove(back);
                     }
 
                     // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
@@ -207,6 +205,12 @@ public sealed partial class PoolRunner
                                 if (heldBy is { ParkedRoot: true })
                                 {
                                     rootWaits.Add(id);
+                                }
+
+                                // Issue 726: a task that waits for a merge by a person stays queued; no run of the pool can merge it.
+                                if (unmergedDeps.Count > 0 && info.DependsOn.Any(unmergedDeps.Contains))
+                                {
+                                    reviewHeld.Add(id);
                                 }
 
                                 SetWait(id, wait);
@@ -484,6 +488,18 @@ public sealed partial class PoolRunner
         async Task RefreshClosedDependenciesAsync(PoolTaskInfo info, CancellationToken cancel)
         {
             closedDeps.Clear();
+            unmergedDeps.Clear();
+            if (_options.Tasks is { } unmergedGate)
+            {
+                foreach (var dependency in info.DependsOn.Where(d => !pending.Contains(d) && !running.Values.Any(r => r.Id == d)))
+                {
+                    if (await unmergedGate.UnmergedBranchAsync(dependency, cancel).ConfigureAwait(false) is not null)
+                    {
+                        unmergedDeps.Add(dependency);
+                    }
+                }
+            }
+
             if (_options.Tasks is not { } gate || state is null)
             {
                 return;
@@ -494,9 +510,7 @@ public sealed partial class PoolRunner
             candidates.UnionWith(parkedBehind.Values);
             candidates.UnionWith(rows.Values.Where(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked)
                 .Select(p => ParkCodes.DependencyOf(p.Reason)).OfType<string>());
-            // A task rejected or left for a person in this run has no parked row, but a person may close it afterwards.
-            foreach (var candidate in candidates.Where(c => rows.ContainsKey(c) || parkedBehind.ContainsKey(c)
-                || forPerson.Contains(c) || failedIds.Contains(c)))
+            foreach (var candidate in candidates.Where(c => rows.ContainsKey(c) || parkedBehind.ContainsKey(c)))
             {
                 if (await gate.IsGoneAsync(candidate, cancel).ConfigureAwait(false))
                 {
@@ -693,6 +707,7 @@ public sealed partial class PoolRunner
                 // and is about to be queued again. A dependency that did not start in this run holds nothing back.
                 return via is not null ? new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false)
                     : failedIds.Contains(root) ? new($"waits for task {root} (depends-on)", null, false)
+                    : unmergedDeps.Contains(dependency) ? new($"waits for task {dependency} to be merged (depends-on)", null, false)
                     : null;
             }
 

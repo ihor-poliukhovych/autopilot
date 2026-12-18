@@ -35,6 +35,9 @@ public sealed partial class PoolRunner
         private System.Collections.Concurrent.ConcurrentDictionary<string, string> agentFailed = null!;
         private HashSet<string> otherRelease = null!;
         private HashSet<string> closedDeps = null!;
+
+        // Issue 726: dependencies that were published but are not yet on the branch a dependent starts from.
+        private HashSet<string> unmergedDeps = null!;
         private System.Collections.Concurrent.ConcurrentBag<Task> deliveries = null!;
         private List<ImplementResult> done = null!;
         private List<ImplementResult> rejected = null!;
@@ -173,6 +176,7 @@ public sealed partial class PoolRunner
             // The tasks that a dependency check looks at and that are closed or missing: a closed task counts as completed,
             // like a merged one, even when a stale parked record of it is still there.
             closedDeps = new HashSet<string>(StringComparer.Ordinal);
+            unmergedDeps = new HashSet<string>(StringComparer.Ordinal);
 
             await ReleaseCheckAsync().ConfigureAwait(false);
 

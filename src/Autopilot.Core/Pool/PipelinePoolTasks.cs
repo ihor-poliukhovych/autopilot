@@ -81,6 +81,10 @@ public sealed class PipelinePoolTasks(
         return names;
     }
 
+    // The branch the triage reads code from: the integration branch only while integration is enabled.
+    private string? IntegrationReadBranch() =>
+        integration is { Enabled: true } ? integration.CurrentBranch() : null;
+
     public async Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
@@ -97,14 +101,22 @@ public sealed class PipelinePoolTasks(
 
         if (record.TextHash != TriageStore.TextHash(item))
         {
-            return new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.") { Why = "the task text changed" };
+            return new PoolTriage(PoolTriageState.Missing, "The text of the task changed since it was triaged.");
         }
 
-        // ADR 0212: a stored needs-human triage waits for a person. A moved base or integration branch alone does not
-        // make it stale; changed labels do (a record written before the fingerprint was kept counts as unchanged).
-        if (record.Result.Label == TriageLabel.NeedsHuman && record.LabelHash is { } labelHash && labelHash != TriageStore.LabelHash(item))
+        // A needs-human result often says "this code does not exist yet". When the branch the code is read from has
+        // moved since that triage, the code may be there now, so the result is not current: triage again.
+        // Not when the question was answered after the triage (the answer is newer than the result).
+        var readBranch = IntegrationReadBranch();
+        if (record.Result.Label == TriageLabel.NeedsHuman && git is not null
+            && await triage.LoadBaseCommitAsync(workItemId, ct).ConfigureAwait(false) is { Length: > 0 } triagedAt
+            && await ReadHeadAsync(readBranch, ct).ConfigureAwait(false) is { } head
+            && !string.Equals(head.Commit, triagedAt, StringComparison.OrdinalIgnoreCase)
+            && !AnsweredAfter(workItemId, record.TriagedAt))
         {
-            return new PoolTriage(PoolTriageState.Missing, TriageStore.LabelsChangedDetail) { Why = TriageStore.LabelsChangedWhy };
+            return new PoolTriage(PoolTriageState.Missing,
+                $"The {(readBranch is null ? "base" : "integration")} branch moved since the task was triaged.")
+            { BranchMoved = true };
         }
 
         return new PoolTriage(record.Result.Label == TriageLabel.AgentReady ? PoolTriageState.AgentReady : PoolTriageState.NeedsHuman, record.Result.Reason)
@@ -114,6 +126,24 @@ public sealed class PipelinePoolTasks(
             Recommended = record.Result.Recommended,
         };
     }
+
+    // The branch the triage read: the integration branch, or the base the way the pipeline resolves it (origin/<base>
+    // when the local branch is behind it and has no commits of its own), so a re-triage stores what is compared here.
+    private async Task<ResolvedBranch?> ReadHeadAsync(string? readBranch, CancellationToken ct)
+    {
+        if (readBranch is not null)
+        {
+            return await git!.ResolveBranchAsync(readBranch, ct).ConfigureAwait(false);
+        }
+
+        return (await git!.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch;
+    }
+
+    // The pool master answered the question of a tracker task after the triage: the pool keeps such an answer as a
+    // note with its time. Other notes (a failed carry, a self-check, a retry hint) are not answers. (An answer written into a workspace task changes its text, which already
+    // makes the triage out of date.)
+    private bool AnsweredAfter(string workItemId, DateTimeOffset triagedAt) =>
+        state is not null && state.AnswerNoteTimes(workItemId).Any(at => at > triagedAt);
 
     public async Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) =>
         await Evidence().CollectAsync(workItemId, RunFolder(workItemId), ct).ConfigureAwait(false);
@@ -294,28 +324,19 @@ public sealed class PipelinePoolTasks(
                 return stored;
             }
 
-            // ADR 0212: tell the pool why the triage runs again; it records a Retriage run event (never a task note,
-            // which agents read). A stored needs-human result that is still current means a person or an answer asked for
-            // it; a stale one carries its own reason (text or labels).
-            string? why = null;
-            if (await TriageStateAsync(workItemId, ct).ConfigureAwait(false) is { State: not PoolTriageState.AgentReady } before)
-            {
-                why = before.Why ?? (before.State == PoolTriageState.NeedsHuman ? "a person or an answer asked for it" : null);
-            }
-
             var results = await pipeline.TriageAsync(workItemId, ct).ConfigureAwait(false);
             if (results.Count == 0 || results[0].Triage is null)
             {
                 return new PoolTriage(PoolTriageState.Missing, (results.Count > 0 ? results[0].Error : null) ?? "The triage gave no result.");
             }
-
-            // Read the stored result back: that is what implement will see.
-            return (await TriageStateAsync(workItemId, ct).ConfigureAwait(false)) with { RetriageReason = why };
         }
         finally
         {
             gate.Release();
         }
+
+        // Read the stored result back: that is what implement will see.
+        return await TriageStateAsync(workItemId, ct).ConfigureAwait(false);
     }
 
     public async Task PrepareRetryAsync(string workItemId, CancellationToken ct)
@@ -506,6 +527,39 @@ public sealed class PipelinePoolTasks(
         var runFolder = RunFolder(workItemId);
         var decision = Local.GateReport.ReadPassedAndApproved(runFolder) ? new Gate.GateDecision(Gate.GateOutcome.Passed, []) : null;
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"Already merged into the integration branch {target}; no agent ran.", branch, Decision: decision);
+    }
+
+    public async Task<string?> UnmergedBranchAsync(string workItemId, CancellationToken ct)
+    {
+        if (!ProjectPaths.IsValidId(workItemId) || await IsGoneAsync(workItemId, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
+        if (await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } head)
+        {
+            return null;
+        }
+
+        string? start;
+        if (integration is { Enabled: true } && integration.CurrentBranch() is { } target)
+        {
+            start = (await git.ResolveBranchAsync(target, ct).ConfigureAwait(false))?.Commit;
+        }
+        else
+        {
+            start = (await git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit;
+        }
+
+        if (start is null
+            || await git.IsAncestorAsync(head.Commit, start, ct).ConfigureAwait(false)
+            || await git.HasCommitMessageAsync(start, $"merge task {System.Text.RegularExpressions.Regex.Escape(workItemId)}([^0-9A-Za-z]|$)", ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return branch;
     }
 
     public Task AddHistoryAsync(string workItemId, string line, CancellationToken ct)

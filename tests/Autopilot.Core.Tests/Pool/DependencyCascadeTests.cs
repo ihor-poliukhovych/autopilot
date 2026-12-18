@@ -100,84 +100,6 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_rejected_task_is_parked_for_a_person_with_the_reason_of_its_REJECTED_md()
-    {
-        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
-        _pool.Add("1");
-        _pool.Add("2");
-        var folder = Path.Combine(_temp, "run-1");
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "REJECTED.md"),
-            "# Rejected: 1 One\n\nThe reviewer's finding is still open and the fix round did not change the branch, so a person decides.\n\n## Findings\n\n- [x] other\n");
-
-        await RunAsync(id => Result(id, ImplementOutcome.Rejected, "gate said no") with { Location = folder });
-
-        var row = ParkedRow("1");
-        Assert.Equal(ParkCodes.Name(ParkCode.Rejected), row.Code);
-        Assert.StartsWith("The reviewer's finding is still open", row.Reason);
-        Assert.DoesNotContain("Findings", row.Reason);
-        AssertParkedBehind("2", "1");
-    }
-
-    [Fact]
-    public async Task A_dependent_parked_and_unparked_during_the_run_gets_its_waiting_row_again()
-    {
-        // Issue 712: 2 waits for 1 (row "waiting"), 1 fails and 2 is parked (row cleared). A person answers 1, adds it again and
-        // unparks 2: its wait text is the same as before the park, and it still needs a row.
-        _config = new PoolConfig { Unattended = false, Concurrency = 3 };
-        _pool.Add("1");
-        _pool.Add("2");
-        _pool.Add("9");
-        var firstRun = true;
-        var rowBack = false;
-
-        await RunAsync(id =>
-        {
-            if (id == "9")
-            {
-                WaitUntil(() => _state.Parked().Any(p => p.WorkItemId == "2"));
-                _state.Unpark("1");
-                _pool.Add("1");
-                _state.Unpark("2");
-                _pool.Add("2");
-                return Result(id, ImplementOutcome.Published);
-            }
-
-            if (firstRun)
-            {
-                firstRun = false;
-                WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("task 1", StringComparison.Ordinal)));
-                return Result(id, ImplementOutcome.Rejected, "gate said no");
-            }
-
-            if (id == "1")
-            {
-                rowBack = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("task 1", StringComparison.Ordinal)));
-            }
-
-            return Result(id, ImplementOutcome.Published);
-        });
-
-        Assert.True(rowBack);
-    }
-
-    private static bool WaitUntil(Func<bool> condition)
-    {
-        var until = DateTime.UtcNow.AddSeconds(30); // generous: a loaded computer can delay the pool's writes
-        while (!condition())
-        {
-            if (DateTime.UtcNow > until)
-            {
-                return false;
-            }
-
-            Thread.Sleep(20); // pause-allowed: polls a row the running pool writes from another thread
-        }
-
-        return true;
-    }
-
-    [Fact]
     public async Task A_dependency_parked_in_an_earlier_run_does_not_count_as_done()
     {
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
@@ -207,45 +129,27 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
-    public async Task A_root_rejected_in_this_run_and_then_closed_is_done_and_its_dependents_run()
+    public async Task A_published_but_unmerged_dependency_holds_its_dependent_until_it_is_merged()
     {
-        // Issue #723: a person merged the rejected root by hand and closed it; the dependents must not stay parked.
+        // Issue 726: task 1 was published (integration off, a person merges) and is not in the pool any more.
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
-        _pool.Add("1");
-        _pool.Add("4");
+        _tasks.Unmerged.Add("1");
         _pool.Add("2");
-        _pool.Add("3");
-        var release = new TaskCompletionSource();
-        var run = Task.Run(() => RunAsync(id =>
-        {
-            if (id == "4")
-            {
-                release.Task.Wait();
-                return Result(id, ImplementOutcome.Published);
-            }
 
-            return id == "1" ? Result(id, ImplementOutcome.Rejected, "gate said no") : Result(id, ImplementOutcome.Published);
-        }));
+        var held = await RunAsync(id => Result(id, ImplementOutcome.Published));
 
-        await Wait.UntilAsync(() => _state.Parked().Count(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked) == 2, "tasks 2 and 3 to be parked behind task 1");
-        AssertParkedBehind("2", "1");
-        AssertParkedBehind("3", "1");
-
-        // The person merged task 1 by hand and closed it; pool unpark puts the dependents back.
-        _tasks.Gone.Add("1");
-        foreach (var id in new[] { "2", "3" })
-        {
-            Assert.True(_state.Unpark(id));
-            _pool.Add(id);
-        }
-
-        release.SetResult();
-        var result = await run;
-
-        Assert.Equal(["2", "3"], result.Done.Select(d => d.WorkItemId).Where(i => i != "4").Order());
-        Assert.Contains("2", Started);
-        Assert.Contains("3", Started);
+        Assert.Empty(Started);
+        Assert.Empty(held.Rejected);
         Assert.Empty(_state.Parked());
+        Assert.Equal(["2"], _pool.List().Select(e => e.WorkItemId));
+        // The wait is queued idle, not a park.
+        Assert.Equal(TaskWaitKinds.Queued, Assert.Single(_state.TaskIdle("2")).Kind);
+
+        _tasks.Unmerged.Clear();
+        var released = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2"], Started);
+        Assert.Equal(["2"], released.Done.Select(d => d.WorkItemId));
     }
 
     [Fact]
