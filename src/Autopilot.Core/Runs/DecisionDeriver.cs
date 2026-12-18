@@ -25,6 +25,23 @@ public sealed class DecisionDeriver(RunStore runs, GitClient git, string baseBra
         return runs.RecordDerivedDecision(run.Id, HumanDecision.Merged, source) ? source : null;
     }
 
+    /// <summary>
+    /// A task closed while its gated head is reachable from the local base branch (a person merged it locally and has not pushed):
+    /// it counts as merged whatever happened to its pull request. Null when the head is not there or a decision exists.
+    /// </summary>
+    public async Task<DecisionSource?> RecordMergedIfOnLocalBaseAsync(string workItemId, CancellationToken ct = default)
+    {
+        if (LastRunToDecide(workItemId) is not { } run || string.IsNullOrEmpty(run.GatedHead)
+            || await git.TryGetCommitAsync(run.GatedHead, ct).ConfigureAwait(false) is null
+            || await git.TryGetCommitAsync(baseBranch, ct).ConfigureAwait(false) is null
+            || !await git.IsAncestorAsync(run.GatedHead, baseBranch, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return await RecordMergedAsync(workItemId, ct).ConfigureAwait(false);
+    }
+
     /// <summary>The task was closed and its branch is not in the base branch: the person did not take the change.</summary>
     public async Task<bool> RecordClosedUnmergedAsync(string workItemId, CancellationToken ct = default)
     {
