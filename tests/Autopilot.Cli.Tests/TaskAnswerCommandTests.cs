@@ -69,6 +69,41 @@ public sealed class TaskAnswerCommandTests : IDisposable
         await new TriageStore(repoRoot, DataFolder).SaveAsync(item, new TriageResult(TriageLabel.NeedsHuman, "Where does it go?", [], RiskLevel.Low, ["Header menu", "Footer"], 1), CancellationToken.None);
     }
 
+    private string ResolveItem(TestRepo repo, string given)
+    {
+        var workspace = new Workspace(WorkspacePath);
+        return Autopilot.Cli.Commands.PipelineCommands.ResolveItemId(new ProjectTarget(repo.Root, DataFolder, new ProjectRegistry(workspace).Get("demo"), workspace), given);
+    }
+
+    [Fact]
+    public async Task Triage_implement_and_investigate_take_a_task_number_or_a_tracker_id_on_a_tracker_project()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        var copy = Tasks().Import(new TaskImport("4321", "Sign out", "Add a button", [], false)).Task;
+
+        Assert.Equal("4321", ResolveItem(repo, copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal("4321", ResolveItem(repo, "#" + copy.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Equal("4321", ResolveItem(repo, "4321"));
+        var unknown = Assert.Throws<UsageException>(() => ResolveItem(repo, "99999"));
+        Assert.Contains("tracker id or an Autopilot task number", unknown.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_task_number_without_a_tracker_id_is_named_in_the_error()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.AzureDevOpsSource);
+        var local = Tasks().Add("Local only");
+        var error = Assert.Throws<UsageException>(() => ResolveItem(repo, local.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+        Assert.Contains("has no tracker id", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_local_project_passes_the_id_through()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        Assert.Equal("44", ResolveItem(repo, "44"));
+    }
+
     [Fact]
     public async Task On_a_tracker_project_the_option_is_recorded_as_a_local_comment_and_nothing_is_posted()
     {
