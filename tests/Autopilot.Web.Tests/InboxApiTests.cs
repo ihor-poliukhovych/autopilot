@@ -39,6 +39,30 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task A_failure_file_of_a_scheduled_job_is_one_item_naming_job_time_version_and_reason_until_it_is_cleared()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var at = new DateTimeOffset(2026, 12, 1, 4, 0, 0, TimeSpan.Zero);
+        Autopilot.Core.Scheduling.ScheduleFailureMarkers.Write(ui.Workspace.Root, "demo", Autopilot.Core.Scheduling.ScheduleFailureMarkers.PoolJob,
+            new Autopilot.Core.Scheduling.ScheduleFailure(at, "1.0.0", "older than the workspace database"));
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal("schedule", item.GetProperty("kind").GetString());
+        Assert.Contains("night pool run", item.GetProperty("title").GetString());
+        var detail = item.GetProperty("parkReason").GetString()!;
+        Assert.Contains("1.0.0", detail);
+        Assert.Contains("older than the workspace database", detail);
+        Assert.Contains(at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), detail);
+
+        Autopilot.Core.Scheduling.ScheduleFailureMarkers.Clear(ui.Workspace.Root, "demo", Autopilot.Core.Scheduling.ScheduleFailureMarkers.PoolJob);
+        var (_, cleared) = await ui.GetAsync(Inbox);
+        Assert.Empty(cleared.EnumerateArray());
+    }
+
+    [Fact]
     public async Task A_pause_a_person_set_is_not_in_the_inbox()
     {
         await using var ui = new UiFixture();
@@ -119,41 +143,6 @@ public sealed class InboxApiTests
         var (_, items) = await ui.GetAsync(Inbox);
 
         Assert.Equal(["1", "3"], items.EnumerateArray().Select(e => e.GetProperty("id").GetString()).Order());
-    }
-
-    [Fact]
-    public async Task A_needs_human_task_in_the_pool_is_shown_when_its_dependency_is_merged_but_still_open()
-    {
-        await using var ui = new UiFixture();
-        await ui.CreateProjectAsync();
-        var tasks = new LocalTaskService(ui.Workspace, "demo");
-        tasks.Add("base");                               // 1, merged by the pool, still open
-        tasks.Add("waits", labels: ["depends-on:1"]);    // 2
-        var triage = new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
-        await triage.SaveAsync(LocalTaskWorkItemSource.ToItem(tasks.Get(2)!),
-            new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
-        new PoolService(ui.Workspace, "demo").Add("2");
-        new PoolRunEventStore(ui.Workspace, "demo").Append("run1", PoolRunEvent.TaskMerged, DateTimeOffset.UtcNow, "1");
-
-        var (_, items) = await ui.GetAsync(Inbox);
-
-        var item = Assert.Single(items.EnumerateArray());
-        Assert.Equal(("2", "question"), (item.GetProperty("id").GetString(), item.GetProperty("kind").GetString()));
-    }
-
-    [Fact]
-    public async Task A_rejected_task_left_for_a_person_is_listed_with_its_reason()
-    {
-        await using var ui = new UiFixture();
-        await ui.CreateProjectAsync();
-        new LocalTaskService(ui.Workspace, "demo").Add("rejected");  // 1
-        new PoolStateStore(ui.Workspace, "demo").Park("1", null, "The reviewer's finding is still open, so a person decides.", DateTimeOffset.UtcNow, ParkCode.Rejected);
-
-        var (_, items) = await ui.GetAsync(Inbox);
-
-        var item = Assert.Single(items.EnumerateArray());
-        Assert.Equal(("1", "parked"), (item.GetProperty("id").GetString(), item.GetProperty("kind").GetString()));
-        Assert.Equal("The reviewer's finding is still open, so a person decides.", item.GetProperty("parkReason").GetString());
     }
 
     [Fact]

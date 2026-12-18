@@ -38,10 +38,7 @@ public sealed partial class TaskOperations
         foreach (var p in parkedEntries) reasons[p.WorkItemId] = p.Reason;
         // A question of a task whose depends-on task is still open is not shown: the code it asks about does not exist
         // yet, and the task is triaged again when that task is done.
-        // Task 1133: a dependency the pool merged is finished although it stays open until it is closed, so it hides nothing.
-        var merged = new PoolRunEventStore(scope.Workspace, scope.Project.Key).OfKind(PoolRunEvent.TaskMerged)
-            .Select(e => e.TaskId).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(d => titles.ContainsKey(d) && !merged.Contains(d));
+        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
 
         // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
         // when a new triage asks again (then the verdict is no longer stale).
@@ -132,7 +129,8 @@ public sealed partial class TaskOperations
         bool InRelease(InboxItem i) => ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(i.Id));
         // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
         var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
-            .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
+            .Concat(ScheduleInbox.StartFailures(scope.Workspace.Root, scope.Project.Key))
+            .Select(e => new InboxItem(InboxKinds.Schedule, e.RunId == 0 ? "start-failed-" + e.ScheduleId : e.ScheduleId, e.Title, e.At, e.Detail, null));
         // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes (#857).
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
