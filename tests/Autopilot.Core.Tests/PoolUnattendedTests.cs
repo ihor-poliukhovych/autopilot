@@ -166,6 +166,11 @@ internal sealed class FakeTasks : IPoolTasks
 
     public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(Gone.Contains(id));
 
+    /// <summary>Tasks that were published and whose branch is not yet merged into the branch a dependent starts from (issue 726).</summary>
+    public HashSet<string> Unmerged { get; } = [];
+
+    public Task<string?> UnmergedBranchAsync(string id, CancellationToken ct) => Task.FromResult<string?>(Unmerged.Contains(id) ? "task-" + id : null);
+
     /// <summary>Tasks labelled person.</summary>
     public HashSet<string> Person { get; } = [];
 
