@@ -85,7 +85,7 @@ internal static class PromptScheduleCommands
     private static PromptScheduleJobs Jobs(ProjectOptions options, ParseResult parse, CliContext context)
     {
         var (project, workspace) = options.Resolve(parse).RequireRegistered();
-        return new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace));
+        return new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace), JobDefaults.WorkingDirectory(workspace));
     }
 
     private static Command Switch(string name, bool enabled, ProjectOptions options, CliContext context)
@@ -231,7 +231,7 @@ internal static class PromptScheduleCommands
     public static async Task<int> RemoveAsync(string id, ProjectOptions options, System.CommandLine.ParseResult parse, CliContext context)
     {
         var (project, workspace) = options.Resolve(parse).RequireRegistered();
-        var jobs = new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace));
+        var jobs = new PromptScheduleJobs(new PromptScheduleStore(workspace, project.Key), BackendCommands.SchedulerFor(context), project.Key, BackendCommands.ProgramCommandLine(context, project.Key, workspace), JobDefaults.WorkingDirectory(workspace));
         var removed = await jobs.RemoveScheduleAsync(id, default).ConfigureAwait(false);
         await (removed ? context.Out : context.Error).WriteLineAsync(removed ? $"Removed schedule {id} and its runs." : $"There is no schedule \"{id}\" in project {project.Key}.").ConfigureAwait(false);
         return removed ? ExitCodes.Ok : ExitCodes.Failure;

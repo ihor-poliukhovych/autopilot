@@ -213,3 +213,4 @@ Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 001
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
+| [0219](0219-windows-jobs-are-installed-from-an-xml-definition-with-a-working-directory.md) | Windows jobs are installed from an XML definition with a working directory | accepted | 2026-12-18 |

@@ -330,7 +330,7 @@ public sealed partial class SelfUpdateHost(Workspace.Workspace workspace, SelfUp
         {
             var program = string.Join(' ', new[] { exe, "--project", project.Key, "--workspace", workspace.Root }.Select(Quote));
             var store = new PromptScheduleStore(workspace, project.Key);
-            var jobs = new PromptScheduleJobs(store, options.Scheduler, project.Key, program);
+            var jobs = new PromptScheduleJobs(store, options.Scheduler, project.Key, program, JobDefaults.WorkingDirectory(workspace));
             foreach (var schedule in store.List().Where(s => s.Enabled))
             {
                 await jobs.InstallAsync(schedule, ct).ConfigureAwait(false);

@@ -49,7 +49,7 @@ internal static class PoolUnattendedCommands
                 : throw new UsageException($"--until \"{until}\" is not a time of day. Use HH:mm, for example 06:00.");
         }
 
-        var schedule = new ScheduleService(workspace, project.Key, context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler()));
+        var schedule = new ScheduleService(workspace, project.Key, context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler()), null, JobDefaults.WorkingDirectory(workspace));
         if (scheduled)
         {
             schedule.MarkStarted();
