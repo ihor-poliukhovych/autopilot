@@ -96,13 +96,16 @@ public sealed partial class GitHubPublisher : IPublisher
         return single.Length == 0 ? "change" : single;
     }
 
+    /// <summary>The stored PULL_REQUEST.md of a draft that is published later (task 1134); null: the text is built from the request. Set around one call only.</summary>
+    internal static readonly AsyncLocal<string?> BodyOverride = new();
+
     /// <summary>
     /// The body: the markdown of <c>PULL_REQUEST.md</c> without its first line (the title) and without the pointer to the local patch
     /// file, then the <c>Closes</c> line of a task from a GitHub issue.
     /// </summary>
     public string Body(PublishRequest request, string repository)
     {
-        var lines = (request.BodyMarkdown ?? LocalPublisher.PullRequestText(request)).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        var lines = (BodyOverride.Value ?? LocalPublisher.PullRequestText(request)).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         if (lines.Count > 0 && lines[0].StartsWith("# ", StringComparison.Ordinal))
         {
             lines.RemoveAt(0);

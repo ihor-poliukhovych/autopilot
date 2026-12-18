@@ -173,8 +173,18 @@ public sealed class DraftPublishService(string projectRoot, string? dataFolder, 
 
         var body = await File.ReadAllTextAsync(bodyFile, ct).ConfigureAwait(false);
         var request = new PublishRequest(item, branch, string.Empty, new GateDecision(GateOutcome.Passed, []), new Evidence(item.Id, null, null, null),
-            Title: Title(config, item), BodyMarkdown: body);
-        var result = await remote.PublishAsync(request, ct).ConfigureAwait(false);
+            Title: Title(config, item));
+        PublishResult result;
+        GitHubPublisher.BodyOverride.Value = body;
+        try
+        {
+            result = await remote.PublishAsync(request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            GitHubPublisher.BodyOverride.Value = null;
+        }
+
         if (!result.Succeeded)
         {
             return new DraftPublishOutcome(id, DraftPublishStatus.Failed, $"Publishing task {id} failed: {result.Error}");

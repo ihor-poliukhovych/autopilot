@@ -279,7 +279,8 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
    */
   async function offerPublishWaiting() {
     let drafts;
-    try { drafts = await get(`${base(key)}/drafts`); } catch { return; }
+    const draftsUrl = `${base(key)}/drafts`; // read only after a save, never on load
+    try { drafts = await get(draftsUrl); } catch { return; }
     const waiting = drafts?.waiting ?? [];
     if (!waiting.length) return;
     const ok = await ask({ title: 'Publish waiting drafts?', confirm: 'Publish them',
