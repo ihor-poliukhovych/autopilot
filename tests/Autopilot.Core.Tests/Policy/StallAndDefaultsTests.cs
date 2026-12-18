@@ -41,6 +41,25 @@ public sealed class StallAndDefaultsTests : IDisposable
         Assert.DoesNotContain("hard ceiling", stalled, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("Edit")]
+    [InlineData("Write")]
+    [InlineData("MultiEdit")]
+    [InlineData("NotebookEdit")]
+    public void A_file_write_is_never_denied_by_the_stall_check_and_a_change_lets_the_next_call_through(string tool)
+    {
+        var policy = Policy(stall: 2);
+        var signature = "a";
+        string? Read() => StallTracker.Check(Call("Read", new { file_path = "a" }), policy, StateFile, _ => signature);
+        Read();
+        Read();
+        Assert.NotNull(Read()); // stalled
+
+        Assert.Null(StallTracker.Check(Call(tool, new { file_path = "a" }), policy, StateFile, _ => signature));
+        signature = "b"; // the write changed the worktree
+        Assert.Null(Read());
+    }
+
     [Fact]
     public void A_changed_file_resets_the_count()
     {
