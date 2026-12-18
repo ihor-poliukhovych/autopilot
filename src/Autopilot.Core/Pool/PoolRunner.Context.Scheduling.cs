@@ -207,6 +207,12 @@ public sealed partial class PoolRunner
                                     rootWaits.Add(id);
                                 }
 
+                                // Issue 726: a task that waits for a merge by a person stays queued; no run of the pool can merge it.
+                                if (unmergedDeps.Count > 0 && info.DependsOn.Any(unmergedDeps.Contains))
+                                {
+                                    reviewHeld.Add(id);
+                                }
+
                                 SetWait(id, wait);
                                 i++;
                                 continue;
@@ -482,6 +488,18 @@ public sealed partial class PoolRunner
         async Task RefreshClosedDependenciesAsync(PoolTaskInfo info, CancellationToken cancel)
         {
             closedDeps.Clear();
+            unmergedDeps.Clear();
+            if (_options.Tasks is { } unmergedGate)
+            {
+                foreach (var dependency in info.DependsOn.Where(d => !pending.Contains(d) && !running.Values.Any(r => r.Id == d)))
+                {
+                    if (await unmergedGate.UnmergedBranchAsync(dependency, cancel).ConfigureAwait(false) is not null)
+                    {
+                        unmergedDeps.Add(dependency);
+                    }
+                }
+            }
+
             if (_options.Tasks is not { } gate || state is null)
             {
                 return;
@@ -689,6 +707,7 @@ public sealed partial class PoolRunner
                 // and is about to be queued again. A dependency that did not start in this run holds nothing back.
                 return via is not null ? new($"waits for task {dependency} (depends-on): it is parked until task {root} has merged", null, false)
                     : failedIds.Contains(root) ? new($"waits for task {root} (depends-on)", null, false)
+                    : unmergedDeps.Contains(dependency) ? new($"waits for task {dependency} to be merged (depends-on)", null, false)
                     : null;
             }
 

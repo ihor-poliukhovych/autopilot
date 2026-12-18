@@ -40,7 +40,9 @@ checks of files and branches.
 
 ## When tasks wait for each other
 
-- **depends-on:** a task waits until its dependency is merged; if the dependency fails, it is parked.
+- **depends-on:** a task waits until its dependency is merged; if the dependency fails, it is parked. A dependency that is
+  published but not yet merged into the branch the dependent would start from (a person merges, integration off) still holds it:
+  the row says "waits for task N to be merged", and the dependent is neither started nor triaged ahead.
 - **Files:** by default never (`pool.overlap: off`). `serial-list` with `serialPaths` is only for files that
   clash without a text conflict, such as numbered migrations.
 - **Slots:** a free slot gets the lowest slot number.

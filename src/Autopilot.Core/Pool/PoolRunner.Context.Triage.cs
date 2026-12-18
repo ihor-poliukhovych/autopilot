@@ -48,7 +48,21 @@ public sealed partial class PoolRunner
                 }
 
                 var queued = pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
-                return ids.Any(queued.Contains);
+                if (ids.Any(queued.Contains))
+                {
+                    return true;
+                }
+
+                // Issue 726: a dependency that was published but is not merged yet is not in the code triage reads.
+                foreach (var dependency in ids)
+                {
+                    if (await tasks.UnmergedBranchAsync(dependency, token).ConfigureAwait(false) is not null)
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
             }
 
             try

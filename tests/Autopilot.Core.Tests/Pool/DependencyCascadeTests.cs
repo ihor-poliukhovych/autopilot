@@ -129,6 +129,30 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_published_but_unmerged_dependency_holds_its_dependent_until_it_is_merged()
+    {
+        // Issue 726: task 1 was published (integration off, a person merges) and is not in the pool any more.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _tasks.Unmerged.Add("1");
+        _pool.Add("2");
+
+        var held = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Empty(Started);
+        Assert.Empty(held.Rejected);
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["2"], _pool.List().Select(e => e.WorkItemId));
+        // The wait is queued idle, not a park.
+        Assert.Equal(TaskWaitKinds.Queued, Assert.Single(_state.TaskIdle("2")).Kind);
+
+        _tasks.Unmerged.Clear();
+        var released = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["2"], Started);
+        Assert.Equal(["2"], released.Done.Select(d => d.WorkItemId));
+    }
+
+    [Fact]
     public async Task A_closed_task_parked_behind_a_closed_root_does_not_park_its_dependent()
     {
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
