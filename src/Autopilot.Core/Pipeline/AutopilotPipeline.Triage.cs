@@ -290,7 +290,8 @@ public sealed partial class AutopilotPipeline
 
         var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths().Except(_config.RiskPaths, StringComparer.Ordinal).ToList(), context, dependencies, answered, _config.Gate, branchWork,
             gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id), _config.WritablePaths,
-            options.AutopilotMode?.Invoke() == true ? await RecentBaseCommitsAsync(ct).ConfigureAwait(false) : null);
+            options.AutopilotMode?.Invoke() == true ? await RecentBaseCommitsAsync(ct).ConfigureAwait(false) : null,
+            ImplementerCommands());
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)

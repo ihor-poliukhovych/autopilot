@@ -143,6 +143,13 @@ public sealed record AutopilotPipelineOptions
     public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunSliceCommand { get; init; }
 
     /// <summary>
+    /// Runs the build command once in a fresh worktree before the implementer (ADR 0216). Null runs it in the shell, except
+    /// when <see cref="RunSliceCommand"/> replaces the shell: then no pre-implementer build runs, so a test that fakes the
+    /// commands of a run does not see an extra one.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunWorktreeBuild { get; init; }
+
+    /// <summary>
     /// Runs the build and the tests for the red check after the red-test step. Null runs the configured commands like
     /// <see cref="RunSliceCommand"/> (the shell by default).
     /// </summary>
