@@ -63,7 +63,15 @@ public sealed class PipelinePoolTasks(
             dependencyLabels = item.Labels.Concat(copy.Labels);
         }
 
-        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels };
+        DateTimeOffset? decidedAt = null;
+        var local = items is LocalTaskWorkItemSource ? tasks : copies ?? tasks;
+        var localTask = items is LocalTaskWorkItemSource && LocalTaskService.TryParseNumber(workItemId, out var number) ? local?.Get(number) : local?.FindByExternalId(workItemId);
+        if (localTask is not null && local?.Show(localTask.Number) is { } detail)
+        {
+            decidedAt = EarlierAnswers.PersonDecidedAt(detail.Comments, detail.History);
+        }
+
+        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels, PersonDecidedAt = decidedAt };
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>

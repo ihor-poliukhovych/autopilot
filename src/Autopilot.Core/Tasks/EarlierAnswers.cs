@@ -36,6 +36,29 @@ public static class EarlierAnswers
         return result;
     }
 
+    /// <summary>
+    /// When the newest answer a person recorded (<c>TriageAnswer.Record</c>: the Inbox, <c>task answer</c>) was written, or null when
+    /// there is none or the text was changed by someone else after it. The pool master writes no such comment, so its answers never count.
+    /// </summary>
+    public static DateTimeOffset? PersonDecidedAt(IReadOnlyList<TaskComment> comments, IReadOnlyList<TaskHistoryEntry> history)
+    {
+        var answer = comments.Where(c => c.Body.StartsWith(AnswerPrefix, StringComparison.Ordinal) && !string.Equals(c.Author, "pool master", StringComparison.Ordinal))
+            .OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).FirstOrDefault();
+        if (answer is null)
+        {
+            return null;
+        }
+
+        // The answer's own text update comes right after its comment; a later edit by anyone but the master is a new text.
+        var changed = history.Any(e => e.Kind == LocalTaskService.HistoryKind.Updated
+            && e.CreatedAt > answer.CreatedAt.AddSeconds(5)
+            && !e.Summary.EndsWith("by pool master.", StringComparison.Ordinal)
+            && (e.Summary.StartsWith("Text changed by ", StringComparison.Ordinal)
+                || e.Summary.StartsWith("Updated by ", StringComparison.Ordinal)
+                || e.Summary.StartsWith("Updated from ", StringComparison.Ordinal)));
+        return changed ? null : answer.CreatedAt;
+    }
+
     /// <summary>The answered questions of a task, oldest first.</summary>
     public static IReadOnlyList<TaskQuestion> Answered(IEnumerable<TaskQuestion> questions) =>
         [.. questions.Where(q => !string.IsNullOrWhiteSpace(q.Answer) && q.AnsweredAt is not null).OrderBy(q => q.AnsweredAt)];

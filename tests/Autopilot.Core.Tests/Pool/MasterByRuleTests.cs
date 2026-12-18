@@ -110,6 +110,30 @@ public sealed class MasterByRuleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_security_question_a_person_answered_is_not_parked_for_security_but_a_master_answer_does_not_count()
+    {
+        // Answered by a person on 2026-12-07 (a comment of TriageAnswer.Record) and the text not changed since.
+        var at = new DateTimeOffset(2026, 12, 7, 10, 0, 0, TimeSpan.Zero);
+        var comment = new TaskComment(1, 1, "ihor", TriageAnswer.CommentBody("Option A: loosen it"), at, false);
+        var untouched = new TaskHistoryEntry(1, 1, LocalTaskService.HistoryKind.Updated, "Text changed by ihor.", null, at.AddSeconds(1), false);
+        var edited = new TaskHistoryEntry(2, 1, LocalTaskService.HistoryKind.Updated, "Text changed by ihor.", null, at.AddHours(1), false);
+        var byMaster = new TaskComment(2, 2, "pool master", TriageAnswer.CommentBody("Option 1"), at, false);
+        Assert.Equal(at, EarlierAnswers.PersonDecidedAt([comment], [untouched]));
+        Assert.Null(EarlierAnswers.PersonDecidedAt([comment], [untouched, edited]));
+        Assert.Null(EarlierAnswers.PersonDecidedAt([byMaster], []));
+
+        Ask("1", "Should the secret detector be loosened so test fixtures pass?");
+        Ask("2", "Should the secret detector be loosened so test fixtures pass?");
+        _tasks.Infos["1"] = new PoolTaskInfo("Task 1", "Body", ["src/1/**"], []) { PersonDecidedAt = at };
+
+        var result = await ArriveAsync();
+
+        Assert.Equal(1, result.Left);
+        Assert.Equal(("1", "decided by a person on 2026-12-07"), Assert.Single(_tasks.History));
+        Assert.Equal(DeferRules.Security, Assert.Single(_state.Review().Deferrals(_clock.GetUtcNow().AddDays(-1))).Category);
+    }
+
+    [Fact]
     public async Task An_internal_contract_with_an_adr_is_answered_and_the_answer_asks_for_the_record()
     {
         Ask("1", "Which name should the command line option have?");
