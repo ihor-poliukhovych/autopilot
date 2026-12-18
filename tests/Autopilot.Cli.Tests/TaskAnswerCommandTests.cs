@@ -2,6 +2,7 @@ using Autopilot.AzureDevOps;
 using Autopilot.Core;
 using Autopilot.Core.Config;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 using Microsoft.Data.Sqlite;
@@ -116,6 +117,53 @@ public sealed class TaskAnswerCommandTests : IDisposable
         Assert.Contains("There is no option 3", tooBig.Err, StringComparison.Ordinal);
         Assert.NotEqual(0, none.Exit);
         Assert.Empty(Tasks().Show(copy.Number)!.Comments);
+    }
+
+    private static string DependencyReason(string root) => $"depends on a task that did not finish (task {root} was parked)";
+
+    [Fact]
+    public async Task A_parked_task_is_put_back_with_the_dependents_parked_behind_it_and_other_parks_stay()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        var task = Tasks().Add("Sign out", "Add a button", [], "ihor");
+        await StoreQuestionAsync(repo.Root, task.Id);
+        var state = new PoolStateStore(new Workspace(WorkspacePath), "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.Park(task.Id, "needs-human", "Where does it go?", now);
+        state.Park("90", null, DependencyReason(task.Id), now, ParkCode.DependencyParked);
+        state.Park("91", null, DependencyReason("90"), now, ParkCode.DependencyParked);
+        state.Park("92", null, "Needs a person", now, ParkCode.NotReady);
+        var pool = new PoolService(new Workspace(WorkspacePath), "demo");
+        pool.Add("90");
+
+        var result = await RunAsync("task", "answer", task.Id, "--option", "1", "--no-triage");
+
+        Assert.Equal(0, result.Exit);
+        Assert.Equal(new[] { task.Id, "90", "91" }.Order(), pool.List().Select(p => p.WorkItemId).Order());
+        Assert.Equal(["92"], state.Parked().Select(p => p.WorkItemId).ToArray());
+        Assert.Equal(3, result.Out.Split('\n').Count(l => l.Contains("is back in the pool", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task No_pool_and_a_task_that_was_not_in_the_pool_leave_the_pool_and_the_parked_list_alone()
+    {
+        using var repo = await SetUpAsync(ProjectRegistry.LocalSource);
+        var parkedTask = Tasks().Add("Sign out", "Add a button", [], "ihor");
+        var freeTask = Tasks().Add("Other", "Add another", [], "ihor");
+        await StoreQuestionAsync(repo.Root, parkedTask.Id);
+        await StoreQuestionAsync(repo.Root, freeTask.Id);
+        var state = new PoolStateStore(new Workspace(WorkspacePath), "demo");
+        state.Park(parkedTask.Id, "needs-human", "Where does it go?", DateTimeOffset.UtcNow);
+        state.Park("90", null, DependencyReason(parkedTask.Id), DateTimeOffset.UtcNow, ParkCode.DependencyParked);
+
+        var noPool = await RunAsync("task", "answer", parkedTask.Id, "--option", "1", "--no-triage", "--no-pool");
+        var notQueued = await RunAsync("task", "answer", freeTask.Id, "--option", "1", "--no-triage");
+
+        Assert.Equal(0, noPool.Exit);
+        Assert.Equal(0, notQueued.Exit);
+        Assert.Equal([parkedTask.Id, "90"], state.Parked().Select(p => p.WorkItemId).Order().ToArray());
+        Assert.Empty(new PoolService(new Workspace(WorkspacePath), "demo").List());
+        Assert.DoesNotContain("back in the pool", noPool.Out + notQueued.Out, StringComparison.Ordinal);
     }
 
     [Fact]
