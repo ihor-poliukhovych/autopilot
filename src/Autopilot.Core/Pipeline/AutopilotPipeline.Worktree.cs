@@ -147,7 +147,7 @@ public sealed partial class AutopilotPipeline
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
-        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct, buildCheck: true).ConfigureAwait(false) is { } failure)
         {
             await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
             await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
@@ -246,14 +246,15 @@ public sealed partial class AutopilotPipeline
 
     // commands.setup in the new worktree, before any agent turn, with the lockfile-keyed cache of the gate.
     // Null when it passed, was skipped or is not configured; else the failure message (an infrastructure error).
-    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct, bool buildCheck = false)
     {
         if (await RunSetupCommandAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
         {
             return failure;
         }
 
-        return await CheckProjectsLoadAsync(id, worktree, runFolder, ct).ConfigureAwait(false);
+        // Only a fresh worktree gets the build check; a continued or rebuilt one already had its build.
+        return buildCheck ? await CheckProjectsLoadAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
     }
 
     /// <summary>File in the run folder with the output of the build run once in the new worktree.</summary>
@@ -268,8 +269,15 @@ public sealed partial class AutopilotPipeline
             return null;
         }
 
+        if (options.RunWorktreeBuild is null && options.RunSliceCommand is not null)
+        {
+            return null;
+        }
+
         Write($"{id}: build of the new worktree: {command}");
-        var result = await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+        var result = options.RunWorktreeBuild is { } run
+            ? await run(command, worktree, ct).ConfigureAwait(false)
+            : await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
         if (result.Succeeded)
         {
             return null;

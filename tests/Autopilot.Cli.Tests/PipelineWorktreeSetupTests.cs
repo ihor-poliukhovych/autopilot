@@ -84,7 +84,7 @@ public sealed class PipelineWorktreeSetupTests
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (_, _) => new GateDecision(GateOutcome.Passed, []),
             Log = log,
-            RunSliceCommand = (command, _, _) =>
+            RunWorktreeBuild = (command, _, _) =>
             {
                 builds.Add(runs);
                 return Task.FromResult(build);
