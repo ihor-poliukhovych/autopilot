@@ -708,7 +708,7 @@ public static class ToolPolicyEvaluator
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
                 var argumentProblem = (prefix.StartsWith("autopilot ", StringComparison.Ordinal) ? AutopilotProjectProblem(prefix, command[prefix.Length..]) : null)
-                    ?? CheckArguments(command[prefix.Length..])
+                    ?? CheckArguments(command[prefix.Length..], policy.AllowedUrlHosts, prefix.StartsWith("autopilot task add", StringComparison.Ordinal))
                     ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
@@ -872,7 +872,34 @@ public static class ToolPolicyEvaluator
             : token.StartsWith(option, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string? CheckArguments(string arguments)
+    /// <summary>
+    /// Null when <paramref name="token"/> is not an http or https URL (the colon rule then applies). Otherwise "" when its host is
+    /// in <paramref name="hosts"/> and the URL has no user info, or the reason it is refused (ADR 0220).
+    /// </summary>
+    private static string? UrlProblem(string token, IReadOnlyList<string>? hosts)
+    {
+        if (!token.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !token.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (token.Contains('\\', StringComparison.Ordinal)
+            || !Uri.TryCreate(token, UriKind.Absolute, out var uri)
+            || uri.UserInfo.Length > 0
+            || uri.Host.Length == 0)
+        {
+            return $"argument '{token}' is not a plain http or https URL (no user info, no backslash)";
+        }
+
+        if (hosts is not null && hosts.Any(h => string.Equals(h?.Trim(), uri.Host, StringComparison.OrdinalIgnoreCase)))
+        {
+            return "";
+        }
+
+        return $"argument '{token}' is a URL whose host '{uri.Host}' is not in the allowedUrlHosts setting";
+    }
+
+    private static string? CheckArguments(string arguments, IReadOnlyList<string>? urlHosts = null, bool titleColons = false)
     {
         foreach (var token in arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -887,7 +914,21 @@ public static class ToolPolicyEvaluator
                 return $"argument '{token}' contains '..'";
             }
 
-            if (token.Contains(':', StringComparison.Ordinal))
+            var url = UrlProblem(token, urlHosts);
+            if (url is not null)
+            {
+                if (url.Length > 0)
+                {
+                    return url;
+                }
+
+                continue;
+            }
+
+            // A title word of "autopilot task add" such as "area:" ends in a colon; a drive path has more after it.
+            var titleWord = titleColons && token.Length > 1 && token[^1] == ':' && token.IndexOf(':') == token.Length - 1
+                && token.IndexOfAny(['/', '\\']) < 0 && !Path.IsPathRooted(token);
+            if (!titleWord && token.Contains(':', StringComparison.Ordinal))
             {
                 return $"argument '{token}' contains ':'";
             }

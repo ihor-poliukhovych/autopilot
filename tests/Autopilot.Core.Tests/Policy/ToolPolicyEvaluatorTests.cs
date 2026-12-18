@@ -109,6 +109,47 @@ public class ToolPolicyEvaluatorTests
         Assert.True(Eval(Call("Bash", new { command = "yt-dlp --skip-download --write-auto-subs --sub-langs ru --sub-format vtt --paths tmp-subs --no-update -- dQw4w9WgXcQ" }), policy).Allowed);
     }
 
+    [Theory]
+    [InlineData("yt-dlp --flat-playlist -J --playlist-end 15 https://www.youtube.com/@somechannel/videos", true, "")]
+    [InlineData("yt-dlp HTTPS://WWW.YOUTUBE.COM/watch?v=abc", true, "")]
+    [InlineData("yt-dlp https://www.youtube.com/@somechannel/videos", false, "")]
+    [InlineData("yt-dlp https://other.example/x", false, "'other.example' is not in the allowedUrlHosts setting")]
+    [InlineData("yt-dlp https://www.youtube.com.evil.example/x", false, "allowedUrlHosts")]
+    [InlineData("yt-dlp https://evil.www.youtube.com/x", false, "allowedUrlHosts")]
+    [InlineData("yt-dlp https://user@www.youtube.com/x", false, "plain http")]
+    [InlineData("yt-dlp https://www.youtube.com\\@evil.example/x", false, "plain http")]
+    [InlineData("yt-dlp ftp://www.youtube.com/x", false, "contains ':'")]
+    [InlineData("yt-dlp https://www.youtube.com/../x", false, "'..'")]
+    [InlineData("yt-dlp --output=https://www.youtube.com/x", false, "not allowed")]
+    [InlineData("yt-dlp C:\\Windows\\System32", false, "contains ':'")]
+    [InlineData("yt-dlp D:/other/file", false, "contains ':'")]
+    public void A_url_argument_needs_its_host_in_the_allowed_url_hosts(string command, bool allowed, string reason)
+    {
+        var hosts = command.Contains("somechannel", StringComparison.Ordinal) && !allowed ? null : new[] { "www.youtube.com" };
+        var decision = Eval(Call("Bash", new { command }), Policy(commands: ["yt-dlp"]) with { AllowedUrlHosts = hosts });
+
+        Assert.Equal(allowed, decision.Allowed);
+        Assert.Contains(reason, decision.Reason, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("autopilot task add --project x --label y area: what changes", true)]
+    [InlineData("autopilot task add --project x --label y docs: fix the link", true)]
+    [InlineData("autopilot task add --label y area: what changes", true)]
+    [InlineData("autopilot task add --label y C:\\Windows\\System32", false)]
+    [InlineData("autopilot task add --label y D:/other/file", false)]
+    [InlineData("autopilot task add --label y a:b", false)]
+    [InlineData("autopilot task add --label y --project other area: x", false)]
+    [InlineData("autopilot task add --label y --workspace w area: x", false)]
+    [InlineData("autopilot task add --label y --label z area: x", false)]
+    [InlineData("autopilot task list area: x", false)]
+    public void A_title_word_ending_in_a_colon_is_allowed_only_for_task_add(string command, bool allowed)
+    {
+        var policy = Policy(commands: ["autopilot task add --project x --label y", "autopilot task add --label y", "autopilot task list"]);
+
+        Assert.Equal(allowed, Eval(Call("Bash", new { command }), policy).Allowed);
+    }
+
     [Fact]
     public void Structured_output_is_allowed_without_being_listed_and_after_the_limit()
     {
