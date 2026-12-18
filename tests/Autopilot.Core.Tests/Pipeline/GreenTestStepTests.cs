@@ -43,8 +43,18 @@ public sealed class GreenTestStepTests
     {
         public List<string> Commands { get; } = [];
 
+        private bool _worktreeBuildSeen;
+
         public Task<SliceCommandResult> RunAsync(string command, string worktree, CancellationToken ct)
         {
+            // The first command of a run is the one build of the new worktree before the implementer (ADR 0216); it is
+            // not part of what these tests check, and the pipeline's own tests cover it.
+            if (!_worktreeBuildSeen)
+            {
+                _worktreeBuildSeen = true;
+                return Task.FromResult(new SliceCommandResult(true, "ok"));
+            }
+
             Commands.Add(command);
             var ok = passes?.Invoke(command) ?? true;
             return Task.FromResult(new SliceCommandResult(ok, ok ? "ok" : "failed"));
