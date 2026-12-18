@@ -484,7 +484,16 @@ internal static class PoolUnattendedCommands
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key);
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
-            var slots = state.Slots();
+            var slots = state.Slots().ToList();
+            // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.
+            foreach (var entry in new PoolService(workspace, project.Key).List())
+            {
+                if (slots.All(s => s.WorkItemId != entry.WorkItemId))
+                {
+                    slots.Add(new PoolSlot(entry.WorkItemId, "queued", "queued, waiting for a slot", entry.AddedAt));
+                }
+            }
+
             var pause = state.CurrentPause();
             var parked = state.Parked();
             var decisions = state.Decisions(10);

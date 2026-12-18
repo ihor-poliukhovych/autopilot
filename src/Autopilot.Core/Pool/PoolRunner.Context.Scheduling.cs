@@ -49,6 +49,7 @@ public sealed partial class PoolRunner
                         var parkedNow = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
                         foreach (var again in readded.Where(r => !parkedNow.Contains(r)))
                         {
+                            lastWait.Remove(again);
                             putBack.Enqueue((again, Interlocked.Increment(ref seq)));
                         }
                     }
@@ -71,6 +72,7 @@ public sealed partial class PoolRunner
                         infos.Remove(back);
                         parked.RemoveAll(p => p.WorkItemId == back);
                         needsHuman.RemoveAll(r => r.WorkItemId == back);
+                        lastWait.Remove(back);
                     }
 
                     // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
