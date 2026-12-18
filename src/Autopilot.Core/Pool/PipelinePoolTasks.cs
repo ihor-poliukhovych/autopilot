@@ -378,7 +378,7 @@ public sealed class PipelinePoolTasks(
 
     public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct)
     {
-        var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master");
+        var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, EarlierAnswers.MasterRewriteAuthor);
         if (rewritten)
         {
             // ADR 0086: the new text starts from the base branch; the kept attempts of the old text stay as a reference.

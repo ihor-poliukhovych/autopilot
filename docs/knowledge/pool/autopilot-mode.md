@@ -52,7 +52,7 @@ main stays with a person.
 ## A person's answer lifts the security deferral (ADR 0226)
 
 When a person answered the task's question (a comment from `TriageAnswer.Record`: the Inbox or `task answer`) and the
-task text has not been edited by anyone but the master since, the master does not hold the task for security again
+task text has not been edited since (the master's own appended answer lines are not edits; its rewrite of the task at budget end is), the master does not hold the task for security again
 (the `security` label, a question about loosening a check, a master answer with rule `security`). It writes the history
 line "decided by a person on <date>" and the task goes on. A master answer, an assumption or a decision undone with
 Undo does not count, and a changed text brings the hold back. Secrets and the other stayHuman categories are unchanged.

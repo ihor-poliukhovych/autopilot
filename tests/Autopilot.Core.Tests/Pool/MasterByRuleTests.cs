@@ -121,6 +121,10 @@ public sealed class MasterByRuleTests : IDisposable
         Assert.Equal(at, EarlierAnswers.PersonDecidedAt([comment], [untouched]));
         Assert.Null(EarlierAnswers.PersonDecidedAt([comment], [untouched, edited]));
         Assert.Null(EarlierAnswers.PersonDecidedAt([byMaster], []));
+        var masterAppend = new TaskHistoryEntry(3, 1, LocalTaskService.HistoryKind.Updated, "Text changed by pool master.", null, at.AddHours(2), false);
+        var masterRewrite = new TaskHistoryEntry(4, 1, LocalTaskService.HistoryKind.Updated, $"Text changed by {EarlierAnswers.MasterRewriteAuthor}.", null, at.AddHours(3), false);
+        Assert.Equal(at, EarlierAnswers.PersonDecidedAt([comment], [untouched, masterAppend]));
+        Assert.Null(EarlierAnswers.PersonDecidedAt([comment], [untouched, masterAppend, masterRewrite]));
 
         Ask("1", "Should the secret detector be loosened so test fixtures pass?");
         Ask("2", "Should the secret detector be loosened so test fixtures pass?");

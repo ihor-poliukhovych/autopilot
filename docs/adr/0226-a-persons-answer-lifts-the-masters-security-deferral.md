@@ -18,7 +18,8 @@ came back to the Inbox as if unanswered.
 
 - A person's answer that was not undone, on an unchanged task text, lifts the master's security deferral. A person's
   answer is a comment written by `TriageAnswer.Record` (the Inbox, `task answer`). The text is unchanged when no later
-  edit by anyone but the master is in the task's history.
+  edit is in the task's history, except the master's own appended answer lines ("pool master" as author). A master
+  rewrite of the task (budget end, author `EarlierAnswers.MasterRewriteAuthor`) is a new text and counts as an edit.
 - The lift covers the two code checks of Autopilot mode (the `security` label, a question about loosening a check) and a
   master answer that names rule `security`. The master then writes no answer; the task's history gets the line
   "decided by a person on <date>" (the date of the answer) and the task goes on.
