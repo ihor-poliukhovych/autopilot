@@ -143,13 +143,6 @@ public sealed record AutopilotPipelineOptions
     public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunSliceCommand { get; init; }
 
     /// <summary>
-    /// Runs the build command once in a fresh worktree before the implementer (ADR 0216). Null runs it in the shell, except
-    /// when <see cref="RunSliceCommand"/> replaces the shell: then no pre-implementer build runs, so a test that fakes the
-    /// commands of a run does not see an extra one.
-    /// </summary>
-    public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunWorktreeBuild { get; init; }
-
-    /// <summary>
     /// Runs the build and the tests for the red check after the red-test step. Null runs the configured commands like
     /// <see cref="RunSliceCommand"/> (the shell by default).
     /// </summary>
@@ -245,8 +238,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     // The images of a tracker item, saved in the run folder of the task whose agents open them.
     // It also marks a UI task (the Spec rule), so the implementer is asked for proof of the change (ADR 0159).
 
-    /// <summary>The paths the tool policy blocks for every run: the always-protected ones and the project's context files.</summary>
-    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList();
+    /// <summary>The paths the tool policy blocks for every run: the always-protected ones, the project's risk paths and its context files (ADR 0208).</summary>
+    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(_config.RiskPaths).Concat(ContextPaths.ProtectedPatterns(_config.Context)).Distinct(StringComparer.Ordinal).ToList();
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> _labels = new(StringComparer.Ordinal);
 
