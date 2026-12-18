@@ -30,12 +30,13 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
+            var triageId = parse.GetValue(id) is { } given ? ResolveItemId(target, given, parse.GetValue(source)) : null;
             if (parse.GetValue(job) is { } jobId)
             {
-                return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), ctx, ct, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal)).ConfigureAwait(false);
+                return await TriageAsJobAsync(target, triageId, jobId, parse.GetValue(source), ctx, ct, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal)).ConfigureAwait(false);
             }
 
-            return await TriageInProcessAsync(target, parse.GetValue(id), string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal), parse.GetValue(source), ctx, ct).ConfigureAwait(false);
+            return await TriageInProcessAsync(target, triageId, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal), parse.GetValue(source), ctx, ct).ConfigureAwait(false);
         });
         return command;
     }
@@ -73,7 +74,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var itemId = parse.GetRequiredValue(id);
+            var itemId = ResolveItemId(target, parse.GetRequiredValue(id), parse.GetValue(source));
             if (parse.GetValue(job) is { } jobId)
             {
                 return await InvestigateAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
@@ -245,7 +246,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var itemId = parse.GetRequiredValue(id);
+            var itemId = ResolveItemId(target, parse.GetRequiredValue(id), parse.GetValue(source));
             var rework = ReadReworkFile(parse.GetValue(reworkFile));
             if (parse.GetValue(detach))
             {
@@ -265,6 +266,32 @@ public static class PipelineCommands
             }, releaseOfItem: itemId, noPublish: parse.GetValue(noPublish), announceDraft: true).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>
+    /// The work item id the pipeline takes for the id a person typed. On a tracker project the id is a tracker id (kept as
+    /// it is when a local copy has it) or an Autopilot task number, which becomes the tracker id the copy stores. A local
+    /// project, or a run with <c>--source local</c> (which reads tasks by number), passes the id through unchanged.
+    /// </summary>
+    public static string ResolveItemId(ProjectTarget target, string given, string? source = null)
+    {
+        if (string.Equals(source, ProjectServices.LocalSource, StringComparison.OrdinalIgnoreCase) || target.Project is not { } project || target.Workspace is not { } workspace || project.TaskSource == Autopilot.Core.Workspace.ProjectRegistry.LocalSource)
+        {
+            return given;
+        }
+
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key);
+        if (tasks.FindByExternalId(given) is not null)
+        {
+            return given;
+        }
+
+        if (Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(given, out var number) && tasks.Get(number) is { } task)
+        {
+            return task.ExternalId ?? throw new UsageException($"Task {number} in project {project.Key} has no tracker id, so it cannot be used here. Give the tracker id of the item.");
+        }
+
+        throw new UsageException($"Work item {given} was not found in project {project.Key}. Give a tracker id or an Autopilot task number.");
     }
 
     /// <summary>The instruction text of --rework-file; null without the option. A missing or empty file is a usage error.</summary>
