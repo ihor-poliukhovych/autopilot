@@ -294,7 +294,11 @@ public sealed partial class ScheduleService(Workspace.Workspace workspace, strin
             }
             catch (WorkspaceException ex)
             {
-                note = $"The run is installed, but the catch-up job (start a missed run at sign-in) was not: {ex.Message} You can run 'autopilot schedule catch-up' by hand.";
+                var catchUpCommand = CatchUpCommand(plan);
+                var elevated = scheduler is WindowsTaskScheduler
+                    ? $" To install it, run this from an elevated prompt: {WindowsTaskScheduler.ElevatedLogonCommand(CatchUpJobName(projectKey), catchUpCommand)}"
+                    : string.Empty;
+                note = $"The run is installed, but the catch-up job (start a missed run at sign-in) was not: {ex.Message}{elevated} You can run 'autopilot schedule catch-up' by hand.";
             }
         }
 
@@ -484,12 +488,16 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
 
     public async Task InstallAsync(ScheduledJob job, CancellationToken ct)
     {
+        if (job.OnLogon && !(job.EveryMinutes is { } e && e < 1440))
+        {
+            await InstallOnLogonAsync(job, ct).ConfigureAwait(false);
+            return;
+        }
+
         // A one-time job is a daily one that the command's --only-on guard lets run on one date only
         // (the date format of /SD depends on the computer's region settings).
         IReadOnlyList<string> arguments = job.EveryMinutes is { } every && every < 1440
             ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "MINUTE", "/MO", every.ToString(System.Globalization.CultureInfo.InvariantCulture), "/F"]
-            : job.OnLogon
-            ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "ONLOGON", "/F"]
             : job.Repeat is ScheduleRepeats.Daily or ScheduleRepeats.None
                 ? ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "DAILY", "/ST", job.AtTime, "/F"]
                 : ["/Create", "/TN", job.Name, "/TR", job.Command, "/SC", "WEEKLY", "/D", string.Join(',', (ScheduleRepeats.DaysOf(job.Repeat) ?? []).Select(WindowsDay)), "/ST", job.AtTime, "/F"];
@@ -498,6 +506,96 @@ public sealed class WindowsTaskScheduler(Func<IReadOnlyList<string>, Cancellatio
         {
             throw new WorkspaceException($"Task Scheduler refused the job (exit code {result.ExitCode}): {result.StandardError.Trim()}");
         }
+    }
+
+    /// <summary>
+    /// A logon job made with <c>/SC ONLOGON</c> needs elevation. A task XML whose trigger and principal are the current user
+    /// may be registered by a normal user, so the catch-up job is created from one.
+    /// </summary>
+    private async Task InstallOnLogonAsync(ScheduledJob job, CancellationToken ct)
+    {
+        var file = Path.Combine(Path.GetTempPath(), "autopilot-task-" + Guid.NewGuid().ToString("N") + ".xml");
+        try
+        {
+            await File.WriteAllTextAsync(file, LogonTaskXml(job.Command, CurrentUser()), System.Text.Encoding.Unicode, ct).ConfigureAwait(false);
+            var result = await _run(["/Create", "/TN", job.Name, "/XML", file, "/F"], ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                throw new WorkspaceException($"Task Scheduler refused the job (exit code {result.ExitCode}): {result.StandardError.Trim()}");
+            }
+        }
+        finally
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
+
+    private static string CurrentUser() => Environment.UserDomainName + "\\" + Environment.UserName;
+
+    /// <summary>The command to run from an elevated prompt to install the logon job when the per-user one was refused.</summary>
+    public static string ElevatedLogonCommand(string name, string command) =>
+        $"schtasks /Create /TN \"{name}\" /TR \"{command.Replace("\"", "\\\"", StringComparison.Ordinal)}\" /SC ONLOGON /F";
+
+    /// <summary>Splits a command line into the program (quoted when it was) and its arguments.</summary>
+    internal static (string Program, string Arguments) SplitCommand(string command)
+    {
+        var text = command.Trim();
+        if (text.StartsWith('"'))
+        {
+            var close = text.IndexOf('"', 1);
+            if (close > 0)
+            {
+                return (text[..(close + 1)], text[(close + 1)..].Trim());
+            }
+        }
+
+        var space = text.IndexOf(' ', StringComparison.Ordinal);
+        return space < 0 ? (text, string.Empty) : (text[..space], text[(space + 1)..].Trim());
+    }
+
+    internal static string LogonTaskXml(string command, string user)
+    {
+        var (program, arguments) = SplitCommand(command);
+        var u = System.Security.SecurityElement.Escape(user);
+        var args = arguments.Length > 0 ? $"\n      <Arguments>{System.Security.SecurityElement.Escape(arguments)}</Arguments>" : string.Empty;
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Triggers>
+                <LogonTrigger>
+                  <Enabled>true</Enabled>
+                  <UserId>{u}</UserId>
+                </LogonTrigger>
+              </Triggers>
+              <Principals>
+                <Principal id="Author">
+                  <UserId>{u}</UserId>
+                  <LogonType>InteractiveToken</LogonType>
+                  <RunLevel>LeastPrivilege</RunLevel>
+                </Principal>
+              </Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+              </Settings>
+              <Actions Context="Author">
+                <Exec>
+                  <Command>{System.Security.SecurityElement.Escape(program)}</Command>{args}
+                </Exec>
+              </Actions>
+            </Task>
+            """;
     }
 
     private static string WindowsDay(DayOfWeek day) => day.ToString()[..3].ToUpperInvariant();

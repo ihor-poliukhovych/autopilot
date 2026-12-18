@@ -2224,7 +2224,7 @@ public sealed class PoolUnattendedTests : IDisposable
 
     // ---------- schedule ----------
 
-    private ScheduleService NewSchedule(FakeSchedulerForTests scheduler) => new(_workspace, "demo", scheduler, _clock);
+    private ScheduleService NewSchedule(IScheduler scheduler) => new(_workspace, "demo", scheduler, _clock);
 
     [Fact]
     public async Task A_dated_one_time_schedule_is_planned_without_installing_and_rejects_the_past()
@@ -2329,7 +2329,64 @@ public sealed class PoolUnattendedTests : IDisposable
         await scheduler.InstallAsync(new ScheduledJob("autopilot-demo-catchup", "02:30", "catch") { OnLogon = true }, CancellationToken.None);
 
         Assert.Equal(["/Create", "/TN", "autopilot-demo", "/TR", "run", "/SC", "WEEKLY", "/D", "MON,FRI", "/ST", "02:30", "/F"], calls[0]);
-        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/TR", "catch", "/SC", "ONLOGON", "/F"], calls[1]);
+        // Task 1119: the logon job is no longer `/SC ONLOGON` (needs elevation) but a per-user task XML.
+        // The temp file name is random, so the call is compared in two exact parts around it.
+        Assert.Equal(6, calls[1].Length);
+        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML"], calls[1][..4]);
+        Assert.EndsWith(".xml", calls[1][4], StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("/F", calls[1][5]);
+    }
+
+    [Fact]
+    public async Task Windows_creates_the_catch_up_job_from_a_per_user_xml_and_deletes_the_file()
+    {
+        string[]? call = null;
+        string? xml = null;
+        string? file = null;
+        var scheduler = new WindowsTaskScheduler((args, _) =>
+        {
+            call = [.. args];
+            file = args[Array.IndexOf(call, "/XML") + 1];
+            xml = File.ReadAllText(file);
+            return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+        });
+
+        await scheduler.InstallAsync(new ScheduledJob("autopilot-demo-catchup", "02:30", "\"C:\\Program Files\\autopilot.exe\" --project demo schedule catch-up") { OnLogon = true }, CancellationToken.None);
+
+        Assert.Equal(["/Create", "/TN", "autopilot-demo-catchup", "/XML", file!, "/F"], call!);
+        Assert.Contains("<LogonTrigger>", xml, StringComparison.Ordinal);
+        Assert.Contains("<UserId>" + Environment.UserDomainName + "\\" + Environment.UserName + "</UserId>", xml, StringComparison.Ordinal);
+        Assert.Contains("<LogonType>InteractiveToken</LogonType>", xml, StringComparison.Ordinal);
+        Assert.Contains("<RunLevel>LeastPrivilege</RunLevel>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Command>&quot;C:\\Program Files\\autopilot.exe&quot;</Command>", xml, StringComparison.Ordinal);
+        Assert.Contains("<Arguments>--project demo schedule catch-up</Arguments>", xml, StringComparison.Ordinal);
+        Assert.False(File.Exists(file));
+    }
+
+    [Fact]
+    public async Task A_refused_windows_catch_up_names_the_elevated_command_and_still_deletes_the_file()
+    {
+        string? file = null;
+        var scheduler = new WindowsTaskScheduler((args, _) =>
+        {
+            var at = Array.IndexOf([.. args], "/XML");
+            if (at < 0)
+            {
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            }
+
+            file = args[at + 1];
+            return Task.FromResult(new Autopilot.Core.Process.ProcessResult(1, string.Empty, "ERROR: Access is denied.", string.Empty, false, TimeSpan.Zero));
+        });
+        var service = NewSchedule(scheduler);
+
+        var note = await service.SetAsync(service.Plan(new ScheduleRequest("2026-11-28 02:00"), "autopilot --project demo"), CancellationToken.None);
+
+        Assert.Contains("from an elevated prompt: schtasks /Create /TN \"autopilot-demo-catchup\"", note, StringComparison.Ordinal);
+        Assert.Contains("/SC ONLOGON", note, StringComparison.Ordinal);
+        Assert.Contains("autopilot schedule catch-up", note, StringComparison.Ordinal);
+        Assert.NotNull(file);
+        Assert.False(File.Exists(file));
     }
 
     private sealed class FakeSchedulerForTests : IScheduler
