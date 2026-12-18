@@ -203,6 +203,14 @@ public sealed class PoolDashboardTests
     }
 
     [Fact]
+    public void A_parked_dependent_names_the_task_it_waits_on_as_a_link_to_that_task()
+    {
+        var r = Run("dashOk");
+        Assert.Equal("Waits for #99", r.GetProperty("waitsChip").GetString());
+        Assert.Equal("#99 -> #/p/demo/pipeline/99", r.GetProperty("waitsLink").GetString());
+    }
+
+    [Fact]
     public void Queue_rows_have_a_handle_and_no_menu()
     {
         var r = Run("shape");

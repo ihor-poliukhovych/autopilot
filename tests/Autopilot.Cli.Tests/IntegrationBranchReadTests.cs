@@ -145,11 +145,14 @@ public sealed class IntegrationBranchReadTests
             : FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "x" }, risk = "low" }));
         var pipeline = Pipeline(repo, runner, Branch);
         var store = new TriageStore(repo.Root);
+        using var workspaceFolder = new TempFolder();
+        var state = new PoolStateStore(new Autopilot.Core.Workspace.Workspace(workspaceFolder.Path), "demo");
         var tasks = new PipelinePoolTasks(pipeline, new LocalWorkItemSource(repo.Root), store, null, repo.Git,
-            new AutopilotConfig { BaseBranch = Branch }, null);
+            new AutopilotConfig { BaseBranch = Branch }, null, state);
 
         Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
         Assert.Equal(PoolTriageState.NeedsHuman, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+        Assert.Empty(state.Notes("001")); // the first triage has no earlier result to explain
 
         await repo.GitAsync("checkout", "--quiet", Branch);
         repo.Write("src/Merged.cs", "class Merged { }\n");
@@ -157,14 +160,27 @@ public sealed class IntegrationBranchReadTests
         await repo.GitAsync("commit", "--quiet", "-m", "merge task 414");
         await repo.GitAsync("checkout", "--quiet", "main");
 
-        // No integration service here: the compared branch is the base branch, and the message says so.
+        // ADR 0212: a moved branch alone keeps the stored needs-human triage; it waits for a person.
         var moved = await tasks.TriageStateAsync("001", CancellationToken.None);
+        Assert.Equal(PoolTriageState.NeedsHuman, moved.State);
+        Assert.Equal("src/Merged.cs does not exist.", moved.Detail);
+        Assert.Null(moved.Why);
+
+        // What still makes it stale (the old assertion, kept for this case): an edit of the task text.
+        repo.Write(".autopilot/tasks/001-ui.md", "# Tree list UI\nShow the tree and sort it.\n");
+        moved = await tasks.TriageStateAsync("001", CancellationToken.None);
         Assert.Equal(PoolTriageState.Missing, moved.State);
-        Assert.Equal("The base branch moved since the task was triaged.", moved.Detail);
+        repo.Write(".autopilot/tasks/001-ui.md", "# Tree list UI\nShow the tree.\n");
 
         needsHuman = false;
-        Assert.Equal(PoolTriageState.AgentReady, (await tasks.RetriageAsync("001", CancellationToken.None)).State);
+        var again = await tasks.RetriageAsync("001", CancellationToken.None);
+        Assert.Equal(PoolTriageState.AgentReady, again.State);
         Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync("001", CancellationToken.None)).State);
+
+        // ADR 0212: the triage that ran again says why (the pool records it as a Retriage run event), and it is
+        // not a task note, which agents read.
+        Assert.Equal("a person or an answer asked for it", again.RetriageReason);
+        Assert.Empty(state.Notes("001"));
     }
 
     // Trade-off, on purpose: a needs-human result is re-done after ANY integration move, not only when the new code

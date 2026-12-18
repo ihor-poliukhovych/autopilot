@@ -1,6 +1,8 @@
 using System.CommandLine;
 using Autopilot.Cli;
+using Autopilot.Core;
 using Autopilot.Core.Local;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Tasks;
 using Autopilot.Core.Workspace;
 
@@ -20,7 +22,8 @@ public static class TaskAnswerCommand
         var note = new Option<string?>("--note") { Description = "A note that goes with the option, or the whole answer when no option is given." };
         var post = new Option<bool>("--post") { Description = "Also post the answer as a comment on the tracker item (Azure DevOps only). Off by default: the answer stays in Autopilot." };
         var noTriage = new Option<bool>("--no-triage") { Description = "Only record the answer; do not triage the task again." };
-        var command = new Command("answer", "Answer the triage question of a task by option number, then triage it again with the answer. The answer is stored in Autopilot (as 'task comment' does); a tracker is written to only with --post.") { id, option, note, post, noTriage };
+        var noPool = new Option<bool>("--no-pool") { Description = "Leave the pool and the parked list as they are. Without it a task that was in the pool or parked (or comes back agent-ready) is put back in the pool, and the tasks parked only because they waited on it are unparked." };
+        var command = new Command("answer", "Answer the triage question of a task by option number, then triage it again with the answer. The answer is stored in Autopilot (as 'task comment' does); a tracker is written to only with --post.") { id, option, note, post, noTriage, noPool };
         command.SetAction(async (parse, ct) =>
         {
             var target = options.Resolve(parse);
@@ -74,15 +77,63 @@ public static class TaskAnswerCommand
                 await context.Out.WriteLineAsync("The answer stays in Autopilot; nothing was written to the tracker (add --post to post it).").ConfigureAwait(false);
             }
 
+            var keepOut = parse.GetValue(noPool);
+            var state = new PoolStateStore(workspace, project.Key);
+            var pool = new PoolService(workspace, project.Key);
+            var wasIn = pool.List().Any(p => p.WorkItemId == itemId) || state.Parked().Any(p => p.WorkItemId == itemId);
+
             if (parse.GetValue(noTriage))
             {
                 await context.Out.WriteLineAsync($"Triage was not run. Run: autopilot triage {itemId}{(tracker ? " --record local" : string.Empty)}").ConfigureAwait(false);
+                if (!keepOut && wasIn)
+                {
+                    await PutBackAsync(state, pool, itemId, context).ConfigureAwait(false);
+                }
+
                 return exit;
             }
 
             var triaged = await PipelineCommands.TriageInProcessAsync(target, itemId, tracker, null, context, ct).ConfigureAwait(false);
+            if (!keepOut)
+            {
+                var ready = (await new TriageStore(target.RepoRoot, target.DataFolder).LoadAsync(itemId, ct).ConfigureAwait(false))?.Label == TriageLabel.AgentReady;
+                if (wasIn || ready)
+                {
+                    await PutBackAsync(state, pool, itemId, context).ConfigureAwait(false);
+                }
+            }
+
             return exit != ExitCodes.Ok ? exit : triaged;
         });
         return command;
+    }
+
+    /// <summary>
+    /// Puts the answered task back in the pool like the UI's Save and continue, and the tasks parked only because they waited
+    /// on it (directly or behind another such dependent). A task already queued is not added again.
+    /// </summary>
+    private static async Task PutBackAsync(PoolStateStore state, PoolService pool, string itemId, CliContext context)
+    {
+        var back = new List<string> { itemId };
+        var seen = new HashSet<string>(back, StringComparer.Ordinal);
+        var parked = state.Parked();
+        for (var i = 0; i < back.Count; i++)
+        {
+            foreach (var p in parked)
+            {
+                if (ParkCodes.CodeOf(p) == ParkCode.DependencyParked && ParkCodes.DependencyOf(p.Reason) is { } root
+                    && string.Equals(root, back[i], StringComparison.Ordinal) && seen.Add(p.WorkItemId))
+                {
+                    back.Add(p.WorkItemId);
+                }
+            }
+        }
+
+        foreach (var id in back)
+        {
+            state.Unpark(id);
+            pool.Add(id);
+            await context.Out.WriteLineAsync($"Task {id} is back in the pool.").ConfigureAwait(false);
+        }
     }
 }

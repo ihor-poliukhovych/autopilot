@@ -56,7 +56,7 @@ public sealed partial class PoolRunner
                 return new Processed(BucketStopped, null, problem, true);
             }
 
-            triage = await tasks.RetriageAsync(c.Id, c.Ct).ConfigureAwait(false);
+            triage = await RetriageRecordedAsync(c, tasks).ConfigureAwait(false);
         }
 
         if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
@@ -85,6 +85,18 @@ public sealed partial class PoolRunner
         return NotReadyPark(c, null, question, ParkCodes.ForNotReadyText(question));
     }
 
+    // ADR 0212: a triage that runs again for a stored result says why in a Retriage run event.
+    private static async Task<PoolTriage> RetriageRecordedAsync(TaskRunContext c, IPoolTasks tasks)
+    {
+        var triage = await tasks.RetriageAsync(c.Id, c.Ct).ConfigureAwait(false);
+        if (triage.RetriageReason is { } why)
+        {
+            c.Record(PoolRunEvent.Retriage, c.Id, $"Triaged again: {why}.");
+        }
+
+        return triage;
+    }
+
     // Makes the task ready to implement: reads the stored triage, triages when there is none, lets the pool
     // master answer a needs-human question and triages again. Null when the task is agent-ready.
     private async Task<Processed?> PrepareAsync(TaskRunContext c, IPoolMaster? master, PoolConfig config, IPoolTasks tasks)
@@ -104,10 +116,11 @@ public sealed partial class PoolRunner
                 return new Processed(BucketStopped, null, problem, true);
             }
 
-            triage = await tasks.RetriageAsync(c.Id, c.Ct).ConfigureAwait(false);
+            // ADR 0212: only a changed text or changed labels make a stored triage stale; RetriageAsync notes why it ran.
+            triage = await RetriageRecordedAsync(c, tasks).ConfigureAwait(false);
 
             // Task 745: a triage run that gave no result is asked again after a pause, unless the agent cannot run at all.
-            for (var retry = 0; triage.State == PoolTriageState.Missing && !triage.BranchMoved && InfrastructureErrors.Classify(triage.Detail) is null
+            for (var retry = 0; triage.State == PoolTriageState.Missing && InfrastructureErrors.Classify(triage.Detail) is null
                 && retry < config.OnFailure.PolicyFor(StepFailureKind.HelperFailure).Retries; retry++)
             {
                 await WaitAsync(FreeWait(StepFailureKind.HelperFailure, retry), c.Ct).ConfigureAwait(false);
@@ -116,25 +129,7 @@ public sealed partial class PoolRunner
                     return new Processed(BucketStopped, null, again, true);
                 }
 
-                triage = await tasks.RetriageAsync(c.Id, c.Ct).ConfigureAwait(false);
-            }
-
-            // The triage ran, but the branch moved meanwhile: the result is stale for that reason only. Triage is
-            // cheap, so run it again, a fixed number of times, each run taken from the budget.
-            for (var moved = 0; triage.State == PoolTriageState.Missing && triage.BranchMoved && moved < MaxMovedBranchRetriages; moved++)
-            {
-                if (c.Reserve(c.Id, "triage") is { } again)
-                {
-                    return new Processed(BucketStopped, null, again, true);
-                }
-
-                triage = await tasks.RetriageAsync(c.Id, c.Ct).ConfigureAwait(false);
-            }
-
-            if (triage.State == PoolTriageState.Missing && triage.BranchMoved)
-            {
-                var kept = $"The task could not be triaged: the branch kept moving, and the triage went stale {MaxMovedBranchRetriages + 1} times. {triage.Detail}";
-                return NotReadyPark(c, null, kept, ParkCodes.ForNotReadyText(kept));
+                triage = await RetriageRecordedAsync(c, tasks).ConfigureAwait(false);
             }
 
             if (triage.State == PoolTriageState.Missing && HostFailures.IsText(triage.Detail))
@@ -236,7 +231,7 @@ public sealed partial class PoolRunner
             return new Processed(BucketStopped, null, budget, true);
         }
 
-        triage = await tasks.RetriageAsync(c.Id, c.Ct).ConfigureAwait(false);
+        triage = await RetriageRecordedAsync(c, tasks).ConfigureAwait(false);
         if (triage.State == PoolTriageState.AgentReady)
         {
             _options.State?.ClearMasterAnswers(c.Id);
