@@ -77,7 +77,12 @@ public sealed record ToolPolicy(
     /// shell commands that read the environment are then denied. False (the default): the rule does not run, so a
     /// subscription run is as before.
     /// </summary>
-    bool DenyEnvironmentReads = false);
+    bool DenyEnvironmentReads = false,
+    /// <summary>
+    /// Host names whose http and https URLs an allowed shell command may take as an argument (<c>allowedUrlHosts</c>, ADR 0220).
+    /// Exact match, ignoring case. Null or empty: no URL argument is allowed.
+    /// </summary>
+    IReadOnlyList<string>? AllowedUrlHosts = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput);
