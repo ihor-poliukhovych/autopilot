@@ -154,6 +154,12 @@ public sealed record AutopilotConfig
     public IReadOnlyList<string> SecretFilesReadable { get; init; } = [];
 
     /// <summary>
+    /// Host names whose <c>http://</c> or <c>https://</c> URLs an allowed shell command may take as an argument (ADR 0220).
+    /// A host matches exactly, ignoring case. Empty: no URL argument is allowed.
+    /// </summary>
+    public IReadOnlyList<string> AllowedUrlHosts { get; init; } = [];
+
+    /// <summary>
     /// Project rules and context for the agents: project-relative files or folders (for example
     /// <c>docs/agent-rules.md</c> or <c>docs/decisions/</c>). Their text is read from the base commit and
     /// added to the triage, implementer and reviewer prompts. The agent can never write these paths.

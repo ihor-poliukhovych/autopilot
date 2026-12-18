@@ -55,6 +55,18 @@ public class PreToolUseHookTests : IDisposable
     private string[] LogLines() => File.ReadAllLines(Path.Combine(_dir, PreToolUseHook.LogFileName));
 
     [Fact]
+    public void The_hook_input_carries_the_transcript_path_and_session_id_and_both_may_be_missing()
+    {
+        var call = PreToolUseHook.ParseCall(ReadCall);
+        Assert.Equal(@"C:\work\t.jsonl", call.TranscriptPath);
+        Assert.Equal("00000000-0000-0000-0000-000000000000", call.SessionId);
+
+        var bare = PreToolUseHook.ParseCall("""{"tool_name":"Read","tool_input":{}}""");
+        Assert.Null(bare.TranscriptPath);
+        Assert.Null(bare.SessionId);
+    }
+
+    [Fact]
     public async Task The_fourth_call_of_a_capped_command_is_denied_with_exit_two_and_the_first_three_pass()
     {
         const string prefix = "autopilot task add --project demo --label process-improvement";

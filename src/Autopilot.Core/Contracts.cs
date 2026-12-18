@@ -290,7 +290,9 @@ public sealed record AgentRunRequest(
     /// <summary>The runner of this run (<see cref="Config.RunnerKinds"/>): subscription, api, bedrock or vertex. Null: subscription.</summary>
     string? Runner = null,
     /// <summary>The name of the environment variable that holds the key of an api runner. Never the key. Null: ANTHROPIC_API_KEY.</summary>
-    string? ApiKeyVariable = null);
+    string? ApiKeyVariable = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.AllowedUrlHosts"/>.</summary>
+    IReadOnlyList<string>? AllowedUrlHosts = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
