@@ -53,6 +53,27 @@ public sealed class PromptScheduleCliTests : IDisposable
         Assert.Equal(0, (await RunAsync("schedule", "add", "--id", id, "--name", "Hello", "--at", "23:59", "--prompt", "Say hello in one line.", "--project", "demo")).Exit);
 
     [Fact]
+    public async Task Add_with_web_tools_needs_a_host_for_WebFetch_and_show_prints_them()
+    {
+        using var repo = await AddProjectAsync();
+
+        var noHost = await RunAsync("schedule", "add", "--id", "web", "--name", "Web", "--at", "23:59", "--prompt", "x", "--allow-tool", "WebFetch", "--project", "demo");
+        Assert.NotEqual(0, noHost.Exit);
+        Assert.Contains("at least one allowed host", noHost.Out + noHost.Err);
+        var badTool = await RunAsync("schedule", "add", "--id", "web", "--name", "Web", "--at", "23:59", "--prompt", "x", "--allow-tool", "Bash", "--project", "demo");
+        Assert.NotEqual(0, badTool.Exit);
+        Assert.Contains("WebFetch or WebSearch", badTool.Out + badTool.Err);
+        Assert.Contains("No prompt schedules", (await RunAsync("schedule", "list", "--project", "demo")).Out);
+
+        var added = await RunAsync("schedule", "add", "--id", "web", "--name", "Web", "--at", "23:59", "--prompt", "x", "--allow-tool", "WebFetch", "--allow-tool", "WebSearch",
+            "--web-host", "www.sec.gov", "--web-host", "www.londonstockexchange.com", "--project", "demo");
+        Assert.Equal(0, added.Exit);
+
+        var shown = await RunAsync("schedule", "show", "web", "--project", "demo");
+        Assert.Contains("web tools: WebFetch, WebSearch; WebFetch hosts: www.sec.gov, www.londonstockexchange.com", shown.Out);
+    }
+
+    [Fact]
     public async Task Add_list_show_run_and_remove_print_what_they_did()
     {
         using var repo = await AddProjectAsync();

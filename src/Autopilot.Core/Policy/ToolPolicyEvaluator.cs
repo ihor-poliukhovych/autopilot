@@ -122,8 +122,12 @@ public static class ToolPolicyEvaluator
     /// The web tools only reach public https pages: no other scheme, no credentials in the address, no port other than 443,
     /// no local or private host (loopback, link-local, private ranges, single-label and .local/.internal names).
     /// A name that resolves to a private address cannot be seen here; the roles that get these tools have no shell and no write access.
+    /// A scheduled prompt that was given WebFetch (ADR 0224) carries <paramref name="hosts"/>: the address must also be on one of
+    /// them or on a subdomain of one, and a private or local address is denied even when it is listed. The research role has no
+    /// list (null), so its rules are unchanged. A scheduled run has a shell, so a listed name that resolves to a private address
+    /// is not caught here either; the list is the person's own choice of public sites.
     /// </summary>
-    private static PolicyDecision EvaluateWeb(string tool, JsonElement input)
+    private static PolicyDecision EvaluateWeb(string tool, JsonElement input, IReadOnlyList<string>? hosts = null)
     {
         if (input.ValueKind != JsonValueKind.Object)
         {
@@ -169,7 +173,12 @@ public static class ToolPolicyEvaluator
         var host = uri.IdnHost.TrimEnd('.').ToLowerInvariant();
         if (System.Net.IPAddress.TryParse(host.Trim('[', ']'), out var ip))
         {
-            return IsPublicAddress(ip) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny("WebFetch must not reach a private or local address");
+            if (!IsPublicAddress(ip))
+            {
+                return PolicyDecision.Deny("WebFetch must not reach a private or local address");
+            }
+
+            return OnHostList(host, hosts) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny($"WebFetch host {host} is not on this schedule's host list");
         }
 
         if (!host.Contains('.', StringComparison.Ordinal)
@@ -180,8 +189,13 @@ public static class ToolPolicyEvaluator
             return PolicyDecision.Deny("WebFetch must not reach a local host name");
         }
 
-        return PolicyDecision.Allow("web fetch");
+        return OnHostList(host, hosts) ? PolicyDecision.Allow("web fetch") : PolicyDecision.Deny($"WebFetch host {host} is not on this schedule's host list");
     }
+
+    /// <summary>True when there is no host list (null; an empty list allows nothing), or the host is a listed host or a subdomain of one.</summary>
+    private static bool OnHostList(string host, IReadOnlyList<string>? hosts) =>
+        hosts is null
+        || hosts.Any(h => host.Equals(h, StringComparison.OrdinalIgnoreCase) || host.EndsWith("." + h, StringComparison.OrdinalIgnoreCase));
 
     private static bool IsPublicAddress(System.Net.IPAddress ip)
     {
@@ -253,7 +267,7 @@ public static class ToolPolicyEvaluator
 
         if (tool is "WebFetch" or "WebSearch")
         {
-            return EvaluateWeb(tool, call.ToolInput);
+            return EvaluateWeb(tool, call.ToolInput, policy.WebFetchHosts);
         }
 
         var input = call.ToolInput;
@@ -319,13 +333,7 @@ public static class ToolPolicyEvaluator
                 if (check.Error is not null && Path.IsPathRooted(raw))
                 {
                     // A full path may lie in a read-only folder (the run folders of the scheduled run's own project).
-                    var readOnlyFolders = (policy.ReadOnlyFolders ?? []).ToList();
-                    if (SessionToolResultsFolder(call) is { } toolResults)
-                    {
-                        readOnlyFolders.Add(toolResults);
-                    }
-
-                    foreach (var folder in readOnlyFolders)
+                    foreach (var folder in policy.ReadOnlyFolders ?? [])
                     {
                         if (!string.IsNullOrWhiteSpace(folder) && Path.IsPathFullyQualified(folder))
                         {
@@ -420,44 +428,6 @@ public static class ToolPolicyEvaluator
         return relativePaths.Count > 0
             ? PolicyDecision.Allow($"{tool} inside the worktree")
             : PolicyDecision.Allow($"{tool} is allowed for the {policy.Role} role");
-    }
-
-    /// <summary>
-    /// The folder where Claude Code saves the large tool output of the current session:
-    /// <c>&lt;config&gt;/projects/&lt;slug&gt;/&lt;session id&gt;/tool-results</c>, worked out from the hook input's transcript path
-    /// (<c>&lt;config&gt;/projects/&lt;slug&gt;/&lt;session id&gt;.jsonl</c>). Null when there is no transcript path, it has another shape,
-    /// or a given session id does not match its file name. Only the file tools may read it (ADR 0221).
-    /// </summary>
-    internal static string? SessionToolResultsFolder(ToolCall call)
-    {
-        var transcript = call.TranscriptPath;
-        if (string.IsNullOrWhiteSpace(transcript) || transcript.Contains('\0') || !Path.IsPathFullyQualified(transcript))
-        {
-            return null;
-        }
-
-        var full = Path.GetFullPath(transcript);
-        if (!string.Equals(Path.GetExtension(full), ".jsonl", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        var session = Path.GetFileNameWithoutExtension(full);
-        if (session.Length == 0 || session.StartsWith('.')
-            || (!string.IsNullOrWhiteSpace(call.SessionId) && !string.Equals(call.SessionId, session, StringComparison.Ordinal)))
-        {
-            return null;
-        }
-
-        var slugFolder = Path.GetDirectoryName(full);
-        var projects = slugFolder is null ? null : Path.GetDirectoryName(slugFolder);
-        if (slugFolder is null || projects is null
-            || !string.Equals(Path.GetFileName(projects), "projects", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        return Path.Combine(slugFolder, session, "tool-results");
     }
 
     /// <summary>The default workspace home folder, the one the agents read: <see cref="Knowledge.HomeKnowledge.Folder"/>.</summary>
@@ -708,7 +678,7 @@ public static class ToolPolicyEvaluator
                 || command.StartsWith(prefix + " ", StringComparison.Ordinal))
             {
                 var argumentProblem = (prefix.StartsWith("autopilot ", StringComparison.Ordinal) ? AutopilotProjectProblem(prefix, command[prefix.Length..]) : null)
-                    ?? CheckArguments(command[prefix.Length..], policy.AllowedUrlHosts, prefix.StartsWith("autopilot task add", StringComparison.Ordinal))
+                    ?? CheckArguments(command[prefix.Length..])
                     ?? (prefix.Equals("git branch", StringComparison.Ordinal) ? GitBranchProblem(command[prefix.Length..]) : null);
                 return argumentProblem is null
                     ? PolicyDecision.Allow($"shell command matches allowed '{prefix}'")
@@ -872,34 +842,7 @@ public static class ToolPolicyEvaluator
             : token.StartsWith(option, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>
-    /// Null when <paramref name="token"/> is not an http or https URL (the colon rule then applies). Otherwise "" when its host is
-    /// in <paramref name="hosts"/> and the URL has no user info, or the reason it is refused (ADR 0220).
-    /// </summary>
-    private static string? UrlProblem(string token, IReadOnlyList<string>? hosts)
-    {
-        if (!token.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !token.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-        {
-            return null;
-        }
-
-        if (token.Contains('\\', StringComparison.Ordinal)
-            || !Uri.TryCreate(token, UriKind.Absolute, out var uri)
-            || uri.UserInfo.Length > 0
-            || uri.Host.Length == 0)
-        {
-            return $"argument '{token}' is not a plain http or https URL (no user info, no backslash)";
-        }
-
-        if (hosts is not null && hosts.Any(h => string.Equals(h?.Trim(), uri.Host, StringComparison.OrdinalIgnoreCase)))
-        {
-            return "";
-        }
-
-        return $"argument '{token}' is a URL whose host '{uri.Host}' is not in the allowedUrlHosts setting";
-    }
-
-    private static string? CheckArguments(string arguments, IReadOnlyList<string>? urlHosts = null, bool titleColons = false)
+    private static string? CheckArguments(string arguments)
     {
         foreach (var token in arguments.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -914,21 +857,7 @@ public static class ToolPolicyEvaluator
                 return $"argument '{token}' contains '..'";
             }
 
-            var url = UrlProblem(token, urlHosts);
-            if (url is not null)
-            {
-                if (url.Length > 0)
-                {
-                    return url;
-                }
-
-                continue;
-            }
-
-            // A title word of "autopilot task add" such as "area:" ends in a colon; a drive path has more after it.
-            var titleWord = titleColons && token.Length > 1 && token[^1] == ':' && token.IndexOf(':') == token.Length - 1
-                && token.IndexOfAny(['/', '\\']) < 0 && !Path.IsPathRooted(token);
-            if (!titleWord && token.Contains(':', StringComparison.Ordinal))
+            if (token.Contains(':', StringComparison.Ordinal))
             {
                 return $"argument '{token}' contains ':'";
             }
