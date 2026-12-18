@@ -152,6 +152,9 @@ if (dashData) {
   out.youHref = part('pool-tile-you').getAttribute('href');
   out.meta = text(part('pool-meta'));
   out.bar = view.querySelectorAll('.pool-bar span').length;
+  const waitsLink = row('13')?.querySelector('[data-part="pool-q-waits-link"]');
+  out.waitsLink = waitsLink ? `${waitsLink.textContent} -> ${waitsLink.getAttribute('href')}` : null;
+  out.waitsChip = row('13')?.querySelector('[data-part="pool-q-chip"]')?.textContent ?? null;
   legend.find(a => text(a).includes('wait for another task')).click();
   await tick();
   out.filtered = ids();

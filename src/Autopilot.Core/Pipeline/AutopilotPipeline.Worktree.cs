@@ -147,7 +147,7 @@ public sealed partial class AutopilotPipeline
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
-        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct, buildCheck: true).ConfigureAwait(false) is { } failure)
         {
             await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
             await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
@@ -246,7 +246,65 @@ public sealed partial class AutopilotPipeline
 
     // commands.setup in the new worktree, before any agent turn, with the lockfile-keyed cache of the gate.
     // Null when it passed, was skipped or is not configured; else the failure message (an infrastructure error).
-    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct, bool buildCheck = false)
+    {
+        if (await RunSetupCommandAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        {
+            return failure;
+        }
+
+        // Only a fresh worktree gets the build check; a continued or rebuilt one already had its build.
+        return buildCheck ? await CheckProjectsLoadAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
+    }
+
+    /// <summary>File in the run folder with the output of the build run once in the new worktree.</summary>
+    public const string WorktreeBuildOutputFileName = "worktree-build.txt";
+
+    // The build command once in the new worktree, before any agent turn (ADR 0216). Only a project-load error (MSB4025 and
+    // the like) stops the run: it says the worktree is broken, and no agent can fix that. Any other red build is the task's.
+    private async Task<string?> CheckProjectsLoadAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    {
+        if (_config.Commands?.Build?.Trim() is not { Length: > 0 } command)
+        {
+            return null;
+        }
+
+        if (options.RunWorktreeBuild is null && options.RunSliceCommand is not null)
+        {
+            return null;
+        }
+
+        Write($"{id}: build of the new worktree: {command}");
+        var result = options.RunWorktreeBuild is { } run
+            ? await run(command, worktree, ct).ConfigureAwait(false)
+            : await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            return null;
+        }
+
+        var code = ProjectLoadErrors.Find(result.Output);
+        if (code is null)
+        {
+            Write($"{id}: the build of the new worktree is red, but with no project-load error; the implementer goes on");
+            return null;
+        }
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, WorktreeBuildOutputFileName), result.Output, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The output file is only a record.
+        }
+
+        Write($"{id}: the build of the new worktree failed with {code} (output in {WorktreeBuildOutputFileName})");
+        var tail = result.Output.Length > 2000 ? result.Output[^2000..] : result.Output;
+        return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the build command \"{command}\" failed in the new worktree with {code} (a project could not be loaded), so no agent was run. Output in {Path.Combine(runFolder, WorktreeBuildOutputFileName)}.\n{tail}".Trim();
+    }
+
+    private async Task<string?> RunSetupCommandAsync(string id, string worktree, string runFolder, CancellationToken ct)
     {
         var command = _config.Commands?.Setup;
         if (string.IsNullOrWhiteSpace(command))

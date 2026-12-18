@@ -100,6 +100,26 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_rejected_task_is_parked_for_a_person_with_the_reason_of_its_REJECTED_md()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _pool.Add("1");
+        _pool.Add("2");
+        var folder = Path.Combine(_temp, "run-1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "REJECTED.md"),
+            "# Rejected: 1 One\n\nThe reviewer's finding is still open and the fix round did not change the branch, so a person decides.\n\n## Findings\n\n- [x] other\n");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Rejected, "gate said no") with { Location = folder });
+
+        var row = ParkedRow("1");
+        Assert.Equal(ParkCodes.Name(ParkCode.Rejected), row.Code);
+        Assert.StartsWith("The reviewer's finding is still open", row.Reason);
+        Assert.DoesNotContain("Findings", row.Reason);
+        AssertParkedBehind("2", "1");
+    }
+
+    [Fact]
     public async Task A_dependent_parked_and_unparked_during_the_run_gets_its_waiting_row_again()
     {
         // Issue 712: 2 waits for 1 (row "waiting"), 1 fails and 2 is parked (row cleared). A person answers 1, adds it again and
