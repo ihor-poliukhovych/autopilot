@@ -442,32 +442,55 @@ public sealed class DependencyCascadeTests : IDisposable
     public async Task A_dependent_of_a_published_but_unmerged_task_waits_for_the_merge_and_starts_when_it_is_merged()
     {
         // Issue 726: no integration merge (a person merges). Task 2 depends on 1, and 1 is published, not merged.
+        // The slots are cleared when a run ends, so an independent task watches the waiting row while the run is going.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        const string Expected = "waits for task 1 (depends-on): it is published and waits to be merged";
         _tasks.UnmergedBranches.Add("autopilot/1");
         _pool.Add("1");
         _pool.Add("2");
         _pool.Add("3");
+        _pool.Add("9");
+        var rowSeen = false;
 
-        var result = await RunAsync(id => Result(id, ImplementOutcome.Published));
+        var result = await RunAsync(id =>
+        {
+            if (id == "9")
+            {
+                rowSeen = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == Expected));
+            }
 
-        Assert.Equal(["1"], Started);
-        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowSeen);
+        Assert.DoesNotContain("2", Started);
+        Assert.DoesNotContain("3", Started);
+        Assert.Equal(["1", "9"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
         Assert.Empty(_state.Parked());
         Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
-        Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting"
-            && s.Detail == "waits for task 1 (depends-on): it is published and waits to be merged");
 
         // A new run (the pool's memory of this run is gone) while task 1 is still unmerged: the repository says so, 2 still waits.
-        await RunAsync(id => Result(id, ImplementOutcome.Published));
+        _pool.Add("8");
+        rowSeen = false;
+        await RunAsync(id =>
+        {
+            if (id == "8")
+            {
+                rowSeen = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == Expected));
+            }
 
-        Assert.Equal(["1"], Started);
-        Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting"
-            && s.Detail == "waits for task 1 (depends-on): it is published and waits to be merged");
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowSeen);
+        Assert.DoesNotContain("2", Started);
 
         // The person merges task 1: the dependents start in the next run.
         _tasks.UnmergedBranches.Clear();
         await RunAsync(id => Result(id, ImplementOutcome.Published));
 
-        Assert.Equal(["1", "2", "3"], Started);
+        Assert.Contains("2", Started);
+        Assert.Contains("3", Started);
     }
 
     [Fact]
