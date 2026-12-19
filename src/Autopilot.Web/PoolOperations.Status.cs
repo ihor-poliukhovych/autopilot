@@ -120,6 +120,7 @@ public sealed partial class PoolOperations
             ReleaseIntegrations = releases,
             Warning = RunWarning(runEvents),
             IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,
+            Publisher = PoolPublisherView.For(view.Config, scope.Runs.LastRuns().Values, merged, titles),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start, idle: !alive && queue.Count == 0),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,

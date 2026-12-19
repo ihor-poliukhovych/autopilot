@@ -240,6 +240,7 @@ internal static class Endpoints
         project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
+        project.MapGet("/publisher/status", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
         project.MapPost("/publisher/github-check", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.CheckAsync(p.Get(key), ct));
         project.MapGet("/intake-ado", (string key, ProjectScopes p, AdoIntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-ado", (string key, AdoIntakeChangeBody b, ProjectScopes p, AdoIntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
@@ -373,6 +374,11 @@ internal static class Endpoints
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
             steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus, scope.Settings.Read().Config.Publisher.Draft) };
+            if (lastRun is { Branch: { Length: > 0 } draftBranch } && Autopilot.Core.PullRequests.DraftPublishing.IsLocalDraft(lastRun))
+            {
+                steps = steps with { Stages = PipelineLiveSteps.WithLocalDraft(steps.Stages, draftBranch) };
+            }
+
             steps = card is null ? steps : steps with { Stages = PipelineSteps.WithStoppedDots(PipelineSteps.WithDots(steps.Stages, card.Dots), card.Dots) };
             return steps with { Stages = t.WithVerifyFailures(scope, id, steps.Stages) };
         });
@@ -534,6 +540,18 @@ internal static class Endpoints
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
         pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false), draft = p.Get(key).Settings.Read().Config.Publisher.Draft });
+        // Task 1134 (ADR 0229): push the waiting local drafts with the current publisher. Only a click gets here; nothing publishes by itself.
+        pool.MapPost("/publish-drafts", async (string key, ProjectScopes p, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var service = new Autopilot.Core.PullRequests.DraftPublishing(scope.Project.RepositoryFolder, scope.DataFolder, scope.Settings.Read().Config, scope.Runs, scope.LocalTasks);
+            var results = await service.PublishAllAsync(ct).ConfigureAwait(false);
+            return new
+            {
+                published = results.Count(r => r.Status == Autopilot.Core.PullRequests.DraftPublishStatus.Published),
+                results = results.Select(r => new { id = r.TaskId, status = r.Status.ToString().ToLowerInvariant(), message = r.Message, url = r.Url }),
+            };
+        });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { removed = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false) });
 

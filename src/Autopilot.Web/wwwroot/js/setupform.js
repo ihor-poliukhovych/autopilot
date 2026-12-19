@@ -459,7 +459,12 @@ export const STEPS = [
             : 'Read work items from Azure DevOps and write back labels, comments and draft pull requests.',
           where ? badge('detected', 'info') : null));
       renderAdo();
-      return h('div', { class: 'stack' }, h('div', { role: 'radiogroup', 'aria-label': 'Task source' }, source), adoBox);
+      // Task 1134 (ADR 0147): a GitHub remote with the local publisher is only a warning here; the wizard saves no publisher.
+      const publisherWarning = ctx && ctx.analysis && ctx.analysis.publisherWarning
+        ? h('div', { class: 'banner warn', role: 'status', 'data-part': 'publisher-local-warning' }, ctx.analysis.publisherWarning, ' ',
+          draft.key ? h('a', { href: `#/p/${encodeURIComponent(draft.key)}/settings`, 'data-part': 'publisher-card-link' }, 'Settings, publisher card (after the project is added)') : null)
+        : null;
+      return h('div', { class: 'stack' }, h('div', { role: 'radiogroup', 'aria-label': 'Task source' }, source), adoBox, publisherWarning);
     },
   },
   {

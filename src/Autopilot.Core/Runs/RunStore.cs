@@ -160,6 +160,13 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
             ? result.Location
             : null;
 
+    /// <summary>Stores the pull request a draft got when it was published later (task 1134).</summary>
+    public void SetPullRequest(long id, string pullRequest)
+    {
+        using var connection = Open();
+        Db.Execute(connection, "UPDATE runs SET pull_request = $pr WHERE project_key = $k AND id = $i", ("$pr", pullRequest), ("$k", projectKey), ("$i", id));
+    }
+
     public RunRecord? Get(long id)
     {
         using var connection = Open();
