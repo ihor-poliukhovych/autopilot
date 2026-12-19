@@ -222,5 +222,6 @@ in its Context.
 | [0221](0221-an-agent-may-read-its-own-sessions-tool-results-folder.md) | An agent may read its own session's tool-results folder | accepted | 2026-12-18 |
 | [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |
 | [0226](0226-a-persons-answer-lifts-the-masters-security-deferral.md) | A person's answer lifts the master's security deferral | accepted | 2026-12-18 |
+| [0229](0229-drafts-made-by-the-local-publisher-are-published-later-on-request-and-a-silent-local-publisher-is-warned-about.md) | Drafts made by the local publisher are published later on request, and a silent local publisher is warned about | accepted | 2026-12-19 |
 | [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |
 | [0208](0208-an-answer-cannot-allow-a-change-on-a-blocked-path-and-a-finding-there-goes-to-a-person.md) | An answer cannot allow a change on a blocked path, and a finding there goes to a person | accepted | 2026-12-18 |

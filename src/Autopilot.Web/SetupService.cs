@@ -22,6 +22,9 @@ public sealed record AnalyzeResult(ProjectDraft Draft, ProjectAnalysis Analysis,
 {
     /// <summary>Shown next to the context checkboxes: a ticked file reaches every agent run.</summary>
     public const string RepositoryInstructionsWarning = "Every agent run will receive the text of the files you tick here. " + RepoAssets.PromptInjectionWarning;
+
+    /// <summary>Task 1134: set when the remote is GitHub and the publisher starts as local. The wizard shows it with a link to the Settings publisher card; nothing is saved.</summary>
+    public string? PublisherWarning { get; init; }
 }
 
 /// <summary>What Core detected about a folder. Findings carry their examples as evidence; they are null when there is no history.</summary>
@@ -110,7 +113,27 @@ public sealed partial class SetupService(WebUiOptions options)
         draft = draft with { GatePreset = Core.Config.GatePreset.DefaultName };
         analysis = await PythonMachineAsync(analysis, ct).ConfigureAwait(false);
         var naming = NamingViews.Build(detection.Conventions, draft.BranchTemplate, draft.CommitTemplate, draft.PrTitleTemplate);
-        return new AnalyzeResult(draft, analysis, Naming: naming);
+        return new AnalyzeResult(draft, analysis, Naming: naming) { PublisherWarning = await GitHubRemoteWarningAsync(analysis.Folder, ct).ConfigureAwait(false) };
+    }
+
+    /// <summary>
+    /// Task 1134 (ADR 0147): a new project whose remote is GitHub starts with the local publisher, so its drafts stay local branches. The wizard says so
+    /// and links to the Settings publisher card; it saves no publisher. Null when the remote is not GitHub or cannot be read.
+    /// </summary>
+    private static async Task<string?> GitHubRemoteWarningAsync(string folder, CancellationToken ct)
+    {
+        try
+        {
+            var remote = new AutopilotConfig().Remote;
+            var url = await Core.Process.ProcessRunner.RunAsync("git", ["remote", "get-url", remote], folder, TimeSpan.FromSeconds(15), null, ct).ConfigureAwait(false);
+            return url.Succeeded && Core.Analysis.RemoteUrl.Parse(remote, url.StandardOutput.Trim()).Kind == Core.Analysis.RemoteUrl.GitHub
+                ? "The remote is GitHub, but the publisher starts as \"local\": finished drafts stay local branches and nothing is pushed or opened as a pull request. This wizard does not change that. After you add the project, choose \"Push drafts as pull requests to GitHub\" on the publisher card of the Settings page."
+                : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

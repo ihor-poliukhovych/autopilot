@@ -68,7 +68,7 @@ public static class CommitMessages
     }
 
     /// <summary>A line no longer than <paramref name="max"/>, cut at a word when one is near enough.</summary>
-    internal static string CutAtWord(string line, int max)
+    public static string CutAtWord(string line, int max)
     {
         if (line.Length <= max)
         {

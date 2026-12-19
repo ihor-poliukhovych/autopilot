@@ -275,6 +275,9 @@ public sealed record PoolStatusView(
     /// <summary>Task 916: what differs between the local integration branch and its remote copy (as last fetched); null when they are equal or there is no remote.</summary>
     public string? IntegrationRemote { get; init; }
 
+    /// <summary>Task 1134: where the drafts go (the publisher) and the drafts that are still local branches, not pushed.</summary>
+    public PoolPublisherView? Publisher { get; init; }
+
     /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
     public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];
 
