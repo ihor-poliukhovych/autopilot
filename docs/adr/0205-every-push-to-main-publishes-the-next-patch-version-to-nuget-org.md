@@ -43,6 +43,20 @@ push to main costs a build and the fast tests on top of the pull request checks;
 replaced, only unlisted. The workflow cannot be tried by a pull request (it does not run on `pull_request`); its first
 real run is the first push to main after the merge.
 
+Amended (when to bump): which number goes up.
+
+- **Major** (`vX+1.0.0`) when updating asks something of the user: a command, flag, setting or API route is removed or
+  renamed without a fallback that still works; the workspace or settings format changes without an automatic
+  migration; a default changes so that an existing project behaves differently in a way the user must act on. Such a
+  change is marked `!` and `BREAKING CHANGE:` in its commit (CONTRIBUTING.md), and the major tag is pushed before or
+  with the first release that contains it.
+- **Minor** (`vX.Y+1.0`) for a set of new user-visible abilities: `feat` commits that together change what a user can
+  do (a new command, page, pipeline step or integration), not one small option. The maintainer's agent proposes it
+  with the list of `feat` commits since the last minor; the owner agrees, runs `autopilot eval` and commits the report
+  (`docs/eval-results/<version>.md`); then the tag is pushed.
+- **Patch**: everything else, published by the push to main as above. A workspace format change with an automatic
+  migration, a fix, a refactoring and documentation stay patch.
+
 ## Alternatives considered
 
 Keep the tag by hand (ADR 0196): the lag stays. Build the version from a counter or the commit count: breaks the

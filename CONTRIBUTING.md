@@ -97,6 +97,15 @@ Every push to `main` publishes the next patch version to NuGet.org (ADR 0205; ad
 skip it), and a minor or major version is a tag `vX.Y.0` pushed by hand. Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
 
+Which number goes up (ADR 0205, "when to bump"):
+
+- Major: updating asks something of the user (a command, flag, setting or route removed or renamed without a working
+  fallback, a workspace or settings format without an automatic migration, a default that changes how an existing
+  project behaves). Mark it `!` and `BREAKING CHANGE:`.
+- Minor: a set of new user-visible abilities (`feat` commits that add a command, page, pipeline step or integration).
+  Proposed with the list of `feat` commits since the last minor, tagged after the owner's yes and the eval report.
+- Patch: everything else, published by the push to `main`.
+
 ## Nightly tests
 
 Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0164). The full test suite runs every night at 02:00 UTC
