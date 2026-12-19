@@ -88,6 +88,41 @@ public sealed class NeedsAndPoolSettingsTests
     }
 
     [Fact]
+    public async Task A_long_follow_up_option_gets_a_short_title_and_keeps_its_full_text_in_the_body()
+    {
+        var first = "Let a person take the screenshots of every page because the agent cannot see them";
+        var longText = first + ". " + string.Join(' ', Enumerable.Repeat("More detail about the work that follows.", 12));
+        Assert.True(longText.Length > 300);
+        await using var ui = await WithTasksAsync();
+        await ui.CreateProjectAsync("backend");
+        var data = ui.Workspace.ProjectFolder("demo");
+        ConfigLoader.Save(ConfigLoader.Load(ui.RepoFolder, data) with { Related = [new RelatedProjectConfig { Project = "backend", Why = "its API" }] }, ui.RepoFolder, data);
+        await SaveTriageAsync(ui, 1, "What now?", [longText, "Hide it"], 1, ["close-and-follow-up", "keep"]);
+
+        await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option A: x", option = 1 });
+
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        Assert.True(tasks.Get(1)!.Closed);
+        var followUp = Assert.Single(tasks.List(), t => t.Number != 1);
+        Assert.Contains("person", followUp.Labels);
+        Assert.Equal(first + ".", followUp.Title);
+        Assert.Contains($"Follow-up of task #1: {longText}", followUp.Body, StringComparison.Ordinal);
+
+        // One long sentence is cut at a word with an ellipsis; the related project gets the same short title.
+        var oneSentence = string.Join(' ', Enumerable.Repeat("endless", 60));
+        await SaveTriageAsync(ui, 1, "What now?", [oneSentence, "Hide it"], 1, ["close-and-follow-up", "keep"], ["backend", ""]);
+        tasks.Reopen(1, "test");
+        await ui.PostAsync(Tasks + "/1/answer-and-continue", new { text = "Option A: y", option = 1 });
+
+        var created = Assert.Single(new LocalTaskService(ui.Workspace, "backend").List());
+        Assert.True(created.Title.Length <= 100);
+        Assert.EndsWith("…", created.Title, StringComparison.Ordinal);
+        Assert.StartsWith("endless endless", created.Title, StringComparison.Ordinal);
+        Assert.Contains(oneSentence, created.Body, StringComparison.Ordinal);
+        Assert.True(tasks.Get(1)!.Closed);
+    }
+
+    [Fact]
     public async Task A_follow_up_option_that_names_a_project_that_is_not_related_stays_a_person_task_here()
     {
         await using var ui = await WithTasksAsync();
