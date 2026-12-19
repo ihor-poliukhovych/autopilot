@@ -231,6 +231,9 @@ public sealed class DependencyCascadeTests : IDisposable
         }));
 
         await Wait.UntilAsync(() => _state.Parked().Count(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked) == 2, "tasks 2 and 3 to be parked behind task 1");
+        // The pool writes the parked row first and takes the task out of the queue after it. Added back before that, the
+        // task was taken out again and never ran (issue 799): wait until the pool is done with both.
+        await Wait.UntilAsync(() => !_pool.List().Any(e => e.WorkItemId is "2" or "3"), "tasks 2 and 3 to leave the queue");
         AssertParkedBehind("2", "1");
         AssertParkedBehind("3", "1");
 
