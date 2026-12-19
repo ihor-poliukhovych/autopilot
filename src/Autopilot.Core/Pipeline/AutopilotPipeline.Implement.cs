@@ -56,6 +56,7 @@ public sealed partial class AutopilotPipeline
         // A task whose investigation derived an agent-ready change gets that brief added to the text it implements (ADR 0133).
         item = InvestigationStore.WithBrief(item, await InvestigationStore.LoadAsync(_projectRoot, item.Id, options.DataFolder, ct).ConfigureAwait(false));
         var id = item.Id;
+        WarnCutComments(item);
         item = await WithTrackerImagesAsync(item, id, ct).ConfigureAwait(false);
 
         // The steps of the project's chosen pipeline; only that definition is checked.
