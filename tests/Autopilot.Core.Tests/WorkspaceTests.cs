@@ -422,6 +422,99 @@ public sealed class WorkspaceTests : IDisposable
         Assert.Equal(before + 1, (long)count.ExecuteScalar()!);
     }
 
+    // The workspace version of the last release. Refresh it when a release ships a migration (ADR 0232).
+    private const int PreviousReleaseVersion = 43;
+
+    private Workspace.Workspace WorkspaceAt(int version, string setting)
+    {
+        var workspace = NewWorkspace();
+        Directory.CreateDirectory(workspace.Root);
+        using var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False");
+        connection.Open();
+        Workspace.Workspace.Migrate(connection, version);
+        Exec(connection, $"INSERT INTO workspace_settings (name, value) VALUES ('sample', '{setting}')");
+        return workspace;
+    }
+
+    [Fact]
+    public void Migrating_a_database_of_the_previous_release_keeps_a_backup_and_its_data()
+    {
+        var workspace = WorkspaceAt(PreviousReleaseVersion, "kept");
+        Assert.Empty(Workspace.Workspace.Backups(workspace.DatabasePath));
+
+        using (workspace.Open())
+        {
+        }
+
+        var latest = Workspace.Workspace.LatestVersion;
+        Assert.True(latest > PreviousReleaseVersion, "Refresh PreviousReleaseVersion.");
+        Assert.Equal("kept", new WorkspaceSettings(workspace).Get("sample"));
+        var backup = Assert.Single(Workspace.Workspace.Backups(workspace.DatabasePath));
+        Assert.Equal((PreviousReleaseVersion, latest), (backup.From, backup.To));
+        Assert.EndsWith($".v{PreviousReleaseVersion}-to-v{latest}.bak", backup.Path, StringComparison.Ordinal);
+
+        // The backup is a database at the old version with the old rows: a rollback can start from it.
+        File.Copy(backup.Path, workspace.DatabasePath, overwrite: true);
+        using var restored = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False");
+        restored.Open();
+        Assert.Equal(PreviousReleaseVersion, Workspace.Workspace.AppliedVersion(restored));
+        using var read = restored.CreateCommand();
+        read.CommandText = "SELECT value FROM workspace_settings WHERE name = 'sample'";
+        Assert.Equal("kept", read.ExecuteScalar());
+    }
+
+    [Fact]
+    public void A_fresh_database_and_one_at_the_latest_version_make_no_backup_and_only_the_last_few_stay()
+    {
+        var fresh = NewWorkspace();
+        using (fresh.Open())
+        {
+        }
+
+        using (fresh.Open())
+        {
+        }
+
+        Assert.Empty(Workspace.Workspace.Backups(fresh.DatabasePath));
+
+        File.Delete(fresh.DatabasePath);
+        var workspace = WorkspaceAt(PreviousReleaseVersion, "x");
+        foreach (var from in new[] { 1, 2, 3, 4, 5 })
+        {
+            File.WriteAllText(Workspace.Workspace.BackupPath(workspace.DatabasePath, from, from + 1), "x");
+        }
+
+        using (workspace.Open())
+        {
+        }
+
+        var kept = Workspace.Workspace.Backups(workspace.DatabasePath).Select(b => b.From).ToList();
+        Assert.Equal(Workspace.Workspace.BackupsKept, kept.Count);
+        Assert.Equal(PreviousReleaseVersion, kept[0]);
+        Assert.DoesNotContain(1, kept);
+    }
+
+    [Fact]
+    public void The_too_new_message_names_the_backup_to_restore_only_when_there_is_one()
+    {
+        var workspace = WorkspaceAt(PreviousReleaseVersion, "x");
+        using (workspace.Open())
+        {
+        }
+
+        var unknown = Workspace.Workspace.LatestVersion + 5;
+        using (var connection = new SqliteConnection($"Data Source={workspace.DatabasePath};Pooling=False"))
+        {
+            connection.Open();
+            Exec(connection, $"INSERT INTO schema_version (version, name, applied_at) VALUES ({unknown}, 'from-a-branch', 'x')");
+        }
+
+        var backup = Workspace.Workspace.Backups(workspace.DatabasePath).Single().Path;
+        var error = Assert.Throws<WorkspaceTooNewException>(() => workspace.Open());
+        Assert.Contains(backup, error.Message, StringComparison.Ordinal);
+        Assert.Contains("stop Autopilot", error.Message, StringComparison.Ordinal);
+    }
+
     private static void Exec(SqliteConnection connection, string sql)
     {
         using var command = connection.CreateCommand();
