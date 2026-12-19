@@ -424,6 +424,11 @@ public static class ConfigLoader
                 problems.Add("gate.docPaths has an empty entry. Remove it, or list glob patterns such as \"docs/**\".");
             }
 
+            if ((config.Gate.GeneratedPaths ?? []).Any(string.IsNullOrWhiteSpace))
+            {
+                problems.Add("gate.generatedPaths has an empty entry. Remove it, or list glob patterns such as \"**/Migrations/*.Designer.cs\".");
+            }
+
             if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
             {
                 problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");

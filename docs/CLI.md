@@ -106,6 +106,9 @@ For a new user. Each step has a UI way and a command line way; both work on the 
    A free-text comment with `autopilot task comment <id> "..."` plus `autopilot triage --project shop`
    (add `--record local` to write nothing to the tracker) does the same in two steps. Parked tasks go back with *Retry* or
    `autopilot pool unpark <id> --project shop`.
+   An answer in a tracker work item comment is read by triage up to 12,000 characters of comments in all (newest first,
+   at most 8,000 for one comment). A cut comment is named in a warning, and a cut newest comment makes triage ask you to
+   split or shorten it.
 9. **Read the results.** Nothing is merged without a person.
    - A run's draft or rejection: `<workspace>/projects/<key>/out/runs/<id>/`
      (`PULL_REQUEST.md`, `change.patch`, `gate.json`, or `REJECTED.md` with the reasons);

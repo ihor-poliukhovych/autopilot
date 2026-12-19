@@ -67,6 +67,7 @@ internal static class GithubIntakeAutomationHost
             return new BuiltInResult(false, "The GitHub intake could not start the triage; see the schedule's log.");
         }
 
+        await IntakeConflictCheck.RunAsync(target, config, state, pool, clock, ct).ConfigureAwait(false);
         var cost = agentRuns.All().Where(r => r.StartedAt >= startedAt).Sum(r => r.CostUsd ?? 0m);
         return new BuiltInResult(report.Succeeded, report.Text + IntakePoolAutoStart.AfterIntake(context, target, state, pool, poolBefore, clock), cost > 0 ? cost : null);
     }

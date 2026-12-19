@@ -139,7 +139,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0117](0117-a-research-run-reads-only-private-folders-a-person-approved-in-the-workspace.md) | A research run reads only private folders a person approved in the workspace | accepted | 2026-12-08 |
 | [0119](0119-an-auto-accepted-code-style-rule-goes-into-the-workspace-knowledge-store.md) | An auto-accepted code style rule goes into the workspace knowledge store | accepted | 2026-12-08 |
 | [0121](0121-a-merged-pull-request-titled-with-the-task-number-also-counts-as-released.md) | A merged pull request titled with the task number also counts as released | proposed | 2026-12-08 |
-| [0123](0123-tracker-comments-are-untrusted-prompt-data.md) | Comments of a tracker item are untrusted prompt data | accepted | 2026-12-08 |
+| [0123](0123-tracker-comments-are-untrusted-prompt-data.md) | Comments of a tracker item are untrusted prompt data | accepted (the per-comment cap of 2000 characters is replaced by [0215](0215-the-comments-of-a-tracker-item-are-capped-as-a-whole-newest-first.md)) | 2026-12-08 |
 | [0124](0124-the-integration-branch-is-pushed-after-each-task-merge-and-a-moved-remote-copy-is-never-overwritten.md) | The integration branch is pushed after each task merge, and a moved remote copy is never overwritten | accepted | 2026-12-08 |
 | [0126](0126-the-publisher-of-a-run-is-chosen-independently-of-the-work-item-source.md) | The publisher of a run is chosen independently of the work item source | accepted | 2026-12-08 |
 | [0127](0127-a-usage-limit-pauses-the-whole-pool-before-any-step-start-and-does-not-count-against-the-budget.md) | A usage limit pauses the whole pool before any step start and does not count against the budget | accepted | 2026-12-08 |
@@ -214,8 +214,10 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 0011, and D-012 to D-025
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
+| [0213](0213-closeonmerge-also-comments-the-pull-request-on-the-issue-when-it-opens.md) | closeOnMerge also comments the pull request on the issue when it opens | accepted | 2026-12-17 |
 | [0214](0214-the-stayhuman-default-depends-on-autopilot-mode-and-a-not-run-review-is-retried.md) | The stayHuman default depends on Autopilot mode, and a not-run review is retried | accepted | 2026-12-17 |
 | [0209](0209-the-same-unrecognised-runner-error-in-two-tasks-within-an-hour-pauses-the-pool.md) | The same unrecognised runner error in two tasks within an hour pauses the pool | accepted | 2026-12-17 |
+| [0215](0215-the-comments-of-a-tracker-item-are-capped-as-a-whole-newest-first.md) | The comments of a tracker item are capped as a whole, newest first | accepted | 2026-12-18 |
 | [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
 | [0219](0219-windows-jobs-are-installed-from-an-xml-definition-with-a-working-directory.md) | Windows jobs are installed from an XML definition with a working directory | accepted | 2026-12-18 |
 | [0220](0220-url-arguments-are-allowed-by-host-and-task-add-titles-may-contain-colons.md) | URL arguments are allowed by host, and task add titles may contain colons | accepted | 2026-12-18 |
@@ -223,5 +225,7 @@ in its Context.
 | [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |
 | [0226](0226-a-persons-answer-lifts-the-masters-security-deferral.md) | A person's answer lifts the master's security deferral | accepted | 2026-12-18 |
 | [0230](0230-a-task-has-at-most-one-open-pull-request-on-github.md) | A task has at most one open pull request on GitHub | accepted | 2026-12-19 |
+| [0228](0228-generated-files-do-not-count-toward-the-size-limits-but-still-count-for-risk-paths.md) | Generated files do not count toward the size limits but still count for riskPaths | accepted | 2026-12-19 |
 | [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |
 | [0208](0208-an-answer-cannot-allow-a-change-on-a-blocked-path-and-a-finding-there-goes-to-a-person.md) | An answer cannot allow a change on a blocked path, and a finding there goes to a person | accepted | 2026-12-18 |
+| [0227](0227-a-published-task-whose-pull-request-conflicts-with-main-is-put-back-in-the-pool.md) | A published task whose pull request conflicts with main is put back in the pool | accepted | 2026-12-18 |

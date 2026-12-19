@@ -221,6 +221,54 @@ public class AzureDevOpsWorkItemSourceTests
     }
 
     [Fact]
+    public void A_5000_character_newest_comment_reaches_the_body_whole()
+    {
+        var long5000 = new string('x', 5000);
+
+        var mapped = AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, [Comment(1, "<p>Old.</p>"), Comment(2, $"<p>{long5000}</p>")]);
+
+        Assert.Contains(long5000, mapped.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("The comment was cut here", mapped.Body, StringComparison.Ordinal);
+        Assert.Null(mapped.CutComments);
+    }
+
+    [Fact]
+    public void Older_comments_that_do_not_fit_the_total_are_cut_with_a_note_and_the_newest_stay_whole()
+    {
+        var comments = new[]
+        {
+            Comment(1, $"<p>{new string('a', 7000)}</p>", "Old"),
+            Comment(2, $"<p>{new string('b', 7000)}</p>", "Mid"),
+            Comment(3, $"<p>{new string('c', 7000)}</p>", "New"),
+        };
+
+        var mapped = AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, comments);
+
+        Assert.Contains(new string('c', 7000), mapped.Body, StringComparison.Ordinal);
+        Assert.Contains(new string('b', 5000), mapped.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain(new string('b', 5001), mapped.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("aaaa", mapped.Body, StringComparison.Ordinal);
+        Assert.Contains("### Old, 2026-12-08", mapped.Body, StringComparison.Ordinal);
+        Assert.Contains("(The comment was cut here.)", mapped.Body, StringComparison.Ordinal);
+        Assert.True(mapped.Body.IndexOf("### Old", StringComparison.Ordinal) < mapped.Body.IndexOf("### New", StringComparison.Ordinal));
+        Assert.Equal(["Old", "Mid"], mapped.CutComments!.Select(c => c.Author).Order().Reverse().ToArray());
+        Assert.Equal(7000, mapped.CutComments!.Single(c => c.Author == "Old").LeftOut);
+        Assert.Equal(2000, mapped.CutComments!.Single(c => c.Author == "Mid").LeftOut);
+        Assert.All(mapped.CutComments!, c => Assert.False(c.Newest));
+    }
+
+    [Fact]
+    public void A_single_comment_over_the_body_limit_is_cut_and_counts_as_a_newest_cut()
+    {
+        var mapped = AzureDevOpsWorkItemSource.ToWorkItem(Item(7), null, [Comment(1, $"<p>{new string('z', 9000)}</p>")]);
+
+        var cut = Assert.Single(mapped.CutComments!);
+        Assert.Equal(1000, cut.LeftOut);
+        Assert.True(cut.Newest);
+        Assert.Contains("(The comment was cut here.)", mapped.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Comments_written_by_autopilot_are_left_out_of_the_body()
     {
         var own = Comment(2, "<p><b>" + AzureDevOpsWorkItemSource.CommentMarker + "</b>: triage result</p>", "Bot");

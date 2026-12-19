@@ -46,9 +46,9 @@ public static class MergeGate
         warnings.AddRange(limits.Warnings.Select(w => new GateFinding(OverrideRule, w)));
         string Slices(string source) =>
             limits.Multiplier > 1 && source != GateLimitResolver.TaskSource ? $" ({limits.Multiplier} slices)" : string.Empty;
-        // Neither does what the pipeline wrote itself (the task's own design mockup) or documentation (gate.docPaths) (ADR 0136).
+        // Neither does what the pipeline wrote itself (the task's own design mockup) or documentation (gate.docPaths) (ADR 0136) or generated files (gate.generatedPaths, ADR 0228).
         var counted = changes
-            .Where(c => !IsTest(c.Path) && !TaskScope.IsOwnMockup(c.Path, input.Evidence?.WorkItemId) && !GlobMatcher.IsMatch(c.Path, gate.DocPaths ?? []))
+            .Where(c => !IsTest(c.Path) && !TaskScope.IsOwnMockup(c.Path, input.Evidence?.WorkItemId) && !GlobMatcher.IsMatch(c.Path, gate.DocPaths ?? []) && !GlobMatcher.IsMatch(c.Path, gate.GeneratedPaths ?? []))
             .ToList();
         var sourceFiles = counted.Count;
         if (sourceFiles > limits.MaxFilesChanged)

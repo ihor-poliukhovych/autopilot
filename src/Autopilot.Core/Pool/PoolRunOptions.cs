@@ -165,6 +165,15 @@ public sealed class PoolRunOptions
     public Func<CancellationToken, Task>? ReleaseCheck { get; init; }
 
     /// <summary>
+    /// Puts published tasks whose open pull request conflicts with main back in the pool (ADR 0227). Called with the run id
+    /// every <see cref="ConflictCheckInterval"/> while the run is alive. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<string, CancellationToken, Task>? ConflictCheck { get; init; }
+
+    /// <summary>How often <see cref="ConflictCheck"/> looks at the pull requests.</summary>
+    public TimeSpan ConflictCheckInterval { get; init; } = TimeSpan.FromMinutes(10);
+
+    /// <summary>
     /// Fetches the base branch when a run starts. Returns a warning text when it failed (the run goes on, the warning is a
     /// pool event) and null when it worked or is switched off. Null fetches nothing.
     /// </summary>

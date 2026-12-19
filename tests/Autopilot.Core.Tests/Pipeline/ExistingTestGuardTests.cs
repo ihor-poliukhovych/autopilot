@@ -167,7 +167,7 @@ public sealed class ExistingTestGuardTests
     private const string RedText = "public class CalcTests\n{\n    [Fact]\n    public void Add()\n    {\n        Assert.Equal(5, Calc.Add(2, 3));\n    }\n}\n";
 
     /// <summary>Runs the fix and green-test steps on a repo whose base holds a red test and an older test; the fix changes the worktree with <paramref name="fix"/>.</summary>
-    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null)
+    private static async Task<ImplementResult> RunFixAsync(Action<string> fix, bool defaultPipeline = false, string taskText = "", AssertionApprovalStore? approvals = null, bool moveBase = false)
     {
         using var repo = new GreenTestStepTests.Repo();
         await repo.InitAsync(new Dictionary<string, string>
@@ -225,6 +225,13 @@ public sealed class ExistingTestGuardTests
             RunSliceCommand = (command, worktree, ct) => Task.FromResult(new SliceCommandResult(true, "ok")),
         });
         await pipeline.TriageAsync("001", CancellationToken.None);
+        if (moveBase)
+        {
+            // A later attempt is built on a newer main: another commit lands on the base before it starts.
+            repo.Write("docs/other.md", "unrelated change on main\n");
+            await repo.Git.CommitAllAsync(repo.Root, "unrelated change on main");
+        }
+
         return await pipeline.ImplementAsync("001", CancellationToken.None);
     }
 
@@ -323,6 +330,39 @@ public sealed class ExistingTestGuardTests
         Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
         Assert.Contains("Assert.Equal(1, Old.One());", result.AssertionChangeReason, StringComparison.Ordinal);
         Assert.DoesNotContain("Assert.Equal(2, Old.Two());", result.AssertionChangeReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_approval_still_covers_the_same_change_in_a_later_attempt_on_a_newer_base()
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [TwoChanged], DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+
+        var result = await RunFixAsync(w => Loosen(w), defaultPipeline: true, approvals: store, moveBase: true);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Null(result.AssertionChangeReason);
+        Assert.Null(store.Pending("001"));
+        Assert.Equal([TwoChanged], store.ApprovedChanges("001"));
+    }
+
+    [Fact]
+    public async Task A_later_attempt_with_a_different_change_is_held_and_lists_only_that_change()
+    {
+        var store = NewStore();
+        store.Hold("001", "head-one", [TwoChanged], DateTimeOffset.UtcNow);
+        store.Approve("001", DateTimeOffset.UtcNow);
+
+        var result = await RunFixAsync(w =>
+        {
+            Loosen(w, "Assert.Equal(2, Old.Two())", "Assert.Equal(3, Old.Two())"); // same assertion, another new line
+        }, defaultPipeline: true, approvals: store, moveBase: true);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("`Assert.Equal(3, Old.Two());`", result.AssertionChangeReason, StringComparison.Ordinal);
+        Assert.DoesNotContain("Assert.NotNull(Old.Two());", result.AssertionChangeReason, StringComparison.Ordinal);
+        Assert.Equal([new AssertionChange(OldPath, "Assert.Equal(2, Old.Two());", "Assert.Equal(3, Old.Two());")], store.Pending("001")!.Changes);
     }
 
     [Fact]

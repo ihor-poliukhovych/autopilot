@@ -311,6 +311,11 @@ refused.
   text and history of an item from that copy. The web UI creates and updates the copies every
   time it reads the list from Azure DevOps, and closes the copy of an item the query no longer
   returns, so no import is needed to keep them current.
+- **Reads the comments** of an item into the task text, so an answer to a triage question can be a work item comment
+  (ADR 0123, ADR 0215). The limit: 12,000 characters of comments in all, the newest kept whole first, at most 20
+  comments and at most 8,000 characters for one. A comment that was cut is named by `triage` and `implement` (author,
+  date, characters left out). When one of the newest comments was cut, triage returns needs-human and asks you to split
+  or shorten the comment, because limits come last.
 - **Triage** replaces any tag that starts with `autopilot:` by `autopilot:agent-ready`
   or `autopilot:needs-human` (other tags stay) and adds one comment, marked
   "Written by Autopilot", with the reason, the acceptance criteria and the risk. For a

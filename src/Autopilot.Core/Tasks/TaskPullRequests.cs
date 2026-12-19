@@ -14,8 +14,11 @@ namespace Autopilot.Core.Tasks;
 /// <param name="MergedAt">When it was merged, when the host reports it.</param>
 /// <param name="FromFork">The head branch is in another repository, so its name says nothing about this project's tasks.</param>
 public sealed record TaskPullRequest(string Title, string Url, string State, string? MergeCommit = null, string? Head = null,
-    DateTimeOffset? MergedAt = null, bool FromFork = false)
+    DateTimeOffset? MergedAt = null, bool FromFork = false, string? Mergeable = null)
 {
+    /// <summary>GitHub reports the pull request as <c>CONFLICTING</c> with its base. <c>MERGEABLE</c>, <c>UNKNOWN</c> and a missing value are not.</summary>
+    public bool IsConflicting => string.Equals(Mergeable, "CONFLICTING", StringComparison.OrdinalIgnoreCase);
+
     public bool IsOpen => string.Equals(State, "OPEN", StringComparison.OrdinalIgnoreCase);
 
     public bool IsMerged => string.Equals(State, "MERGED", StringComparison.OrdinalIgnoreCase);
@@ -56,7 +59,7 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
         try
         {
             result = await _run(["pr", "list", "--state", "all", "--base", baseBranch, "--limit", Limit.ToString(CultureInfo.InvariantCulture),
-                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository"], ct).ConfigureAwait(false);
+                "--json", "title,url,state,mergeCommit,headRefName,mergedAt,isCrossRepository,mergeable"], ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -81,7 +84,7 @@ public sealed class GhTaskPullRequests(string repositoryFolder, Func<IReadOnlyLi
                 DateTimeOffset? mergedAt = DateTimeOffset.TryParse(Text(item, "mergedAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
                 var fork = item.TryGetProperty("isCrossRepository", out var cross) && cross.ValueKind == JsonValueKind.True;
                 list.Add(new TaskPullRequest(Text(item, "title"), Text(item, "url"), Text(item, "state"), string.IsNullOrEmpty(merge) ? null : merge,
-                    head.Length == 0 ? null : head, mergedAt, fork));
+                    head.Length == 0 ? null : head, mergedAt, fork, Text(item, "mergeable") is { Length: > 0 } mergeable ? mergeable : null));
             }
 
             return new TaskPullRequestListing(list, null);
