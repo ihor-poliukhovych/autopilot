@@ -356,17 +356,6 @@ the dead run left for it: edits the agent had not committed are committed on the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
 
-## A published task whose pull request conflicts with main (ADR 0227)
-
-The GitHub intake schedule run does the same look once per run, and when it puts a task back, the auto-start of ADR 0204
-starts a pool run if none is alive. While a pool run is alive, every ten minutes it reads the pull requests with one `gh pr list` call (read only). A
-published task (its last run passed the gate, and it is not queued, running or parked) whose open pull request GitHub
-reports as `CONFLICTING` is put back in the pool and rebuilt on the current main. `MERGEABLE`, `UNKNOWN` or no state
-leaves it alone. The put-back is stored with the main head it was made for (table `pool_conflict_requeues`), so a task
-is queued once per main head. The Inbox shows one signal line (`pr-conflict`) naming the conflicting pull request while
-the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
-the only GitHub write is the usual publish of the rebuilt task's new pull request.
-
 ## Started tasks go first (ADR 0075)
 
 When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list
@@ -756,6 +745,18 @@ autopilot pool status | pause | resume | decisions [revert <id>] | parked | unpa
 autopilot pool integration [pr | new | feedback]
 autopilot schedule set | show | remove | catch-up
 ```
+
+## Drafts the local publisher made (ADR 0229)
+
+With `modules.publisher.type` `local` (the default) a finished task is a local branch `autopilot/<id>` that is not pushed; the Pool page and
+the task timeline say "local branch autopilot/<id>, not pushed", and "PRs go to <base>" is shown only when the publisher pushes. `doctor`
+and Settings warn when the GitHub intake is on, the remote is GitHub and the publisher is `local`.
+
+After you choose the `github` publisher, `autopilot publish <id>` pushes the branch of a task with a passed gate and opens one pull request
+(title cut at a word, at most 72 characters; `Closes #N` for a task from a GitHub issue). A second call changes nothing. It refuses with the
+local publisher, without a passed gate or local draft, and for a task already merged into the integration branch. The Pool page button
+"Publish waiting drafts" (`POST /pool/publish-drafts`) does it for every waiting draft; Settings offers the same click after the publisher
+changes from `local`. Nothing is pushed without the command or the click.
 
 ## Limits of this version
 

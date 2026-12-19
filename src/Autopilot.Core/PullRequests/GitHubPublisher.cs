@@ -88,6 +88,29 @@ public sealed partial class GitHubPublisher : IPublisher
         }
     }
 
+    /// <summary>
+    /// Publishes a draft that was made earlier by the local publisher (task 1134): pushes the branch and opens one pull request from the
+    /// stored <c>PULL_REQUEST.md</c> text. A branch that already has a pull request is left as it is (nothing is edited). The caller
+    /// has checked that the gate passed; <paramref name="title"/> is already fitted to the repository's title rule.
+    /// </summary>
+    public async Task<PublishResult> PublishDraftAsync(WorkItem item, string branch, string title, string pullRequestMarkdown, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        try
+        {
+            EnsureAgentBranch(branch);
+            var repository = await RepositoryAsync(ct).ConfigureAwait(false);
+            var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+            await PushAsync(resolved, ct).ConfigureAwait(false);
+            var url = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
+            return new PublishResult(true, url, null, string.Equals(resolved, branch, StringComparison.Ordinal) ? null : resolved);
+        }
+        catch (GitHubPublishException ex)
+        {
+            return new PublishResult(false, string.Empty, ex.Message);
+        }
+    }
+
     /// <summary>The pull request title: the commit subject when the request has one, else the task title, on one line.</summary>
     public static string Title(PublishRequest request)
     {
@@ -102,7 +125,12 @@ public sealed partial class GitHubPublisher : IPublisher
     /// </summary>
     public string Body(PublishRequest request, string repository)
     {
-        var lines = LocalPublisher.PullRequestText(request).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        return BodyOf(LocalPublisher.PullRequestText(request), request.WorkItem, repository);
+    }
+
+    private string BodyOf(string markdown, WorkItem item, string repository)
+    {
+        var lines = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         if (lines.Count > 0 && lines[0].StartsWith("# ", StringComparison.Ordinal))
         {
             lines.RemoveAt(0);
@@ -115,7 +143,7 @@ public sealed partial class GitHubPublisher : IPublisher
             text = text[..(MaxBodyLength - note.Length)] + note;
         }
 
-        return ClosesLine(request.WorkItem, repository) is { } closes ? $"{closes}\n\n{text}" : text;
+        return ClosesLine(item, repository) is { } closes ? $"{closes}\n\n{text}" : text;
     }
 
     private string? ClosesLine(WorkItem item, string repository)
@@ -270,15 +298,20 @@ public sealed partial class GitHubPublisher : IPublisher
     }
 
     /// <summary>Updates the open pull request of the branch, or opens one. Returns its address.</summary>
-    private async Task<string> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct)
+    private async Task<string> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct, bool updateExisting = true)
     {
-        var list = await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"], ct).ConfigureAwait(false);
+        var list =await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"], ct).ConfigureAwait(false);
         if (!list.Succeeded)
         {
             throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not look for its pull request. {GhFailure("pr list", list)}");
         }
 
         var (existingNumber, existingUrl) = ReadExisting(list.StandardOutput);
+        if (!updateExisting && existingNumber is not null)
+        {
+            return existingUrl;
+        }
+
         var folder = Path.Combine(Path.GetTempPath(), "autopilot-pr-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try

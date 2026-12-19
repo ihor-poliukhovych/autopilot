@@ -125,6 +125,21 @@ public sealed class IntegrationService(
             $"SELECT release, branch, base_branch FROM {ReleaseTable} WHERE project_key = $k ORDER BY release", ("$k", projectKey));
     }
 
+    /// <summary>Task ids merged into the project's integration branch or a release's one: their change travels in the final pull request (task 1134).</summary>
+    public static IReadOnlySet<string> IntegratedTaskIds(Workspace.Workspace workspace, string projectKey, GitClient git, AutopilotConfig config, string worktreeRoot)
+    {
+        var ids = new HashSet<string>(new IntegrationService(workspace, projectKey, git, config, worktreeRoot).Info().Merges.Select(m => m.WorkItemId), StringComparer.Ordinal);
+        foreach (var stored in StoredReleases(workspace, projectKey))
+        {
+            if (ForRelease(workspace, projectKey, git, config, worktreeRoot, stored.Release) is { } service)
+            {
+                ids.UnionWith(service.Info().Merges.Select(m => m.WorkItemId));
+            }
+        }
+
+        return ids;
+    }
+
     /// <summary>
     /// The service a person works with (<c>pool integration --release</c> and the Pool page): the project-level branch for
     /// no name or "none", else the release's own. A release that left the settings is still found by its stored branch.

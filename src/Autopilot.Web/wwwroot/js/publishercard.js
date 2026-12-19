@@ -1,5 +1,5 @@
-import { h, clear, badge, put } from './dom.js';
-import { post } from './api.js';
+import { h, clear, badge, put, toast } from './dom.js';
+import { get, post } from './api.js';
 
 const LOCAL = 'local';
 const ADO = 'azure-devops';
@@ -11,8 +11,36 @@ const GITHUB = 'github';
  * shown read only and kept on save. Choosing GitHub (ADR 0197) runs the doctor checks of that publisher through
  * `checkUrl` (a POST that returns the check lines) and shows them; "Check again" runs them again.
  */
-export function publisherCard(draft, savedType, checkUrl = null) {
+export function publisherCard(draft, savedType, checkUrl = null, base = null) {
   const box = h('section', { class: 'card stack', 'data-part': 'publisher' });
+  // Task 1134: the warning of a local publisher on a GitHub project, and the offer to publish drafts made before a remote publisher was saved.
+  let status = null;
+  let publishing = false;
+  async function readStatus() {
+    if (!base) return;
+    try { status = await get(`${base}/publisher/status`); } catch { status = null; }
+    paint();
+  }
+  async function publishWaiting() {
+    publishing = true; paint();
+    try {
+      const r = await post(`${base}/pool/publish-drafts`);
+      const bad = r?.results?.find(x => x.status === 'failed' || x.status === 'refused');
+      toast(`Published ${r?.published ?? 0} of ${r?.results?.length ?? 0} waiting drafts.` + (bad ? ' ' + bad.message : ''), !!bad);
+    } catch (e) { toast(e?.message || 'Publishing failed.', true); }
+    publishing = false;
+    await readStatus();
+  }
+  const statusBlocks = saved => [
+    saved === LOCAL && status?.warning
+      ? h('div', { class: 'banner warn', role: 'status', 'data-part': 'publisher-local-warning' }, status.warning, ' ', h('b', {}, 'Choose "Push drafts as pull requests to GitHub" below and save.'))
+      : null,
+    saved !== LOCAL && status?.publishableDrafts > 0
+      ? h('div', { class: 'banner info', role: 'status', 'data-part': 'publisher-publish-waiting' },
+        `${status.publishableDrafts} draft${status.publishableDrafts === 1 ? ' was' : 's were'} made while drafts stayed on this computer. Nothing is pushed until you click. `,
+        h('button', { type: 'button', class: 'bt', 'data-act': 'publish-waiting', disabled: publishing, onclick: publishWaiting }, publishing ? 'Publishing…' : 'Publish waiting drafts'))
+      : null,
+  ];
   const ado = draft.ado || {};
   const hasConnection = draft.taskSource === ADO || savedType() === ADO;
   let checks = null; // null: not run; 'running'; { lines } or { error }
@@ -63,6 +91,7 @@ export function publisherCard(draft, savedType, checkUrl = null) {
     const leaving = saved === LOCAL && (picked === ADO || picked === GITHUB);
     put(box,
       h('div', { class: 'purpose' }, 'Where a finished draft goes when the gate passes. Changing the task source does not change this.'),
+      ...statusBlocks(saved),
       h('fieldset', {}, h('legend', {}, 'Where drafts go'),
         option(LOCAL, 'Keep drafts on this computer', 'A local branch and a bundle under .autopilot/. Nothing is pushed.'),
         adoOption, githubOption, other),
@@ -79,6 +108,7 @@ export function publisherCard(draft, savedType, checkUrl = null) {
   }
 
   paint();
+  readStatus();
   if (savedType() === GITHUB && (draft.publisher ?? GITHUB) === GITHUB) runChecks();
   return box;
 }

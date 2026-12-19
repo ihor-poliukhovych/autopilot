@@ -488,7 +488,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
           connectAzureDevOps(draft, { onSourceChange: () => open(id) })));
       }
     }
-    if (id === 'tasks') body.append(publisherCard(draft, () => model.saved().publisher, `${base(key)}/publisher/github-check`));
+    if (id === 'tasks') body.append(publisherCard(draft, () => model.saved().publisher, `${base(key)}/publisher/github-check`, base(key)));
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'tasks' && draft.taskSource === 'azure-devops') body.append(adoIntakePanel({ url: `${base(key)}/intake-ado` }));

@@ -121,7 +121,7 @@ export async function render({ view, go, refreshState, drafts = wizardDrafts, wi
     const found = await analyzeFolder(folder);
     folderText = folder;
     draft = found.draft;
-    analysis = found.analysis;
+    analysis = found.publisherWarning ? { ...found.analysis, publisherWarning: found.publisherWarning } : found.analysis;
     contextWarning = found.contextWarning;
     naming = found.naming ?? null;
     // Local tasks stay the default; a detected Azure DevOps remote is offered as the labelled alternative, its values kept in the draft.
