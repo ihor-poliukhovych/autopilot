@@ -203,7 +203,8 @@ public sealed class AutopilotModeTests : IDisposable
     [Fact]
     public async Task With_default_settings_a_stored_data_question_stays_with_a_person_and_the_park_names_the_category()
     {
-        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        // The list is written out: in Autopilot mode an unset list is secrets and paid (ADR 0214).
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true, StayHuman = [.. PoolCategories.All] } };
         Ask("1", PoolCategories.StoredData);
         _master.Answer = _ => Answer(PoolCategories.Other);
 
@@ -212,6 +213,33 @@ public sealed class AutopilotModeTests : IDisposable
         Assert.Empty(result.Decisions);
         Assert.Empty(_state.Decisions());
         Assert.Equal(PoolCategories.StoredData, Assert.Single(_state.Parked()).Category);
+    }
+
+    [Fact]
+    public async Task With_no_project_stayHuman_in_Autopilot_mode_a_rules_question_is_answered_by_the_master()
+    {
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        Ask("1", PoolCategories.Rules);
+        _master.Answer = _ => Answer(PoolCategories.Other);
+
+        var result = await RunAsync("1");
+
+        Assert.Single(result.Done);
+        Assert.Empty(_state.Parked());
+        Assert.True(Assert.Single(_state.Decisions()).SelfAnsweredForHuman);
+    }
+
+    [Fact]
+    public async Task With_no_project_stayHuman_in_Autopilot_mode_a_secrets_question_stays_with_a_person()
+    {
+        _config = _config with { Master = new PoolMasterConfig { AnswerHumanQuestions = true } };
+        Ask("1", PoolCategories.Secrets);
+        _master.Answer = _ => Answer(PoolCategories.Other);
+
+        var result = await RunAsync("1", ImplementOutcome.NotReady);
+
+        Assert.Empty(result.Decisions);
+        Assert.Equal(PoolCategories.Secrets, Assert.Single(_state.Parked()).Category);
     }
 
     [Fact]

@@ -92,6 +92,23 @@ public sealed class IntakeSettingsTests
     }
 
     [Fact]
+    public async Task The_job_written_after_a_settings_save_has_a_working_directory_and_the_program_the_cli_would_use()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        await ui.SendAsync(HttpMethod.Put, Url, new { enabled = true, repository = "acme/widgets", intervalMinutes = 60 });
+
+        var job = Assert.Single(ui.Scheduler.Jobs.Values);
+        Assert.False(string.IsNullOrWhiteSpace(job.WorkingDirectory));
+        Assert.Equal(ui.Workspace.Root, job.WorkingDirectory);
+        var xml = Autopilot.Core.Scheduling.WindowsTaskScheduler.DefinitionXml(job, DateTime.Now);
+        Assert.Contains($"<WorkingDirectory>{ui.Workspace.Root}</WorkingDirectory>", xml);
+        // The same builder the CLI uses gives the same line for the same program, project and workspace.
+        Assert.Equal(Autopilot.Core.Scheduling.JobDefaults.CommandLine("autopilot", [], "demo", ui.Workspace.Root) + " schedule run github-intake --scheduled", job.Command);
+    }
+
+    [Fact]
     public async Task Switching_the_automation_off_on_the_automations_page_turns_the_setting_off()
     {
         await using var ui = new UiFixture();

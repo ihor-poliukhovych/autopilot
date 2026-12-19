@@ -208,6 +208,14 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.CompletedTask;
     }
 
+    public List<(string Id, string Line)> History { get; } = [];
+
+    public Task AddHistoryAsync(string id, string line, CancellationToken ct)
+    {
+        lock (History) { History.Add((id, line)); }
+        return Task.CompletedTask;
+    }
+
     /// <summary>Runs while a triage is in progress (before its result is stored): a test makes triages slow with it.</summary>
     public Func<string, Task>? RetriageHook { get; set; }
 

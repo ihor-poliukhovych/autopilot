@@ -14,6 +14,12 @@ public static class EarlierAnswers
 {
     public const string AnswerPrefix = "Answer to the triage question:";
 
+    /// <summary>
+    /// The author of the history line when the pool master rewrites a task's text (budget end). Unlike its appended answer lines
+    /// (author "pool master"), a rewrite is a new text, so it ends a person's answer for the security rule.
+    /// </summary>
+    public const string MasterRewriteAuthor = "pool master (rewrite)";
+
     /// <summary>How long an answer counts for the "asked again" card.</summary>
     public static readonly TimeSpan AskedAgainWindow = TimeSpan.FromDays(7);
 
@@ -34,6 +40,29 @@ public static class EarlierAnswers
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// When the newest answer a person recorded (<c>TriageAnswer.Record</c>: the Inbox, <c>task answer</c>) was written, or null when
+    /// there is none or the text was changed by someone else after it. The pool master writes no such comment, so its answers never count.
+    /// </summary>
+    public static DateTimeOffset? PersonDecidedAt(IReadOnlyList<TaskComment> comments, IReadOnlyList<TaskHistoryEntry> history)
+    {
+        var answer = comments.Where(c => c.Body.StartsWith(AnswerPrefix, StringComparison.Ordinal) && !string.Equals(c.Author, "pool master", StringComparison.Ordinal))
+            .OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).FirstOrDefault();
+        if (answer is null)
+        {
+            return null;
+        }
+
+        // The answer's own text update comes right after its comment; a later edit is a new text, except the master's appended answer lines (a master rewrite is not skipped).
+        var changed = history.Any(e => e.Kind == LocalTaskService.HistoryKind.Updated
+            && e.CreatedAt > answer.CreatedAt.AddSeconds(5)
+            && !e.Summary.EndsWith("by pool master.", StringComparison.Ordinal)
+            && (e.Summary.StartsWith("Text changed by ", StringComparison.Ordinal)
+                || e.Summary.StartsWith("Updated by ", StringComparison.Ordinal)
+                || e.Summary.StartsWith("Updated from ", StringComparison.Ordinal)));
+        return changed ? null : answer.CreatedAt;
     }
 
     /// <summary>The answered questions of a task, oldest first.</summary>

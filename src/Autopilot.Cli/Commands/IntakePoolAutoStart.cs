@@ -27,7 +27,7 @@ internal static class IntakePoolAutoStart
             var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
             var (file, leading) = ProgramLocation.Current(context);
             var scheduler = context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler());
-            var result = PoolAutoStart.TryStart(state, pool, config.Pool, new ScheduleService(workspace, project.Key, scheduler), context.JobLauncher ?? new DetachedProcessLauncher(),
+            var result = PoolAutoStart.TryStart(state, pool, config.Pool, new ScheduleService(workspace, project.Key, scheduler, null, JobDefaults.WorkingDirectory(workspace)), context.JobLauncher ?? new DetachedProcessLauncher(),
                 file, leading, project.Key, workspace.Root, target.RepoRoot, added[0], context.IsProcessAlive ?? ProjectRunLock.IsAlive, clock.GetUtcNow());
             return result.Started ? $" Started a pool run (process {result.Pid}): {result.Message}." : string.Empty;
         }

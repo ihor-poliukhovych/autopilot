@@ -177,7 +177,7 @@ public sealed class TaskSignalActor(PoolStateStore state, PoolService pool, IPoo
             }
         }
 
-        IReadOnlyList<string> person = [.. PoolCategories.All, .. settings.AlwaysAsk, .. PoolSettingsResolver.Resolve(settings, state.Override()).StayHuman?.Value ?? settings.Master.StayHuman];
+        IReadOnlyList<string> person = [.. PoolCategories.All, .. settings.AlwaysAsk, .. PoolSettingsResolver.Resolve(settings, state.Override(), state.AutopilotMode()).StayHuman?.Value ?? settings.Master.StayHuman];
         if (SignalGuard.PersonReason(info, person, riskPaths()) is { } stays)
         {
             return Apply(signal, question, new SignalGuard.Outcome(SignalOutcomes.Park, stays));

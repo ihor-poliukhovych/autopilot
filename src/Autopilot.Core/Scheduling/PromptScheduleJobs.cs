@@ -7,7 +7,7 @@ namespace Autopilot.Core.Scheduling;
 /// Keeps the operating system's job of each prompt schedule in step with the store: one job per enabled schedule, named
 /// <c>Autopilot &lt;project&gt; schedule &lt;id&gt;</c>, running <c>schedule run &lt;id&gt; --scheduled</c> (task 585).
 /// </summary>
-public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler scheduler, string projectKey, string programCommand)
+public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler scheduler, string projectKey, string programCommand, string? workingDirectory = null)
 {
     public static string JobName(string projectKey, string id) => $"Autopilot {projectKey} schedule {id}";
 
@@ -80,7 +80,7 @@ public sealed class PromptScheduleJobs(PromptScheduleStore store, IScheduler sch
     public Task InstallAsync(PromptSchedule schedule, CancellationToken ct) =>
         schedule.IsEvent
             ? Task.CompletedTask // an event automation has no time of its own: `schedule tick` starts it
-            : scheduler.InstallAsync(new ScheduledJob(JobName(projectKey, schedule.Id), schedule.At, Command(schedule)) { Repeat = schedule.Repeat, Date = schedule.Date, EveryMinutes = schedule.EveryMinutes }, ct);
+            : scheduler.InstallAsync(new ScheduledJob(JobName(projectKey, schedule.Id), schedule.At, Command(schedule)) { Repeat = schedule.Repeat, Date = schedule.Date, EveryMinutes = schedule.EveryMinutes, WorkingDirectory = workingDirectory }, ct);
 
     public Task<bool> RemoveAsync(string id, CancellationToken ct) => scheduler.RemoveAsync(JobName(projectKey, id), ct);
 

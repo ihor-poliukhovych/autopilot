@@ -100,7 +100,7 @@ public sealed record PoolSettingsView(
 /// <c>Source</c> is "workspace", or "project" while only the old per-project key holds it.
 /// </summary>
 /// <param name="StayHuman">The categories that still wait for a person in at least one project.</param>
-public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman);
+public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman, IReadOnlyList<string>? StayHumanWhenOn = null);
 
 public sealed record AutopilotModeBody(bool? Enabled);
 

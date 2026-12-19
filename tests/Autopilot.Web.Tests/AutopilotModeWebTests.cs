@@ -47,6 +47,17 @@ public sealed class AutopilotModeWebTests
     }
 
     [Fact]
+    public async Task The_mode_names_the_list_that_applies_once_it_is_on_for_the_switch_on_confirmation()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (_, off) = await ui.GetAsync(Mode);
+
+        Assert.Equal(["secrets", "paid"], off.GetProperty("stayHumanWhenOn").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
     public async Task Turning_it_on_once_turns_it_on_for_every_project()
     {
         await using var ui = new UiFixture();

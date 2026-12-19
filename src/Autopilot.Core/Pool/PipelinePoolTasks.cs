@@ -63,7 +63,15 @@ public sealed class PipelinePoolTasks(
             dependencyLabels = item.Labels.Concat(copy.Labels);
         }
 
-        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels };
+        DateTimeOffset? decidedAt = null;
+        var local = items is LocalTaskWorkItemSource ? tasks : copies ?? tasks;
+        var localTask = items is LocalTaskWorkItemSource && LocalTaskService.TryParseNumber(workItemId, out var number) ? local?.Get(number) : local?.FindByExternalId(workItemId);
+        if (localTask is not null && local?.Show(localTask.Number) is { } detail)
+        {
+            decidedAt = EarlierAnswers.PersonDecidedAt(detail.Comments, detail.History);
+        }
+
+        return new PoolTaskInfo(item.Title, item.Body, paths, [.. PoolTaskHints.DependenciesFrom(dependencyLabels).Distinct(StringComparer.Ordinal)], current?.Topic, source) { Labels = item.Labels, PersonDecidedAt = decidedAt };
     }
 
     public Task<string?> ReleaseLeftoversAsync(string workItemId, CancellationToken ct) =>
@@ -370,7 +378,7 @@ public sealed class PipelinePoolTasks(
 
     public Task<bool> RewriteAsync(string workItemId, string title, string body, CancellationToken ct)
     {
-        var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, "pool master");
+        var rewritten = WorkspaceTask(workItemId) is { } task && tasks!.Update(task.Number, title, body, EarlierAnswers.MasterRewriteAuthor);
         if (rewritten)
         {
             // ADR 0086: the new text starts from the base branch; the kept attempts of the old text stay as a reference.

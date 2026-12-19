@@ -1,0 +1,52 @@
+using Autopilot.Core.Config;
+
+namespace Autopilot.Cli.Commands;
+
+public sealed partial record DoctorOptions
+{
+    /// <summary>Whether Autopilot mode is switched on in the workspace (null: never set, the old project key counts).</summary>
+    public bool? AutopilotMode { get; init; }
+}
+
+public static partial class DoctorCommand
+{
+    /// <summary>The late checks: the home folder (ADR 0129) and the stayHuman list in Autopilot mode (ADR 0214).</summary>
+    private static IEnumerable<CheckResult> HomeAndStayHumanChecks(AutopilotConfig? config, DoctorOptions options) =>
+        new[] { HomeFolderCheck(config, options.HomeFolder), StayHumanCheck(config, options.AutopilotMode) }.OfType<CheckResult>();
+
+    /// <summary>
+    /// WARN when the workspace home folder exists but cannot be read, so its entries never reach the agents (ADR 0129).
+    /// Null when the folder is missing or readable, or the project opted out with <c>"home": false</c>.
+    /// </summary>
+    public static CheckResult? HomeFolderCheck(AutopilotConfig? config, string? folder = null)
+    {
+        var loaded = Autopilot.Core.Knowledge.HomeKnowledge.Load(Autopilot.Core.Knowledge.HomeKnowledge.Resolve(config), folder);
+        return loaded.Warning is null
+            ? null
+            : new CheckResult(CheckStatus.Warn, "home folder", loaded.Warning,
+                "Make the folder readable (it must be a real folder, not a link), or move it away; agents run without its entries until then.");
+    }
+
+    /// <summary>
+    /// WARN when Autopilot mode is on and the project's effective <c>pool.master.stayHuman</c> covers more than secrets
+    /// and paid, so the master answers less than the mode promises. Null otherwise (ADR 0214).
+    /// </summary>
+    public static CheckResult? StayHumanCheck(AutopilotConfig? config, bool? workspaceMode)
+    {
+        if (config is null || (workspaceMode ?? config.Pool.Master.AnswerHumanQuestions) != true)
+        {
+            return null;
+        }
+
+        var effective = PoolCategories.EffectiveStayHuman(config.Pool.Master, autopilotMode: true);
+        if (!PoolCategories.CoversMoreThanAutopilotDefault(effective))
+        {
+            return null;
+        }
+
+        var extra = effective.Where(c => !PoolCategories.AutopilotStayHuman.Contains(c, StringComparer.OrdinalIgnoreCase));
+        return new CheckResult(CheckStatus.Warn, "stayHuman",
+            $"Autopilot mode is on, but pool.master.stayHuman also keeps {string.Join(", ", extra)} with a person; the master answers none of those questions",
+            "Remove pool.master.stayHuman from .autopilot/autopilot.json (the default in Autopilot mode is secrets and paid), or list only those two.");
+    }
+}

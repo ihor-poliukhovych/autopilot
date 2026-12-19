@@ -296,7 +296,7 @@ public static class PromptLibrary
 
     /// <summary>The rule triage applies to the paths no agent may change.</summary>
     public const string PathRule =
-        "If the change can only be made by touching one of these paths, answer `needs-human` and name the path in the reason.";
+        "If the change can only be made by touching one of these paths, answer `needs-human` and name the path in the reason. Only a person can change files there, so a person's answer that allows such a change (for example \"the agent writes the migration\") does not make the task `agent-ready`: say that a person must make that change.";
 
     private static void AppendPathRules(StringBuilder text, IReadOnlyList<string> riskPaths, IReadOnlyList<string> protectedPaths)
     {

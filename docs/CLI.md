@@ -82,7 +82,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
      [docs/POOL.md](POOL.md). Night runs: `autopilot schedule set --at 02:30 --yes`.
    - **Autopilot mode** is the switch in the UI header (every page, every project). When it
      is on, the pool master answers the questions that normally wait for a person, except
-     the categories in `pool.master.stayHuman` (default: secrets, stored-data, contracts, paid, settings, rules). Turning it on asks
+     the categories in `pool.master.stayHuman` (default in Autopilot mode: secrets, paid; a list you write is used as written). Turning it on asks
      you to confirm; each answer it gave is listed on the Pool page with Undo. Merging into
      the base branch always stays with a person.
 7. **Watch progress.**
