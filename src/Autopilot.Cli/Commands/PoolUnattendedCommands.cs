@@ -213,6 +213,8 @@ internal static class PoolUnattendedCommands
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
             git, () => taskBase, worktreeRoot, agentRuns);
+        // ADR 0227: a published task whose pull request conflicts with main goes back in the pool. Read only on GitHub.
+        var conflictSource = target.LocalTasks is null ? null : await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(target.RepoRoot, config.Remote, ct).ConfigureAwait(false);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -258,6 +260,17 @@ internal static class PoolUnattendedCommands
                         new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(releaseTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
                         () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote,
                         integration: () => integration.Info() is { Branch: { } b } i ? (b, i.Merges) : null).CloseReleasedAsync(token)
+                    : null,
+                ConflictCheck = target.LocalTasks is { } conflictTasks && conflictSource is not null
+                    ? async (runId, token) =>
+                    {
+                        var head = await git.TryGetCommitAsync($"{config.Remote}/{config.BaseBranch}", token).ConfigureAwait(false)
+                            ?? await git.TryGetCommitAsync(config.BaseBranch, token).ConfigureAwait(false);
+                        await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                            new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
+                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config)
+                            .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
+                    }
                     : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
