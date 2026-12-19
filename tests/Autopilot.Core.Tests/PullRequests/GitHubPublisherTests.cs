@@ -25,6 +25,10 @@ public sealed class GitHubPublisherTests
 
         public string PrList { get; set; } = "[]";
 
+        public string OpenPrs { get; set; } = "[]";
+
+        public int CloseExit { get; set; }
+
         public int PushExit { get; set; }
 
         public int CreateExit { get; set; }
@@ -51,7 +55,8 @@ public sealed class GitHubPublisherTests
                 "rev-parse --verify" => Ok(string.Empty),
                 "branch -m" => Ok(string.Empty),
                 "push --no-verify" => PushExit == 0 ? Ok(string.Empty) : Fail(PushExit, "remote: Permission denied"),
-                "pr list" => Ok(PrList),
+                "pr list" => Ok(list.Contains("--head") ? PrList : OpenPrs),
+                "pr close" => CloseExit == 0 ? Ok(string.Empty) : Fail(CloseExit, "GraphQL: cannot close"),
                 "pr edit" => Ok(string.Empty),
                 "pr create" => CreateExit == 0 ? Ok("https://github.com/acme/widgets/pull/7\n") : Fail(CreateExit, "GraphQL: not allowed"),
                 _ => Fail(99, "unexpected " + file + " " + string.Join(' ', list)),
@@ -152,6 +157,48 @@ public sealed class GitHubPublisherTests
         Assert.Equal("5", edit[2]);
         Assert.Equal("#42 fix(api): return 404", edit[Array.IndexOf(edit, "--title") + 1]);
         Assert.NotNull(run.Body);
+    }
+
+    private static string Open(params (int Number, string Head)[] prs) =>
+        "[" + string.Join(',', prs.Select(p => $"{{\"number\":{p.Number},\"url\":\"https://github.com/acme/widgets/pull/{p.Number}\",\"headRefName\":\"{p.Head}\"}}")) + "]";
+
+    [Fact]
+    public async Task A_new_pull_request_closes_the_other_open_ones_of_the_same_task_only()
+    {
+        var run = new FakeRun { OpenPrs = Open((3, "autopilot/42-attempt-1"), (4, "autopilot/42"), (5, "autopilot/420"), (6, "autopilot/420-attempt-1")) };
+
+        var result = await Publisher(run).PublishAsync(Request("autopilot/42-attempt-2"), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Null(result.Error);
+        var closes = run.Calls.Where(c => c.File == "gh" && c.Args[1] == "close").Select(c => c.Args).ToList();
+        Assert.Equal(["3", "4"], closes.Select(c => c[2]).ToArray());
+        Assert.All(closes, c => Assert.Contains("https://github.com/acme/widgets/pull/7", c[Array.IndexOf(c, "--comment") + 1], StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Nothing_is_closed_on_an_update_or_when_the_task_has_no_other_pull_request()
+    {
+        var update = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\"}]", OpenPrs = Open((3, "autopilot/42-attempt-1")) };
+        await Publisher(update).PublishAsync(Request(), default);
+        Assert.DoesNotContain(update.Calls, c => c.File == "gh" && c.Args[1] == "close");
+
+        var none = new FakeRun { OpenPrs = Open((5, "autopilot/11")) };
+        await Publisher(none).PublishAsync(Request(), default);
+        Assert.DoesNotContain(none.Calls, c => c.File == "gh" && c.Args[1] == "close");
+    }
+
+    [Fact]
+    public async Task A_failed_close_names_the_step_and_says_the_new_pull_request_was_opened()
+    {
+        var run = new FakeRun { OpenPrs = Open((3, "autopilot/42-attempt-1")), CloseExit = 1 };
+
+        var result = await Publisher(run).PublishAsync(Request("autopilot/42"), default);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("https://github.com/acme/widgets/pull/7", result.Location);
+        Assert.Contains("gh pr close", result.Error, StringComparison.Ordinal);
+        Assert.Contains("was opened", result.Error, StringComparison.Ordinal);
     }
 
     [Fact]
