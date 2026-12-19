@@ -20,7 +20,7 @@ public static class PublishCommand
             var target = projectOption.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
             var config = ConfigLoader.Load(target.RepoRoot, target.DataFolder);
-            var service = new DraftPublishing(target.RepoRoot, target.DataFolder, config, new RunStore(workspace, project.Key), target.LocalTasks, context.GitHubRun,
+            var service = new DraftPublishing(target.RepoRoot, target.DataFolder, config, new RunStore(workspace, project.Key), workspace, project.Key, target.LocalTasks, context.GitHubRun,
                 Autopilot.Core.Pool.IntegrationService.IntegratedTaskIds(workspace, project.Key, new Autopilot.Core.Git.GitClient(target.RepoRoot), config, Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(target.RepoRoot)));
             var outcome = await service.PublishAsync(parse.GetRequiredValue(id).TrimStart('#'), ct).ConfigureAwait(false);
             if (outcome.Status is DraftPublishStatus.Published or DraftPublishStatus.AlreadyPublished)

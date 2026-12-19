@@ -39,7 +39,7 @@ public sealed class GitHubPublisherOperations(GhProcessRun? run = null)
     {
         var repo = scope.Project.RepositoryFolder;
         var integrated = IntegrationService.IntegratedTaskIds(scope.Workspace, scope.Project.Key, new Autopilot.Core.Git.GitClient(repo), config, Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repo));
-        return new DraftPublishing(repo, scope.DataFolder, config, scope.Runs, scope.LocalTasks, null, integrated);
+        return new DraftPublishing(repo, scope.DataFolder, config, scope.Runs, scope.Workspace, scope.Project.Key, scope.LocalTasks, null, integrated);
     }
 
     public async Task<IReadOnlyList<CheckLine>> CheckAsync(ProjectScope scope, CancellationToken ct)

@@ -85,7 +85,7 @@ public sealed class DraftPublishingTests : IDisposable
     public async Task Publish_opens_one_pull_request_with_a_valid_title_and_a_second_call_changes_nothing()
     {
         var id = LocalDraft();
-        var service = new DraftPublishing(_repo, null, Config("github"), _runs, _tasks, Run());
+        var service = new DraftPublishing(_repo, null, Config("github"), _runs, _workspace, "shop", _tasks, Run());
 
         var first = await service.PublishAsync(id, default);
         var callsAfterFirst = _calls.Count;
@@ -109,8 +109,8 @@ public sealed class DraftPublishingTests : IDisposable
         var id = LocalDraft();
         var rejected = LocalDraft(GateOutcome.Rejected);
 
-        var local = await new DraftPublishing(_repo, null, Config("local"), _runs, _tasks, Run()).PublishAsync(id, default);
-        var github = new DraftPublishing(_repo, null, Config("github"), _runs, _tasks, Run());
+        var local = await new DraftPublishing(_repo, null, Config("local"), _runs, _workspace, "shop", _tasks, Run()).PublishAsync(id, default);
+        var github = new DraftPublishing(_repo, null, Config("github"), _runs, _workspace, "shop", _tasks, Run());
         var noGate = await github.PublishAsync(rejected, default);
 
         Assert.Equal(DraftPublishStatus.Refused, local.Status);
@@ -121,7 +121,7 @@ public sealed class DraftPublishingTests : IDisposable
         Assert.Equal([id], github.Waiting().Select(r => r.WorkItemId));
 
         // A task merged into the integration branch is no waiting draft and is not published on its own.
-        var integrated = new DraftPublishing(_repo, null, Config("github"), _runs, _tasks, Run(), new HashSet<string> { id });
+        var integrated = new DraftPublishing(_repo, null, Config("github"), _runs, _workspace, "shop", _tasks, Run(), new HashSet<string> { id });
         Assert.Empty(integrated.Waiting());
         var skipped = await integrated.PublishAsync(id, default);
         Assert.Equal(DraftPublishStatus.Refused, skipped.Status);

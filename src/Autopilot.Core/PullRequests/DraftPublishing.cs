@@ -5,6 +5,7 @@ using Autopilot.Core.Intake;
 using Autopilot.Core.Local;
 using Autopilot.Core.Runs;
 using Autopilot.Core.Tasks;
+using Autopilot.Core.Workspace;
 
 namespace Autopilot.Core.PullRequests;
 
@@ -32,8 +33,15 @@ public sealed record DraftPublishOutcome(string TaskId, DraftPublishStatus Statu
 /// branch and opens one pull request with the current publisher. A draft is local when its last run published, the gate passed,
 /// and no pull request address is stored. Running it again changes nothing, because the address is stored on the run.
 /// </summary>
-public sealed class DraftPublishing(string projectRoot, string? dataFolder, AutopilotConfig config, RunStore runs, LocalTaskService? tasks, GhProcessRun? run = null, IReadOnlySet<string>? integrated = null)
+public sealed class DraftPublishing(string projectRoot, string? dataFolder, AutopilotConfig config, RunStore runs, Workspace.Workspace workspace, string projectKey, LocalTaskService? tasks, GhProcessRun? run = null, IReadOnlySet<string>? integrated = null)
 {
+    // Stores the pull request address on the run (the run row is the proof that a repeat changes nothing).
+    private void StorePullRequest(long runId, string? address)
+    {
+        using var connection = workspace.Open();
+        Db.Execute(connection, "UPDATE runs SET pull_request = $p WHERE project_key = $k AND id = $i", ("$p", address), ("$k", projectKey), ("$i", runId));
+    }
+
     // A task merged into an integration branch travels in that branch's final pull request: it is not a waiting draft.
     private bool IsIntegrated(string taskId) => integrated?.Contains(taskId) == true;
 
@@ -112,7 +120,7 @@ public sealed class DraftPublishing(string projectRoot, string? dataFolder, Auto
             return new DraftPublishOutcome(taskId, DraftPublishStatus.Failed, $"Task {taskId}: {published.Error}");
         }
 
-        runs.SetPullRequest(last.Id, published.Location);
+        StorePullRequest(last.Id, published.Location);
         return new DraftPublishOutcome(taskId, DraftPublishStatus.Published, $"Task {taskId}: published {published.Location}", published.Location);
     }
 
