@@ -53,6 +53,27 @@ public sealed class DoctorGitHubPublisherTests
     }
 
     [Fact]
+    public async Task Doctor_warns_when_the_intake_is_on_the_remote_is_github_and_the_publisher_is_local()
+    {
+        var run = Run("https://github.com/acme/widgets.git", Ok(string.Empty));
+        var intake = new IntakeConfig { Github = new GithubIntakeConfig { Enabled = true } };
+        var closeOnly = new IntakeConfig { Github = new GithubIntakeConfig { CloseOnMerge = true } };
+
+        var warned = await DoctorCommand.LocalPublisherOnGitHubCheckAsync("C:/work", new AutopilotConfig { Intake = intake }, run, default);
+        var warnedClose = await DoctorCommand.LocalPublisherOnGitHubCheckAsync("C:/work", new AutopilotConfig { Intake = closeOnly }, run, default);
+        var github = await DoctorCommand.LocalPublisherOnGitHubCheckAsync("C:/work", Config() with { Intake = intake }, run, default);
+        var off = await DoctorCommand.LocalPublisherOnGitHubCheckAsync("C:/work", new AutopilotConfig(), run, default);
+        var azure = await DoctorCommand.LocalPublisherOnGitHubCheckAsync("C:/work", new AutopilotConfig { Intake = intake }, Run("https://dev.azure.com/o/p/_git/r", Ok(string.Empty)), default);
+
+        Assert.Equal(CheckStatus.Warn, warned!.Status);
+        Assert.Contains("local", warned.Detail, StringComparison.Ordinal);
+        Assert.Equal(CheckStatus.Warn, warnedClose!.Status);
+        Assert.Null(github);
+        Assert.Null(off);
+        Assert.Null(azure);
+    }
+
+    [Fact]
     public void The_github_publisher_type_is_a_known_type()
     {
         Assert.Contains("github", ConfigLoader.KnownPublisherTypes);
