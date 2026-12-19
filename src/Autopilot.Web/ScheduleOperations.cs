@@ -44,7 +44,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
 
     private PromptScheduleStore Store(ProjectScope scope) => new(scope.Workspace, scope.Project.Key);
 
-    private PromptScheduleJobs Jobs(ProjectScope scope) => new(Store(scope), Scheduler, scope.Project.Key, scope.ProgramCommandLine());
+    private PromptScheduleJobs Jobs(ProjectScope scope) => new(Store(scope), Scheduler, scope.Project.Key, scope.ProgramCommandLine(), JobDefaults.WorkingDirectory(scope.Workspace));
 
     private ClaudeAppImporter Importer(ProjectScope scope) => new(options.ClaudeTasksFolder ?? ClaudeAppImporter.DefaultTasksFolder(), scope.Project.RepositoryFolder);
 

@@ -18,9 +18,17 @@ public sealed class ScheduledProgramCliTests : IDisposable
         _temp.Dispose();
     }
 
-    internal sealed class FakeReadingScheduler : IScheduler, IJobCommandReader
+    internal sealed class FakeReadingScheduler : IScheduler, IJobCommandReader, IJobHealthReader
     {
         public Dictionary<string, ScheduledJob> Jobs { get; } = [];
+
+        /// <summary>The last result Task Scheduler would report; the working directory is the one the job was installed with.</summary>
+        public int? LastResult { get; set; }
+
+        public bool DropWorkingDirectory { get; set; }
+
+        public Task<JobHealth?> HealthOfAsync(string jobName, CancellationToken ct) =>
+            Task.FromResult(Jobs.TryGetValue(jobName, out var job) ? new JobHealth(DropWorkingDirectory ? null : job.WorkingDirectory, LastResult) : null);
 
         public string Description => "a fake scheduler";
 
@@ -78,6 +86,26 @@ public sealed class ScheduledProgramCliTests : IDisposable
         Assert.Contains("0.1.0", doctor.Out);
         Assert.Contains("autopilot schedule on hello --project demo", doctor.Out);
         Assert.NotEqual(0, doctor.Exit);
+    }
+
+    [Fact]
+    public async Task Doctor_warns_about_a_job_without_a_working_directory_and_about_an_error_result_with_no_recorded_run()
+    {
+        using var repo = await AddScheduledProjectAsync();
+
+        // Installed from the CLI: the job carries the workspace folder and its last start is fine.
+        Assert.Equal(_temp.Combine("ws"), _scheduler.Jobs["Autopilot demo schedule hello"].WorkingDirectory);
+        var healthy = await RunAsync("doctor", "--skip-build", "--project", "demo");
+        Assert.DoesNotContain("no working directory", healthy.Out);
+        Assert.DoesNotContain("error code", healthy.Out);
+
+        _scheduler.DropWorkingDirectory = true;
+        _scheduler.LastResult = -2147024894;
+        var doctor = await RunAsync("doctor", "--skip-build", "--project", "demo");
+
+        Assert.Contains("it has no working directory", doctor.Out);
+        Assert.Contains("0x80070002", doctor.Out);
+        Assert.Contains("no run was recorded", doctor.Out);
     }
 
     [Fact]

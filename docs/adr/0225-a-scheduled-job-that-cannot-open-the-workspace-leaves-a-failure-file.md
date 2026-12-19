@@ -27,9 +27,9 @@ with a failure.
 - **Job ids:** a prompt schedule uses its own id (`^[a-z0-9][a-z0-9-]*$`). The night-plan jobs use ids that start with an
   underscore, so they never clash: `_pool` (`pool run --scheduled`), `_resume` (`pool run --resume-limit`),
   `_catch-up` (`schedule catch-up`) and `_keeper` (`kb keeper --trigger daily`).
-- **Who writes it:** the command line entry (`CliApp`, through `ScheduledJobFailures`) when one of these jobs ends with an
-  error, and `schedule run --scheduled` for a prompt schedule. A run started by a person writes none. A marker
-  that cannot be written never hides the original error.
+- **Who writes it:** each of these commands when it cannot open the workspace (`NightJobFailureFile` in the CLI; `schedule
+  catch-up` is only started by the scheduler, so it always writes), and `schedule run --scheduled` for a prompt schedule.
+  A run started by a person writes none. A marker that cannot be written never hides the original error.
 - **Who clears it:** the next run of the same job that gets as far as opening the workspace deletes the file.
 - **Who reads it:** the Automations page (a prompt schedule shows a failed run with the reason when the file is newer than
   its last run; the night schedule row lists the files of the night jobs newer than its last recorded start), the Inbox
