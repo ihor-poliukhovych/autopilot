@@ -121,8 +121,9 @@ Users keep their own workspaces and may skip versions, so every release opens a 
 ## Flaky tests
 
 A test that fails on a loaded computer and passes alone is a bug of the test, or a race in the product. Do not raise a
-timeout, add a retry or add a delay: wait for the state the test checks. Patterns found (see also
-`docs/knowledge/testing/why-tests-were-unstable.md`):
+timeout, add a retry or add a delay: wait for the state the test checks. Patterns found and fixed in earlier work
+(`docs/knowledge/testing/why-tests-were-unstable.md`; the run counts of task 1153 are in
+`docs/knowledge/testing/flaky-candidates-1153.md`):
 
 - **Fixed delay or a fixed number of wait turns as a sync point.** Poll for the condition itself, with a generous
   limit that is only a safety net.
