@@ -52,53 +52,6 @@ internal static class ScheduledProgramChecks
         ScheduledProgramInspector.FixFor(stale.Finding, stale.ProjectKey, ScheduledProgramInspector.ScheduleIdOf(stale.Finding.JobName, stale.ProjectKey),
             AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
-    /// <summary>
-    /// ADR 0219: a warning for each job that has no working directory, or whose last start ended in an error code while no run was
-    /// recorded (the program never started, so nothing else shows it). Empty when the scheduler cannot tell.
-    /// </summary>
-    internal static async Task<IReadOnlyList<CheckResult>> HealthLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
-    {
-        var lines = new List<CheckResult>();
-        if (BackendCommands.SchedulerFor(context) is not IJobHealthReader reader)
-        {
-            return lines;
-        }
-
-        try
-        {
-            foreach (var project in new ProjectRegistry(workspace).List())
-            {
-                var prompts = new PromptScheduleStore(workspace, project.Key).List();
-                var store = new PromptScheduleStore(workspace, project.Key);
-                var plan = await new ScheduleService(workspace, project.Key, BackendCommands.SchedulerFor(context)).ShowAsync(ct).ConfigureAwait(false);
-                foreach (var name in ScheduledProgramInspector.JobNamesOf(project.Key, plan is not null, prompts))
-                {
-                    if (await reader.HealthOfAsync(name, ct).ConfigureAwait(false) is not { } health)
-                    {
-                        continue;
-                    }
-
-                    var id = ScheduledProgramInspector.ScheduleIdOf(name, project.Key);
-                    var hasRun = id is not null ? store.Runs(id, 1).Count > 0 : plan?.LastStartedAt is not null;
-                    var problems = JobHealthRules.Problems(health, hasRun);
-                    if (problems.Count > 0)
-                    {
-                        lines.Add(new CheckResult(CheckStatus.Warn, "scheduled job", $"'{name}' (project {project.Key}): {string.Join(" and ", problems)}",
-                            id is not null
-                                ? $"Run 'autopilot schedule on {id} --project {project.Key}' to install the job again."
-                                : $"Run 'autopilot schedule set --project {project.Key} --at <time> --yes' (the same options as before) to install the jobs again."));
-                    }
-                }
-            }
-        }
-        catch (WorkspaceException)
-        {
-            // A workspace this build cannot open has its own doctor line.
-        }
-
-        return lines;
-    }
-
     /// <summary>The doctor lines: one failed line per job that starts another build or cannot start, one per failure marker, or one OK line.</summary>
     internal static async Task<IReadOnlyList<CheckResult>> DoctorLinesAsync(Workspace workspace, CliContext context, CancellationToken ct)
     {
@@ -114,7 +67,6 @@ internal static class ScheduledProgramChecks
             lines.Add(new CheckResult(CheckStatus.Ok, "scheduled jobs", $"{found.Count} job(s) start this version of Autopilot or a newer one"));
         }
 
-        lines.AddRange(await HealthLinesAsync(workspace, context, ct).ConfigureAwait(false));
         try
         {
             foreach (var project in new ProjectRegistry(workspace).List())
@@ -122,7 +74,7 @@ internal static class ScheduledProgramChecks
                 foreach (var (id, failure) in ScheduleFailureMarkers.ReadAll(workspace.Root, project.Key))
                 {
                     lines.Add(new CheckResult(CheckStatus.Fail, "scheduled run",
-                        $"schedule {id} of project {project.Key} could not start at {failure.At.ToLocalTime():yyyy-MM-dd HH:mm} (Autopilot {failure.Version}): {failure.Message}",
+                        $"{ScheduleFailureMarkers.DisplayName(id)} of project {project.Key} could not start at {failure.At.ToLocalTime():yyyy-MM-dd HH:mm} (Autopilot {failure.Version}): {failure.Message}",
                         "Fix the reason; the next successful scheduled run of the schedule clears this line."));
                 }
             }

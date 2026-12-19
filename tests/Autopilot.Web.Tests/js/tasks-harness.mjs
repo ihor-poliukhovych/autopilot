@@ -539,7 +539,9 @@ switch (scenario) {
     const before = lists();
     const run = tags(bar(), 'button').find(b => b.dataset.action === 'triage-again');
     const clicked = run.fire('click');
-    await settle(); await settle(); await settle();
+    // Wait for the queue to end (all three posted and the bar gone), not a fixed time: a loaded computer is slower than 60 ms.
+    for (let i = 0; i < 250 && !(queued.length === 3 && (bar().hidden === true || bar().attrs.hidden !== undefined)); i++) await settle();
+    await settle();
     result = { buttons, blue, say, queued, seen, maxActive, refused, listsAfter: lists() - before, barHidden: bar().hidden === true || bar().attrs.hidden !== undefined,
       pageText: view.textContent.includes('409'), triageCalls: calls.filter(c => c.endsWith('/triage')) };
     break;

@@ -18,17 +18,9 @@ public sealed class ScheduledProgramCliTests : IDisposable
         _temp.Dispose();
     }
 
-    internal sealed class FakeReadingScheduler : IScheduler, IJobCommandReader, IJobHealthReader
+    internal sealed class FakeReadingScheduler : IScheduler, IJobCommandReader
     {
         public Dictionary<string, ScheduledJob> Jobs { get; } = [];
-
-        /// <summary>The last result Task Scheduler would report; the working directory is the one the job was installed with.</summary>
-        public int? LastResult { get; set; }
-
-        public bool DropWorkingDirectory { get; set; }
-
-        public Task<JobHealth?> HealthOfAsync(string jobName, CancellationToken ct) =>
-            Task.FromResult(Jobs.TryGetValue(jobName, out var job) ? new JobHealth(DropWorkingDirectory ? null : job.WorkingDirectory, LastResult) : null);
 
         public string Description => "a fake scheduler";
 
@@ -89,26 +81,6 @@ public sealed class ScheduledProgramCliTests : IDisposable
     }
 
     [Fact]
-    public async Task Doctor_warns_about_a_job_without_a_working_directory_and_about_an_error_result_with_no_recorded_run()
-    {
-        using var repo = await AddScheduledProjectAsync();
-
-        // Installed from the CLI: the job carries the workspace folder and its last start is fine.
-        Assert.Equal(_temp.Combine("ws"), _scheduler.Jobs["Autopilot demo schedule hello"].WorkingDirectory);
-        var healthy = await RunAsync("doctor", "--skip-build", "--project", "demo");
-        Assert.DoesNotContain("no working directory", healthy.Out);
-        Assert.DoesNotContain("error code", healthy.Out);
-
-        _scheduler.DropWorkingDirectory = true;
-        _scheduler.LastResult = -2147024894;
-        var doctor = await RunAsync("doctor", "--skip-build", "--project", "demo");
-
-        Assert.Contains("it has no working directory", doctor.Out);
-        Assert.Contains("0x80070002", doctor.Out);
-        Assert.Contains("no run was recorded", doctor.Out);
-    }
-
-    [Fact]
     public async Task Doctor_says_nothing_about_jobs_of_a_workspace_without_schedules()
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/a.cs"] = "class A {}" });
@@ -137,6 +109,36 @@ public sealed class ScheduledProgramCliTests : IDisposable
         var doctor = await RunAsync("doctor", "--skip-build", "--project", "demo");
         Assert.Contains("scheduled run", doctor.Out);
         Assert.Contains("schedule hello of project demo could not start", doctor.Out);
+    }
+
+    [Fact]
+    public async Task The_night_jobs_that_cannot_open_the_workspace_leave_their_own_failure_file_and_doctor_shows_it()
+    {
+        using var repo = await AddScheduledProjectAsync();
+        var ws = _temp.Combine("ws");
+
+        Assert.NotEqual(0, (await RunAsync("pool", "run", "--scheduled", "--project", "elsewhere")).Exit);
+        Assert.NotEqual(0, (await RunAsync("pool", "run", "--resume-limit", "--project", "elsewhere")).Exit);
+        Assert.NotEqual(0, (await RunAsync("schedule", "catch-up", "--project", "elsewhere")).Exit);
+        Assert.NotEqual(0, (await RunAsync("kb", "keeper", "--trigger", "daily", "--project", "elsewhere")).Exit);
+        // A person's own run leaves nothing behind.
+        Assert.NotEqual(0, (await RunAsync("pool", "run", "--project", "other")).Exit);
+
+        Assert.Equal(["_catch-up", "_keeper", "_pool", "_resume"], ScheduleFailureMarkers.ReadAll(ws, "elsewhere").Keys);
+        Assert.Empty(ScheduleFailureMarkers.ReadAll(ws, "other"));
+        var pool = ScheduleFailureMarkers.Read(ws, "elsewhere", ScheduleFailureMarkers.PoolJob)!;
+        Assert.False(string.IsNullOrWhiteSpace(pool.Message));
+        Assert.False(string.IsNullOrWhiteSpace(pool.Version));
+
+        ScheduleFailureMarkers.Write(ws, "demo", ScheduleFailureMarkers.PoolJob, pool);
+        var doctor = await RunAsync("doctor", "--skip-build", "--project", "demo");
+        Assert.Contains("night pool run of project demo could not start", doctor.Out);
+
+        // The next run of the job that opens the workspace deletes its file.
+        ScheduleFailureMarkers.Write(ws, "demo", ScheduleFailureMarkers.CatchUpJob, pool);
+        await RunAsync("schedule", "catch-up", "--project", "demo");
+        Assert.Null(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.CatchUpJob));
+        Assert.NotNull(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.PoolJob));
     }
 
     [Fact]

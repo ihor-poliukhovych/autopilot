@@ -95,8 +95,9 @@ public static class KbCommand
         var run = new Command("keeper", "Run the knowledge keeper now: it reads the tasks merged since its last run and stores proposals. It skips when nothing was merged and stops when the pool's agent run budget is used up. It never writes knowledge base files.") { trigger };
         run.SetAction(async (parse, ct) =>
         {
-            var target = projectOption.Resolve(parse);
-            await RunKeeperAsync(target, context, parse.GetValue(trigger) ?? KbKeeperTriggers.Manual, ct).ConfigureAwait(false);
+            var triggerName = parse.GetValue(trigger) ?? KbKeeperTriggers.Manual;
+            var target = NightJobFailureFile.Open(projectOption, parse, Autopilot.Core.Scheduling.ScheduleFailureMarkers.KeeperJob, triggerName == "daily");
+            await RunKeeperAsync(target, context, triggerName, ct).ConfigureAwait(false);
             return ExitCodes.Ok;
         });
         return run;

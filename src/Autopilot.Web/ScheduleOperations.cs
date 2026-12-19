@@ -44,7 +44,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
 
     private PromptScheduleStore Store(ProjectScope scope) => new(scope.Workspace, scope.Project.Key);
 
-    private PromptScheduleJobs Jobs(ProjectScope scope) => new(Store(scope), Scheduler, scope.Project.Key, scope.ProgramCommandLine(), JobDefaults.WorkingDirectory(scope.Workspace));
+    private PromptScheduleJobs Jobs(ProjectScope scope) => new(Store(scope), Scheduler, scope.Project.Key, scope.ProgramCommandLine());
 
     private ClaudeAppImporter Importer(ProjectScope scope) => new(options.ClaudeTasksFolder ?? ClaudeAppImporter.DefaultTasksFolder(), scope.Project.RepositoryFolder);
 
@@ -102,7 +102,21 @@ public sealed class ScheduleOperations(WebUiOptions options)
             mcpServers = McpServerNames(scope),
             importable = importer.Pending(store).Count,
             claudeApp = ClaudeAppView(importer.Mirror(store, at)),
-            pool = pool is null ? null : new { name = "Pool run", when = pool.Plan.When, installed = pool.InstalledInOs, nextRun = pool.Next, lastStartedAt = pool.LastStartedAt, href = $"#/p/{scope.Project.Key}/pool" },
+            pool = pool is null ? null : new
+            {
+                name = "Pool run",
+                when = pool.Plan.When,
+                installed = pool.InstalledInOs,
+                nextRun = pool.Next,
+                lastStartedAt = pool.LastStartedAt,
+                href = $"#/p/{scope.Project.Key}/pool",
+                // ADR 0225: a night-plan job that could not open the workspace left a file; it counts while it is newer than the last recorded start.
+                failures = ScheduleFailureMarkers.ReadAll(scope.Workspace.Root, scope.Project.Key)
+                    .Where(f => ScheduleFailureMarkers.IsNightJob(f.Key) && (pool.LastStartedAt is not { } last || f.Value.At > last))
+                    .OrderByDescending(f => f.Value.At)
+                    .Select(f => new { job = ScheduleFailureMarkers.DisplayName(f.Key), at = f.Value.At, version = f.Value.Version, message = f.Value.Message })
+                    .ToList(),
+            },
             schedules = ordered.Select(r => r.View(false)).ToList(),
         };
     }

@@ -15,6 +15,27 @@ public static class ScheduleFailureMarkers
 {
     public const string Suffix = ".last-failure.json";
 
+    /// <summary>The ids of the night-plan jobs. They start with an underscore, which no prompt schedule id can (ADR 0225).</summary>
+    public const string PoolJob = "_pool";
+
+    public const string ResumeJob = "_resume";
+
+    public const string CatchUpJob = "_catch-up";
+
+    public const string KeeperJob = "_keeper";
+
+    /// <summary>The name a person reads for a marker's job id: the night-plan jobs by name, a prompt schedule by its id.</summary>
+    public static string DisplayName(string id) => id switch
+    {
+        PoolJob => "night pool run",
+        ResumeJob => "usage-limit resume start",
+        CatchUpJob => "night catch-up",
+        KeeperJob => "knowledge keeper",
+        _ => "schedule " + id,
+    };
+
+    public static bool IsNightJob(string id) => id.StartsWith('_');
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static string FolderFor(string workspaceRoot, string projectKey) => Path.Combine(workspaceRoot, "schedules", projectKey);
