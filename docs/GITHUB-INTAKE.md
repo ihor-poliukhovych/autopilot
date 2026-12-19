@@ -78,6 +78,11 @@ the task history says so. The task is closed either way: a GitHub failure never 
 - If `gh` is missing, fails or times out, the task history gets one line and the work goes on. When the comment was
   posted but the close failed, a later run only closes.
 - Without an `http(s)` link to the pull request nothing is written.
+- `closeOnMerge` also comments on the issue when the task's pull request is opened: `Work started: <PR link>.` (ADR 0213). Same
+  rules: fixed text, once per task, your `gh` sign-in, a failure is one history line. A `sync.writeBack.events.pull-request`
+  rule of your own replaces it.
+- A task whose triage failed (a usage limit included) is triaged again on the next intake run, and a task the intake queued
+  starts a pool run when none is alive and no person paused the pool (ADR 0204).
 
 ## Issue text is untrusted
 

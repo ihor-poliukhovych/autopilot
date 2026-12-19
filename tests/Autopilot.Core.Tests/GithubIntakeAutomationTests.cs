@@ -113,6 +113,33 @@ public sealed class GithubIntakeAutomationTests : IDisposable
     }
 
     [Fact]
+    public async Task A_triage_that_failed_is_run_again_by_the_next_run_and_counted_as_triaged()
+    {
+        _issues.Add(Issue(41));
+        var calls = 0;
+        GithubIntakeAutomation Flaky() => new(_tasks, new Reader(_issues), List, (id, _) =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                return Task.FromResult(false); // for example a stop at the usage limit
+            }
+
+            _triage[id] = "agent-ready";
+            return Task.FromResult(true);
+        }, new CountingAgentRunBudget(100), null, clock: _clock);
+
+        var first = await Flaky().RunAsync(On(), default);
+        var second = await Flaky().RunAsync(On(), default);
+
+        Assert.Equal(1, first.TriageFailed);
+        Assert.Empty(first.Triaged);
+        Assert.Equal(0, second.TriageFailed);
+        Assert.Single(second.Triaged);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
     public async Task The_agent_run_budget_stops_the_triage_and_leaves_the_rest_for_the_next_run()
     {
         _issues.AddRange([Issue(41), Issue(42), Issue(43)]);
