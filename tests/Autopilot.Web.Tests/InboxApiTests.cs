@@ -39,6 +39,30 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task A_failure_file_of_a_scheduled_job_is_one_item_naming_job_time_version_and_reason_until_it_is_cleared()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var at = new DateTimeOffset(2026, 12, 1, 4, 0, 0, TimeSpan.Zero);
+        Autopilot.Core.Scheduling.ScheduleFailureMarkers.Write(ui.Workspace.Root, "demo", Autopilot.Core.Scheduling.ScheduleFailureMarkers.PoolJob,
+            new Autopilot.Core.Scheduling.ScheduleFailure(at, "1.0.0", "older than the workspace database"));
+
+        var (_, items) = await ui.GetAsync(Inbox);
+
+        var item = Assert.Single(items.EnumerateArray());
+        Assert.Equal("schedule", item.GetProperty("kind").GetString());
+        Assert.Contains("night pool run", item.GetProperty("title").GetString());
+        var detail = item.GetProperty("parkReason").GetString()!;
+        Assert.Contains("1.0.0", detail);
+        Assert.Contains("older than the workspace database", detail);
+        Assert.Contains(at.ToLocalTime().ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture), detail);
+
+        Autopilot.Core.Scheduling.ScheduleFailureMarkers.Clear(ui.Workspace.Root, "demo", Autopilot.Core.Scheduling.ScheduleFailureMarkers.PoolJob);
+        var (_, cleared) = await ui.GetAsync(Inbox);
+        Assert.Empty(cleared.EnumerateArray());
+    }
+
+    [Fact]
     public async Task A_pause_a_person_set_is_not_in_the_inbox()
     {
         await using var ui = new UiFixture();

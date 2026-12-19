@@ -43,6 +43,36 @@ push to main costs a build and the fast tests on top of the pull request checks;
 replaced, only unlisted. The workflow cannot be tried by a pull request (it does not run on `pull_request`); its first
 real run is the first push to main after the merge.
 
+Amended (when to bump): which number goes up.
+
+- **Major** (`vX+1.0.0`) when updating asks something of the user: a command, flag, setting or API route is removed or
+  renamed without a fallback that still works; the workspace or settings format changes without an automatic
+  migration; a default changes so that an existing project behaves differently in a way the user must act on. Such a
+  change is marked `!` and `BREAKING CHANGE:` in its commit (CONTRIBUTING.md), and the major tag is pushed before or
+  with the first release that contains it.
+- **Minor** (`vX.Y+1.0`) for a set of new user-visible abilities: `feat` commits that together change what a user can
+  do (a new command, page, pipeline step or integration), not one small option. The maintainer's agent proposes it
+  with the list of `feat` commits since the last minor; the owner agrees, runs `autopilot eval` and commits the report
+  (`docs/eval-results/<version>.md`); then the tag is pushed.
+- **Patch**: everything else, published by the push to main as above. A fix, a refactoring and documentation stay
+  patch.
+
+Other people run Autopilot with their own workspace (`autopilot.db`, settings, project files) and update from NuGet.org
+at any time, possibly skipping versions. So every release must open a workspace left by any earlier release:
+
+- A workspace database migration runs on its own at start, forward only, and never needs a person. A released
+  migration is never edited, renumbered or removed; a fix is a new migration.
+- An additive migration (a new table, a new nullable or defaulted column, a new index) may ship in a patch.
+- A destructive one (drop or rename of a table or column, a type change, a rewrite of stored data) goes in two steps:
+  first a release adds the new shape, writes both and reads the new one with a fallback to the old; the old shape is
+  removed only in a later minor at the earliest. Dropping data a user may still need is a major.
+- Settings (`autopilot.json` and the workspace settings): a new key is optional with a default; a renamed key keeps
+  reading the old name for at least one minor; a key is removed only in a major.
+- A migration comes with a test that opens a database at the previous released version and migrates it.
+- After a migration an older build refuses the database (it is newer than the build), so a rollback of the tool also
+  needs the database copy from before the migration. The release notes of a release with a migration say so.
+
+
 ## Alternatives considered
 
 Keep the tag by hand (ADR 0196): the lag stays. Build the version from a counter or the commit count: breaks the

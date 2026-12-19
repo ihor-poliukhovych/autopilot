@@ -228,7 +228,9 @@ public static class BackendCommands
                 throw new UsageException("--limit must be greater than 0.");
             }
 
-            var target = options.Resolve(parse);
+            // ADR 0225: a run the scheduler starts leaves a failure file when it cannot open the workspace, each start under its own name.
+            var resume = parse.GetValue(extra.ResumeLimit);
+            var target = NightJobFailureFile.Open(options, parse, resume ? ScheduleFailureMarkers.ResumeJob : ScheduleFailureMarkers.PoolJob, parse.GetValue(extra.Scheduled) || resume);
             target.RequireRegistered();
             return await PoolUnattendedCommands.RunPoolAsync(target, runContext, extra, max, parse.GetValue(extra.Unattended), parse.GetValue(extra.Until),
                 parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), parse.GetValue(extra.LinkTasks), parse.GetValue(extra.StartedBy), ct).ConfigureAwait(false);
@@ -419,7 +421,8 @@ public static class BackendCommands
         var catchUp = new Command("catch-up", "Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed.");
         catchUp.SetAction(async (parse, ct) =>
         {
-            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            // The catch-up job is only started by the scheduler, so it always leaves a failure file (ADR 0225).
+            var (project, workspace) = NightJobFailureFile.Open(options, parse, ScheduleFailureMarkers.CatchUpJob, true).RequireRegistered();
             var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
             var missed = await service.MissedAsync(ct).ConfigureAwait(false);
             if (missed is null)
