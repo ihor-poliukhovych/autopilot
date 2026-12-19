@@ -216,6 +216,7 @@ in its Context.
 | [0214](0214-the-stayhuman-default-depends-on-autopilot-mode-and-a-not-run-review-is-retried.md) | The stayHuman default depends on Autopilot mode, and a not-run review is retried | accepted | 2026-12-17 |
 | [0209](0209-the-same-unrecognised-runner-error-in-two-tasks-within-an-hour-pauses-the-pool.md) | The same unrecognised runner error in two tasks within an hour pauses the pool | accepted | 2026-12-17 |
 | [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
+| [0219](0219-windows-jobs-are-installed-from-an-xml-definition-with-a-working-directory.md) | Windows jobs are installed from an XML definition with a working directory | accepted | 2026-12-18 |
 | [0220](0220-url-arguments-are-allowed-by-host-and-task-add-titles-may-contain-colons.md) | URL arguments are allowed by host, and task add titles may contain colons | accepted | 2026-12-18 |
 | [0221](0221-an-agent-may-read-its-own-sessions-tool-results-folder.md) | An agent may read its own session's tool-results folder | accepted | 2026-12-18 |
 | [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |

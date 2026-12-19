@@ -10,6 +10,40 @@ public interface IJobCommandReader
     Task<string?> CommandOfAsync(string jobName, CancellationToken ct);
 }
 
+/// <summary>What the scheduler says about a job besides its command: the folder it starts in and the result of its last start (ADR 0219).</summary>
+public sealed record JobHealth(string? WorkingDirectory, int? LastResult);
+
+/// <summary>A scheduler that can say how a job is set up and how its last start ended. Windows can; cron cannot.</summary>
+public interface IJobHealthReader
+{
+    /// <summary>Null when there is no such job or the scheduler cannot tell.</summary>
+    Task<JobHealth?> HealthOfAsync(string jobName, CancellationToken ct);
+}
+
+/// <summary>The problems <c>doctor</c> names for a job (ADR 0219). A job is fine when this returns nothing.</summary>
+public static class JobHealthRules
+{
+    // Task Scheduler's own states in "Last Result": 0 success, 0x41300 ready, 0x41301 running, 0x41303 not run yet, 0x41306 stopped by a person.
+    private static readonly HashSet<int> NotAnError = [0, 0x41300, 0x41301, 0x41303, 0x41306];
+
+    public static IReadOnlyList<string> Problems(JobHealth health, bool hasRecordedRun)
+    {
+        ArgumentNullException.ThrowIfNull(health);
+        var problems = new List<string>();
+        if (string.IsNullOrWhiteSpace(health.WorkingDirectory))
+        {
+            problems.Add("it has no working directory");
+        }
+
+        if (health.LastResult is { } code && !NotAnError.Contains(code) && !hasRecordedRun)
+        {
+            problems.Add($"its last start ended with error code 0x{code:X8} ({code}) and no run was recorded");
+        }
+
+        return problems;
+    }
+}
+
 public enum ScheduledProgramState
 {
     /// <summary>Runs the same version as the install it is compared with, or a newer one.</summary>
