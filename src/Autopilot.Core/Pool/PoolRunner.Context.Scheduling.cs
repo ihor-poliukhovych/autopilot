@@ -318,7 +318,7 @@ public sealed partial class PoolRunner
                         // Task 804: so do the tasks that wait for a task of another release; only that release's run can merge it.
                         var waitingForRelease = Waiters(pending.Where(p => infos.TryGetValue(p, out var known) && known.DependsOn.Any(QueuedForOtherRelease)).ToHashSet(StringComparer.Ordinal));
                         var waitingForMerge = Waiters(mergeWaits);
-                        bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForMerge.Contains(p) ||waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
+                        bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForMerge.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
                         var limitReached = limit is { } m && tried >= m;
 
                         // Unattended, a run with nothing else to do waits for the master's decision window, as for a slot: the
@@ -361,6 +361,7 @@ public sealed partial class PoolRunner
                         openSignals.Enqueue((signal, 0));
                     }
 
+                    await ConflictCheckAsync().ConfigureAwait(false);
                     ActOnSignals();
                     await StopByPersonAsync().ConfigureAwait(false);
                     await StopGoneRunningAsync().ConfigureAwait(false);
