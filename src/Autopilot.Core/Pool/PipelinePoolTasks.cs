@@ -34,6 +34,45 @@ public sealed class PipelinePoolTasks(
         return item is null || item.Finished || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
     }
 
+    public async Task<string?> PublishedBranchAsync(string workItemId, CancellationToken ct)
+    {
+        foreach (var name in NamingTemplates.TaskBranchNames(config, workItemId))
+        {
+            if (await git.BranchExistsAsync(name, ct).ConfigureAwait(false))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
+    public async Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct)
+    {
+        var targets = new List<string> { "refs/heads/" + config.BaseBranch, $"refs/remotes/{config.Remote}/{config.BaseBranch}" };
+        if (integration is { Enabled: true } && integration.Info() is { Branch: { Length: > 0 } integrationBranch })
+        {
+            targets.Add("refs/heads/" + integrationBranch);
+        }
+
+        foreach (var target in targets)
+        {
+            try
+            {
+                if (await git.IsAncestorAsync("refs/heads/" + branch, target, ct).ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // A branch or remote that does not exist cannot contain the task.
+            }
+        }
+
+        return false;
+    }
+
     public async Task<bool> IsPersonAsync(string workItemId, CancellationToken ct)
     {
         var item = await items.GetAsync(workItemId, ct).ConfigureAwait(false);
