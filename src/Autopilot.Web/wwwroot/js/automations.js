@@ -159,7 +159,9 @@ export async function render({ view, key }) {
       h('td', {}, p.when),
       h('td', { class: 'mono' }, p.nextRun ? whenShort(p.nextRun) : '—'),
       h('td', {}, h('span', { class: 'sub' }, p.lastStartedAt ? `started ${whenShort(p.lastStartedAt)}` : 'not started yet')),
-      h('td', {}, ''),
+      // ADR 0225: a night job that could not open the workspace left a failure file newer than the last start; show it as failed with its reason.
+      h('td', {}, (p.failures || []).map(f => h('div', { class: 'sub auto-summary pool-failed', role: 'status' },
+        h('span', { class: 'chip bad' }, 'failed'), ` ${f.job} ${whenShort(f.at)} (Autopilot ${f.version}): ${firstLine(f.message, 240)}`))),
       h('td', {}, h('span', { class: 'chip' + (p.installed ? ' ok' : '') }, p.installed ? 'in the scheduler' : 'not installed')));
   }
 

@@ -122,7 +122,7 @@ internal static class ScheduledProgramChecks
                 foreach (var (id, failure) in ScheduleFailureMarkers.ReadAll(workspace.Root, project.Key))
                 {
                     lines.Add(new CheckResult(CheckStatus.Fail, "scheduled run",
-                        $"schedule {id} of project {project.Key} could not start at {failure.At.ToLocalTime():yyyy-MM-dd HH:mm} (Autopilot {failure.Version}): {failure.Message}",
+                        $"{ScheduleFailureMarkers.DisplayName(id)} of project {project.Key} could not start at {failure.At.ToLocalTime():yyyy-MM-dd HH:mm} (Autopilot {failure.Version}): {failure.Message}",
                         "Fix the reason; the next successful scheduled run of the schedule clears this line."));
                 }
             }
