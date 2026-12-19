@@ -114,6 +114,9 @@ Users keep their own workspaces and may skip versions, so every release opens a 
   the old one in a later minor at the earliest; dropping data a user may need is a major.
 - A new setting is optional with a default; a renamed one keeps reading the old name for at least one minor.
 - Each migration has a test that migrates a database of the previous released version.
+- Testing rule: never assert the current migration or schema number as a literal (`Assert.Equal(44, Ws.LatestVersion)`).
+  Compare with `LatestVersion` or the highest migration in the list; a lower bound (`>=`) is fine. A new migration then
+  changes no existing assertion.
 
 ## Nightly tests
 
