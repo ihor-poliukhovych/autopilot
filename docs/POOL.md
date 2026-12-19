@@ -34,7 +34,7 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
 | `master.maxDecisions`, `master.decisionWindowHours` | The master makes at most `maxDecisions` decisions (default 100) in any `decisionWindowHours` (default 6, 1 to 168), a sliding window kept across runs. Only a real decision counts. At the limit a task is not parked: it stays queued, shows "waits for the pool master's decision window" in the Pool group, and goes on when the window has room; an unattended run with nothing else to do waits for it, never past `--until` (ADR 0045). The old key `maxDecisionsPerRun` still counts as the limit while a file has it. |
 | `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
-| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default in Autopilot mode: `["secrets", "paid"]`; with the mode off the default is all six (`secrets`, `stored-data`, `contracts`, `paid`, `settings`, `rules`). A list you write is used exactly as written in both modes. The effective list is shown in Settings and by `GET /api/autopilot-mode`; `autopilot doctor` warns when it covers more than secrets and paid in Autopilot mode (ADR 0214). |
+| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "stored-data", "contracts", "paid", "settings", "rules"]`; a list you write is used exactly as written. |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. The Pool card links to them in the Inbox ("N signals in the Inbox"). |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. `steps` is a table of rows by failure kind (`network`, `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`), each with `retries` (0 to 3) or `waitMinutes`; a kind without a row uses `retries` and `pauseMinutes`, except `goalCheck`, which defaults to 0 retries because the goal check already loops within its caps (D-072). `helperFailure` (a master or triage run without an answer, default 2 retries) and `transientLock` (a file in use by another process or a git lock, default 2 retries) are tried again after 30 s, 2 min (and 10 min), plus jitter, without using the task's retries; `helperFailure`'s `waitMinutes` is the pause when every try failed, and `maxHelperPauses` (default 3) caps those pauses in a row per task before the task is parked for the re-check (ADR 0037). |
@@ -355,6 +355,17 @@ the next run continues from the work saved so far"). Before a task starts, the p
 the dead run left for it: edits the agent had not committed are committed on the task branch, the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
+
+## A published task whose pull request conflicts with main (ADR 0227)
+
+The GitHub intake schedule run does the same look once per run, and when it puts a task back, the auto-start of ADR 0204
+starts a pool run if none is alive. While a pool run is alive, every ten minutes it reads the pull requests with one `gh pr list` call (read only). A
+published task (its last run passed the gate, and it is not queued, running or parked) whose open pull request GitHub
+reports as `CONFLICTING` is put back in the pool and rebuilt on the current main. `MERGEABLE`, `UNKNOWN` or no state
+leaves it alone. The put-back is stored with the main head it was made for (table `pool_conflict_requeues`), so a task
+is queued once per main head. The Inbox shows one signal line (`pr-conflict`) naming the conflicting pull request while
+the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
+the only GitHub write is the usual publish of the rebuilt task's new pull request.
 
 ## Started tasks go first (ADR 0075)
 

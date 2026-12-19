@@ -188,7 +188,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0190](0190-a-pool-run-owns-its-agent-and-gate-processes.md) | A pool run owns its agent and gate processes and ends them when it stops | accepted | 2026-12-16 |
 | [0176](0176-a-test-command-scoped-by-the-diff-is-not-cached-as-a-base-and-its-counts-are-not-compared.md) | A test command scoped by the diff is not cached as a base and its counts are not compared | superseded by 0185 | 2026-12-14 |
 | [0185](0185-a-test-command-scoped-by-the-diff-is-compared-in-the-projects-both-runs-tested.md) | A test command scoped by the diff is compared in the projects both runs tested | accepted | 2026-12-15 |
-| [0188](0188-the-stayhuman-default-is-every-category-triage-reserves.md) | The stayHuman default is every category triage reserves | superseded by 0214 | 2026-12-15 |
+| [0188](0188-the-stayhuman-default-is-every-category-triage-reserves.md) | The stayHuman default is every category triage reserves | accepted | 2026-12-15 |
 | [0189](0189-a-test-that-passes-only-on-a-rerun-is-a-warning-and-a-repeat-files-one-fix-task.md) | A test that passes only on a rerun is a warning, and a repeat files one fix task | accepted | 2026-12-15 |
 | [0175](0175-the-azure-devops-intake-is-a-built-in-automation.md) | The Azure DevOps intake is a built-in automation | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
@@ -213,13 +213,10 @@ Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 001
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
-| [0214](0214-the-stayhuman-default-depends-on-autopilot-mode-and-a-not-run-review-is-retried.md) | The stayHuman default depends on Autopilot mode, and a not-run review is retried | accepted | 2026-12-17 |
 | [0209](0209-the-same-unrecognised-runner-error-in-two-tasks-within-an-hour-pauses-the-pool.md) | The same unrecognised runner error in two tasks within an hour pauses the pool | accepted | 2026-12-17 |
 | [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
-| [0219](0219-windows-jobs-are-installed-from-an-xml-definition-with-a-working-directory.md) | Windows jobs are installed from an XML definition with a working directory | accepted | 2026-12-18 |
 | [0220](0220-url-arguments-are-allowed-by-host-and-task-add-titles-may-contain-colons.md) | URL arguments are allowed by host, and task add titles may contain colons | accepted | 2026-12-18 |
 | [0221](0221-an-agent-may-read-its-own-sessions-tool-results-folder.md) | An agent may read its own session's tool-results folder | accepted | 2026-12-18 |
 | [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |
-| [0226](0226-a-persons-answer-lifts-the-masters-security-deferral.md) | A person's answer lifts the master's security deferral | accepted | 2026-12-18 |
+| [0227](0227-a-published-task-whose-pull-request-conflicts-with-main-is-put-back-in-the-pool.md) | A published task whose pull request conflicts with main is put back in the pool | accepted | 2026-12-18 |
 | [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |
-| [0208](0208-an-answer-cannot-allow-a-change-on-a-blocked-path-and-a-finding-there-goes-to-a-person.md) | An answer cannot allow a change on a blocked path, and a finding there goes to a person | accepted | 2026-12-18 |
