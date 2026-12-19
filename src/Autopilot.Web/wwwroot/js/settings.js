@@ -245,6 +245,8 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       h('ul', {}, ...changes.map(c => h('li', { 'data-changed': c.path }, h('b', {}, c.label), `: ${c.old} → ${c.new}`)))));
   }
 
+  let publisherBox = null; // the publisher card of the open Tasks section, re-read after a save (task 1134)
+
   async function saveSection(id, result) {
     clear(result);
     if (id === 'pool') return savePool(result);
@@ -265,6 +267,7 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
       toast(`Saved ${sectionById(id).title}.`);
       paintBar();
       await loadChecklist();
+      if (id === 'tasks' && publisherBox?.refresh) await publisherBox.refresh();
     } catch (e) {
       result.append(h('div', { class: 'banner bad' }, h('b', {}, 'Not saved. '), ...(e.problems || [e.message]).map(p => h('div', {}, p))));
     }
@@ -488,7 +491,10 @@ export async function render({ view, key, rest = [], refreshState, onChecklist =
           connectAzureDevOps(draft, { onSourceChange: () => open(id) })));
       }
     }
-    if (id === 'tasks') body.append(publisherCard(draft, () => model.saved().publisher, `${base(key)}/publisher/github-check`, base(key)));
+    if (id === 'tasks') {
+      publisherBox = publisherCard(draft, () => model.saved().publisher, `${base(key)}/publisher/github-check`, base(key));
+      body.append(publisherBox);
+    }
     for (const stepId of s.steps) body.append(stepCard(STEPS.find(d => d.id === stepId), id));
     if (id === 'tasks' && draft.taskSource !== 'local') body.append(importPanel(key));
     if (id === 'tasks' && draft.taskSource === 'azure-devops') body.append(adoIntakePanel({ url: `${base(key)}/intake-ado` }));

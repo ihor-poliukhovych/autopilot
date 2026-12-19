@@ -356,6 +356,17 @@ the dead run left for it: edits the agent had not committed are committed on the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
 
+## A published task whose pull request conflicts with main (ADR 0227)
+
+The GitHub intake schedule run does the same look once per run, and when it puts a task back, the auto-start of ADR 0204
+starts a pool run if none is alive. While a pool run is alive, every ten minutes it reads the pull requests with one `gh pr list` call (read only). A
+published task (its last run passed the gate, and it is not queued, running or parked) whose open pull request GitHub
+reports as `CONFLICTING` is put back in the pool and rebuilt on the current main. `MERGEABLE`, `UNKNOWN` or no state
+leaves it alone. The put-back is stored with the main head it was made for (table `pool_conflict_requeues`), so a task
+is queued once per main head. The Inbox shows one signal line (`pr-conflict`) naming the conflicting pull request while
+the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
+the only GitHub write is the usual publish of the rebuilt task's new pull request.
+
 ## Started tasks go first (ADR 0075)
 
 When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list

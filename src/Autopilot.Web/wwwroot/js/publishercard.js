@@ -109,6 +109,8 @@ export function publisherCard(draft, savedType, checkUrl = null, base = null) {
 
   paint();
   readStatus();
+  // Settings calls this after a save: the saved type changed, so the status (and the publish offer) is read again.
+  box.refresh = readStatus;
   if (savedType() === GITHUB && (draft.publisher ?? GITHUB) === GITHUB) runChecks();
   return box;
 }
