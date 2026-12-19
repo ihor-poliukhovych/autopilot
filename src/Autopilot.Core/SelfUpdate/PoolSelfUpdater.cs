@@ -147,6 +147,8 @@ public sealed class SelfUpdateStore(string workspaceRoot, WorkspaceSettings? set
 
     public string Folder => Path.Combine(workspaceRoot, "self-update");
 
+    public string WorkspaceRoot => workspaceRoot;
+
     public string LogPath => Path.Combine(Folder, "self-update.log");
 
     private string StatePath => Path.Combine(Folder, "state.json");
@@ -330,6 +332,13 @@ public sealed class PoolSelfUpdater(ISelfUpdateHost host, SelfUpdateStore store,
         {
             var text = $"Self-update to {target} failed after a database migration ran, so the old build {options.CurrentSha} cannot start again (it would not open the database). "
                 + $"The pool is stopped and paused. Look at {store.LogPath}, fix or start a newer build by hand, then run 'autopilot pool self-update --clear'.";
+            var dbPath = Path.Combine(store.WorkspaceRoot, Workspace.Workspace.DatabaseFileName);
+            var backup = Workspace.Workspace.Backups(dbPath).FirstOrDefault(b => b.From == host.CurrentMigrationVersion);
+            if (backup.Path is not null)
+            {
+                text += $" To start the old build again, stop Autopilot and copy {backup.Path} over {dbPath} (data written since the migration is lost); nothing is restored automatically.";
+            }
+
             store.SetAlert(text);
             store.Write(state with { Phase = SelfUpdatePhase.Blocked, LastFailedSha = target });
             return new SelfUpdateOutcome(SelfUpdateResult.MigrationBlocked, text);
