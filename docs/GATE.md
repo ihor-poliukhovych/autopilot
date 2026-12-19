@@ -139,7 +139,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 
 | Rule | Fails when | High risk |
 |---|---|---|
-| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files, documentation (`gate.docPaths`) and the task's own design mockup do not count (ADR 0136); the message lists the counted files | |
+| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files, documentation (`gate.docPaths`), generated files (`gate.generatedPaths`, default EF Core migration designers `**/Migrations/*.Designer.cs` and snapshots `**/Migrations/*ModelSnapshot.cs`; ADR 0228) and the task's own design mockup do not count (ADR 0136); generated files still count for `riskPaths` and are shown on their own line in the gate facts; the message lists the counted files | |
 | `scope.source-lines` | added + removed lines outside tests, documentation (`gate.docPaths`) and the task's own design mockup above `gate.maxSourceLinesChanged` (150); test lines have no limit; the message lists each counted file with its lines (ADR 0136). `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
 | `generated.regenerate` | a `commands.regenerate` command failed; the message names it | |
 | `scope.binary` | a binary file changed | yes |
