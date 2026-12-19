@@ -23,7 +23,10 @@ public static class TaskSignalKinds
     /// <summary>More than half of the task's run or hour budget is used and no gate has passed.</summary>
     public const string BudgetHalf = "budget-half";
 
-    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf];
+    /// <summary>The open pull request of a published task conflicts with main and the task waits for a rebuild (ADR 0227).</summary>
+    public const string PrConflict = "pr-conflict";
+
+    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict];
 
     /// <summary>
     /// The verdict of a kind. Only a repeated finding on an unchanged head is a problem, which the pool master acts on:
@@ -38,6 +41,7 @@ public static class TaskSignalKinds
         GateWithoutApprove => "the gate started without an approve of the reviewer",
         NoCommit => "no new commit for hours",
         BudgetHalf => "more than half of the budget is used and no gate passed",
+        PrConflict => "its pull request conflicts with main, waiting for a rebuild",
         _ => kind,
     };
 }

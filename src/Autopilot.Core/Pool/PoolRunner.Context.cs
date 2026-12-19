@@ -60,6 +60,7 @@ public sealed partial class PoolRunner
         private IReadOnlyList<string> recovered = null!;
         private Heartbeat beat = null!;
         private PoolSelfCheck? selfCheck;
+        private DateTimeOffset nextConflictCheckAt;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
         private List<string> pending = null!;
@@ -578,6 +579,24 @@ public sealed partial class PoolRunner
                 {
                     events.Append(runId, runEvent, clock.GetUtcNow(), taskId, detail);
                 }
+            }
+        }
+
+        async Task ConflictCheckAsync()
+        {
+            if (_options.ConflictCheck is not { } check || clock.GetUtcNow() < nextConflictCheckAt)
+            {
+                return;
+            }
+
+            nextConflictCheckAt = clock.GetUtcNow() + _options.ConflictCheckInterval;
+            try
+            {
+                await check(runId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Putting a conflicting task back is a courtesy: a gh or database error must not stop the run.
             }
         }
 
