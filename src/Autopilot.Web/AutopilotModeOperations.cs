@@ -17,18 +17,28 @@ public sealed class AutopilotModeOperations(WebUiOptions options)
     {
         var stored = new WorkspaceSettings(options.Workspace).AutopilotModeValue();
         var configs = Projects().Select(TryRead).OfType<Autopilot.Core.Config.AutopilotConfig>().ToList();
-        var stayHuman = configs.SelectMany(c => c.Pool.Master.StayHuman).Distinct(StringComparer.Ordinal).ToList();
+        // Until the switch is used, a project that still has the old key true keeps the mode on (its pool reads it).
+        var (enabled, source) = stored is { } on
+            ? (on, PoolSettingSources.Workspace)
+            : configs.Any(c => c.Pool.Master.AnswerHumanQuestions)
+                ? (true, PoolSettingSources.Project)
+                : (false, PoolSettingSources.Workspace);
+        // The list that applies in the current mode, for every project together.
+        var stayHuman = configs
+            .SelectMany(c => Autopilot.Core.Config.PoolCategories.EffectiveStayHuman(c.Pool.Master, enabled))
+            .Distinct(StringComparer.Ordinal).ToList();
         if (configs.Count == 0)
         {
-            stayHuman = [.. Autopilot.Core.Config.PoolCategories.DefaultStayHuman];
+            stayHuman = [.. (enabled ? Autopilot.Core.Config.PoolCategories.AutopilotStayHuman : Autopilot.Core.Config.PoolCategories.DefaultStayHuman)];
         }
 
-        // Until the switch is used, a project that still has the old key true keeps the mode on (its pool reads it).
-        return stored is { } on
-            ? new AutopilotModeView(on, PoolSettingSources.Workspace, stayHuman)
-            : configs.Any(c => c.Pool.Master.AnswerHumanQuestions)
-                ? new AutopilotModeView(true, PoolSettingSources.Project, stayHuman)
-                : new AutopilotModeView(false, PoolSettingSources.Workspace, stayHuman);
+        // The list that applies once the mode is on: the switch-on confirmation shows this one.
+        var whenOn = configs.Count == 0
+            ? [.. Autopilot.Core.Config.PoolCategories.AutopilotStayHuman]
+            : configs.SelectMany(c => Autopilot.Core.Config.PoolCategories.EffectiveStayHuman(c.Pool.Master, true))
+                .Distinct(StringComparer.Ordinal).ToList();
+
+        return new AutopilotModeView(enabled, source, stayHuman, whenOn);
     }
 
     /// <summary>

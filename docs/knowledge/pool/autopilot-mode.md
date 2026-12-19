@@ -12,7 +12,7 @@ roles: [triage, implementer, reviewer]
 The pool master can also review the questions of tasks outside the pool, on a click: see [master-review-outside-pool.md](master-review-outside-pool.md).
 
 When it is on, the pool master answers the questions that normally wait for a person, so tasks keep moving.
-The categories in `pool.master.stayHuman` (default: secrets, stored-data, contracts, paid, settings, rules; ADR 0188) still wait for a person, and merging into
+The categories in `pool.master.stayHuman` still wait for a person. The effective list is the project's own list when it sets one; otherwise secrets and paid in Autopilot mode (all six categories with the mode off; ADR 0214, which supersedes 0188). It is shown in Settings and by `GET /api/autopilot-mode`, and `autopilot doctor` warns when it covers more than secrets and paid. A master review that ended `not-run` (usage limit, runner down) is not a review: the question is reviewed again after the limit's reset time (30 minutes for another failure). Merging into
 main stays with a person.
 
 ## Where it is set

@@ -41,18 +41,19 @@ public static class PoolSettingsResolver
     public static EffectivePoolSettings Resolve(PoolConfig project, PoolOverride? pool, bool? workspaceAutopilotMode = null)
     {
         ArgumentNullException.ThrowIfNull(project);
+        var answer = workspaceAutopilotMode is { } mode
+            ? new EffectiveSetting<bool>(mode, PoolSettingSources.Workspace)
+            : new EffectiveSetting<bool>(project.Master.AnswerHumanQuestions, PoolSettingSources.Project);
         return new EffectivePoolSettings(
             Pick(pool?.Unattended, project.Unattended),
             Pick(pool?.Concurrency, project.Concurrency),
             Pick(pool?.MasterEnabled, project.Master.Enabled),
             Pick(pool?.BudgetStopPercent, project.Budget.StopAtUsagePercent),
             Pick(pool?.IntegrationEnabled, project.Integration.Enabled),
-            workspaceAutopilotMode is { } mode
-                ? new EffectiveSetting<bool>(mode, PoolSettingSources.Workspace)
-                : new EffectiveSetting<bool>(project.Master.AnswerHumanQuestions, PoolSettingSources.Project),
+            answer,
             pool?.StayHuman is { } stay
                 ? new EffectiveSetting<IReadOnlyList<string>>(stay, PoolSettingSources.Pool)
-                : new EffectiveSetting<IReadOnlyList<string>>(project.Master.StayHuman, PoolSettingSources.Project));
+                : new EffectiveSetting<IReadOnlyList<string>>(PoolCategories.EffectiveStayHuman(project.Master, answer.Value), PoolSettingSources.Project));
     }
 
     private static EffectiveSetting<T> Pick<T>(T? pool, T project) where T : struct =>

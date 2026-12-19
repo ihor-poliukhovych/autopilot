@@ -188,7 +188,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0190](0190-a-pool-run-owns-its-agent-and-gate-processes.md) | A pool run owns its agent and gate processes and ends them when it stops | accepted | 2026-12-16 |
 | [0176](0176-a-test-command-scoped-by-the-diff-is-not-cached-as-a-base-and-its-counts-are-not-compared.md) | A test command scoped by the diff is not cached as a base and its counts are not compared | superseded by 0185 | 2026-12-14 |
 | [0185](0185-a-test-command-scoped-by-the-diff-is-compared-in-the-projects-both-runs-tested.md) | A test command scoped by the diff is compared in the projects both runs tested | accepted | 2026-12-15 |
-| [0188](0188-the-stayhuman-default-is-every-category-triage-reserves.md) | The stayHuman default is every category triage reserves | accepted | 2026-12-15 |
+| [0188](0188-the-stayhuman-default-is-every-category-triage-reserves.md) | The stayHuman default is every category triage reserves | superseded by 0214 | 2026-12-15 |
 | [0189](0189-a-test-that-passes-only-on-a-rerun-is-a-warning-and-a-repeat-files-one-fix-task.md) | A test that passes only on a rerun is a warning, and a repeat files one fix task | accepted | 2026-12-15 |
 | [0175](0175-the-azure-devops-intake-is-a-built-in-automation.md) | The Azure DevOps intake is a built-in automation | accepted | 2026-12-13 |
 | [0157](0157-a-project-can-open-a-normal-pull-request-instead-of-a-draft.md) | A project can open a normal pull request instead of a draft | accepted | 2026-12-12 |
@@ -213,6 +213,7 @@ Numbers of records converted from `DECISIONS.md`: D-001 to D-011 are 0001 to 001
 are 0015 to 0028, because 0012 to 0014 were taken by new records. Each converted record names its D number
 in its Context.
 | [0207](0207-in-autopilot-mode-the-master-reviews-questions-on-arrival-and-defers-only-by-rule.md) | In Autopilot mode the master reviews questions on arrival and defers only by rule | accepted | 2026-12-17 |
+| [0214](0214-the-stayhuman-default-depends-on-autopilot-mode-and-a-not-run-review-is-retried.md) | The stayHuman default depends on Autopilot mode, and a not-run review is retried | accepted | 2026-12-17 |
 | [0209](0209-the-same-unrecognised-runner-error-in-two-tasks-within-an-hour-pauses-the-pool.md) | The same unrecognised runner error in two tasks within an hour pauses the pool | accepted | 2026-12-17 |
 | [0216](0216-a-new-worktree-is-built-once-before-the-agent-and-a-stall-never-blocks-a-file-write.md) | A new worktree is built once before the agent, and a stall never blocks a file write | accepted | 2026-12-18 |
 | [0220](0220-url-arguments-are-allowed-by-host-and-task-add-titles-may-contain-colons.md) | URL arguments are allowed by host, and task add titles may contain colons | accepted | 2026-12-18 |

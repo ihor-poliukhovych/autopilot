@@ -74,6 +74,22 @@ public sealed class DoctorHomeFolderTests : IDisposable
     }
 
     [Fact]
+    public void Doctor_warns_about_a_stay_human_list_wider_than_secrets_and_paid_only_in_Autopilot_mode()
+    {
+        var unset = ConfigLoader.Parse("{}");
+        var wide = ConfigLoader.Parse("""{ "pool": { "master": { "stayHuman": ["secrets", "rules"] } } }""");
+        var narrow = ConfigLoader.Parse("""{ "pool": { "master": { "stayHuman": ["paid"] } } }""");
+
+        Assert.Null(DoctorCommand.StayHumanCheck(unset, true));
+        Assert.Null(DoctorCommand.StayHumanCheck(narrow, true));
+        Assert.Null(DoctorCommand.StayHumanCheck(wide, false));
+        Assert.Null(DoctorCommand.StayHumanCheck(unset, false));
+        var warn = DoctorCommand.StayHumanCheck(wide, true);
+        Assert.Equal(CheckStatus.Warn, warn!.Status);
+        Assert.Contains("rules", warn.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_project_with_home_false_is_not_warned()
     {
         var home = LinkedHome();

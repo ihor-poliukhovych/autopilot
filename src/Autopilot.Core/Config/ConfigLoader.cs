@@ -73,6 +73,8 @@ public static class ConfigLoader
             }
 
             var merged = JsonSerializer.SerializeToNode(new AutopilotConfig(), JsonOptions)!.AsObject();
+            // An unset stayHuman stays unset, so the mode can pick its default (ADR 0214).
+            (merged["pool"]?["master"] as JsonObject)?.Remove("stayHuman");
             MergeInto(merged, user);
             var config = merged.Deserialize<AutopilotConfig>(JsonOptions)
                 ?? throw new ConfigException($"{source} is empty.");
