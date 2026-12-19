@@ -138,6 +138,9 @@ public sealed class DependencyCascadeTests : IDisposable
                 WaitUntil(() => _state.Parked().Any(p => p.WorkItemId == "2"));
                 _state.Unpark("1");
                 _pool.Add("1");
+                // Unpark 2 only once 1 runs again: before that, 1 still counts as rejected in this run, and the pool
+                // may park 2 behind it again before it starts 1 (a race that made this test fail under load, issue 796).
+                WaitUntil(() => { lock (_log) { return _log.Count(l => l == "start 1") == 2; } });
                 _state.Unpark("2");
                 _pool.Add("2");
                 return Result(id, ImplementOutcome.Published);
