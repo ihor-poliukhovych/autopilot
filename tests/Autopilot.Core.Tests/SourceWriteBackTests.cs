@@ -159,6 +159,13 @@ public sealed class SourceWriteBackTests : IDisposable
         var comment = Assert.Single(_gh.Comments);
         Assert.StartsWith($"Work started: {Link}.", comment);
         Assert.Empty(_gh.Closed);
+
+        // A local publisher's Location is a folder, not a link: nothing is posted for it.
+        var local = _tasks.Import(new TaskImport("github:acme/widgets#8", "Other", "body", [], false)).Task;
+        var folderEvt = new Autopilot.Core.Sync.TaskSyncEvent(local.Number.ToString(System.Globalization.CultureInfo.InvariantCulture), SyncEvents.PullRequest, "pull-request", "autopilot/2", @"C:\runs\2");
+        await PoolService().PublishAsync(folderEvt, CancellationToken.None);
+        Assert.Single(_gh.Comments);
+        Assert.Contains(_tasks.Show(local.Number)!.History, h => h.Summary.StartsWith("Skipped", StringComparison.Ordinal));
     }
 
     [Fact]
