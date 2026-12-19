@@ -704,6 +704,33 @@ public class MergeGateTests
     }
 
     [Fact]
+    public void Generated_migration_files_skip_the_size_limits_but_still_hit_risk_paths_and_show_on_their_own_line()
+    {
+        var designer = new FileChange("src/X/Migrations/20261201_Add.Designer.cs", FileChangeKind.Added, 2000, 0);
+        var snapshot = new FileChange("src/X/Migrations/XModelSnapshot.cs", FileChangeKind.Modified, 30, 10);
+        var config = Config with { WritablePaths = ["**"], Gate = Config.Gate with { MaxSourceLinesChanged = 600, MaxFilesChanged = 2 } };
+        var input = Clean([Source("src/X/Service.cs", 400, 0), designer, snapshot, Test()]);
+
+        var decision = Run(input, config);
+        Assert.Equal(GateOutcome.Passed, decision.Outcome);
+
+        var report = Autopilot.Core.Local.GateReport.Create(input, decision, config);
+        Assert.Equal(400, report.SourceLinesChanged);
+        Assert.Equal(2040, report.GeneratedLinesChanged);
+        Assert.Contains("| Lines changed in generated files | 2,040 |", report.FactsTable(), StringComparison.Ordinal);
+
+        // A project value replaces the default: then the designer counts.
+        var narrowed = config with { Gate = config.Gate with { GeneratedPaths = ["gen/**"] } };
+        Single(Run(input, narrowed), "scope.source-lines");
+
+        // Generated files still match riskPaths, so a person still reviews the change.
+        var risky = Run(input, config with { RiskPaths = ["**/Migrations/**"] });
+        var finding = Single(risky, "paths.risk");
+        Assert.True(finding.HighRisk);
+        Assert.Contains("20261201_Add.Designer.cs", finding.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_tasks_own_mockup_does_not_count_even_when_doc_paths_are_narrowed()
     {
         var config = Config with { Gate = Config.Gate with { DocPaths = ["notes/**"] }, WritablePaths = ["src/**", "tests/**", "docs/**"] };

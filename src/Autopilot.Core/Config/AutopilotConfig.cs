@@ -427,6 +427,12 @@ public sealed record GateConfig
     /// </summary>
     public IReadOnlyList<string> DocPaths { get; init; } = ["docs/**", "**/*.md", "*.md"];
 
+    /// <summary>
+    /// Glob patterns that mark a file as generated (EF Core migration designers and model snapshots by default). The size limits
+    /// do not count these files; path rules such as riskPaths still see them (ADR 0228). A project value replaces the default.
+    /// </summary>
+    public IReadOnlyList<string> GeneratedPaths { get; init; } = ["**/Migrations/*.Designer.cs", "**/Migrations/*ModelSnapshot.cs"];
+
     /// <summary>When non-test code changed, at least one test file must change too.</summary>
     public bool RequireTestChange { get; init; } = true;
 

@@ -100,6 +100,11 @@ public sealed class PoolAutoStartTests : IDisposable
         _state.Resume();
         _state.Pause("Usage limit", Now.AddMinutes(-1), Now.AddHours(-3));
         Assert.True(Try().Started);
+
+        _state.Resume();
+        _state.PauseByPerson(Now.AddHours(-3));
+        Assert.False(Try().Started);
+        Assert.Single(_launcher.Launches);
     }
 
     [Fact]

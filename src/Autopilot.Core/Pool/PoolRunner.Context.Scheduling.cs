@@ -354,6 +354,7 @@ public sealed partial class PoolRunner
                         openSignals.Enqueue((signal, 0));
                     }
 
+                    await ConflictCheckAsync().ConfigureAwait(false);
                     ActOnSignals();
                     await StopByPersonAsync().ConfigureAwait(false);
                     await StopGoneRunningAsync().ConfigureAwait(false);

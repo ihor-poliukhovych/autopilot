@@ -77,6 +77,16 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void Generated_paths_default_to_ef_migrations_a_project_value_replaces_them_and_an_empty_entry_is_reported()
+    {
+        Assert.Equal(["**/Migrations/*.Designer.cs", "**/Migrations/*ModelSnapshot.cs"], ConfigLoader.Parse("{}").Gate.GeneratedPaths);
+        Assert.Equal(["gen/**"], ConfigLoader.Parse("""{ "gate": { "generatedPaths": ["gen/**"] } }""").Gate.GeneratedPaths);
+
+        var bad = ConfigLoader.Parse("""{ "writablePaths": ["src/**"], "gate": { "generatedPaths": [""] } }""");
+        Assert.Contains(ConfigLoader.Validate(bad), p => p.StartsWith("gate.generatedPaths has an empty entry", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Gate_defaults_are_unchanged_and_no_preset_is_chosen()
     {
         var gate = ConfigLoader.Parse("{}").Gate;
