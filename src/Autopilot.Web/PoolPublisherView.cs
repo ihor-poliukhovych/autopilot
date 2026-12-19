@@ -13,10 +13,10 @@ public sealed record PoolDraftView(string Id, string Title, string Branch, strin
 /// </summary>
 public sealed record PoolPublisherView(string Type, bool Pushes, IReadOnlyList<PoolDraftView> LocalDrafts, bool CanPublish)
 {
-    public static PoolPublisherView For(AutopilotConfig config, IEnumerable<RunRecord> lastRuns, IReadOnlySet<string> mergedIds, IReadOnlyDictionary<string, string> titles)
+    public static PoolPublisherView For(AutopilotConfig config, IEnumerable<RunRecord> lastRuns, IReadOnlySet<string> integratedIds, IReadOnlyDictionary<string, string> titles)
     {
         var pushes = LocalPublisherWarning.PublisherPushes(config);
-        var drafts = lastRuns.Where(DraftPublishing.IsLocalDraft).Where(r => !mergedIds.Contains(r.WorkItemId)).OrderBy(r => r.Id)
+        var drafts = lastRuns.Where(DraftPublishing.IsLocalDraft).Where(r => !integratedIds.Contains(r.WorkItemId)).OrderBy(r => r.Id)
             .Select(r => new PoolDraftView(r.WorkItemId, titles.GetValueOrDefault(r.WorkItemId, r.WorkItemId), r.Branch!, LocalPublisherWarning.NotPushed(r.Branch!))).ToList();
         return new PoolPublisherView(config.Modules.Publisher.Type, pushes, drafts, pushes && drafts.Count > 0);
     }

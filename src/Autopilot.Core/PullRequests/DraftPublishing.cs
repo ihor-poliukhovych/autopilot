@@ -32,14 +32,17 @@ public sealed record DraftPublishOutcome(string TaskId, DraftPublishStatus Statu
 /// branch and opens one pull request with the current publisher. A draft is local when its last run published, the gate passed,
 /// and no pull request address is stored. Running it again changes nothing, because the address is stored on the run.
 /// </summary>
-public sealed class DraftPublishing(string projectRoot, string? dataFolder, AutopilotConfig config, RunStore runs, LocalTaskService? tasks, GhProcessRun? run = null)
+public sealed class DraftPublishing(string projectRoot, string? dataFolder, AutopilotConfig config, RunStore runs, LocalTaskService? tasks, GhProcessRun? run = null, IReadOnlySet<string>? integrated = null)
 {
+    // A task merged into an integration branch travels in that branch's final pull request: it is not a waiting draft.
+    private bool IsIntegrated(string taskId) => integrated?.Contains(taskId) == true;
+
     /// <summary>The longest pull request title.</summary>
     public const int MaxTitle = CommitMessages.MaxFirstLine;
 
     /// <summary>The drafts that wait: published locally, gate passed, no pull request, no decision of a person.</summary>
     public IReadOnlyList<RunRecord> Waiting() =>
-        [.. runs.LastRuns().Values.Where(IsLocalDraft).Where(r => !IsClosed(r.WorkItemId)).OrderBy(r => r.Id)];
+        [.. runs.LastRuns().Values.Where(IsLocalDraft).Where(r => !IsClosed(r.WorkItemId) && !IsIntegrated(r.WorkItemId)).OrderBy(r => r.Id)];
 
     /// <summary>True for the last run of a task that left a local draft.</summary>
     public static bool IsLocalDraft(RunRecord r) =>
@@ -87,6 +90,11 @@ public sealed class DraftPublishing(string projectRoot, string? dataFolder, Auto
         if (!IsLocalDraft(last) || !File.Exists(markdownPath))
         {
             return Refused(taskId, $"Task {taskId} has no local draft to publish (its last run did not leave a published draft with a branch).");
+        }
+
+        if (IsIntegrated(taskId))
+        {
+            return Refused(taskId, $"Task {taskId} is merged into the integration branch; its change goes out in the final pull request, so no separate pull request is opened.");
         }
 
         var item = ItemOf(taskId);

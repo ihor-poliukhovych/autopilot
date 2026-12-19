@@ -42,8 +42,11 @@ public sealed class PoolStatusMappingTests
         var local = new Autopilot.Core.Config.AutopilotConfig();
         var github = local with { Modules = new Autopilot.Core.Config.ModulesConfig { Publisher = new Autopilot.Core.Config.ModuleConfig { Type = "github" } } };
 
+        // Only tasks merged into an integration branch are left out; a task with a TaskMerged event but no integration branch is not in this set.
         var onLocal = PoolPublisherView.For(local, [draft, pushed, merged], new HashSet<string> { "9" }, titles);
         var onGithub = PoolPublisherView.For(github, [draft, pushed, merged], new HashSet<string> { "9" }, titles);
+        var noIntegration = PoolPublisherView.For(github, [draft, pushed, merged], new HashSet<string>(), titles);
+        Assert.Equal(["7", "9"], noIntegration.LocalDrafts.Select(d => d.Id));
 
         Assert.False(onLocal.Pushes);
         Assert.False(onLocal.CanPublish);

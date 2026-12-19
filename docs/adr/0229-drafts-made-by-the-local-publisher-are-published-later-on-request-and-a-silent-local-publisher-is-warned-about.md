@@ -33,6 +33,10 @@ ADR 0197 defines the github publisher: it pushes the task branch and opens one p
 4. **An offer, never an automatic push.** When Settings shows a saved remote publisher and local drafts wait, the publisher card offers
    "Publish waiting drafts". Nothing is pushed without that click.
 
+A task merged into the integration branch (or a release's one) is not a waiting draft: its change travels in the final pull request, so
+the Pool page, the button, the Settings count and `autopilot publish` all skip it. A task finished without an integration branch is a
+waiting draft even though the pool recorded it as merged.
+
 Only the github publisher is supported by publish-later; for another remote publisher the command says so and does nothing.
 
 ## Consequences

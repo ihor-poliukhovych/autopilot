@@ -544,7 +544,7 @@ internal static class Endpoints
         pool.MapPost("/publish-drafts", async (string key, ProjectScopes p, CancellationToken ct) =>
         {
             var scope = p.Get(key);
-            var service = new Autopilot.Core.PullRequests.DraftPublishing(scope.Project.RepositoryFolder, scope.DataFolder, scope.Settings.Read().Config, scope.Runs, scope.LocalTasks);
+            var service = GitHubPublisherOperations.Drafts(scope, scope.Settings.Read().Config);
             var results = await service.PublishAllAsync(ct).ConfigureAwait(false);
             return new
             {

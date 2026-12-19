@@ -119,6 +119,14 @@ public sealed class DraftPublishingTests : IDisposable
         Assert.Contains("no passed gate", noGate.Message, StringComparison.Ordinal);
         Assert.Empty(_calls);
         Assert.Equal([id], github.Waiting().Select(r => r.WorkItemId));
+
+        // A task merged into the integration branch is no waiting draft and is not published on its own.
+        var integrated = new DraftPublishing(_repo, null, Config("github"), _runs, _tasks, Run(), new HashSet<string> { id });
+        Assert.Empty(integrated.Waiting());
+        var skipped = await integrated.PublishAsync(id, default);
+        Assert.Equal(DraftPublishStatus.Refused, skipped.Status);
+        Assert.Contains("integration branch", skipped.Message, StringComparison.Ordinal);
+        Assert.Empty(_calls);
     }
 
     [Fact]

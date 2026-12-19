@@ -1,5 +1,6 @@
 using Autopilot.Core.Config;
 using Autopilot.Core.Intake;
+using Autopilot.Core.Pool;
 using Autopilot.Core.Process;
 using Autopilot.Core.PullRequests;
 
@@ -29,8 +30,16 @@ public sealed class GitHubPublisherOperations(GhProcessRun? run = null)
             warning = url.Succeeded ? LocalPublisherWarning.For(config, config.Remote, url.StandardOutput) : null;
         }
 
-        var waiting = new DraftPublishing(scope.Project.RepositoryFolder, scope.DataFolder, config, scope.Runs, scope.LocalTasks).Waiting().Count;
+        var waiting = Drafts(scope, config).Waiting().Count;
         return new PublisherStatus(warning, LocalPublisherWarning.PublisherPushes(config) ? waiting : 0, waiting);
+    }
+
+    /// <summary>The one draft-publishing service of a project: tasks merged into an integration branch are never waiting drafts.</summary>
+    public static DraftPublishing Drafts(ProjectScope scope, AutopilotConfig config)
+    {
+        var repo = scope.Project.RepositoryFolder;
+        var integrated = IntegrationService.IntegratedTaskIds(scope.Workspace, scope.Project.Key, new Autopilot.Core.Git.GitClient(repo), config, Autopilot.Core.Git.GitClient.DefaultWorktreeRoot(repo));
+        return new DraftPublishing(repo, scope.DataFolder, config, scope.Runs, scope.LocalTasks, null, integrated);
     }
 
     public async Task<IReadOnlyList<CheckLine>> CheckAsync(ProjectScope scope, CancellationToken ct)
