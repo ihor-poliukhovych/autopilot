@@ -495,6 +495,18 @@ public sealed partial class PoolRunner
             {
                 // Issue 726: a dependency published but not merged by the pool holds its dependents until its branch is in
                 // the base or integration branch, or the task is closed (ADR 0148).
+                // This run's memory is not enough: an earlier run may have published the dependency, so ask the repository too.
+                var parkedIds = state?.Parked().Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
+                foreach (var dependency in info.DependsOn.Where(d => !unmergedBranches.ContainsKey(d) && !pending.Contains(d)
+                    && !running.Values.Any(r => r.Id == d) && !parkedIds.Contains(d) && !parkedBehind.ContainsKey(d)
+                    && !failedIds.Contains(d) && !forPerson.Contains(d)).ToList())
+                {
+                    if (await merger.PublishedBranchAsync(dependency, cancel).ConfigureAwait(false) is { } published)
+                    {
+                        unmergedBranches[dependency] = published;
+                    }
+                }
+
                 foreach (var dependency in info.DependsOn.Where(unmergedBranches.ContainsKey).ToList())
                 {
                     if (await merger.IsGoneAsync(dependency, cancel).ConfigureAwait(false))

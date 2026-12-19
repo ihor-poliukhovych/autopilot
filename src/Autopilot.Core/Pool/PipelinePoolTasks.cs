@@ -34,6 +34,19 @@ public sealed class PipelinePoolTasks(
         return item is null || item.Finished || string.Equals(item.State, "closed", StringComparison.OrdinalIgnoreCase);
     }
 
+    public async Task<string?> PublishedBranchAsync(string workItemId, CancellationToken ct)
+    {
+        foreach (var name in NamingTemplates.TaskBranchNames(config, workItemId))
+        {
+            if (await git.BranchExistsAsync(name, ct).ConfigureAwait(false))
+            {
+                return name;
+            }
+        }
+
+        return null;
+    }
+
     public async Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct)
     {
         var targets = new List<string> { "refs/heads/" + config.BaseBranch, $"refs/remotes/{config.Remote}/{config.BaseBranch}" };

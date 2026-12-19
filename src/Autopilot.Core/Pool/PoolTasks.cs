@@ -104,6 +104,12 @@ public interface IPoolTasks
     /// </summary>
     Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct) => Task.FromResult(true);
 
+    /// <summary>
+    /// The branch of a task that was published (its result is on its task branch) or null when there is none. It is read from the
+    /// repository, so a later pool run still knows a dependency a person has not merged yet. The default has none.
+    /// </summary>
+    Task<string?> PublishedBranchAsync(string workItemId, CancellationToken ct) => Task.FromResult<string?>(null);
+
     /// <summary>True when the task is labelled <c>person</c>: only a person can do it, so the pool takes it out of the queue and never triages or builds it.</summary>
     Task<bool> IsPersonAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 

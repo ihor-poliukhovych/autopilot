@@ -456,6 +456,13 @@ public sealed class DependencyCascadeTests : IDisposable
         Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting"
             && s.Detail == "waits for task 1 (depends-on): it is published and waits to be merged");
 
+        // A new run (the pool's memory of this run is gone) while task 1 is still unmerged: the repository says so, 2 still waits.
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["1"], Started);
+        Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting"
+            && s.Detail == "waits for task 1 (depends-on): it is published and waits to be merged");
+
         // The person merges task 1: the dependents start in the next run.
         _tasks.UnmergedBranches.Clear();
         await RunAsync(id => Result(id, ImplementOutcome.Published));

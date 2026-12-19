@@ -332,6 +332,10 @@ internal sealed class FakeTasks : IPoolTasks
     /// <summary>Branches a person has not merged yet; every other branch counts as merged.</summary>
     public HashSet<string> UnmergedBranches { get; } = [];
 
+    /// <summary>The branch of a published task a person has not merged: the repository's state, which a new run reads again.</summary>
+    public Task<string?> PublishedBranchAsync(string id, CancellationToken ct) =>
+        Task.FromResult<string?>(UnmergedBranches.Contains("autopilot/" + id) ? "autopilot/" + id : null);
+
     public Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct) => Task.FromResult(!UnmergedBranches.Contains(branch));
 
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null)
