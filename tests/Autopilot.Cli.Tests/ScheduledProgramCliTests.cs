@@ -167,6 +167,10 @@ public sealed class ScheduledProgramCliTests : IDisposable
         await RunAsync("schedule", "catch-up", "--project", "demo");
         Assert.Null(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.CatchUpJob));
         Assert.NotNull(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.PoolJob));
+
+        // A pool run --scheduled that opens the workspace (empty queue) deletes its own file.
+        await RunAsync("pool", "run", "--scheduled", "--project", "demo");
+        Assert.Null(ScheduleFailureMarkers.Read(ws, "demo", ScheduleFailureMarkers.PoolJob));
     }
 
     [Fact]
