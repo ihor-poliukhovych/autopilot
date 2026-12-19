@@ -71,6 +71,8 @@ public sealed partial class PoolRunner
         private HashSet<string> forPerson = null!;
         private Dictionary<string, string> parkedBehind = null!;
         private HashSet<string> rootWaits = null!;
+        private HashSet<string> mergeWaits = null!;
+        private Dictionary<string, string> unmergedBranches = null!;
         private bool recheckedForWaits;
         private int tried;
         private Dictionary<string, string> lastWait = null!;
@@ -335,6 +337,8 @@ public sealed partial class PoolRunner
             parkedBehind = new Dictionary<string, string>(StringComparer.Ordinal);
             // The tasks that wait for a root the re-check may still put back, and whether a re-check was started for them.
             rootWaits = new HashSet<string>(StringComparer.Ordinal);
+            mergeWaits = new HashSet<string>(StringComparer.Ordinal);
+            unmergedBranches = new Dictionary<string, string>(StringComparer.Ordinal);
             recheckedForWaits = false;
             tried = 0;
             lastWait = new Dictionary<string, string>(StringComparer.Ordinal);

@@ -179,6 +179,7 @@ public sealed partial class PoolRunner
                             await RefreshClosedDependenciesAsync(info, ct).ConfigureAwait(false);
                             var wait = WaitReason(id, info, out var heldBy);
                             rootWaits.Remove(id);
+                            mergeWaits.Remove(id);
                             if (wait is not null)
                             {
                                 var setupRefusal = wait.StartsWith(SetupRefusalPrefix, StringComparison.Ordinal);
@@ -207,6 +208,11 @@ public sealed partial class PoolRunner
                                 if (heldBy is { ParkedRoot: true })
                                 {
                                     rootWaits.Add(id);
+                                }
+
+                                if (heldBy is { Unmerged: true })
+                                {
+                                    mergeWaits.Add(id);
                                 }
 
                                 SetWait(id, wait);
@@ -311,7 +317,8 @@ public sealed partial class PoolRunner
                         var waitingForReview = Waiters(reviewHeld);
                         // Task 804: so do the tasks that wait for a task of another release; only that release's run can merge it.
                         var waitingForRelease = Waiters(pending.Where(p => infos.TryGetValue(p, out var known) && known.DependsOn.Any(QueuedForOtherRelease)).ToHashSet(StringComparer.Ordinal));
-                        bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
+                        var waitingForMerge = Waiters(mergeWaits);
+                        bool StaysQueued(string p) => waitingForRoot.Contains(p) || waitingForMerge.Contains(p) ||waitingForLimit.Contains(p) || waitingForReview.Contains(p) || waitingForRelease.Contains(p);
                         var limitReached = limit is { } m && tried >= m;
 
                         // Unattended, a run with nothing else to do waits for the master's decision window, as for a slot: the
@@ -484,6 +491,23 @@ public sealed partial class PoolRunner
         async Task RefreshClosedDependenciesAsync(PoolTaskInfo info, CancellationToken cancel)
         {
             closedDeps.Clear();
+            if (_options.Tasks is { } merger)
+            {
+                // Issue 726: a dependency published but not merged by the pool holds its dependents until its branch is in
+                // the base or integration branch, or the task is closed (ADR 0148).
+                foreach (var dependency in info.DependsOn.Where(unmergedBranches.ContainsKey).ToList())
+                {
+                    if (await merger.IsGoneAsync(dependency, cancel).ConfigureAwait(false))
+                    {
+                        closedDeps.Add(dependency);
+                    }
+                    else if (await merger.IsBranchMergedAsync(unmergedBranches[dependency], cancel).ConfigureAwait(false))
+                    {
+                        unmergedBranches.Remove(dependency);
+                    }
+                }
+            }
+
             if (_options.Tasks is not { } gate || state is null)
             {
                 return;
@@ -646,6 +670,11 @@ public sealed partial class PoolRunner
             if (Queued(dependency))
             {
                 return new($"waits for task {dependency} (depends-on)", null, false);
+            }
+
+            if (unmergedBranches.ContainsKey(dependency))
+            {
+                return new($"waits for task {dependency} (depends-on): it is published and waits to be merged", null, false, Unmerged: true);
             }
 
             // Task 804: queued but not this run's to start. It is not done, so its dependent waits for it.

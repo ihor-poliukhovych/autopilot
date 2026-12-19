@@ -98,6 +98,12 @@ public interface IPoolTasks
     /// <summary>True when the task is closed or does not exist: it must not stay in the queue or start.</summary>
     Task<bool> IsGoneAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 
+    /// <summary>
+    /// True when the task branch is in the base or the integration branch. A dependent of a task that the pool published
+    /// but did not merge waits until this is true (or the task is closed). The default says merged, so fakes need no setup.
+    /// </summary>
+    Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct) => Task.FromResult(true);
+
     /// <summary>True when the task is labelled <c>person</c>: only a person can do it, so the pool takes it out of the queue and never triages or builds it.</summary>
     Task<bool> IsPersonAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 

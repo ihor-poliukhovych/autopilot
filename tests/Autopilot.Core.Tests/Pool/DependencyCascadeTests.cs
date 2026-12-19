@@ -439,6 +439,31 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_dependent_of_a_published_but_unmerged_task_waits_for_the_merge_and_starts_when_it_is_merged()
+    {
+        // Issue 726: no integration merge (a person merges). Task 2 depends on 1, and 1 is published, not merged.
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+
+        var result = await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["1"], Started);
+        Assert.Equal(["1"], result.Done.Select(d => d.WorkItemId));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Contains(_state.Slots(), s => s.WorkItemId == "2" && s.State == "waiting"
+            && s.Detail == "waits for task 1 (depends-on): it is published and waits to be merged");
+
+        // The person merges task 1: the dependents start in the next run.
+        _tasks.UnmergedBranches.Clear();
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Equal(["1", "2", "3"], Started);
+    }
+
+    [Fact]
     public async Task The_grandchild_does_not_start_before_its_parent_is_merged()
     {
         _pool.Add("2");

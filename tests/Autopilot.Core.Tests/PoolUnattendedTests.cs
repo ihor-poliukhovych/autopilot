@@ -329,6 +329,11 @@ internal sealed class FakeTasks : IPoolTasks
         return Task.FromResult(Gated.GetValueOrDefault(id));
     }
 
+    /// <summary>Branches a person has not merged yet; every other branch counts as merged.</summary>
+    public HashSet<string> UnmergedBranches { get; } = [];
+
+    public Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct) => Task.FromResult(!UnmergedBranches.Contains(branch));
+
     public Task<IntegrationResult?> IntegrateAsync(ImplementResult result, CancellationToken ct, Action? merging = null, Action? verifying = null)
     {
         merging?.Invoke();
