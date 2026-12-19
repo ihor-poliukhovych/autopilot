@@ -547,6 +547,10 @@ public static partial class DoctorCommand
             else if (!adoForPublisher)
             {
                 await Report(PublisherCheck(config.Modules.Publisher.Type)).ConfigureAwait(false);
+                if (await LocalPublisherOnGitHubCheckAsync(projectRoot, config, options.GitHubRun ?? (options.CheckTools ? Autopilot.Core.Process.ProcessRunner.RunAsync : null), ct).ConfigureAwait(false) is { } silentLocal)
+                {
+                    await Report(silentLocal).ConfigureAwait(false);
+                }
             }
 
             if (adoForItems || adoForPublisher)
