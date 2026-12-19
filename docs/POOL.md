@@ -757,6 +757,18 @@ autopilot pool integration [pr | new | feedback]
 autopilot schedule set | show | remove | catch-up
 ```
 
+## Drafts the local publisher made (ADR 0229)
+
+With `modules.publisher.type` `local` (the default) a finished task is a local branch `autopilot/<id>` that is not pushed; the Pool page and
+the task timeline say "local branch autopilot/<id>, not pushed", and "PRs go to <base>" is shown only when the publisher pushes. `doctor`
+and Settings warn when the GitHub intake is on, the remote is GitHub and the publisher is `local`.
+
+After you choose the `github` publisher, `autopilot publish <id>` pushes the branch of a task with a passed gate and opens one pull request
+(title cut at a word, at most 72 characters; `Closes #N` for a task from a GitHub issue). A second call changes nothing. It refuses with the
+local publisher, without a passed gate or local draft, and for a task already merged into the integration branch. The Pool page button
+"Publish waiting drafts" (`POST /pool/publish-drafts`) does it for every waiting draft; Settings offers the same click after the publisher
+changes from `local`. Nothing is pushed without the command or the click.
+
 ## Limits of this version
 
 - The subscription usage percentage is not available from `claude -p`, so `stopAtUsagePercent`

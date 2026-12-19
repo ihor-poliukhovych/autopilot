@@ -21,6 +21,23 @@ public static partial class DoctorCommand
     public const string GitHubPublisherCheckName = Autopilot.Core.PullRequests.GitHubPublisherChecks.Name;
 
     /// <summary>
+    /// WARN when the GitHub intake (or closeOnMerge) is on, the remote is GitHub and the publisher is local (task 1134, ADR 0147):
+    /// every draft stays a local branch. Null when there is nothing to warn about. Reads only (<c>git remote get-url</c>).
+    /// </summary>
+    public static async Task<CheckResult?> LocalPublisherOnGitHubCheckAsync(string projectRoot, AutopilotConfig config, Autopilot.Core.Intake.GhProcessRun? run, CancellationToken ct)
+    {
+        if (run is null || !Autopilot.Core.PullRequests.LocalPublisherWarning.IntakeNeedsPullRequests(config))
+        {
+            return null;
+        }
+
+        var url = await run("git", ["remote", "get-url", config.Remote], projectRoot, TimeSpan.FromSeconds(30), null, ct).ConfigureAwait(false);
+        return url.Succeeded && Autopilot.Core.PullRequests.LocalPublisherWarning.For(config, config.Remote, url.StandardOutput) is { } text
+            ? new CheckResult(CheckStatus.Warn, Autopilot.Core.PullRequests.LocalPublisherWarning.Name, text, Autopilot.Core.PullRequests.LocalPublisherWarning.Fix)
+            : null;
+    }
+
+    /// <summary>
     /// The checks of <c>modules.publisher.type</c> "github" (ADR 0197): the remote of the project is a GitHub repository, and <c>gh</c> is
     /// installed and signed in (<c>gh auth status</c>). Reads only. Null <paramref name="run"/> skips the tool check.
     /// </summary>
