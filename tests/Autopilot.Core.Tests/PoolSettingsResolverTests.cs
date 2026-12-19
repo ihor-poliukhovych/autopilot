@@ -66,6 +66,36 @@ public sealed class PoolSettingsResolverTests : IDisposable
     }
 
     [Fact]
+    public void The_effective_stay_human_is_secrets_and_paid_in_Autopilot_mode_and_all_six_outside_it_unless_the_project_sets_a_list()
+    {
+        var unset = ConfigLoader.Parse("""{ "pool": { "master": { "enabled": true } } }""").Pool;
+        var own = ConfigLoader.Parse("""{ "pool": { "master": { "stayHuman": ["rules"] } } }""").Pool;
+
+        Assert.False(unset.Master.StayHumanIsSet);
+        Assert.True(own.Master.StayHumanIsSet);
+        Assert.Equal(["secrets", "paid"], PoolSettingsResolver.Resolve(unset, null, true).StayHuman!.Value);
+        Assert.Equal(["secrets", "stored-data", "contracts", "paid", "settings", "rules"], PoolSettingsResolver.Resolve(unset, null, false).StayHuman!.Value);
+        Assert.Equal(["rules"], PoolSettingsResolver.Resolve(own, null, true).StayHuman!.Value);
+        Assert.Equal(["rules"], PoolSettingsResolver.Resolve(own, null, false).StayHuman!.Value);
+        Assert.Equal(["paid"], PoolSettingsResolver.Resolve(unset, new PoolOverride(null, null, null, null, null, ["paid"]), true).StayHuman!.Value);
+    }
+
+    [Fact]
+    public void A_not_run_note_after_a_usage_limit_is_retried_only_after_the_reset_and_another_failure_after_thirty_minutes()
+    {
+        var at = new DateTimeOffset(2026, 12, 17, 10, 0, 0, TimeSpan.Zero);
+        var limit = new MasterReviewNote("1", MasterReviewOutcomes.NotRun, Autopilot.Core.Evals.UsageLimit.Reason, at);
+        var reset = at.AddHours(3);
+
+        Assert.False(MasterArrival.NotRunMayRetry(limit, at.AddHours(1), reset));
+        Assert.False(MasterArrival.NotRunMayRetry(limit, reset.AddSeconds(-1), reset));
+        Assert.True(MasterArrival.NotRunMayRetry(limit, reset, reset));
+        var down = limit with { Reason = "claude could not start" };
+        Assert.False(MasterArrival.NotRunMayRetry(down, at.AddMinutes(29), reset));
+        Assert.True(MasterArrival.NotRunMayRetry(down, at.AddMinutes(30), reset));
+    }
+
+    [Fact]
     public void The_store_keeps_a_mixed_override_per_project_and_clears_it()
     {
         var workspace = new Workspace.Workspace(Path.Combine(_temp, "ws"));

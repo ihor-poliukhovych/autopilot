@@ -243,6 +243,9 @@ public sealed class MergedTaskCloser(
             return new CloseWithMergeResult(tasks.Close(number, author), null, null);
         }
 
+        // A head already in the local base branch is merged, whatever its pull request says (task 1140).
+        await DeriveAsync(() => _decisions.RecordMergedIfOnLocalBaseAsync(task.Id, ct)).ConfigureAwait(false);
+
         ReleasedTask? proof = null;
         string? skipped = null;
         var branch = runs.LastRuns().TryGetValue(task.Id, out var last) ? last.Branch ?? string.Empty : string.Empty;

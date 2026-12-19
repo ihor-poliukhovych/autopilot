@@ -182,6 +182,23 @@ public sealed class DerivedDecisionTests : IDisposable
     }
 
     [Fact]
+    public async Task A_task_merged_into_local_main_and_closed_before_the_push_counts_as_agreed()
+    {
+        // origin/main stays at the first commit: nothing is pushed.
+        Git("update-ref", "refs/remotes/origin/main", "main");
+        var (task, branch, _) = GatedTask("merged locally");
+        MergeIntoMain(task, branch);
+
+        var result = await _closer.CloseWithMergeAsync(task.Number, null, "person");
+
+        Assert.True(result.Changed);
+        Assert.Equal(HumanDecision.Merged, Run(task).HumanDecision);
+        Assert.Equal(DecisionSource.Merged, Run(task).DecisionSource);
+        Assert.Equal(1, _runs.Stats().Agreed);
+        Assert.Equal(0, _runs.Stats().GateTooLenient);
+    }
+
+    [Fact]
     public async Task A_task_that_never_reached_the_gate_gets_no_decision()
     {
         var task = _tasks.Add("no run");

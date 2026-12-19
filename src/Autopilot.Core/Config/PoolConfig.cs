@@ -175,7 +175,21 @@ public sealed record PoolMasterConfig
     public bool AnswerHumanQuestions { get; init; }
 
     /// <summary>Categories that stay with a person even when <see cref="AnswerHumanQuestions"/> is on.</summary>
-    public IReadOnlyList<string> StayHuman { get; init; } = [.. PoolCategories.DefaultStayHuman];
+    /// <remarks>
+    /// Reading an unset list gives every category; <see cref="StayHumanIsSet"/> tells whether the project wrote one. In
+    /// Autopilot mode an unset list is secrets and paid (ADR 0214): use <see cref="PoolCategories.EffectiveStayHuman"/>.
+    /// </remarks>
+    public IReadOnlyList<string> StayHuman
+    {
+        get => _stayHuman ?? PoolCategories.DefaultStayHuman;
+        init => _stayHuman = value;
+    }
+
+    private readonly IReadOnlyList<string>? _stayHuman;
+
+    /// <summary>True when the project's file names its own <c>stayHuman</c> list.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool StayHumanIsSet => _stayHuman is not null;
 }
 
 public sealed record PoolFailureConfig
@@ -329,4 +343,21 @@ public static class PoolCategories
 
     /// <summary>Categories a person keeps in Autopilot mode unless the project says otherwise.</summary>
     public static IReadOnlyList<string> DefaultStayHuman { get; } = [.. All];
+
+    /// <summary>What stays with a person in Autopilot mode when the project sets no list (ADR 0214).</summary>
+    public static IReadOnlyList<string> AutopilotStayHuman { get; } = [Secrets, Paid];
+
+    /// <summary>
+    /// The one place that decides which categories stay with a person: the project's own list when it has one, else
+    /// secrets and paid in Autopilot mode, else every category.
+    /// </summary>
+    public static IReadOnlyList<string> EffectiveStayHuman(PoolMasterConfig master, bool autopilotMode)
+    {
+        ArgumentNullException.ThrowIfNull(master);
+        return master.StayHumanIsSet ? master.StayHuman : autopilotMode ? AutopilotStayHuman : DefaultStayHuman;
+    }
+
+    /// <summary>True when the list keeps a category with a person beyond secrets and paid.</summary>
+    public static bool CoversMoreThanAutopilotDefault(IEnumerable<string> stayHuman) =>
+        stayHuman.Any(c => !AutopilotStayHuman.Contains(c, StringComparer.OrdinalIgnoreCase));
 }

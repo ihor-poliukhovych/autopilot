@@ -381,7 +381,7 @@ public static class BackendCommands
         {
             var target = options.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
-            var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
+            var service = new ScheduleService(workspace, project.Key, SchedulerFor(context), null, JobDefaults.WorkingDirectory(workspace));
             var when = parse.GetRequiredValue(at);
             var program = ProgramCommandLine(context, project.Key, workspace);
             var poolUnattended = false;
@@ -486,7 +486,7 @@ public static class BackendCommands
     internal static string ProgramCommandLine(CliContext context, string projectKey, Workspace workspace)
     {
         var (file, arguments) = ProgramLocation.Current(context);
-        return string.Join(' ', new[] { file }.Concat(arguments).Concat(["--project", projectKey, "--workspace", workspace.Root]).Select(ProgramLocation.Quote));
+        return JobDefaults.CommandLine(file, arguments, projectKey, workspace.Root);
     }
 
     // ---------- runs, stats, decide ----------

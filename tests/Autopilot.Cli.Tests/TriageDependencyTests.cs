@@ -60,6 +60,43 @@ public sealed class TriageDependencyTests
     }
 
     [Fact]
+    public async Task An_agent_ready_answer_that_writes_under_a_risk_path_becomes_needs_human_naming_the_path()
+    {
+        // ADR 0208: a person's answer ("the agent writes the migration") cannot make the task agent-ready, because the tool policy blocks the path.
+        using var repo = await CreateRepoAsync("none", mergeDependency: false);
+        var prompt = string.Empty;
+        var runner = new FakeAgentRunner((request, _) =>
+        {
+            prompt = request.Prompt;
+            return FakeAgentRunner.Answer(new { label = "agent-ready", reason = "The answer allows an additive migration.", acceptanceCriteria = new[] { "x" }, risk = "low", writePaths = new[] { "src/Data/Migrations/**" } });
+        });
+        var pipeline = new AutopilotPipeline(new AutopilotPipelineOptions
+        {
+            ProjectRoot = repo.Root,
+            Config = new AutopilotConfig
+            {
+                BaseBranch = "main",
+                Commands = new CommandsConfig { Build = "echo build", Test = "echo test" },
+                WritablePaths = ["src/**", "tests/**"],
+                RiskPaths = ["**/Migrations/**"],
+            },
+            WorkItems = new LocalWorkItemSource(repo.Root),
+            Runner = runner,
+            Publisher = new LocalPublisher(repo.Root),
+            Git = repo.Git,
+            Facts = new NoFacts(),
+            WorktreeRoot = repo.WorktreeRoot,
+        });
+
+        var result = Assert.Single(await pipeline.TriageAsync("002", CancellationToken.None));
+
+        Assert.Contains(PromptLibrary.PathRule, prompt, StringComparison.Ordinal);
+        Assert.Equal(TriageLabel.NeedsHuman, result.Triage!.Label);
+        Assert.Contains("src/Data/Migrations/**", result.Triage.Reason, StringComparison.Ordinal);
+        Assert.Contains("A person must make that change", result.Triage.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_declared_dependency_that_has_not_merged_is_listed_with_its_text()
     {
         using var repo = await CreateRepoAsync("depends-on:001", mergeDependency: false);

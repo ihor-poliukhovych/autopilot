@@ -138,7 +138,7 @@ public sealed class ProjectScope
     public ScheduleServiceFactory Schedule => new(this);
 
     /// <summary>The command line a detached or scheduled run starts, quoted for a shell.</summary>
-    public string ProgramCommandLine() => CommandLine(["--project", Project.Key, "--workspace", Workspace.Root]);
+    public string ProgramCommandLine() => Autopilot.Core.Scheduling.JobDefaults.CommandLine(Options.Program.File, Options.Program.Arguments, Project.Key, Workspace.Root);
 
     public string CommandLine(IEnumerable<string> extra) =>
         string.Join(' ', new[] { Options.Program.File }.Concat(Options.Program.Arguments).Concat(extra).Select(Quote));
@@ -151,7 +151,8 @@ public sealed class ProjectScope
             Scope.Workspace, Scope.Project.Key,
             Scope.Options.Scheduler ?? (OperatingSystem.IsWindows()
                 ? new Autopilot.Core.Scheduling.WindowsTaskScheduler()
-                : new Autopilot.Core.Scheduling.CronScheduler()));
+                : new Autopilot.Core.Scheduling.CronScheduler()),
+            null, Autopilot.Core.Scheduling.JobDefaults.WorkingDirectory(Scope.Workspace));
     }
 }
 

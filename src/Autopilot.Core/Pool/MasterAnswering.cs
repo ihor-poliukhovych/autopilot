@@ -82,6 +82,12 @@ internal sealed class MasterAnswering(PoolRunOptions options)
             var labelled = info?.Labels?.Contains(AlreadyDoneClose.SecurityLabel, StringComparer.OrdinalIgnoreCase) == true;
             if (labelled || DeferRules.LoosensACheck($"{info?.Title}\n{question}\n{string.Join('\n', options)}"))
             {
+                // ADR 0226: a person answered this task's question and the text is unchanged: the person decided, the task runs.
+                if (info?.PersonDecidedAt is { } decidedAt)
+                {
+                    return await PersonDecidedAsync(id, decidedAt, tasks, ct).ConfigureAwait(false);
+                }
+
                 var why = labelled ? "The task is labelled security, so a person decides." : "The question is about loosening a check, so a person decides.";
                 return new AnswerVerdict(why, null, Code: ParkCode.AlwaysHuman, Rule: DeferRules.Security);
             }
@@ -174,6 +180,11 @@ internal sealed class MasterAnswering(PoolRunOptions options)
             if (selfAnswer)
             {
                 var (held, rule, used) = MasterGuard.ByRule(answer, alwaysAsk, options);
+                if (held is not null && rule == DeferRules.Security && info?.PersonDecidedAt is { } personDecided)
+                {
+                    return await PersonDecidedAsync(id, personDecided, tasks, ct).ConfigureAwait(false);
+                }
+
                 if (held is not null)
                 {
                     return new AnswerVerdict(held, answer.Category, Code: ParkCode.AlwaysHuman, Rule: rule);
@@ -206,6 +217,13 @@ internal sealed class MasterAnswering(PoolRunOptions options)
 
             return new AnswerVerdict(null, selfCategory ?? answer.Category);
         }
+    }
+
+    // The security deferral is lifted: the task's history records who decided, and the task goes on (no park, no master answer).
+    private static async Task<AnswerVerdict> PersonDecidedAsync(string id, DateTimeOffset decidedAt, IPoolTasks tasks, CancellationToken ct)
+    {
+        await tasks.AddHistoryAsync(id, $"decided by a person on {decidedAt.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}", ct).ConfigureAwait(false);
+        return new AnswerVerdict(null, null);
     }
 
     internal static bool IsInfrastructure(string? failure) => InfrastructureErrors.Classify(failure) is not null;

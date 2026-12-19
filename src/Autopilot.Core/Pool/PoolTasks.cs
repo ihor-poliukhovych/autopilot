@@ -31,6 +31,12 @@ public sealed record PoolTaskInfo(
 {
     /// <summary>The labels of the task; null when unknown.</summary>
     public IReadOnlyList<string>? Labels { get; init; }
+
+    /// <summary>
+    /// When a person answered the task's question (<c>TriageAnswer.Record</c>) and the text has not changed since; null otherwise.
+    /// A master answer or an undone one never sets it. It lifts the master's security deferral (ADR 0226).
+    /// </summary>
+    public DateTimeOffset? PersonDecidedAt { get; init; }
 }
 
 /// <summary><paramref name="Message"/> says what happened. <see cref="ConflictFiles"/> is set (even when empty) only when the merge failed on a conflict.</summary>
