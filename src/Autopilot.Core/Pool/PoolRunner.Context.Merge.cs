@@ -164,6 +164,15 @@ public sealed partial class PoolRunner
                         case BucketDone:
                             done.Add(outcome.Result!);
                             mergedAt[doneId] = clock.GetUtcNow();
+                            if (outcome.Unmerged)
+                            {
+                                unmergedBranches[doneId] = outcome.Result!.BranchName!;
+                            }
+                            else
+                            {
+                                unmergedBranches.Remove(doneId);
+                            }
+
                             // The event says where the merge went ("Merged into <branch> as <sha>"): the Tasks page shows the task as Merged from it.
                             Record(PoolRunEvent.TaskMerged, doneId, outcome.Message);
                             await ReleaseCheckAsync().ConfigureAwait(false);

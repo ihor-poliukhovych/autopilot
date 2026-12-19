@@ -60,7 +60,6 @@ public sealed partial class PoolRunner
         private IReadOnlyList<string> recovered = null!;
         private Heartbeat beat = null!;
         private PoolSelfCheck? selfCheck;
-        private DateTimeOffset nextConflictCheckAt;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
         private List<string> pending = null!;
@@ -72,6 +71,8 @@ public sealed partial class PoolRunner
         private HashSet<string> forPerson = null!;
         private Dictionary<string, string> parkedBehind = null!;
         private HashSet<string> rootWaits = null!;
+        private HashSet<string> mergeWaits = null!;
+        private Dictionary<string, string> unmergedBranches = null!;
         private bool recheckedForWaits;
         private int tried;
         private Dictionary<string, string> lastWait = null!;
@@ -336,6 +337,8 @@ public sealed partial class PoolRunner
             parkedBehind = new Dictionary<string, string>(StringComparer.Ordinal);
             // The tasks that wait for a root the re-check may still put back, and whether a re-check was started for them.
             rootWaits = new HashSet<string>(StringComparer.Ordinal);
+            mergeWaits = new HashSet<string>(StringComparer.Ordinal);
+            unmergedBranches = new Dictionary<string, string>(StringComparer.Ordinal);
             recheckedForWaits = false;
             tried = 0;
             lastWait = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -579,24 +582,6 @@ public sealed partial class PoolRunner
                 {
                     events.Append(runId, runEvent, clock.GetUtcNow(), taskId, detail);
                 }
-            }
-        }
-
-        async Task ConflictCheckAsync()
-        {
-            if (_options.ConflictCheck is not { } check || clock.GetUtcNow() < nextConflictCheckAt)
-            {
-                return;
-            }
-
-            nextConflictCheckAt = clock.GetUtcNow() + _options.ConflictCheckInterval;
-            try
-            {
-                await check(runId, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                // Putting a conflicting task back is a courtesy: a gh or database error must not stop the run.
             }
         }
 

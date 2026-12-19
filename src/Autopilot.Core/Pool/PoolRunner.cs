@@ -84,9 +84,9 @@ public sealed partial class PoolRunner(
     // the stored pause, which a person may already have removed by the time the loop reads the outcome.
     // Task 746: why a dependency holds a task back. Root: the task is parked behind that root (left for a person).
     // ParkedRoot: it waits for a parked root the re-check may still put back.
-    private readonly record struct DependencyHold(string Text, string? Root, bool ParkedRoot);
+    private readonly record struct DependencyHold(string Text, string? Root, bool ParkedRoot, bool Unmerged = false);
 
-    internal sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null, bool Paused = false);
+    internal sealed record Processed(string Bucket, ImplementResult? Result, string? StopBecause, bool Keep, string? Message = null, bool Paused = false, bool Unmerged = false);
 
     internal const string BucketDone = "done";
     internal const string BucketReport = "report-ready";
@@ -143,7 +143,9 @@ public sealed partial class PoolRunner(
     {
         if (merged is null || merged.Merged)
         {
-            return new Processed(BucketDone, result, null, false, merged?.Message);
+            // Issue 726: no merge by the pool (IntegrateAsync gave null): the result is published and waits for a person to merge it.
+            return new Processed(BucketDone, result, null, false, merged?.Message,
+                Unmerged: merged is null && _options.Tasks is not null && result.BranchName is not null);
         }
 
         var code = ParkCodes.ForText(merged.Message, ParkCode.Interrupted);
