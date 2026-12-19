@@ -144,6 +144,13 @@ public interface IPoolTasks
     /// </summary>
     Task<Pipeline.ImplementResult?> IntegratedAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
 
+    /// <summary>
+    /// Issue 726: the task branch of a finished dependency whose commits are not yet on the branch a dependent would start from
+    /// (the integration branch when it is on, else the base branch): it was published and waits for a person to merge it.
+    /// Null when the task is closed, merged, or has no such branch. A dependent waits while this is not null.
+    /// </summary>
+    Task<string?> UnmergedBranchAsync(string workItemId, CancellationToken ct) => Task.FromResult<string?>(null);
+
     /// <summary>Writes one line into the task's history. A source whose tasks have no history here does nothing.</summary>
     Task AddHistoryAsync(string workItemId, string line, CancellationToken ct) => Task.CompletedTask;
 

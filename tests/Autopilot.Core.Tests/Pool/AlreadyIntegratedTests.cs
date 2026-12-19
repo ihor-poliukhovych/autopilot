@@ -235,6 +235,56 @@ public sealed class AlreadyIntegratedTests : IDisposable
         Assert.Null(await _tasks.IntegratedAsync(Id, CancellationToken.None));
     }
 
+    // Task 1125: the same task source with the integration branch off, so the dependent would start from the base branch.
+    private PipelinePoolTasks WithoutIntegration() =>
+        new(null!, new LocalTaskWorkItemSource(_local, _triage), _triage, _local, _git,
+            new AutopilotConfig { Pool = new PoolConfig { Unattended = true } }, null);
+
+    [Fact]
+    public async Task A_published_dependency_holds_its_dependents_until_its_branch_is_in_the_start_branch()
+    {
+        await InitAsync();
+        var off = WithoutIntegration();
+
+        // No branch at all: nothing to wait for.
+        Assert.Null(await off.UnmergedBranchAsync(Id, CancellationToken.None));
+
+        await TaskBranchAsync();
+        Assert.Equal(TaskBranch, await off.UnmergedBranchAsync(Id, CancellationToken.None));
+        // Integration on: the start branch is the integration branch, which does not hold it either.
+        Assert.Equal(TaskBranch, await _tasks.UnmergedBranchAsync(Id, CancellationToken.None));
+
+        // A person merges into the base branch.
+        await GitAsync("update-ref", "refs/heads/main", TaskBranch);
+        Assert.Null(await off.UnmergedBranchAsync(Id, CancellationToken.None));
+        // The integration branch (cut earlier) still lacks it.
+        Assert.Equal(TaskBranch, await _tasks.UnmergedBranchAsync(Id, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task A_dependency_merged_by_the_pool_or_closed_or_recorded_by_message_no_longer_holds_its_dependents()
+    {
+        await InitAsync();
+        await TaskBranchAsync();
+        Assert.Equal(TaskBranch, await _tasks.UnmergedBranchAsync(Id, CancellationToken.None));
+
+        Assert.True((await _integration.MergeAsync(Id, TaskBranch, CancellationToken.None)).Merged);
+        Assert.Null(await _tasks.UnmergedBranchAsync(Id, CancellationToken.None));
+
+        // Squash-like: the head is not an ancestor but the start branch carries "merge task 43".
+        await GitAsync("branch", "autopilot/40", "main");
+        await CommitOnAsync("autopilot/40", "task work");
+        Assert.Equal("autopilot/40", await _tasks.UnmergedBranchAsync("40", CancellationToken.None));
+        await CommitOnAsync("integration/x", "chore: merge task 40");
+        Assert.Null(await _tasks.UnmergedBranchAsync("40", CancellationToken.None));
+
+        // A closed task never holds anyone.
+        await GitAsync("branch", "autopilot/41", "main");
+        await CommitOnAsync("autopilot/41", "task work");
+        Assert.Equal("autopilot/41", await _tasks.UnmergedBranchAsync("41", CancellationToken.None));
+        Assert.True(_local.Close(41));        Assert.Null(await _tasks.UnmergedBranchAsync("41", CancellationToken.None));
+    }
+
     [Fact]
     public async Task The_re_check_does_not_put_back_a_parked_task_whose_work_is_on_the_integration_branch()
     {

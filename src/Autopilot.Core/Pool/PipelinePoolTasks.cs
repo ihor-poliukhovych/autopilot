@@ -516,6 +516,39 @@ public sealed class PipelinePoolTasks(
         return new ImplementResult(workItemId, ImplementOutcome.Published, $"Already merged into the integration branch {target}; no agent ran.", branch, Decision: decision);
     }
 
+    public async Task<string?> UnmergedBranchAsync(string workItemId, CancellationToken ct)
+    {
+        if (!ProjectPaths.IsValidId(workItemId) || await IsGoneAsync(workItemId, ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        var branch = await NamingTemplates.ExistingTaskBranchAsync(config, workItemId, git.BranchExistsAsync, ct).ConfigureAwait(false);
+        if (await git.ResolveBranchAsync(branch, ct).ConfigureAwait(false) is not { } head)
+        {
+            return null;
+        }
+
+        string? start;
+        if (integration is { Enabled: true } && integration.CurrentBranch() is { } target)
+        {
+            start = (await git.ResolveBranchAsync(target, ct).ConfigureAwait(false))?.Commit;
+        }
+        else
+        {
+            start = (await git.ResolveBaseAsync(config.BaseBranch, config.Remote, ct).ConfigureAwait(false))?.Branch?.Commit;
+        }
+
+        if (start is null
+            || await git.IsAncestorAsync(head.Commit, start, ct).ConfigureAwait(false)
+            || await git.HasCommitMessageAsync(start, $"merge task {System.Text.RegularExpressions.Regex.Escape(workItemId)}([^0-9A-Za-z]|$)", ct).ConfigureAwait(false))
+        {
+            return null;
+        }
+
+        return branch;
+    }
+
     public Task AddHistoryAsync(string workItemId, string line, CancellationToken ct)
     {
         if (WorkspaceTask(workItemId) is { } task)

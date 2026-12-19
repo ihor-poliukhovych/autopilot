@@ -519,7 +519,11 @@ are working finish first. Rules:
   re-check will not put back), the dependent and its own dependents are parked with the code `DependencyParked`
   and that root task; they come back when the root merges, without the master and outside the daily cap of
   put-backs (ADR 0044). A closed dependency counts as done, like a merged one, even if an old parked or queue
-  record of it is still there; the pool and the re-check of parked tasks both read it so;
+  record of it is still there; the pool and the re-check of parked tasks both read it so. A dependency that was
+  published but whose branch is not yet merged into the branch the dependent starts from (the base branch when the
+  integration branch is off, else the integration branch) still holds its dependents: they stay queued with "waits for
+  task <id> to be merged", count as queued idle, and are not triaged ahead. They start once a person merges it or closes
+  the task (issue 726);
 - all agents share one budget, and an infrastructure failure stops the whole pool;
 - the Pool page shows who works on what, and why a task waits ("all 2 slots are busy",
   "shares files with task 4 (both change src/Pool/**)", "waits for task 3 (depends-on)").
