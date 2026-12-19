@@ -358,10 +358,11 @@ public sealed partial class GitHubPublisher : IPublisher
             : $"The new pull request {newUrl} was opened, but the gh pr close step failed for an earlier pull request of the task. " + string.Join(' ', failures);
     }
 
-    private static string TaskBranchOf(string branch)
+    private string TaskBranchOf(string branch)
     {
-        var at = branch.LastIndexOf("-attempt-", StringComparison.Ordinal);
-        return at > 0 && branch[(at + 9)..] is { Length: > 0 } digits && digits.All(char.IsAsciiDigit) ? branch[..at] : branch;
+        // Cut at the first "-attempt-" after the prefix, so a renamed nested branch maps to the task itself.
+        var at = branch.IndexOf("-attempt-", _branchPrefix.Length, StringComparison.Ordinal);
+        return at > 0 ? branch[..at] : branch;
     }
 
     private static bool IsBranchOfTask(string head, string taskBranch)
@@ -372,7 +373,7 @@ public sealed partial class GitHubPublisher : IPublisher
         }
 
         var prefix = taskBranch + "-attempt-";
-        return head.StartsWith(prefix, StringComparison.Ordinal) && head.Length > prefix.Length && head[prefix.Length..].All(char.IsAsciiDigit);
+        return head.StartsWith(prefix, StringComparison.Ordinal) && head.Length > prefix.Length && char.IsAsciiDigit(head[prefix.Length]);
     }
 
     private static List<(int Number, string Head)> ReadHeads(string json)

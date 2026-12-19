@@ -177,6 +177,18 @@ public sealed class GitHubPublisherTests
     }
 
     [Fact]
+    public async Task A_renamed_nested_attempt_branch_still_closes_every_pull_request_of_the_task()
+    {
+        var run = new FakeRun { OpenPrs = Open((3, "autopilot/42-attempt-1"), (4, "autopilot/42"), (5, "autopilot/420"), (6, "autopilot/42-attempt-1-attempt-1")) };
+
+        var result = await Publisher(run).PublishAsync(Request("autopilot/42-attempt-1-attempt-2"), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        var closes = run.Calls.Where(c => c.File == "gh" && c.Args[1] == "close").Select(c => c.Args[2]).ToArray();
+        Assert.Equal(["3", "4", "6"], closes);
+    }
+
+    [Fact]
     public async Task Nothing_is_closed_on_an_update_or_when_the_task_has_no_other_pull_request()
     {
         var update = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\"}]", OpenPrs = Open((3, "autopilot/42-attempt-1")) };
