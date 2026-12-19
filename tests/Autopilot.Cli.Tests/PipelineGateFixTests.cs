@@ -389,6 +389,23 @@ public sealed class PipelineGateFixTests
     }
 
     [Fact]
+    public async Task A_finding_only_on_a_blocked_path_ends_the_run_for_a_person_without_a_fix_round()
+    {
+        // ADR 0208: the fix round cannot write on a path the tool policy blocks, so no round is spent on it.
+        var blocked = new { severity = "major", file = ".autopilot/autopilot.json", line = 1, text = "the setting is missing", scenario = "Startup fails without it.", fix = "Add the setting." };
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, Findings = [blocked] });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(["implementer 1", "reviewer 1"], world.Events);
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("a person must make that change", result.PersonReason, StringComparison.Ordinal);
+        Assert.Contains("the setting is missing", result.PersonReason, StringComparison.Ordinal);
+        Assert.DoesNotContain("did not change the branch", result.PersonReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_head_the_reviewer_did_not_approve_is_rejected_without_build_and_tests_and_the_gate_says_so()
     {
         // Task 762: the verdict was RequestChanges on the same commit, and the gate still built and tested for an hour, three times.

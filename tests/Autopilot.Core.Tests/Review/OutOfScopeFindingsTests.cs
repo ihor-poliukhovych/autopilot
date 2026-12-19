@@ -66,6 +66,23 @@ public sealed class OutOfScopeFindingsTests
     }
 
     [Fact]
+    public void A_finding_on_a_blocked_path_goes_to_a_person_but_a_security_finding_still_blocks()
+    {
+        string[] blocked = ["**/Migrations/**"];
+        var migration = Finding("src/Data/Migrations/001_Add.cs", "The additive migration is missing.");
+        var security = Finding("src/Data/Migrations/002_Keys.cs", "The migration writes a secret token into the table.", ruleId: "no-secrets");
+
+        var only = OutOfScopeFindings.ApplyBlocked(new ReviewResult(ReviewVerdict.RequestChanges, [migration]), blocked);
+        var mixed = OutOfScopeFindings.ApplyBlocked(new ReviewResult(ReviewVerdict.RequestChanges, [migration, security]), blocked);
+
+        Assert.Equal(ReviewVerdict.Approve, only.Verdict);
+        Assert.Equal([migration], OutOfScopeFindings.ForPerson(only));
+        Assert.Equal([security], mixed.Findings);
+        Assert.Equal(ReviewVerdict.RequestChanges, mixed.Verdict);
+        Assert.Empty(OutOfScopeFindings.ForPerson(mixed));
+    }
+
+    [Fact]
     public void The_reviewer_and_triage_prompts_list_the_writable_paths()
     {
         var item = new WorkItem("1", "Add", "Body", []);

@@ -198,34 +198,6 @@ public sealed partial class AutopilotPipeline
     }
 
     /// <summary>
-    /// Ends the fix rounds before the cap (ADR 0052): the reviewer's finding is still open after a fix round in which the
-    /// implementer changed nothing, or said itself that it did not fix it (<paramref name="notFixed"/>). Another round, or a
-    /// new attempt, would repeat the same thing, so the run is rejected with a reason for a person
-    /// (<see cref="ImplementResult.PersonReason"/>) and the pool parks the task.
-    /// </summary>
-    private async Task<ImplementResult> FindingStandsAsync(StepRun run, IReadOnlyList<string> findings, IReadOnlyList<string>? notFixed, CancellationToken ct)
-    {
-        var why = notFixed is { Count: > 0 }
-            ? "The implementer says it did not fix what the reviewer asked for (" + string.Join("; ", notFixed) + "), and the reviewer still asks for changes."
-            : "The reviewer's finding is still open and the fix round did not change the branch.";
-        var reason = why + " Another round would repeat it, so a person decides.";
-        Write($"{run.Id}: no more fix rounds: {FixRoundCap.FindingStands}");
-        await FixRoundCap.WriteReasonAsync(run.RunFolder, FixRoundCap.FindingStands, ct).ConfigureAwait(false);
-        await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, reason, [], null, reviewerFindings: findings).ConfigureAwait(false);
-        var message = new System.Text.StringBuilder(reason);
-        if (findings.Count > 0)
-        {
-            message.Append("\nThe reviewer asked for:");
-            foreach (var finding in findings)
-            {
-                message.Append("\n- ").Append(finding);
-            }
-        }
-
-        return new ImplementResult(run.Id, ImplementOutcome.Rejected, message.ToString(), run.Branch, run.RunFolder) { PersonReason = reason };
-    }
-
-    /// <summary>
     /// Says in the run log, and stores as a step of its own, how long the gate waited for another task's build and test of
     /// the same base (ADR 0052). That time is not the gate's work and does not count against the task's hours.
     /// </summary>
@@ -793,6 +765,11 @@ public sealed partial class AutopilotPipeline
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
             await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);
+            if (await p.BlockedPathStopAsync(run, review, ct).ConfigureAwait(false) is { } blockedStop)
+            {
+                return blockedStop;
+            }
+
             for (var done = 1; done < reviews && review is { Verdict: ReviewVerdict.RequestChanges }; done++)
             {
                 if (!await p.TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
@@ -843,6 +820,11 @@ public sealed partial class AutopilotPipeline
                 var asked = review.Findings;
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);
+                if (await p.BlockedPathStopAsync(run, review, ct).ConfigureAwait(false) is { } blockedAgain)
+                {
+                    return blockedAgain;
+                }
+
                 if (review is { Verdict: ReviewVerdict.RequestChanges } && secondSelfReview is { SaysNotFixed: true })
                 {
                     // The implementer said it could not fix the finding and the reviewer still asks for changes.
@@ -1349,6 +1331,11 @@ public sealed partial class AutopilotPipeline
                 run.Review = review;
                 run.ReviewerFailed = review is null;
                 await RecordRoundAsync(p, run, run.ReviewRound, review, ct).ConfigureAwait(false);
+                if (await p.BlockedPathStopAsync(run, review, ct).ConfigureAwait(false) is { } blockedFix)
+                {
+                    return new FixRound(false, blockedFix);
+                }
+
                 if (review is not null)
                 {
                     await RunCheckpoint.UpdateAsync(run.RunFolder, c => c with { Review = review, SelfReview = run.SelfReview }, ct).ConfigureAwait(false);
