@@ -144,6 +144,16 @@ public sealed class ConfigLoaderTests
     }
 
     [Fact]
+    public void Empty_generated_path_entry_is_reported_and_the_default_is_the_ef_migration_files()
+    {
+        var config = ConfigLoader.Parse("""{ "writablePaths": ["src/**"], "gate": { "generatedPaths": ["**/Migrations/*.Designer.cs", " "] } }""");
+
+        Assert.Contains(ConfigLoader.Validate(config), p => p.Contains("gate.generatedPaths has an empty entry"));
+        Assert.Equal(["**/Migrations/*.Designer.cs", "**/Migrations/*ModelSnapshot.cs"],
+            ConfigLoader.Parse("""{ "writablePaths": ["src/**"] }""").Gate.GeneratedPaths);
+    }
+
+    [Fact]
     public void Non_positive_preset_limits_are_reported()
     {
         var config = ConfigLoader.Parse("""{ "writablePaths": ["src/**"], "gate": { "presets": { "small": { "maxFilesChanged": 0 } } } }""");
