@@ -551,11 +551,9 @@ public sealed class PoolRobustnessTests : IDisposable
     }
 
     [Fact]
-    public void LatestVersion_is_44_and_an_old_database_opens_with_the_new_stage_columns()
+    public void An_old_database_is_migrated_to_LatestVersion_and_gets_the_new_stage_columns()
     {
-        // The work item named migration 012, but 012 already exists; the stage columns are migration 016.
-        Assert.Equal(44, Ws.LatestVersion);
-
+        // The stage columns are migration 016.
         var path = Path.Combine(_temp, "old");
         var old = new Ws(path);
         using (var connection = old.Open())
@@ -582,6 +580,10 @@ public sealed class PoolRobustnessTests : IDisposable
             Assert.Contains("stage", names);
             Assert.Contains("attempt", names);
             Assert.Contains("stage_since", names);
+
+            using var version = connection.CreateCommand();
+            version.CommandText = "SELECT MAX(version) FROM schema_version";
+            Assert.Equal((long)Ws.LatestVersion, Convert.ToInt64(version.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture));
         }
 
         var slot = Assert.Single(new PoolStateStore(reopened, "demo").Slots());
