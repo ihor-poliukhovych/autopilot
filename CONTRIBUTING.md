@@ -106,6 +106,15 @@ Which number goes up (ADR 0205, "when to bump"):
   Proposed with the list of `feat` commits since the last minor, tagged after the owner's yes and the eval report.
 - Patch: everything else, published by the push to `main`.
 
+Users keep their own workspaces and may skip versions, so every release opens a workspace of any earlier release
+(details in ADR 0205):
+
+- Workspace database migrations are automatic and forward only; a released migration is never edited or removed.
+- Additive migrations may ship in a patch. A destructive one goes in two steps: add the new shape and read both, remove
+  the old one in a later minor at the earliest; dropping data a user may need is a major.
+- A new setting is optional with a default; a renamed one keeps reading the old name for at least one minor.
+- Each migration has a test that migrates a database of the previous released version.
+
 ## Nightly tests
 
 Pull requests and pushes to `main` build (Windows and Ubuntu) and Ubuntu runs the fast tests, `Category!=E2E` (ADR 0164). The full test suite runs every night at 02:00 UTC
