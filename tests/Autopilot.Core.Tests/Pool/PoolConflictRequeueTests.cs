@@ -64,7 +64,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         (released, ct) => new MergedTaskCloser(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool,
             new Autopilot.Core.Git.GitClient(_temp), "main").CloseAsync(released, ct));
 
-    private async Task<(Task<PoolRunResult> Run, List<string> Starts)> StartPoolAsync(bool concurrencyBusy = false)
+    private async Task<(Task<PoolRunResult> Run, List<string> Starts)> StartPoolAsync(bool concurrencyBusy = false, Func<Task>? whileBusy = null)
     {
         var starts = new List<string>();
         var merged = Merged();
@@ -103,6 +103,11 @@ public sealed class PoolConflictRequeueTests : IDisposable
             await Autopilot.TestSupport.Wait.UntilAsync(() => { lock (starts) { return starts.Contains("busy"); } }, "the busy task to start");
             _pool.Add(_task.Id);
             await Autopilot.TestSupport.Wait.UntilAsync(() => _pool.List().All(e => e.WorkItemId != _task.Id), "the merged task to leave the queue");
+            if (whileBusy is not null)
+            {
+                await whileBusy();
+            }
+
             release.SetResult();
         }
 
@@ -115,22 +120,20 @@ public sealed class PoolConflictRequeueTests : IDisposable
         _source.State = "MERGED";
         new Autopilot.Core.PullRequests.AutoMergeStore(_workspace.ProjectFolder("shop")).Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "no risk path"));
 
-        var (run, starts) = await StartPoolAsync(concurrencyBusy: true);
+        var (run, starts) = await StartPoolAsync(concurrencyBusy: true, whileBusy: async () =>
+        {
+            // Put back with a newer time while the run is alive: it is closed again and never started.
+            Assert.True(_tasks.Get(_task.Number)!.Closed);
+            _tasks.Reopen(_task.Number);
+            _pool.Add(_task.Id);
+            await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed && _pool.List().All(e => e.WorkItemId != _task.Id), "the put-back merged task to be closed again");
+        });
         await run;
 
         Assert.DoesNotContain(_task.Id, starts);
         Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
         Assert.True(_tasks.Get(_task.Number)!.Closed);
         Assert.Contains(_tasks.Show(_task.Number)!.History, h => h.Summary == "Merged by auto-merge (#7)");
-
-        // Put back with a newer time: it is never started again by this run.
-        _source.State = "MERGED";
-        _tasks.Reopen(_task.Number);
-        _pool.Add(_task.Id);
-        var (again, startsAgain) = await StartPoolAsync();
-        await again;
-        Assert.DoesNotContain(_task.Id, startsAgain);
-        Assert.True(_tasks.Get(_task.Number)!.Closed);
     }
 
     [Fact]
