@@ -12,6 +12,11 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     private static readonly AsyncLocal<GateProgress?> Scope = new();
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
+    // The gate runs the test projects of a checkout at the same time: the log lines and the step a slot shows come
+    // from several threads. The lock keeps each line whole, and the step shown is the latest that is still running.
+    private readonly Lock _lock = new();
+    private readonly List<GateStepNote> _running = [];
+
     /// <summary>The progress of the gate running in this flow of execution; null when there is none.</summary>
     public static GateProgress? Current => Scope.Value;
 
@@ -27,8 +32,14 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     public DateTimeOffset Started(string label, string step, string command, TimeSpan limit)
     {
         var now = _clock.GetUtcNow();
-        Write($"{Stamp(now)} {label} {step} started (limit {Minutes(limit)} min): {command}");
-        reportStep(new GateStepNote(step, now, (int)Math.Ceiling(limit.TotalMinutes)));
+        var note = new GateStepNote(step, now, (int)Math.Ceiling(limit.TotalMinutes));
+        lock (_lock)
+        {
+            Write($"{Stamp(now)} {label} {step} started (limit {Minutes(limit)} min): {command}");
+            _running.Add(note);
+            reportStep(note);
+        }
+
         return now;
     }
 
@@ -36,8 +47,17 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     public void Ended(string label, string step, DateTimeOffset started, string outcome)
     {
         var now = _clock.GetUtcNow();
-        Write($"{Stamp(now)} {label} {step} {outcome} after {Minutes(now - started)} min");
-        reportStep(null);
+        lock (_lock)
+        {
+            Write($"{Stamp(now)} {label} {step} {outcome} after {Minutes(now - started)} min");
+            var at = _running.FindIndex(n => n.Name == step && n.Since == started);
+            if (at >= 0)
+            {
+                _running.RemoveAt(at);
+            }
+
+            reportStep(_running.Count > 0 ? _running[^1] : null);
+        }
     }
 
     /// <summary>A check of the gate starts (<see cref="GateCheckLog"/>).</summary>
@@ -47,7 +67,13 @@ public sealed class GateProgress(Action<string> writeLog, Action<GateStepNote?> 
     public void Check(string name, bool passed) => reportCheck?.Invoke(name, passed);
 
     /// <summary>Any other line for the gate log (a skipped step, a wait).</summary>
-    public void Note(string text) => Write($"{Stamp(_clock.GetUtcNow())} {text}");
+    public void Note(string text)
+    {
+        lock (_lock)
+        {
+            Write($"{Stamp(_clock.GetUtcNow())} {text}");
+        }
+    }
 
     private void Write(string line)
     {
