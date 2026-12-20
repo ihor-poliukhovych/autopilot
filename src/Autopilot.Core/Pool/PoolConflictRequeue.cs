@@ -35,7 +35,7 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
 /// </summary>
 public sealed class PoolConflictRequeue(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, PoolRunEventStore events, ConflictRequeueStore store,
-    ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null)
+    ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null)
 {
     /// <summary>The tasks put back in the pool by this look.</summary>
     /// <param name="mainHead">The commit the base branch is at now; null (not known) puts nothing back.</param>
@@ -75,6 +75,16 @@ public sealed class PoolConflictRequeue(
 
             var url = open[0].Url;
             store.Record(task.Id, mainHead, url, now);
+            if (updater is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
+            {
+                // ADR 0241: the task's own branch is brought up to date; a failure falls back to the rebuild below.
+                var update = await updater.UpdateAsync(task.Id, prBranch, ct).ConfigureAwait(false);
+                if (update.Updated)
+                {
+                    continue;
+                }
+            }
+
             pool.Add(task.Id);
             var signal = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
                 [$"the pull request {url} conflicts with {baseBranch} at {mainHead[..Math.Min(12, mainHead.Length)]}", "the task is back in the pool for a rebuild on the current main"], [], now);
