@@ -93,8 +93,11 @@ commits, newest first, and shows an **Update** button. The `×` hides it until t
    Otherwise it stops before touching anything (see below).
 4. **Pulls:** `git pull --ff-only origin main`.
 5. **Packs:** `dotnet pack src/Autopilot.Cli -c Release -o <workspace>/updates/<version>
-   -p:Version=<number>-main.<commit count>`. Each commit gets its own, higher version, so
-   `dotnet tool update` always sees a change.
+   -p:Version=<version>`. The version comes from the highest stable release tag `vX.Y.Z` reachable from the
+   pulled commit (pre-release and other tags are ignored): `X.Y.(Z+1)-main.<commits since the tag>`, for example
+   `1.1.21-main.3` three commits after `v1.1.20`, and the release number itself (`1.1.20`) at the tagged commit.
+   Without a reachable tag, or if git fails, it falls back to `<number>-main.<total commit count>`. Each commit
+   gets its own, higher version, so `dotnet tool update` always sees a change.
 6. **Keeps the running version:** the package of the running version is copied from the .NET tool
    store to `updates/previous/`.
 7. **Installs:** `dotnet tool update --global Autopilot --version <new> --add-source <updates/version> --allow-downgrade`.
