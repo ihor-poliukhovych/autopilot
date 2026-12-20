@@ -79,6 +79,12 @@ public sealed record AutopilotPipelineOptions
     public int MaxFixRounds { get; init; } = FixRoundCap.Default;
 
     /// <summary>
+    /// ADR 0239: a fix round for the reviewer's finding that commits nothing is run once more with the finding first, and a
+    /// reason it gives for changing nothing parks the task as a question. Off ends such a run as ADR 0052 says; the CLI switches it on.
+    /// </summary>
+    public bool RerunUnchangedFix { get; init; }
+
+    /// <summary>
     /// The read-only diagnostics MCP server, or null when diagnostics is off. When set, triage and
     /// implementer runs get it as the <c>diagnostics</c> server plus its four tools; the reviewer never does.
     /// </summary>

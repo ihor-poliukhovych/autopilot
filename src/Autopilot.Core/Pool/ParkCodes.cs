@@ -160,6 +160,13 @@ public enum ParkCode
     /// park row nothing showed it in the Inbox or in <c>pool parked</c>. The re-check never puts it back.
     /// </summary>
     Rejected,
+
+    /// <summary>
+    /// A fix round for the reviewer's finding changed nothing twice, and the implementer said why it cannot do it (ADR 0239,
+    /// for example no web access, or a file outside its writable paths). A question for a person; the reason names the finding.
+    /// The re-check never puts it back.
+    /// </summary>
+    CannotFix,
 }
 
 /// <summary>
@@ -218,6 +225,7 @@ public static class ParkCodes
         [ParkCode.MergeWaiting] = new(PoolParkedRecheck.Cause.Infrastructure, PoolWaitGroup.Pool, PoolWaitCodes.Parked, false, EveryPark: true),
         // ADR 0052: the agents cannot close this finding, so no re-check and no retry: a person decides.
         [ParkCode.FindingStands] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
+        [ParkCode.CannotFix] = new(null, PoolWaitGroup.You, PoolWaitCodes.Question, true),
         // ADR 0086: the base branch itself is red; no retry of the task changes that.
         [ParkCode.BaseRed] = new(null, PoolWaitGroup.You, PoolWaitCodes.Parked, true),
         // ADR 0203: only a person's approval of the listed assertion changes lets the gate pass them.
