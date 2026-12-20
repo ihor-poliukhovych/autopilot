@@ -170,6 +170,16 @@ public sealed class PoolRunOptions
     /// </summary>
     public Func<string, CancellationToken, Task>? ConflictCheck { get; init; }
 
+    /// <summary>
+    /// Closes queued published tasks whose pull request is merged and takes them out of the pool (task 1159). Gets the task
+    /// ids to look at and whether only tasks with auto-merge on count. Called on the loop turn (auto-merge only, every
+    /// <see cref="MergedCheckInterval"/>) and for a task right before it would start. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<IReadOnlyCollection<string>, bool, CancellationToken, Task<IReadOnlyList<string>>>? MergedCheck { get; init; }
+
+    /// <summary>How often <see cref="MergedCheck"/> looks at the queued auto-merge tasks on the loop turn.</summary>
+    public TimeSpan MergedCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
+
     /// <summary>How often <see cref="ConflictCheck"/> looks at the pull requests.</summary>
     public TimeSpan ConflictCheckInterval { get; init; } = TimeSpan.FromMinutes(10);
 
