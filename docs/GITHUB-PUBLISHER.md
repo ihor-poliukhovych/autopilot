@@ -18,7 +18,15 @@ With `modules.publisher.type` set to `github`, a task that passes the gate becom
 4. `publisher.draft` (default `true`) makes it a draft; `false` opens a normal pull request.
 5. If the branch already has an open pull request (a re-run of the task), its title and body are updated instead.
 
-It never marks the pull request ready, approves it, merges it or sets auto-merge. A person reviews and merges.
+By default it never marks the pull request ready, approves it, merges it or sets auto-merge. A person reviews and merges.
+
+**Opt-in auto-merge (ADR 0235).** With `publisher.autoMerge: true` (default `false`) the publisher marks the pull request ready
+and runs `gh pr merge --auto --squash --delete-branch` when the change touches no `riskPaths`, the task has no held assertion
+changes, and no pattern of `publisher.leakPatterns` (regular expressions) matches the diff, the pull request body or a commit
+message. GitHub merges it after the required checks pass; a failed check keeps it open, and the repository needs auto-merge
+enabled and required checks. Any other change stays for a person, and the reason (the risk path, the held assertions, the leak
+pattern and where it matched, never the matched text) is shown on the Pool page and on the task. The task closes when the pull
+request is merged, as with `closeOnMerge`.
 
 If the push or the pull request fails, the local draft stays, the error is reported (it says when the branch was pushed) and the
 task is not lost. `--no-publish` and `--source local` keep the draft local.

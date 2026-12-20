@@ -7,6 +7,13 @@ namespace Autopilot.Web;
 /// <summary>One draft that was made by the local publisher and waits: where it is, in words (task 1134).</summary>
 public sealed record PoolDraftView(string Id, string Title, string Branch, string Text);
 
+/// <summary>The auto-merge decision of one task's pull request: on, or off with the reason (ADR 0235).</summary>
+public sealed record PoolAutoMergeView(string Id, string Title, bool On, string Reason)
+{
+    public static IReadOnlyList<PoolAutoMergeView> For(AutoMergeStore store, IReadOnlyDictionary<string, string> titles) =>
+        [.. store.All().Select(p => new PoolAutoMergeView(p.Key, titles.GetValueOrDefault(p.Key, p.Key), p.Value.On, p.Value.Reason))];
+}
+
 /// <summary>
 /// Where the drafts of the project go (task 1134, ADR 0229): the publisher type, whether it pushes (so "PRs go to main" is true),
 /// and the drafts that are still local branches. <see cref="CanPublish"/> is true when the publisher pushes and a draft waits.

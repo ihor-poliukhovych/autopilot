@@ -152,7 +152,9 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `pool.unattended` | bool | `false` | acts | When true the pool never waits for a person: the pool master answers questions and classifies failures. |
 | `prTitleTemplate` | string | `null` | acts | Optional pull request title template (same placeholders). |
 | `publisher` | object |  | acts | How the pull requests Autopilot opens look (ADR for publisher.draft). |
+| `publisher.autoMerge` | bool | `false` | acts | False (default): nothing changes. |
 | `publisher.draft` | bool | `true` | acts | True (default): Autopilot opens draft pull requests. |
+| `publisher.leakPatterns` | list | `[]` | acts | Regular expressions of the leak check: a match in the diff, the pull request body or a commit message blocks auto-merge. |
 | `pullRequests` | object |  | acts | Fix rounds on the integration pull request from allow-listed review comments and red checks (ADR 0200). |
 | `pullRequests.feedback` | object |  | acts |  |
 | `pullRequests.feedback.allowedAuthors` | list | `[]` | acts | GitHub logins whose review comments may become tasks, kept by the owner. |

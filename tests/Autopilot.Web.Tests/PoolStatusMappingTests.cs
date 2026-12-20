@@ -57,6 +57,32 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void The_pool_status_lists_the_auto_merge_decision_of_each_task_as_on_or_off_with_its_reason()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.PullRequests.AutoMergeStore(folder);
+            store.Set("7", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on: checks decide"));
+            store.Set("8", new Autopilot.Core.PullRequests.AutoMergeDecision(false, "not auto-merged: the change touches a risk path (src/Security/a.cs)"));
+
+            var views = PoolAutoMergeView.For(store, new Dictionary<string, string> { ["7"] = "Fix it" }).ToDictionary(v => v.Id);
+
+            Assert.True(views["7"].On);
+            Assert.Equal("Fix it", views["7"].Title);
+            Assert.False(views["8"].On);
+            Assert.Contains("src/Security/a.cs", views["8"].Reason, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void An_interrupted_slot_shows_Interrupted_with_warn_tone_and_is_not_counted_as_working()
     {
         var pill = Eval("(() => { const p = m.rowPill({ readiness: 'ready' }, { state: 'interrupted' }); return p.text + ':' + p.tone; })()");

@@ -318,6 +318,31 @@ public sealed class SharedTaskPanelTests
     }
 
     [Fact]
+    public async Task The_task_card_and_the_pool_status_show_the_auto_merge_decision_on_or_off_with_its_reason()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "Merged by itself", body = "Do it." });
+        await ui.PostAsync("/api/projects/demo/tasks", new { title = "Needs a person", body = "Do it." });
+        var store = new Autopilot.Core.PullRequests.AutoMergeStore(ui.Workspace.ProjectFolder("demo"));
+        store.Set("1", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on: checks decide"));
+        store.Set("2", new Autopilot.Core.PullRequests.AutoMergeDecision(false, "not auto-merged: the change touches a risk path (src/Security/a.cs)"));
+
+        var (_, on) = await ui.GetAsync("/api/projects/demo/tasks/1/card");
+        var (_, off) = await ui.GetAsync("/api/projects/demo/tasks/2/card");
+        var (_, status) = await ui.GetAsync("/api/projects/demo/pool/status");
+
+        Assert.True(on.GetProperty("autoMerge").GetProperty("on").GetBoolean());
+        Assert.Equal("auto-merge on: checks decide", on.GetProperty("autoMerge").GetProperty("reason").GetString());
+        Assert.False(off.GetProperty("autoMerge").GetProperty("on").GetBoolean());
+        Assert.Contains("src/Security/a.cs", off.GetProperty("autoMerge").GetProperty("reason").GetString(), StringComparison.Ordinal);
+        var listed = status.GetProperty("autoMerge").EnumerateArray().ToDictionary(e => e.GetProperty("id").GetString()!);
+        Assert.True(listed["1"].GetProperty("on").GetBoolean());
+        Assert.False(listed["2"].GetProperty("on").GetBoolean());
+        Assert.Contains("risk path", listed["2"].GetProperty("reason").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_card_read_gives_one_task_and_its_card_for_a_task_outside_the_loaded_page()
     {
         await using var ui = new UiFixture();
