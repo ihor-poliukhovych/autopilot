@@ -402,8 +402,11 @@ public sealed record PublishRequest(
     /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
     IReadOnlyList<string>? TestPaths = null);
 
-/// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
-public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);
+/// <summary>
+/// The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).
+/// <paramref name="AutoMerge"/> is the auto-merge decision (ADR 0235); null when the setting is off or the publisher does not decide.
+/// </summary>
+public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null, PullRequests.AutoMergeDecision? AutoMerge = null);
 
 public interface IPublisher
 {

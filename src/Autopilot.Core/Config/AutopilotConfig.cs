@@ -438,7 +438,8 @@ public sealed record GateConfig
 
     /// <summary>
     /// "full" runs every test for a task; "affected" builds once and runs only the test projects that
-    /// reference a changed project. The pool's final PR check and the post-merge check are always full.
+    /// reference a changed project. "ci" (ADR 0236) builds once and runs only the test classes that cover the change; the pool
+    /// merges a task only when its pull request's CI is green. The pool's final PR check and the post-merge check are always full.
     /// </summary>
     public string Scope { get; init; } = GateScopes.Full;
 
@@ -524,7 +525,10 @@ public static class GateScopes
     public const string Full = "full";
     public const string Affected = "affected";
 
-    public static IReadOnlyList<string> All { get; } = [Full, Affected];
+    /// <summary>Opt-in (ADR 0236): the gate builds and runs only the tests that cover the change; the full suite is the pull request's CI.</summary>
+    public const string Ci = "ci";
+
+    public static IReadOnlyList<string> All { get; } = [Full, Affected, Ci];
 }
 
 public sealed record RolesConfig
