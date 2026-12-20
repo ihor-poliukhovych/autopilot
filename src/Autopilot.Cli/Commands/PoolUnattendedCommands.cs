@@ -469,6 +469,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(PoolLinkPlanCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
+        pool.Subcommands.Add(ApproveAssertions(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));
     }
 
@@ -750,6 +751,52 @@ internal static class PoolUnattendedCommands
             var result = PoolUnpark.Run(workspace, project.Key, taskId);
             await context.Out.WriteLineAsync(result.Message(taskId)).ConfigureAwait(false);
             return result.Unparked ? ExitCodes.Ok : ExitCodes.Failure;
+        });
+        return command;
+    }
+
+    /// <summary>
+    /// Person-only (ADR 0242): approves the assertion changes the gate held a parked task for, as the Inbox button does. It is on no
+    /// agent allow-list, and it is a direct child of <c>pool</c>, not of <c>pool parked</c> or <c>pool decisions</c>.
+    /// </summary>
+    private static Command ApproveAssertions(ProjectOptions options, CliContext context)
+    {
+        var id = new Argument<string>("id") { Description = "Work item id of the parked task." };
+        var command = new Command("approve-assertions", "Person only: approve the changed assertions of existing tests that the gate held a parked task for, and put the task back at the gate.") { id };
+        command.SetAction(async (parse, _) =>
+        {
+            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            var taskId = parse.GetRequiredValue(id);
+            var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key);
+            var state = new PoolStateStore(workspace, project.Key);
+            var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(workspace.ProjectFolder(project.Key));
+            if (!Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(taskId, out var number) || tasks.Get(number) is null)
+            {
+                await context.Out.WriteLineAsync($"There is no task {taskId}.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            if (!state.Parked().Any(p => string.Equals(p.WorkItemId, taskId, StringComparison.Ordinal)))
+            {
+                await context.Out.WriteLineAsync($"Task {taskId} is not parked; nothing was approved.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            var held = approvals.Pending(taskId);
+            if (held is null)
+            {
+                await context.Out.WriteLineAsync($"Task {taskId} has no assertion changes waiting for approval; nothing was approved.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            ParkedEndings.ApproveAssertionChanges(tasks, state, new PoolService(workspace, project.Key), approvals, number, Autopilot.Core.Tasks.LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            await context.Out.WriteLineAsync($"Approved the assertion changes of task {taskId}; it is back at the gate:").ConfigureAwait(false);
+            foreach (var change in held.Changes)
+            {
+                await context.Out.WriteLineAsync($"- {change.File}: {change.Old} -> {change.New}").ConfigureAwait(false);
+            }
+
+            return ExitCodes.Ok;
         });
         return command;
     }

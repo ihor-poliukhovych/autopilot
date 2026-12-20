@@ -37,8 +37,23 @@ public sealed class PoolConflictRequeueTests : IDisposable
             new ConflictRequeueStore(_workspace, "shop"), _source, "main");
     }
 
+    private readonly CancellationTokenSource _stop = new();
+    private Task? _poolRun;
+
     public void Dispose()
     {
+        // Stop the pool and wait for it to end before the database folder goes: a still-running pass keeps autopilot.db open.
+        _stop.Cancel();
+        try
+        {
+            _poolRun?.Wait(TimeSpan.FromSeconds(30));
+        }
+        catch (AggregateException)
+        {
+            // A failed or cancelled run is reported by the test itself.
+        }
+
+        _stop.Dispose();
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_temp))
         {
@@ -103,7 +118,8 @@ public sealed class PoolConflictRequeueTests : IDisposable
                 MergedCheckInterval = TimeSpan.Zero,
                 MergedCheck = (ids, autoOnly, token) => merged.RunAsync(ids, autoOnly, token),
                 State = new PoolStateStore(_workspace, "shop"),
-            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+            }).RunAsync(null, Path.Combine(_temp, "report"), _stop.Token);
+        _poolRun = run;
         if (concurrencyBusy)
         {
             await Autopilot.TestSupport.Wait.UntilAsync(() => { lock (starts) { return starts.Contains("busy"); } }, "the busy task to start");
@@ -129,10 +145,14 @@ public sealed class PoolConflictRequeueTests : IDisposable
         var (run, starts) = await StartPoolAsync(concurrencyBusy: true, whileBusy: async () =>
         {
             // Put back with a newer time while the run is alive: it is closed again and never started.
-            await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed, "the merged task to be closed");
+            // Wait for the pool's pass to finish (closed, history written, out of the queue) before touching the task: closing
+            // marks the task before it leaves the queue, and a put-back in between would be undone by that pass.
+            int Closings() => _tasks.Show(_task.Number)!.History.Count(h => h.Summary == "Merged by auto-merge (#7)");
+            bool PassDone(int closings) => _tasks.Get(_task.Number)!.Closed && Closings() == closings && _pool.List().All(e => e.WorkItemId != _task.Id);
+            await Autopilot.TestSupport.Wait.UntilAsync(() => PassDone(1), "the merged task to be closed");
             _tasks.Reopen(_task.Number);
             _pool.Add(_task.Id);
-            await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed && _pool.List().All(e => e.WorkItemId != _task.Id), "the put-back merged task to be closed again");
+            await Autopilot.TestSupport.Wait.UntilAsync(() => PassDone(2), "the put-back merged task to be closed again");
         });
         await run;
 
