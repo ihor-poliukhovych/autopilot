@@ -224,8 +224,11 @@ public static partial class RedTestGuard
                     continue;
                 }
 
-                before = JoinBlocks(before, oldKeys);
-                now = JoinBlocks(now, oldKeys);
+                // The text before the first test (usings, constants, constructor, mock setup) is compared here too, against the
+                // red version, so a change there goes through the existing-test rules and the doubts requirement.
+                var preamble = Preamble(red.ContentOf(path));
+                before = preamble + "\n" + JoinBlocks(before, oldKeys);
+                now = Preamble(now) + "\n" + JoinBlocks(now, oldKeys);
             }
 
             if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
@@ -399,6 +402,10 @@ public static partial class RedTestGuard
         Close();
         return result;
     }
+
+    // The lines before the first test marker: no test block holds them.
+    private static string Preamble(string content) =>
+        string.Join("\n", Lines(content).TakeWhile(l => !TestMarkerPattern().IsMatch(l)));
 
     private static int Indent(string line) => line.Length - line.TrimStart().Length;
 

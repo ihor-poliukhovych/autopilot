@@ -62,6 +62,8 @@ public sealed class RedTestGuardTests : IDisposable
         const string baseText = """
             public class LoaderTests
             {
+                private const int Expected = 2;
+
                 [Fact]
                 public void Old_load_all()
                 {
@@ -102,6 +104,12 @@ public sealed class RedTestGuardTests : IDisposable
         Write(TestPath, red.Replace("Assert.Equal(2,", "Assert.Equal(3,", StringComparison.Ordinal));
         Assert.Equal([RedTestGuard.LoosenedRule], Rules(RedTestGuard.Check(snapshot, _root, [], baseFiles)));
         Assert.True(RedTestGuard.CheckExisting(baseFiles, _root, [], snapshot).Passed);
+
+        // A change above the first test (a constant, mock setup) is not lost: it needs the doubts line.
+        Write(TestPath, red.Replace("Expected = 2", "Expected = 3", StringComparison.Ordinal));
+        Assert.True(RedTestGuard.Check(snapshot, _root, [], baseFiles).Passed);
+        Assert.Equal([RedTestGuard.ExistingUnreportedRule], Rules(RedTestGuard.CheckExisting(baseFiles, _root, [], snapshot)));
+        Assert.True(RedTestGuard.CheckExisting(baseFiles, _root, [TestPath + ": constant"], snapshot).Passed);
 
         // Removing the red method gives redtest.removed.
         Write(TestPath, baseText);
