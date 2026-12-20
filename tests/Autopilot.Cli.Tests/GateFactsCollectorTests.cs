@@ -229,6 +229,42 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain(decision.Findings, f => f.RuleId is "tests.count" or "tests.pass");
     }
 
+    // ADR 0236: with gate.scope "ci" the facts and the log say which filter ran and where the base result came from; a base result
+    // that already exists for the base tree is used at once, with no wait for another task.
+    [Fact]
+    public async Task Scope_ci_names_the_filter_and_the_base_source_and_a_cached_base_is_not_waited_for()
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        Directory.CreateDirectory(Path.Combine(agentWorktree, "docs"));
+        File.WriteAllText(Path.Combine(agentWorktree, "docs", "GATE.md"), "text\n");
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "docs");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "ci" },
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test-that-must-not-run" },
+        };
+        var cache = Path.Combine(repo.WorktreeRoot, "base-cache");
+
+        var first = (await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache }
+            .CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None)).Tests;
+        var second = (await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache }
+            .CollectAsync("002", baseCommit, head!, NoEvidence, CancellationToken.None)).Tests;
+
+        Assert.Equal("a fresh run of this gate", first.BaseResultSource);
+        Assert.StartsWith("the cache for base tree ", second.BaseResultSource, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.Zero, second.Waited);
+        Assert.Null(second.WaitStarted);
+        Assert.DoesNotContain("waiting for its result", second.Log, StringComparison.Ordinal);
+        Assert.Contains("== gate-ci: test filter: none (gate scope: ci (tests skipped: only documentation changed", second.Log, StringComparison.Ordinal);
+        Assert.Contains("== gate-ci: base result from the cache for base tree", second.Log, StringComparison.Ordinal);
+        var input = new GateInput([], second, NoEvidence);
+        Assert.Contains("\"baseResultSource\"", Autopilot.Core.Local.GateReport.Create(input, MergeGate.Evaluate(input, config), config).ToJson(), StringComparison.Ordinal);
+    }
+
     private static async Task<(CheckoutRun Run, string Log)> RunWithSetupAsync(string? setup)
     {
         using var repo = await TestRepo.CreateAsync(Files(Trx(1, 0)));

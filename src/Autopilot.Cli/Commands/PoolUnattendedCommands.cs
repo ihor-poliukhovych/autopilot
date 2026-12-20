@@ -99,7 +99,10 @@ internal static class PoolUnattendedCommands
         var scopedRelease = scope == ReleaseCatalog.None ? null : catalog.Find(scope);
         var defaulted = scope is not null && string.IsNullOrWhiteSpace(releaseScope);
 
-        var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot, null, scopedRelease?.Name, scopedRelease?.Branch);
+        var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot, null, scopedRelease?.Name, scopedRelease?.Branch)
+        {
+            CiChecks = string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal) ? new Autopilot.Core.PullRequests.GhCliCiChecksSource(repoRoot) : null,
+        };
         // Fetch the project's own base (its remote and base branch) before the integration branch is cut from it. The tasks
         // inside the pool do not fetch again: their base is the integration branch.
         var baseFetchWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config, git, null, ct).ConfigureAwait(false);

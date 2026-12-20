@@ -151,7 +151,12 @@ public sealed class Workspace
                 var latest = LatestVersion;
                 if (applied > latest)
                 {
-                    throw new WorkspaceTooNewException(Updates.AppVersion.Current().Number, applied, latest);
+                    throw new WorkspaceTooNewException(Updates.AppVersion.Current().Number, applied, latest, DatabasePath);
+                }
+
+                if (applied > 0 && applied < latest)
+                {
+                    BackUp(connection, DatabasePath, applied, latest);
                 }
 
                 if (applied != latest || !CheckedDatabases.Contains(DatabasePath))
@@ -168,6 +173,68 @@ public sealed class Workspace
         }
 
         return connection;
+    }
+
+    /// <summary>How many migration backups stay next to the database (ADR 0232).</summary>
+    public const int BackupsKept = 3;
+
+    /// <summary>The backup file taken before migrating from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    public static string BackupPath(string databasePath, int from, int to) =>
+        databasePath + ".v" + from.ToString(CultureInfo.InvariantCulture) + "-to-v" + to.ToString(CultureInfo.InvariantCulture) + ".bak";
+
+    /// <summary>The backups next to the database, newest (highest from-version) first.</summary>
+    public static IReadOnlyList<(int From, int To, string Path)> Backups(string databasePath)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(databasePath))!;
+        var name = Path.GetFileName(databasePath);
+        var result = new List<(int, int, string)>();
+        if (!Directory.Exists(folder))
+        {
+            return result;
+        }
+
+        foreach (var file in Directory.EnumerateFiles(folder, name + ".v*-to-v*.bak"))
+        {
+            var rest = Path.GetFileName(file)[(name.Length + 2)..^4];
+            var parts = rest.Split("-to-v");
+            if (parts.Length == 2
+                && int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var from)
+                && int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var to))
+            {
+                result.Add((from, to, file));
+            }
+        }
+
+        return result.OrderByDescending(b => b.Item1).ThenByDescending(b => b.Item2).ToList();
+    }
+
+    // Checkpoints the WAL, copies the database next to itself and drops the oldest backups. Nothing restores it by itself.
+    private static void BackUp(SqliteConnection connection, string databasePath, int from, int to)
+    {
+        try
+        {
+            using (var checkpoint = connection.CreateCommand())
+            {
+                checkpoint.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+                checkpoint.ExecuteNonQuery();
+            }
+
+            var target = BackupPath(databasePath, from, to);
+            using (var source = new FileStream(databasePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var copy = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                source.CopyTo(copy);
+            }
+
+            foreach (var old in Backups(databasePath).Skip(BackupsKept))
+            {
+                File.Delete(old.Path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException)
+        {
+            throw new WorkspaceException($"Autopilot could not back up {databasePath} before migrating it from {from} to {to}, so nothing was changed: {ex.Message}");
+        }
     }
 
     /// <summary>The highest migration number this build records in <c>schema_version</c>.</summary>
@@ -193,7 +260,7 @@ public sealed class Workspace
     /// Applies the numbered migrations (<c>001-name.sql</c>, and the code steps in <see cref="CodeSteps"/>) not applied
     /// yet, each in one transaction. The schema is made only by them (ADR 0201).
     /// </summary>
-    public static void Migrate(SqliteConnection connection)
+    public static void Migrate(SqliteConnection connection, int? upTo = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         using (var create = connection.CreateCommand())
@@ -217,7 +284,7 @@ public sealed class Workspace
         CheckAppliedMigrations(applied, known.Select(m => (m.Version, m.Name)).ToList(), connection.DataSource);
         var current = applied.Count == 0 ? 0 : applied.Max(a => a.Version);
 
-        foreach (var migration in known.Where(m => m.Version > current))
+        foreach (var migration in known.Where(m => m.Version > current && (upTo is null || m.Version <= upTo)))
         {
             using var transaction = connection.BeginTransaction();
             if (migration.Code is not null)
@@ -256,7 +323,7 @@ public sealed class Workspace
         var latest = known.Count == 0 ? 0 : known.Max(k => k.Version);
         if (applied.Count > 0 && applied.Max(a => a.Version) > latest)
         {
-            throw new WorkspaceTooNewException(Updates.AppVersion.Current().Number, applied.Max(a => a.Version), latest);
+            throw new WorkspaceTooNewException(Updates.AppVersion.Current().Number, applied.Max(a => a.Version), latest, databasePath);
         }
 
         foreach (var (version, name) in applied)
@@ -328,9 +395,23 @@ public sealed class Workspace
 public class WorkspaceException(string message) : Exception(message);
 
 /// <summary>The workspace database has a migration newer than this build knows: this build is the older one and must be updated.</summary>
-public sealed class WorkspaceTooNewException(string buildVersion, int databaseVersion, int latestVersion)
-    : WorkspaceException($"This Autopilot (version {buildVersion}) is older than the workspace database (migration {databaseVersion}). Update with: autopilot update")
+public sealed class WorkspaceTooNewException(string buildVersion, int databaseVersion, int latestVersion, string? databasePath = null)
+    : WorkspaceException(BuildMessage(buildVersion, databaseVersion, latestVersion, databasePath))
 {
+    private static string BuildMessage(string buildVersion, int databaseVersion, int latestVersion, string? databasePath)
+    {
+        var text = $"This Autopilot (version {buildVersion}) is older than the workspace database (migration {databaseVersion}). Update with: autopilot update";
+        if (databasePath is null)
+        {
+            return text;
+        }
+
+        var backup = Workspace.Backups(databasePath).Where(b => b.From <= latestVersion).Select(b => b.Path).FirstOrDefault();
+        return backup is null
+            ? text
+            : text + $". Or go back to this build: stop Autopilot, then copy {backup} over {databasePath} (the backup taken before the migration; data written since is lost).";
+    }
+
     public string BuildVersion { get; } = buildVersion;
 
     /// <summary>The highest migration applied in the database.</summary>

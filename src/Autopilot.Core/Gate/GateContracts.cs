@@ -47,6 +47,12 @@ public sealed record TestFacts(
     /// <summary>Changed projects that no test project covers (ADR 0108). Empty when every changed project has a test or the gate scope is full.</summary>
     public IReadOnlyList<string> UncoveredProjects { get; init; } = [];
 
+    /// <summary>With gate.scope "ci" (ADR 0236): the test filter each test project ran with ("project: filter"). Empty for every other scope.</summary>
+    public IReadOnlyList<string> TestFilters { get; init; } = [];
+
+    /// <summary>With gate.scope "ci": where the base result came from (a fresh run, the cache, or another task's run). Null for every other scope.</summary>
+    public string? BaseResultSource { get; init; }
+
     /// <summary>
     /// True when the branch's test command ended without complete results (stopped, killed or crashed): it failed, yet
     /// its result files name no failed test, or fewer result files were written than for the base (ADR 0052). The counts

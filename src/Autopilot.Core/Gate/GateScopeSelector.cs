@@ -27,6 +27,12 @@ public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProject
     /// <summary>Changed projects the configured build command does not build: the checks build each of them too (ADR 0108).</summary>
     public IReadOnlyList<string> ExtraBuilds { get; init; } = [];
 
+    /// <summary>
+    /// With gate.scope "ci" (ADR 0236): test project to the <c>dotnet test --filter</c> expression of the test classes that cover the
+    /// change. Empty for every other plan. A project not listed here runs unfiltered.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> TestFilters { get; init; } = new Dictionary<string, string>();
+
     /// <summary>The honest note for the run log when some changed project has no test, or null.</summary>
     public string? NoTestNote => UncoveredProjects.Count == 0 ? null : $"no test covers {string.Join(", ", UncoveredProjects)}";
 
@@ -37,6 +43,9 @@ public sealed record TestPlan(bool IsAffected, IReadOnlyList<string> TestProject
 
     public static TestPlan FullByFallback(string reason) => new(false, [], $"gate scope: full by fallback ({reason})");
 }
+
+/// <summary>One C# source of a test project: its path relative to the checkout root ('/') and its text (ADR 0236).</summary>
+public sealed record TestSource(string Path, string Content);
 
 /// <summary>The project files of a checkout and what they reference. Paths use '/' and are relative to the root.</summary>
 public sealed class ProjectGraph
@@ -115,11 +124,14 @@ public static class GateScopeSelector
     /// <param name="changes">The changed files.</param>
     /// <param name="graph">The project files of the checkout.</param>
     /// <param name="carriesSlowTrait">Whether a changed test source (path relative to the root) carries the E2E trait; null means none does.</param>
-    public static TestPlan Select(string? scope, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, bool>? carriesSlowTrait = null)
+    /// <param name="testSources">With scope "ci": the C# sources of one test project (path relative to the root), to find the test classes that cover the change; null runs the affected test projects unfiltered.</param>
+    public static TestPlan Select(string? scope, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, bool>? carriesSlowTrait = null,
+        Func<string, IReadOnlyList<TestSource>>? testSources = null)
     {
         ArgumentNullException.ThrowIfNull(changes);
         ArgumentNullException.ThrowIfNull(graph);
-        if (!string.Equals(scope, GateScopes.Affected, StringComparison.Ordinal))
+        var ci = string.Equals(scope, GateScopes.Ci, StringComparison.Ordinal);
+        if (!ci && !string.Equals(scope, GateScopes.Affected, StringComparison.Ordinal))
         {
             return TestPlan.Full;
         }
@@ -131,7 +143,9 @@ public static class GateScopeSelector
 
         if (changes.All(c => IsDoc(c.Path) && (c.OldPath is null || IsDoc(c.OldPath))))
         {
-            return TestPlan.DocsOnly;
+            return ci
+                ? TestPlan.DocsOnly with { Description = "gate scope: ci (tests skipped: only documentation changed, the build still runs; CI runs the full suite)" }
+                : TestPlan.DocsOnly;
         }
 
         var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -204,8 +218,8 @@ public static class GateScopeSelector
         }
 
         var skipped = graph.TestProjects.Where(t => !picked.Contains(t)).OrderBy(t => t, StringComparer.Ordinal).ToList();
-        return new TestPlan(true, tests,
-            $"gate scope: affected ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})"
+        var plan = new TestPlan(true, tests,
+            $"gate scope: {(ci ? "ci" : "affected")} ({tests.Count} of {graph.TestProjects.Count} test projects: {string.Join(", ", tests)})"
             + SkippedText(skipped, changedProjects) + SlowText(unfiltered, tests))
         {
             UnfilteredTestProjects = [.. tests.Where(unfiltered.Contains)],
@@ -213,6 +227,137 @@ public static class GateScopeSelector
             UncoveredProjects = uncovered,
             SkippedTestProjects = skipped,
         };
+        return ci ? NarrowToClasses(plan, changes, graph, testSources) : plan;
+    }
+
+    /// <summary>
+    /// ADR 0236: inside the affected test projects, only the test classes that cover a changed class run, and the test classes the
+    /// change added or changed. A test class covers a changed type <c>Foo</c> when it is named <c>FooTests</c> or <c>FooTest</c>, or its
+    /// file names <c>Foo</c>. A change that cannot be mapped to a class (not a C# file, a test helper) leaves its test projects unfiltered.
+    /// A test project with no covering class is not run; with none left the plan is build only.
+    /// </summary>
+    private static TestPlan NarrowToClasses(TestPlan plan, IReadOnlyList<FileChange> changes, ProjectGraph graph, Func<string, IReadOnlyList<TestSource>>? testSources)
+    {
+        if (testSources is null)
+        {
+            return plan with { Description = plan.Description + "; the test sources could not be read, so the test projects run without a class filter" };
+        }
+
+        var types = new SortedSet<string>(StringComparer.Ordinal);
+        var changedTestFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unmapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var unmappedNote = string.Empty;
+        foreach (var change in changes)
+        {
+            foreach (var path in new[] { change.Path, change.OldPath })
+            {
+                var normalized = path?.Replace('\\', '/');
+                if (normalized is null || IsDoc(normalized) || OwningProject(normalized, graph) is not { } project)
+                {
+                    continue;
+                }
+
+                var isCs = normalized.EndsWith(".cs", StringComparison.OrdinalIgnoreCase);
+                if (!graph.TestProjects.Contains(project))
+                {
+                    if (isCs)
+                    {
+                        types.Add(Path.GetFileNameWithoutExtension(normalized));
+                    }
+                    else
+                    {
+                        unmapped.UnionWith(plan.TestProjects);
+                        unmappedNote = normalized;
+                    }
+                }
+                else if (isCs && change.Kind != FileChangeKind.Deleted)
+                {
+                    changedTestFiles.Add(normalized);
+                }
+                else
+                {
+                    unmapped.Add(project);
+                }
+            }
+        }
+
+        var filters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var kept = new List<string>();
+        var dropped = new List<string>();
+        foreach (var project in plan.TestProjects)
+        {
+            var sources = testSources(project);
+            var classes = new SortedSet<string>(StringComparer.Ordinal);
+            var unfilteredProject = unmapped.Contains(project) || sources.Count == 0;
+            foreach (var source in sources)
+            {
+                var declared = ChangedTests.ClassesIn(source.Content);
+                var changedHere = changedTestFiles.Contains(source.Path);
+                if (changedHere && declared.Count == 0)
+                {
+                    unfilteredProject = true; // a changed helper can affect any class
+                }
+
+                var mentions = types.Any(t => Mentions(source.Content, t));
+                foreach (var (name, qualified) in declared)
+                {
+                    if (changedHere || mentions || types.Any(t => name.Equals(t + "Tests", StringComparison.OrdinalIgnoreCase) || name.Equals(t + "Test", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        classes.Add(qualified);
+                    }
+                }
+            }
+
+            if (unfilteredProject)
+            {
+                kept.Add(project);
+            }
+            else if (classes.Count == 0)
+            {
+                dropped.Add(project);
+            }
+            else
+            {
+                kept.Add(project);
+                filters[project] = string.Join('|', classes.Select(c => "FullyQualifiedName~" + c + "."));
+            }
+        }
+
+        var note = unmappedNote.Length > 0 ? $"; {unmappedNote} is not a C# source, so its test projects run without a class filter" : string.Empty;
+        if (kept.Count == 0)
+        {
+            return new TestPlan(true, [], $"gate scope: ci (tests skipped: no test class covers {string.Join(", ", types.DefaultIfEmpty("the change"))}; the build still runs and CI runs the full suite)", BuildOnly: true)
+            {
+                ChangedProjects = plan.ChangedProjects,
+                UncoveredProjects = plan.ChangedProjects,
+                SkippedTestProjects = plan.SkippedTestProjects,
+            };
+        }
+
+        var described = string.Join("; ", kept.Select(p => filters.TryGetValue(p, out var f) ? $"{p}: {f}" : $"{p}: all tests"));
+        var skipped = plan.SkippedTestProjects.Concat(dropped).OrderBy(p => p, StringComparer.Ordinal).ToList();
+        return plan with
+        {
+            TestProjects = kept,
+            TestFilters = filters,
+            SkippedTestProjects = skipped,
+            UnfilteredTestProjects = [.. plan.UnfilteredTestProjects.Where(kept.Contains)],
+            Description = $"gate scope: ci ({kept.Count} of {graph.TestProjects.Count} test projects, test filter: {described})"
+                + SkippedText(skipped, plan.ChangedProjects) + SlowText(new HashSet<string>(plan.UnfilteredTestProjects, StringComparer.OrdinalIgnoreCase), kept) + note,
+        };
+    }
+
+    private static bool Mentions(string content, string type)
+    {
+        try
+        {
+            return System.Text.RegularExpressions.Regex.IsMatch(content, @"\b" + System.Text.RegularExpressions.Regex.Escape(type) + @"\b",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException)
+        {
+            return true;
+        }
     }
 
     /// <summary>

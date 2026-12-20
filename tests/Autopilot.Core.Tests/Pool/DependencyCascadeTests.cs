@@ -138,6 +138,9 @@ public sealed class DependencyCascadeTests : IDisposable
                 WaitUntil(() => _state.Parked().Any(p => p.WorkItemId == "2"));
                 _state.Unpark("1");
                 _pool.Add("1");
+                // Unpark 2 only once 1 runs again: before that, 1 still counts as rejected in this run, and the pool
+                // may park 2 behind it again before it starts 1 (a race that made this test fail under load, issue 796).
+                WaitUntil(() => { lock (_log) { return _log.Count(l => l == "start 1") == 2; } });
                 _state.Unpark("2");
                 _pool.Add("2");
                 return Result(id, ImplementOutcome.Published);
@@ -228,6 +231,9 @@ public sealed class DependencyCascadeTests : IDisposable
         }));
 
         await Wait.UntilAsync(() => _state.Parked().Count(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked) == 2, "tasks 2 and 3 to be parked behind task 1");
+        // The pool writes the parked row first and takes the task out of the queue after it. Added back before that, the
+        // task was taken out again and never ran (issue 799): wait until the pool is done with both.
+        await Wait.UntilAsync(() => !_pool.List().Any(e => e.WorkItemId is "2" or "3"), "tasks 2 and 3 to leave the queue");
         AssertParkedBehind("2", "1");
         AssertParkedBehind("3", "1");
 
@@ -436,6 +442,61 @@ public sealed class DependencyCascadeTests : IDisposable
         public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => Task.FromResult(Items.FirstOrDefault(i => i.Id == id));
 
         public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_dependent_of_a_published_but_unmerged_task_waits_for_the_merge_and_starts_when_it_is_merged()
+    {
+        // Issue 726: no integration merge (a person merges). Task 2 depends on 1, and 1 is published, not merged.
+        // The slots are cleared when a run ends, so an independent task watches the waiting row while the run is going.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        const string Expected = "waits for task 1 (depends-on): it is published and waits to be merged";
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _pool.Add("9");
+        var rowSeen = false;
+
+        var result = await RunAsync(id =>
+        {
+            if (id == "9")
+            {
+                rowSeen = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == Expected));
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowSeen);
+        Assert.DoesNotContain("2", Started);
+        Assert.DoesNotContain("3", Started);
+        Assert.Equal(["1", "9"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+
+        // A new run (the pool's memory of this run is gone) while task 1 is still unmerged: the repository says so, 2 still waits.
+        _pool.Add("8");
+        rowSeen = false;
+        await RunAsync(id =>
+        {
+            if (id == "8")
+            {
+                rowSeen = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == Expected));
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowSeen);
+        Assert.DoesNotContain("2", Started);
+
+        // The person merges task 1: the dependents start in the next run.
+        _tasks.UnmergedBranches.Clear();
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Contains("2", Started);
+        Assert.Contains("3", Started);
     }
 
     [Fact]

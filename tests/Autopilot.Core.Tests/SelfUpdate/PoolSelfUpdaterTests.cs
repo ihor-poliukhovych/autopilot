@@ -223,8 +223,14 @@ public sealed class PoolSelfUpdaterTests : IDisposable
         _store.SetEnabled(true);
         _host.MigrationOfNew = 27;
         _host.NewHealthy = false;
+        var dbPath = Path.Combine(_store.WorkspaceRoot, Workspace.Workspace.DatabaseFileName);
+        var backup = Workspace.Workspace.BackupPath(dbPath, 26, 27);
+        Directory.CreateDirectory(_store.WorkspaceRoot);
+        File.WriteAllText(backup, "x");
         var outcome = await Updater().RunAsync(false, default);
         Assert.Equal(SelfUpdateResult.MigrationBlocked, outcome.Result);
+        Assert.Contains(backup, outcome.Message, StringComparison.Ordinal);
+        Assert.Contains(backup, _store.Alert, StringComparison.Ordinal);
         Assert.DoesNotContain("start-pool app-7c5798e", _host.Events);
         Assert.DoesNotContain("resume", _host.Events);
         Assert.Contains("migration", _store.Alert, StringComparison.Ordinal);

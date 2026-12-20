@@ -248,6 +248,21 @@ With `gate.scope: affected` the log line also says which test projects were skip
 project reference leads from them to <changed projects>". A change to a project that the Cli references (Web, Core,
 ClaudeCode, Diagnostics, AzureDevOps) still reaches the Cli tests through the Cli's project reference.
 
+## The ci scope: a narrow gate backed by CI (ADR 0236)
+
+`gate.scope: ci` is opt-in for projects whose pull requests are checked by CI before merge. The gate builds the solution once,
+picks the affected test projects as for `affected`, and runs in each only the test classes that cover a changed class (a class
+named `<Class>Tests` or `<Class>Test`, or whose file names it) and the test classes the change added or changed. A change that
+maps to no class (a file that is not C#, a changed test helper) leaves its test projects unfiltered; a docs-only change builds and
+runs no tests. The full suite is left to CI on the pull request, which must be green before the pool merges (docs/POOL.md).
+
+- The gate log lists the filter (`== gate-ci: test filter: <project>: FullyQualifiedName~Ns.Class.|...`) and the source of the
+  base result (`== gate-ci: base result from a fresh run of this gate | the cache for base tree <id> | the run of another task for
+  the same base`). `gate.json` has the same as `testFilters` and `baseResultSource`; both are absent for the other scopes.
+- A base result that already exists for the base tree and filter is used at once; the gate waits (`gate-wait`) only while another
+  task is still computing the same one.
+- `full` and `affected` are unchanged, and with them no CI status is read.
+
 ## A rejection the gate already knows
 
 The reviewer's verdict is evidence the gate has before it builds anything. When it is missing or not Approve, the gate

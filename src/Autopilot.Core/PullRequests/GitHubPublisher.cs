@@ -79,8 +79,38 @@ public sealed partial class GitHubPublisher : IPublisher
 
             var title = Title(request);
             var body = Body(request, repository);
-            var url = await EnsurePullRequestAsync(repository, branch, title, body, ct).ConfigureAwait(false);
-            return new PublishResult(true, url, null, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch);
+            var (url, opened) = await EnsurePullRequestAsync(repository, branch, title, body, ct).ConfigureAwait(false);
+            string? closeError = null;
+            if (opened)
+            {
+                closeError = await CloseSupersededAsync(repository, branch, url, ct).ConfigureAwait(false);
+            }
+
+            return new PublishResult(true, url, closeError, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch);
+        }
+        catch (GitHubPublishException ex)
+        {
+            return new PublishResult(false, string.Empty, ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Publishes a draft that was made earlier by the local publisher (task 1134): pushes the branch and opens one pull request from the
+    /// stored <c>PULL_REQUEST.md</c> text. A branch that already has a pull request is left as it is (nothing is edited). The caller
+    /// has checked that the gate passed; <paramref name="title"/> is already fitted to the repository's title rule.
+    /// </summary>
+    public async Task<PublishResult> PublishDraftAsync(WorkItem item, string branch, string title, string pullRequestMarkdown, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        try
+        {
+            EnsureAgentBranch(branch);
+            var repository = await RepositoryAsync(ct).ConfigureAwait(false);
+            var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
+            await PushAsync(resolved, ct).ConfigureAwait(false);
+            var (url, opened) = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
+            string? closeError = opened ? await CloseSupersededAsync(repository, resolved, url, ct).ConfigureAwait(false) : null;
+            return new PublishResult(true, url, closeError,string.Equals(resolved, branch, StringComparison.Ordinal) ? null : resolved);
         }
         catch (GitHubPublishException ex)
         {
@@ -102,7 +132,12 @@ public sealed partial class GitHubPublisher : IPublisher
     /// </summary>
     public string Body(PublishRequest request, string repository)
     {
-        var lines = LocalPublisher.PullRequestText(request).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
+        return BodyOf(LocalPublisher.PullRequestText(request), request.WorkItem, repository);
+    }
+
+    private string BodyOf(string markdown, WorkItem item, string repository)
+    {
+        var lines = markdown.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').ToList();
         if (lines.Count > 0 && lines[0].StartsWith("# ", StringComparison.Ordinal))
         {
             lines.RemoveAt(0);
@@ -115,7 +150,7 @@ public sealed partial class GitHubPublisher : IPublisher
             text = text[..(MaxBodyLength - note.Length)] + note;
         }
 
-        return ClosesLine(request.WorkItem, repository) is { } closes ? $"{closes}\n\n{text}" : text;
+        return ClosesLine(item, repository) is { } closes ? $"{closes}\n\n{text}" : text;
     }
 
     private string? ClosesLine(WorkItem item, string repository)
@@ -270,15 +305,20 @@ public sealed partial class GitHubPublisher : IPublisher
     }
 
     /// <summary>Updates the open pull request of the branch, or opens one. Returns its address.</summary>
-    private async Task<string> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct)
+    private async Task<(string Url, bool Opened)> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct, bool updateExisting = true)
     {
-        var list = await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"], ct).ConfigureAwait(false);
+        var list =await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"], ct).ConfigureAwait(false);
         if (!list.Succeeded)
         {
             throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not look for its pull request. {GhFailure("pr list", list)}");
         }
 
         var (existingNumber, existingUrl) = ReadExisting(list.StandardOutput);
+        if (!updateExisting && existingNumber is not null)
+        {
+            return (existingUrl, false);
+        }
+
         var folder = Path.Combine(Path.GetTempPath(), "autopilot-pr-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
@@ -290,7 +330,7 @@ public sealed partial class GitHubPublisher : IPublisher
             {
                 var edit = await GhAsync(["pr", "edit", number.ToString(CultureInfo.InvariantCulture), "--repo", repository, "--title", title, "--body-file", bodyFile], ct).ConfigureAwait(false);
                 return edit.Succeeded
-                    ? existingUrl
+                    ? (existingUrl, false)
                     : throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not update its pull request #{number.ToString(CultureInfo.InvariantCulture)}. {GhFailure("pr edit", edit)}");
             }
 
@@ -301,8 +341,8 @@ public sealed partial class GitHubPublisher : IPublisher
                 throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not open the pull request. {GhFailure("pr create", create)}");
             }
 
-            return create.StandardOutput.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                ?? create.StandardOutput.Trim();
+            return (create.StandardOutput.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                ?? create.StandardOutput.Trim(), true);
         }
         finally
         {
@@ -315,6 +355,85 @@ public sealed partial class GitHubPublisher : IPublisher
                 // A temp file that stays is not worth failing a publish for.
             }
         }
+    }
+
+    /// <summary>
+    /// A task has at most one open pull request: closes every other open one whose head is a branch of the same task
+    /// (<c>prefix+id</c> or <c>prefix+id-attempt-N</c>) with a comment that links the new one. Returns an error text
+    /// (the new pull request is open) or null.
+    /// </summary>
+    private async Task<string?> CloseSupersededAsync(string repository, string branch, string newUrl, CancellationToken ct)
+    {
+        var taskBranch = TaskBranchOf(branch);
+        var list = await GhAsync(["pr", "list", "--repo", repository, "--state", "open", "--json", "number,url,headRefName", "--limit", "200"], ct).ConfigureAwait(false);
+        if (!list.Succeeded)
+        {
+            return $"The new pull request {newUrl} was opened, but gh could not list the other open pull requests of the task, so none was closed. {GhFailure("pr list", list)}";
+        }
+
+        var failures = new List<string>();
+        foreach (var (number, head) in ReadHeads(list.StandardOutput))
+        {
+            if (string.Equals(head, branch, StringComparison.Ordinal) || !IsBranchOfTask(head, taskBranch))
+            {
+                continue;
+            }
+
+            var n = number.ToString(CultureInfo.InvariantCulture);
+            var close = await GhAsync(["pr", "close", n, "--repo", repository, "--comment", $"Superseded by {newUrl}. The task was published again; this pull request is closed so the task has one open pull request."], ct).ConfigureAwait(false);
+            if (!close.Succeeded)
+            {
+                failures.Add($"#{n}: {GhFailure("pr close", close)}");
+            }
+        }
+
+        return failures.Count == 0
+            ? null
+            : $"The new pull request {newUrl} was opened, but the gh pr close step failed for an earlier pull request of the task. " + string.Join(' ', failures);
+    }
+
+    private string TaskBranchOf(string branch)
+    {
+        // Cut at the first "-attempt-" after the prefix, so a renamed nested branch maps to the task itself.
+        var at = branch.IndexOf("-attempt-", _branchPrefix.Length, StringComparison.Ordinal);
+        return at > 0 ? branch[..at] : branch;
+    }
+
+    private static bool IsBranchOfTask(string head, string taskBranch)
+    {
+        if (string.Equals(head, taskBranch, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var prefix = taskBranch + "-attempt-";
+        return head.StartsWith(prefix, StringComparison.Ordinal) && head.Length > prefix.Length && char.IsAsciiDigit(head[prefix.Length]);
+    }
+
+    private static List<(int Number, string Head)> ReadHeads(string json)
+    {
+        var result = new List<(int, string)>();
+        try
+        {
+            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in doc.RootElement.EnumerateArray())
+                {
+                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number)
+                        && item.TryGetProperty("headRefName", out var h) && h.ValueKind == JsonValueKind.String)
+                    {
+                        result.Add((number, h.GetString() ?? string.Empty));
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            // An unreadable list closes nothing.
+        }
+
+        return result;
     }
 
     private static (int? Number, string Url) ReadExisting(string json)

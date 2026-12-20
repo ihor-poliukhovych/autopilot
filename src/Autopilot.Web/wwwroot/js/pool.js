@@ -291,7 +291,24 @@ export async function render({ view, key, rest = [] }) {
     const you = status?.waiting?.filter(x => x.group === 'you') ?? [];
     const youCount = w ? w.you : status?.parked?.length ?? 0;
     const i = status?.integration;
-    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    const pub = status?.publisher;
+    // Task 1134: "PRs go to main" is true only when the publisher pushes; a local publisher keeps each draft as a local branch.
+    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`)
+      : pub && !pub.pushes ? 'no integration branch, drafts stay local branches (publisher: local)'
+      : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    const drafts = pub?.localDrafts ?? [];
+    const draftsItem = drafts.length === 0 ? null : h('li', { 'data-part': 'pool-local-drafts' },
+      `${drafts.length} draft${drafts.length === 1 ? '' : 's'} waiting: `,
+      drafts.slice(0, 5).map(d => h('span', { title: d.text }, `#${d.id} (${d.text})`)).flatMap((x, at) => at ? [', ', x] : [x]),
+      drafts.length > 5 ? ' …' : '', ' ',
+      pub.canPublish ? h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-publish-drafts', title: 'Push each branch and open its pull request with the current publisher',
+        onclick: async ev => busyRun(ev.currentTarget, async () => {
+          try {
+            const r = await post(`${base(key)}/pool/publish-drafts`);
+            toast(`Published ${r?.published ?? 0} of ${r?.results?.length ?? 0} drafts.` + (r?.results?.some(x => x.status === 'failed' || x.status === 'refused') ? ' ' + r.results.find(x => x.status === 'failed' || x.status === 'refused').message : ''));
+            await refresh(true);
+          } catch (e) { toast(e.message, true); }
+        }) }, 'Publish waiting drafts') : null);
     const finalPr = finalPrControl(key, i);
     const merged = mergedTasks(i);
     const role = projectBranchRole(status);
@@ -356,6 +373,7 @@ export async function render({ view, key, rest = [] }) {
         started ? h('li', {}, `Started ${hhmm(started)}`) : null,
         role === 'current' ? h('li', {}, h('code', { class: 'pool-branch' }, branch)) : null,
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
+        draftsItem,
         role === 'current' && finalPr ? h('li', {}, finalPr) : null,
         role === 'current' && merged ? h('li', {}, merged) : null,
         // Task 804: each release with an integration branch has its own final PR.

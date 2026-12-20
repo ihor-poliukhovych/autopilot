@@ -542,6 +542,19 @@ public static class PipelineLiveSteps
         })];
     }
 
+    /// <summary>
+    /// Task 1134: a draft the local publisher made is a local branch, not a pull request. The "Draft PR" chip says where it went:
+    /// "local branch autopilot/N, not pushed" (note and hint). Stages without that chip stay as they are.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> WithLocalDraft(IReadOnlyList<PipelineStage> stages, string branch)
+    {
+        var text = Autopilot.Core.PullRequests.LocalPublisherWarning.NotPushed(branch);
+        return [.. stages.Select(stage => stage.Id != Merge ? stage : stage with
+        {
+            SubSteps = [.. stage.SubSteps.Select(c => Base(c.Name) == DraftPr ? c with { Note = text, Hint = text } : c)],
+        })];
+    }
+
     /// <summary>True when a chip is current: the panel then refreshes by itself.</summary>
     public static bool IsLive(IReadOnlyList<PipelineStage> stages) => stages.Any(s => s.SubSteps.Any(c => c.State == DotState.Current) || s.Id is Intake or Approve && s.State == DotState.Current);
 
