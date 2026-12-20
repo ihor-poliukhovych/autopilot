@@ -218,6 +218,18 @@ internal static class PoolUnattendedCommands
             git, () => taskBase, worktreeRoot, agentRuns);
         // ADR 0227: a published task whose pull request conflicts with main goes back in the pool. Read only on GitHub.
         var conflictSource = target.LocalTasks is null ? null : await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(target.RepoRoot, config.Remote, ct).ConfigureAwait(false);
+        Autopilot.Core.Pool.PoolMergedPullRequests MergedLookup(Autopilot.Core.Tasks.LocalTaskService mergedTasks)
+        {
+            var closer = new Autopilot.Core.Tasks.MergedTaskCloser(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                new PoolService(workspace, project.Key), git, config.BaseBranch, null,
+                new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(mergedTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
+                () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote);
+            return new Autopilot.Core.Pool.PoolMergedPullRequests(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
+                new PoolService(workspace, project.Key), state,
+                new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)), conflictSource!, config.BaseBranch,
+                closer.CloseAsync, config);
+        }
+
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -299,18 +311,11 @@ internal static class PoolUnattendedCommands
                             .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
                     }
                     : null,
+                RunningMergedCheck = target.LocalTasks is { } runningTasks && conflictSource is not null
+                    ? (ids, token) => MergedLookup(runningTasks).RunRunningAsync(ids, token)
+                    : null,
                 MergedCheck = target.LocalTasks is { } mergedTasks && conflictSource is not null
-                    ? async (ids, autoOnly, token) =>
-                    {
-                        var closer = new Autopilot.Core.Tasks.MergedTaskCloser(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
-                            new PoolService(workspace, project.Key), git, config.BaseBranch, null,
-                            new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(mergedTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
-                            () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote);
-                        return await new Autopilot.Core.Pool.PoolMergedPullRequests(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
-                            new PoolService(workspace, project.Key), state,
-                            new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)), conflictSource, config.BaseBranch,
-                            closer.CloseAsync, config).RunAsync(ids, autoOnly, token).ConfigureAwait(false);
-                    }
+                    ? (ids, autoOnly, token) => MergedLookup(mergedTasks).RunAsync(ids, autoOnly, token)
                     : null,
                 ScheduleRestart = async (at, left, token) =>
                 {

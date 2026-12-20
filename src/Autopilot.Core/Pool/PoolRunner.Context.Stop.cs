@@ -148,6 +148,52 @@ public sealed partial class PoolRunner
             }
         }
 
+        // Task 1160: a running task whose pull request was merged meanwhile is closed and its run is stopped at the next
+        // step boundary, the same way as a task closed while running. A failed lookup leaves the task running.
+        async Task StopMergedRunningAsync()
+        {
+            if (_options.RunningMergedCheck is not { } check || running.Count == 0 || clock.GetUtcNow() < nextRunningMergedCheckAt)
+            {
+                return;
+            }
+
+            nextRunningMergedCheckAt = clock.GetUtcNow() + _options.MergedCheckInterval;
+            var ids = running.Values.Select(r => r.Id).Where(id => !goneStopped.ContainsKey(id) && !signalParked.ContainsKey(id) && taskStops.ContainsKey(id)).ToList();
+            if (ids.Count == 0)
+            {
+                return;
+            }
+
+            IReadOnlyList<string> closed;
+            try
+            {
+                closed = await check(ids, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                return;
+            }
+
+            foreach (var id in closed)
+            {
+                if (!taskStops.TryGetValue(id, out var stop))
+                {
+                    continue;
+                }
+
+                goneStopped[id] = "merged while it ran";
+                Record(PoolRunEvent.TaskDropped, id, "Stopped: the pull request of the task was merged while it ran.");
+                try
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+                catch (ObjectDisposedException)
+                {
+                    // The task ended at this moment; the loop sorts its outcome out.
+                }
+            }
+        }
+
         void ClearPersonStop(string id)
         {
             try
