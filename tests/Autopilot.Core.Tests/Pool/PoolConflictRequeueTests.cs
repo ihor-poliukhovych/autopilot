@@ -220,7 +220,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         }
         else
         {
-            await Task.Delay(300);
+            await Task.Delay(300); // pause-allowed: proves a running task is NOT stopped, so no event exists to wait for
             Assert.False(cancelled);
             finish.SetResult();
             await run;
