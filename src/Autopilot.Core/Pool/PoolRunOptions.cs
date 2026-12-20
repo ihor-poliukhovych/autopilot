@@ -104,6 +104,9 @@ public sealed class PoolRunOptions
     /// <summary>Reads the load of the machine before one more agent starts (<c>pool.resources</c>). Null: no check.</summary>
     public IMachineLoad? MachineLoad { get; init; }
 
+    /// <summary>Names the processes that use the most memory in the pool log line for a memory wait. Null: the line says none could be read.</summary>
+    public IProcessProbe? ProcessProbe { get; init; }
+
     /// <summary>How often a pool with waiting tasks looks at the settings again while agents work.</summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromSeconds(2);
 

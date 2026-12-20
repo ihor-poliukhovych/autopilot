@@ -239,6 +239,7 @@ internal static class PoolUnattendedCommands
                 StaleRetriageMax = () => current.Triage.AutoRetriageMax,
                 RunFolder = id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder),
                 MachineLoad = new SystemMachineLoad(),
+                ProcessProbe = new SystemProcessProbe(),
                 SignIns = new Autopilot.Core.Workspace.ClaudeSignInRotation(workspace),
                 // Task 644: a project added without a passing build and test starts only its setup task until the warning is off.
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -587,9 +588,16 @@ internal static class PoolUnattendedCommands
                 await context.Out.WriteLineAsync($"Release of the latest run: {release}").ConfigureAwait(false);
             }
 
+            // Task 1157: a waiting task shows how long it has waited, from the idle interval the pool keeps.
+            var idle = state.TaskIdle().ToDictionary(i => i.WorkItemId, i => i.Since, StringComparer.Ordinal);
             foreach (var slot in slots)
             {
                 var doing = PoolSlotText.Describe(slot, DateTimeOffset.UtcNow);
+                if (doing is null && slot.State == "waiting")
+                {
+                    doing = PoolWaitDiagnostics.Waited(idle.TryGetValue(slot.WorkItemId, out var since) ? since : slot.Since, DateTimeOffset.UtcNow);
+                }
+
                 await context.Out.WriteLineAsync($"{slot.WorkItemId,-8} {slot.State,-8} {slot.Detail}" + (doing is null ? string.Empty : $"  [{doing}]")).ConfigureAwait(false);
             }
 
