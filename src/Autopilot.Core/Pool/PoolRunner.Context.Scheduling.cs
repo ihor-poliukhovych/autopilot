@@ -265,7 +265,7 @@ public sealed partial class PoolRunner
                             }
 
                             // The first agent always starts; one more waits while the machine is over a limit.
-                            if (running.Count > 0 && BusyReason() is { } busy)
+                            if (running.Count > 0 && BusyReason(id) is { } busy)
                             {
                                 SetWait(id, busy);
                                 i++;
@@ -293,6 +293,7 @@ public sealed partial class PoolRunner
                             var slot = Enumerable.Range(1, slots).First(n => running.Values.All(r => r.Slot != n));
                             // Task 817: the time it was queued, parked or paused until now is not its own.
                             state?.EndTaskIdle(id, started);
+                            EndWaitSpan(id, started);
                             state?.SetSlot(id, "running", $"slot {slot}", started);
                             Record(PoolRunEvent.SlotGranted, id, $"slot {slot}");
                             SyncTask(id, Autopilot.Core.Config.SyncEvents.Started, "started");
@@ -629,7 +630,7 @@ public sealed partial class PoolRunner
         }
 
         // The reason names the limit, not the reading, so it does not change at every look.
-        string? BusyReason()
+        string? BusyReason(string heldId)
         {
             if (_options.MachineLoad is not { } machine)
             {
@@ -643,9 +644,30 @@ public sealed partial class PoolRunner
                 return $"machine busy: CPU is over {limits.MaxCpuPercent}%";
             }
 
-            return load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent
-                ? $"machine busy: memory is over {limits.MaxMemoryPercent}%"
-                : null;
+            if (load.MemoryPercent is { } memory && limits.MaxMemoryPercent < 100 && memory > limits.MaxMemoryPercent)
+            {
+                // Task 1157: one pool log line when memory first holds a task back, none while the state stays the same.
+                if (!memoryLogged)
+                {
+                    memoryLogged = true;
+                    var top = _options.ProcessProbe?.Top(5) ?? [];
+                    state?.AppendPoolLog(PoolWaitDiagnostics.MemoryLine(clock.GetUtcNow(), heldId, memory, limits.MaxMemoryPercent, top));
+                }
+
+                return $"machine busy: memory is over {limits.MaxMemoryPercent}%";
+            }
+
+            memoryLogged = false;
+            return null;
+        }
+
+        // Task 1157: the run folder keeps each wait of a task between rounds with its reason and start and end times.
+        void EndWaitSpan(string id, DateTimeOffset at)
+        {
+            if (waitSpans.Remove(id, out var span) && _options.RunFolder?.Invoke(id) is { } folder)
+            {
+                PoolWaitDiagnostics.Record(folder, span.Reason, span.Started, at);
+            }
         }
 
         // Task 663: the pause text for every task still pending and every stored waiting slot. Depends-on and decision
@@ -702,6 +724,8 @@ public sealed partial class PoolRunner
             if (!lastWait.TryGetValue(id, out var last) || last != reason)
             {
                 lastWait[id] = reason;
+                EndWaitSpan(id, clock.GetUtcNow());
+                waitSpans[id] = (reason, clock.GetUtcNow());
                 state?.SetSlot(id, "waiting", reason, clock.GetUtcNow());
                 state?.StartTaskIdle(id, reason.StartsWith(PoolDecisionLimit.WaitPrefix, StringComparison.Ordinal) ? TaskWaitKinds.Held
                     : state.CurrentPause() is { IsUsageLimit: true } ? TaskWaitKinds.UsageLimit
