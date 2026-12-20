@@ -477,7 +477,7 @@ public sealed class PipelinePoolTasks(
                 merged = await integration.MergeAsync(result.WorkItemId, result.BranchName, ct,
                     Path.Combine(runFolder, "post-merge-check.log"), merging, verifying).ConfigureAwait(false);
             }
-            catch (IntegrationBranchBusyException)
+            catch (Exception ex) when (ex is IntegrationBranchBusyException or CiNotGreenException)
             {
                 // ADR 0051: the gated head stays, marked so that the next pass only merges it.
                 var waiting = result.BranchName;

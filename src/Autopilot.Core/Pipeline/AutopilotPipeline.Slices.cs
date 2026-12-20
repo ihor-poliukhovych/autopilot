@@ -383,7 +383,7 @@ public sealed partial class AutopilotPipeline
     // test step. Null for scope full. The plan also says which changed projects the configured build does not cover and which no test covers (ADR 0108).
     private async Task<TestPlan?> PlanSliceChecksAsync(string worktree, string baseCommit, CancellationToken ct)
     {
-        if (!string.Equals(_config.Gate?.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        if (_config.Gate?.Scope is not (GateScopes.Affected or GateScopes.Ci))
         {
             return null;
         }
@@ -443,7 +443,8 @@ public sealed partial class AutopilotPipeline
         var index = 0;
         foreach (var project in plan.TestProjects)
         {
-            var projectCommand = GateFactsCollector.AffectedTestCommand(command, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase));
+            var projectCommand = GateFactsCollector.AffectedTestCommand(command, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase),
+                plan.TestFilters.TryGetValue(project, out var classFilter) ? classFilter : null);
             Write($"{id}: {label}: test ({projectCommand})");
             var result = await RunCheckAsync(id, label, "test", command, worktree, outputBase + $"-p{index++}", ct, projectCommand).ConfigureAwait(false);
             output.AppendLine($"== {projectCommand}").AppendLine(result.Output);

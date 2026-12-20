@@ -51,6 +51,9 @@ public static partial class ChangedTests
         return result;
     }
 
+    /// <summary>The test classes declared in one source text: simple and namespace-qualified name (ADR 0236).</summary>
+    public static IReadOnlyList<(string Name, string Qualified)> ClassesIn(string source) => TestClasses(source);
+
     /// <summary>A .cs file with a path segment ending in ".Tests", or under a "tests" folder.</summary>
     public static bool IsTestFile(string path)
     {

@@ -42,7 +42,7 @@ public sealed partial class PoolRunner
                 }).ConfigureAwait(false)
                 : null;
         }
-        catch (IntegrationBranchBusyException ex)
+        catch (Exception ex) when (ex is IntegrationBranchBusyException or CiNotGreenException)
         {
             // ADR 0051: a person has the integration branch open in a folder of their own. Nothing is wrong with
             // the task: no failure is counted and the run stays "published". The gated head is kept, and the
