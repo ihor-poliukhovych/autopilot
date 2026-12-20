@@ -306,8 +306,13 @@ public sealed class UpdateService
                 return End(new UpdateResult(UpdateState.Failed, "git pull failed, so nothing was installed and the installed version is unchanged."), "failed");
             }
 
-            var count = (await Run("git", ["rev-list", "--count", "HEAD"], clone).ConfigureAwait(false)).Output.Trim();
-            var version = $"{CloneBaseNumber(clone)}-main.{(count.Length > 0 && count.All(char.IsAsciiDigit) ? count : "0")}";
+            var version = await TaggedCloneVersionAsync(clone, Run).ConfigureAwait(false);
+            if (version is null)
+            {
+                var count = (await Run("git", ["rev-list", "--count", "HEAD"], clone).ConfigureAwait(false)).Output.Trim();
+                version = $"{CloneBaseNumber(clone)}-main.{(count.Length > 0 && count.All(char.IsAsciiDigit) ? count : "0")}";
+            }
+
             var folder = Path.Combine(UpdatesFolder, version);
             if (Directory.Exists(folder))
             {
@@ -667,6 +672,53 @@ public sealed class UpdateService
         }
 
         return text.ToString().ReplaceLineEndings("\r\n");
+    }
+
+    /// <summary>
+    /// The version of a clone build from the highest stable tag <c>vX.Y.Z</c> reachable from HEAD: the tag's number at the tag
+    /// itself, else <c>X.Y.(Z+1)-main.&lt;commits since the tag&gt;</c>. Null when there is no such tag or git fails.
+    /// </summary>
+    private static async Task<string?> TaggedCloneVersionAsync(string clone, Func<string, IReadOnlyList<string>, string, Task<RunOutcome>> Run)
+    {
+        var tags = await Run("git", ["tag", "--merged", "HEAD", "--list", "v*"], clone).ConfigureAwait(false);
+        if (tags.ExitCode != 0)
+        {
+            return null;
+        }
+
+        (int Major, int Minor, int Patch)? best = null;
+        foreach (var line in tags.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(line, @"^v(\d+)\.(\d+)\.(\d+)$");
+            if (!match.Success
+                || !int.TryParse(match.Groups[1].Value, out var major)
+                || !int.TryParse(match.Groups[2].Value, out var minor)
+                || !int.TryParse(match.Groups[3].Value, out var patch))
+            {
+                continue;
+            }
+
+            if (best is null || (major, minor, patch).CompareTo(best.Value) > 0)
+            {
+                best = (major, minor, patch);
+            }
+        }
+
+        if (best is not { } tag)
+        {
+            return null;
+        }
+
+        var count = await Run("git", ["rev-list", "--count", $"v{tag.Major}.{tag.Minor}.{tag.Patch}..HEAD"], clone).ConfigureAwait(false);
+        var text = count.Output.Trim();
+        if (count.ExitCode != 0 || text.Length == 0 || !text.All(char.IsAsciiDigit) || !int.TryParse(text, out var since))
+        {
+            return null;
+        }
+
+        return since == 0
+            ? $"{tag.Major}.{tag.Minor}.{tag.Patch}"
+            : $"{tag.Major}.{tag.Minor}.{tag.Patch + 1}-main.{since}";
     }
 
     /// <summary>
