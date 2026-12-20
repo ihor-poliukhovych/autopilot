@@ -43,7 +43,11 @@ public enum FailureKind
     Helper,
 }
 
-public sealed record FailureInfo(string WorkItemId, string Title, string Outcome, string Message, string? LogExcerpt);
+public sealed record FailureInfo(string WorkItemId, string Title, string Outcome, string Message, string? LogExcerpt)
+{
+    /// <summary>Acceptance tests a recorded answer removed (ADR 0246); the notes must not ask for them.</summary>
+    public IReadOnlyList<string> RemovedAcceptanceTests { get; init; } = [];
+}
 
 public sealed record FailureVerdict(FailureKind Kind, string Notes, string Reason, string? BugTitle);
 
@@ -658,6 +662,7 @@ public sealed class ClaudePoolMaster(
         - task: the agent could not do this task (tests fail, wrong approach, gate rejected it). Give notes for a second attempt.
         - autopilot-defect: Autopilot itself misbehaved (a crash with a stack trace in Autopilot code, a broken state, bad output format). Give a short bug title.
         Base the answer on the log excerpt. When unsure between task and autopilot-defect, answer task.
+        Never ask in the notes for an acceptance test that a recorded answer removed (listed below when there is one).
         """;
 
     private static string OptionsBlock(MasterQuestion question)
@@ -724,6 +729,11 @@ public sealed class ClaudePoolMaster(
             .AppendLine()
             .AppendLine("Log excerpt:").AppendLine(failure.LogExcerpt ?? "(none)")
             .ToString();
+        if (failure.RemovedAcceptanceTests.Count > 0)
+        {
+            prompt += "\nAcceptance tests a recorded answer removed (do not ask for them):\n" + string.Join('\n', failure.RemovedAcceptanceTests.Select(t => "- " + t)) + "\n";
+        }
+
         var (result, error) = await RunAsync(FailurePrompt, prompt, FailureSchema, "failure-" + failure.WorkItemId, failure.WorkItemId, ct).ConfigureAwait(false);
         if (Evals.InfrastructureErrors.Classify(error) is not null)
         {

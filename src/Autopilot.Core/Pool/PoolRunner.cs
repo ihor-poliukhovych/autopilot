@@ -179,7 +179,10 @@ public sealed partial class PoolRunner(
         }
 
         var info = _options.Tasks is { } tasks ? await tasks.DescribeAsync(id, ct).ConfigureAwait(false) : null;
-        var failure = new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message));
+        var failure = new FailureInfo(id, info?.Title ?? id, result.Outcome.ToString(), result.Message, Excerpt(result.Message))
+        {
+            RemovedAcceptanceTests = Autopilot.Core.Tasks.RemovedAcceptanceTests.Parse(info?.Body),
+        };
         var verdict = await master.ClassifyFailureAsync(failure, ct).ConfigureAwait(false);
 
         // Task 745: a master run that gave no answer is asked again after a pause; the task's retries are not touched.

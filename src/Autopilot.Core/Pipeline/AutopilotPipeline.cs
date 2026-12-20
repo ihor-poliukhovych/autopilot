@@ -66,6 +66,12 @@ public sealed record AutopilotPipelineOptions
     /// <summary>Runs one <c>commands.regenerate</c> command in the worktree (#659). Null runs the real shell. Tests replace it so that no process is started.</summary>
     public RegenerateRunner? RunRegenerate { get; init; }
 
+    /// <summary>
+    /// ADR 0246: removes the acceptance tests with these numbers from the task (task id, numbers, token) before an agent-ready triage
+    /// is stored. Null: the task's list is not changed.
+    /// </summary>
+    public Func<string, IReadOnlyList<int>, CancellationToken, Task>? RemoveAcceptanceTests { get; init; }
+
     /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
     public Func<AutopilotConfig, PipelineDefinition> ResolvePipeline { get; init; } = PipelineRegistry.Resolve;
 

@@ -33,7 +33,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
-        AppendWorkItem(text, item, criteria: null);
+        AppendWorkItem(text, item, criteria: null, numbered: true);
         AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendLocalAnswers(text, localAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
@@ -926,7 +926,7 @@ public static class PromptLibrary
     private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
         triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
 
-    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null, TriageDetail? detail = null)
+    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null, TriageDetail? detail = null, bool numbered = false)
     {
         var parsed = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body);
         var tests = givenTests is { Count: > 0 } ? givenTests : parsed.Items;
@@ -958,12 +958,18 @@ public static class PromptLibrary
             text.AppendLine();
             text.AppendLine("Written by a person. They are the first source of \"done\": the change is done when each one holds. Do not reinterpret them; the criteria from triage below come second.");
             text.AppendLine();
-            foreach (var test in tests)
+            for (var i = 0; i < tests.Count; i++)
             {
-                text.AppendLine($"- {test}");
+                // Triage names a test by its number (`removedAcceptanceTests`).
+                text.AppendLine(numbered ? $"{i + 1}. {tests[i]}" : $"- {tests[i]}");
             }
 
             text.AppendLine();
+            if (numbered)
+            {
+                text.AppendLine("If a recorded answer removes one of these tests or moves it to another task, put its number in `removedAcceptanceTests` (an array of integers). Leave the field out otherwise.");
+                text.AppendLine();
+            }
         }
 
         if (criteria is not null)
