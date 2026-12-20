@@ -32,3 +32,10 @@ ADR 0174 gives an agent the MCP servers of the project's `.mcp.json` that the `m
 ADR 0174's credential boundary is refined, not removed: a credential the project's `.mcp.json` already declares for a server now
 reaches that server, and nothing else. The settings still hold no secret. The agent cannot read the expanded values through the
 file; a server that echoes its own environment back through a tool could still show them, so list read-only tools only.
+
+## Alternatives considered
+
+- Let the `mcp` setting name the variables a server may receive and pass them through the environment filter. Rejected: the
+  variables would also reach Claude Code and the agent's shell, and a renamed variable (`"USER": "${OTHER_USER}"`) would not work.
+- Write `${VAR}` references and let Claude Code expand them. Rejected: Claude Code's environment does not have the variables, by
+  design, so the references would expand to nothing.
