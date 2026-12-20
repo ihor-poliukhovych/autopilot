@@ -42,7 +42,9 @@ checks of files and branches.
 
 - **depends-on:** a task waits until its dependency is merged; if the dependency fails, it is parked.
 - **Files:** by default never (`pool.overlap: off`). `serial-list` with `serialPaths` is only for files that
-  clash without a text conflict, such as numbered migrations.
+  clash without a text conflict, such as numbered migrations. `strict` (ADR 0237) is the task analyzer: overlapping
+  tasks wait for running and for published-but-unmerged tasks, free tasks start unblocking first, then small, then
+  queue order, and the Pool page shows the plan (order, waves, wait reasons). Recomputed after each merge and triage.
 - **Slots:** a free slot gets the lowest slot number.
 
 ## Run for a task group

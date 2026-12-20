@@ -270,6 +270,34 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
     /// <summary>Autopilot mode of the whole workspace; null when it was never switched (see <see cref="PoolSettingsResolver.Resolve"/>).</summary>
     public bool? AutopilotMode() => new WorkspaceSettings(workspace).AutopilotModeValue();
 
+    /// <summary>Stores the plan of the strict overlap mode for the Pool page; null removes it (ADR 0237).</summary>
+    public void SavePlan(PoolPlan? plan)
+    {
+        var settings = new WorkspaceSettings(workspace);
+        var name = "pool.plan." + projectKey;
+        if (plan is null)
+        {
+            settings.Remove(name);
+        }
+        else
+        {
+            settings.Set(name, JsonSerializer.Serialize(plan));
+        }
+    }
+
+    /// <summary>The last stored plan, or null when the strict mode has none.</summary>
+    public PoolPlan? Plan()
+    {
+        try
+        {
+            return new WorkspaceSettings(workspace).Get("pool.plan." + projectKey) is { } json ? JsonSerializer.Deserialize<PoolPlan>(json) : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>The pool-level override of this project, or null when it has no row.</summary>
     public PoolOverride? Override()
     {

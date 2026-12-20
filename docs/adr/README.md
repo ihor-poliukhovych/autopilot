@@ -229,6 +229,7 @@ in its Context.
 | [0232](0232-a-workspace-migration-is-preceded-by-a-database-backup.md) | A workspace migration is preceded by a database backup | accepted | 2026-12-19 |
 | [0235](0235-opt-in-auto-merge-of-pull-requests-without-risk-paths.md) | Opt-in auto-merge of pull requests that touch no risk path | accepted | 2026-12-20 |
 | [0236](0236-the-gate-can-run-a-narrow-test-set-and-leave-the-full-suite-to-ci.md) | The gate can run a narrow test set and leave the full suite to CI | accepted | 2026-12-20 |
+| [0237](0237-strict-overlap-mode-orders-the-queue-and-waits-for-published-tasks.md) | Strict overlap mode orders the queue, waits for published tasks and shows the plan | accepted | 2026-12-20 |
 | [0239](0239-an-unchanged-fix-round-is-rerun-once-with-the-finding-first.md) | An unchanged fix round is rerun once with the finding first, and a reason parks the task as a question | accepted | 2026-12-20 |
 | [0228](0228-generated-files-do-not-count-toward-the-size-limits-but-still-count-for-risk-paths.md) | Generated files do not count toward the size limits but still count for riskPaths | accepted | 2026-12-19 |
 | [0229](0229-drafts-made-by-the-local-publisher-are-published-later-on-request-and-a-silent-local-publisher-is-warned-about.md) | Drafts made by the local publisher are published later on request, and a silent local publisher is warned about | accepted | 2026-12-19 |

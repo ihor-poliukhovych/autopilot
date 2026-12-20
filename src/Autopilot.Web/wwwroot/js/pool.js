@@ -519,6 +519,13 @@ export async function render({ view, key, rest = [] }) {
     put(queue, panelHead('Queue', rows.length, filterChip, h('span', { class: 'pool-q-hint' }, 'drag a row to reorder · Alt+↑/↓ with the keyboard'),
       h('a', { href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
     visibleIds = [];
+    // pool.overlap strict (ADR 0237): the planned waves and why a task waits.
+    const plan = status?.plan;
+    if (plan?.waves?.length) {
+      put(queue, h('div', { class: 'pool-plan', 'data-part': 'pool-plan' },
+        h('p', {}, 'Plan (strict overlap): ', plan.waves.map((w, i) => `wave ${i + 1}: ${w.map(id => '#' + id).join(', ')}`).join(' · ')),
+        h('ul', {}, plan.tasks.filter(t => t.reason).map(t => h('li', { 'data-id': t.id }, `#${t.id} ${t.reason}`)))));
+    }
     if (!all.length) {
       // The one "Pick tasks" is the state line's step (#858); the header keeps its "Add tasks" link.
       put(queue, emptyState('The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.', null, 'The pool is empty'));

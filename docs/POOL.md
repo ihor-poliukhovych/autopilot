@@ -523,7 +523,12 @@ are working finish first. Rules:
   Two globs overlap when the literal folder prefix of one contains the other's (a pattern without a
   wildcard names one file and overlaps only a pattern that matches it). Triage can guess wrong: the
   implementer may still write inside the project's writable paths, and two such tasks then meet at the
-  integration branch, where a merge conflict or a red build parks the later one;
+  integration branch, where a merge conflict or a red build parks the later one. `strict` is an analyzer (ADR 0237):
+  a task also waits for an overlapping task that is published but not merged yet, and starts when it has merged; the
+  reason names the file ("shares files with task 1 (both change src/X/PoolTasks.cs)"). Free tasks start in this order:
+  started ones, tasks others depend on, smaller tasks, queue order. The pool recomputes the plan on every pass (after each
+  merge and triage) and the Pool page shows the planned order, the waves of parallel tasks and each wait reason
+  (`plan` in the status API). The default stays `off`;
 - a label `depends-on:<id>` holds a task back until that task has merged: a task that is queued, running or parked
   (in this run or an earlier one) holds it back. While Autopilot mode may still put a parked dependency back, the
   dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the

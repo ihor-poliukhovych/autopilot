@@ -245,6 +245,9 @@ public sealed record PoolStatusView(
     /// <summary>The events of the latest pool run, in the order they were appended.</summary>
     public IReadOnlyList<PoolTimelineEntryView> Timeline { get; init; } = [];
 
+    /// <summary>With <c>pool.overlap: strict</c> (ADR 0237): the planned order, the waves of parallel tasks and each wait reason; otherwise null.</summary>
+    public PoolPlan? Plan { get; init; }
+
     /// <summary>The tasks waiting in the pool, each with one readiness word.</summary>
     public IReadOnlyList<PoolQueueTaskView> Queue { get; init; } = [];
 
