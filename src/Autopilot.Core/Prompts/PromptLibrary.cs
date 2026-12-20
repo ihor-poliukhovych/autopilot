@@ -33,7 +33,7 @@ public static class PromptLibrary
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
         text.AppendLine();
-        AppendWorkItem(text, item, criteria: null);
+        AppendWorkItem(text, item, criteria: null, numbered: true);
         AppendEarlierAnswers(text, earlierAnswers ?? []);
         AppendLocalAnswers(text, localAnswers ?? []);
         AppendDependencies(text, dependencies ?? []);
@@ -699,6 +699,7 @@ public static class PromptLibrary
         text.AppendLine();
         text.AppendLine("These test files were written first and fail on purpose, so the failing tests are the specification and the production code is what is wrong. Make them pass by changing production code.");
         text.AppendLine("Do not change a red test file, not even to reach the same result another way: a rewritten assertion (parsing the reply differently to compare the same text, a new expected value, a weaker check) counts as a change, and so does deleting a test or adding a skip. The harness compares each file with its red version after your run and rejects the whole change when one differs, so no review, gate or pull request follows and the run is lost.");
+        text.AppendLine("Only the red tests are fixed: the test methods the red-test step added. Older test methods in the same file (they existed before this task) are not red tests. When the planned change makes one obsolete, update it to the new design; the existing-test rules apply (do not delete it, skip it or weaken it, and name the file in your `doubts`; a changed assertion is held for a person to approve).");
         text.AppendLine("If a test cannot pass without a change to it, stop, leave the file as it is, and say in your `doubts` which test and why; a person decides. The one exception is a compile error or a wrong test setup: fix only that, change nothing else in the file, and name the file and the reason in your `doubts`.");
         text.AppendLine();
         foreach (var file in redTests)
@@ -925,7 +926,7 @@ public static class PromptLibrary
     private static bool HasAcceptanceTests(WorkItem item, TriageResult triage) =>
         triage.AcceptanceTests is { Count: > 0 } || Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items.Count > 0;
 
-    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null, TriageDetail? detail = null)
+    private static void AppendWorkItem(StringBuilder text, WorkItem item, IReadOnlyList<string>? criteria, IReadOnlyList<string>? givenTests = null, TriageDetail? detail = null, bool numbered = false)
     {
         var parsed = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body);
         var tests = givenTests is { Count: > 0 } ? givenTests : parsed.Items;
@@ -957,12 +958,18 @@ public static class PromptLibrary
             text.AppendLine();
             text.AppendLine("Written by a person. They are the first source of \"done\": the change is done when each one holds. Do not reinterpret them; the criteria from triage below come second.");
             text.AppendLine();
-            foreach (var test in tests)
+            for (var i = 0; i < tests.Count; i++)
             {
-                text.AppendLine($"- {test}");
+                // Triage names a test by its number (`removedAcceptanceTests`).
+                text.AppendLine(numbered ? $"{i + 1}. {tests[i]}" : $"- {tests[i]}");
             }
 
             text.AppendLine();
+            if (numbered)
+            {
+                text.AppendLine("If a recorded answer removes one of these tests or moves it to another task, put its number in `removedAcceptanceTests` (an array of integers). Leave the field out otherwise.");
+                text.AppendLine();
+            }
         }
 
         if (criteria is not null)

@@ -212,9 +212,12 @@ public sealed partial class PoolRunner
                         {
                             CountFailure(c);
                             await tasks.PrepareRetryAsync(c.Id, c.Ct).ConfigureAwait(false);
-                            if (!string.IsNullOrWhiteSpace(verdict.Notes))
+                            // ADR 0246: a note never asks for an acceptance test that a recorded answer removed.
+                            var removed = Autopilot.Core.Tasks.RemovedAcceptanceTests.Parse((await tasks.DescribeAsync(c.Id, c.Ct).ConfigureAwait(false))?.Body);
+                            var notes = Autopilot.Core.Tasks.RemovedAcceptanceTests.Filter(verdict.Notes ?? string.Empty, removed);
+                            if (!string.IsNullOrWhiteSpace(notes))
                             {
-                                await tasks.AnswerAsync(c.Id, $"Notes for the next attempt (pool master): {verdict.Notes.Trim()}", c.Ct).ConfigureAwait(false);
+                                await tasks.AnswerAsync(c.Id, $"Notes for the next attempt (pool master): {notes.Trim()}", c.Ct).ConfigureAwait(false);
                             }
 
                             return StepResult.Go(RunState.Building);

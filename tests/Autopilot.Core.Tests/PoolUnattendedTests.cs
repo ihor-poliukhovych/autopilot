@@ -1509,6 +1509,36 @@ public sealed class PoolUnattendedTests : IDisposable
         Assert.Equal("3", Assert.Single(_state.Parked()).WorkItemId);
     }
 
+    // ADR 0246: a note never asks for an acceptance test that a recorded answer removed, and the master is told which ones.
+    [Fact]
+    public async Task A_note_that_asks_for_an_acceptance_test_a_recorded_answer_removed_is_not_written()
+    {
+        var removed = "A report is exported as CSV";
+        Add("1");
+        _tasks.Infos["1"] = new PoolTaskInfo("One", "Do it.\n\n" + Autopilot.Core.Tasks.RemovedAcceptanceTests.Line(removed), ["src/1/**"], []);
+        IReadOnlyList<string>? told = null;
+        _master.Classify = failure =>
+        {
+            told = failure.RemovedAcceptanceTests;
+            return new FailureVerdict(FailureKind.Task, $"Add a test for the missing criterion: {removed}. Mind the null case.", "Not covered.", null);
+        };
+        var attempts = 0;
+        await RunAsync(id => Task.FromResult(++attempts == 1 ? Result(id, ImplementOutcome.Failed, "tests failed") : Result(id, ImplementOutcome.Published)));
+
+        Assert.Equal([removed], told);
+        var note = Assert.Single(_tasks.Answers, a => a.Text.StartsWith("Notes for the next attempt (pool master)", StringComparison.Ordinal));
+        Assert.DoesNotContain(removed, note.Text, StringComparison.Ordinal);
+        Assert.Contains("Mind the null case.", note.Text, StringComparison.Ordinal);
+
+        // A note that only asks for the removed test is not written at all.
+        Add("2");
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", Autopilot.Core.Tasks.RemovedAcceptanceTests.Line(removed), ["src/2/**"], []);
+        _master.Classify = _ => new FailureVerdict(FailureKind.Task, $"Add a test for {removed}.", "Not covered.", null);
+        var second = 0;
+        await RunAsync(id => Task.FromResult(id == "2" && ++second == 1 ? Result(id, ImplementOutcome.Failed, "tests failed") : Result(id, ImplementOutcome.Published)));
+        Assert.DoesNotContain(_tasks.Answers, a => a.Text.Contains("Add a test for A report", StringComparison.Ordinal));
+    }
+
     // Task 222: each kind of failure has its own retry policy.
     private static ImplementResult Rejected(string id, string ruleId) =>
         Result(id, ImplementOutcome.Rejected, "gate said no") with { Decision = new GateDecision(GateOutcome.Rejected, [new GateFinding(ruleId, "It failed.")]) };
