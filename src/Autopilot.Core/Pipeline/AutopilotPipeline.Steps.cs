@@ -65,11 +65,8 @@ internal sealed class StepRun(WorkItem item)
 
     /// <summary>The advisory second opinion. Null when it did not run or gave no answer.</summary>
     public SecondOpinion? SecondOpinion { get; set; }
-
-    /// <summary>Set when a required second opinion did not run or could not be read (ADR 0247). Cleared when a retry runs.</summary>
+    /// <summary>Set when a required second opinion did not run or could not be read (ADR 0247); cleared when a retry runs.</summary>
     public SecondOpinionNotRun? SecondOpinionNotRun { get; set; }
-
-    /// <summary>The one retry after a usage limit has been made.</summary>
     public bool SecondOpinionRetried { get; set; }
     public int ReviewRound { get; set; } = 1;
 
@@ -1500,5 +1497,4 @@ public sealed partial class AutopilotPipeline
             }
         }
     }
-
 }
