@@ -392,6 +392,17 @@ public sealed partial class AutopilotPipeline
                 conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
     }
 
+    /// <summary>
+    /// One implementer run that resolves, in place, the conflicts of the base branch merged into the already published branch of a
+    /// task (ADR 0241). The merge stays open in <paramref name="worktree"/>; the caller commits it. True when the run succeeded.
+    /// </summary>
+    public async Task<bool> ResolvePublishedConflictsAsync(WorkItem item, string worktree, IReadOnlyList<string> conflicts, CancellationToken ct)
+    {
+        var triage = new TriageResult(TriageLabel.AgentReady, "Merge the base branch into the published branch of this task", [], RiskLevel.Low);
+        var result = await ResolveConflictsAsync(item, triage, worktree, conflicts, Prompts.ProjectContext.Empty, ct).ConfigureAwait(false);
+        return result.Succeeded;
+    }
+
     // The build after a resolved conflict. Null when it passes, else the finding for the next implementer round: the work
     // may have been unfinished before the merge, so a red result is no reason to throw it away. The tests are left to the
     // gate, which runs them on this tree anyway and sends a failure back to the implementer (ADR 0069).

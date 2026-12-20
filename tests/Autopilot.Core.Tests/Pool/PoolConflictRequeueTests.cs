@@ -42,6 +42,12 @@ public sealed class PoolConflictRequeueTests : IDisposable
         SqliteConnection.ClearAllPools();
         if (Directory.Exists(_temp))
         {
+            // Git writes its objects read-only.
+            foreach (var file in Directory.EnumerateFiles(_temp, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
             Directory.Delete(_temp, recursive: true);
         }
     }
@@ -186,6 +192,123 @@ public sealed class PoolConflictRequeueTests : IDisposable
 
         // A new main head queues it once more.
         Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadB, now));
+    }
+
+    // ADR 0241: a fake remote (a bare repository), a clone with the task branch pushed, and a main that moved after it.
+    private async Task<(Autopilot.Core.Git.GitClient Git, string Remote, string Local, string TaskHead, string MainHead)> RemoteWithConflictAsync(bool codeConflict)
+    {
+        var remote = Path.Combine(_temp, "remote.git");
+        var local = Path.Combine(_temp, "local");
+        Directory.CreateDirectory(remote);
+        Directory.CreateDirectory(local);
+        async Task<string> G(string dir, params string[] args)
+        {
+            var r = await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, dir);
+            Assert.True(r.Succeeded, r.Output);
+            return r.StandardOutput.Trim();
+        }
+
+        void Put(string path, string text)
+        {
+            var file = Path.Combine(local, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, text);
+        }
+
+        await G(remote, "init", "--bare", "--quiet", "-b", "main");
+        foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "user.name", "Tests"], ["config", "user.email", "t@localhost"], ["remote", "add", "origin", remote] })
+        {
+            await G(local, args);
+        }
+
+        Put("gen/index.txt", "base\n");
+        Put("src/a.txt", "base\n");
+        await G(local, "add", "-A");
+        await G(local, "commit", "--quiet", "-m", "initial");
+        await G(local, "push", "--quiet", "origin", "main");
+        await G(local, "checkout", "--quiet", "-b", "autopilot/1");
+        Put("gen/index.txt", "task\n");
+        Put("src/b.txt", "task\n");
+        if (codeConflict)
+        {
+            Put("src/a.txt", "task\n");
+        }
+
+        await G(local, "add", "-A");
+        await G(local, "commit", "--quiet", "-m", "task");
+        await G(local, "push", "--quiet", "origin", "autopilot/1");
+        var taskHead = await G(local, "rev-parse", "HEAD");
+        await G(local, "checkout", "--quiet", "main");
+        Put("gen/index.txt", "main\n");
+        if (codeConflict)
+        {
+            Put("src/a.txt", "main\n");
+        }
+
+        await G(local, "add", "-A");
+        await G(local, "commit", "--quiet", "-m", "main moves");
+        await G(local, "push", "--quiet", "origin", "main");
+        return (new Autopilot.Core.Git.GitClient(local), remote, local, taskHead, await G(local, "rev-parse", "HEAD"));
+    }
+
+    private PoolConflictRequeue RequeueWith(Autopilot.Core.Git.GitClient git, Func<string?> gate, Func<bool> agent)
+    {
+        var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"] }, Commands = new CommandsConfig { Regenerate = ["regen"] } };
+        var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _) => Task.FromResult(gate()),
+            (_, worktree, files, _) =>
+            {
+                File.WriteAllText(Path.Combine(worktree, "src", "a.txt"), "resolved\n");
+                return Task.FromResult(agent());
+            },
+            (_, dir, _, _, _) =>
+            {
+                File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            });
+        return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater);
+    }
+
+    private static async Task<string> RemoteGitAsync(string remote, params string[] args)
+    {
+        var r = await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, remote);
+        return r.Output.Trim();
+    }
+
+    [Theory]
+    [InlineData(false, 0, "regenerated")]
+    [InlineData(true, 1, "resolved")]
+    public async Task A_conflicting_published_branch_is_updated_in_place_and_an_agent_runs_only_for_a_code_conflict(bool codeConflict, int agentRuns, string sourceText)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict);
+        var agent = 0;
+        var gates = 0;
+        var requeue = RequeueWith(git, () => { gates++; return null; }, () => { agent++; return true; });
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(agentRuns, agent);
+        Assert.Equal(1, gates);
+        Assert.Empty(_pool.List());
+        Assert.Equal("autopilot/1\nmain", string.Join("\n", (await RemoteGitAsync(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads")).ReplaceLineEndings("\n").Split('\n').Order()));
+        // A fast-forward of the same branch (no force), holding main's head and the resolved files.
+        Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", mainHead, "autopilot/1"], remote)).ExitCode);
+        Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", taskHead, "autopilot/1"], remote)).ExitCode);
+        Assert.Equal("regenerated", await RemoteGitAsync(remote, "show", "autopilot/1:gen/index.txt"));
+        Assert.Equal(codeConflict ? sourceText : "base", await RemoteGitAsync(remote, "show", "autopilot/1:src/a.txt"));
+    }
+
+    [Fact]
+    public async Task A_red_gate_after_the_merge_pushes_nothing_and_the_task_goes_back_in_the_pool()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        var requeue = RequeueWith(git, () => "the tests failed", () => true);
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
     }
 
     [Theory]

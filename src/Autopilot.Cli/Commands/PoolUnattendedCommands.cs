@@ -271,7 +271,8 @@ internal static class PoolUnattendedCommands
                             ?? await git.TryGetCommitAsync(config.BaseBranch, token).ConfigureAwait(false);
                         await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
-                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config)
+                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config,
+                            PublishedUpdater(conflictTasks, pipeline, git, config, worktreeRoot))
                             .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
                     }
                     : null,
@@ -410,6 +411,37 @@ internal static class PoolUnattendedCommands
 
         return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
     }
+
+    // ADR 0241: updates the own branch of a published task whose pull request conflicts. The gate here is the project's build and
+    // test commands on the merged tree; the agent is the pipeline's conflict resolver.
+    private static Autopilot.Core.Pool.PublishedBranchUpdater PublishedUpdater(
+        Autopilot.Core.Tasks.LocalTaskService tasks, Autopilot.Core.Pipeline.AutopilotPipeline pipeline, GitClient git, AutopilotConfig config, string worktreeRoot) =>
+        new(git, config, worktreeRoot,
+            async (worktree, token) =>
+            {
+                foreach (var command in new[] { config.Commands.Build, config.Commands.Test })
+                {
+                    if (string.IsNullOrWhiteSpace(command))
+                    {
+                        continue;
+                    }
+
+                    var result = await Autopilot.Core.Process.ShellRunner.RunAsync(command, worktree, TimeSpan.FromMinutes(30),
+                        Autopilot.Core.Facts.GateFactsCollector.CommandEnvironment, token, config.PassEnvironment).ConfigureAwait(false);
+                    if (!result.Succeeded)
+                    {
+                        return $"\"{command}\" failed";
+                    }
+                }
+
+                return null;
+            },
+            async (taskId, worktree, conflicts, token) =>
+            {
+                var task = tasks.List().FirstOrDefault(t => t.Id == taskId);
+                return task is not null && await pipeline.ResolvePublishedConflictsAsync(
+                    new Autopilot.Core.WorkItem(task.Id, task.Title, task.Body, task.Labels), worktree, conflicts, token).ConfigureAwait(false);
+            });
 
     internal static string ReadRules(ProjectSettingsService settings)
     {
