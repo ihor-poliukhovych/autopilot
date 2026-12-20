@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (the no-auto-merge rule is replaced by [0235](0235-opt-in-auto-merge-of-pull-requests-without-risk-paths.md))
 
 ## Date
 

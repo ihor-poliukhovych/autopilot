@@ -18,7 +18,8 @@ public sealed class GitHubPublishException(string message) : Exception(message);
 /// Publishes a passed change to GitHub (ADR 0197): pushes the task branch (never forced, no hooks) and opens one pull request
 /// into the base branch with <c>gh</c>, the title and body of <c>PULL_REQUEST.md</c>. A draft unless <c>publisher.draft</c> is
 /// false. A task from a GitHub issue gets a <c>Closes</c> line. When the branch already has an open pull request, its title and
-/// body are updated instead. It never marks a pull request ready, approves, merges or sets auto-merge.
+/// body are updated instead. It never approves or merges a pull request itself. Only with <c>publisher.autoMerge</c> on (off by
+/// default, ADR 0235) does it mark a change without risk paths ready and set GitHub auto-merge; GitHub does the merge after the checks.
 /// Every command is run through the process runner with its arguments as a list; no token is read or stored.
 /// </summary>
 public sealed partial class GitHubPublisher : IPublisher
@@ -36,12 +37,15 @@ public sealed partial class GitHubPublisher : IPublisher
     private readonly bool _draft;
     private readonly Func<string, string?>? _externalIdOf;
     private readonly GhProcessRun _run;
+    private readonly AutoMergeOptions _autoMerge;
 
+    /// <param name="autoMerge">The opt-in auto-merge rules (ADR 0235). Null: off, and no <c>gh pr ready</c> or <c>gh pr merge</c> is ever run.</param>
     /// <param name="externalIdOf">The external id of a task (<c>github:owner/name#N</c>) by work item id. Null: only the link of the work item is read.</param>
     /// <param name="run">The process runner. Null: the real one (tests give a fake, so no test starts git or gh).</param>
     public GitHubPublisher(string projectRoot, string remote, string baseBranch, string branchPrefix, bool draft,
-        Func<string, string?>? externalIdOf = null, GhProcessRun? run = null)
+        Func<string, string?>? externalIdOf = null, GhProcessRun? run = null, AutoMergeOptions? autoMerge = null)
     {
+        _autoMerge = autoMerge ?? AutoMergeOptions.Off;
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(remote);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseBranch);
@@ -79,19 +83,49 @@ public sealed partial class GitHubPublisher : IPublisher
 
             var title = Title(request);
             var body = Body(request, repository);
-            var (url, opened) = await EnsurePullRequestAsync(repository, branch, title, body, ct).ConfigureAwait(false);
-            string? closeError = null;
-            if (opened)
-            {
-                closeError = await CloseSupersededAsync(repository, branch, url, ct).ConfigureAwait(false);
-            }
-
-            return new PublishResult(true, url, closeError, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch);
+            var url = await EnsurePullRequestAsync(repository, branch, title, body, ct).ConfigureAwait(false);
+            var autoMerge = _autoMerge.Enabled ? await AutoMergeAsync(request, branch, url, body, ct).ConfigureAwait(false) : null;
+            return new PublishResult(true, url, null, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch, autoMerge);
         }
         catch (GitHubPublishException ex)
         {
             return new PublishResult(false, string.Empty, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Opt-in auto-merge (ADR 0235). A change with a risk path, held assertion changes or a leak match stays as it is, with the reason.
+    /// Otherwise the pull request is marked ready and GitHub auto-merge is set (squash, delete branch): GitHub merges it only after
+    /// the checks the repository requires pass, and a failed check keeps it open. A gh failure leaves the pull request and says so.
+    /// </summary>
+    private async Task<AutoMergeDecision> AutoMergeAsync(PublishRequest request, string branch, string url, string body, CancellationToken ct)
+    {
+        var commits = await GitAsync(["log", "--format=%B", $"{_remote}/{_baseBranch}..refs/heads/{branch}"], ct).ConfigureAwait(false);
+        if (!commits.Succeeded)
+        {
+            commits = await GitAsync(["log", "--format=%B", $"refs/heads/{_baseBranch}..refs/heads/{branch}"], ct).ConfigureAwait(false);
+        }
+
+        if (!commits.Succeeded)
+        {
+            return new AutoMergeDecision(false, "not auto-merged: the commit messages could not be read for the leak check");
+        }
+
+        if (AutoMergeRules.WhyNot(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput) is { } why)
+        {
+            return new AutoMergeDecision(false, why);
+        }
+
+        var ready = await GhAsync(["pr", "ready", url], ct).ConfigureAwait(false);
+        if (!ready.Succeeded)
+        {
+            return new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr ready", ready)}");
+        }
+
+        var merge = await GhAsync(["pr", "merge", url, "--auto", "--squash", "--delete-branch"], ct).ConfigureAwait(false);
+        return merge.Succeeded
+            ? new AutoMergeDecision(true, "auto-merge on: no risk path, no held assertion changes, leak check clean; GitHub merges it when its checks pass")
+            : new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr merge", merge)}");
     }
 
     /// <summary>
@@ -108,9 +142,8 @@ public sealed partial class GitHubPublisher : IPublisher
             var repository = await RepositoryAsync(ct).ConfigureAwait(false);
             var resolved = await ResolveBranchAsync(branch, ct).ConfigureAwait(false);
             await PushAsync(resolved, ct).ConfigureAwait(false);
-            var (url, opened) = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
-            string? closeError = opened ? await CloseSupersededAsync(repository, resolved, url, ct).ConfigureAwait(false) : null;
-            return new PublishResult(true, url, closeError,string.Equals(resolved, branch, StringComparison.Ordinal) ? null : resolved);
+            var url = await EnsurePullRequestAsync(repository, resolved, title, BodyOf(pullRequestMarkdown, item, repository), ct, updateExisting: false).ConfigureAwait(false);
+            return new PublishResult(true, url, null, string.Equals(resolved, branch, StringComparison.Ordinal) ? null : resolved);
         }
         catch (GitHubPublishException ex)
         {
@@ -305,7 +338,7 @@ public sealed partial class GitHubPublisher : IPublisher
     }
 
     /// <summary>Updates the open pull request of the branch, or opens one. Returns its address.</summary>
-    private async Task<(string Url, bool Opened)> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct, bool updateExisting = true)
+    private async Task<string> EnsurePullRequestAsync(string repository, string branch, string title, string body, CancellationToken ct, bool updateExisting = true)
     {
         var list =await GhAsync(["pr", "list", "--repo", repository, "--head", branch, "--state", "open", "--json", "number,url", "--limit", "5"], ct).ConfigureAwait(false);
         if (!list.Succeeded)
@@ -316,7 +349,7 @@ public sealed partial class GitHubPublisher : IPublisher
         var (existingNumber, existingUrl) = ReadExisting(list.StandardOutput);
         if (!updateExisting && existingNumber is not null)
         {
-            return (existingUrl, false);
+            return existingUrl;
         }
 
         var folder = Path.Combine(Path.GetTempPath(), "autopilot-pr-" + Guid.NewGuid().ToString("N"));
@@ -330,7 +363,7 @@ public sealed partial class GitHubPublisher : IPublisher
             {
                 var edit = await GhAsync(["pr", "edit", number.ToString(CultureInfo.InvariantCulture), "--repo", repository, "--title", title, "--body-file", bodyFile], ct).ConfigureAwait(false);
                 return edit.Succeeded
-                    ? (existingUrl, false)
+                    ? existingUrl
                     : throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not update its pull request #{number.ToString(CultureInfo.InvariantCulture)}. {GhFailure("pr edit", edit)}");
             }
 
@@ -341,8 +374,8 @@ public sealed partial class GitHubPublisher : IPublisher
                 throw new GitHubPublishException($"The branch '{branch}' was pushed, but gh could not open the pull request. {GhFailure("pr create", create)}");
             }
 
-            return (create.StandardOutput.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
-                ?? create.StandardOutput.Trim(), true);
+            return create.StandardOutput.Split('\n').Select(l => l.Trim()).LastOrDefault(l => l.StartsWith("http", StringComparison.OrdinalIgnoreCase))
+                ?? create.StandardOutput.Trim();
         }
         finally
         {
@@ -355,85 +388,6 @@ public sealed partial class GitHubPublisher : IPublisher
                 // A temp file that stays is not worth failing a publish for.
             }
         }
-    }
-
-    /// <summary>
-    /// A task has at most one open pull request: closes every other open one whose head is a branch of the same task
-    /// (<c>prefix+id</c> or <c>prefix+id-attempt-N</c>) with a comment that links the new one. Returns an error text
-    /// (the new pull request is open) or null.
-    /// </summary>
-    private async Task<string?> CloseSupersededAsync(string repository, string branch, string newUrl, CancellationToken ct)
-    {
-        var taskBranch = TaskBranchOf(branch);
-        var list = await GhAsync(["pr", "list", "--repo", repository, "--state", "open", "--json", "number,url,headRefName", "--limit", "200"], ct).ConfigureAwait(false);
-        if (!list.Succeeded)
-        {
-            return $"The new pull request {newUrl} was opened, but gh could not list the other open pull requests of the task, so none was closed. {GhFailure("pr list", list)}";
-        }
-
-        var failures = new List<string>();
-        foreach (var (number, head) in ReadHeads(list.StandardOutput))
-        {
-            if (string.Equals(head, branch, StringComparison.Ordinal) || !IsBranchOfTask(head, taskBranch))
-            {
-                continue;
-            }
-
-            var n = number.ToString(CultureInfo.InvariantCulture);
-            var close = await GhAsync(["pr", "close", n, "--repo", repository, "--comment", $"Superseded by {newUrl}. The task was published again; this pull request is closed so the task has one open pull request."], ct).ConfigureAwait(false);
-            if (!close.Succeeded)
-            {
-                failures.Add($"#{n}: {GhFailure("pr close", close)}");
-            }
-        }
-
-        return failures.Count == 0
-            ? null
-            : $"The new pull request {newUrl} was opened, but the gh pr close step failed for an earlier pull request of the task. " + string.Join(' ', failures);
-    }
-
-    private string TaskBranchOf(string branch)
-    {
-        // Cut at the first "-attempt-" after the prefix, so a renamed nested branch maps to the task itself.
-        var at = branch.IndexOf("-attempt-", _branchPrefix.Length, StringComparison.Ordinal);
-        return at > 0 ? branch[..at] : branch;
-    }
-
-    private static bool IsBranchOfTask(string head, string taskBranch)
-    {
-        if (string.Equals(head, taskBranch, StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        var prefix = taskBranch + "-attempt-";
-        return head.StartsWith(prefix, StringComparison.Ordinal) && head.Length > prefix.Length && char.IsAsciiDigit(head[prefix.Length]);
-    }
-
-    private static List<(int Number, string Head)> ReadHeads(string json)
-    {
-        var result = new List<(int, string)>();
-        try
-        {
-            using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(json) ? "[]" : json);
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var item in doc.RootElement.EnumerateArray())
-                {
-                    if (item.ValueKind == JsonValueKind.Object && item.TryGetProperty("number", out var n) && n.TryGetInt32(out var number)
-                        && item.TryGetProperty("headRefName", out var h) && h.ValueKind == JsonValueKind.String)
-                    {
-                        result.Add((number, h.GetString() ?? string.Empty));
-                    }
-                }
-            }
-        }
-        catch (JsonException)
-        {
-            // An unreadable list closes nothing.
-        }
-
-        return result;
     }
 
     private static (int? Number, string Url) ReadExisting(string json)

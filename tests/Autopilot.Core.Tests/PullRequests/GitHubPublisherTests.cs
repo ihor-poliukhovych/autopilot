@@ -25,13 +25,13 @@ public sealed class GitHubPublisherTests
 
         public string PrList { get; set; } = "[]";
 
-        public string OpenPrs { get; set; } = "[]";
-
-        public int CloseExit { get; set; }
-
         public int PushExit { get; set; }
 
         public int CreateExit { get; set; }
+
+        public string Log { get; set; } = "fix(api): return 404\n";
+
+        public int MergeExit { get; set; }
 
         public Task<ProcessResult> Run(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
         {
@@ -55,9 +55,11 @@ public sealed class GitHubPublisherTests
                 "rev-parse --verify" => Ok(string.Empty),
                 "branch -m" => Ok(string.Empty),
                 "push --no-verify" => PushExit == 0 ? Ok(string.Empty) : Fail(PushExit, "remote: Permission denied"),
-                "pr list" => Ok(list.Contains("--head") ? PrList : OpenPrs),
-                "pr close" => CloseExit == 0 ? Ok(string.Empty) : Fail(CloseExit, "GraphQL: cannot close"),
+                "pr list" => Ok(PrList),
                 "pr edit" => Ok(string.Empty),
+                "log --format=%B" => Ok(Log),
+                "pr ready" => Ok(string.Empty),
+                "pr merge" => MergeExit == 0 ? Ok(string.Empty) : Fail(MergeExit, "Pull request is not mergeable"),
                 "pr create" => CreateExit == 0 ? Ok("https://github.com/acme/widgets/pull/7\n") : Fail(CreateExit, "GraphQL: not allowed"),
                 _ => Fail(99, "unexpected " + file + " " + string.Join(' ', list)),
             });
@@ -80,6 +82,101 @@ public sealed class GitHubPublisherTests
 
     private static GitHubPublisher Publisher(FakeRun run, bool draft = true, Func<string, string?>? externalId = null) =>
         new("C:/work/shop", "origin", "main", "autopilot/", draft, externalId, run.Run);
+
+    private static GitHubPublisher AutoMergePublisher(FakeRun run, IReadOnlyList<string>? risk = null, IReadOnlyList<string>? leak = null, bool pending = false, bool on = true) =>
+        new("C:/work/shop", "origin", "main", "autopilot/", true, null, run.Run, new AutoMergeOptions(on, risk ?? [], leak ?? [], _ => pending));
+
+    private static PublishRequest RequestWithDiff(string diff) => Request() with { Diff = diff };
+
+    private const string CleanDiff = "diff --git a/src/Api/Products.cs b/src/Api/Products.cs\n--- a/src/Api/Products.cs\n+++ b/src/Api/Products.cs\n+return NotFound();";
+
+    [Fact]
+    public async Task Auto_merge_off_runs_the_same_commands_as_before_and_never_readies_or_merges()
+    {
+        var run = new FakeRun();
+
+        var result = await AutoMergePublisher(run, on: false).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Null(result.AutoMerge);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] is "ready" or "merge");
+        Assert.DoesNotContain(run.Calls, c => c.File == "git" && c.Args[0] == "log");
+        var same = new FakeRun();
+        await Publisher(same).PublishAsync(RequestWithDiff(CleanDiff), default);
+        Assert.Equal(same.Calls.Select(c => c.File + " " + c.Args[0]), run.Calls.Select(c => c.File + " " + c.Args[0]));
+    }
+
+    [Fact]
+    public async Task Auto_merge_on_marks_a_clean_change_ready_and_sets_auto_merge_with_squash_and_delete_branch()
+    {
+        var run = new FakeRun();
+
+        var result = await AutoMergePublisher(run, ["src/Security/**"], ["AKIA[0-9A-Z]{16}"]).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.True(result.AutoMerge!.On, result.AutoMerge.Reason);
+        Assert.Equal(["pr", "ready", "https://github.com/acme/widgets/pull/7"], run.Gh("ready"));
+        Assert.Equal(["pr", "merge", "https://github.com/acme/widgets/pull/7", "--auto", "--squash", "--delete-branch"], run.Gh("merge"));
+    }
+
+    [Fact]
+    public async Task A_failed_auto_merge_request_leaves_the_pull_request_and_says_why()
+    {
+        var run = new FakeRun { MergeExit = 1 };
+
+        var result = await AutoMergePublisher(run).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains("Pull request is not mergeable", result.AutoMerge.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_risk_path_or_a_held_assertion_change_blocks_auto_merge_with_the_reason()
+    {
+        var risk = new FakeRun();
+        var diff = CleanDiff + "\ndiff --git a/src/Security/Token.cs b/src/Security/Token.cs\n--- a/src/Security/Token.cs\n+++ b/src/Security/Token.cs\n+x";
+        var riskResult = await AutoMergePublisher(risk, ["src/Security/**"]).PublishAsync(RequestWithDiff(diff), default);
+
+        Assert.False(riskResult.AutoMerge!.On);
+        Assert.Contains("src/Security/Token.cs", riskResult.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.Contains(risk.Calls, c => c.File == "gh" && c.Args[1] == "create" && c.Args.Contains("--draft"));
+        Assert.DoesNotContain(risk.Calls, c => c.File == "gh" && c.Args[1] is "ready" or "merge");
+
+        var held = new FakeRun();
+        var heldResult = await AutoMergePublisher(held, pending: true).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.False(heldResult.AutoMerge!.On);
+        Assert.Contains("assertions", heldResult.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(held.Calls, c => c.File == "gh" && c.Args[1] is "ready" or "merge");
+    }
+
+    [Theory]
+    [InlineData("SECRET-[a-z]{8}", "+token SECRET-abcdefgh", "ordinary", "fix", "the diff")]
+    [InlineData("waiting for a person", "+x", "ordinary", "fix", "the pull request body")]
+    [InlineData("SECRET-[a-z]{8}", "+x", "ordinary", "fix SECRET-abcdefgh", "the commit messages")]
+    public async Task A_leak_pattern_match_in_the_diff_body_or_commits_blocks_auto_merge_and_hides_the_value(string pattern, string added, string _, string commit, string place)
+    {
+        var run = new FakeRun { Log = commit };
+
+        var result = await AutoMergePublisher(run, leak: [pattern]).PublishAsync(RequestWithDiff(CleanDiff + "\n" + added), default);
+
+        Assert.False(result.AutoMerge!.On);
+        Assert.Contains(pattern, result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.Contains(place, result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain("abcdefgh", result.AutoMerge.Reason, StringComparison.Ordinal);
+        Assert.DoesNotContain(run.Calls, c => c.File == "gh" && c.Args[1] is "ready" or "merge");
+    }
+
+    [Fact]
+    public async Task A_leak_pattern_that_matches_nowhere_leaves_auto_merge_on()
+    {
+        var run = new FakeRun();
+
+        var result = await AutoMergePublisher(run, leak: ["SECRET-[a-z]{8}"]).PublishAsync(RequestWithDiff(CleanDiff), default);
+
+        Assert.True(result.AutoMerge!.On, result.AutoMerge.Reason);
+    }
 
     [Theory]
     [InlineData(true)]
@@ -157,60 +254,6 @@ public sealed class GitHubPublisherTests
         Assert.Equal("5", edit[2]);
         Assert.Equal("#42 fix(api): return 404", edit[Array.IndexOf(edit, "--title") + 1]);
         Assert.NotNull(run.Body);
-    }
-
-    private static string Open(params (int Number, string Head)[] prs) =>
-        "[" + string.Join(',', prs.Select(p => $"{{\"number\":{p.Number},\"url\":\"https://github.com/acme/widgets/pull/{p.Number}\",\"headRefName\":\"{p.Head}\"}}")) + "]";
-
-    [Fact]
-    public async Task A_new_pull_request_closes_the_other_open_ones_of_the_same_task_only()
-    {
-        var run = new FakeRun { OpenPrs = Open((3, "autopilot/42-attempt-1"), (4, "autopilot/42"), (5, "autopilot/420"), (6, "autopilot/420-attempt-1")) };
-
-        var result = await Publisher(run).PublishAsync(Request("autopilot/42-attempt-2"), default);
-
-        Assert.True(result.Succeeded, result.Error);
-        Assert.Null(result.Error);
-        var closes = run.Calls.Where(c => c.File == "gh" && c.Args[1] == "close").Select(c => c.Args).ToList();
-        Assert.Equal(["3", "4"], closes.Select(c => c[2]).ToArray());
-        Assert.All(closes, c => Assert.Contains("https://github.com/acme/widgets/pull/7", c[Array.IndexOf(c, "--comment") + 1], StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task A_renamed_nested_attempt_branch_still_closes_every_pull_request_of_the_task()
-    {
-        var run = new FakeRun { OpenPrs = Open((3, "autopilot/42-attempt-1"), (4, "autopilot/42"), (5, "autopilot/420"), (6, "autopilot/42-attempt-1-attempt-1")) };
-
-        var result = await Publisher(run).PublishAsync(Request("autopilot/42-attempt-1-attempt-2"), default);
-
-        Assert.True(result.Succeeded, result.Error);
-        var closes = run.Calls.Where(c => c.File == "gh" && c.Args[1] == "close").Select(c => c.Args[2]).ToArray();
-        Assert.Equal(["3", "4", "6"], closes);
-    }
-
-    [Fact]
-    public async Task Nothing_is_closed_on_an_update_or_when_the_task_has_no_other_pull_request()
-    {
-        var update = new FakeRun { PrList = "[{\"number\":5,\"url\":\"https://github.com/acme/widgets/pull/5\"}]", OpenPrs = Open((3, "autopilot/42-attempt-1")) };
-        await Publisher(update).PublishAsync(Request(), default);
-        Assert.DoesNotContain(update.Calls, c => c.File == "gh" && c.Args[1] == "close");
-
-        var none = new FakeRun { OpenPrs = Open((5, "autopilot/11")) };
-        await Publisher(none).PublishAsync(Request(), default);
-        Assert.DoesNotContain(none.Calls, c => c.File == "gh" && c.Args[1] == "close");
-    }
-
-    [Fact]
-    public async Task A_failed_close_names_the_step_and_says_the_new_pull_request_was_opened()
-    {
-        var run = new FakeRun { OpenPrs = Open((3, "autopilot/42-attempt-1")), CloseExit = 1 };
-
-        var result = await Publisher(run).PublishAsync(Request("autopilot/42"), default);
-
-        Assert.True(result.Succeeded);
-        Assert.Equal("https://github.com/acme/widgets/pull/7", result.Location);
-        Assert.Contains("gh pr close", result.Error, StringComparison.Ordinal);
-        Assert.Contains("was opened", result.Error, StringComparison.Ordinal);
     }
 
     [Fact]
