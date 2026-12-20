@@ -61,6 +61,7 @@ public sealed partial class PoolRunner
         private Heartbeat beat = null!;
         private PoolSelfCheck? selfCheck;
         private DateTimeOffset nextConflictCheckAt;
+        private DateTimeOffset nextMergedCheckAt;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
         private List<string> pending = null!;
@@ -602,6 +603,44 @@ public sealed partial class PoolRunner
             {
                 // Putting a conflicting task back is a courtesy: a gh or database error must not stop the run.
             }
+        }
+
+        /// <summary>Closes queued tasks whose pull request is merged. True when the given task was closed.</summary>
+        async Task<bool> MergedCheckAsync(IReadOnlyCollection<string> ids, bool autoMergeOnly)
+        {
+            if (_options.MergedCheck is not { } check || ids.Count == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                var closed = await check(ids, autoMergeOnly, ct).ConfigureAwait(false);
+                foreach (var id in closed)
+                {
+                    state?.ClearSlot(id);
+                    lastWait.Remove(id);
+                }
+
+                return closed.Count > 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Closing a merged task early is a courtesy: a gh or database error must not stop the run.
+                return false;
+            }
+        }
+
+        async Task MergedTurnCheckAsync()
+        {
+            if (_options.MergedCheck is null || clock.GetUtcNow() < nextMergedCheckAt)
+            {
+                return;
+            }
+
+            nextMergedCheckAt = clock.GetUtcNow() + _options.MergedCheckInterval;
+            var ids = pool.List().Select(e => e.WorkItemId).Where(id => !running.Values.Any(r => r.Id == id)).ToList();
+            await MergedCheckAsync(ids, autoMergeOnly: true).ConfigureAwait(false);
         }
 
         async Task ReleaseCheckAsync()
