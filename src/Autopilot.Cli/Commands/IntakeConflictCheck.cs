@@ -40,7 +40,8 @@ internal static class IntakeConflictCheck
                 ?? await git.TryGetCommitAsync(config.BaseBranch, ct).ConfigureAwait(false);
             var now = clock.GetUtcNow();
             await new PoolConflictRequeue(tasks, new RunStore(workspace, project.Key), state, pool, new PoolRunEventStore(workspace, project.Key),
-                new ConflictRequeueStore(workspace, project.Key), source, config.BaseBranch, config)
+                new ConflictRequeueStore(workspace, project.Key), source, config.BaseBranch, config, null,
+                id => Autopilot.Core.Local.ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder))
                 .RunAsync($"intake-{now:yyyyMMddHHmmss}", head, now, ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

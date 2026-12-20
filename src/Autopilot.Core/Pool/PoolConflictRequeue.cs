@@ -35,13 +35,14 @@ public sealed class ConflictRequeueStore(Workspace.Workspace workspace, string p
 /// </summary>
 public sealed class PoolConflictRequeue(
     LocalTaskService tasks, RunStore runs, PoolStateStore state, PoolService pool, PoolRunEventStore events, ConflictRequeueStore store,
-    ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null)
+    ITaskPullRequestSource pullRequests, string baseBranch, AutopilotConfig? naming = null, PublishedBranchUpdater? updater = null,
+    Func<string, string>? runFolder = null)
 {
     /// <summary>The tasks put back in the pool by this look.</summary>
     /// <param name="mainHead">The commit the base branch is at now; null (not known) puts nothing back.</param>
     public async Task<IReadOnlyList<string>> RunAsync(string runId, string? mainHead, DateTimeOffset now, CancellationToken ct = default)
     {
-        if (string.IsNullOrEmpty(mainHead))
+        if (string.IsNullOrEmpty(mainHead) && runFolder is null)
         {
             return [];
         }
@@ -68,30 +69,95 @@ public sealed class PoolConflictRequeue(
         {
             var branches = NamingTemplates.TaskBranchNames(naming ?? new AutopilotConfig(), task.Id).Append(lastRuns[task.Id].Branch!).ToHashSet(StringComparer.Ordinal);
             var open = listing.PullRequests.Where(pr => pr.IsOpen && (pr.IsFor(task.Number) || (!pr.FromFork && pr.Head is { Length: > 0 } head && branches.Contains(head)))).ToList();
-            if (open.Count == 0 || open.Any(pr => !pr.IsConflicting) || string.Equals(store.LastHead(task.Id), mainHead, StringComparison.OrdinalIgnoreCase))
+            if (open.Count == 0)
             {
                 continue;
             }
 
-            var url = open[0].Url;
-            store.Record(task.Id, mainHead, url, now);
-            if (updater is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
+            var conflicting = !string.IsNullOrEmpty(mainHead) && open.All(pr => pr.IsConflicting)
+                && !string.Equals(store.LastHead(task.Id), mainHead, StringComparison.OrdinalIgnoreCase);
+            var red = RedPullRequest(task.Id, open);
+            if (!conflicting && red is null)
             {
-                // ADR 0241: the task's own branch is brought up to date; a failure falls back to the rebuild below.
-                var update = await updater.UpdateAsync(task.Id, prBranch, ct).ConfigureAwait(false);
-                if (update.Updated)
+                continue;
+            }
+
+            var queued = false;
+            var updated = false;
+            if (conflicting)
+            {
+                var url = open[0].Url;
+                store.Record(task.Id, mainHead!, url, now);
+                if (updater is not null && open.Count == 1 && !open[0].FromFork && open[0].Head is { Length: > 0 } prBranch)
                 {
-                    continue;
+                    // ADR 0241: the task's own branch is brought up to date; a failure falls back to the rebuild below.
+                    updated = (await updater.UpdateAsync(task.Id, prBranch, ct).ConfigureAwait(false)).Updated;
+                }
+
+                if (!updated)
+                {
+                    pool.Add(task.Id);
+                    var signal = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
+                        [$"the pull request {url} conflicts with {baseBranch} at {(mainHead ?? string.Empty)[..Math.Min(12, mainHead?.Length ?? 0)]}", "the task is back in the pool for a rebuild on the current main"], [], now);
+                    events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, signal.ToDetail());
+                    queued = true;
                 }
             }
 
-            pool.Add(task.Id);
-            var signal = new TaskSignal(task.Id, TaskSignalKinds.PrConflict, TaskSignalKinds.VerdictOf(TaskSignalKinds.PrConflict), mainHead,
-                [$"the pull request {url} conflicts with {baseBranch} at {mainHead[..Math.Min(12, mainHead.Length)]}", "the task is back in the pool for a rebuild on the current main"], [], now);
-            events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, signal.ToDetail());
-            back.Add(task.Id);
+            if (red is not null)
+            {
+                // ADR 0251: merging the base is no fix for a red pull request, so the failures still send the task back.
+                // A rebuild on a new branch (the conflict could not be merged in place) gets the note as a comment only.
+                await SendBackForCiAsync(runId, task, red, now, queued, ct).ConfigureAwait(false);
+                queued = true;
+            }
+
+            if (queued)
+            {
+                back.Add(task.Id);
+            }
         }
 
         return back;
+    }
+
+    /// <summary>The open pull request of the task whose head has a red check not sent back yet, or null.</summary>
+    private TaskPullRequest? RedPullRequest(string taskId, IReadOnlyList<TaskPullRequest> open)
+    {
+        if (runFolder is null || open.Count != 1 || open[0].FromFork || open[0].Head is not { Length: > 0 } || open[0].HeadSha is not { Length: > 0 } sha
+            || open[0].FailedChecks.Count == 0)
+        {
+            return null;
+        }
+
+        return string.Equals(CiRework.LastHead(runFolder(taskId)), sha, StringComparison.OrdinalIgnoreCase) ? null : open[0];
+    }
+
+    private async Task SendBackForCiAsync(string runId, LocalTask task, TaskPullRequest pr, DateTimeOffset now, bool queuedForRebuild, CancellationToken ct)
+    {
+        var failed = pr.FailedChecks;
+        var logs = new List<string>();
+        foreach (var check in failed.Take(3))
+        {
+            if (await pullRequests.FailureLogAsync(check, ct).ConfigureAwait(false) is { } log)
+            {
+                logs.Add(log);
+            }
+        }
+
+        var note = CiRework.Note(pr.Url, failed, logs);
+        var folder = runFolder!(task.Id);
+        // The head is remembered even for a rebuild, so this commit is not sent back again.
+        CiRework.Write(folder, pr.HeadSha!, new CiReworkRequest(pr.Head!, $"Fix the failed CI of the pull request in this branch. Do not open another pull request.\n- {note.ReplaceLineEndings("\n- ")}"));
+        if (queuedForRebuild)
+        {
+            CiRework.Clear(folder);
+        }
+
+        tasks.Comment(task.Number, note, "autopilot");
+        pool.Add(task.Id);
+        var signal = new TaskSignal(task.Id, TaskSignalKinds.CiFailure, TaskSignalKinds.VerdictOf(TaskSignalKinds.CiFailure), pr.HeadSha,
+            [$"the pull request {pr.Url} has failed checks: {string.Join(", ", pr.FailedChecks.Select(c => c.Name))}", "the task is back in the pool for a run in the same branch"], [], now);
+        events.Append(runId, PoolRunEvent.TaskSignal, now, task.Id, signal.ToDetail());
     }
 }

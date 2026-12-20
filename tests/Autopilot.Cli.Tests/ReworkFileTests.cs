@@ -93,6 +93,26 @@ public sealed class ReworkFileTests
         Assert.NotEqual(before, await repo.Git.GetCommitAsync("autopilot/001"));
     }
 
+    // ADR 0251: a task sent back for red CI continues in its published branch, without a --rework-file.
+    [Fact]
+    public async Task A_task_sent_back_for_red_ci_works_in_the_same_branch_with_the_failures_as_instruction()
+    {
+        var (repo, prompts, context) = await SetUpAsync();
+        using var _ = repo;
+        var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(repo.Root, "001");
+        Autopilot.Core.Pool.CiRework.Write(folder, "abc", new Autopilot.Core.Pool.CiReworkRequest("autopilot/001",
+            "Fix the failed CI.\n- Failed Shop.Tests.OrderTests.Totals_add_up: expected 3, actual 4"));
+        var before = await repo.Git.GetCommitAsync("autopilot/001");
+
+        var again = await RunAsync(context(), "implement", "001", "--project", repo.Root);
+
+        Assert.Equal(0, again.Exit);
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains("Shop.Tests.OrderTests.Totals_add_up", prompts[1], StringComparison.Ordinal);
+        Assert.True(await repo.Git.IsAncestorAsync(before, "autopilot/001"));
+        Assert.Null(Autopilot.Core.Pool.CiRework.Read(folder));
+    }
+
     [Fact]
     public async Task Rework_file_that_is_missing_is_a_usage_error()
     {
