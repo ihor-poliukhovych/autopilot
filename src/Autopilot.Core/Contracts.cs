@@ -322,7 +322,13 @@ public sealed record AgentRunRequest(
 public sealed record AgentEnvironment(string? PathPrefix, string? AutopilotPath, string? WorkspaceRoot = null);
 
 /// <summary>A stdio MCP server: the program and its arguments, one argv entry each.</summary>
-public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args);
+/// <param name="Command">The program.</param>
+/// <param name="Args">One argv entry each.</param>
+/// <param name="Env">
+/// The <c>env</c> block of the server's <c>.mcp.json</c> entry, names and raw values as written (<c>${VAR}</c> and
+/// <c>${VAR:-default}</c> are expanded by <see cref="Mcp.McpEnvironment"/> when the run's mcp.json is written). Null: none.
+/// </param>
+public sealed record McpServerSpec(string Command, IReadOnlyList<string> Args, IReadOnlyDictionary<string, string>? Env = null);
 
 public sealed record TokenUsage(long InputTokens, long OutputTokens, long CacheReadInputTokens, long CacheCreationInputTokens)
 {

@@ -811,8 +811,10 @@ public static partial class DoctorCommand
     /// <paramref name="probe"/> returns why a server did not start, or null.
     /// </summary>
     public static async Task<CheckResult?> McpServersCheckAsync(string projectRoot, AutopilotConfig config, CancellationToken ct,
-        Func<Autopilot.Core.McpServerSpec, CancellationToken, Task<string?>>? probe = null)
+        Func<Autopilot.Core.McpServerSpec, CancellationToken, Task<string?>>? probe = null,
+        Func<string, string?>? getEnvironment = null)
     {
+        getEnvironment ??= Environment.GetEnvironmentVariable;
         var listed = (config.Mcp ?? []).Select(m => m.Server).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
         if (listed.Count == 0)
         {
@@ -826,6 +828,13 @@ public static partial class DoctorCommand
             if (await (probe ?? ProbeMcpServerAsync)(spec, ct).ConfigureAwait(false) is { } why)
             {
                 problems.Add($"\"{name}\" does not start: {why}");
+            }
+
+            // ADR 0245: the env block is expanded from this process; a variable that is not set gives the server an empty value.
+            foreach (var variable in (spec.Env ?? new Dictionary<string, string>()).Values
+                .SelectMany(v => Autopilot.Core.Mcp.McpEnvironment.Unset(v, getEnvironment)).Distinct(StringComparer.Ordinal))
+            {
+                problems.Add($"\"{name}\" has an env entry that refers to {variable}, which is not set and has no default");
             }
         }
 
@@ -849,6 +858,11 @@ public static partial class DoctorCommand
         foreach (var arg in spec.Args)
         {
             info.ArgumentList.Add(arg);
+        }
+
+        foreach (var (variable, raw) in spec.Env ?? new Dictionary<string, string>())
+        {
+            info.Environment[variable] = Autopilot.Core.Mcp.McpEnvironment.Expand(raw, Environment.GetEnvironmentVariable);
         }
 
         System.Diagnostics.Process? process = null;

@@ -101,6 +101,15 @@ with `--strict-mcp-config`, so a server reaches an agent only through the `mcp` 
 - Every run writes `mcp-access.json` in its run folder with the servers and tools it was given, and the task page shows them in
   the log line of the step.
 - No secret goes into the setting: a server takes its credentials from its own environment, as `.mcp.json` does.
+- **The `env` block of a listed server is passed through** (ADR 0245). Autopilot copies the `env` block of the server's `.mcp.json`
+  entry into the run's `mcp.json` and expands `${VAR}` and `${VAR:-default}` from its own environment when it writes the file.
+  A literal value is copied as is; a renamed variable (`"USER": "${OTHER_USER}"`) gets the value of `OTHER_USER` under the name
+  `USER`; an unset `${VAR}` without a default becomes an empty value. A server without `env` is written without it. Only the MCP
+  server process gets these variables: Claude Code's and the agent's shell environment stay filtered.
+- The run's `mcp.json` is deleted when the agent run ends, whatever the end, and the agent's policy refuses Read, Grep, Glob and
+  shell commands that name it.
+- `mcp-access.json` and the step's log line list the variable names each server got (`MCP db: query (env: DB_MCP_CONNECTION_STRING)`),
+  never values. `autopilot doctor` warns when a listed server's `env` refers to a `${VAR}` that is not set and has no default.
 - **List read-only tools only.** Autopilot cannot tell whether an outside tool writes; that is a recommendation, not a check.
 
 ### Letting agents read production data

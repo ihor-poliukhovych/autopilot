@@ -63,7 +63,35 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         return result;
     }
 
+    /// <summary>One run. The run's mcp.json can hold expanded env values (ADR 0245), so it is deleted when the run ends, whatever the end.</summary>
     private async Task<AgentRunResult> RunOnceAsync(AgentRunRequest request, CancellationToken ct)
+    {
+        try
+        {
+            return await RunOnceCoreAsync(request, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            DeleteMcpConfig(request);
+        }
+    }
+
+    private static void DeleteMcpConfig(AgentRunRequest request)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(request.RunDirectory))
+            {
+                File.Delete(ClaudeRunFiles.For(request.RunDirectory).McpConfigFile);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // The file is only deleted as a precaution; a locked file is left for the folder clean-up.
+        }
+    }
+
+    private async Task<AgentRunResult> RunOnceCoreAsync(AgentRunRequest request, CancellationToken ct)
     {
         var clock = Stopwatch.StartNew();
 

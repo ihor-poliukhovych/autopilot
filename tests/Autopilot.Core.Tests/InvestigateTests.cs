@@ -320,6 +320,28 @@ public sealed class InvestigateTests : IDisposable
     }
 
     [Fact]
+    public void The_env_block_of_a_listed_server_is_read_and_only_its_names_reach_mcp_access_json()
+    {
+        Directory.CreateDirectory(Root);
+        File.WriteAllText(Path.Combine(Root, ".mcp.json"),
+            """{ "mcpServers": { "db": { "command": "npx", "args": ["x"], "env": { "DB_MCP_CONNECTION_STRING": "${DB_MCP_CONNECTION_STRING}", "USER": "${OTHER_USER}", "K": "literal-secret-value" } }, "logs": { "command": "l" } } }""");
+        var wanted = new Dictionary<string, IReadOnlyList<string>> { ["db"] = ["query"], ["logs"] = ["search"] };
+
+        var access = Autopilot.Core.Mcp.ProjectMcpAccess.Resolve(wanted, Root);
+
+        Assert.Equal("${DB_MCP_CONNECTION_STRING}", access.Servers["db"].Env!["DB_MCP_CONNECTION_STRING"]);
+        Assert.Equal("${OTHER_USER}", access.Servers["db"].Env!["USER"]);
+        Assert.Null(access.Servers["logs"].Env);
+
+        var run = Path.Combine(_dir, "envrun");
+        access.Write(run, "investigate");
+        var text = File.ReadAllText(Path.Combine(run, "mcp-access.json"));
+        Assert.DoesNotContain("literal-secret-value", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("${", text, StringComparison.Ordinal);
+        Assert.Equal("MCP db: query (env: DB_MCP_CONNECTION_STRING, K, USER); logs: search", Autopilot.Core.Mcp.ProjectMcpAccess.Summary(run));
+    }
+
+    [Fact]
     public void The_settings_refuse_a_server_without_tools_and_a_wildcard()
     {
         var config = new AutopilotConfig
