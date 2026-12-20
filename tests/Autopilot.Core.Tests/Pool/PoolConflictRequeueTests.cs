@@ -123,7 +123,7 @@ public sealed class PoolConflictRequeueTests : IDisposable
         var (run, starts) = await StartPoolAsync(concurrencyBusy: true, whileBusy: async () =>
         {
             // Put back with a newer time while the run is alive: it is closed again and never started.
-            Assert.True(_tasks.Get(_task.Number)!.Closed);
+            await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed, "the merged task to be closed");
             _tasks.Reopen(_task.Number);
             _pool.Add(_task.Id);
             await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed && _pool.List().All(e => e.WorkItemId != _task.Id), "the put-back merged task to be closed again");
