@@ -765,6 +765,12 @@ public sealed partial class AutopilotPipeline
             var reviewAgain = !split || lastOfSplit;
             run.ReviewFixUnread = false;
 
+            // A rebuilt attempt that reverts the base's later work is a defect found here, not by the reviewer (ADR 0240).
+            if (await p.GuardAgainstRevertsAsync(run, ct).ConfigureAwait(false) is { } defectStop)
+            {
+                return defectStop;
+            }
+
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
             await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);

@@ -30,6 +30,7 @@ public sealed partial class AutopilotPipeline
         IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool freshStart = false, bool textChanged = false)
     {
         var id = run.Id;
+        DeleteIfExists(Path.Combine(runFolder, RebuildOriginFileName));
         if (saved is { RedTestUnfinished: true })
         {
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
@@ -199,19 +200,35 @@ public sealed partial class AutopilotPipeline
         try
         {
             await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
-            foreach (var change in changes.Where(c => Allowed(c.Path)))
+            // ADR 0240: re-apply the task's own diff (merge base..kept head, allowed files only) on the current base. No whole
+            // file is taken from the kept branch, so what the base changed meanwhile in the same files stays.
+            var paths = changes
+                .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path])
+                .Where(Allowed).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            if (paths.Count > 0)
             {
-                var args = change.Kind == Gate.FileChangeKind.Deleted
-                    ? new[] { "rm", "-q", "--ignore-unmatch", "--", change.Path }
-                    : ["checkout", start, "--", change.Path];
-                if (!(await GitClient.RunAsync(worktree, args, ct).ConfigureAwait(false)).Succeeded)
+                var patch = Path.Combine(Path.GetTempPath(), $"autopilot-rebuild-{Guid.NewGuid():N}.patch");
+                try
                 {
-                    throw new GitException($"git {args[0]} of {change.Path} failed while rebuilding {branch}");
-                }
+                    var made = await GitClient.RunAsync(worktree,
+                        ["--literal-pathspecs", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", "-M", $"--output={patch}", mergeBase, start, "--", .. paths], ct).ConfigureAwait(false);
+                    if (!made.Succeeded)
+                    {
+                        throw new GitException($"git diff of the task's own changes failed while rebuilding {branch}: {made.Output}");
+                    }
 
-                if (change.Kind == Gate.FileChangeKind.Renamed && change.OldPath is { Length: > 0 } old && Allowed(old))
+                    if (new FileInfo(patch) is { Exists: true, Length: > 0 })
+                    {
+                        var applied = await GitClient.RunAsync(worktree, ["apply", "--3way", "--whitespace=nowarn", patch], ct).ConfigureAwait(false);
+                        if (!applied.Succeeded)
+                        {
+                            throw new GitException($"the task's own changes do not apply on {_config.BaseBranch}: {applied.Output.Trim()}");
+                        }
+                    }
+                }
+                finally
                 {
-                    await GitClient.RunAsync(worktree, ["rm", "-q", "--ignore-unmatch", "--", old], ct).ConfigureAwait(false);
+                    DeleteIfExists(patch);
                 }
             }
 
@@ -225,6 +242,8 @@ public sealed partial class AutopilotPipeline
             return null;
         }
 
+        // The guard before the review (ADR 0240) needs the old merge base and the kept head to know what the task's own diff touched.
+        await File.WriteAllTextAsync(Path.Combine(runFolder, RebuildOriginFileName), $"{mergeBase}\n{start}\n", ct).ConfigureAwait(false);
         var list = string.Join(", ", dropped);
         Write($"{id}: {kept} changed files outside the task's paths, so {_config.BaseBranch} is not merged into it: {branch} is rebuilt from {_config.BaseBranch} with only the changes to allowed files. Dropped: {list}. {kept} keeps the earlier work unchanged");
         if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)

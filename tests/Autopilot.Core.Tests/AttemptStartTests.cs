@@ -67,6 +67,12 @@ public sealed class AttemptStartTests : IDisposable
     private static AgentRunResult Answer(object structured) =>
         new(true, "done", JsonSerializer.SerializeToElement(structured), 3, TokenUsage.Zero, TimeSpan.FromSeconds(1), "m", null);
 
+    private static AgentRunResult ReviewerAnswer(Action? reviewed)
+    {
+        reviewed?.Invoke();
+        return Answer(new { verdict = "approve", findings = Array.Empty<string>() });
+    }
+
     private static AgentRunResult Implemented() => Answer(new { summary = "s", testsThatProveIt = new[] { "t" }, doubts = Array.Empty<string>() });
 
     private static void Write(string folder, string path, string text)
@@ -122,7 +128,7 @@ public sealed class AttemptStartTests : IDisposable
         Commands = new CommandsConfig { Build = "build", Test = test ?? "test" },
     };
 
-    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult> implement, Func<string, string, SliceCommandResult>? check = null, AutopilotConfig? config = null)
+    private AutopilotPipeline Pipeline(Func<AgentRunRequest, AgentRunResult> implement, Func<string, string, SliceCommandResult>? check = null, AutopilotConfig? config = null, Action? reviewed = null)
     {
         _log.GetStringBuilder().Clear();
         return new AutopilotPipeline(new AutopilotPipelineOptions
@@ -134,7 +140,7 @@ public sealed class AttemptStartTests : IDisposable
             {
                 AgentRole.Triage => Answer(new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low" }),
                 AgentRole.Implementer => implement(request),
-                _ => Answer(new { verdict = "approve", findings = Array.Empty<string>() }),
+                _ => ReviewerAnswer(reviewed),
             }),
             Publisher = new LocalPublisher(Root),
             Git = _git,
@@ -300,6 +306,62 @@ public sealed class AttemptStartTests : IDisposable
         var changed = await GitAsync("diff", "--name-only", "main", Branch);
         Assert.Equal(["docs/design/task-001-mockup.html", "src/a.txt"], changed.Split('\n',StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         Assert.Contains("Dropped: docs/design/task-002-mockup.html", _log.ToString(), StringComparison.Ordinal);
+    }
+
+    private const string Seven = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+
+    [Fact]
+    public async Task A_rebuild_re_applies_only_the_tasks_own_diff_and_keeps_what_main_changed_meanwhile()
+    {
+        await InitAsync("# A\nDo A.\nPaths: docs/**\n");
+        await LandOnMainAsync(".gitattributes", "docs/adr/README.md merge=union\n");
+        await LandOnMainAsync("docs/a.md", Seven);
+        await LandOnMainAsync("docs/adr/README.md", "| 0001 | first |\n| 0002 | second |\n| 0003 | third |\n| 0004 | fourth |\n| 0005 | fifth |\n| 0006 | sixth |\n");
+        await KeepAttemptAsync(("src/loader.txt", "old code\n"), ("docs/a.md", Seven + "task line\n"),
+            ("docs/adr/README.md", "| 0001 | first |\n| 0002 | second |\n| 0003 | third |\n| 0004 | fourth |\n| 0005 | fifth |\n| 0006 | sixth |\n| 0240 | task row |\n"));
+        // Main moves on: a line in the same file, a new file, and two index rows in the middle of the index.
+        Write(Root, "docs/a.md", Seven.Replace("one\n", "one\nmain line\n", StringComparison.Ordinal));
+        Write(Root, "docs/b.md", "b from main\n");
+        await _git.CommitAllAsync(Root, "another task");
+        Write(Root, "docs/adr/README.md", "| 0001 | first |\n| 0002 | second |\n| 0003 | third |\n| 0004 | fourth |\n| 0005 | fifth |\n| 0006 | sixth |\n| 0238 | main one |\n| 0239 | main two |\n");
+        await _git.CommitAllAsync(Root, "two more rows");
+
+        var result = await Pipeline(_ => Implemented()).ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Contains("Dropped: src/loader.txt", _log.ToString(), StringComparison.Ordinal);
+        Assert.Equal("one\nmain line\ntwo\nthree\nfour\nfive\nsix\nseven\ntask line\n", (await GitAsync("show", $"{Branch}:docs/a.md")).Replace("\r", string.Empty, StringComparison.Ordinal) + "\n");
+        Assert.Equal("b from main", await GitAsync("show", $"{Branch}:docs/b.md"));
+        var index = await GitAsync("show", $"{Branch}:docs/adr/README.md");
+        Assert.Contains("0238 | main one", index, StringComparison.Ordinal);
+        Assert.Contains("0239 | main two", index, StringComparison.Ordinal);
+        Assert.Single(System.Text.RegularExpressions.Regex.Matches(index, "task row"));
+        var removed = (await GitAsync("diff", "main", Branch)).Split('\n').Where(l => l.StartsWith('-') && !l.StartsWith("---", StringComparison.Ordinal));
+        Assert.Empty(removed);
+        var changed = await GitAsync("diff", "--name-only", "main", Branch);
+        Assert.Equal(["docs/a.md", "docs/adr/README.md"], changed.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+    }
+
+    [Fact]
+    public async Task A_rebuilt_head_that_deletes_lines_main_added_is_a_defect_before_any_review()
+    {
+        await InitAsync("# A\nDo A.\nPaths: docs/**\n");
+        await LandOnMainAsync("docs/a.md", Seven);
+        await KeepAttemptAsync(("src/loader.txt", "old code\n"), ("docs/note.md", "the note\n"));
+        await LandOnMainAsync("docs/a.md", Seven.Replace("one\n", "one\nmain line\n", StringComparison.Ordinal));
+        var reviews = 0;
+        var pipeline = Pipeline(r =>
+        {
+            Write(r.WorkingDirectory, "docs/a.md", Seven);
+            return Implemented();
+        }, reviewed: () => reviews++);
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("docs/a.md", result.Message, StringComparison.Ordinal);
+        Assert.Contains("Pipeline defect", result.Message, StringComparison.Ordinal);
+        Assert.Equal(0, reviews);
     }
 
     [Fact]
