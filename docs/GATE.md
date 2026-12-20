@@ -232,6 +232,11 @@ Since ADR 0071:
   the build passes. A full or fallback selection runs the configured test command unchanged. The final merge into the
   integration branch is not changed.
 
+The gate runs the picked test projects of one checkout at the same time, as `dotnet test` of the solution does (at most
+one per processor): the slowest project, not the sum of all, sets the time of the step. Each project writes its TRX files into
+a folder of its own and its output follows in the gate log in plan order; the counts and the failed test names are the same
+as in a run one after another. When one project times out, the others are stopped and the gate stops as for any timeout.
+
 An affected run leaves out the end-to-end test classes (`[Trait("Category", "E2E")]`, docs/TESTING.md): each per-project
 command carries `--filter "Category!=E2E"`, joined with a `--filter` the configured command already has (ADR 0165). The
 base and the branch run the same filter, so the counts compare. A test project with a changed source file that carries the E2E trait runs unfiltered, and the gate log line says so. A full run (`gate.scope: full`, a fallback to the full

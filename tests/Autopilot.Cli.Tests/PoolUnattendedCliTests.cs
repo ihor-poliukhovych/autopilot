@@ -613,6 +613,68 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_approve_assertions_approves_the_held_changes_and_refuses_a_task_with_none()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("held"); // 1
+        tasks.Add("plain"); // 2
+        var state = new PoolStateStore(ws, "demo");
+        var approvals = new AssertionApprovalStore(ws.ProjectFolder("demo"));
+        approvals.Hold("1", "0123456789abcdef", [new AssertionChange("tests/A.cs", "Assert.Equal(1, x)", "Assert.Equal(2, x)")], DateTimeOffset.UtcNow);
+        state.Park("1", null, "The gate holds assertion changes.", DateTimeOffset.UtcNow);
+        state.Park("2", null, "Something else.", DateTimeOffset.UtcNow);
+
+        var refused = await Cli("pool", "approve-assertions", "2", "--project", "demo");
+
+        Assert.Equal(1, refused.Exit);
+        Assert.Contains("no assertion changes waiting", refused.Out, StringComparison.Ordinal);
+        Assert.Contains(state.Parked(), p => p.WorkItemId == "2");
+        Assert.Empty(tasks.Show(2)!.Comments);
+
+        var ok = await Cli("pool", "approve-assertions", "1", "--project", "demo");
+
+        Assert.Equal(0, ok.Exit);
+        Assert.Contains("tests/A.cs: Assert.Equal(1, x) -> Assert.Equal(2, x)", ok.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "1");
+        Assert.Contains(new PoolService(ws, "demo").List(), e => e.WorkItemId == "1");
+        Assert.Null(approvals.Pending("1"));
+        Assert.Contains("Approved the assertion changes the gate held", Assert.Single(tasks.Show(1)!.Comments).Body, StringComparison.Ordinal);
+        Assert.Equal(1, (await Cli("pool", "approve-assertions", "1", "--project", "demo")).Exit);
+    }
+
+    [Fact]
+    public void Pool_approve_assertions_is_a_direct_child_of_pool_and_on_no_agent_allow_list()
+    {
+        var pool = CliApp.CreateRootCommand(new CliContext(TextReader.Null, new StringWriter(), new StringWriter())).Subcommands.Single(c => c.Name == "pool");
+        Assert.Contains(pool.Subcommands, c => c.Name == "approve-assertions");
+        Assert.DoesNotContain(pool.Subcommands.Single(c => c.Name == "parked").Subcommands, c => c.Name == "approve-assertions");
+        Assert.DoesNotContain(pool.Subcommands.Single(c => c.Name == "decisions").Subcommands, c => c.Name == "approve-assertions");
+
+        const string line = "autopilot pool approve-assertions 1 --project demo";
+        bool Accepts(string entry) => line == entry || line.StartsWith(entry + " ", StringComparison.Ordinal);
+        Assert.DoesNotContain(ScheduledPromptRunner.CliCommandsFor("demo"), Accepts);
+        var roles = new RolesConfig();
+        foreach (var role in new[] { roles.Triage, roles.Implementer, roles.Reviewer, roles.RedTest, roles.Research, roles.Spec, roles.ReviewGuide, roles.Investigate })
+        {
+            Assert.DoesNotContain(role.AllowedCommands, Accepts);
+        }
+
+        // No built-in MCP server offers an approval (or any approve tool).
+        var kb = new Autopilot.Core.Tools.KbToolConnector(_temp.Combine("project"), null, _temp.Combine("idx", "kb.db"), new Autopilot.Core.Knowledge.KbProposalStore(new Ws(WorkspacePath), "demo"), "1");
+        var servers = new[]
+        {
+            Autopilot.Cli.Commands.KbMcpServer.CreateOptions(kb),
+            Autopilot.Diagnostics.DiagnosticsServer.CreateOptions(new Autopilot.Diagnostics.JsonlDiagnosticsSource(_temp.Combine("log.jsonl"))),
+            Autopilot.AzureDevOps.Mcp.AzureDevOpsMcpServer.CreateOptions(new AzureDevOpsWorkItemCommandTests.FakeWorkItemClient(), null),
+        };
+        var names = servers.SelectMany(s => s.ToolCollection!.Select(t => t.ProtocolTool.Name)).ToList();
+        Assert.NotEmpty(names);
+        Assert.DoesNotContain(names, n => n.Contains("approve", StringComparison.OrdinalIgnoreCase) || n.Contains("assertion", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task Pool_signals_prints_the_task_signals_of_the_last_24_hours_with_facts_and_evidence_paths()
     {
         using var repo = await AddProjectAsync();

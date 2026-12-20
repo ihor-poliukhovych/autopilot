@@ -85,6 +85,25 @@ public sealed class PoolSlotStepTests : IDisposable
     }
 
     [Fact]
+    public void With_two_test_projects_running_at_once_the_slot_shows_the_one_still_running_until_both_ended()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0);
+        var steps = new List<GateStepNote?>();
+        var progress = new GateProgress(_ => { }, steps.Add, clock);
+
+        var first = progress.Started("gate-head", "test", "dotnet test a", TimeSpan.FromMinutes(120));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        var second = progress.Started("gate-head", "test", "dotnet test b", TimeSpan.FromMinutes(120));
+        clock.Advance(TimeSpan.FromMinutes(5));
+        progress.Ended("gate-head", "test", second, "ended with exit code 0");
+        progress.Ended("gate-head", "test", first, "ended with exit code 0");
+
+        Assert.Equal(
+            [new GateStepNote("test", T0, 120), new GateStepNote("test", T0.AddMinutes(1), 120), new GateStepNote("test", T0, 120), null],
+            steps);
+    }
+
+    [Fact]
     public void A_progress_whose_log_cannot_be_written_never_fails_the_gate()
     {
         var progress = new GateProgress(_ => throw new IOException("disk"), _ => { });

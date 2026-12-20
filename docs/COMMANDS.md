@@ -135,6 +135,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
   - `autopilot pool master-review`: Let the pool master answer the Inbox questions of tasks outside the pool, under the same rules and limits as in the pool
   - `autopilot pool parked`: Tasks the pool left for a person, with the reason
+  - `autopilot pool approve-assertions`: Approve the held assertion changes of a parked task and put it back at the gate (person only)
   - `autopilot pool unpark`: Take a task off the parked list and put it back at the end of the pool
   - `autopilot pool integration`: The integration branch: where task PRs go
     - `autopilot pool integration pr`: Push the integration branch and open the final PR into the base branch as a draft (needs the gh program)
