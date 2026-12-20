@@ -1023,6 +1023,9 @@ public sealed class PoolStateStore(Workspace.Workspace workspace, string project
         return lastBeat is { } last && booted > last && booted <= now ? $"host restart, the machine started at {Utc(booted)}" : null;
     }
 
+    /// <summary>Adds one line to the pool log.</summary>
+    public void AppendPoolLog(string line) => WritePoolLog(line);
+
     private void WritePoolLog(string line)
     {
         try

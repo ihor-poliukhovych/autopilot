@@ -45,6 +45,12 @@ public sealed class PoolResourceGateTests : IDisposable
         public MachineLoadReading Read() => Reading;
     }
 
+    private sealed class FakeProbe : IProcessProbe
+    {
+        public IReadOnlyList<ProcessUse> Top(int count) =>
+            [new("dotnet", 4242, 2048L * 1048576, true), new("chrome", 77, 1024L * 1048576, false)];
+    }
+
     [Fact]
     public void The_defaults_are_conservative_and_valid()
     {
@@ -101,6 +107,35 @@ public sealed class PoolResourceGateTests : IDisposable
         Assert.Equal("machine busy: memory is over 80%", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
         release.SetResult();
         Assert.Equal(2, (await run).Done.Count);
+    }
+
+    [Fact]
+    public async Task A_memory_wait_writes_one_pool_log_line_with_the_top_processes_and_a_run_folder_record()
+    {
+        _pool.Add("1");
+        _pool.Add("2");
+        _load.Reading = new MachineLoadReading(CpuPercent: 10, MemoryPercent: 95);
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id => { await release.Task; return Published(id); });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
+        // Several scheduling cycles (the poll is 20 ms) with the same state.
+        await Task.Delay(300); // pause-allowed: proves no further log line is written, so there is no event to wait for
+        var lines = File.ReadAllLines(_state.PoolLogPath).Where(l => l.Contains("memory wait", StringComparison.Ordinal)).ToList();
+        Assert.Single(lines);
+        Assert.Contains("memory used 95%, limit 80%", lines[0], StringComparison.Ordinal);
+        Assert.Contains("dotnet (pid 4242, 2048 MB, started by the pool)", lines[0], StringComparison.Ordinal);
+        Assert.Contains("chrome (pid 77, 1024 MB, not started by the pool)", lines[0], StringComparison.Ordinal);
+
+        _clock.Advance(TimeSpan.FromMinutes(7));
+        _load.Reading = new MachineLoadReading(CpuPercent: 10, MemoryPercent: 20);
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "running"));
+        release.SetResult();
+        await run;
+
+        var record = System.Text.Json.JsonDocument.Parse(File.ReadAllLines(Path.Combine(_temp, "runs", "2", PoolWaitDiagnostics.WaitFile)).Single()).RootElement;
+        Assert.Equal("memory", record.GetProperty("reason").GetString());
+        Assert.Equal(TimeSpan.FromMinutes(7), record.GetProperty("ended").GetDateTimeOffset() - record.GetProperty("started").GetDateTimeOffset());
     }
 
     [Fact]
@@ -194,6 +229,8 @@ public sealed class PoolResourceGateTests : IDisposable
                 TaskLock = new TaskRunLock(_workspace, _ => false),
                 Clock = _clock,
                 MachineLoad = _load,
+                ProcessProbe = new FakeProbe(),
+                RunFolder = id => Path.Combine(_temp, "runs", id),
                 PollInterval = TimeSpan.FromMilliseconds(20),
             }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None).NotCrashedAsync();
 

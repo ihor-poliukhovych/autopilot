@@ -79,6 +79,8 @@ public sealed partial class PoolRunner
         private bool recheckedForWaits;
         private int tried;
         private Dictionary<string, string> lastWait = null!;
+        private readonly Dictionary<string, (string Reason, DateTimeOffset Started)> waitSpans = new(StringComparer.Ordinal);
+        private bool memoryLogged;
         private string[] queuedNow = null!;
         private System.Collections.Concurrent.ConcurrentDictionary<string, Task> aheadInflight = null!;
         private System.Collections.Concurrent.ConcurrentDictionary<string, bool> startedIds = null!;
