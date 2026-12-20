@@ -52,6 +52,8 @@ public sealed class KbToolConnectorTests : IDisposable
         Assert.Equal(ToolTier.Read, tiers["kb_list"]);
         Assert.Equal(ToolTier.Write, tiers["kb_propose"]);
         Assert.Equal(["kb_list", "kb_read", "kb_search"], _registry.ListEnabled().Select(t => t.Name));
+        // The assertion approval is a person's route only (ADR 0203): no tool of the knowledge MCP server exposes it.
+        Assert.DoesNotContain(_registry.List(), t => t.Name.Contains("approve", StringComparison.OrdinalIgnoreCase) || t.Name.Contains("assert", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

@@ -136,6 +136,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool master-review`: Let the pool master answer the Inbox questions of tasks outside the pool, under the same rules and limits as in the pool
   - `autopilot pool parked`: Tasks the pool left for a person, with the reason
   - `autopilot pool unpark`: Take a task off the parked list and put it back at the end of the pool
+  - `autopilot pool approve-assertions`: Approve the changed assertions of existing tests the gate held a parked task for (ADR 0203)
   - `autopilot pool integration`: The integration branch: where task PRs go
     - `autopilot pool integration pr`: Push the integration branch and open the final PR into the base branch as a draft (needs the gh program)
     - `autopilot pool integration review`: Record the current head commit of the integration branch (and final PR) as the one you review, and print it

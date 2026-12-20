@@ -613,6 +613,42 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_approve_assertions_records_the_approval_and_puts_the_task_back_and_refuses_a_task_with_no_held_changes()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("held"); // 1
+        tasks.Add("other"); // 2
+        var state = new PoolStateStore(ws, "demo");
+        var pool = new PoolService(ws, "demo");
+        var approvals = new Autopilot.Core.Gate.AssertionApprovalStore(ws.ProjectFolder("demo"));
+        var change = new Autopilot.Core.Gate.AssertionChange("tests/OldTests.cs", "Assert.Equal(3, X.Count);", "Assert.Equal(4, X.Count);");
+        approvals.Hold("1", "abc123def456", [change], DateTimeOffset.UtcNow);
+        state.Park("1", null, Autopilot.Core.Gate.AssertionApprovals.HoldReason([change]), DateTimeOffset.UtcNow, ParkCode.AssertionChanges);
+        state.Park("2", null, "Retries are used up.", DateTimeOffset.UtcNow);
+
+        var refused = await Cli("pool", "approve-assertions", "2", "--project", "demo");
+
+        Assert.Equal(1, refused.Exit);
+        Assert.Contains("Nothing changed", refused.Err, StringComparison.Ordinal);
+        Assert.Contains(state.Parked(), p => p.WorkItemId == "2");
+        Assert.Empty(pool.List());
+        Assert.NotNull(approvals.Pending("1"));
+
+        var ok = await Cli("pool", "approve-assertions", "1", "--project", "demo");
+
+        Assert.Equal(0, ok.Exit);
+        Assert.Contains("tests/OldTests.cs: Assert.Equal(3, X.Count); -> Assert.Equal(4, X.Count);", ok.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain(state.Parked(), p => p.WorkItemId == "1");
+        Assert.Contains(pool.List(), e => e.WorkItemId == "1");
+        Assert.Null(approvals.Pending("1"));
+        Assert.Empty(Autopilot.Core.Gate.AssertionApprovals.Unapproved([change], "1", null, approvals));
+        Assert.Contains(tasks.Show(1)!.Comments, c => c.Body.Contains("Approved the assertion changes", StringComparison.Ordinal));
+        Assert.Equal(1, (await Cli("pool", "approve-assertions", "1", "--project", "demo")).Exit);
+    }
+
+    [Fact]
     public async Task Pool_signals_prints_the_task_signals_of_the_last_24_hours_with_facts_and_evidence_paths()
     {
         using var repo = await AddProjectAsync();

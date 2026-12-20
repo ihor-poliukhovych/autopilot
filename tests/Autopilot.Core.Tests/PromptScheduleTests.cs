@@ -100,6 +100,27 @@ public sealed class PromptScheduleTests : IDisposable
     }
 
     [Fact]
+    public void No_agent_allow_list_accepts_pool_approve_assertions()
+    {
+        // The command is a person's route (ADR 0203, second route): an entry allows a command that equals it or starts with it and a space.
+        static bool Accepts(IEnumerable<string> list, string line) => list.Any(e => line == e || line.StartsWith(e + " ", StringComparison.Ordinal));
+        string[] lines = ["autopilot pool approve-assertions 5", "autopilot pool approve-assertions 5 --project demo", "autopilot pool approve-assertions --project demo 5"];
+
+        foreach (var line in lines)
+        {
+            Assert.False(Accepts(ScheduledPromptRunner.CliCommands, line));
+            Assert.False(Accepts(ScheduledPromptRunner.LabelledCliCommands, line));
+            Assert.False(Accepts(ScheduledPromptRunner.CliCommandsFor("demo"), line));
+            foreach (var role in Enum.GetValues<AgentRole>())
+            {
+                Assert.False(Accepts(new RolesConfig().For(role).AllowedCommands, line));
+            }
+        }
+
+        Assert.DoesNotContain(ScheduledPromptRunner.CliCommands, c => c.Contains("approve", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Web_tools_are_stored_with_the_schedule_and_only_a_schedule_with_them_gets_them()
     {
         var store = Store();

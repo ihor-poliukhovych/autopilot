@@ -11,6 +11,15 @@ public sealed class DiagnosticsToolsTests
     private static JsonElement Parse(string json) => JsonDocument.Parse(json).RootElement;
 
     [Fact]
+    public void The_server_exposes_read_tools_only_and_none_approves_assertion_changes()
+    {
+        var names = DiagnosticsServer.CreateOptions(new JsonlDiagnosticsSource(Fixtures.Path("app.jsonl"))).ToolCollection!.Select(t => t.ProtocolTool.Name).ToList();
+
+        Assert.Equal(4, names.Count);
+        Assert.DoesNotContain(names, n => n.Contains("approve", StringComparison.OrdinalIgnoreCase) || n.Contains("assert", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public async Task List_recent_errors_groups_by_type_and_route()
     {
         var result = Parse(await Tools().ListRecentErrorsAsync());

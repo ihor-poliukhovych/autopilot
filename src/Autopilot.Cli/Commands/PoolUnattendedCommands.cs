@@ -445,6 +445,7 @@ internal static class PoolUnattendedCommands
         pool.Subcommands.Add(PoolLinkPlanCommand.Create(options, context));
         pool.Subcommands.Add(Parked(options, context));
         pool.Subcommands.Add(Unpark(options, context));
+        pool.Subcommands.Add(PoolApproveAssertionsCommand.Create(options, context));
         pool.Subcommands.Add(IntegrationCommand(options, context));
     }
 
