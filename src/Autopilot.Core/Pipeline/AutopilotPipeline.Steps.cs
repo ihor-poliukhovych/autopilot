@@ -832,6 +832,11 @@ public sealed partial class AutopilotPipeline
                     break;
                 }
 
+                if (await p.GuardAgainstRevertsAsync(run, ct, allowFix: false).ConfigureAwait(false) is { } defectAgain)
+                {
+                    return defectAgain;
+                }
+
                 var asked = review.Findings;
                 review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);
@@ -1351,6 +1356,11 @@ public sealed partial class AutopilotPipeline
             // acceptance test wins, so without a new review the old "not covered" would stay.
             if (fix.Review || fix.HasAcceptanceGaps)
             {
+                if (await p.GuardAgainstRevertsAsync(run, ct, allowFix: false).ConfigureAwait(false) is { } defectFix)
+                {
+                    return new FixRound(false, defectFix);
+                }
+
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;

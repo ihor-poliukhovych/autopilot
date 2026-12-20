@@ -32,3 +32,9 @@ each time at the cost of a fix round and a full gate.
 - A rebuild keeps the base's work in the files it touches, and the diff against the base holds only the task's own lines.
 - A revert of merged work no longer reaches the reviewer.
 - A task that changes a base line on purpose, without the old attempt having changed it, is stopped once and goes to a person.
+
+## Alternatives considered
+
+- Cherry-pick the old attempt's commits. Rejected: they also hold files outside the task's paths, and a conflict stops at the first commit; one limited patch is simpler.
+- Keep the whole-file checkout and leave reverts to the reviewer. Rejected: it cost a fix round and a full gate in three tasks.
+- Check only before the first review. Rejected: a fix round can revert base work too, so the check runs before every review of a new head; a later head is rejected at once, with no extra fix round.

@@ -100,7 +100,7 @@ public sealed partial class AutopilotPipeline
     /// Runs before any review of a head. A defect is named with its files; the implementer gets one fix round with the list as
     /// an open finding, and the reviewer does not read a head that still reverts the base's work (the task is rejected).
     /// </summary>
-    private async Task<ImplementResult?> GuardAgainstRevertsAsync(StepRun run, CancellationToken ct)
+    private async Task<ImplementResult?> GuardAgainstRevertsAsync(StepRun run, CancellationToken ct, bool allowFix = true)
     {
         var files = await FindRevertedBaseWorkAsync(run, ct).ConfigureAwait(false);
         if (files.Count == 0)
@@ -111,7 +111,7 @@ public sealed partial class AutopilotPipeline
         var list = string.Join(", ", files);
         var finding = $"Pipeline defect: this change removes lines that {_config.BaseBranch} added after the earlier attempt started, in lines the task's own change did not touch: {list}. Restore them; keep only the task's own changes.";
         Write($"{run.Id}: defect: {finding}");
-        if (await TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
+        if (allowFix && await TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
         {
             var writable = _config.WritablePaths;
             var fix = await RunAgentAsync(run.Id, AgentRole.Implementer, run.Worktree,
