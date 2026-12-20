@@ -143,6 +143,27 @@ public sealed class PoolConflictRequeueTests : IDisposable
     }
 
     [Fact]
+    public async Task A_task_put_back_while_its_merged_pull_request_is_being_closed_stays_queued_for_the_next_pass()
+    {
+        _source.State = "MERGED";
+        _pool.Add(_task.Id);
+        var closer = new MergedTaskCloser(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool,
+            new Autopilot.Core.Git.GitClient(_temp), "main");
+        var merged = new PoolMergedPullRequests(_tasks, new RunStore(_workspace, "shop"), _pool, null,
+            new Autopilot.Core.PullRequests.AutoMergeStore(_workspace.ProjectFolder("shop")), _source, "main",
+            async (released, ct) =>
+            {
+                var count = await closer.CloseAsync(released, ct);
+                _tasks.Reopen(_task.Number);
+                _pool.Add(_task.Id);
+                return count;
+            });
+
+        Assert.Equal([_task.Id], await merged.RunAsync([_task.Id], autoMergeOnly: false));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+    }
+
+    [Fact]
     public async Task A_merged_pull_request_of_a_task_without_auto_merge_is_closed_before_it_starts_with_the_released_path()
     {
         _source.State = "MERGED";

@@ -78,8 +78,9 @@ public sealed class PoolMergedPullRequests(
             }
 
             pool.Remove(task.Id);
+            // No second Remove after the close: the task is closed here, and a put-back that lands once it is closed
+            // (a person reopens and queues it) belongs to the next pass. Removing it here lost that put-back (#820).
             await close([new ReleasedTask(task.Number, task.Title, branch, merged.MergeCommit ?? string.Empty, merged.Url)], ct).ConfigureAwait(false);
-            pool.Remove(task.Id);
             closed.Add(task.Id);
         }
 
