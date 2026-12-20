@@ -79,7 +79,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0049](0049-the-implementer-may-git-rm-files-inside-its-writable-paths.md) | The implementer may git rm files inside its writable paths | accepted | 2026-12-06 |
 | [0050](0050-the-pool-takes-no-new-task-while-too-many-wait-for-you.md) | The pool takes no new task while too many tasks wait for you | accepted | 2026-12-06 |
 | [0051](0051-a-merge-that-finds-the-integration-branch-checked-out-is-not-a-failure-of-the-task.md) | A merge that finds the integration branch checked out is not a failure of the task | accepted | 2026-12-06 |
-| [0052](0052-the-gate-does-not-build-for-a-rejection-it-already-knows.md) | The gate does not build for a rejection it already knows, a cut-off test run is not judged, and waiting is not the task's time | accepted | 2026-12-06 |
+| [0052](0052-the-gate-does-not-build-for-a-rejection-it-already-knows.md) | The gate does not build for a rejection it already knows, a cut-off test run is not judged, and waiting is not the task's time | accepted (decision 2 is replaced for a fix round that commits nothing by [0239](0239-an-unchanged-fix-round-is-rerun-once-with-the-finding-first.md)) | 2026-12-06 |
 | [0053](0053-the-pool-renumbers-a-task-adr-when-its-number-is-taken.md) | The pool renumbers a task's ADR when its number is taken | accepted | 2026-12-06 |
 | [0054](0054-the-self-check-writes-task-signals-and-the-master-decides-once-per-problem.md) | The self-check writes task signals, and the master decides once per problem | accepted | 2026-12-06 |
 | [0055](0055-a-scheduled-run-may-call-the-autopilot-cli-of-its-own-project.md) | A scheduled run may call the Autopilot CLI of its own project | accepted | 2026-12-06 |
@@ -229,6 +229,7 @@ in its Context.
 | [0235](0235-opt-in-auto-merge-of-pull-requests-without-risk-paths.md) | Opt-in auto-merge of pull requests that touch no risk path | accepted | 2026-12-20 |
 | [0236](0236-the-gate-can-run-a-narrow-test-set-and-leave-the-full-suite-to-ci.md) | The gate can run a narrow test set and leave the full suite to CI | accepted | 2026-12-20 |
 | [0237](0237-strict-overlap-mode-orders-the-queue-and-waits-for-published-tasks.md) | Strict overlap mode orders the queue, waits for published tasks and shows the plan | accepted | 2026-12-20 |
+| [0239](0239-an-unchanged-fix-round-is-rerun-once-with-the-finding-first.md) | An unchanged fix round is rerun once with the finding first, and a reason parks the task as a question | accepted | 2026-12-20 |
 | [0228](0228-generated-files-do-not-count-toward-the-size-limits-but-still-count-for-risk-paths.md) | Generated files do not count toward the size limits but still count for riskPaths | accepted | 2026-12-19 |
 | [0229](0229-drafts-made-by-the-local-publisher-are-published-later-on-request-and-a-silent-local-publisher-is-warned-about.md) | Drafts made by the local publisher are published later on request, and a silent local publisher is warned about | accepted | 2026-12-19 |
 | [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |

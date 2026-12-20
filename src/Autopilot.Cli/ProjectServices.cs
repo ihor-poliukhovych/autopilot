@@ -77,6 +77,7 @@ public static class ProjectServices
             ProjectRoot = projectRoot,
             DataFolder = dataFolder,
             Config = config,
+            RerunUnchangedFix = true,
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
             Runner = CreateRunner(context, config, projectRoot, dataFolder, tasks?.Workspace),

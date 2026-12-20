@@ -1,6 +1,8 @@
 using Autopilot.Core.Config;
+using Autopilot.Core.Diff;
 using Autopilot.Core.Facts;
 using Autopilot.Core.Local;
+using Autopilot.Core.Git;
 using Autopilot.Core.Prompts;
 
 namespace Autopilot.Core.Pipeline;
@@ -33,6 +35,79 @@ public sealed partial class AutopilotPipeline
         }
 
         return new ImplementResult(run.Id, ImplementOutcome.Rejected, message.ToString(), run.Branch, run.RunFolder) { PersonReason = reason };
+    }
+
+    /// <summary>What the rerun of an unchanged fix round left: the commit it made, the self-review it gave, or the end of the run.</summary>
+    private sealed record UnchangedRerun(string? Commit, SelfReview? SelfReview, ImplementResult? Stop);
+
+    /// <summary>
+    /// The fix round for the reviewer's finding committed nothing (ADR 0239). Runs the implementer once more with the finding
+    /// quoted as the first instruction and asks for a reason when it again changes nothing. A rerun takes one fix round of the
+    /// cap and happens once per open finding. A reason in <c>notFixed</c> ends the run as a question; no reason ends it as
+    /// before (ADR 0052). Off (<see cref="AutopilotPipelineOptions.RerunUnchangedFix"/>), at the cap or already tried: as before.
+    /// </summary>
+    private async Task<UnchangedRerun> RerunUnchangedFixAsync(StepRun run, IReadOnlyList<string> findings, int round, CancellationToken ct)
+    {
+        if (!Options.RerunUnchangedFix || findings.Count == 0 || !run.RerunFindings.Add(string.Join("\n", findings))
+            || !await TryTakeFixRoundAsync(run, ct).ConfigureAwait(false))
+        {
+            return new UnchangedRerun(null, null, await FindingStandsAsync(run, findings, null, ct).ConfigureAwait(false));
+        }
+
+        Write($"{run.Id}: the fix round changed nothing; the implementer runs once more with the reviewer's finding first");
+        var writable = _config.WritablePaths;
+        var prompt = RerunInstruction(findings) + "\n\n"
+            + PromptLibrary.ImplementerPrompt(run.Item, run.Triage, writable, _config.Commands, findings, run.Context, blockedPaths: BlockedPaths());
+        var fix = await RunAgentAsync(run.Id, AgentRole.Implementer, run.Worktree, prompt, writable, ct, round: round, images: run.Item.Images).ConfigureAwait(false);
+        if (!fix.Succeeded)
+        {
+            if (Evals.InfrastructureErrors.ClassifyRun(fix) is null)
+            {
+                return new UnchangedRerun(null, null, await FindingStandsAsync(run, findings, null, ct).ConfigureAwait(false));
+            }
+
+            await TrySaveUnfinishedAsync(run.Id, run.Worktree).ConfigureAwait(false);
+            return new UnchangedRerun(null, null, await RejectAsync(run.Item, run.Branch, run.RunFolder, ImplementOutcome.Failed, $"The implementer run failed: {fix.Error}", fix.Kind).ConfigureAwait(false));
+        }
+
+        SelfReview? selfReview = null;
+        if (OutputParser.TryParseSelfReview(fix, out var parsed, out _))
+        {
+            selfReview = parsed;
+            run.SelfReview = parsed;
+        }
+
+        var commit = await _git.CommitAllAsync(run.Worktree, NamingTemplates.Commit(_config, run.Item, 2), ct, dropRunOutput: true).ConfigureAwait(false);
+        await DiffScopes.RecordAsync(run.RunFolder, DiffScopes.SelfReview, commit, ct).ConfigureAwait(false);
+        if (commit is not null)
+        {
+            return new UnchangedRerun(commit, selfReview, null);
+        }
+
+        Write($"{run.Id}: the rerun changed nothing either");
+        return new UnchangedRerun(null, selfReview, selfReview is { SaysNotFixed: true }
+            ? await QuestionStopAsync(run, findings, selfReview.NotFixed!, ct).ConfigureAwait(false)
+            : await FindingStandsAsync(run, findings, null, ct).ConfigureAwait(false));
+    }
+
+    private static string RerunInstruction(IReadOnlyList<string> findings) =>
+        "FIRST INSTRUCTION. The reviewer's finding below is still open: the round before this one changed nothing. Do exactly this before anything else:\n"
+        + string.Join("\n", findings.Select(f => "- " + f))
+        + "\nMake the change in the files. If you again change nothing, say why in `notFixed`: name the finding and the reason (for example no web access, or a file outside your writable paths).";
+
+    /// <summary>
+    /// The implementer changed nothing twice and gave its reason (ADR 0239). The run ends as a question for a person
+    /// (<see cref="ImplementResult.QuestionReason"/>), not as "a person decides": REJECTED.md and the park reason name the open
+    /// finding and the implementer's own reason.
+    /// </summary>
+    private async Task<ImplementResult> QuestionStopAsync(StepRun run, IReadOnlyList<string> findings, IReadOnlyList<string> notFixed, CancellationToken ct)
+    {
+        var reason = "The implementer cannot do what the reviewer asked, even after a second try with the finding first. Open finding: "
+            + string.Join(" | ", findings) + ". The implementer's reason: " + string.Join("; ", notFixed);
+        Write($"{run.Id}: no more fix rounds: {FixRoundCap.FindingStands}; the implementer says why: {string.Join("; ", notFixed)}");
+        await FixRoundCap.WriteReasonAsync(run.RunFolder, FixRoundCap.FindingStands, ct).ConfigureAwait(false);
+        await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, reason, [], null, reviewerFindings: findings).ConfigureAwait(false);
+        return new ImplementResult(run.Id, ImplementOutcome.Rejected, reason, run.Branch, run.RunFolder) { QuestionReason = reason };
     }
 
     /// <summary>

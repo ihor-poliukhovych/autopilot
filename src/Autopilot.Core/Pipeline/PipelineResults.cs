@@ -40,6 +40,12 @@ public sealed record ImplementResult(
     /// </summary>
     public string? PersonReason { get; init; }
 
+    /// <summary>
+    /// Set on a rejected run whose fix round changed nothing twice and whose implementer gave its reason (ADR 0239). It names the
+    /// open finding and the reason. The pool parks the task with <c>ParkCode.CannotFix</c>, which shows as a question.
+    /// </summary>
+    public string? QuestionReason { get; init; }
+
     /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it (task 1068).</summary>
     public string? HeadCommit { get; init; }
 
