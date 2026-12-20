@@ -135,7 +135,9 @@ public static partial class RedTestGuard
     /// <param name="snapshot">The red files as they were after step 2.</param>
     /// <param name="worktree">The worktree after the implementer ran.</param>
     /// <param name="doubts">The implementer's doubts; a setup fix must be named there.</param>
-    public static RedTestCheck Check(RedTestSnapshot snapshot, string worktree, IReadOnlyList<string> doubts)
+    /// <param name="baseFiles">The test files at the base commit. A red file that is also here is protected per test method: only
+    /// the methods the red-test step added (ADR 0246); the older ones follow <see cref="CheckExisting"/>. A file not here is protected whole.</param>
+    public static RedTestCheck Check(RedTestSnapshot snapshot, string worktree, IReadOnlyList<string> doubts, RedTestSnapshot? baseFiles = null)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentException.ThrowIfNullOrWhiteSpace(worktree);
@@ -152,12 +154,24 @@ public static partial class RedTestGuard
             }
 
             var now = File.ReadAllText(full);
-            if (RedTestSnapshot.Hash(now) == snapshot.HashOf(path))
+            var before = snapshot.ContentOf(path);
+            if (baseFiles is not null && baseFiles.Paths.Contains(path.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase))
+            {
+                var baseKeys = Blocks(baseFiles.ContentOf(path)).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
+                var addedKeys = Blocks(before).Select(b => b.Key).Where(k => !baseKeys.Contains(k)).ToHashSet(StringComparer.Ordinal);
+                // The red step added no test method (it changed older ones): the whole file stays protected.
+                if (addedKeys.Count > 0)
+                {
+                    before = JoinBlocks(before, addedKeys);
+                    now = JoinBlocks(now, addedKeys);
+                }
+            }
+
+            if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
             {
                 continue;
             }
 
-            var before = snapshot.ContentOf(path);
             var problems = Compare(path, before, now);
             if (problems.Count > 0)
             {
@@ -181,7 +195,7 @@ public static partial class RedTestGuard
     /// file, a removed test method or assertion, an added skip marker or a changed assertion is a violation. Any other
     /// change (new tests included) is allowed only when the implementer named the file in its doubts.
     /// </summary>
-    public static RedTestCheck CheckExisting(RedTestSnapshot baseFiles, string worktree, IReadOnlyList<string> doubts)
+    public static RedTestCheck CheckExisting(RedTestSnapshot baseFiles, string worktree, IReadOnlyList<string> doubts, RedTestSnapshot? red = null)
     {
         ArgumentNullException.ThrowIfNull(baseFiles);
         ArgumentException.ThrowIfNullOrWhiteSpace(worktree);
@@ -199,12 +213,27 @@ public static partial class RedTestGuard
             }
 
             var now = File.ReadAllText(full);
-            if (RedTestSnapshot.Hash(now) == baseFiles.HashOf(path))
+            var before = baseFiles.ContentOf(path);
+            if (red is not null && red.Paths.Contains(path, StringComparer.OrdinalIgnoreCase))
+            {
+                // A red file: only its older test methods are compared here; the red-added ones are protected by Check.
+                var oldKeys = Blocks(before).Select(b => b.Key).ToHashSet(StringComparer.Ordinal);
+                if (!Blocks(red.ContentOf(path)).Any(b => !oldKeys.Contains(b.Key)))
+                {
+                    // No method was added: Check protects the whole file.
+                    continue;
+                }
+
+                before = JoinBlocks(before, oldKeys);
+                now = JoinBlocks(now, oldKeys);
+            }
+
+            if (RedTestSnapshot.Hash(now) == RedTestSnapshot.Hash(before))
             {
                 continue;
             }
 
-            var problems = Compare(path, baseFiles.ContentOf(path), now, existing: true, changes);
+            var problems = Compare(path, before, now, existing: true, changes);
             if (problems.Count > 0)
             {
                 findings.AddRange(problems);
@@ -318,7 +347,66 @@ public static partial class RedTestGuard
         return found;
     }
 
-    private static bool IsReported(string path, IReadOnlyList<string> doubts)
+    // A test method as a block of lines: from its marker line to the line before the next method's marker. The key is the first
+    // line that is not an attribute (the method signature, or the it(...) line), so the same method has the same key in two versions.
+    private static List<(string Key, string Text)> Blocks(string content)
+    {
+        var result = new List<(string Key, string Text)>();
+        string? key = null;
+        var current = new List<string>();
+        var open = false;
+        var keyIndent = 0;
+        void Close()
+        {
+            if (open)
+            {
+                // The closing lines of the enclosing class belong to no method.
+                while (current.Count > 1 && (current[^1].Trim().Length == 0 || (current[^1].TrimStart().StartsWith('}') && Indent(current[^1]) < keyIndent)))
+                {
+                    current.RemoveAt(current.Count - 1);
+                }
+
+                result.Add((key ?? string.Empty, string.Join("\n", current)));
+            }
+
+            current.Clear();
+            key = null;
+            open = false;
+        }
+
+        foreach (var line in Lines(content))
+        {
+            if (TestMarkerPattern().IsMatch(line) && (!open || key is not null))
+            {
+                Close();
+                open = true;
+            }
+
+            if (!open)
+            {
+                continue;
+            }
+
+            current.Add(line);
+            var t = line.TrimStart();
+            if (key is null && t.Length > 0 && t[0] != '[' && t[0] != '@' && !t.StartsWith("//", StringComparison.Ordinal))
+            {
+                key = Squash(line);
+                keyIndent = Indent(line);
+            }
+        }
+
+        Close();
+        return result;
+    }
+
+    private static int Indent(string line) => line.Length - line.TrimStart().Length;
+
+    private static string JoinBlocks(string content, HashSet<string> keys) =>
+        string.Join("\n", Blocks(content).Where(b => keys.Contains(b.Key)).Select(b => b.Text));
+
+    /// <summary>True when the doubts name the file by its name or its path.</summary>
+    internal static bool IsReported(string path, IReadOnlyList<string> doubts)
     {
         var name = Path.GetFileName(path);
         return doubts.Any(d => d.Contains(name, StringComparison.OrdinalIgnoreCase) || d.Replace('\\', '/').Contains(path, StringComparison.OrdinalIgnoreCase));

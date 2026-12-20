@@ -407,6 +407,38 @@ public sealed class GreenTestStepTests
         Assert.False(Assert.Single(setup.Store.ForTask("001"), r => r.Role == "green-test").Succeeded);
     }
 
+    [Theory]
+    [InlineData("tests/CalcTests.cs: four older tests mock the replaced method, a person must rewrite them", true)]
+    [InlineData("something else is unclear", false)]
+    public async Task An_unchanged_fix_round_that_names_a_red_file_is_a_question_for_a_person(string doubt, bool question)
+    {
+        var tests = new FakeTestRunner(command => command != "fake test");
+        var runs = 0;
+        var setup = await CreateAsync(worktree =>
+        {
+            // The first run writes the fix; the fix round after the failed test command changes nothing.
+            if (runs++ == 0)
+            {
+                AddCalc(worktree);
+            }
+        }, doubts: [doubt], tests: tests);
+        using var repo = setup.Repo;
+
+        var result = await setup.Pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Equal(question, result.QuestionReason is not null);
+        if (question)
+        {
+            Assert.Contains("test command failed", result.QuestionReason, StringComparison.Ordinal);
+            Assert.Contains("four older tests", result.QuestionReason, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains("greentest.failed", result.Message, StringComparison.Ordinal);
+        }
+    }
+
     private static bool IsTest(string command) => command.StartsWith("fake test", StringComparison.Ordinal) || command.StartsWith("dotnet test", StringComparison.Ordinal);
 
     // The test command runs with the harness' trx logger added; the assertions compare the command without it.

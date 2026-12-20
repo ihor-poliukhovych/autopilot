@@ -57,6 +57,58 @@ public sealed class RedTestGuardTests : IDisposable
     }
 
     [Fact]
+    public void A_red_test_added_to_an_existing_file_protects_only_the_added_method()
+    {
+        const string baseText = """
+            public class LoaderTests
+            {
+                [Fact]
+                public void Old_load_all()
+                {
+                    mock.Setup(x => x.LoadAll()).Returns(items);
+                    Assert.Equal(1, mock.Calls("LoadAll"));
+                }
+            }
+            """;
+        var red = baseText.Replace("""
+                }
+            }
+            """, """
+                }
+
+                [Fact]
+                public void New_list_then_fetch()
+                {
+                    Assert.Equal(2, loader.Count);
+                }
+            }
+            """, StringComparison.Ordinal);
+        Write(TestPath, red);
+        var snapshot = RedTestSnapshot.Take(_root, [TestPath]);
+        var baseFiles = new RedTestSnapshot([new(TestPath, baseText)]);
+
+        // The implementer updates the older test to the new flow and leaves the red test alone.
+        Write(TestPath, red.Replace("LoadAll", "ListThenFetch", StringComparison.Ordinal));
+        Assert.True(RedTestGuard.Check(snapshot, _root, [], baseFiles).Passed);
+        var existing = RedTestGuard.CheckExisting(baseFiles, _root, [TestPath + ": updated the old test"], snapshot);
+        Assert.Equal([RedTestGuard.ExistingLoosenedRule], Rules(existing));
+
+        // Removing the older test is an existing-test finding, not a red one.
+        Write(TestPath, red.Replace("Old_load_all", "Other", StringComparison.Ordinal));
+        Assert.True(RedTestGuard.Check(snapshot, _root, [], baseFiles).Passed);
+        Assert.Contains(RedTestGuard.ExistingRemovedRule, Rules(RedTestGuard.CheckExisting(baseFiles, _root, [], snapshot)));
+
+        // Changing the red method's assertion is still a red finding.
+        Write(TestPath, red.Replace("Assert.Equal(2,", "Assert.Equal(3,", StringComparison.Ordinal));
+        Assert.Equal([RedTestGuard.LoosenedRule], Rules(RedTestGuard.Check(snapshot, _root, [], baseFiles)));
+        Assert.True(RedTestGuard.CheckExisting(baseFiles, _root, [], snapshot).Passed);
+
+        // Removing the red method gives redtest.removed.
+        Write(TestPath, baseText);
+        Assert.Contains(RedTestGuard.RemovedRule, Rules(RedTestGuard.Check(snapshot, _root, [], baseFiles)));
+    }
+
+    [Fact]
     public void Only_line_endings_changed_passes()
     {
         var snapshot = Snapshot();
