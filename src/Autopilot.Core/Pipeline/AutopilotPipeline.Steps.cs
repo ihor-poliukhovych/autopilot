@@ -509,11 +509,10 @@ public sealed partial class AutopilotPipeline
         public static async Task<RedTestSnapshot> ExistingTestsAsync(AutopilotPipeline p, StepRun run, CancellationToken ct)
         {
             var testPaths = RedTestPlan.TestPaths(p._config);
-            var red = run.RedTests?.Paths ?? [];
             var files = new List<KeyValuePair<string, string>>();
             foreach (var path in await p._git.ListAllFilesAtAsync(run.BaseCommit, ct).ConfigureAwait(false))
             {
-                if (!GlobMatcher.IsMatch(path, testPaths) || red.Contains(path, StringComparer.OrdinalIgnoreCase))
+                if (!GlobMatcher.IsMatch(path, testPaths))
                 {
                     continue;
                 }
@@ -564,10 +563,10 @@ public sealed partial class AutopilotPipeline
 
                     // A weakened or deleted red test ends the step at once: a second attempt would only be another chance to weaken it.
                     var doubts = run.SelfReview?.Doubts ?? [];
-                    var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts).Findings);
                     var existing = await ExistingTestsAsync(run, ct).ConfigureAwait(false);
+                    var guard = new List<GateFinding>(RedTestGuard.Check(run.RedTests, run.Worktree, doubts, existing).Findings);
                     // A changed assertion is not rejected here: the gate holds it for a person when everything else passes (ADR 0203).
-                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts).Findings.Where(f => f.RuleId != RedTestGuard.ExistingLoosenedRule));
+                    guard.AddRange(RedTestGuard.CheckExisting(existing, run.Worktree, doubts, run.RedTests).Findings.Where(f => f.RuleId != RedTestGuard.ExistingLoosenedRule));
                     findings.AddRange(guard);
                     if (failed is null || guard.Count > 0 || attempt >= MaxAttempts)
                     {
@@ -583,6 +582,18 @@ public sealed partial class AutopilotPipeline
 
                     if (!fixResult.Changed)
                     {
+                        // The implementer changed nothing and names a red test file: a retry cannot change that, a person decides (ADR 0246).
+                        var fixDoubts = run.SelfReview?.Doubts ?? [];
+                        if (run.RedTests.Paths.Any(path => RedTestGuard.IsReported(path, fixDoubts)))
+                        {
+                            var reason = $"The {failed.Name} command failed after the fix (output in {failed.File}) and the implementer changed nothing. The implementer's reason: {string.Join("; ", fixDoubts)}";
+                            step?.End(false, $"Attempt {attempt} of {MaxAttempts}: {reason}");
+                            p.Write($"{id}: {reason}");
+                            await p.SaveRedCommitAsync(run.RunFolder, await p._git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+                            await WriteRejectedAsync(run.RunFolder, run.Item, run.Branch, reason, [new GateFinding("greentest.failed", reason)], null).ConfigureAwait(false);
+                            return new ImplementResult(id, ImplementOutcome.Rejected, reason, run.Branch, run.RunFolder) { QuestionReason = reason };
+                        }
+
                         // Nothing was fixed, so another run would fail the same way.
                         break;
                     }
@@ -1056,7 +1067,7 @@ public sealed partial class AutopilotPipeline
                     // full one. An edit the implementer did not name in its doubts only warns: ADR 0092 tells agents to extend existing
                     // test files. Inside the try, so a read error ends the gate step.
                     var existingTests = await GreenTestStep.ExistingTestsAsync(p, run, ct).ConfigureAwait(false);
-                    var existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? []);
+                    var existingCheck = RedTestGuard.CheckExisting(existingTests, run.Worktree, run.SelfReview?.Doubts ?? [], run.RedTests);
                     var guard = existingCheck.Findings;
                     var weakened = guard.Where(f => f.RuleId != RedTestGuard.ExistingUnreportedRule).ToList();
                     var unreported = guard.Where(f => f.RuleId == RedTestGuard.ExistingUnreportedRule).ToList();
