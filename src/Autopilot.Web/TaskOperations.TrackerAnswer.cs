@@ -45,6 +45,30 @@ public sealed partial class TaskOperations
         return new AnswerContinueView(await DetailAsync(scope, number, ct).ConfigureAwait(false), true, job, note);
     }
 
+    /// <summary>When the newest answer comment was written on the task (a local task or the copy of a tracker item), or null.</summary>
+    private static DateTimeOffset? AnswerTime(ProjectScope scope, string id)
+    {
+        LocalTaskService? tasks = TrackerCopies(scope);
+        int? number = null;
+        if (tasks is not null)
+        {
+            number = tasks.FindByExternalId(id)?.Number;
+        }
+        else if (scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var n))
+        {
+            tasks = local;
+            number = n;
+        }
+
+        if (tasks is null || number is not { } num || tasks.Show(num) is not { } detail)
+        {
+            return null;
+        }
+
+        return detail.Comments.Where(c => c.Body.StartsWith(EarlierAnswers.AnswerPrefix, StringComparison.Ordinal))
+            .Select(c => (DateTimeOffset?)c.CreatedAt).Max();
+    }
+
     /// <summary>True when a person answered the open question of the tracker item after triage asked it: the card waits for the new triage, not for a person.</summary>
     private static bool TrackerAnswered(ProjectScope scope, string id, DateTimeOffset triagedAt)
     {
