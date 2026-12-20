@@ -43,3 +43,12 @@ full suite there anyway.
 - Base results are shared per base tree and filter; two tasks with different filters on the same base each compute their own.
 - The match of a changed class to its test classes is a naming and mention heuristic, not coverage data. A class it misses is
   caught by CI, which blocks the merge.
+
+## Alternatives considered
+
+- Make `affected` narrower (class level) for everyone: rejected, because it would change the gate of projects without CI on
+  pull requests, which rely on the gate to run their tests.
+- Keep waiting for another task's base run: rejected, because it was the 21-minute idle time of the issue; sharing a result per
+  base tree and filter removes it.
+- Merge without reading CI and leave red checks to a person: rejected, because the narrow gate is only safe when the full suite
+  blocks the merge.
