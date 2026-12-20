@@ -757,6 +757,15 @@ autopilot pool integration [pr | new | feedback]
 autopilot schedule set | show | remove | catch-up
 ```
 
+## A merge waits for green CI (`gate.scope: ci`, ADR 0236)
+
+With `gate.scope: ci` the gate runs a narrow test set (docs/GATE.md) and the full suite is the pull request's CI. The pool merges
+a task into the integration branch only when the CI checks of its pull request (read with `gh pr view <branch> --json
+statusCheckRollup`) are all green. Red, still running or missing checks keep the task unmerged: it is parked with the code
+`MergeWaiting` and the reason ("CI is red: ...", "CI is still running: ...", "the pull request has no CI checks"), no failure and
+no run of its budget is used, and the re-check puts it back later (same path as a busy integration branch, ADR 0051). With any
+other scope no CI status is read and the merge is unchanged. The final pull request to the base branch is merged by a person.
+
 ## Drafts the local publisher made (ADR 0229)
 
 With `modules.publisher.type` `local` (the default) a finished task is a local branch `autopilot/<id>` that is not pushed; the Pool page and

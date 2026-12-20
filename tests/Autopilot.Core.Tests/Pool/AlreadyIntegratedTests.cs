@@ -173,6 +173,74 @@ public sealed class AlreadyIntegratedTests : IDisposable
         Assert.Equal(0, TaskBudget.Of(_state, _config.Budget, Id, _clock.GetUtcNow()).Runs);
     }
 
+    private sealed class FakeChecks(Autopilot.Core.PullRequests.CiStatus? status) : Autopilot.Core.PullRequests.ICiChecksSource
+    {
+        public int Reads { get; private set; }
+
+        public Task<Autopilot.Core.PullRequests.CiStatus> ReadAsync(string taskBranch, CancellationToken ct)
+        {
+            Reads++;
+            return Task.FromResult(status ?? throw new InvalidOperationException("CI must not be read"));
+        }
+    }
+
+    // ADR 0236: with gate.scope "ci" the pool merges only a task whose pull request has green CI; any other scope reads no CI status.
+    [Theory]
+    [InlineData(Autopilot.Core.PullRequests.CiState.Green, true)]
+    [InlineData(Autopilot.Core.PullRequests.CiState.Red, false)]
+    [InlineData(Autopilot.Core.PullRequests.CiState.Pending, false)]
+    [InlineData(Autopilot.Core.PullRequests.CiState.Missing, false)]
+    public async Task With_scope_ci_a_task_is_merged_only_when_its_ci_is_green(Autopilot.Core.PullRequests.CiState state, bool merges)
+    {
+        await InitAsync();
+        await TaskBranchAsync();
+        var checks = new FakeChecks(new Autopilot.Core.PullRequests.CiStatus(state, "CI says " + state));
+        var ci = new IntegrationService(_workspace, "demo", _git, new AutopilotConfig { Pool = _config, Gate = new GateConfig { Scope = GateScopes.Ci } },
+            Path.Combine(_temp, "worktrees"), (_, _) => Task.FromResult((true, string.Empty))) { CiChecks = checks };
+
+        if (merges)
+        {
+            Assert.True((await ci.MergeAsync(Id, TaskBranch, CancellationToken.None)).Merged);
+            Assert.Equal(Id, Assert.Single(ci.Info().Merges).WorkItemId);
+        }
+        else
+        {
+            var held = await Assert.ThrowsAsync<CiNotGreenException>(() => ci.MergeAsync(Id, TaskBranch, CancellationToken.None));
+            Assert.Contains("CI says " + state, held.Message, StringComparison.Ordinal);
+            Assert.Empty(ci.Info().Merges);
+        }
+
+        Assert.Equal(1, checks.Reads);
+    }
+
+    [Fact]
+    public async Task With_scope_ci_and_no_checks_source_the_merge_is_held_and_with_scope_full_no_ci_is_read()
+    {
+        await InitAsync();
+        await TaskBranchAsync();
+        var noSource = new IntegrationService(_workspace, "demo", _git, new AutopilotConfig { Pool = _config, Gate = new GateConfig { Scope = GateScopes.Ci } },
+            Path.Combine(_temp, "worktrees"), (_, _) => Task.FromResult((true, string.Empty)));
+        await Assert.ThrowsAsync<CiNotGreenException>(() => noSource.MergeAsync(Id, TaskBranch, CancellationToken.None));
+
+        var unread = new FakeChecks(null);
+        var full = new IntegrationService(_workspace, "demo", _git, new AutopilotConfig { Pool = _config }, Path.Combine(_temp, "worktrees"),
+            (_, _) => Task.FromResult((true, string.Empty))) { CiChecks = unread };
+        Assert.True((await full.MergeAsync(Id, TaskBranch, CancellationToken.None)).Merged);
+        Assert.Equal(0, unread.Reads);
+    }
+
+    [Fact]
+    public void The_gh_checks_are_green_only_when_every_check_ended_green()
+    {
+        static Autopilot.Core.PullRequests.CiState Of(string rollup) =>
+            Autopilot.Core.PullRequests.GhCliCiChecksSource.Parse("{\"state\":\"OPEN\",\"statusCheckRollup\":" + rollup + "}").State;
+
+        Assert.Equal(Autopilot.Core.PullRequests.CiState.Green, Of("[{\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"}]"));
+        Assert.Equal(Autopilot.Core.PullRequests.CiState.Red, Of("[{\"name\":\"build\",\"status\":\"COMPLETED\",\"conclusion\":\"FAILURE\"}]"));
+        Assert.Equal(Autopilot.Core.PullRequests.CiState.Pending, Of("[{\"name\":\"build\",\"status\":\"IN_PROGRESS\",\"conclusion\":\"\"}]"));
+        Assert.Equal(Autopilot.Core.PullRequests.CiState.Missing, Of("[]"));
+    }
+
     [Fact]
     public async Task A_task_with_no_merge_on_the_integration_branch_still_starts_its_implementer()
     {

@@ -35,6 +35,16 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
         $"The integration branch {branch} is checked out in {folder}. Switch that folder to another branch, then try again.";
 }
 
+/// <summary>
+/// With <c>gate.scope</c> "ci" the pull request of the task is not green (red, still running, or no checks): the pool does not merge it
+/// (ADR 0236). It says nothing against the task; the gated head is kept and the merge is tried again later, like a busy branch.
+/// </summary>
+public sealed class CiNotGreenException(string taskBranch, PullRequests.CiStatus status)
+    : GitException($"Task branch {taskBranch} is not merged: {status.Detail}. With gate.scope \"ci\" the full test suite runs in CI on the pull request, and the pool merges only when it is green.")
+{
+    public PullRequests.CiStatus Status { get; } = status;
+}
+
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl, bool Draft = true);
 
 /// <summary>The stored integration branch is <paramref name="Behind"/> commits behind its base branch (task 872).</summary>
@@ -101,6 +111,9 @@ public sealed class IntegrationService(
     private readonly Func<string, CancellationToken, Task<(bool Ok, string Message)>> _verify = verify ?? ((path, ct) => BuildAndTestAsync(config, path, ct, Local.ProjectPaths.SetupCacheFolder(git.RepositoryPath)));
 
     public bool Enabled => config.Pool.Integration.Enabled;
+
+    /// <summary>Where the CI checks of a task's pull request are read, used only when <c>gate.scope</c> is "ci" (ADR 0236). Null counts as no checks.</summary>
+    public PullRequests.ICiChecksSource? CiChecks { get; init; }
 
     /// <summary>
     /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
@@ -710,6 +723,19 @@ public sealed class IntegrationService(
         if (string.Equals(taskBranch, branch, StringComparison.Ordinal))
         {
             return new IntegrationResult(false, "The task branch is the integration branch itself.");
+        }
+
+        // ADR 0236: with gate.scope "ci" the gate ran a narrow test set; the full suite is the pull request's CI, which must be green first.
+        // With any other scope nothing is read.
+        if (string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal))
+        {
+            var status = CiChecks is null
+                ? new PullRequests.CiStatus(PullRequests.CiState.Missing, "no CI checks source is configured")
+                : await CiChecks.ReadAsync(taskBranch, ct).ConfigureAwait(false);
+            if (!status.IsGreen)
+            {
+                throw new CiNotGreenException(taskBranch, status);
+            }
         }
 
         // All merges share one worktree and one branch: with two agents, the second waits for the first.

@@ -131,6 +131,14 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? NoTestCovers { get; init; }
 
+    /// <summary>With gate.scope "ci" (ADR 0236): the test filter each test project ran with, "project: filter". Left out of gate.json otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? TestFilters { get; init; }
+
+    /// <summary>With gate.scope "ci": where the base result came from (a fresh run, the cache for that base tree, or another task's run).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? BaseResultSource { get; init; }
+
     /// <summary>The base commit's failing tests (ADR 0162); left out of gate.json when the base is green.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public BaseRedFact? BaseRed { get; init; }
@@ -195,6 +203,8 @@ public sealed record GateReport(
             RemovedTests = tests?.RemovedTests,
             BaseRed = tests?.BaseRed,
             NoTestCovers = tests?.UncoveredProjects is { Count: > 0 } uncovered ? uncovered : null,
+            TestFilters = tests?.TestFilters is { Count: > 0 } filters ? filters : null,
+            BaseResultSource = tests?.BaseResultSource,
         };
     }
 
