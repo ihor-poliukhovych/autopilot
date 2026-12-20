@@ -208,6 +208,14 @@ public sealed class LocalPublisher(string projectRoot, string? dataFolder = null
             }
         }
 
+        if (evidence.SecondOpinionNotRun is { } notRun)
+        {
+            text.AppendLine("## Second opinion (advice only)");
+            text.AppendLine();
+            text.AppendLine($"**{notRun.Line}** (model `{notRun.Model}`). It was required for this task and did not run, so a person reads the change without it; auto-merge is held.");
+            text.AppendLine();
+        }
+
         text.AppendLine("## Gate result");
         text.AppendLine();
         text.AppendLine(request.Decision.Outcome == GateOutcome.Passed ? "Passed." : "Rejected.");

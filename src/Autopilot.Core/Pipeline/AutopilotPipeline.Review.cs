@@ -134,7 +134,7 @@ public sealed partial class AutopilotPipeline
     /// <summary>
     /// The optional second opinion (<see cref="SecondOpinionConfig"/>): a read-only agent on a different model reads the diff and lists
     /// findings with cited lines. It runs once per run, only when it is enabled and the task's triage risk is at least the configured one.
-    /// It is advice: the result goes to the draft and to <c>second-opinion.json</c>, never to the verdict, and an error is logged and skipped.
+    /// It is advice: the result goes to the draft and to <c>second-opinion.json</c>, never to the verdict. A failed call or an unreadable answer is recorded as a not-run second opinion with its reason (ADR 0247); no other model takes its place.
     /// </summary>
     private async Task RunSecondOpinionAsync(StepRun run, CancellationToken ct)
     {
@@ -157,17 +157,72 @@ public sealed partial class AutopilotPipeline
                 Runs.AgentRunRoles.SecondOpinion, run.ReviewRound, null, null, false, null, overrides).ConfigureAwait(false);
             if (!OutputParser.TryParseSecondOpinion(result, model, out var opinion, out var error))
             {
-                Write($"{id}: second opinion skipped: {error}");
+                var limited = Evals.UsageLimit.IsUsageLimit(result.Error) || Evals.UsageLimit.IsUsageLimit(result.ResultText);
+                var reason = limited ? "the usage limit is reached" : result.Succeeded ? "the output could not be parsed: " + error : error;
+                var retryAt = limited ? Evals.UsageLimit.ParseResetTime(result.Error ?? result.ResultText, Options.Clock ?? TimeProvider.System) : null;
+                await RecordNotRunAsync(run, model, reason, limited, retryAt, ct).ConfigureAwait(false);
                 return;
             }
 
             run.SecondOpinion = opinion;
+            run.SecondOpinionNotRun = null;
             await File.WriteAllTextAsync(Path.Combine(run.RunFolder, SecondOpinionFileName),
                 System.Text.Json.JsonSerializer.Serialize(opinion, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            Write($"{id}: second opinion skipped: {ex.Message}");
+            await RecordNotRunAsync(run, model, ex.Message, Evals.UsageLimit.IsUsageLimit(ex.Message), null, ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>The longest the gate waits for a usage limit to reset before the one retry of the second opinion.</summary>
+    private static readonly TimeSpan SecondOpinionMaxWait = TimeSpan.FromHours(6);
+
+    /// <summary>How long to wait when a usage limit named no reset time.</summary>
+    private static readonly TimeSpan SecondOpinionUnknownReset = TimeSpan.FromMinutes(30);
+
+    private async Task RecordNotRunAsync(StepRun run, string model, string reason, bool usageLimit, DateTimeOffset? retryAt, CancellationToken ct)
+    {
+        var notRun = new SecondOpinionNotRun(model, reason, usageLimit, retryAt);
+        run.SecondOpinionNotRun = notRun;
+        Write($"{run.Id}: {notRun.Line}");
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(run.RunFolder, SecondOpinionFileName),
+                System.Text.Json.JsonSerializer.Serialize(new { notRun = true, model, reason, usageLimit, retryAt }, ConfigLoader.JsonOptions), ct).ConfigureAwait(false);
+        }
+        catch (IOException ex)
+        {
+            Write($"{run.Id}: second-opinion.json could not be written: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// After a usage limit the second opinion is retried once, after the limit's reset time (ADR 0247). Any other reason is not retried.
+    /// A limit that resets later than <see cref="SecondOpinionMaxWait"/> is not waited for; the pull request then says not run.
+    /// </summary>
+    private async Task RetrySecondOpinionAsync(StepRun run, CancellationToken ct)
+    {
+        if (run.SecondOpinionNotRun is not { UsageLimit: true } notRun || run.SecondOpinionRetried)
+        {
+            return;
+        }
+
+        var clock = Options.Clock ?? TimeProvider.System;
+        var wait = notRun.RetryAt is { } at ? at - clock.GetUtcNow() : SecondOpinionUnknownReset;
+        if (wait > SecondOpinionMaxWait)
+        {
+            Write($"{run.Id}: second opinion not retried: the usage limit resets in more than {SecondOpinionMaxWait.TotalHours:0} hours");
+            return;
+        }
+
+        run.SecondOpinionRetried = true;
+        if (wait > TimeSpan.Zero)
+        {
+            Write($"{run.Id}: second opinion waits {wait.TotalMinutes:0} minutes for the usage limit to reset, then runs once more");
+            await (Options.SecondOpinionWait?.Invoke(wait, ct) ?? Task.Delay(wait, clock, ct)).ConfigureAwait(false);
+        }
+
+        await RunSecondOpinionAsync(run, ct).ConfigureAwait(false);
     }
 }

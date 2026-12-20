@@ -176,7 +176,39 @@ public sealed partial class TaskOperations(WebUiOptions options)
 
     /// <summary>ADR 0235: the auto-merge decision stored when the pull request was published, with its reason.</summary>
     private static TaskCardView WithAutoMerge(ProjectScope scope, string id, TaskCardView card) =>
-        card with { AutoMerge = new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Get(id) };
+        card with
+        {
+            AutoMerge = new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Get(id),
+            SecondOpinionNotRun = SecondOpinionNotRunOf(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder)),
+        };
+
+    /// <summary>ADR 0247: the not-run second opinion stored in the run folder, or null when the file is missing or holds a real opinion.</summary>
+    internal static Autopilot.Core.SecondOpinionNotRun? SecondOpinionNotRunOf(string runFolder)
+    {
+        try
+        {
+            var path = Path.Combine(runFolder, Autopilot.Core.Pipeline.AutopilotPipeline.SecondOpinionFileName);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("notRun", out var flag) || flag.ValueKind != JsonValueKind.True)
+            {
+                return null;
+            }
+
+            var model = root.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() ?? string.Empty : string.Empty;
+            var reason = root.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? string.Empty : string.Empty;
+            return new Autopilot.Core.SecondOpinionNotRun(model, reason);
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
     // Running slots left behind by a pool that died do not count as running (#575, ADR 0202).

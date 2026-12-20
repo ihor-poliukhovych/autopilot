@@ -328,8 +328,15 @@ public sealed class SharedTaskPanelTests
         store.Set("1", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on: checks decide"));
         store.Set("2", new Autopilot.Core.PullRequests.AutoMergeDecision(false, "not auto-merged: the change touches a risk path (src/Security/a.cs)"));
 
+        // ADR 0247: a required second opinion that did not run is on the card of that task only.
+        var folder = Autopilot.Core.Local.ProjectPaths.RunFolder(ui.RepoFolder, "2", ui.Workspace.ProjectFolder("demo"));
+        Directory.CreateDirectory(folder);
+        await File.WriteAllTextAsync(Path.Combine(folder, "second-opinion.json"), "{\"notRun\":true,\"model\":\"m\",\"reason\":\"model unavailable\"}");
+
         var (_, on) = await ui.GetAsync("/api/projects/demo/tasks/1/card");
         var (_, off) = await ui.GetAsync("/api/projects/demo/tasks/2/card");
+        Assert.Equal("model unavailable", off.GetProperty("secondOpinionNotRun").GetProperty("reason").GetString());
+        Assert.Equal(JsonValueKind.Null, on.GetProperty("secondOpinionNotRun").ValueKind);
         var (_, status) = await ui.GetAsync("/api/projects/demo/pool/status");
 
         Assert.True(on.GetProperty("autoMerge").GetProperty("on").GetBoolean());

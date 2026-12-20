@@ -507,6 +507,19 @@ public sealed record SecondOpinionFinding(string File, int Line, string Text, st
 /// </summary>
 public sealed record SecondOpinion(string Model, IReadOnlyList<SecondOpinionFinding> Findings);
 
+/// <summary>
+/// A required second opinion that did not run or gave no readable answer (ADR 0247). It is shown on the pull request and the task
+/// page, and it holds auto-merge. <see cref="UsageLimit"/> marks a stop by the usage limit, which is retried once after the reset.
+/// </summary>
+public sealed record SecondOpinionNotRun(string Model, string Reason, bool UsageLimit = false, DateTimeOffset? RetryAt = null)
+{
+    /// <summary>The words shown on the pull request and the task page.</summary>
+    public const string Label = "Second opinion: not run";
+
+    /// <summary>The line shown for this record.</summary>
+    public string Line => $"{Label}: {Reason}";
+}
+
 public sealed record Evidence(
     string WorkItemId,
     TriageResult? Triage,
@@ -525,6 +538,10 @@ public sealed record Evidence(
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Pipeline.DeltaEvidence? Delta { get; init; }
+
+    /// <summary>Set when the second opinion was required for this task and did not run (ADR 0247). Null otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SecondOpinionNotRun? SecondOpinionNotRun { get; init; }
 
     /// <summary>The labels of the task. Only the gate's <c>consolidation</c> rule reads them (ADR 0088). Null when unknown.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
