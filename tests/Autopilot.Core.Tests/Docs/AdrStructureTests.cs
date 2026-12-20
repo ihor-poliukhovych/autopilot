@@ -98,6 +98,8 @@ public sealed class AdrStructureTests
             Assert.Contains(phrase, decision, StringComparison.OrdinalIgnoreCase);
         }
 
+        var title = Assert.Single(lines, l => l.StartsWith("# 0012.", StringComparison.Ordinal));
+        Assert.Equal(lines[0], title);
         Assert.Equal("proposed", Section(lines, "Status"));
         Assert.Matches(@"^\d{4}-\d{2}-\d{2}$", Section(lines, "Date"));
     }
