@@ -1,0 +1,135 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Facts;
+using Autopilot.Core.Git;
+using Autopilot.Core.Paths;
+using Autopilot.Core.Pipeline;
+
+namespace Autopilot.Core.Pool;
+
+/// <summary>One agent run that resolves the conflicts of a merge in progress in <paramref name="worktree"/>. True when it finished.</summary>
+public delegate Task<bool> PublishedConflictAgent(string taskId, string worktree, IReadOnlyList<string> conflicts, CancellationToken ct);
+
+/// <summary>The gate on the merged tree. Null when it passed, else why it failed.</summary>
+public delegate Task<string?> PublishedBranchGate(string worktree, CancellationToken ct);
+
+/// <summary>What <see cref="PublishedBranchUpdater.UpdateAsync"/> did.</summary>
+/// <param name="Updated">The task's own branch was pushed, so its pull request is updated.</param>
+/// <param name="Detail">One line for the log: what happened, or why nothing was pushed.</param>
+/// <param name="AgentRan">An agent run resolved (or tried to resolve) a code conflict.</param>
+public sealed record PublishedUpdateResult(bool Updated, string Detail, bool AgentRan = false);
+
+/// <summary>
+/// ADR 0241. Brings a published task's own branch up to date with the base branch, so its open pull request stops
+/// conflicting without a new attempt branch or a second pull request. The base is merged into the task branch in a
+/// temporary worktree; a conflict only in files that match <c>gate.generatedPaths</c> is resolved by taking the branch's
+/// version and running <c>commands.regenerate</c>; a conflict in any other file is given to one agent run on the same
+/// branch. The gate runs on the result and the branch is pushed without force. Nothing is pushed when any step fails.
+/// </summary>
+public sealed class PublishedBranchUpdater(
+    GitClient git, AutopilotConfig config, string worktreeRoot, PublishedBranchGate gate,
+    PublishedConflictAgent? agent = null, RegenerateRunner? regenerate = null)
+{
+    public async Task<PublishedUpdateResult> UpdateAsync(string taskId, string branch, CancellationToken ct = default)
+    {
+        var remote = config.Remote;
+        var baseBranch = config.BaseBranch;
+        var branchRef = $"refs/remotes/{remote}/{branch}";
+        var baseRef = $"refs/remotes/{remote}/{baseBranch}";
+        var fetch = await GitClient.RunAsync(git.RepositoryPath,
+            ["fetch", "--quiet", remote, $"+refs/heads/{branch}:{branchRef}", $"+refs/heads/{baseBranch}:{baseRef}"], ct).ConfigureAwait(false);
+        if (!fetch.Succeeded)
+        {
+            return new PublishedUpdateResult(false, $"could not fetch {branch} and {baseBranch} from {remote}: {fetch.Output.Trim()}");
+        }
+
+        var path = Path.Combine(worktreeRoot, "pu-" + Guid.NewGuid().ToString("N")[..8]);
+        var agentRan = false;
+        try
+        {
+            await git.AddDetachedWorktreeAsync(path, branchRef, ct).ConfigureAwait(false);
+            var message = CommitMessages.MergeBase(baseBranch, branch);
+            var (head, conflicts) = await git.StartMergeAsync(path, baseRef, message, ct).ConfigureAwait(false);
+            if (head is null)
+            {
+                if (conflicts.Count == 0)
+                {
+                    await git.AbortMergeAsync(path, ct).ConfigureAwait(false);
+                    return new PublishedUpdateResult(false, $"merging {baseBranch} into {branch} failed without a conflict");
+                }
+
+                var generatedPaths = config.Gate?.GeneratedPaths ?? [];
+                var generated = conflicts.Where(c => GlobMatcher.IsMatch(c, generatedPaths)).ToList();
+                var code = conflicts.Except(generated, StringComparer.Ordinal).ToList();
+                foreach (var file in generated)
+                {
+                    // ours is the task branch: kept when no command regenerates the file.
+                    var ours = await GitClient.RunAsync(path, ["checkout", "--ours", "--", file], ct).ConfigureAwait(false);
+                    var added = ours.Succeeded ? await GitClient.RunAsync(path, ["add", "--", file], ct).ConfigureAwait(false) : ours;
+                    if (!added.Succeeded)
+                    {
+                        await git.AbortMergeAsync(path, ct).ConfigureAwait(false);
+                        return new PublishedUpdateResult(false, $"the generated file {file} could not be resolved: {added.Output.Trim()}");
+                    }
+                }
+
+                if (code.Count > 0)
+                {
+                    if (agent is null)
+                    {
+                        await git.AbortMergeAsync(path, ct).ConfigureAwait(false);
+                        return new PublishedUpdateResult(false, $"{string.Join(", ", code)} conflict and no agent is available");
+                    }
+
+                    agentRan = true;
+                    var resolved = await agent(taskId, path, code, ct).ConfigureAwait(false);
+                    if (!resolved || HasConflictMarkers(path, code))
+                    {
+                        await git.AbortMergeAsync(path, ct).ConfigureAwait(false);
+                        return new PublishedUpdateResult(false, $"the agent did not resolve the conflict in {string.Join(", ", code)}", agentRan);
+                    }
+                }
+
+                await git.CommitAllOrEmptyAsync(path, message, ct, dropRunOutput: true).ConfigureAwait(false);
+                if (generated.Count > 0 && config.Commands?.Regenerate is { Count: > 0 } commands)
+                {
+                    var runner = regenerate ?? ((command, dir, environment, timeout, token) =>
+                        Process.ShellRunner.RunAsync(command, dir, timeout, environment, token, config.PassEnvironment));
+                    var outcome = await GeneratedFiles.RunAsync(git, commands, path, GateFactsCollector.CommandEnvironment, runner, ct).ConfigureAwait(false);
+                    if (outcome.Failures.Count > 0)
+                    {
+                        return new PublishedUpdateResult(false, outcome.Failures[0], agentRan);
+                    }
+                }
+            }
+
+            if (await gate(path, ct).ConfigureAwait(false) is { } failure)
+            {
+                return new PublishedUpdateResult(false, $"the gate failed after the merge: {failure}", agentRan);
+            }
+
+            var push = await GitClient.RunAsync(path, ["push", "--no-verify", remote, $"HEAD:refs/heads/{branch}"], ct).ConfigureAwait(false);
+            return push.Succeeded
+                ? new PublishedUpdateResult(true, $"{baseBranch} merged into {branch} and pushed", agentRan)
+                : new PublishedUpdateResult(false, $"the push to {branch} failed: {push.Output.Trim()}", agentRan);
+        }
+        catch (Exception ex) when (ex is GitException or IOException)
+        {
+            return new PublishedUpdateResult(false, ex.Message, agentRan);
+        }
+        finally
+        {
+            try
+            {
+                await git.RemoveWorktreeAsync(path, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is GitException or IOException)
+            {
+                // A leftover temporary worktree is pruned later.
+            }
+        }
+    }
+
+    private static bool HasConflictMarkers(string worktree, IReadOnlyList<string> files) =>
+        files.Any(f => Path.Combine(worktree, f) is var full && File.Exists(full)
+            && File.ReadLines(full).Any(l => l.StartsWith("<<<<<<< ", StringComparison.Ordinal) || l.StartsWith(">>>>>>> ", StringComparison.Ordinal)));
+}
