@@ -84,11 +84,13 @@ public sealed partial class TaskOperations
         }
 
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
-        // A parked task whose question was answered after it was parked waits for triage, not for a person.
-        var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        // Task 1155: an earlier answered or stale needs-human verdict does not hide a task that was parked later: the
+        // parked record is newer than the answer, and a parked task the pool lists as waiting for you always has its card.
         // #523: a parked task that waits for another task or is held by the pool is not for a person.
+        var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        bool AnsweredAfterPark(ParkedTask p) => answeredIds.Contains(p.WorkItemId) && AnswerTime(scope, p.WorkItemId) is { } at && at >= p.ParkedAt;
         var parked = parkedEntries
-            .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
+            .Where(p => !questionIds.Contains(p.WorkItemId) && !AnsweredAfterPark(p))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null)
             {

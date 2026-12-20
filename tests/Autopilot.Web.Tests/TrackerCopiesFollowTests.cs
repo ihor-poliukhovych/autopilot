@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Autopilot.Core;
 using Autopilot.Core.Config;
+using Autopilot.Core.Local;
 using Autopilot.Core.Tasks;
 
 namespace Autopilot.Web.Tests;
@@ -116,5 +117,28 @@ public sealed class TrackerCopiesFollowTests
         var tasks = new LocalTaskService(ui.Workspace, "shop");
         Assert.NotNull(tasks.FindByExternalId("701"));
         Assert.Null(tasks.FindByExternalId("702"));
+    }
+
+    [Fact]
+    public async Task A_tracker_copy_parked_for_assertion_changes_after_an_answered_question_is_in_the_inbox()
+    {
+        var tracker = new Tracker { Open = { Item("701", "First") } };
+        await using var ui = await ProjectAsync(tracker);
+        await ui.GetAsync("/api/projects/shop/tasks");
+        var tasks = new LocalTaskService(ui.Workspace, "shop");
+        var number = tasks.FindByExternalId("701")!.Number;
+        await new TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("shop")).SaveAsync(Item("701", "First"),
+            new TriageResult(TriageLabel.NeedsHuman, "Which order? (A) by name, (B) by date.", [], RiskLevel.Low, ["by name", "by date"], 0), CancellationToken.None);
+        TriageAnswer.Record(tasks, number, "Option A: by name", "me", trackerCopy: true);
+        var change = new Autopilot.Core.Gate.AssertionChange("tests/OldTests.cs", "Assert.Equal(3, X.Count);", "Assert.Equal(4, X.Count);");
+        new Autopilot.Core.Gate.AssertionApprovalStore(ui.Workspace.ProjectFolder("shop")).Hold("701", "abc123", [change], DateTimeOffset.UtcNow);
+        var state = new Autopilot.Core.Pool.PoolStateStore(ui.Workspace, "shop");
+        state.Park("701", "other", Autopilot.Core.Gate.AssertionApprovals.HoldReason([change]), DateTimeOffset.UtcNow.AddSeconds(1), Autopilot.Core.Pool.ParkCode.AssertionChanges);
+
+        var (_, items) = await ui.GetAsync("/api/projects/shop/inbox");
+
+        var card = items.EnumerateArray().First(e => e.GetProperty("id").GetString() == "701");
+        Assert.Equal("parked", card.GetProperty("kind").GetString());
+        Assert.Equal("Assert.Equal(4, X.Count);", card.GetProperty("assertionChanges").EnumerateArray().Single().GetProperty("new").GetString());
     }
 }
