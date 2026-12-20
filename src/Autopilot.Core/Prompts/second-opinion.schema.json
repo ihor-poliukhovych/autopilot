@@ -17,7 +17,10 @@
         "required": ["file", "line", "text", "fix"],
         "additionalProperties": false
       }
-    }
+    },
+    "meaningfulWin": { "type": "string", "description": "One or two sentences: does the change bring a meaningful win?" },
+    "mergeRisk": { "type": "string", "description": "One or two sentences: what is the risk of merging it now?" },
+    "complexity": { "type": "string", "description": "One or two sentences: does it add more complexity than it is worth?" }
   },
   "required": ["findings"],
   "additionalProperties": false

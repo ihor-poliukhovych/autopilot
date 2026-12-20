@@ -74,6 +74,18 @@ public sealed class SecondOpinionConfigTests
     }
 
     [Fact]
+    public void Parser_reads_the_three_answers_and_leaves_a_missing_or_blank_one_null()
+    {
+        var run = new AgentRunResult(true, "", JsonSerializer.SerializeToElement(new { findings = Array.Empty<object>(), meaningfulWin = " Yes, it fixes X. ", mergeRisk = "  " }), 1, TokenUsage.Zero, TimeSpan.Zero, "m", null);
+
+        Assert.True(OutputParser.TryParseSecondOpinion(run, "m", out var opinion, out _));
+
+        Assert.Equal("Yes, it fixes X.", opinion.MeaningfulWin);
+        Assert.Null(opinion.MergeRisk);
+        Assert.Null(opinion.Complexity);
+    }
+
+    [Fact]
     public void Parser_fails_on_an_answer_that_is_not_json()
     {
         var run = new AgentRunResult(true, "no json here", null, 1, TokenUsage.Zero, TimeSpan.Zero, "m", null);

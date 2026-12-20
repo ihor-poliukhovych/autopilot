@@ -28,6 +28,9 @@ An optional, advisory read of the finished change by a second reviewer on a diff
   (`Prompts/second-opinion.md`), schema and tools: Read, Grep, Glob only, no writable paths.
 - It sees the work item and the diff, not the first review, so the read stays independent.
 - Findings need a file and a line (`OutputParser.TryParseSecondOpinion` drops the rest); at most 5.
+- It also answers three questions in one or two sentences each: is the change a meaningful win, what is the risk of
+  merging it now, does it add more complexity than it is worth (`meaningfulWin`, `mergeRisk`, `complexity`). They are
+  listed in the section below, with or without findings; a missing or blank answer reads "not answered".
 - Written to `second-opinion.json` in the run folder, to `Evidence.SecondOpinion`, and to the section "Second
   opinion (advice only)" of `PULL_REQUEST.md`, which the run page shows. The step is recorded as role
   `second-opinion` in the run log ("Second opinion" in the Review stage).

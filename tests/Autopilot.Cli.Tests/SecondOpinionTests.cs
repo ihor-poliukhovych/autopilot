@@ -63,7 +63,7 @@ public sealed class SecondOpinionTests
         return (result, facts, ProjectPaths.RunFolder(repo.Root, "001"));
     }
 
-    private static AgentRunResult Findings(params object[] findings) => FakeAgentRunner.Answer(new { findings });
+    private static AgentRunResult Findings(params object[] findings) => FakeAgentRunner.Answer(new { findings, meaningfulWin = "Yes, it adds Add.", mergeRisk = "  " });
 
     [Fact]
     public async Task Off_by_default_no_second_opinion_runs_even_for_a_high_risk_task()
@@ -115,6 +115,9 @@ public sealed class SecondOpinionTests
         var pr = File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md"));
         Assert.Contains("## Second opinion (advice only)", pr, StringComparison.Ordinal);
         Assert.Contains("`src/Calc.cs:1`: Add overflows for large ints. Fails when: Add(int.MaxValue, 1) wraps to a negative number. Fix: Use a checked addition.", pr, StringComparison.Ordinal);
+        Assert.Contains("- Meaningful win? Yes, it adds Add.", pr, StringComparison.Ordinal);
+        Assert.Contains("- Risk of merging now? not answered", pr, StringComparison.Ordinal);
+        Assert.Contains("- More complexity than it is worth? not answered", pr, StringComparison.Ordinal);
         Assert.DoesNotContain("Might be slow.", pr, StringComparison.Ordinal);
         Assert.DoesNotContain("Add returns the wrong sum.", pr, StringComparison.Ordinal);
         Assert.DoesNotContain("No real line.", pr, StringComparison.Ordinal);
