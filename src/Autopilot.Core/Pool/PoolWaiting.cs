@@ -260,6 +260,7 @@ public static partial class PoolWaiting
                 return "the base branch is red: the same tests fail without this task";
             case ParkCode.BudgetSplit:
                 return "split into subtasks when its budget was used up: close it when they are done";
+            case ParkCode.CannotFix:
             case ParkCode.NotReady:
             case ParkCode.NotReadyStays:
             case ParkCode.AlreadyDoneLegacy:

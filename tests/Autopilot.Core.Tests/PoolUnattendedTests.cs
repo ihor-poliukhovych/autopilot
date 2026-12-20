@@ -1458,6 +1458,30 @@ public sealed class PoolUnattendedTests : IDisposable
     }
 
     [Fact]
+    public async Task A_finding_the_implementer_says_it_cannot_fix_parks_the_task_as_a_question_with_its_reason()
+    {
+        // ADR 0237: the rerun changed nothing and the implementer gave its reason.
+        Add("1");
+        var attempts = 0;
+        const string reason = "The implementer cannot do what the reviewer asked. Open finding: fill in the sections. The implementer's reason: no web access";
+
+        var result = await RunAsync(id =>
+        {
+            attempts++;
+            return Task.FromResult(Result(id, ImplementOutcome.Rejected, reason) with { QuestionReason = reason });
+        });
+
+        Assert.Equal(1, attempts);
+        Assert.Empty(_tasks.Retried);
+        Assert.Empty(result.Done);
+        var parked = Assert.Single(_state.Parked());
+        Assert.Equal(ParkCodes.Name(ParkCode.CannotFix), parked.Code);
+        Assert.Equal(reason, parked.Reason);
+        Assert.Equal(PoolWaitCodes.Question, ParkCodes.Of(ParkCode.CannotFix).WaitCode);
+        Assert.False(ParkCodes.Of(ParkCode.CannotFix).RecheckPutsBack);
+    }
+
+    [Fact]
     public async Task A_failed_task_is_tried_once_more_with_the_masters_notes_and_then_parked()
     {
         Add("1", "2");

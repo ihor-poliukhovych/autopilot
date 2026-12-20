@@ -146,6 +146,10 @@ public sealed partial class PoolRunner
                 // ADR 0203: only changed assertions of existing tests reject the change. A person approves them in the Inbox.
                 return StepResult.Finish(Parked(c, result, null, changes, ParkCode.AssertionChanges));
 
+            case ImplementOutcome.Rejected when c.Unattended && result.QuestionReason is { } cannot:
+                // ADR 0239: the fix round changed nothing twice and the implementer said why. A question with its reason, no new attempt.
+                return StepResult.Finish(Parked(c, result, null, cannot, ParkCode.CannotFix));
+
             case ImplementOutcome.Rejected when c.Unattended && result.PersonReason is { } stands:
                 // ADR 0052: the reviewer's finding is still open and the implementer could not or did not change the
                 // branch. A new attempt would repeat it (task 762 did so three times), so no master run, no retry: a person decides.
