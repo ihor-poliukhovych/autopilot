@@ -56,6 +56,8 @@ autopilot pool run --project shop
 ```
 
 Read the result in the Pool and Pipeline pages, or in `<workspace>/projects/shop/POOL-REPORT.md`.
+A task the gate parked for a changed assertion of an existing test waits for you: approve it in the Inbox or with
+`autopilot pool approve-assertions <id> --project shop` (person only, no agent may run it).
 Update with `autopilot update` ([docs/UPDATE.md](docs/UPDATE.md#upgrading)).
 
 **Cost.** Runs use your Claude subscription's usage limits, with no API billing. A task takes a triage run,
