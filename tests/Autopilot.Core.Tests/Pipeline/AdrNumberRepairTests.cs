@@ -253,6 +253,76 @@ public sealed class AdrNumberRepairTests : IDisposable
         Assert.Equal(await GitAsync(repo, "rev-parse", "integration/x"), integration.Info().Merges[^1].Commit);
     }
 
+    [Fact]
+    public async Task Publish_check_renumbers_a_record_whose_number_main_took_after_the_branch_started()
+    {
+        // The branch never merged main: main got a 0047 after the task started, and the draft is about to be published.
+        var repo = await CreateAsync();
+        await BranchAsync(repo, "task", () =>
+        {
+            AddAdr(repo, 47, "x", "Decision x");
+            Write(repo, "docs/knowledge/page.md", "# Page\n\nHow x works (ADR 0047), see [the record](../adr/0047-x.md).\n");
+        });
+        await GitAsync(repo, "checkout", "-q", "main");
+        AddAdr(repo, 47, "y", "Decision y");
+        await CommitAsync(repo, "main moved");
+        await GitAsync(repo, "checkout", "-q", "task");
+        var git = new GitClient(repo);
+
+        var (moved, held) = await AdrNumberRepair.EnsureFreeAsync(git, repo, Adr, "main", new HashSet<string>());
+
+        var one = Assert.Single(moved);
+        Assert.Equal(("docs/adr/0047-x.md", "docs/adr/0048-x.md"), (one.From, one.To));
+        Assert.Equal(["0048"], held);
+        Assert.Equal(["0046-old.md", "0048-x.md"], AdrFiles(repo));
+        Assert.StartsWith("# 0048. Decision x", Read(repo, "docs/adr/0048-x.md"), StringComparison.Ordinal);
+        Assert.Contains("| [0048](0048-x.md) | Decision x |", Read(repo, "docs/adr/README.md"), StringComparison.Ordinal);
+        Assert.DoesNotContain("0047", Read(repo, "docs/adr/README.md"), StringComparison.Ordinal);
+        Assert.Equal("# Page\n\nHow x works (ADR 0048), see [the record](../adr/0048-x.md).\n", Read(repo, "docs/knowledge/page.md"));
+        Assert.Equal(string.Empty, await GitAsync(repo, "status", "--porcelain"));
+        Assert.Equal("docs(adr): renumber 0047 to 0048", await GitAsync(repo, "log", "-1", "--format=%s"));
+    }
+
+    [Fact]
+    public async Task Publish_check_renumbers_a_number_held_by_another_draft_of_the_run_and_leaves_a_free_one_alone()
+    {
+        var repo = await CreateAsync();
+        await BranchAsync(repo, "task", () => AddAdr(repo, 47, "x", "Decision x"));
+        var git = new GitClient(repo);
+
+        var free = await AdrNumberRepair.EnsureFreeAsync(git, repo, Adr, "main", new HashSet<string>());
+        Assert.Empty(free.Moved);
+        Assert.Equal(["0047"], free.Held);
+        Assert.Equal("task", await GitAsync(repo, "log", "-1", "--format=%s"));
+
+        var clash = await AdrNumberRepair.EnsureFreeAsync(git, repo, Adr, "main", new HashSet<string> { "0047", "0048" });
+        Assert.Equal("docs/adr/0049-x.md", Assert.Single(clash.Moved).To);
+        Assert.Equal(["0049"], clash.Held);
+
+        // The reservations of the run: a draft sees the numbers of the others, never its own.
+        AdrNumberReservations.Hold(repo, "1", ["0047"]);
+        AdrNumberReservations.Hold(repo, "2", ["0048"]);
+        Assert.Equal(["0047"], AdrNumberReservations.HeldByOthers(repo, "2"));
+        Assert.Equal(["0048"], AdrNumberReservations.HeldByOthers(repo, "1"));
+    }
+
+    [Fact]
+    public async Task Publish_check_skips_a_project_without_an_adr_folder_and_a_branch_that_added_no_record()
+    {
+        var plain = Path.Combine(_root, "plain2");
+        Directory.CreateDirectory(plain);
+        await GitAsync(plain, "init", "-q", "-b", "main");
+        Write(plain, "a.txt", "a\n");
+        await CommitAsync(plain, "start");
+        Assert.Empty((await AdrNumberRepair.EnsureFreeAsync(new GitClient(plain), plain, Adr, "main", new HashSet<string>())).Moved);
+
+        var repo = await CreateAsync();
+        await BranchAsync(repo, "task", () => Write(repo, "c.txt", "c\n"));
+        var none = await AdrNumberRepair.EnsureFreeAsync(new GitClient(repo), repo, Adr, "main", new HashSet<string> { "0047" });
+        Assert.Empty(none.Moved);
+        Assert.Empty(none.Held);
+    }
+
     // A repository on main with one record (0046), the index, DECISIONS.md and a knowledge page. The index and
     // DECISIONS.md merge as a union, as in this repository, so two branches that append to them do not conflict.
     private async Task<string> CreateAsync()

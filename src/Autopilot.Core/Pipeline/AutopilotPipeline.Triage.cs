@@ -267,6 +267,7 @@ public sealed partial class AutopilotPipeline
     private async Task<TriageItemResult> TriageOneAsync(WorkItem item, string worktree, string branch, string baseCommit, ProjectContext context, CancellationToken ct, PromptLibrary.TaskBranchWork? branchWork = null)
     {
         Write($"{item.Id}: triage");
+        WarnCutComments(item);
         var tests = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
         var dependencies = await ReadDependenciesAsync(item, baseCommit, ct).ConfigureAwait(false);
         // A task whose Paths include a path the tool policy blocks needs a person for that path: say so now, not after two failed runs (D-069).
@@ -288,8 +289,10 @@ public sealed partial class AutopilotPipeline
             gated = null;
         }
 
-        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths(), context, dependencies, answered, _config.Gate, branchWork,
-            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id), _config.WritablePaths);
+        var prompt = PromptLibrary.TriagePrompt(item, _config.RiskPaths, BlockedPaths().Except(_config.RiskPaths, StringComparer.Ordinal).ToList(), context, dependencies, answered, _config.Gate, branchWork,
+            gated is null ? null : new PromptLibrary.GatedText(gated.Title, gated.Body), ReadLocalAnswers(item.Id), _config.WritablePaths,
+            options.AutopilotMode?.Invoke() == true ? await RecentBaseCommitsAsync(ct).ConfigureAwait(false) : null,
+            ImplementerCommands());
         var images = (item.Images ?? []).Concat(dependencies.SelectMany(d => d.Images ?? [])).ToList();
         var run = await RunAgentAsync(item.Id, AgentRole.Triage, worktree, prompt, [], ct, images: images).ConfigureAwait(false);
         if (!run.Succeeded)
@@ -332,6 +335,34 @@ public sealed partial class AutopilotPipeline
             return new TriageItemResult(item.Id, item.Title, null, $"Could not read the triage answer: {error}");
         }
 
+        // Limits and exceptions come last: a cut newest comment is never judged agent-ready, whatever the agent answered (ADR 0215).
+        if (item.CutComments?.FirstOrDefault(c => c.Newest) is { } cutNewest)
+        {
+            // The agent's own question, options and plan answer another question; none of them may survive.
+            triage = triage with
+            {
+                Label = TriageLabel.NeedsHuman,
+                Reason = cutNewest.NeedsHumanReason,
+                Options = null,
+                Recommended = null,
+                OptionActions = null,
+                OptionProjects = null,
+                Topic = null,
+                AlreadyDone = false,
+                Slices = null,
+                TaskPaths = null,
+            };
+        }
+
+        // ADR 0208: an agent-ready answer that needs a path the tool policy blocks is not agent-ready, whatever a person's answer allowed.
+        if (triage is { Label: TriageLabel.AgentReady } && BlockedPathNeeded(triage) is { } needed)
+        {
+            Write($"{item.Id}: triage said agent-ready, but the change needs {needed}, which the tool policy blocks: needs a person");
+            triage = new TriageResult(TriageLabel.NeedsHuman,
+                $"Needs a person for {needed}: the tool policy blocks that path (a risk path or a protected path), so no agent can change it, even when an answer allowed it. A person must make that change.",
+                [], RiskLevel.High);
+        }
+
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.
         var sameScope = gated is not null && triage.Label == TriageLabel.AgentReady
             && run.StructuredOutput is { ValueKind: System.Text.Json.JsonValueKind.Object } answer
@@ -351,5 +382,30 @@ public sealed partial class AutopilotPipeline
         await options.WorkItems.RecordTriageAsync(item.Id, triage, ct).ConfigureAwait(false);
         await _triageStore.SaveBaseCommitAsync(item.Id, baseCommit, ct).ConfigureAwait(false);
         return new TriageItemResult(item.Id, item.Title, triage, null);
+    }
+
+    // A comment of the tracker item that was cut is named in the log (ADR 0215).
+    private void WarnCutComments(WorkItem item)
+    {
+        foreach (var cut in item.CutComments ?? [])
+        {
+            Write(cut.Warning(item.Id));
+        }
+    }
+
+    // The first path the tool policy blocks that the triage plan (write paths, task paths) says the agent will write; null when none.
+    // Answers are read by the triage prompt, not here: an answer may name a path a person already changed or that must stay untouched.
+    private string? BlockedPathNeeded(TriageResult triage)
+    {
+        var blocked = BlockedPaths();
+        return (triage.WritePaths ?? []).Concat(triage.TaskPaths ?? [])
+            .FirstOrDefault(path => Autopilot.Core.Paths.GlobMatcher.IsMatch(path, blocked));
+    }
+
+    // The latest commits of the base, so an "already done" triage can cite one (ADR 0207).
+    private async Task<IReadOnlyList<string>> RecentBaseCommitsAsync(CancellationToken ct)
+    {
+        var log = await GitClient.RunAsync(_git.RepositoryPath, ["log", "-n", "60", "--format=%h %s", _config.BaseBranch, "--"], ct).ConfigureAwait(false);
+        return log.Succeeded ? log.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : [];
     }
 }

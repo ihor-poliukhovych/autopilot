@@ -38,11 +38,15 @@ public sealed partial class TaskOperations
         foreach (var p in parkedEntries) reasons[p.WorkItemId] = p.Reason;
         // A question of a task whose depends-on task is still open is not shown: the code it asks about does not exist
         // yet, and the task is triaged again when that task is done.
-        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(titles.ContainsKey);
+        // Task 1133: a dependency the pool merged is finished although it stays open until it is closed, so it hides nothing.
+        var merged = new PoolRunEventStore(scope.Workspace, scope.Project.Key).OfKind(PoolRunEvent.TaskMerged)
+            .Select(e => e.TaskId).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        bool WaitsForOpenTask(WorkItemListEntry i) => PoolTaskHints.DependenciesFrom(i.Labels ?? []).Any(d => titles.ContainsKey(d) && !merged.Contains(d));
 
         // An answered question waits for triage, not for a person: the answer made the verdict stale. It comes back only
         // when a new triage asks again (then the verdict is no longer stale).
-        bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null;
+        bool Answered(WorkItemListEntry i) => i.Triage is { Stale: true } && AnswerOf(scope, i.Id) is not null
+            || i.Triage is { Label: "needs-human", Stale: false } t && TrackerAnswered(scope, i.Id, t.TriagedAt);
         // Each item says how often the master answered it and why that did not unblock it.
         var decisions = store.Decisions(1000);
         var questions = items
@@ -80,17 +84,20 @@ public sealed partial class TaskOperations
         }
 
         var questionIds = questions.Select(q => q.Id).ToHashSet(StringComparer.Ordinal);
-        // A parked task whose question was answered after it was parked waits for triage, not for a person.
-        var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        // Task 1155: an earlier answered or stale needs-human verdict does not hide a task that was parked later: the
+        // parked record is newer than the answer, and a parked task the pool lists as waiting for you always has its card.
         // #523: a parked task that waits for another task or is held by the pool is not for a person.
+        var answeredIds = items.Where(Answered).Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
+        bool AnsweredAfterPark(ParkedTask p) => answeredIds.Contains(p.WorkItemId) && AnswerTime(scope, p.WorkItemId) is { } at && at >= p.ParkedAt;
         var parked = parkedEntries
-            .Where(p => !questionIds.Contains(p.WorkItemId) && !answeredIds.Contains(p.WorkItemId))
+            .Where(p => !questionIds.Contains(p.WorkItemId) && !AnsweredAfterPark(p))
             .Where(p => PoolWaiting.Classify(p.WorkItemId, "parked", p, null, null, false).Group == PoolWaitGroup.You)
             .Select(p => new InboxItem(InboxKinds.Parked, p.WorkItemId, titles.GetValueOrDefault(p.WorkItemId, p.WorkItemId), p.ParkedAt, p.Reason, null)
             {
                 Leftover = ParkedEndings.Leftover(p.Reason),
                 Master = MasterAnswerDiagnoses.For(p.WorkItemId, decisions, p.Reason, null),
                 Approval = ApprovalAdvice(scope, p.WorkItemId),
+                AssertionChanges = ParkCodes.CodeOf(p) == ParkCode.AssertionChanges ? new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Pending(p.WorkItemId)?.Changes : null,
                 // A tracker project ends its tasks in the tracker: the card links there instead of offering endings that fail.
                 TrackerUrl = scope.LocalTasks is null ? urls.GetValueOrDefault(p.WorkItemId) ?? string.Empty : null,
             });
@@ -115,6 +122,10 @@ public sealed partial class TaskOperations
         var baseRed = new Autopilot.Core.Gate.BaseRedStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Current()
             .Select(e => new InboxItem(InboxKinds.BaseRed, e.Commit, $"The base is red: {e.Count} {(e.Count == 1 ? "test" : "tests")} fail on {e.Commit[..Math.Min(12, e.Commit.Length)]}", e.Since,
                 $"First seen by task #{e.TaskId}. {(e.Names.Count == 0 ? "The report names no test." : "Failing: " + string.Join(", ", e.Names.Take(Autopilot.Core.Gate.BaseRedFact.MaxListed)) + (e.Names.Count > Autopilot.Core.Gate.BaseRedFact.MaxListed ? $" and {e.Names.Count - Autopilot.Core.Gate.BaseRedFact.MaxListed} more." : "."))} A regression in these tests cannot show in the gate until the base is fixed.", null));
+        // A gate run in which tests passed only on a rerun (ADR 0189): one item per task, until a person dismisses it.
+        var flaky = new Autopilot.Core.Gate.FlakyTestStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Runs()
+            .Select(r => new InboxItem(InboxKinds.Flaky, r.TaskId, $"Flaky tests passed only on a rerun in task #{r.TaskId}", r.At,
+                $"Task #{r.TaskId} passed the gate, but {r.Tests.Count} {(r.Tests.Count == 1 ? "test" : "tests")} failed first and passed only when run again alone: {string.Join(", ", r.Tests)}. A race the change introduced could hide behind a rerun; look at them before you merge.", null));
         // A sign-in whose login was lost (ADR 0074) is one item each: only a person can sign in again. It ends by itself when they do.
         var lostSignIns = LostSignInItems(scope.Workspace);
         // The selection hides the items of other releases only here, after the parked list was pruned against every task.
@@ -123,12 +134,13 @@ public sealed partial class TaskOperations
         bool InRelease(InboxItem i) => ReleaseCatalog.Matches(release, releaseById.GetValueOrDefault(i.Id));
         // A schedule whose latest run failed or stopped is one item, linked to the schedule (not a task).
         var schedules = ScheduleInbox.Entries(new PromptScheduleStore(scope.Workspace, scope.Project.Key))
-            .Select(e => new InboxItem(InboxKinds.Schedule, e.ScheduleId, e.Title, e.At, e.Detail, null));
+            .Concat(ScheduleInbox.StartFailures(scope.Workspace.Root, scope.Project.Key))
+            .Select(e => new InboxItem(InboxKinds.Schedule, e.RunId == 0 ? "start-failed-" + e.ScheduleId : e.ScheduleId, e.Title, e.At, e.Detail, null));
         // A schedule, sync, report or self-update item a person dismissed stays away until a newer one comes (#857).
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
-        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }
@@ -154,7 +166,8 @@ public sealed partial class TaskOperations
     {
         var triaging = scope.Jobs.List().Where(j => j.IsActive && j.Kind == JobKinds.Triage).Select(j => j.WorkItemId).ToHashSet(StringComparer.Ordinal);
         return MasterReviewScope.Create(entries, store, scope.LocalTasks, new QuestionDismissals(scope.Workspace, scope.Project.Key),
-            new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains);
+            new TaskRunLock(scope.Workspace, options.IsProcessAlive), scope.Project.Key, triaging.Contains)
+            .ForMode(scope.Settings.Read().Config.Pool, store, options.IsProcessAlive, DateTimeOffset.UtcNow);
     }
 
     /// <summary>The progress of the review of this project, for the Inbox: running or last result, and whether the master is on.</summary>
@@ -171,7 +184,7 @@ public sealed partial class TaskOperations
     /// process and returns how many questions it will look at. 400 when the master is off or nothing is eligible; 409 while
     /// a review of this project runs, started here or from the command line.
     /// </summary>
-    public async Task<object> StartMasterReviewAsync(ProjectScope scope, string? id, CancellationToken ct)
+    public async Task<object> StartMasterReviewAsync(ProjectScope scope, string? id, CancellationToken ct, bool arrivals = false)
     {
         var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
         if (!PoolMasterReview.MasterOn(scope.Settings.Read().Config.Pool, store))
@@ -194,7 +207,7 @@ public sealed partial class TaskOperations
         }
         else
         {
-            eligible = MasterReviewEligibility.Eligible(entries, known);
+            eligible = arrivals ? MasterArrival.New(entries, known, store, DateTimeOffset.UtcNow) : MasterReviewEligibility.Eligible(entries, known);
             if (eligible.Count == 0)
             {
                 throw new ArgumentException("No question of the Inbox can be reviewed by the master outside the pool.");
@@ -215,6 +228,11 @@ public sealed partial class TaskOperations
                 args.AddRange(["--id", id]);
             }
 
+            if (arrivals)
+            {
+                args.Add("--arrivals");
+            }
+
             store.Review().SetPid(token, options.Launcher.Launch(options.Program.File, args, scope.Project.RepositoryFolder));
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -224,6 +242,86 @@ public sealed partial class TaskOperations
         }
 
         return new { total = eligible.Count };
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _arrivals = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Autopilot mode: starts a review when the Inbox holds a question the master has not looked at (ADR 0207). Nothing when
+    /// the mode or the master is off, a review or a pool pause stands, or a limit leaves no room. True when one started.
+    /// </summary>
+    public async Task<bool> ReviewArrivalsAsync(ProjectScope scope, CancellationToken ct)
+    {
+        if (scope.LocalTasks is null)
+        {
+            return false;
+        }
+
+        var config = scope.Settings.Read().Config.Pool;
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var now = DateTimeOffset.UtcNow;
+        if (!IntakePoolReview.Active(config, store) || !PoolMasterReview.MasterOn(config, store)
+            || store.Review(options.IsProcessAlive).Current() is { Running: true }
+            || store.CurrentPause() is { } pause && (PoolStateStore.IsPersonPause(pause) || pause.RetryAt is not { } until || until > now)
+            || config.Budget.MaxAgentRuns is { } max && store.AgentRunsInLastDay(now) >= max)
+        {
+            return false;
+        }
+
+        var limit = new PoolDecisionLimit(() => config.Master, store, TimeProvider.System);
+        if (!limit.TryReserve())
+        {
+            return false;
+        }
+
+        limit.Unused();
+        var entries = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        // A review that died before it left a note must not be started again every minute for the same questions.
+        var fresh = MasterArrival.New(entries, ReviewScope(scope, entries, store), store, now)
+            .Select(e => $"{scope.Project.Key}|{e.Id}|{e.Triage?.TriagedAt:O}")
+            .Where(k => !_arrivals.TryGetValue(k, out var tried) || now - tried >= MasterArrival.RetryAfter)
+            .ToList();
+        if (fresh.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (var arrival in fresh)
+        {
+            _arrivals[arrival] = now;
+        }
+
+        await StartMasterReviewAsync(scope, null, ct, arrivals: true).ConfigureAwait(false);
+        return true;
+    }
+
+    /// <summary>
+    /// Autopilot mode: per week (from Monday), how many questions the master answered and how many it left to you, by
+    /// reason category. The last <c>8</c> weeks that have any; empty with the mode off.
+    /// </summary>
+    public object MasterWeekly(ProjectScope scope)
+    {
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        if (!IntakePoolReview.Active(scope.Settings.Read().Config.Pool, store))
+        {
+            return Array.Empty<MasterWeek>();
+        }
+
+        static DateOnly Week(DateTimeOffset at)
+        {
+            var day = DateOnly.FromDateTime(at.ToLocalTime().DateTime);
+            return day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+        }
+
+        var since = DateTimeOffset.UtcNow.AddDays(-56);
+        var answered = store.Decisions(1000)
+            .Where(d => d.RevertedAt is null && d.CreatedAt >= since && d.Kind is DecisionKinds.Answer or DecisionKinds.AlreadyDone or DecisionKinds.PersonTask)
+            .Select(d => Week(d.CreatedAt)).ToList();
+        var left = store.Review().Deferrals(since).Select(d => (Week: Week(d.At), d.Category)).ToList();
+        return answered.Concat(left.Select(l => l.Week)).Distinct().OrderDescending()
+            .Select(w => new MasterWeek(w.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), answered.Count(a => a == w),
+                left.Where(l => l.Week == w).GroupBy(l => l.Category, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal)))
+            .ToArray();
     }
 
     /// <summary>Dismisses one schedule, sync, report or self-update item of the Inbox (#857). Undo with <see cref="RestoreInboxItem"/>.</summary>
@@ -272,10 +370,25 @@ public sealed partial class TaskOperations
     public async Task<IReadOnlyList<InboxItem>> InboxForYouAsync(ProjectScope scope, CancellationToken ct, string? release = null)
     {
         var items = await scope.CreateList().ListAsync(ct).ConfigureAwait(false);
+        var store = new PoolStateStore(scope.Workspace, scope.Project.Key);
+        var reviewScope = ReviewScope(scope, items, store);
+        var notes = store.Review().Notes().ToDictionary(n => n.WorkItemId, StringComparer.Ordinal);
         return [.. items
             .Where(i => PersonTasks.HasLabel(i.Labels) && ReleaseCatalog.Matches(release, i.Release))
-            .Select(i => new InboxItem(InboxKinds.ForYou, i.Id, i.Title, scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : DateTimeOffset.UtcNow, null, null))
+            .Select(i => ForYou(scope, i, reviewScope, notes))
             .OrderBy(i => i.CreatedAt)];
+    }
+
+    // In Autopilot mode the master reviews these too: the item says so, and why it was left to you.
+    private static InboxItem ForYou(ProjectScope scope, WorkItemListEntry i, MasterReviewScope reviewScope, IReadOnlyDictionary<string, MasterReviewNote> notes)
+    {
+        var at = scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(i.Id, out var number) && local.Get(number) is { } task ? task.CreatedAt : DateTimeOffset.UtcNow;
+        var item = new InboxItem(InboxKinds.ForYou, i.Id, i.Title, at, null, null);
+        return !reviewScope.ByRule ? item : item with
+        {
+            MasterReviewEligible = MasterReviewEligibility.Refusal(i, reviewScope) is null,
+            MasterReview = notes.TryGetValue(i.Id, out var note) ? new MasterReviewNoteView(note.Outcome, note.Reason, note.At) : null,
+        };
     }
 
     /// <summary>The signal items of the Inbox, newest first, in the selected release (see <see cref="SignalItems"/>).</summary>
@@ -302,7 +415,10 @@ public sealed partial class TaskOperations
         var running = scope.Pool.List().Select(e => e.WorkItemId).Where(entries.ContainsKey).ToHashSet(StringComparer.Ordinal);
         running.ExceptWith(new PoolStateStore(scope.Workspace, scope.Project.Key).Parked().Select(p => p.WorkItemId));
         var merges = events.OfKind(PoolRunEvent.TaskMerged);
-        var current = signals.Where(s => running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)).ToList();
+        // A pr-conflict signal (ADR 0227) is about a task that waits for its rebuild: it goes once the task runs again.
+        var runningNow = new PoolStateStore(scope.Workspace, scope.Project.Key).Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
+        var current = signals.Where(s => running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)
+            && !(s.Kind == TaskSignalKinds.PrConflict && runningNow.Contains(s.TaskId))).ToList();
         var dismissals = new InboxSignalDismissals(scope.Workspace, scope.Project.Key).List();
         return [.. TaskSignalInbox.Newest(current, dismissals).Select(s =>
             new InboxItem(InboxKinds.Signal, s.TaskId, $"Task #{s.TaskId}: {TaskSignalKinds.Words(s.Kind)}", s.At, null, null)
@@ -409,6 +525,8 @@ public sealed partial class TaskOperations
         {
             AskedAgain = triage.Stale ? null : AskedAgainOf(scope, i.Id, triage.Reason, q.Options),
             TrackerUrl = scope.LocalTasks is null && !string.IsNullOrEmpty(i.Url) ? i.Url : null,
+            TrackerAnswer = CanAnswerTracker(scope, i.Id),
+            TrackerPost = scope.Project.TaskSource == ProjectRegistry.AzureDevOpsSource && CanAnswerTracker(scope, i.Id),
         };
     }
 

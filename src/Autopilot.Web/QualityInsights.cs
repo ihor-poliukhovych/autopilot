@@ -66,6 +66,29 @@ public static class QualityInsights
         return QualityMetrics.Build(new QualityInput(tasks, waits, decisions, now));
     }
 
+    /// <summary>Collects the facts of the funnel by week (task 1069) with the same release selection as <see cref="For"/>.</summary>
+    public static async Task<QualityFunnel> FunnelForAsync(ProjectScope scope, DateTimeOffset now, int weeks, Func<string, bool>? inRelease, CancellationToken ct = default)
+    {
+        var counts = inRelease ?? (_ => true);
+        var calls = scope.AgentRuns.All()
+            .Where(r => counts(r.TaskId) && r.Role != AgentRunRoles.Master && !AgentRunRoles.IsHarnessStep(r.Role) && !r.Skipped)
+            .Select(r => new FunnelCall(r.TaskId, r.StartedAt)).ToList();
+        var runs = scope.Runs.List().Where(r => counts(r.WorkItemId))
+            .Select(r => new FunnelRun(r.WorkItemId, r.StartedAt, r.FinishedAt, r.Outcome, r.GateVerdict, r.WouldMerge,
+                r.HumanDecision is { } d ? d == HumanDecision.Merged : null, r.HumanDecidedAt, r.Message, r.StoppedByUsageLimit)).ToList();
+        var triage = new List<FunnelTriage>();
+        if (Directory.Exists(scope.Triage.Folder))
+        {
+            foreach (var file in Directory.EnumerateFiles(scope.Triage.Folder, "*.json"))
+            {
+                if (await scope.Triage.LoadRecordAsync(Path.GetFileNameWithoutExtension(file), ct).ConfigureAwait(false) is not { } record || !counts(record.Id)) continue;
+                triage.Add(new FunnelTriage(record.Id, record.Title, record.TriagedAt, record.Result.Label == Autopilot.Core.TriageLabel.AgentReady));
+            }
+        }
+
+        return QualityMetrics.Funnel(new FunnelInput(now, triage, runs, calls), weeks);
+    }
+
     private static IReadOnlyList<string>? LabelsOf(ProjectScope scope, string id) =>
         scope.LocalTasks is { } local && LocalTaskService.TryParseNumber(id, out var number) ? local.Get(number)?.Labels : null;
 

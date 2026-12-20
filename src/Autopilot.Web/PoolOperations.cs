@@ -49,7 +49,13 @@ public sealed partial class PoolOperations(WebUiOptions options)
             throw new ConflictException(PersonTasks.Refusal(id));
         }
 
-        return scope.Pool.Add(id);
+        var added = scope.Pool.Add(id);
+        if (added)
+        {
+            AutoStart(scope, id);
+        }
+
+        return added;
     }
 
     public bool Remove(ProjectScope scope, string id) => scope.Pool.Remove(id);

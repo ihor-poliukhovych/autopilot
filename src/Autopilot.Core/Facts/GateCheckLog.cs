@@ -35,6 +35,13 @@ public static class GateCheckLog
         Try(() => File.AppendAllText(Path.Combine(runFolder, FileName), $"{check}={result}\n"));
     }
 
+    /// <summary>
+    /// Stores what a failed check found, as one more line "Check.detail=text" (newlines become spaces). The readers of the results
+    /// skip it, because its word is not passed or failed; a person reading the file sees why the check failed (issue 665).
+    /// </summary>
+    public static void AddDetail(string runFolder, string check, string detail) =>
+        Try(() => File.AppendAllText(Path.Combine(runFolder, FileName), $"{check}.detail={detail.ReplaceLineEndings(" ")}\n"));
+
     /// <summary>The reported checks; empty when there is no file or it cannot be read.</summary>
     public static IReadOnlyDictionary<string, GateCheckResult> Read(string runFolder)
     {

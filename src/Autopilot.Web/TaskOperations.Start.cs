@@ -39,7 +39,7 @@ public sealed partial class TaskOperations
     /// fails. One triage runs at a time: it uses one worktree. Asking again for the item that is being triaged
     /// returns that job.
     /// </summary>
-    public JobRecord StartTriage(ProjectScope scope, string id)
+    public JobRecord StartTriage(ProjectScope scope, string id, bool recordLocal = false)
     {
         if (!ProjectPaths.IsValidId(id))
         {
@@ -63,7 +63,7 @@ public sealed partial class TaskOperations
             id,
             options.Launcher,
             options.Program.File,
-            jobId => [.. options.Program.Arguments, "triage", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root],
+            jobId => [.. options.Program.Arguments, "triage", id, "--job", jobId, "--project", scope.Project.Key, "--workspace", scope.Workspace.Root, .. (recordLocal ? new[] { "--record", "local" } : [])],
             scope.Project.RepositoryFolder,
             JobKinds.Triage);
     }

@@ -108,6 +108,25 @@ without it behaves exactly as before.
   run with the venv's interpreter (`.venv/bin/python -m pytest`), Node with a lock file gets `npm ci` (or the
   manager's frozen install), .NET gets none because restore is part of build.
 
+## Generated reference files (`commands.regenerate`)
+
+A project may generate files from its code, such as a settings reference that a test compares with the settings records.
+Such a file is stale in a draft when the draft changed the code, and stale on the base when two changes merged one after
+the other. `commands.regenerate` is a list of commands that rewrite them:
+
+```json
+{ "commands": { "regenerate": ["AUTOPILOT_UPDATE_DOCS=1 dotnet test tests/Autopilot.Cli.Tests --filter SettingsReferenceTests"] } }
+```
+
+- The pipeline runs the commands in the task's worktree after the implementer's last change and before the gate, again
+  after the base branch was merged in, and again after a gate fix round. The default is no commands.
+- Files the commands changed are committed on their own as `chore(docs): regenerate reference files`.
+- Leading `NAME=value` words of a command become environment variables of the command, so the same line works on
+  every platform.
+- A command that fails (non-zero exit, or longer than 15 minutes) does not stop the run. The gate rejects with a
+  `generated.regenerate` finding that names the command, so the failure reads as "this command failed", not as a
+  failed test.
+
 ## What the wizard shows when a command fails
 
 The check explains known exit codes in words (pytest 2 interrupted, 3 internal error, 4 usage
@@ -120,8 +139,9 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 
 | Rule | Fails when | High risk |
 |---|---|---|
-| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files, documentation (`gate.docPaths`) and the task's own design mockup do not count (ADR 0136); the message lists the counted files | |
+| `scope.files` | more files outside tests changed than `gate.maxFilesChanged` (default 6); test files, documentation (`gate.docPaths`), generated files (`gate.generatedPaths`, default EF Core migration designers `**/Migrations/*.Designer.cs` and snapshots `**/Migrations/*ModelSnapshot.cs`; ADR 0228) and the task's own design mockup do not count (ADR 0136); generated files still count for `riskPaths` and are shown on their own line in the gate facts; the message lists the counted files | |
 | `scope.source-lines` | added + removed lines outside tests, documentation (`gate.docPaths`) and the task's own design mockup above `gate.maxSourceLinesChanged` (150); test lines have no limit; the message lists each counted file with its lines (ADR 0136). `gate.preset` and a task's `gate:files=N` / `gate:source=N` labels change both size limits: see [POOL.md](POOL.md#gate-size-limits-presets-task-labels-precedence) | |
+| `generated.regenerate` | a `commands.regenerate` command failed; the message names it | |
 | `scope.binary` | a binary file changed | yes |
 | `paths.allowed` | a changed path (or a rename's old path) is outside `writablePaths` | |
 | `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |
@@ -137,7 +157,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `evidence.triage` | no triage, or triage did not say `agent-ready` | |
 | `evidence.self-review` | the implementer gave no self-review | |
 | `evidence.review` | no review, or the reviewer did not approve; for a delta attempt (ADR 0056), also an earlier review round that is missing or not an approval | |
-| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too | |
+| `evidence.test-change` | code changed (a file that is neither a test nor documentation, `gate.docPaths`, default `docs/**`, `**/*.md`, `*.md`) but no test file gained a line (`gate.requireTestChange`); a docs-only change passes (ADR 0066), and so does a CSS-only change (every non-test file ends in `.css`); a rename counts by its old name too. For a .NET change with a base run (ADR 0191) a test class must also fail on the base or not build there; a class that passes on the base, or a comment-only test change, is rejected and the classes are named. Without a base run the added-line check stays and the gate warns. A task with the label `refactor`, set by a person (never by triage), needs no failing test; the gate names the label in a warning. `RedTestGuard.CheckExisting` (weakened, skipped or deleted assertions in existing tests) also runs in the default pipeline's gate. A changed assertion (`existingtest.loosened`) that is the gate's only finding is held for a person, not rejected: the task is parked (`AssertionChanges`) with each changed line listed, and the Inbox offers "Approve these assertion changes". A line `Allowed assertion changes: <test file path>` in the task text approves a file up front (paths are repository-relative, comma or semicolon separated, not patterns). Approval covers the lines the person saw; further changes in a new head need a new approval (ADR 0203) | |
 
 All rules run every time, so a rejection lists everything that is wrong at once.
 
@@ -156,6 +176,11 @@ none when there is no such test. The gate's fix round gets only those names. The
 theory arguments included, and the base cache stores them. When the names are not known to be complete (an older cache
 entry, a Jest report, a counted failure without a name, an aborted run, a failed test command chained with `&&`), every
 failure counts as `tests.pass`.
+
+A `tests.pass` finding names the failing tests, up to 10 ("and N more" after), each with the first line of its failure
+message, read from the same TRX, JUnit XML or Jest/Vitest JSON report. The names are in the gate report, `REJECTED.md`,
+the failure the pool master reads, the notes of the next attempt and the fix round, and `gate-checks.txt` (a line
+`Tests pass.detail=...` that the readers skip). When no name can be read, the finding keeps its short text and points to the gate log.
 
 Test counts come from TRX (`dotnet test`), JUnit XML, or a Jest/Vitest JSON report, set by `gate.testReport`
 (`kind`: `auto`, `trx`, `junit`, `jest-json`, `vitest-json`; `path`: a glob pattern relative to the checkout; default is auto-detect).
@@ -196,6 +221,11 @@ Since ADR 0071:
 - A test that fails on the branch in a test file the change does not touch is run again alone, up to 3 times (ADR 0161). It is flaky
   when any rerun passes, and the gate log lists every rerun with its result (`rerun 2 of 3: <test>: passed`). A test in a
   changed file is not rerun.
+- A flaky pass still passes the gate, but it is shown (ADR 0189): the decision carries the warning `tests.flaky` with the test names,
+  which is in the gate report, `PULL_REQUEST.md` and the pull request description, and the Inbox has one `flaky` item per task
+  naming the tests (a person dismisses it). Each run with a flaky pass adds 1 to a per-test count kept in `flaky-tests.json` in the
+  project's workspace folder. When a test reaches 3 such runs, one fix task is filed for it; while that task is open no second one
+  is filed. A run in which every test passed the first time has no warning, no Inbox item and no count.
 - The test step after each slice and after a resolved merge conflict uses the same selection, taken from the worktree's
   changes against the merge base: one `dotnet test "<project>" --filter "Category!=E2E" --no-build` per picked project, the flaky-test rerun
   (D-029) per project. A build-only selection runs the build command and skips the test command; the check passes when
@@ -217,6 +247,21 @@ keeps one Inbox item per red base commit, not per task; a gate that finds a gree
 With `gate.scope: affected` the log line also says which test projects were skipped and why: "skipped N: <projects>: no
 project reference leads from them to <changed projects>". A change to a project that the Cli references (Web, Core,
 ClaudeCode, Diagnostics, AzureDevOps) still reaches the Cli tests through the Cli's project reference.
+
+## The ci scope: a narrow gate backed by CI (ADR 0236)
+
+`gate.scope: ci` is opt-in for projects whose pull requests are checked by CI before merge. The gate builds the solution once,
+picks the affected test projects as for `affected`, and runs in each only the test classes that cover a changed class (a class
+named `<Class>Tests` or `<Class>Test`, or whose file names it) and the test classes the change added or changed. A change that
+maps to no class (a file that is not C#, a changed test helper) leaves its test projects unfiltered; a docs-only change builds and
+runs no tests. The full suite is left to CI on the pull request, which must be green before the pool merges (docs/POOL.md).
+
+- The gate log lists the filter (`== gate-ci: test filter: <project>: FullyQualifiedName~Ns.Class.|...`) and the source of the
+  base result (`== gate-ci: base result from a fresh run of this gate | the cache for base tree <id> | the run of another task for
+  the same base`). `gate.json` has the same as `testFilters` and `baseResultSource`; both are absent for the other scopes.
+- A base result that already exists for the base tree and filter is used at once; the gate waits (`gate-wait`) only while another
+  task is still computing the same one.
+- `full` and `affected` are unchanged, and with them no CI status is read.
 
 ## A rejection the gate already knows
 

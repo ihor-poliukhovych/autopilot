@@ -22,7 +22,7 @@ public sealed record ResearchResult(string ReportPath, IReadOnlyList<string> Unr
 /// </summary>
 public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory, string researchFolder, string runFolder, RoleConfig? role = null,
     Git.GitClient? git = null, Func<string?>? integrationBranch = null, string? worktreeRoot = null,
-    IApprovedResearchFolders? approvedFolders = null)
+    IApprovedResearchFolders? approvedFolders = null, AutopilotConfig? config = null)
 {
     public const string WorktreeNamePrefix = "@research-";
 
@@ -59,7 +59,9 @@ public sealed class ResearchRunner(IAgentRunner runner, string workingDirectory,
                 [],
                 PromptLibrary.OutputSchema(AgentRole.Research),
                 folder,
-                ReadOnlyFolders: readable.Count > 0 ? readable : null);
+                ReadOnlyFolders: readable.Count > 0 ? readable : null,
+                Runner: config is null ? null : RunnerKinds.Resolve(config, role ?? RoleConfig.ResearchDefault),
+                ApiKeyVariable: config is null ? null : RunnerKinds.KeyVariable(config));
 
             run = await runner.RunAsync(request, cancellationToken).ConfigureAwait(false);
         }

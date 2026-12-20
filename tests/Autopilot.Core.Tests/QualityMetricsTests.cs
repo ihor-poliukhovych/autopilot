@@ -206,4 +206,175 @@ public sealed class QualityMetricsTests
         Assert.Equal(7, with.Quality.Count);
         Assert.Equal(plain.Total, with.Total);
     }
+
+    // ----- the funnel by week (task 1069). Now is Sunday 6 Dec 2026, so the current week starts Monday 30 Nov. -----
+    private static DateTimeOffset At(int month, int day, int hour = 12) => new(2026, month, day, hour, 0, 0, TimeSpan.Zero);
+
+    private static FunnelRun Run(string task, DateTimeOffset start, string outcome = "published", string? gate = null, bool wouldMerge = false, bool? merged = null,
+        DateTimeOffset? decided = null, string? message = null, bool limit = false, DateTimeOffset? finish = null) =>
+        new(task, start, finish ?? start.AddHours(1), outcome, gate, wouldMerge, merged, decided, message, limit);
+
+    private static FunnelWeek Week(QualityFunnel f, string monday) => f.Weeks.Single(w => w.Week == monday);
+
+    [Fact]
+    public void The_funnel_lists_the_current_week_and_the_weeks_before_it_newest_first_and_a_week_starts_on_Monday_UTC()
+    {
+        var f = QualityMetrics.Funnel(new FunnelInput(Now, [
+            new FunnelTriage("1", "One", new DateTimeOffset(2026, 11, 30, 0, 0, 0, TimeSpan.Zero), true),
+            new FunnelTriage("2", "Two", new DateTimeOffset(2026, 11, 29, 23, 59, 0, TimeSpan.Zero), true),
+        ], [], []), 4);
+
+        Assert.Equal(["2026-11-30", "2026-11-23", "2026-11-16", "2026-11-09"], f.Weeks.Select(w => w.Week));
+        Assert.Equal(["1"], Week(f, "2026-11-30").Triaged.TaskIds);
+        Assert.Equal(["2"], Week(f, "2026-11-23").Triaged.TaskIds);
+        Assert.Equal("Two", f.Titles["2"]);
+        Assert.True(f.HasData);
+        Assert.False(QualityMetrics.Funnel(new FunnelInput(Now, [], [], []), 8).HasData);
+        Assert.Equal(8, QualityMetrics.Funnel(new FunnelInput(Now, [], [], []), 8).Weeks.Count);
+    }
+
+    [Fact]
+    public void Triage_counts_and_the_agent_ready_share_are_null_not_zero_without_a_triaged_task()
+    {
+        var f = QualityMetrics.Funnel(new FunnelInput(Now, [
+            new FunnelTriage("1", null, At(12, 1), true), new FunnelTriage("2", null, At(12, 2), false), new FunnelTriage("3", null, At(12, 3), true),
+            new FunnelTriage("4", null, At(11, 25), false),
+        ], [], []), 4);
+
+        var week = Week(f, "2026-11-30");
+        Assert.Equal(3, week.Triaged.Count);
+        Assert.Equal(["3", "1"], week.AgentReady.TaskIds);
+        Assert.Equal(2d / 3, week.AgentReadyShare);
+        var other = Week(f, "2026-11-23");
+        Assert.Equal(0, other.AgentReady.Count);
+        Assert.Equal(0d, other.AgentReadyShare);
+        Assert.Null(Week(f, "2026-11-16").AgentReadyShare);
+        Assert.Null(Week(f, "2026-11-16").GatePassShare);
+        Assert.Null(Week(f, "2026-11-16").MergeHoursMedian);
+    }
+
+    [Fact]
+    public void The_first_run_skips_a_run_stopped_by_the_usage_limit_and_counts_in_the_week_it_started()
+    {
+        var f = QualityMetrics.Funnel(new FunnelInput(Now, [], [
+            Run("1", At(11, 24), "failed", limit: true), // skipped: not the first run
+            Run("1", At(12, 1), "published"),             // the first run, in the current week
+            Run("2", At(11, 25), "failed", message: "boom"),
+            Run("2", At(12, 2), "published"),             // a later run does not count
+            Run("3", At(12, 3), "published"),
+        ], []), 4);
+
+        var week = Week(f, "2026-11-30");
+        Assert.Equal(2, week.FirstRuns.Count);
+        Assert.Equal(["3", "1"], week.FirstRunsPublished.TaskIds);
+        Assert.Equal(1.0, week.FirstRunShare);
+        var before = Week(f, "2026-11-23");
+        Assert.Equal(["2"], before.FirstRuns.TaskIds);
+        Assert.Equal(0, before.FirstRunsPublished.Count);
+        Assert.Equal(0d, before.FirstRunShare);
+    }
+
+    [Fact]
+    public void Agent_runs_per_task_give_the_median_and_the_worst_with_the_tasks_behind_them()
+    {
+        var calls = new List<FunnelCall>();
+        foreach (var (task, n) in new[] { ("1", 2), ("2", 6), ("3", 4) })
+            for (var i = 0; i < n; i++) calls.Add(new FunnelCall(task, At(12, 1, 8 + i)));
+        var f = QualityMetrics.Funnel(new FunnelInput(Now, [], [], calls), 4);
+
+        var week = Week(f, "2026-11-30");
+        Assert.Equal(4, week.RunsPerTaskMedian!.Value);
+        Assert.Equal(3, week.RunsPerTaskMedian.TaskIds.Count);
+        Assert.Equal(6, week.RunsPerTaskWorst!.Value);
+        Assert.Equal(["2"], week.RunsPerTaskWorst.TaskIds);
+        Assert.Null(Week(f, "2026-11-23").RunsPerTaskMedian);
+        Assert.Null(Week(f, "2026-11-23").RunsPerTaskWorst);
+    }
+
+    [Fact]
+    public void The_gate_pass_rate_and_the_persons_agreement_are_shares_of_their_own_weeks()
+    {
+        var f = QualityMetrics.Funnel(new FunnelInput(Now, [], [
+            Run("1", At(12, 1), "published", "passed", true, merged: true, decided: At(12, 2)),
+            Run("2", At(12, 1), "rejected", "rejected", false, merged: true, decided: At(12, 3)),
+            Run("3", At(12, 1), "published", "passed", true, merged: false, decided: At(11, 26)),
+            Run("4", At(12, 1), "failed"),
+        ], []), 4);
+
+        var week = Week(f, "2026-11-30");
+        Assert.Equal((2, 3), (week.GatePassed.Count, week.GateRuns.Count));
+        Assert.Equal(2d / 3, week.GatePassShare);
+        Assert.Equal((1, 2), (week.Agreed.Count, week.Decided.Count));
+        Assert.Equal(0.5, week.AgreeShare);
+        var earlier = Week(f, "2026-11-23");
+        Assert.Equal(0d, earlier.AgreeShare);
+        Assert.Null(earlier.GatePassShare);
+
+        // Two runs of one task in one week: counts are runs, task ids stay distinct.
+        var twice = Week(QualityMetrics.Funnel(new FunnelInput(Now, [], [
+            Run("9", At(12, 1), "rejected", "rejected", false, merged: true, decided: At(12, 2)),
+            Run("9", At(12, 2), "published", "passed", true, merged: true, decided: At(12, 3)),
+        ], []), 4), "2026-11-30");
+        Assert.Equal((1, 2), (twice.GatePassed.Count, twice.GateRuns.Count));
+        Assert.Equal(0.5, twice.GatePassShare);
+        Assert.Equal(["9"], twice.GateRuns.TaskIds);
+        Assert.Equal((1, 2), (twice.Agreed.Count, twice.Decided.Count));
+        Assert.Equal(0.5, twice.AgreeShare);
+    }
+
+    [Fact]
+    public void Agent_ready_to_merged_skips_a_task_that_is_missing_not_agent_ready_or_triaged_after_the_merge()
+    {
+        var f = QualityMetrics.Funnel(new FunnelInput(Now,
+        [
+            new FunnelTriage("1", null, At(11, 30, 12), true),   // 24 h before the merge
+            new FunnelTriage("2", null, At(11, 28, 12), true),   // 120 h
+            new FunnelTriage("3", null, At(11, 28, 12), false),  // not agent-ready
+            new FunnelTriage("5", null, At(12, 5, 12), true),    // triaged after the merge
+        ],
+        [
+            Run("1", At(12, 1), merged: true, decided: At(12, 1, 12)),
+            Run("2", At(12, 1), merged: true, decided: At(12, 3, 12)),
+            Run("3", At(12, 1), merged: true, decided: At(12, 3, 12)),
+            Run("4", At(12, 1), merged: true, decided: At(12, 3, 12)), // no record
+            Run("5", At(12, 1), merged: true, decided: At(12, 3, 12)),
+        ], []), 4);
+
+        var week = Week(f, "2026-11-30");
+        Assert.Equal(["2", "1"], week.MergeHoursMedian!.TaskIds);
+        Assert.Equal(24 + (120 - 24) / 2d, week.MergeHoursMedian.Value);
+        Assert.Equal(120, week.MergeHoursWorst!.Value);
+        Assert.Equal(["2"], week.MergeHoursWorst.TaskIds);
+    }
+
+    [Fact]
+    public void The_top_reasons_cover_the_window_normalise_digits_skip_the_usage_limit_and_break_ties_by_the_newest_run()
+    {
+        var runs = new List<FunnelRun>
+        {
+            Run("1", At(12, 1), "failed", message: "Build failed in 12 files\nstack trace"),
+            Run("2", At(12, 2), "failed", message: "  Build failed in 7 files "),
+            Run("3", At(11, 20), "rejected", message: "Gate rejected"),   // the same count, older
+            Run("4", At(12, 3), "notready", message: "Not ready: 3 questions"), // the same count, newest
+            Run("5", At(12, 3), "failed", message: "You hit your limit", limit: true),
+            Run("6", At(12, 3, 10), "failed"),
+            Run("7", At(12, 4), "published"),
+            Run("8", At(9, 1), "failed", message: "outside the window"),
+        };
+        for (var i = 0; i < 12; i++) runs.Add(Run("x" + i, At(11, 10), "failed", message: "reason " + (char)('a' + i)));
+        var f = QualityMetrics.Funnel(new FunnelInput(Now, [], runs, []), 4);
+
+        Assert.Equal(10, f.Reasons.Count);
+        Assert.Equal(new FunnelReason("Build failed in N files", 2, ["2", "1"]), f.Reasons[0], new ReasonComparer());
+        Assert.Equal(["Not ready: N questions", "failed", "Gate rejected"], f.Reasons.Skip(1).Take(3).Select(r => r.Reason));
+        Assert.DoesNotContain(f.Reasons, r => r.TaskIds.Contains("5") || r.TaskIds.Contains("7") || r.TaskIds.Contains("8"));
+        Assert.Equal(120, QualityMetrics.FunnelReasonOf(Run("1", At(12, 1), "failed", message: new string('z', 300))).Length);
+    }
+
+    private sealed class ReasonComparer : IEqualityComparer<FunnelReason>
+    {
+        public bool Equals(FunnelReason? a, FunnelReason? b) => a!.Reason == b!.Reason && a.Count == b!.Count && a.TaskIds.SequenceEqual(b.TaskIds);
+
+        public int GetHashCode(FunnelReason r) => r.Reason.GetHashCode();
+    }
 }

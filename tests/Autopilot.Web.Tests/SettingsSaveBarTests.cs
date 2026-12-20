@@ -94,6 +94,47 @@ public sealed class SettingsSaveBarTests
     }
 
     [Fact]
+    public void Where_drafts_go_offers_GitHub_and_choosing_it_runs_the_checks_and_warns_that_code_leaves_the_computer()
+    {
+        var r = Run("publisher");
+        var before = r.GetProperty("before");
+        Assert.Equal(["local|enabled", "azure-devops|disabled", "github|enabled"], Strings(before.GetProperty("options")));
+        Assert.True(before.GetProperty("checks").GetBoolean());
+        Assert.True(before.GetProperty("banner").GetBoolean());
+        Assert.Equal(0, before.GetProperty("posts").GetInt32());
+
+        var picked = r.GetProperty("picked");
+        Assert.Equal(["github"], Strings(picked.GetProperty("checked")));
+        Assert.Equal(["POST /api/projects/demo/publisher/github-check"], Strings(picked.GetProperty("posts")));
+        var checks = picked.GetProperty("checks").GetString()!;
+        Assert.Contains("pull requests go to acme/widgets", checks);
+        Assert.Contains("gh is not signed in", checks);
+        Assert.Contains("How to fix: Run: gh auth login", checks);
+        Assert.Contains("every draft that passes the gate is pushed to GitHub as a pull request", picked.GetProperty("banner").GetString());
+        var text = picked.GetProperty("text").GetString()!;
+        Assert.Contains("Push drafts as pull requests to GitHub", text);
+        Assert.Contains("never marks it ready, approves or merges", text, StringComparison.OrdinalIgnoreCase);
+
+        var back = r.GetProperty("back");
+        Assert.Equal(["local"], Strings(back.GetProperty("checked")));
+        Assert.True(back.GetProperty("checks").GetBoolean());
+        Assert.True(back.GetProperty("banner").GetBoolean());
+    }
+
+    [Fact]
+    public void A_saved_GitHub_publisher_is_shown_as_chosen_with_its_checks_and_is_not_listed_as_another_type()
+    {
+        var r = Run("publisher-github");
+        Assert.Equal(["github"], Strings(r.GetProperty("checked")));
+        var text = r.GetProperty("text").GetString()!;
+        Assert.DoesNotContain("Other:", text);
+        Assert.Contains("saved", text);
+        Assert.Contains("gh sign-in", r.GetProperty("checks").GetString());
+        Assert.True(r.GetProperty("banner").GetBoolean());
+        Assert.Equal(["POST /api/projects/demo/publisher/github-check"], Strings(r.GetProperty("posts")));
+    }
+
+    [Fact]
     public void Access_and_safety_shows_Risk_paths_Test_files_and_Context_documents_under_More_options()
     {
         var r = Run("access");

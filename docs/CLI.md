@@ -38,16 +38,15 @@ cancelling a job stops that job only. Unattended runs, several agents and the in
 
 For a new user. Each step has a UI way and a command line way; both work on the same data.
 
-1. **Install.** You need the .NET 10 SDK, git and Claude Code (`claude`) on PATH. From a
-   clone of this repository:
+1. **Install.** You need the .NET 10 SDK, git and Claude Code (`claude`) on PATH. From NuGet.org:
 
    ```powershell
-   dotnet pack src/Autopilot.Cli -c Release -o artifacts
-   dotnet tool install --global Autopilot --add-source artifacts
+   dotnet tool install --global Autopilot
    autopilot --version
    ```
 
-   Update later with `dotnet tool update --global Autopilot --add-source artifacts`.
+   Update later with `autopilot update` (or `dotnet tool update --global Autopilot`). To build from a
+   clone instead, see [GETTING-STARTED.md](GETTING-STARTED.md).
 2. **Open the UI** (optional, but the easiest way): `autopilot ui`. It opens
    `http://localhost:<port>` on this computer only. `autopilot ui install` starts it at
    every sign-in.
@@ -83,7 +82,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
      [docs/POOL.md](POOL.md). Night runs: `autopilot schedule set --at 02:30 --yes`.
    - **Autopilot mode** is the switch in the UI header (every page, every project). When it
      is on, the pool master answers the questions that normally wait for a person, except
-     the categories in `pool.master.stayHuman` (default: secrets, paid). Turning it on asks
+     the categories in `pool.master.stayHuman` (default in Autopilot mode: secrets, paid; a list you write is used as written). Turning it on asks
      you to confirm; each answer it gave is listed on the Pool page with Undo. Merging into
      the base branch always stays with a person.
 7. **Watch progress.**
@@ -99,9 +98,17 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 8. **Answer questions.** When triage needs a person, the task shows in the Inbox (and in
    the Pipeline task panel). Pick an option, add a note if you want, and press *Save answer*;
    the task is triaged again and goes on. From the command line, answer with
-   `autopilot task comment <id> "your answer" --project shop` and triage it again with
-   `autopilot triage --project shop`. Parked tasks go back with *Retry* or
+   `autopilot task answer <id> --option 1 [--note "..."] --project shop`: it records the answer and
+   triages the task again (on a tracker project in Autopilot only; `--post` also posts it to an Azure DevOps item).
+   Like *Save and continue* it also puts the task back in the pool when it was in the pool or parked before, or when the
+   new triage says agent-ready, and unparks the tasks parked only because they waited on it (one line is printed per
+   task put back). `--no-pool` keeps the old behaviour: the pool and the parked list stay as they are.
+   A free-text comment with `autopilot task comment <id> "..."` plus `autopilot triage --project shop`
+   (add `--record local` to write nothing to the tracker) does the same in two steps. Parked tasks go back with *Retry* or
    `autopilot pool unpark <id> --project shop`.
+   An answer in a tracker work item comment is read by triage up to 12,000 characters of comments in all (newest first,
+   at most 8,000 for one comment). A cut comment is named in a warning, and a cut newest comment makes triage ask you to
+   split or shorten it.
 9. **Read the results.** Nothing is merged without a person.
    - A run's draft or rejection: `<workspace>/projects/<key>/out/runs/<id>/`
      (`PULL_REQUEST.md`, `change.patch`, `gate.json`, or `REJECTED.md` with the reasons);
@@ -118,7 +125,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 |---|---|
 | `autopilot init` | Create .autopilot/ in the project: settings, an example task and a README. |
 | `autopilot doctor` | Check the tools, the project and the settings. Prints OK, FAIL, WARN or SKIP for each check. It prints a WARN `home folder` line when the workspace home folder (`~/.autopilot/home/`, see [KNOWLEDGE.md](KNOWLEDGE.md)) exists but cannot be read, for example when it is a link; the agents then run without its entries. A missing or readable folder prints nothing, and so does a project with `"home": false`. When the configured remote is on GitHub it prints a `github base branch review` line: it reads the base branch's rulesets and classic protection with `gh api` (GET only, nothing is changed) and is OK when a rule requires at least one approving review, WARN (with how to add a ruleset) when none does, SKIP when gh cannot read the rules. The Settings page shows the same line. |
-| `autopilot triage` | Sort work items into agent-ready and needs-human. A task that is a question is also investigated (see `investigate`). |
+| `autopilot triage` | Sort work items into agent-ready and needs-human. A task that is a question is also investigated (see `investigate`). `--record local` triages with a local answer (`task comment`, an Inbox answer) and stores the result in Autopilot only: no tag, no comment and no `triaged` event reaches the tracker for that run, and the task history says the record is local. It is the way to continue a tracker item without a trace in the tracker; `recordTriage` and the default are unchanged (ADR 0184). |
 | `autopilot investigate <id>` | Investigate a task that is a question: a read-only agent reads the code, the git history and the MCP tools the project allows, and writes a report (answer, evidence, scope, options, draft reply). The task then needs a decision, can be closed, or is agent-ready. See [INVESTIGATE.md](INVESTIGATE.md). |
 | `autopilot inbox dismiss question <id>` | Hide the current question of a work item from the Inbox (tracker or local tasks). Nothing is written to the tracker; a later triage with a new question shows it again. `inbox restore question <id>` undoes it, `inbox retriage <id>` triages the item again. |
 | `autopilot implement` | Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft. Exit code 0 only when a draft was published. |
@@ -166,6 +173,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot task list` | List open tasks. |
 | `autopilot task show` | Show a task with its comments and history. |
 | `autopilot task comment` | Add a comment to a task. On the copy of a tracker item the comment stays in Autopilot: triage reads it as a local answer, and the command says that it is not posted to the tracker (for Azure DevOps it names `autopilot ado workitem comment`). |
+| `autopilot task answer <id> [--option N] [--note "..."] [--post] [--no-triage]` | Answer the triage question of a task by option number (1 is option A, as the Inbox card numbers them) and triage the task again with the answer. Gives the same answer the Inbox records: a comment, and for a task of the project itself a section of its text. On a tracker project it is stored in Autopilot only and triage records locally (as `triage --record local`); the tracker gets a comment only with `--post` (Azure DevOps). `--no-triage` records without triaging. |
 | `autopilot task update` | Change the title, description or acceptance tests of an existing task that is waiting or parked. Refused for a missing, merged or running task. |
 | `autopilot task close <number> [--pr <url>]` | Close a task. It looks for a merged pull request titled `#<number> ` into the base branch (the rule of `task close-merged`, ADR 0148) and, when it finds one, records the merge (the `released` event with the pull request) before closing. `--pr <url>` records that pull request (an http or https address) without a lookup. With no proof, or when the lookup fails (one line says why), the task closes with no merge recorded. |
 | `autopilot task reopen` | Reopen a closed task. |
@@ -199,7 +207,7 @@ For a new user. Each step has a UI way and a command line way; both work on the 
 | `autopilot pipelines` | The pipeline strategies a project can pick with the "pipeline" setting. |
 | `autopilot pipelines list` | List the pipelines: id, name, description and steps. |
 | `autopilot pipelines show` | Print the stages and steps of one pipeline, with parameters. |
-| `autopilot update` | Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone). Sends no project or user data. |
+| `autopilot update` | Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data. |
 | `autopilot list` | List the open work items with stored triage (stale when the text changed), last run and pool membership. |
 | `autopilot pool` | The queue of work items for the agent. 'pool run' works through it one item at a time. |
 | `autopilot pool add` | Add work items to the end of the pool. |

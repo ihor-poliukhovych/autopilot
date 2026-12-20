@@ -44,7 +44,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
 
     private PromptScheduleStore Store(ProjectScope scope) => new(scope.Workspace, scope.Project.Key);
 
-    private PromptScheduleJobs Jobs(ProjectScope scope) => new(Store(scope), Scheduler, scope.Project.Key, scope.ProgramCommandLine());
+    private PromptScheduleJobs Jobs(ProjectScope scope) => new(Store(scope), Scheduler, scope.Project.Key, scope.ProgramCommandLine(), JobDefaults.WorkingDirectory(scope.Workspace));
 
     private ClaudeAppImporter Importer(ProjectScope scope) => new(options.ClaudeTasksFolder ?? ClaudeAppImporter.DefaultTasksFolder(), scope.Project.RepositoryFolder);
 
@@ -83,7 +83,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
         var at = now ?? options.Clock.GetUtcNow();
         var store = Store(scope);
         var importer = Importer(scope);
-        var rows = store.List().Select(s => Row(store, s, at, options.Clock.LocalTimeZone, importer)).ToList();
+        var rows = store.List().Select(s => Row(store, s, at, options.Clock.LocalTimeZone, importer, scope.Workspace.Root, scope.Project.Key)).ToList();
         // Needing a look first; then rows that are on, by next run (soonest first); then the rest (off, or nothing left to run), by name.
         var ordered = rows
             .OrderByDescending(r => r.NeedsLook)
@@ -102,7 +102,21 @@ public sealed class ScheduleOperations(WebUiOptions options)
             mcpServers = McpServerNames(scope),
             importable = importer.Pending(store).Count,
             claudeApp = ClaudeAppView(importer.Mirror(store, at)),
-            pool = pool is null ? null : new { name = "Pool run", when = pool.Plan.When, installed = pool.InstalledInOs, nextRun = pool.Next, lastStartedAt = pool.LastStartedAt, href = $"#/p/{scope.Project.Key}/pool" },
+            pool = pool is null ? null : new
+            {
+                name = "Pool run",
+                when = pool.Plan.When,
+                installed = pool.InstalledInOs,
+                nextRun = pool.Next,
+                lastStartedAt = pool.LastStartedAt,
+                href = $"#/p/{scope.Project.Key}/pool",
+                // ADR 0225: a night-plan job that could not open the workspace left a file; it counts while it is newer than the last recorded start.
+                failures = ScheduleFailureMarkers.ReadAll(scope.Workspace.Root, scope.Project.Key)
+                    .Where(f => ScheduleFailureMarkers.IsNightJob(f.Key) && (pool.LastStartedAt is not { } last || f.Value.At > last))
+                    .OrderByDescending(f => f.Value.At)
+                    .Select(f => new { job = ScheduleFailureMarkers.DisplayName(f.Key), at = f.Value.At, version = f.Value.Version, message = f.Value.Message })
+                    .ToList(),
+            },
             schedules = ordered.Select(r => r.View(false)).ToList(),
         };
     }
@@ -132,7 +146,7 @@ public sealed class ScheduleOperations(WebUiOptions options)
     {
         var store = Store(scope);
         var schedule = store.Get(id) ?? throw NotFound(scope, id);
-        return Row(store, schedule, now ?? options.Clock.GetUtcNow(), options.Clock.LocalTimeZone, Importer(scope)).View(true);
+        return Row(store, schedule, now ?? options.Clock.GetUtcNow(), options.Clock.LocalTimeZone, Importer(scope), scope.Workspace.Root, scope.Project.Key).View(true);
     }
 
     public async Task<object> CreateAsync(ProjectScope scope, PromptScheduleBody body, CancellationToken ct)
@@ -409,9 +423,18 @@ public sealed class ScheduleOperations(WebUiOptions options)
         }
     }
 
-    private static Entry Row(PromptScheduleStore store, PromptSchedule schedule, DateTimeOffset now, TimeZoneInfo zone, ClaudeAppImporter importer)
+    private static Entry Row(PromptScheduleStore store, PromptSchedule schedule, DateTimeOffset now, TimeZoneInfo zone, ClaudeAppImporter importer, string workspaceRoot, string projectKey)
     {
         var runs = store.Runs(schedule.Id, DetailRuns);
+
+        // Task 697: a scheduled run that could not open the workspace left a marker file instead of a run. Show it as a failed run
+        // (the newest one) until a later run starts, which removes the file.
+        if (ScheduleFailureMarkers.Read(workspaceRoot, projectKey, schedule.Id) is { } failure && (runs.Count == 0 || runs[0].StartedAt < failure.At))
+        {
+            var reason = $"The scheduled run could not start (Autopilot {failure.Version}): {failure.Message}";
+            runs = [new PromptRun(schedule.Id, 0, failure.At, PromptRunStates.Failed, true) { FinishedAt = failure.At, Summary = reason }, .. runs];
+        }
+
         // Only an imported schedule that is off can be turned on by mistake while the Claude app task still runs.
         var warning = !schedule.Enabled && schedule.ImportedFrom is { } from && importer.StillOn(from) ? ClaudeAppImporter.WarningFor(from) : null;
         return new Entry(schedule, runs, schedule.Enabled ? PromptScheduleJobs.NextRun(schedule, now, zone) : null) { Warning = warning };

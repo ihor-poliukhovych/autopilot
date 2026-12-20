@@ -5,7 +5,7 @@ namespace Autopilot.Core.Workspace;
 /// <summary>
 /// Rewrites the old step ids, run states and agent run roles stored in the tables the stores create themselves
 /// (issue 429): <c>agent_runs.role</c>, <c>pipeline_runs.state</c> and <c>pipeline_run_events.from_state/to_state</c>.
-/// The numbered migration 037 does the tables it can reach. Idempotent: every statement matches only an old value, so a
+/// The numbered migration 037 does the tables it can reach; migration 040 does these ones, once. Idempotent: every statement matches only an old value, so a
 /// second run changes nothing. A table that does not exist yet is skipped.
 /// </summary>
 public static class StepIdRename
@@ -31,13 +31,14 @@ public static class StepIdRename
     ];
 
     /// <summary>Renames the old values in the run tables that exist on this connection.</summary>
-    public static void Apply(SqliteConnection connection)
+    public static void Apply(SqliteConnection connection, SqliteTransaction? transaction = null)
     {
         ArgumentNullException.ThrowIfNull(connection);
         var existing = new HashSet<string>(StringComparer.Ordinal);
         using (var tables = Db.Command(connection, "SELECT name FROM sqlite_master WHERE type = 'table'"))
-        using (var reader = tables.ExecuteReader())
         {
+            tables.Transaction = transaction;
+            using var reader = tables.ExecuteReader();
             while (reader.Read())
             {
                 existing.Add(reader.GetString(0));
@@ -48,7 +49,9 @@ public static class StepIdRename
         {
             if (existing.Contains(table))
             {
-                Db.Execute(connection, $"UPDATE {table} SET {column} = $new WHERE {column} = $old", ("$new", @new), ("$old", old));
+                using var update = Db.Command(connection, $"UPDATE {table} SET {column} = $new WHERE {column} = $old", ("$new", @new), ("$old", old));
+                update.Transaction = transaction;
+                update.ExecuteNonQuery();
             }
         }
     }

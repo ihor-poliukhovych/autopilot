@@ -36,25 +36,10 @@ public interface IGoalCheckSource
 
 /// <summary>
 /// The goal checks of one project (table <c>task_goal_checks</c>). Only a person writes a row, through the CLI or the site:
-/// the text of the task is not used, because an agent can edit it. The store creates its table itself instead of a numbered
-/// migration, so an older binary that shares the workspace keeps opening it (D-030).
+/// the text of the task is not used, because an agent can edit it. A numbered migration creates the table.
 /// </summary>
 public sealed class GoalCheckStore(Workspace.Workspace workspace, string projectKey) : IGoalCheckSource
 {
-    private const string CreateTable = """
-        CREATE TABLE IF NOT EXISTS task_goal_checks (
-            project_key TEXT NOT NULL,
-            task_number INTEGER NOT NULL,
-            command     TEXT NOT NULL,
-            max_rounds  INTEGER NOT NULL,
-            max_minutes INTEGER NOT NULL,
-            max_spend   TEXT NOT NULL,
-            set_by      TEXT NOT NULL,
-            set_at      TEXT NOT NULL,
-            PRIMARY KEY (project_key, task_number)
-        );
-        """;
-
     public GoalCheck? Get(string taskId) =>
         LocalTaskService.TryParseNumber(taskId, out var number) ? Get(number) : null;
 
@@ -100,18 +85,5 @@ public sealed class GoalCheckStore(Workspace.Workspace workspace, string project
         reader.GetString(4),
         Db.ParseStamp(reader.GetString(5)));
 
-    private SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        try
-        {
-            Db.Execute(connection, CreateTable);
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
+    private SqliteConnection Open() => workspace.Open();
 }

@@ -493,7 +493,7 @@ public sealed partial class ParkEvidenceCollector(GitClient git, AutopilotConfig
     [GeneratedRegex(@"^'(.+)' is (?:outside the writable paths|protected and cannot be written)$")]
     private static partial Regex DeniedWrite();
 
-    [GeneratedRegex(@"^shell command '(?:git )?rm (?:-\S+ )*([^-'\s][^'\s]*)' is not on the allowed list$")]
+    [GeneratedRegex(@"^shell command '(?:git )?rm (?:-\S+ )*([^-'\s][^'\s]*)' is not on the allowed list(?: \(.*)?$")]
     private static partial Regex DeniedDelete();
 
     // A file name with a known ending, with or without folders.

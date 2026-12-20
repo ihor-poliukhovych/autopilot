@@ -1,0 +1,326 @@
+using Autopilot.Core.Config;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Pipeline;
+using Autopilot.Core.Pool;
+using Autopilot.Core.Runs;
+using Autopilot.Core.Tasks;
+using Microsoft.Data.Sqlite;
+using Ws = Autopilot.Core.Workspace.Workspace;
+
+namespace Autopilot.Core.Tests;
+
+/// <summary>ADR 0227: a published task whose pull request conflicts with main goes back in the pool once per main head; a clean one is left alone.</summary>
+public sealed class PoolConflictRequeueTests : IDisposable
+{
+    private const string HeadA = "aaaaaaaaaaaa1111111111111111111111111111";
+    private const string HeadB = "bbbbbbbbbbbb2222222222222222222222222222";
+
+    private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+    private readonly Ws _workspace;
+    private readonly LocalTaskService _tasks;
+    private readonly PoolService _pool;
+    private readonly PoolRunEventStore _events;
+    private readonly PoolConflictRequeue _requeue;
+    private readonly FakePullRequests _source = new();
+    private readonly LocalTask _task;
+
+    public PoolConflictRequeueTests()
+    {
+        _workspace = new Ws(Path.Combine(_temp, "ws"));
+        _tasks = new LocalTaskService(_workspace, "shop");
+        _pool = new PoolService(_workspace, "shop");
+        _events = new PoolRunEventStore(_workspace, "shop");
+        var runs = new RunStore(_workspace, "shop");
+        _task = _tasks.Add("Add the thing");
+        runs.Record(new ImplementResult(_task.Id, ImplementOutcome.Published, "ok", $"autopilot/{_task.Number}", null, new GateDecision(GateOutcome.Passed, [])), DateTimeOffset.UtcNow);
+        _requeue = new PoolConflictRequeue(_tasks, runs, new PoolStateStore(_workspace, "shop"), _pool, _events,
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main");
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
+        if (Directory.Exists(_temp))
+        {
+            // Git writes its objects read-only.
+            foreach (var file in Directory.EnumerateFiles(_temp, "*", SearchOption.AllDirectories))
+            {
+                File.SetAttributes(file, FileAttributes.Normal);
+            }
+
+            Directory.Delete(_temp, recursive: true);
+        }
+    }
+
+    private sealed class FakePullRequests : ITaskPullRequestSource
+    {
+        public string? Mergeable { get; set; }
+
+        public string State { get; set; } = "OPEN";
+
+        public string? Failure { get; set; }
+
+        public Task<TaskPullRequestListing> ListAsync(string baseBranch, CancellationToken ct) =>
+            Task.FromResult(Failure is not null ? TaskPullRequestListing.Failed(Failure)
+                : new TaskPullRequestListing([new TaskPullRequest("#1 Add the thing", "https://github.com/acme/shop/pull/7", State, Head: "autopilot/1", Mergeable: Mergeable)], null));
+    }
+
+    private PoolMergedPullRequests Merged() => new(_tasks, new RunStore(_workspace, "shop"), _pool, null,
+        new Autopilot.Core.PullRequests.AutoMergeStore(_workspace.ProjectFolder("shop")), _source, "main",
+        (released, ct) => new MergedTaskCloser(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool,
+            new Autopilot.Core.Git.GitClient(_temp), "main").CloseAsync(released, ct));
+
+    private async Task<(Task<PoolRunResult> Run, List<string> Starts)> StartPoolAsync(bool concurrencyBusy = false, Func<Task>? whileBusy = null)
+    {
+        var starts = new List<string>();
+        var merged = Merged();
+        var release = new TaskCompletionSource();
+        if (concurrencyBusy)
+        {
+            _pool.Add("busy");
+        }
+
+        var run = new PoolRunner(_pool, new RunStore(_workspace, "shop"), new ProjectRunLock(_workspace, _ => false, () => 1, TimeProvider.System), "shop",
+            async (id, _) =>
+            {
+                lock (starts)
+                {
+                    starts.Add(id);
+                }
+
+                if (id == "busy")
+                {
+                    await release.Task;
+                }
+
+                return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+            },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                HeartbeatInterval = TimeSpan.FromMilliseconds(20),
+                MergedCheckInterval = TimeSpan.Zero,
+                MergedCheck = (ids, autoOnly, token) => merged.RunAsync(ids, autoOnly, token),
+                State = new PoolStateStore(_workspace, "shop"),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        if (concurrencyBusy)
+        {
+            await Autopilot.TestSupport.Wait.UntilAsync(() => { lock (starts) { return starts.Contains("busy"); } }, "the busy task to start");
+            _pool.Add(_task.Id);
+            await Autopilot.TestSupport.Wait.UntilAsync(() => _pool.List().All(e => e.WorkItemId != _task.Id), "the merged task to leave the queue");
+            if (whileBusy is not null)
+            {
+                await whileBusy();
+            }
+
+            release.SetResult();
+        }
+
+        return (run, starts);
+    }
+
+    [Fact]
+    public async Task A_merged_auto_merge_pull_request_closes_a_queued_task_even_when_every_slot_is_busy()
+    {
+        _source.State = "MERGED";
+        new Autopilot.Core.PullRequests.AutoMergeStore(_workspace.ProjectFolder("shop")).Set(_task.Id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "no risk path"));
+
+        var (run, starts) = await StartPoolAsync(concurrencyBusy: true, whileBusy: async () =>
+        {
+            // Put back with a newer time while the run is alive: it is closed again and never started.
+            await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed, "the merged task to be closed");
+            _tasks.Reopen(_task.Number);
+            _pool.Add(_task.Id);
+            await Autopilot.TestSupport.Wait.UntilAsync(() => _tasks.Get(_task.Number)!.Closed && _pool.List().All(e => e.WorkItemId != _task.Id), "the put-back merged task to be closed again");
+        });
+        await run;
+
+        Assert.DoesNotContain(_task.Id, starts);
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id);
+        Assert.True(_tasks.Get(_task.Number)!.Closed);
+        Assert.Contains(_tasks.Show(_task.Number)!.History, h => h.Summary == "Merged by auto-merge (#7)");
+    }
+
+    [Fact]
+    public async Task A_merged_pull_request_of_a_task_without_auto_merge_is_closed_before_it_starts_with_the_released_path()
+    {
+        _source.State = "MERGED";
+        _pool.Add(_task.Id);
+
+        var (run, starts) = await StartPoolAsync();
+        await run;
+
+        Assert.Empty(starts);
+        Assert.True(_tasks.Get(_task.Number)!.Closed);
+        Assert.Contains(_tasks.Show(_task.Number)!.History, h => h.Summary.Contains("pull/7", StringComparison.Ordinal));
+        Assert.DoesNotContain(_tasks.Show(_task.Number)!.History, h => h.Summary.StartsWith("Merged by auto-merge", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("OPEN", null)]
+    [InlineData("MERGED", "gh is not available")]
+    public async Task An_open_pull_request_or_a_failed_lookup_leaves_the_task_queued_and_it_starts(string state, string? failure)
+    {
+        _source.State = state;
+        _source.Failure = failure;
+        _pool.Add(_task.Id);
+
+        var (run, starts) = await StartPoolAsync();
+        await run;
+
+        Assert.Equal([_task.Id], starts);
+        Assert.False(_tasks.Get(_task.Number)!.Closed);
+    }
+
+    [Fact]
+    public async Task A_conflicting_pull_request_puts_the_task_back_once_per_main_head()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var now = DateTimeOffset.UtcNow;
+
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadA, now));
+        Assert.Contains(_pool.List(), e => e.WorkItemId == _task.Id);
+        var signal = Assert.Single(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+        Assert.Equal(TaskSignalKinds.PrConflict, signal.Kind);
+        Assert.Contains("pull/7", signal.Summary, StringComparison.Ordinal);
+
+        // The same main head: not queued again, even after the task left the pool.
+        _pool.Remove(_task.Id);
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, now));
+        Assert.Empty(_pool.List());
+
+        // A new main head queues it once more.
+        Assert.Equal([_task.Id], await _requeue.RunAsync("run1", HeadB, now));
+    }
+
+    // ADR 0241: a fake remote (a bare repository), a clone with the task branch pushed, and a main that moved after it.
+    private async Task<(Autopilot.Core.Git.GitClient Git, string Remote, string Local, string TaskHead, string MainHead)> RemoteWithConflictAsync(bool codeConflict)
+    {
+        var remote = Path.Combine(_temp, "remote.git");
+        var local = Path.Combine(_temp, "local");
+        Directory.CreateDirectory(remote);
+        Directory.CreateDirectory(local);
+        async Task<string> G(string dir, params string[] args)
+        {
+            var r = await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, dir);
+            Assert.True(r.Succeeded, r.Output);
+            return r.StandardOutput.Trim();
+        }
+
+        void Put(string path, string text)
+        {
+            var file = Path.Combine(local, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, text);
+        }
+
+        await G(remote, "init", "--bare", "--quiet", "-b", "main");
+        foreach (var args in new[] { new[] { "init", "--quiet", "-b", "main" }, ["config", "user.name", "Tests"], ["config", "user.email", "t@localhost"], ["remote", "add", "origin", remote] })
+        {
+            await G(local, args);
+        }
+
+        Put("gen/index.txt", "base\n");
+        Put("src/a.txt", "base\n");
+        await G(local, "add", "-A");
+        await G(local, "commit", "--quiet", "-m", "initial");
+        await G(local, "push", "--quiet", "origin", "main");
+        await G(local, "checkout", "--quiet", "-b", "autopilot/1");
+        Put("gen/index.txt", "task\n");
+        Put("src/b.txt", "task\n");
+        if (codeConflict)
+        {
+            Put("src/a.txt", "task\n");
+        }
+
+        await G(local, "add", "-A");
+        await G(local, "commit", "--quiet", "-m", "task");
+        await G(local, "push", "--quiet", "origin", "autopilot/1");
+        var taskHead = await G(local, "rev-parse", "HEAD");
+        await G(local, "checkout", "--quiet", "main");
+        Put("gen/index.txt", "main\n");
+        if (codeConflict)
+        {
+            Put("src/a.txt", "main\n");
+        }
+
+        await G(local, "add", "-A");
+        await G(local, "commit", "--quiet", "-m", "main moves");
+        await G(local, "push", "--quiet", "origin", "main");
+        return (new Autopilot.Core.Git.GitClient(local), remote, local, taskHead, await G(local, "rev-parse", "HEAD"));
+    }
+
+    private PoolConflictRequeue RequeueWith(Autopilot.Core.Git.GitClient git, Func<string?> gate, Func<bool> agent)
+    {
+        var config = new AutopilotConfig { Gate = new GateConfig { GeneratedPaths = ["gen/**"] }, Commands = new CommandsConfig { Regenerate = ["regen"] } };
+        var updater = new PublishedBranchUpdater(git, config, Path.Combine(_temp, "wt"), (_, _) => Task.FromResult(gate()),
+            (_, worktree, files, _) =>
+            {
+                File.WriteAllText(Path.Combine(worktree, "src", "a.txt"), "resolved\n");
+                return Task.FromResult(agent());
+            },
+            (_, dir, _, _, _) =>
+            {
+                File.WriteAllText(Path.Combine(dir, "gen", "index.txt"), "regenerated\n");
+                return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, string.Empty, string.Empty, string.Empty, false, TimeSpan.Zero));
+            });
+        return new PoolConflictRequeue(_tasks, new RunStore(_workspace, "shop"), new PoolStateStore(_workspace, "shop"), _pool, _events,
+            new ConflictRequeueStore(_workspace, "shop"), _source, "main", config, updater);
+    }
+
+    private static async Task<string> RemoteGitAsync(string remote, params string[] args)
+    {
+        var r = await Autopilot.Core.Process.ProcessRunner.RunAsync("git", args, remote);
+        return r.Output.Trim();
+    }
+
+    [Theory]
+    [InlineData(false, 0, "regenerated")]
+    [InlineData(true, 1, "resolved")]
+    public async Task A_conflicting_published_branch_is_updated_in_place_and_an_agent_runs_only_for_a_code_conflict(bool codeConflict, int agentRuns, string sourceText)
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict);
+        var agent = 0;
+        var gates = 0;
+        var requeue = RequeueWith(git, () => { gates++; return null; }, () => { agent++; return true; });
+
+        Assert.Empty(await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(agentRuns, agent);
+        Assert.Equal(1, gates);
+        Assert.Empty(_pool.List());
+        Assert.Equal("autopilot/1\nmain", string.Join("\n", (await RemoteGitAsync(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads")).ReplaceLineEndings("\n").Split('\n').Order()));
+        // A fast-forward of the same branch (no force), holding main's head and the resolved files.
+        Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", mainHead, "autopilot/1"], remote)).ExitCode);
+        Assert.Equal(0, (await Autopilot.Core.Process.ProcessRunner.RunAsync("git", ["merge-base", "--is-ancestor", taskHead, "autopilot/1"], remote)).ExitCode);
+        Assert.Equal("regenerated", await RemoteGitAsync(remote, "show", "autopilot/1:gen/index.txt"));
+        Assert.Equal(codeConflict ? sourceText : "base", await RemoteGitAsync(remote, "show", "autopilot/1:src/a.txt"));
+    }
+
+    [Fact]
+    public async Task A_red_gate_after_the_merge_pushes_nothing_and_the_task_goes_back_in_the_pool()
+    {
+        _source.Mergeable = "CONFLICTING";
+        var (git, remote, _, taskHead, mainHead) = await RemoteWithConflictAsync(codeConflict: false);
+        var requeue = RequeueWith(git, () => "the tests failed", () => true);
+
+        Assert.Equal([_task.Id], await requeue.RunAsync("run1", mainHead, DateTimeOffset.UtcNow));
+
+        Assert.Equal(taskHead, await RemoteGitAsync(remote, "rev-parse", "autopilot/1"));
+    }
+
+    [Theory]
+    [InlineData("MERGEABLE")]
+    [InlineData("UNKNOWN")]
+    [InlineData(null)]
+    public async Task A_pull_request_that_merges_cleanly_or_is_not_known_yet_is_left_alone(string? mergeable)
+    {
+        _source.Mergeable = mergeable;
+
+        Assert.Empty(await _requeue.RunAsync("run1", HeadA, DateTimeOffset.UtcNow));
+        Assert.Empty(_pool.List());
+        Assert.Empty(TaskSignal.Since(_events, DateTimeOffset.MinValue));
+    }
+}

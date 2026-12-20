@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 namespace Autopilot.Core.Process;
 
 /// <summary>
-/// What a platform offers to keep a set of processes together (ADR 0187): a Job Object with kill-on-close on Windows,
+/// What a platform offers to keep a set of processes together (ADR 0190): a Job Object with kill-on-close on Windows,
 /// a process group per child on macOS and Linux.
 /// </summary>
 public interface IContainmentBackend

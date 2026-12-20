@@ -22,6 +22,7 @@ public static class TaskCommand
         CreateList(options, context),
         CreateShow(options, context),
         CreateComment(options, context),
+        TaskAnswerCommand.Create(options, context),
         CreateUpdate(options, context),
         CreateState(options, context, "close", "Close a task.", close: true),
         CreateState(options, context, "reopen", "Reopen a closed task.", close: false),

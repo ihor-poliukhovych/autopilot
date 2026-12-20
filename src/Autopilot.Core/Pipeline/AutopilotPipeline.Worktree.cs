@@ -30,6 +30,7 @@ public sealed partial class AutopilotPipeline
         IReadOnlyList<string> findings, RunCheckpoint? saved, CancellationToken ct, DeltaRun? delta = null, bool freshStart = false, bool textChanged = false)
     {
         var id = run.Id;
+        DeleteIfExists(Path.Combine(runFolder, RebuildOriginFileName));
         if (saved is { RedTestUnfinished: true })
         {
             // Half-written red tests must not pass for the red tests: the red-test step runs again on a clean start.
@@ -147,7 +148,7 @@ public sealed partial class AutopilotPipeline
         // Without a kept branch the unfinished run had committed nothing; its conversation can still be resumed.
         Write($"{id}: creating worktree on {branch} from {_config.BaseBranch}");
         await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
-        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct, buildCheck: true).ConfigureAwait(false) is { } failure)
         {
             await RemoveWorktreeIfPresentAsync(worktree).ConfigureAwait(false);
             await _git.DeleteBranchAsync(branch, ct).ConfigureAwait(false);
@@ -199,19 +200,35 @@ public sealed partial class AutopilotPipeline
         try
         {
             await _git.AddWorktreeAsync(worktree, branch, baseCommit, ct).ConfigureAwait(false);
-            foreach (var change in changes.Where(c => Allowed(c.Path)))
+            // ADR 0240: re-apply the task's own diff (merge base..kept head, allowed files only) on the current base. No whole
+            // file is taken from the kept branch, so what the base changed meanwhile in the same files stays.
+            var paths = changes
+                .SelectMany(c => c.OldPath is { Length: > 0 } old ? new[] { c.Path, old } : [c.Path])
+                .Where(Allowed).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+            if (paths.Count > 0)
             {
-                var args = change.Kind == Gate.FileChangeKind.Deleted
-                    ? new[] { "rm", "-q", "--ignore-unmatch", "--", change.Path }
-                    : ["checkout", start, "--", change.Path];
-                if (!(await GitClient.RunAsync(worktree, args, ct).ConfigureAwait(false)).Succeeded)
+                var patch = Path.Combine(Path.GetTempPath(), $"autopilot-rebuild-{Guid.NewGuid():N}.patch");
+                try
                 {
-                    throw new GitException($"git {args[0]} of {change.Path} failed while rebuilding {branch}");
-                }
+                    var made = await GitClient.RunAsync(worktree,
+                        ["--literal-pathspecs", "diff", "--binary", "--full-index", "--no-color", "--no-ext-diff", "-M", $"--output={patch}", mergeBase, start, "--", .. paths], ct).ConfigureAwait(false);
+                    if (!made.Succeeded)
+                    {
+                        throw new GitException($"git diff of the task's own changes failed while rebuilding {branch}: {made.Output}");
+                    }
 
-                if (change.Kind == Gate.FileChangeKind.Renamed && change.OldPath is { Length: > 0 } old && Allowed(old))
+                    if (new FileInfo(patch) is { Exists: true, Length: > 0 })
+                    {
+                        var applied = await GitClient.RunAsync(worktree, ["apply", "--3way", "--whitespace=nowarn", patch], ct).ConfigureAwait(false);
+                        if (!applied.Succeeded)
+                        {
+                            throw new GitException($"the task's own changes do not apply on {_config.BaseBranch}: {applied.Output.Trim()}");
+                        }
+                    }
+                }
+                finally
                 {
-                    await GitClient.RunAsync(worktree, ["rm", "-q", "--ignore-unmatch", "--", old], ct).ConfigureAwait(false);
+                    DeleteIfExists(patch);
                 }
             }
 
@@ -225,6 +242,8 @@ public sealed partial class AutopilotPipeline
             return null;
         }
 
+        // The guard before the review (ADR 0240) needs the old merge base and the kept head to know what the task's own diff touched.
+        await File.WriteAllTextAsync(Path.Combine(runFolder, RebuildOriginFileName), $"{mergeBase}\n{start}\n", ct).ConfigureAwait(false);
         var list = string.Join(", ", dropped);
         Write($"{id}: {kept} changed files outside the task's paths, so {_config.BaseBranch} is not merged into it: {branch} is rebuilt from {_config.BaseBranch} with only the changes to allowed files. Dropped: {list}. {kept} keeps the earlier work unchanged");
         if (await RunWorktreeSetupAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } setupFailure)
@@ -246,7 +265,65 @@ public sealed partial class AutopilotPipeline
 
     // commands.setup in the new worktree, before any agent turn, with the lockfile-keyed cache of the gate.
     // Null when it passed, was skipped or is not configured; else the failure message (an infrastructure error).
-    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    private async Task<string?> RunWorktreeSetupAsync(string id, string worktree, string runFolder, CancellationToken ct, bool buildCheck = false)
+    {
+        if (await RunSetupCommandAsync(id, worktree, runFolder, ct).ConfigureAwait(false) is { } failure)
+        {
+            return failure;
+        }
+
+        // Only a fresh worktree gets the build check; a continued or rebuilt one already had its build.
+        return buildCheck ? await CheckProjectsLoadAsync(id, worktree, runFolder, ct).ConfigureAwait(false) : null;
+    }
+
+    /// <summary>File in the run folder with the output of the build run once in the new worktree.</summary>
+    public const string WorktreeBuildOutputFileName = "worktree-build.txt";
+
+    // The build command once in the new worktree, before any agent turn (ADR 0216). Only a project-load error (MSB4025 and
+    // the like) stops the run: it says the worktree is broken, and no agent can fix that. Any other red build is the task's.
+    private async Task<string?> CheckProjectsLoadAsync(string id, string worktree, string runFolder, CancellationToken ct)
+    {
+        if (_config.Commands?.Build?.Trim() is not { Length: > 0 } command)
+        {
+            return null;
+        }
+
+        if (options.RunWorktreeBuild is null && options.RunSliceCommand is not null)
+        {
+            return null;
+        }
+
+        Write($"{id}: build of the new worktree: {command}");
+        var result = options.RunWorktreeBuild is { } run
+            ? await run(command, worktree, ct).ConfigureAwait(false)
+            : await RunCommandAsync(command, worktree, ct).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            return null;
+        }
+
+        var code = ProjectLoadErrors.Find(result.Output);
+        if (code is null)
+        {
+            Write($"{id}: the build of the new worktree is red, but with no project-load error; the implementer goes on");
+            return null;
+        }
+
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(runFolder, WorktreeBuildOutputFileName), result.Output, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The output file is only a record.
+        }
+
+        Write($"{id}: the build of the new worktree failed with {code} (output in {WorktreeBuildOutputFileName})");
+        var tail = result.Output.Length > 2000 ? result.Output[^2000..] : result.Output;
+        return $"{Evals.InfrastructureErrors.SetupFailedMarker}: the build command \"{command}\" failed in the new worktree with {code} (a project could not be loaded), so no agent was run. Output in {Path.Combine(runFolder, WorktreeBuildOutputFileName)}.\n{tail}".Trim();
+    }
+
+    private async Task<string?> RunSetupCommandAsync(string id, string worktree, string runFolder, CancellationToken ct)
     {
         var command = _config.Commands?.Setup;
         if (string.IsNullOrWhiteSpace(command))
@@ -313,6 +390,17 @@ public sealed partial class AutopilotPipeline
         return RunAgentAsync(item.Id, AgentRole.Implementer, worktree,
             PromptLibrary.ImplementerPrompt(item, triage, writable, _config.Commands, blockedPaths: BlockedPaths(), context: context,
                 conflicts: new PromptLibrary.MergeConflicts(_config.BaseBranch, conflicts) { ApprovedHead = approvedHead is null ? null : Short(approvedHead) }), writable, ct, Runs.AgentRunRoles.Conflicts, images: item.Images);
+    }
+
+    /// <summary>
+    /// One implementer run that resolves, in place, the conflicts of the base branch merged into the already published branch of a
+    /// task (ADR 0241). The merge stays open in <paramref name="worktree"/>; the caller commits it. True when the run succeeded.
+    /// </summary>
+    public async Task<bool> ResolvePublishedConflictsAsync(WorkItem item, string worktree, IReadOnlyList<string> conflicts, CancellationToken ct)
+    {
+        var triage = new TriageResult(TriageLabel.AgentReady, "Merge the base branch into the published branch of this task", [], RiskLevel.Low);
+        var result = await ResolveConflictsAsync(item, triage, worktree, conflicts, Prompts.ProjectContext.Empty, ct).ConfigureAwait(false);
+        return result.Succeeded;
     }
 
     // The build after a resolved conflict. Null when it passes, else the finding for the next implementer round: the work

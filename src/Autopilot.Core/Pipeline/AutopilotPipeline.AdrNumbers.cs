@@ -1,0 +1,37 @@
+using Autopilot.Core.Git;
+
+namespace Autopilot.Core.Pipeline;
+
+public sealed partial class AutopilotPipeline
+{
+    /// <summary>
+    /// Publish-time check of ADR numbers (#658): the records the draft adds get the next free number when the current
+    /// base, or another draft published in this pool run, already has theirs. The renumbering is its own commit on the
+    /// task branch. A failure is written to the log and never stops the publish.
+    /// </summary>
+    private async Task EnsureAdrNumbersFreeAsync(StepRun run, CancellationToken ct)
+    {
+        var id = run.Id;
+        try
+        {
+            var current = (await _git.ResolveBaseAsync(_config.BaseBranch, _config.Remote, ct).ConfigureAwait(false))?.Branch.Commit ?? run.BaseCommit;
+            var reserved = AdrNumberReservations.HeldByOthers(_git.RepositoryPath, id);
+            var (moved, held) = await AdrNumberRepair.EnsureFreeAsync(_git, run.Worktree, _config.Adr.Path, current, reserved, ct).ConfigureAwait(false);
+            foreach (var one in moved)
+            {
+                Write($"{id}: ADR number {one.OldNumber} is taken on {_config.BaseBranch} or by another draft; this task's record is now {one.To}");
+            }
+
+            if (moved.Count > 0)
+            {
+                run.HeadCommit = await _git.GetCommitAsync(run.Branch, ct).ConfigureAwait(false);
+            }
+
+            AdrNumberReservations.Hold(_git.RepositoryPath, id, held);
+        }
+        catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
+        {
+            Write($"{id}: the ADR numbers could not be checked before publishing: {ex.Message}");
+        }
+    }
+}

@@ -234,7 +234,8 @@ public sealed class InboxPageTests
     private const string ParkedApi = """
         export const calls = [];
         let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
-          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null }));
+          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null,
+          assertionChanges: id === '12' ? [{ file: 'tests/OldTests.cs', old: 'Assert.Equal(3, X);', new: 'Assert.Equal(4, X);' }] : undefined }));
         export const get = async url => {
           calls.push({ method: 'GET', url });
           if (url.includes('/inbox/answered')) return [];
@@ -320,6 +321,9 @@ public sealed class InboxPageTests
             const approval = find(row('10'), e => e.attrs['data-part'] === 'approval').map(text);
             const noApproval = find(row('11'), e => e.attrs['data-part'] === 'approval').length;
             const pipelineLink = find(row('10'), e => e.tag === 'a' && text(e) === 'Open in Pipeline').length;
+            const approve = id => find(row(id), e => e.attrs['data-action'] === 'approve-assertions').map(text);
+            const approveButtons = { held: approve('12'), none: approve('10') };
+            const changes = find(row('12'), e => e.attrs['data-part'] === 'assertion-changes').map(text);
             await act('10', 'retry-with-note').listeners.click();
             await flush();
             const withoutNote = api.calls.filter(c => c.method === 'POST').length;
@@ -334,7 +338,7 @@ public sealed class InboxPageTests
             const posts = api.calls.filter(c => c.method === 'POST');
             const left = rows().length;
             stop();
-            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, pipelineLink, withoutNote, posts, left }));
+            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, pipelineLink, approveButtons, changes, withoutNote, posts, left }));
             """, ParkedApi);
         if (r is not { } v) return;
         Assert.Equal(["Take it myself", "Retry with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
@@ -346,6 +350,9 @@ public sealed class InboxPageTests
         Assert.Equal(["Approval: code: 1 person needed. A person still merges."], v.GetProperty("approval").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, v.GetProperty("noApproval").GetInt32());
         Assert.Equal(1, v.GetProperty("pipelineLink").GetInt32());
+        Assert.Equal(["Approve these assertion changes"], v.GetProperty("approveButtons").GetProperty("held").EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(v.GetProperty("approveButtons").GetProperty("none").EnumerateArray());
+        Assert.Contains("tests/OldTests.cs", Assert.Single(v.GetProperty("changes").EnumerateArray()).GetString(), StringComparison.Ordinal);
         Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
         var posts = v.GetProperty("posts").EnumerateArray().ToList();
         Assert.Equal(
@@ -1011,5 +1018,73 @@ public sealed class InboxPageTests
         var post = Assert.Single(v.EnumerateArray());
         Assert.Equal("/projects/k/tasks/297/answer", post.GetProperty("url").GetString());
         Assert.Equal("Option A: Split into three", post.GetProperty("body").GetProperty("text").GetString());
+    }
+
+    private const string TrackerAnswerApi = """
+        export const calls = [];
+        let items = [{ kind: 'question', id: '60', title: 'Tracker task', createdAt: '2026-12-01T10:00:00Z', parkReason: null,
+          question: { id: '60', title: 'Tracker task', question: 'Where does it go?', stale: false, canAnswer: false, trackerAnswer: true, trackerPost: true,
+            trackerUrl: 'https://tracker.example/items/60', options: ['Header menu', 'Footer'], recommended: 0, inPool: false } }];
+        export const get = async url => {
+          calls.push({ method: 'GET', url });
+          if (url.includes('/inbox/answered')) return [];
+          if (url.endsWith('/inbox')) return items;
+          return {};
+        };
+        export const post = async (url, body) => {
+          calls.push({ method: 'POST', url, body });
+          if (url.endsWith('/answer-and-continue')) items = [];
+          return { inPool: true, note: null };
+        };
+        export const put = async () => ({});
+        """;
+
+    [Fact]
+    public void A_tracker_question_can_be_answered_in_the_Inbox_and_posts_to_the_tracker_only_when_the_box_is_ticked()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const open = () => rows().find(e => has(e, 'open'));
+            const out = { tracker: find(open(), e => e.attrs['data-part'] === 'tracker-reason').length };
+            const box = find(open(), e => e.attrs['data-action'] === 'post-to-tracker')[0];
+            out.boxes = find(open(), e => e.attrs['data-action'] === 'post-to-tracker').length;
+            out.boxOn = !!box.attrs.checked;
+            out.command = find(open(), e => e.tag === 'code').map(text);
+            out.onlySave = find(open(), e => e.attrs['data-action'] === 'save-only').length;
+            find(open(), e => e.attrs['data-option'] === 'B')[0].listeners.click();
+            await find(open(), e => e.attrs['data-action'] === 'save-continue')[0].listeners.click(); await flush();
+            out.posts = api.calls.filter(c => c.method === 'POST');
+            out.left = rows().length;
+            stop();
+            console.log(JSON.stringify(out));
+            """, TrackerAnswerApi);
+        if (r is not { } v) return;
+        Assert.Equal(0, v.GetProperty("tracker").GetInt32());
+        Assert.Equal(1, v.GetProperty("boxes").GetInt32());
+        Assert.False(v.GetProperty("boxOn").GetBoolean());
+        Assert.Equal(["autopilot task answer 60 --option N"], v.GetProperty("command").EnumerateArray().Select(x => x.GetString()));
+        Assert.Equal(0, v.GetProperty("onlySave").GetInt32());
+        var post = Assert.Single(v.GetProperty("posts").EnumerateArray());
+        Assert.Equal("/projects/k/tasks/60/answer-and-continue", post.GetProperty("url").GetString());
+        Assert.Equal("Option B: Footer", post.GetProperty("body").GetProperty("text").GetString());
+        Assert.False(post.GetProperty("body").TryGetProperty("postToTracker", out _));
+        Assert.Equal(0, v.GetProperty("left").GetInt32());
+    }
+
+    [Fact]
+    public void Ticking_the_post_box_sends_postToTracker_with_the_answer()
+    {
+        var r = PipelineLiveStepsTests.RunNode(Setup + """
+            const open = () => rows().find(e => has(e, 'open'));
+            await find(open(), e => e.attrs['data-action'] === 'post-to-tracker')[0].listeners.change({ target: { checked: true } });
+            find(open(), e => e.attrs['data-option'] === 'A')[0].listeners.click();
+            await find(open(), e => e.attrs['data-action'] === 'save-continue')[0].listeners.click(); await flush();
+            const posts = api.calls.filter(c => c.method === 'POST');
+            stop();
+            console.log(JSON.stringify(posts));
+            """, TrackerAnswerApi);
+        if (r is not { } v) return;
+        var body = Assert.Single(v.EnumerateArray()).GetProperty("body");
+        Assert.True(body.GetProperty("postToTracker").GetBoolean());
+        Assert.Equal("Option A: Header menu", body.GetProperty("text").GetString());
     }
 }

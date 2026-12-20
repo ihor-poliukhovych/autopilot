@@ -7,8 +7,6 @@ public sealed class AdrStructureTests
     private static readonly string[] RequiredHeadings =
         ["Status", "Date", "Context", "Decision", "Consequences", "Alternatives considered"];
 
-    private static readonly string[] IndexColumns = ["Number", "Title", "Status", "Date"];
-
     private static readonly Regex AdrFileName = new(@"^(\d{4})-.+\.md$", RegexOptions.CultureInvariant);
     private static readonly Regex TitleLine = new(@"^#\s+(\d{4})\.\s+\S", RegexOptions.CultureInvariant);
 
@@ -24,7 +22,7 @@ public sealed class AdrStructureTests
     {
         { 1, "A tool, not a demo", "accepted", "Not recorded" },
         { 2, "Written from scratch", "accepted", "Not recorded" },
-        { 3, "Agent runs through Claude Code on a subscription", "accepted", "Not recorded" },
+        { 3, "Agent runs through Claude Code on a subscription", "superseded by 0195", "Not recorded" },
         { 4, "Local tasks by default, integrations as modules", "accepted", "Not recorded" },
         { 5, "Project settings live in the project, out of the agent's reach", "accepted", "Not recorded" },
         { 6, "Secrets", "accepted", "Not recorded" },
@@ -100,11 +98,10 @@ public sealed class AdrStructureTests
             Assert.Contains(phrase, decision, StringComparison.OrdinalIgnoreCase);
         }
 
-        var readme = File.ReadAllLines(Path.Combine(AdrFolder(), "README.md"));
-        var row = Assert.Single(readme, l => l.Contains("(0012-", StringComparison.Ordinal));
-        var cells = Cells(row);
-        Assert.Equal("proposed", cells[2]);
-        Assert.Equal(Section(lines, "Date"), cells[3]);
+        var title = Assert.Single(lines, l => l.StartsWith("# 0012.", StringComparison.Ordinal));
+        Assert.Equal(lines[0], title);
+        Assert.Equal("proposed", Section(lines, "Status"));
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2}$", Section(lines, "Date"));
     }
 
     [Fact]
@@ -126,53 +123,43 @@ public sealed class AdrStructureTests
     }
 
     [Fact]
-    public void Readme_index_has_number_title_status_date_columns()
+    public void Readme_has_no_index_table_header()
     {
         var readme = File.ReadAllLines(Path.Combine(AdrFolder(), "README.md"));
-        var header = readme.FirstOrDefault(l => l.TrimStart().StartsWith("| Number", StringComparison.Ordinal));
 
-        Assert.NotNull(header);
-        Assert.Equal(IndexColumns, Cells(header));
+        Assert.DoesNotContain(readme, l => l.TrimStart().StartsWith("| Number", StringComparison.Ordinal));
+        Assert.DoesNotContain(readme, l => l.TrimStart().StartsWith("|--", StringComparison.Ordinal));
+        Assert.DoesNotContain(readme, l => l.Trim() == "## Index");
     }
 
     [Fact]
-    public void Readme_index_lists_every_adr_file_and_no_missing_file()
+    public void Readme_has_no_index_rows_or_links_to_record_files()
+    {
+        var readme = File.ReadAllText(Path.Combine(AdrFolder(), "README.md"));
+
+        Assert.DoesNotContain("| [", readme, StringComparison.Ordinal);
+        Assert.DoesNotMatch(@"\(\d{4}-", readme);
+        Assert.Contains("Numbers of records converted from `DECISIONS.md`", readme, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_adr_file_has_a_valid_title_status_and_date_read_from_the_file()
     {
         var folder = AdrFolder();
-        var onDisk = Directory.GetFiles(folder, "*.md")
-            .Select(Path.GetFileName)
-            .OfType<string>()
-            .Where(n => AdrFileName.IsMatch(n))
+        var files = Directory.GetFiles(folder, "*.md")
+            .Where(f => AdrFileName.IsMatch(Path.GetFileName(f)))
             .Order(StringComparer.Ordinal)
             .ToList();
-        var linked = File.ReadAllLines(Path.Combine(folder, "README.md"))
-            .Where(l => l.TrimStart().StartsWith("| [", StringComparison.Ordinal))
-            .Select(l => Regex.Match(Cells(l)[0], @"^\[(\d{4})\]\(([^)]+)\)$", RegexOptions.CultureInvariant))
-            .ToList();
 
-        Assert.All(linked, m => Assert.True(m.Success, "index row without a '[NNNN](file)' link"));
-        var rows = linked.Select(m => m.Groups[2].Value).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(onDisk, rows);
-        Assert.All(linked, m => Assert.StartsWith(m.Groups[1].Value + "-", m.Groups[2].Value, StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public void Readme_index_row_matches_title_status_and_date_of_its_file()
-    {
-        var folder = AdrFolder();
-        var rows = File.ReadAllLines(Path.Combine(folder, "README.md"))
-            .Where(l => l.TrimStart().StartsWith("| [", StringComparison.Ordinal))
-            .Select(Cells)
-            .ToList();
-
-        foreach (var cells in rows)
+        Assert.NotEmpty(files);
+        foreach (var file in files)
         {
-            var file = Regex.Match(cells[0], @"\(([^)]+)\)").Groups[1].Value;
-            var lines = File.ReadAllLines(Path.Combine(folder, file));
+            var lines = File.ReadAllLines(file);
+            var prefix = AdrFileName.Match(Path.GetFileName(file)).Groups[1].Value;
 
-            Assert.Equal(lines[0][(lines[0].IndexOf(". ", StringComparison.Ordinal) + 2)..], cells[1]);
-            Assert.Equal(Section(lines, "Status"), cells[2]);
-            Assert.Equal(Section(lines, "Date"), cells[3]);
+            Assert.Matches($@"^# {prefix}\. \S", lines[0]);
+            Assert.Matches(@"^(proposed|accepted|superseded by \d{4})", Section(lines, "Status"));
+            Assert.Matches(@"^(Not recorded|\d{4}-\d{2}-\d{2})$", Section(lines, "Date"));
         }
     }
 
@@ -311,9 +298,6 @@ public sealed class AdrStructureTests
         return string.Join("\n", lines.Skip(start + 1).TakeWhile(l => !l.StartsWith("## ", StringComparison.Ordinal)))
             .Trim();
     }
-
-    private static List<string> Cells(string row) =>
-        row.Trim().Trim('|').Split('|').Select(c => c.Trim()).ToList();
 
     private static string Adr(int number) =>
         $"# {number:D4}. Decision\n\n" +

@@ -11,7 +11,10 @@ public sealed record UpdateInfo(string Head, int? Behind, IReadOnlyList<CommitLi
     /// <summary>The installed commit this finding was compared with. It says nothing about any other build.</summary>
     public string? From { get; init; }
 
-    public string HeadShort => Head.Length > 7 ? Head[..7] : Head;
+    /// <summary>True when this is a release on the package feed (<see cref="Head"/> is its version), not a commit of main.</summary>
+    public bool IsRelease { get; init; }
+
+    public string HeadShort => IsRelease || Head.Length <= 7 ? Head : Head[..7];
 }
 
 public enum UpdateOutcome

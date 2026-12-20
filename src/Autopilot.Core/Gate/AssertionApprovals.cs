@@ -1,0 +1,166 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Autopilot.Core.Gate;
+
+/// <summary>One changed assertion of an existing test file: the line the base had and the line the change has instead (ADR 0203).</summary>
+public sealed record AssertionChange(string File, string Old, string New);
+
+/// <summary>The assertion changes a gate run held for a person (pending) or a person approved, for one task and one head commit.</summary>
+public sealed record AssertionApprovalEntry(string TaskId, string Head, IReadOnlyList<AssertionChange> Changes, DateTimeOffset At);
+
+/// <summary>The content of <c>assertion-approvals.json</c>.</summary>
+public sealed record AssertionApprovalData(List<AssertionApprovalEntry> Pending, List<AssertionApprovalEntry> Approved);
+
+/// <summary>
+/// The assertion changes of existing tests that the gate holds for a person instead of rejecting (ADR 0203), kept in
+/// <c>assertion-approvals.json</c> in the project folder of the workspace. A hold is the list the person sees in the Inbox;
+/// approving it records exactly that list for the task and the head commit that was gated.
+/// </summary>
+public sealed class AssertionApprovalStore(string folder)
+{
+    public const string FileName = "assertion-approvals.json";
+
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly Lock Gate = new();
+
+    private string PathOfFile => Path.Combine(folder, FileName);
+
+    /// <summary>Keeps the changes a gate run holds for the task; an earlier hold of the same task is replaced.</summary>
+    public void Hold(string taskId, string head, IReadOnlyList<AssertionChange> changes, DateTimeOffset at)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        ArgumentNullException.ThrowIfNull(changes);
+        lock (Gate)
+        {
+            var data = Read();
+            data.Pending.RemoveAll(e => e.TaskId == taskId);
+            data.Pending.Add(new AssertionApprovalEntry(taskId, head, changes, at));
+            Write(data);
+        }
+    }
+
+    /// <summary>The hold of the task, or null.</summary>
+    public AssertionApprovalEntry? Pending(string taskId)
+    {
+        lock (Gate)
+        {
+            return Read().Pending.FirstOrDefault(e => e.TaskId == taskId);
+        }
+    }
+
+    /// <summary>
+    /// Approves the changes the task is held for: they are recorded with the head commit that was gated, and the hold ends.
+    /// False, and nothing changes, when the task has no hold.
+    /// </summary>
+    public bool Approve(string taskId, DateTimeOffset at)
+    {
+        lock (Gate)
+        {
+            var data = Read();
+            if (data.Pending.FirstOrDefault(e => e.TaskId == taskId) is not { } held)
+            {
+                return false;
+            }
+
+            data.Pending.Remove(held);
+            data.Approved.Add(held with { At = at });
+            Write(data);
+            return true;
+        }
+    }
+
+    /// <summary>Drops the hold of a task that no longer waits (closed, or its gate passed).</summary>
+    public void Clear(string taskId)
+    {
+        lock (Gate)
+        {
+            var data = Read();
+            if (data.Pending.RemoveAll(e => e.TaskId == taskId) > 0)
+            {
+                Write(data);
+            }
+        }
+    }
+
+    /// <summary>The changes of the task a person approved (every head commit).</summary>
+    public IReadOnlyList<AssertionChange> ApprovedChanges(string taskId)
+    {
+        lock (Gate)
+        {
+            return [.. Read().Approved.Where(e => e.TaskId == taskId).SelectMany(e => e.Changes)];
+        }
+    }
+
+    private AssertionApprovalData Read()
+    {
+        try
+        {
+            var read = File.Exists(PathOfFile) ? JsonSerializer.Deserialize<AssertionApprovalData>(File.ReadAllText(PathOfFile), Options) : null;
+            return new AssertionApprovalData(read?.Pending ?? [], read?.Approved ?? []);
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            return new AssertionApprovalData([], []);
+        }
+    }
+
+    private void Write(AssertionApprovalData data)
+    {
+        Directory.CreateDirectory(folder);
+        var temp = PathOfFile + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
+        File.Move(temp, PathOfFile, overwrite: true);
+    }
+}
+
+/// <summary>What approves a changed assertion of an existing test (ADR 0203): a line in the task text, or a person's approval of the held change.</summary>
+public static partial class AssertionApprovals
+{
+    /// <summary>The line in a task text that approves assertion changes up front: <c>Allowed assertion changes: path/to/TestFile.cs, other/File.cs</c>.</summary>
+    public const string TaskLine = "Allowed assertion changes:";
+
+    [GeneratedRegex(@"^\s*(?:[-*]\s*)?Allowed assertion changes\s*:\s*(?<paths>.+?)\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant)]
+    private static partial Regex AllowedLine();
+
+    /// <summary>
+    /// The test file paths the task text approves changes in: each <c>Allowed assertion changes:</c> line gives paths split at
+    /// commas or semicolons, with '/' or '\', and optional backticks. A path is the whole repository-relative path, never a pattern.
+    /// </summary>
+    public static IReadOnlyList<string> PreApprovedPaths(string? body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return [];
+        }
+
+        return [.. AllowedLine().Matches(body)
+            .SelectMany(m => m.Groups["paths"].Value.Split([',', ';'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            .Select(p => p.Trim('`', ' ', '"', '\'').Replace('\\', '/').TrimStart('/'))
+            .Where(p => p.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>The changes that nothing approves: not the task text for their file, and not an earlier approval of the very same change.</summary>
+    public static IReadOnlyList<AssertionChange> Unapproved(IReadOnlyList<AssertionChange> changes, string taskId, string? taskBody, AssertionApprovalStore? store)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var allowed = PreApprovedPaths(taskBody);
+        var approved = store?.ApprovedChanges(taskId) ?? [];
+        return [.. changes.Where(c =>
+            !allowed.Contains(c.File.Replace('\\', '/').TrimStart('/'), StringComparer.OrdinalIgnoreCase) && !approved.Contains(c))];
+    }
+
+    /// <summary>The text a held task is parked with: each changed assertion with its file, the old line and the new line.</summary>
+    public static string HoldReason(IReadOnlyList<AssertionChange> changes)
+    {
+        var text = new StringBuilder("The gate passed everything else, but the change edits existing assertions. A person approves these assertion changes, or sends the task back:");
+        foreach (var change in changes)
+        {
+            text.Append("\n- ").Append(change.File).Append(": `").Append(change.Old).Append("` -> `").Append(change.New).Append('`');
+        }
+
+        return text.ToString();
+    }
+}

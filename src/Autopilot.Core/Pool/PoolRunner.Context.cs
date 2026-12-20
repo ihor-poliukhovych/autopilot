@@ -60,6 +60,8 @@ public sealed partial class PoolRunner
         private IReadOnlyList<string> recovered = null!;
         private Heartbeat beat = null!;
         private PoolSelfCheck? selfCheck;
+        private DateTimeOffset nextConflictCheckAt;
+        private DateTimeOffset nextMergedCheckAt;
         private DateTimeOffset? deadline;
         private Dictionary<string, PoolTaskInfo> infos = null!;
         private List<string> pending = null!;
@@ -71,6 +73,8 @@ public sealed partial class PoolRunner
         private HashSet<string> forPerson = null!;
         private Dictionary<string, string> parkedBehind = null!;
         private HashSet<string> rootWaits = null!;
+        private HashSet<string> mergeWaits = null!;
+        private Dictionary<string, string> unmergedBranches = null!;
         private bool recheckedForWaits;
         private int tried;
         private Dictionary<string, string> lastWait = null!;
@@ -118,7 +122,7 @@ public sealed partial class PoolRunner
         {
             try
             {
-                // ADR 0187: every agent and gate process of this run starts inside one containment. It is made current before
+                // ADR 0190: every agent and gate process of this run starts inside one containment. It is made current before
                 // SetupAsync, so the look-ahead triage started there and every task started later see the same one.
                 if (_options.ContainmentFolder is not null || _options.ContainmentBackend is not null)
                 {
@@ -139,6 +143,7 @@ public sealed partial class PoolRunner
             {
                 // Stop, pause now, an error or the normal end: nothing this run started stays alive.
                 containment?.Dispose();
+                Process.ProcessContainment.Use(null);
                 // What were `using` locals of the one big method, disposed in the reverse order of their declaration.
                 aheadCts?.Dispose();
                 stopNow?.Dispose();
@@ -219,6 +224,11 @@ public sealed partial class PoolRunner
 
             Record(PoolRunEvent.Enqueue);
             Record(PoolRunEvent.Start, null, _options.Release); // task 804: the release this run covers
+            if (_options.StartedBy is { Length: > 0 } startedBy)
+            {
+                Record(PoolRunEvent.AutoStart, null, startedBy); // ADR 0204
+            }
+
             await DropGoneParkedAsync(ct).ConfigureAwait(false);
             var queue = (await DropGoneAsync(pool.List().Select(e => e.WorkItemId).ToList(), ct).ConfigureAwait(false)).ToList();
             foreach (var queuedId in queue)
@@ -329,6 +339,8 @@ public sealed partial class PoolRunner
             parkedBehind = new Dictionary<string, string>(StringComparer.Ordinal);
             // The tasks that wait for a root the re-check may still put back, and whether a re-check was started for them.
             rootWaits = new HashSet<string>(StringComparer.Ordinal);
+            mergeWaits = new HashSet<string>(StringComparer.Ordinal);
+            unmergedBranches = new Dictionary<string, string>(StringComparer.Ordinal);
             recheckedForWaits = false;
             tried = 0;
             lastWait = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -573,6 +585,62 @@ public sealed partial class PoolRunner
                     events.Append(runId, runEvent, clock.GetUtcNow(), taskId, detail);
                 }
             }
+        }
+
+        async Task ConflictCheckAsync()
+        {
+            if (_options.ConflictCheck is not { } check || clock.GetUtcNow() < nextConflictCheckAt)
+            {
+                return;
+            }
+
+            nextConflictCheckAt = clock.GetUtcNow() + _options.ConflictCheckInterval;
+            try
+            {
+                await check(runId, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Putting a conflicting task back is a courtesy: a gh or database error must not stop the run.
+            }
+        }
+
+        /// <summary>Closes queued tasks whose pull request is merged. True when the given task was closed.</summary>
+        async Task<bool> MergedCheckAsync(IReadOnlyCollection<string> ids, bool autoMergeOnly)
+        {
+            if (_options.MergedCheck is not { } check || ids.Count == 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                var closed = await check(ids, autoMergeOnly, ct).ConfigureAwait(false);
+                foreach (var id in closed)
+                {
+                    state?.ClearSlot(id);
+                    lastWait.Remove(id);
+                }
+
+                return closed.Count > 0;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Closing a merged task early is a courtesy: a gh or database error must not stop the run.
+                return false;
+            }
+        }
+
+        async Task MergedTurnCheckAsync()
+        {
+            if (_options.MergedCheck is null || clock.GetUtcNow() < nextMergedCheckAt)
+            {
+                return;
+            }
+
+            nextMergedCheckAt = clock.GetUtcNow() + _options.MergedCheckInterval;
+            var ids = pool.List().Select(e => e.WorkItemId).Where(id => !running.Values.Any(r => r.Id == id)).ToList();
+            await MergedCheckAsync(ids, autoMergeOnly: true).ConfigureAwait(false);
         }
 
         async Task ReleaseCheckAsync()

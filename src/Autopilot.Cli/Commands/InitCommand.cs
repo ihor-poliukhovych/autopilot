@@ -293,6 +293,8 @@ public static class InitCommand
         - `passEnvironment`: extra environment variable names passed to Claude Code and to build and test
           commands. Everything else is removed except a short built-in list (PATH, TEMP, the user folders,
           `DOTNET_*`, `NUGET_*`, `MSBUILD*`, ...). `ANTHROPIC_*` and `AUTOPILOT_*` are never passed.
+        - `secretFilesReadable`: globs of secret files the agent may read anyway. By default it cannot read `.env`, `.env.*`
+          (but `.env.example`) or `appsettings.*.json` (but `appsettings.json`) in the worktree.
         - `commands.test`: when it starts with `dotnet test`, the gate adds a TRX logger and counts tests
           from the TRX files. With any other test command the gate reads a JUnit XML or Jest/Vitest JSON report
           from the checkout (`gate.testReport`: `kind` auto, trx, junit, jest-json or vitest-json, and a `path` glob such as `**/jest-results.json`; every matching file the run wrote or changed is summed, so an Nx workspace with one report per project is counted whole).

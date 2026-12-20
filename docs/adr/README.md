@@ -20,7 +20,9 @@ decision: why we made it, what we chose, and what it costs.
 - An ADR is never edited after it is accepted, except for its status.
 - To change a decision, write a new ADR that supersedes the old one. Then set the
   old ADR's status to `superseded by NNNN`, where NNNN is the new ADR's number.
-- Add every ADR to the index below.
+- The list of records is not kept by hand. It comes from the files in this folder: list the folder, or open the
+  Decisions page of the UI, which reads the title, status and date of each file. Do not add a row for a new ADR
+  anywhere in this file (ADR 0234).
 
 The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these rules.
 

@@ -79,6 +79,31 @@ public sealed partial class PoolRunner
             }
         }
 
+        // The reason a rejected task is left for a person: the text of its REJECTED.md before the first section ("## ..."),
+        // else the result's message. The run folder is the result's location.
+        static string RejectedReason(ImplementResult result)
+        {
+            try
+            {
+                var path = result.Location is { Length: > 0 } folder ? Path.Combine(folder, "REJECTED.md") : null;
+                if (path is not null && File.Exists(path))
+                {
+                    var lines = File.ReadAllLines(path).Skip(1).TakeWhile(l => !l.StartsWith("## ", StringComparison.Ordinal));
+                    var text = string.Join('\n', lines).Trim();
+                    if (text.Length > 0)
+                    {
+                        return text.Length <= 1500 ? text : text[..1500].TrimEnd() + "…";
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                // The message below says enough.
+            }
+
+            return result.Message;
+        }
+
         bool MergedSince(string id, DateTimeOffset since) =>
             (mergedAt.TryGetValue(id, out var at) && at > since)
             || (_options.Events?.MergesAndParks().Any(e => e.Event == PoolRunEvent.TaskMerged && e.TaskId == id && e.At > since) ?? false);
@@ -139,6 +164,15 @@ public sealed partial class PoolRunner
                         case BucketDone:
                             done.Add(outcome.Result!);
                             mergedAt[doneId] = clock.GetUtcNow();
+                            if (outcome.Unmerged)
+                            {
+                                unmergedBranches[doneId] = outcome.Result!.BranchName!;
+                            }
+                            else
+                            {
+                                unmergedBranches.Remove(doneId);
+                            }
+
                             // The event says where the merge went ("Merged into <branch> as <sha>"): the Tasks page shows the task as Merged from it.
                             Record(PoolRunEvent.TaskMerged, doneId, outcome.Message);
                             await ReleaseCheckAsync().ConfigureAwait(false);
@@ -164,6 +198,8 @@ public sealed partial class PoolRunner
                             break;
                         default:
                             rejected.Add(outcome.Result!);
+                            // Task 1133: a row in the store is what the Inbox and `pool parked` list; before, a rejected task showed nowhere.
+                            state?.Park(doneId, null, RejectedReason(outcome.Result!), clock.GetUtcNow(), ParkCode.Rejected);
                             failedIds.Add(doneId);
                             forPerson.Add(doneId);
                             break;

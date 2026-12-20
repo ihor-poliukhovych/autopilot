@@ -349,7 +349,9 @@ public sealed class TaskBudgetTests : IDisposable
         using (var connection = _workspace.Open())
         {
             using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE pool_task_waits (project_key TEXT NOT NULL, work_item_id TEXT NOT NULL, started_at TEXT NOT NULL, seconds INTEGER NOT NULL);"
+            // The table as an older build made it, in a workspace from before migration 039 (no "kind" column); the open adds the column.
+            command.CommandText = "DROP TABLE pool_task_waits; DELETE FROM schema_version WHERE version > 38;"
+                + "CREATE TABLE pool_task_waits (project_key TEXT NOT NULL, work_item_id TEXT NOT NULL, started_at TEXT NOT NULL, seconds INTEGER NOT NULL);"
                 + "INSERT INTO pool_task_waits VALUES ('demo', '11', '2026-12-05T08:00:00.0000000+00:00', 60);";
             command.ExecuteNonQuery();
         }

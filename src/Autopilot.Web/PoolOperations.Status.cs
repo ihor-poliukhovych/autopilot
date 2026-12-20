@@ -54,6 +54,7 @@ public sealed partial class PoolOperations
         var allSlots = state.Slots();
         var leftOver = alive ? 0 : allSlots.Count(s => s.State is "running" or "interrupted");
         var slotList = allSlots.Where(s => alive || s.State != "running").ToList();
+        var runViews = TaskOperations.RunViews(scope, allSlots.Select(s => s.WorkItemId));
         var currentPause = await PoolRestarts.MarkAsync(scope, state.CurrentPause(), ct).ConfigureAwait(false);
         var personPause = PersonPauseStatus(currentPause, slotList);
         var now = DateTimeOffset.UtcNow;
@@ -94,7 +95,7 @@ public sealed partial class PoolOperations
         });
         return new PoolStatusView(
             SettingsView(scope, pool),
-            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince, PoolSlotText.Describe(s, now)))],
+            [.. slotList.Select(s => new PoolSlotView(s.WorkItemId, titles.GetValueOrDefault(s.WorkItemId, s.WorkItemId), s.State, s.State == "waiting" && currentPause is not null && !KeepsOwnWait(s.Detail) ? PoolWaiting.PauseText(currentPause) : s.Detail, s.Since, s.Stage, s.Attempt, s.StageSince, PoolSlotText.Describe(s, now), RunText(runViews, s.WorkItemId)))],
             currentPause,
             parked,
             state.Decisions(50),
@@ -111,13 +112,18 @@ public sealed partial class PoolOperations
             Progress = new PoolRunProgressView(snapshot.Progress.Done, snapshot.Progress.Total, snapshot.Progress.Parked),
             Timeline = [.. runEvents.Select(e => new PoolTimelineEntryView(e.At, e.Event.ToString(), e.Event == PoolRunEvent.TaskSignal ? TaskSignal.Parse(e)?.Line ?? e.Detail : e.Detail) { TaskId = e.TaskId })],
             Queue = queue,
+            Plan = string.Equals(pool.Overlap, Autopilot.Core.Config.PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase) ? state.Plan() : null,
             AgentRunsToday = state.AgentRunsInLastDay(DateTimeOffset.UtcNow),
             MergedTaskIds = integration.Branch is null ? events.MergedTaskIds() : [],
             Finished = PoolFinishedView.From(runEvents, slotList.Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal), titles, now),
             Release = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.Start)?.Detail,
+            StartedBy = runEvents.FirstOrDefault(e => e.Event == PoolRunEvent.AutoStart)?.Detail,
             ReleaseIntegrations = releases,
             Warning = RunWarning(runEvents),
             IntegrationRemote = remoteState is { InSync: false } ? remoteState.Message : null,
+            Publisher = PoolPublisherView.For(view.Config, scope.Runs.LastRuns().Values,
+                integration.Merges.Concat(releases.SelectMany(r => r.Integration.Merges)).Select(m => m.WorkItemId).ToHashSet(StringComparer.Ordinal), titles),
+            AutoMerge = PoolAutoMergeView.For(new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)), titles),
             SelfCheck = SelfCheckView(pool, state.AutopilotMode(), events, DateTimeOffset.UtcNow, alive, start, idle: !alive && queue.Count == 0),
             TaskSignals = TaskSignalViews(events, DateTimeOffset.UtcNow),
             InboxSignals = TaskOperations.SignalItems(scope, entries, DateTimeOffset.UtcNow).Count,
@@ -129,6 +135,10 @@ public sealed partial class PoolOperations
             NoRunLine = alive ? null : NoRunLineOf(left, parked, scope),
         };
     }
+
+    /// <summary>The state of the task's current run as the pages say it: a run that has not ended and has no live worker reads "Stopped".</summary>
+    private static string? RunText(IReadOnlyDictionary<string, Autopilot.Core.Runs.TaskRunView> runs, string id) =>
+        runs.TryGetValue(id, out var run) ? run.Shown.ToString() : null;
 
     // Task 663: a depends-on or decision-limit wait holds after the pool resumes, so a pause does not replace it.
     private static bool KeepsOwnWait(string? detail) =>
@@ -425,18 +435,32 @@ public sealed partial class PoolOperations
 
     public bool Unpark(ProjectScope scope, string id)
     {
-        var removed = new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
-        if (removed)
+        var result = PoolUnpark.Run(scope.Workspace, scope.Project.Key, id);
+        if (result.WasParked && !result.Unparked && result.Blocked.Count > 0)
         {
-            scope.Pool.Add(id);
+            throw new Autopilot.Core.Workspace.WorkspaceException(result.Message(id));
         }
 
-        return removed;
+        return result.Unparked;
     }
 
     /// <summary>Retry with a note: the note is a comment, the task gets fresh retries and goes back in the pool (D-069).</summary>
     public bool RetryParked(ProjectScope scope, string id, string? note, bool byMaster = false, string? reason = null) =>
         End(scope, id, (tasks, state, number) => ParkedEndings.RetryWithNote(tasks, state, scope.Pool, number, note ?? string.Empty, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));
+
+    /// <summary>Approves the changed assertions of existing tests the gate held the task for; the task goes back to the gate (ADR 0203).</summary>
+    public bool ApproveAssertionChanges(ProjectScope scope, string id) =>
+        End(scope, id, (tasks, state, number) =>
+        {
+            try
+            {
+                ParkedEndings.ApproveAssertionChanges(tasks, state, scope.Pool, new Autopilot.Core.Gate.AssertionApprovalStore(scope.Workspace.ProjectFolder(scope.Project.Key)), number, LocalTaskService.DefaultAuthor(), DateTimeOffset.UtcNow);
+            }
+            catch (InvalidOperationException ex)
+            {
+                throw new ConflictException(ex.Message);
+            }
+        });
 
     /// <summary>Closes a parked task: as done, or as not needed. The card leaves the Inbox.</summary>
     public bool CloseParked(ProjectScope scope, string id, bool done, bool byMaster = false, string? reason = null) =>

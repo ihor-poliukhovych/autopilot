@@ -16,22 +16,38 @@ public sealed partial class TaskOperations
     /// Saves the answer, puts the task in the pool and starts its triage again. When another triage is running the
     /// answer and the pool entry are still kept and <see cref="AnswerContinueView.Note"/> says to triage it next.
     /// </summary>
-    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null)
+    public async Task<AnswerContinueView> AnswerAndContinueAsync(ProjectScope scope, int number, string answer, CancellationToken ct, int? option = null, bool postToTracker = false)
     {
+        if (TrackerCopies(scope) is { } copies)
+        {
+            return await AnswerTrackerAsync(scope, copies, number, answer, postToTracker, ct).ConfigureAwait(false);
+        }
+
+        // The option and its follow-up title are worked out before anything is recorded, so a failure leaves no half-applied answer.
+        (string Text, string Action, string? Project)? chosen = option is { } picked
+            ? await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false)
+            : null;
+        var followUpTitle = chosen is { } c && c.Action == OptionAction.CloseAndFollowUp ? FollowUpTitle(c.Text) : null;
+        if (followUpTitle is { Length: 0 })
+        {
+            throw new ArgumentException("The option text is empty, so it cannot become a follow-up title.");
+        }
+
         Answer(scope, number, answer);
         var id = number.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // A person puts the task back: an old park goes, and what the re-check remembered about it goes with it.
         new PoolStateStore(scope.Workspace, scope.Project.Key).Unpark(id);
-        if (option is { } picked && await PickedActionAsync(scope, number, picked, ct).ConfigureAwait(false) is { } chosen && OptionAction.Ends(chosen.Action))
+        if (chosen is { } ended && OptionAction.Ends(ended.Action))
         {
+            var chosenText = ended;
             // The option ends the task (D-069): close it, take it out of the pool and do not triage it again.
             var tasks = Local(scope);
-            if (chosen.Action == OptionAction.CloseAndFollowUp)
+            if (chosenText.Action == OptionAction.CloseAndFollowUp)
             {
                 // An option that names a related project proposes the task for that project; otherwise it is a task for a person here.
-                if (!TryAddRelatedFollowUp(scope, number, chosen.Text, chosen.Project))
+                if (!TryAddRelatedFollowUp(scope, number, chosenText.Text, followUpTitle!, chosenText.Project))
                 {
-                    tasks.Add(chosen.Text, $"Follow-up of task #{number}: {chosen.Text}", [OptionAction.PersonLabel], Author());
+                    tasks.Add(followUpTitle!, $"Follow-up of task #{number}: {chosenText.Text}", [OptionAction.PersonLabel], Author());
                 }
             }
 
@@ -52,7 +68,7 @@ public sealed partial class TaskOperations
     /// Creates the follow-up as a task of the related project <paramref name="project"/> (a line names the original task).
     /// False when the option names no project, the project is not in this project's <c>related</c> list, or it keeps its tasks in a tracker.
     /// </summary>
-    private static bool TryAddRelatedFollowUp(ProjectScope scope, int number, string text, string? project)
+    private static bool TryAddRelatedFollowUp(ProjectScope scope, int number, string text, string title, string? project)
     {
         if (string.IsNullOrWhiteSpace(project)
             || !scope.Settings.Read().Config.Related.Any(r => string.Equals(r.Project, project, StringComparison.Ordinal))
@@ -62,8 +78,41 @@ public sealed partial class TaskOperations
         }
 
         new LocalTaskService(scope.Workspace, target.Key).Add(
-            text, $"Proposed by task #{number} of project {scope.Project.Key}: {text}", null, Author());
+            title, $"Proposed by task #{number} of project {scope.Project.Key}: {text}", null, Author());
         return true;
+    }
+
+    private const int FollowUpTitleMax = 100;
+
+    /// <summary>The first sentence of an option text, cut at a word to at most 100 characters, with an ellipsis only when cut.</summary>
+    internal static string FollowUpTitle(string text)
+    {
+        var line = text.Trim();
+        var end = line.IndexOfAny(['\r', '\n']);
+        if (end >= 0)
+        {
+            line = line[..end];
+        }
+
+        for (var i = 0; i < line.Length - 1; i++)
+        {
+            if ((line[i] is '.' or '!' or '?') && char.IsWhiteSpace(line[i + 1]))
+            {
+                line = line[..(i + 1)];
+                break;
+            }
+        }
+
+        line = line.Trim();
+        if (line.Length <= FollowUpTitleMax)
+        {
+            return line;
+        }
+
+        var room = FollowUpTitleMax - 1;
+        var space = line.LastIndexOf(' ', room);
+        var cut = space > 0 ? line[..space] : line[..room];
+        return cut.TrimEnd(',', ';', ':', ' ') + "…";
     }
 
     /// <summary>The text, action and related project (null for none) of option <paramref name="number1"/> (1-based) of the task's stored question, or null.</summary>
@@ -108,10 +157,8 @@ public sealed partial class TaskOperations
         }
 
         var tasks = Local(scope);
-        var task = tasks.Get(number) ?? throw new NotFoundException($"There is no task {number}.");
-        var text = answer.Trim();
-        tasks.Comment(number, "Answer to the triage question:\n\n" + text, Author());
-        tasks.Update(number, null, task.Body.TrimEnd() + "\n\n## Answer from a person\n\n" + text + "\n", Author());
+        _ = tasks.Get(number) ?? throw new NotFoundException($"There is no task {number}.");
+        TriageAnswer.Record(tasks, number, answer, Author());
     }
 
     internal static void RequireIdle(ProjectScope scope)

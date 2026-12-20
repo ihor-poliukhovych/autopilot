@@ -108,9 +108,12 @@ public sealed partial class PoolRunner
             }
 
             var listed = pool.List().Select(e => e.WorkItemId).ToHashSet(StringComparer.Ordinal);
+            // The pool master's park after a task signal takes the task out of the pool before the signal loop notes it in
+            // signalParked: that task is not "gone", the signal loop stops it and its run ends as parked.
+            var signalParkedInState = state?.Parked().Where(p => p.Code == ParkCodes.Name(ParkCode.SignalParked)).Select(p => p.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
             foreach (var id in running.Values.Select(r => r.Id).ToList())
             {
-                if (goneStopped.ContainsKey(id) || signalParked.ContainsKey(id) || !taskStops.TryGetValue(id, out var stop))
+                if (goneStopped.ContainsKey(id) || signalParked.ContainsKey(id) || signalParkedInState.Contains(id) || !taskStops.TryGetValue(id, out var stop))
                 {
                     continue;
                 }

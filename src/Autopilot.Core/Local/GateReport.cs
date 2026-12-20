@@ -83,6 +83,10 @@ public sealed record GateReport(
 {
     public const string FileName = "gate.json";
 
+    /// <summary>Lines changed in generated files (gate.generatedPaths); they are not in <see cref="SourceLinesChanged"/> (ADR 0228). Left out when 0.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int GeneratedLinesChanged { get; init; }
+
     /// <summary>Set when the gate did not build or test because the evidence already rejected the change (ADR 0052): why. The test facts are then empty.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? NotBuiltOrTested { get; init; }
@@ -127,6 +131,14 @@ public sealed record GateReport(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? NoTestCovers { get; init; }
 
+    /// <summary>With gate.scope "ci" (ADR 0236): the test filter each test project ran with, "project: filter". Left out of gate.json otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? TestFilters { get; init; }
+
+    /// <summary>With gate.scope "ci": where the base result came from (a fresh run, the cache for that base tree, or another task's run).</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? BaseResultSource { get; init; }
+
     /// <summary>The base commit's failing tests (ADR 0162); left out of gate.json when the base is green.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public BaseRedFact? BaseRed { get; init; }
@@ -151,6 +163,8 @@ public sealed record GateReport(
                 GlobMatcher.IsMatch(c.Path, testPaths),
                 c.OldPath is null ? null : GlobMatcher.Normalize(c.OldPath)))
             .ToList();
+        var generatedPaths = config.Gate?.GeneratedPaths ?? [];
+        var generatedLines = files.Where(f => !f.Test && GlobMatcher.IsMatch(f.Path, generatedPaths)).Sum(f => f.Added + f.Removed);
         var tests = input.Tests;
         var evidence = input.Evidence;
         return new GateReport(
@@ -159,7 +173,7 @@ public sealed record GateReport(
             decision.Findings,
             files,
             files.Count,
-            files.Where(f => !f.Test).Sum(f => f.Added + f.Removed),
+            files.Where(f => !f.Test).Sum(f => f.Added + f.Removed) - generatedLines,
             files.Where(f => f.Test).Sum(f => f.Added + f.Removed),
             tests?.BuildSucceeded ?? false,
             tests?.TestsSucceeded ?? false,
@@ -180,6 +194,7 @@ public sealed record GateReport(
                 (evidence?.Review?.Findings.Count ?? 0) > 0),
             decision.Limits)
         {
+            GeneratedLinesChanged = generatedLines,
             NotBuiltOrTested = tests?.NotRun,
             TestsCutOff = tests?.TestsCutOff ?? false,
             NewTestsOnBase = tests?.NewTestsOnBase is { Count: > 0 } onBase ? onBase : null,
@@ -188,6 +203,8 @@ public sealed record GateReport(
             RemovedTests = tests?.RemovedTests,
             BaseRed = tests?.BaseRed,
             NoTestCovers = tests?.UncoveredProjects is { Count: > 0 } uncovered ? uncovered : null,
+            TestFilters = tests?.TestFilters is { Count: > 0 } filters ? filters : null,
+            BaseResultSource = tests?.BaseResultSource,
         };
     }
 
@@ -266,6 +283,11 @@ public sealed record GateReport(
 
         text.AppendLine($"| Size class | {SizeClassName} |");
         text.AppendLine($"| Lines changed in tests | {N(TestLinesChanged)} |");
+        if (GeneratedLinesChanged > 0)
+        {
+            text.AppendLine($"| Lines changed in generated files | {N(GeneratedLinesChanged)} |");
+        }
+
         text.AppendLine($"| Build on a clean checkout | {(NotBuiltOrTested is not null ? NotBuiltOrTested : BuildSucceeded ? "succeeded" : "failed")} |");
         text.AppendLine($"| Tests on a clean checkout | {(NotBuiltOrTested is not null ? "not run" : TestsCutOff ? "cut off (the run did not finish)" : TestsSucceeded ? "passed" : "failed")} |");
         text.AppendLine(NotBuiltOrTested is not null || TestsCutOff

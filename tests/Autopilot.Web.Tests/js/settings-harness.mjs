@@ -23,7 +23,9 @@ globalThis.fetch = async (url, options = {}) => {
   const path = String(url).split('?')[0];
   if (options.method && options.method !== 'GET') sent.push({ method: options.method, path, body: options.body ? JSON.parse(options.body) : null });
   const account = { displayName: 'Ada Agent', uniqueName: 'ada@contoso.com', tagQuery: 'TAG', assignedQuery: 'MINE' };
-  const body = path.endsWith('/setup') ? draft : path.endsWith('/azure-devops/account') ? account : {};
+  const checkLines = [{ status: 'ok', name: 'publisher', detail: 'github, pull requests go to acme/widgets (remote origin)' }, { status: 'fail', name: 'gh sign-in', detail: 'gh is not signed in (gh auth status failed)', fix: 'Run: gh auth login' }];
+  const intake = { enabled: false, repository: '', labels: [], intervalMinutes: 15, intervalChoices: [5, 15], autoQueue: 'off', autoQueueChoices: ['off'], writeBack: { mode: 'off', modeChoices: ['off'], recent: [] }, last: null, lastState: '' };
+  const body = path.endsWith('/intake-github') ? intake : path.endsWith('/publisher/github-check') ? checkLines : path.endsWith('/setup') ? draft : path.endsWith('/azure-devops/account') ? account : {};
   return { ok: true, status: 200, headers: { get: () => null }, text: async () => JSON.stringify(body) };
 };
 
@@ -33,6 +35,8 @@ const { join } = await import('node:path');
 const page = await import(pathToFileURL(join(jsDir, 'settings.js')).href);
 const tick = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 
+if (scenario === 'publisher') draft.publisher = 'local';
+if (scenario === 'publisher-github') draft.publisher = 'github';
 if (scenario === 'ado-query') Object.assign(draft, { taskSource: 'azure-devops', ado: { organizationUrl: 'https://dev.azure.com/acme', project: 'Shop', auth: 'az', query: '' } });
 const view = new FakeElement('div');
 document.body.append(view);
@@ -87,6 +91,34 @@ switch (scenario) {
     notice().querySelector('[data-action="save-query"]').click();
     await tick();
     result = { account, before, changed, after: notice().hidden, savedQuery: sent.find(s => s.method === 'PUT')?.body.ado.query };
+    break;
+  }
+  case 'publisher': {
+    // The "Where drafts go" card: GitHub next to local and Azure DevOps; choosing it runs the checks and warns that code leaves the computer.
+    view.querySelector('[data-section="tasks"]').click();
+    await tick();
+    const card = () => view.querySelector('[data-part="publisher"]');
+    const options = () => card().querySelectorAll('input').filter(i => i.getAttribute('type') === 'radio').map(i => `${i.value}|${i.disabled ? 'disabled' : 'enabled'}`);
+    const before = { options: options(), checks: card().querySelector('[data-part="github-checks"]') === null, banner: card().querySelector('.banner') === null, posts: sent.length };
+    card().querySelectorAll('input').find(i => i.value === 'github').fire('change', {});
+    await tick();
+    const picked = { checked: card().querySelectorAll('input').filter(i => i.checked).map(i => i.value), checks: card().querySelector('[data-part="github-checks"]')?.textContent ?? null, banner: card().querySelector('.banner')?.textContent ?? null,
+      text: card().textContent, posts: sent.map(s => `${s.method} ${s.path}`) };
+    card().querySelectorAll('input').find(i => i.value === 'local').fire('change', {});
+    await tick();
+    const back = { checks: card().querySelector('[data-part="github-checks"]') === null, banner: card().querySelector('.banner') === null };
+    back.checked = card().querySelectorAll('input').filter(i => i.checked).map(i => i.value);
+    result = { before, picked, back };
+    break;
+  }
+  case 'publisher-github': {
+    // A saved github publisher is shown as chosen, with its checks, and is not listed as an unknown type.
+    view.querySelector('[data-section="tasks"]').click();
+    await tick();
+    const card = view.querySelector('[data-part="publisher"]');
+    const radios = card.querySelectorAll('input').filter(i => i.getAttribute('type') === 'radio');
+    result = { checked: radios.filter(i => i.checked).map(i => i.value), text: card.textContent, checks: card.querySelector('[data-part="github-checks"]')?.textContent ?? null,
+      banner: card.querySelector('.banner') === null, posts: sent.map(s => `${s.method} ${s.path}`) };
     break;
   }
   case 'access': {

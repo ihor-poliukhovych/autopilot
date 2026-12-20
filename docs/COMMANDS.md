@@ -12,6 +12,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot init`: Create .autopilot/ in the project: settings, an example task and a README
 - `autopilot doctor`: Check the tools, the project and the settings
 - `autopilot triage`: Sort work items into agent-ready and needs-human
+- `autopilot publish`: Publish the local draft of a task with a passed gate through the current publisher (push the branch, open one pull request). Refuses when the publisher is local.
 - `autopilot investigate`: Investigate a task that is a question: a read-only agent reads the code, the git history and the allowed tools, and writes a report
 - `autopilot implement`: Implement one agent-ready item: worktree, implementer, reviewer, merge gate, draft
 - `autopilot run`: Triage every open item, then implement the agent-ready ones
@@ -52,6 +53,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot task list`: List open tasks
   - `autopilot task show`: Show a task with its comments and history
   - `autopilot task comment`: Add a comment to a task
+  - `autopilot task answer`: Answer the triage question of a task by option number, then triage it again with the answer (stored in Autopilot; a tracker is written to only with --post). The task goes back in the pool, with the tasks parked only because they waited on it, when it was in the pool or parked or comes back agent-ready; `--no-pool` leaves the pool and the parked list alone
   - `autopilot task update`: Change the title, description or acceptance tests of an existing task that is waiting or parked
   - `autopilot task close`: Close a task
   - `autopilot task reopen`: Reopen a closed task
@@ -113,7 +115,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
 - `autopilot sync`: Outbound sync of task events to another system (see docs/SYNC.md)
   - `autopilot sync log`: List the last deliveries of the sync.onChange command: event, task, exit code, time and result
   - `autopilot sync write-back`: List the last write-backs to tracker items (sync.writeBack): event, task, time and result
-- `autopilot update`: Update Autopilot to the latest commit of main (git pull, dotnet pack, dotnet tool update in your clone)
+- `autopilot update`: Update Autopilot to the newest release from NuGet.org (dotnet tool update). With --from-clone: to the latest commit of main, built in your clone. Sends no project or user data.
 - `autopilot list`: List the open work items with stored triage (stale when the text changed), last run and pool membership
 - `autopilot pool`: The queue of work items for the agent
   - `autopilot pool add`: Add work items to the end of the pool
@@ -127,7 +129,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
   - `autopilot pool pause`: Pause the pool: no new task starts, started ones finish (with --now they stop at once)
   - `autopilot pool resume`: Lift the pause of the pool (after an infrastructure failure or a used-up budget)
   - `autopilot pool link-plan`: Ask the planner which of the given open tasks must wait for another because of what the other adds (read only; no worktree, no writes)
-  - `autopilot pool self-update`: Move the pool to a newer, green build of origin/main between tasks, with a way back (off unless `pool.selfUpdate` is on)
+  - `autopilot pool self-update`: Move the pool to the newest release from NuGet.org (a clone build: a newer, green build of origin/main) between tasks, with a way back (off unless `pool.selfUpdate` is on)
   - `autopilot pool decisions`: What the pool master decided, newest first
     - `autopilot pool decisions revert`: Undo a decision of the master: its answer is taken out of the task and the task goes back into the pool
   - `autopilot pool signals`: Task signals the pool self-check wrote: tasks that look stuck, with the facts and where the evidence is. The default is the last 24 hours
@@ -140,6 +142,7 @@ Generated from `autopilot --help` and the help of each command; a test (`ReadmeC
     - `autopilot pool integration merge`: Merge the final PR with gh, only if its head is still the commit you reviewed (gh pr merge --match-head-commit)
     - `autopilot pool integration new`: Forget the current integration branch (it stays in git); the next pool run starts a new one from the base branch
     - `autopilot pool integration catch-up`: Merge the base branch into the integration branch with the usual build and test check; the branch moves only if the check passes
+    - `autopilot pool integration feedback`: Turn review comments from allow-listed authors and red checks on the final PR into Inbox tasks (off until pullRequests.feedback.enabled; ADR 0200)
 - `autopilot job`: Background implement jobs started with 'autopilot implement <id> --detach'
   - `autopilot job list`: List the jobs, newest first
   - `autopilot job show`: Show one job

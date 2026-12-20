@@ -15,7 +15,7 @@ record, the second one to merge would give the branch two records with one numbe
 
 ## What an agent does
 
-- Give a new record the next free number you see, add its row to `docs/adr/README.md`, link it as usual.
+- Give a new record the next free number you see. Do not add a row to `docs/adr/README.md`: it has no list (ADR 0234).
 - Do not renumber a record because another branch has the same number, and never keep a copy under a second number.
 - After a merge, look at the file name in `docs/adr` before you write the number again: it may have changed.
 - Triage does not name a number in its notes ("use 0048" is not needed).
@@ -43,9 +43,10 @@ task's, are left for a person or the task's own tests.
 
 ## Why the index does not conflict
 
-`.gitattributes` gives `docs/adr/README.md` and `DECISIONS.md` the `merge=union` driver: when two branches append
-rows at the same place, git keeps both instead of raising a conflict. Without it every pair of tasks with a new
-record would need a conflict round first.
+The index in `docs/adr/README.md` was removed (ADR 0234, which supersedes the index part of ADR 0053). The list of
+records comes from the files in `docs/adr`, so two branches that each add an ADR no longer touch a shared line and merge
+without a conflict. `DECISIONS.md` still has the `merge=union` driver in `.gitattributes`. Generated files such as
+`docs/CLI.md` stay regenerated in the task branch (#659).
 
 ## Limits
 

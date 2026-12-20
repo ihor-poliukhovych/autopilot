@@ -35,6 +35,8 @@ public static class ProcessRunner
     /// Runs a prepared start info. Output is redirected and read as UTF-8. With
     /// <paramref name="cleanEnvironment"/> the child starts from <see cref="ChildEnvironment"/>'s
     /// allow-list plus <paramref name="passEnvironment"/>; <paramref name="environment"/> is applied after that.
+    /// With <paramref name="isolateProfile"/> the profile variables point into a per-run fake folder (<see cref="ChildProfile"/>)
+    /// that is deleted when the child ends.
     /// </summary>
     public static async Task<ProcessResult> RunAsync(
         ProcessStartInfo startInfo,
@@ -43,7 +45,8 @@ public static class ProcessRunner
         CancellationToken ct = default,
         bool cleanEnvironment = false,
         IReadOnlyList<string>? passEnvironment = null,
-        string? standardInput = null)
+        string? standardInput = null,
+        bool isolateProfile = false)
     {
         startInfo.UseShellExecute = false;
         startInfo.RedirectStandardOutput = true;
@@ -56,6 +59,8 @@ public static class ProcessRunner
         {
             ChildEnvironment.Apply(startInfo.Environment, passEnvironment);
         }
+
+        using var profile = isolateProfile ? ChildProfile.Apply(startInfo.Environment) : null;
 
         if (environment is not null)
         {

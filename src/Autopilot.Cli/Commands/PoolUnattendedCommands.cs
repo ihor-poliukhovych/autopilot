@@ -5,6 +5,7 @@ using Autopilot.Core.Config;
 using Autopilot.Core.Git;
 using Autopilot.Core.Local;
 using Autopilot.Core.Pool;
+using Autopilot.Core.PullRequests;
 using Autopilot.Core.Scheduling;
 using Autopilot.Core.Settings;
 using Autopilot.Core.Tasks;
@@ -16,7 +17,7 @@ namespace Autopilot.Cli.Commands;
 internal static class PoolUnattendedCommands
 {
     /// <summary>The options of <c>pool run</c> that this feature adds.</summary>
-    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks)
+    public sealed record RunOptions(Option<bool> Unattended, Option<string?> Until, Option<string?> OnlyOn, Option<bool> Scheduled, Option<bool> ResumeLimit, Option<string?> IntegrationBranch, Option<string?> Release, Option<string?> LinkTasks, Option<string?> StartedBy)
     {
         public static RunOptions Create() => new(
             new Option<bool>("--unattended") { Description = "Run without a person: the pool master answers questions and classifies failures; what it must not decide is parked. Overrides pool.unattended." },
@@ -26,10 +27,11 @@ internal static class PoolUnattendedCommands
             new Option<bool>("--resume-limit") { Description = "Marks the start scheduled for the end of a usage limit: it runs only once that pause has passed.", Hidden = true },
             new Option<string?>("--integration-branch") { Description = "Name for a new integration branch (a run of one task group puts the group id in it). Ignored when the project already has one.", Hidden = true },
             new Option<string?>("--release") { Description = "Cover one release: a release name, or \"none\" for the tasks without a release. The run takes only queued tasks of that release and builds on its own integration branch cut from the release branch. Fixed when the run starts." },
-            new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true });
+            new Option<string?>("--link-tasks") { Description = "Comma-separated task ids of a group run: in Autopilot mode the master proposes depends-on links between them and adds them before the run starts (#823).", Hidden = true },
+            new Option<string?>("--started-by") { Description = "What started this run, when not a person or the schedule (an auto-start passes its reason); recorded in the run's timeline.", Hidden = true });
     }
 
-    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, CancellationToken ct)
+    public static async Task<int> RunPoolAsync(ProjectTarget target, CliContext context, RunOptions run, int? limit, bool unattended, string? until, string? onlyOn, bool scheduled, bool resumeLimit, string? integrationBranch, string? releaseScope, string? linkTasks, string? startedBy, CancellationToken ct)
     {
         var (project, workspace) = target.RequireRegistered();
         var clock = TimeProvider.System;
@@ -47,7 +49,7 @@ internal static class PoolUnattendedCommands
                 : throw new UsageException($"--until \"{until}\" is not a time of day. Use HH:mm, for example 06:00.");
         }
 
-        var schedule = new ScheduleService(workspace, project.Key, context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler()));
+        var schedule = new ScheduleService(workspace, project.Key, context.Scheduler ?? (OperatingSystem.IsWindows() ? new WindowsTaskScheduler() : new CronScheduler()), null, JobDefaults.WorkingDirectory(workspace));
         if (scheduled)
         {
             schedule.MarkStarted();
@@ -97,7 +99,10 @@ internal static class PoolUnattendedCommands
         var scopedRelease = scope == ReleaseCatalog.None ? null : catalog.Find(scope);
         var defaulted = scope is not null && string.IsNullOrWhiteSpace(releaseScope);
 
-        var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot, null, scopedRelease?.Name, scopedRelease?.Branch);
+        var integration = new IntegrationService(workspace, project.Key, git, config, worktreeRoot, null, scopedRelease?.Name, scopedRelease?.Branch)
+        {
+            CiChecks = string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal) ? new Autopilot.Core.PullRequests.GhCliCiChecksSource(repoRoot) : null,
+        };
         // Fetch the project's own base (its remote and base branch) before the integration branch is cut from it. The tasks
         // inside the pool do not fetch again: their base is the integration branch.
         var baseFetchWarning = await Autopilot.Core.Git.BaseFetch.RunAsync(config, git, null, ct).ConfigureAwait(false);
@@ -211,6 +216,8 @@ internal static class PoolUnattendedCommands
         var master = new ClaudePoolMaster(ProjectServices.CreateRunner(context, config, target.RepoRoot, target.DataFolder, workspace), config.Pool.Master, repoRoot,
             Path.Combine(workspace.ProjectFolder(project.Key), "pool-master"), ReadRules(settings),
             git, () => taskBase, worktreeRoot, agentRuns);
+        // ADR 0227: a published task whose pull request conflicts with main goes back in the pool. Read only on GitHub.
+        var conflictSource = target.LocalTasks is null ? null : await Autopilot.Core.Tasks.GhTaskPullRequests.ForRepositoryAsync(target.RepoRoot, config.Remote, ct).ConfigureAwait(false);
         var runner = new PoolRunner(new PoolService(workspace, project.Key), new Autopilot.Core.Runs.RunStore(workspace, project.Key),
             new ProjectRunLock(workspace, context.IsProcessAlive), project.Key, pipeline.ImplementAsync,
             new PoolRunOptions
@@ -225,6 +232,7 @@ internal static class PoolUnattendedCommands
                 SetupTask = () => Autopilot.Core.Workspace.SetupWarning.ActiveTask(workspace, new Autopilot.Core.Workspace.ProjectRegistry(workspace).Get(project.Key) ?? project)?.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 Unattended = unattended ? true : null,
                 Release = scope,
+                StartedBy = startedBy,
                 ReleaseOf = scope is null
                     ? null
                     : async (id, token) => await items.GetAsync(id, token).ConfigureAwait(false) is { } item ? catalog.ReleaseOf(item.Labels, item.Iteration) : null,
@@ -236,7 +244,7 @@ internal static class PoolUnattendedCommands
                         Path.Combine(workspace.ProjectFolder(project.Key), "research"),
                         Path.Combine(workspace.ProjectFolder(project.Key), "research-runs"),
                         config.Roles.Research, git, () => taskBase, worktreeRoot,
-                        new Autopilot.Core.Research.ResearchFolderApprovalStore(workspace, project.Key))),
+                        new Autopilot.Core.Research.ResearchFolderApprovalStore(workspace, project.Key), config)),
                 State = state,
                 ContainmentFolder = Path.Combine(workspace.ProjectFolder(project.Key), "containment"),
                 TaskLock = new TaskRunLock(workspace, context.IsProcessAlive),
@@ -256,6 +264,54 @@ internal static class PoolUnattendedCommands
                         () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote,
                         integration: () => integration.Info() is { Branch: { } b } i ? (b, i.Merges) : null).CloseReleasedAsync(token)
                     : null,
+                ConflictCheck = target.LocalTasks is { } conflictTasks && conflictSource is not null
+                    ? async (runId, token) =>
+                    {
+                        var head = await git.TryGetCommitAsync($"{config.Remote}/{config.BaseBranch}", token).ConfigureAwait(false)
+                            ?? await git.TryGetCommitAsync(config.BaseBranch, token).ConfigureAwait(false);
+                        // ADR 0241: a conflicting published branch is first updated in its own branch (no new attempt branch).
+                        var updater = new Autopilot.Core.Pool.PublishedBranchUpdater(git, config, worktreeRoot,
+                            async (dir, gateToken) =>
+                            {
+                                foreach (var command in new[] { config.Commands?.Build, config.Commands?.Test })
+                                {
+                                    if (string.IsNullOrWhiteSpace(command))
+                                    {
+                                        continue;
+                                    }
+
+                                    var run = await Autopilot.Core.Process.ShellRunner.RunAsync(command.Trim(), dir, config.Gate.CommandTimeout(),
+                                        Autopilot.Core.Facts.GateFactsCollector.CommandEnvironment, gateToken, config.PassEnvironment).ConfigureAwait(false);
+                                    if (!run.Succeeded)
+                                    {
+                                        var tail = run.Output.Length > 500 ? run.Output[^500..] : run.Output;
+                                        return $"\"{command.Trim()}\" failed: {tail.Trim()}";
+                                    }
+                                }
+
+                                return null;
+                            },
+                            async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
+                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false));
+                        await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                            new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
+                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater)
+                            .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
+                    }
+                    : null,
+                MergedCheck = target.LocalTasks is { } mergedTasks && conflictSource is not null
+                    ? async (ids, autoOnly, token) =>
+                    {
+                        var closer = new Autopilot.Core.Tasks.MergedTaskCloser(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                            new PoolService(workspace, project.Key), git, config.BaseBranch, null,
+                            new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(mergedTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
+                            () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote);
+                        return await new Autopilot.Core.Pool.PoolMergedPullRequests(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
+                            new PoolService(workspace, project.Key), state,
+                            new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)), conflictSource, config.BaseBranch,
+                            closer.CloseAsync, config).RunAsync(ids, autoOnly, token).ConfigureAwait(false);
+                    }
+                    : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
                     var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"
@@ -273,6 +329,7 @@ internal static class PoolUnattendedCommands
                     }
                 },
                 AgentRuns = agentRuns,
+                TaskRuns = new Autopilot.Core.Runs.PipelineRunStore(workspace, project.Key),
                 ResolveModels = id => ModelFlags.ResolveImplementer(target, context, id),
                 Sync = new Autopilot.Core.Sync.CompositeSyncPublisher(new Autopilot.Core.Sync.TaskEventPublisher(Autopilot.Core.Sync.TaskEventLog.For(workspace, project.Key), id => ProjectPaths.RunFolder(target.RepoRoot, id, target.DataFolder)),
                     new Autopilot.Core.Sync.OutboundSyncService(project.Key, target.RepoRoot,
@@ -480,7 +537,16 @@ internal static class PoolUnattendedCommands
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var state = new PoolStateStore(workspace, project.Key);
             state.ReleaseDead(DateTimeOffset.UtcNow, PoolStateStore.DefaultStaleAfter, context.IsProcessAlive ?? ProjectRunLock.IsAlive, Environment.ProcessId);
-            var slots = state.Slots();
+            var slots = state.Slots().ToList();
+            // A task in the pool with no slot row (put back by "pool unpark" before the run wrote one) still gets a row.
+            foreach (var entry in new PoolService(workspace, project.Key).List())
+            {
+                if (slots.All(s => s.WorkItemId != entry.WorkItemId))
+                {
+                    slots.Add(new PoolSlot(entry.WorkItemId, "queued", "queued, waiting for a slot", entry.AddedAt));
+                }
+            }
+
             var pause = state.CurrentPause();
             var parked = state.Parked();
             var decisions = state.Decisions(10);
@@ -681,14 +747,9 @@ internal static class PoolUnattendedCommands
         {
             var (project, workspace) = options.Resolve(parse).RequireRegistered();
             var taskId = parse.GetRequiredValue(id);
-            var removed = new PoolStateStore(workspace, project.Key).Unpark(taskId);
-            if (removed)
-            {
-                new PoolService(workspace, project.Key).Add(taskId);
-            }
-
-            await context.Out.WriteLineAsync(removed ? $"{taskId} is back in the pool." : $"{taskId} was not parked.").ConfigureAwait(false);
-            return removed ? ExitCodes.Ok : ExitCodes.Failure;
+            var result = PoolUnpark.Run(workspace, project.Key, taskId);
+            await context.Out.WriteLineAsync(result.Message(taskId)).ConfigureAwait(false);
+            return result.Unparked ? ExitCodes.Ok : ExitCodes.Failure;
         });
         return command;
     }
@@ -827,6 +888,36 @@ internal static class PoolUnattendedCommands
             }
         });
         command.Subcommands.Add(catchUp);
+
+        var feedback = new Command("feedback", "Read the open final PR once and turn review comments from the authors in pullRequests.feedback.allowedAuthors, and red checks, into Inbox tasks (ADR 0200). Off until pullRequests.feedback.enabled is true. It never merges, approves or resolves anything.");
+        feedback.SetAction(async (parse, ct) =>
+        {
+            var target = options.Resolve(parse);
+            var service = await ServiceAsync(options, parse, release, ct).ConfigureAwait(false);
+            var settings = ConfigLoader.Load(target.RepoRoot, target.DataFolder).PullRequests.Feedback;
+            if (!settings.Enabled)
+            {
+                await context.Out.WriteLineAsync("Pull request feedback is off (pullRequests.feedback.enabled is false).").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            if (target.LocalTasks is not { } local)
+            {
+                await context.Error.WriteLineAsync("This project keeps its tasks in a tracker, so pull request feedback does not apply.").ConfigureAwait(false);
+                return ExitCodes.Failure;
+            }
+
+            if (!PrFeedbackService.TryParsePullRequest(service.Info().FinalPrUrl, out var repository, out var number))
+            {
+                await context.Out.WriteLineAsync("There is no open GitHub final PR to read. Open it with \"pool integration pr\".").ConfigureAwait(false);
+                return ExitCodes.Ok;
+            }
+
+            var report = await new PrFeedbackService(local, context.PrFeedbackGateway ?? new GhCliPrFeedbackGateway()).RunAsync(settings, repository, number, ct).ConfigureAwait(false);
+            await context.Out.WriteLineAsync(report.Summary).ConfigureAwait(false);
+            return ExitCodes.Ok;
+        });
+        command.Subcommands.Add(feedback);
         return command;
     }
 

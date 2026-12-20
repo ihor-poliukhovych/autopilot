@@ -18,34 +18,35 @@ Runs use your subscription's usage limits. API keys are not used: the tool remov
 
 ## 2. Install
 
-From a clone of this repository:
+From NuGet.org (the newest release):
+
+```powershell
+dotnet tool install --global Autopilot
+autopilot --help
+```
+
+To build it yourself from a clone of this repository instead:
 
 ```powershell
 dotnet pack src/Autopilot.Cli -c Release -o artifacts
 dotnet tool install --global Autopilot --add-source artifacts
-autopilot --help
 ```
 
 ### Update
 
-Autopilot tells you when `main` has moved on (a quiet banner with an **Update** button, checked once a
-day on GitHub; it sends no project data and can be switched off in Settings). To update, press
-**Update**, or run:
+Run:
 
 ```powershell
-autopilot update --check   # how many commits behind main?
-autopilot update           # git pull, dotnet pack, dotnet tool update in your clone
+autopilot update --check        # is there a newer release on NuGet.org?
+autopilot update                # dotnet tool update --global Autopilot
+autopilot update --from-clone   # build the head of main in your clone instead
 ```
 
-It uses the clone the tool was built from, refuses while the pool or a job runs or when the clone has
-local changes, keeps the previous version so a failed update goes back, and shows the exact commands
-when it cannot run. Details: [UPDATE.md](UPDATE.md). By hand it is:
+It refuses while the pool or a job runs, keeps the previous version so a failed update goes back, and
+shows the exact commands when it cannot run. Details: [UPDATE.md](UPDATE.md). By hand it is:
 
 ```powershell
-cd <your clone>
-git pull --ff-only origin main
-dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool update --global Autopilot --add-source artifacts
+dotnet tool update --global Autopilot
 ```
 
 ## 3. Try the example

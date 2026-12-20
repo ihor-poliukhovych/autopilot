@@ -10,7 +10,7 @@ namespace Autopilot.Core.Config;
 public static class ConfigLoader
 {
     public static IReadOnlyList<string> KnownWorkItemTypes { get; } = ["local", "azure-devops"];
-    public static IReadOnlyList<string> KnownPublisherTypes { get; } = ["local", "azure-devops"];
+    public static IReadOnlyList<string> KnownPublisherTypes { get; } = ["local", "azure-devops", "github"];
     public static IReadOnlyList<string> KnownDiagnosticsTypes { get; } = ["none", "jsonl"];
 
     /// <summary>Module types that are known but not built yet.</summary>
@@ -73,6 +73,8 @@ public static class ConfigLoader
             }
 
             var merged = JsonSerializer.SerializeToNode(new AutopilotConfig(), JsonOptions)!.AsObject();
+            // An unset stayHuman stays unset, so the mode can pick its default (ADR 0214).
+            (merged["pool"]?["master"] as JsonObject)?.Remove("stayHuman");
             MergeInto(merged, user);
             var config = merged.Deserialize<AutopilotConfig>(JsonOptions)
                 ?? throw new ConfigException($"{source} is empty.");
@@ -373,11 +375,21 @@ public static class ConfigLoader
         ValidateAdrPath(config.Adr?.Path, problems);
         ValidateWebhook(config.Notifications?.Webhook, problems);
         ValidateIntake(config.Intake?.Github, problems);
+        ValidatePullRequestFeedback(config.PullRequests?.Feedback, problems);
         ValidateAdoIntake(config.Intake?.AzureDevOps, problems);
         ValidateSync(config.Sync?.OnChange, problems);
         ValidateWriteBack(config.Sync?.WriteBack, problems);
         ValidatePool(config, problems);
         ValidateModelSettings("", config.Model, config.Effort, problems);
+        if (!RunnerKinds.IsValid(config.Runner))
+        {
+            problems.Add($"runner is \"{config.Runner}\". Use one of: {string.Join(", ", RunnerKinds.All)}, or remove it.");
+        }
+
+        if (config.ApiKeyVariable is not null && !RunnerKinds.IsValidVariableName(config.ApiKeyVariable.Trim()))
+        {
+            problems.Add("apiKeyVariable must be the name of an environment variable (letters, digits and underscores), never the key itself. Remove it to use ANTHROPIC_API_KEY.");
+        }
         ValidateModelSettings("pool.", config.Pool?.Model, config.Pool?.Effort, problems);
 
         if (config.Gate is null)
@@ -410,6 +422,11 @@ public static class ConfigLoader
             if ((config.Gate.DocPaths ?? []).Any(string.IsNullOrWhiteSpace))
             {
                 problems.Add("gate.docPaths has an empty entry. Remove it, or list glob patterns such as \"docs/**\".");
+            }
+
+            if ((config.Gate.GeneratedPaths ?? []).Any(string.IsNullOrWhiteSpace))
+            {
+                problems.Add("gate.generatedPaths has an empty entry. Remove it, or list glob patterns such as \"**/Migrations/*.Designer.cs\".");
             }
 
             if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
@@ -453,6 +470,10 @@ public static class ConfigLoader
                 if (roleConfig.TimeoutMinutes is { } minutes && minutes is <= 0 or > 24 * 60)
                 {
                     problems.Add($"roles.{name}.timeoutMinutes is {minutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {RoleConfig.DefaultTimeoutMinutes(role)}.");
+                }
+                if (roleConfig.Runner is not null && !RunnerKinds.IsValid(roleConfig.Runner))
+                {
+                    problems.Add($"roles.{name}.runner is \"{roleConfig.Runner}\". Use one of: {string.Join(", ", RunnerKinds.All)}, or remove it.");
                 }
                 if (roleConfig.AllowedTools is null || roleConfig.AllowedTools.Count == 0)
                 {
@@ -532,6 +553,10 @@ public static class ConfigLoader
             else if (ChildEnvironment.IsNeverPassed(name))
             {
                 problems.Add($"passEnvironment entry \"{name}\" is not allowed: ANTHROPIC_* and AUTOPILOT_* variables are never passed to the agent or to build and test commands. Remove it.");
+            }
+            else if (config.ApiKeyVariable is { } keyVariable && string.Equals(name.Trim(), keyVariable.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                problems.Add($"passEnvironment entry \"{name}\" is the apiKeyVariable: the key reaches only the claude process of an api runner, never build and test commands. Remove it.");
             }
         }
 
@@ -856,6 +881,27 @@ public static class ConfigLoader
         if (ado.IntervalMinutes is < GithubIntakeConfig.MinIntervalMinutes or > GithubIntakeConfig.MaxIntervalMinutes)
         {
             problems.Add($"intake.azureDevOps.intervalMinutes must be between {GithubIntakeConfig.MinIntervalMinutes} and {GithubIntakeConfig.MaxIntervalMinutes}.");
+        }
+    }
+
+    private static void ValidatePullRequestFeedback(PullRequestFeedbackConfig? feedback, List<string> problems)
+    {
+        if (feedback is null)
+        {
+            return;
+        }
+
+        foreach (var author in feedback.AllowedAuthors ?? [])
+        {
+            if (!PullRequestFeedbackConfig.IsLogin(author))
+            {
+                problems.Add($"pullRequests.feedback.allowedAuthors entry \"{author}\" is not a GitHub login.");
+            }
+        }
+
+        if (feedback.MaxRounds is < 1 or > PullRequestFeedbackConfig.MaxRoundsCeiling)
+        {
+            problems.Add($"pullRequests.feedback.maxRounds must be between 1 and {PullRequestFeedbackConfig.MaxRoundsCeiling}.");
         }
     }
 

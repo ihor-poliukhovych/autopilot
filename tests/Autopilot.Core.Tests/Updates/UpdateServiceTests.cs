@@ -13,6 +13,7 @@ public sealed class UpdateServiceTests : IDisposable
 {
     private const string HeadUrl = "https://feed.test/commits/main";
     private const string CompareBase = "https://feed.test/compare/";
+    private const string VersionsUrl = "https://feed.test/nuget/autopilot/index.json";
     private const string Head = "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432";
 
     private readonly string _temp = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
@@ -20,6 +21,7 @@ public sealed class UpdateServiceTests : IDisposable
     private readonly FakeRunner _runner = new();
     private readonly FakeLauncher _launcher = new();
     private readonly HashSet<int> _alive = [];
+    private readonly FakeLister _lister = new();
 
     public UpdateServiceTests()
     {
@@ -75,6 +77,21 @@ public sealed class UpdateServiceTests : IDisposable
         public bool Ran(string file, string firstArgument) => Calls.Any(c => c[0] == file && c.Length > 1 && c[1] == firstArgument);
     }
 
+    /// <summary>The other Autopilot programs of the install, one answer per look; the last answer repeats.</summary>
+    private sealed class FakeLister : IInstallProcessLister
+    {
+        public List<InstallProcess[]> Looks { get; } = [];
+
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyList<InstallProcess>> ListAsync(string toolsFolder, CancellationToken ct)
+        {
+            var look = Looks.Count == 0 ? [] : Looks[Math.Min(Calls, Looks.Count - 1)];
+            Calls++;
+            return Task.FromResult<IReadOnlyList<InstallProcess>>(look);
+        }
+    }
+
     private sealed class FakeLauncher : IJobLauncher
     {
         public List<(string File, string[] Arguments)> Launched { get; } = [];
@@ -104,15 +121,19 @@ public sealed class UpdateServiceTests : IDisposable
 
     private Workspace.Workspace NewWorkspace() => new(Path.Combine(_temp, "ws"));
 
-    private UpdateService Service(Workspace.Workspace? workspace = null, string? commit = "abc1234", bool inPlace = true, bool globalTool = true, DateTimeOffset? now = null, string? clone = null) =>
+    private UpdateService Service(Workspace.Workspace? workspace = null, string? commit = "abc1234", bool inPlace = true, bool globalTool = true, DateTimeOffset? now = null, string? clone = null, UpdateSource source = UpdateSource.Clone) =>
         new(workspace ?? NewWorkspace(), new UpdateOptions
         {
+            Source = source,
+            Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
             Current = new AppVersion("0.9.0", commit),
             Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = CompareBase + "{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
             Http = new HttpClient(_feed),
             Runner = _runner,
             Launcher = _launcher,
             IsProcessAlive = _alive.Contains,
+            Processes = _lister,
+            Delay = (_, _) => Task.CompletedTask,
             ToolsFolder = ToolsFolder,
             ProcessPath = globalTool ? Path.Combine(ToolsFolder, "autopilot.exe") : Path.Combine(_temp, "elsewhere", "autopilot.exe"),
             RunsInPlace = inPlace,
@@ -378,6 +399,384 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Single(_feed.Requests);
     }
 
+    // ---------- the package feed (the default source) ----------
+
+    [Fact]
+    public async Task The_default_source_is_the_package_feed()
+    {
+        Assert.Equal(UpdateSource.Feed, new UpdateOptions().Source);
+        Assert.Equal(UpdateSource.Feed, new UpdateService(NewWorkspace(), new UpdateOptions()).Source);
+        Assert.Equal(UpdateSource.Clone, new UpdateService(NewWorkspace(), new UpdateOptions(), UpdateSource.Clone).Source);
+        await Task.CompletedTask;
+    }
+
+    // ---------- the source rule shared by autopilot update, the UI banner and pool self-update (issue 670) ----------
+
+    /// <summary>A service that chooses its own source, as the UI does: no source given, the default options.</summary>
+    private UpdateService Chosen(string number, Workspace.Workspace? workspace = null, string? commit = "abc1234") =>
+        new(workspace ?? NewWorkspace(), new UpdateOptions
+        {
+            Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
+            Current = new AppVersion(number, commit),
+            Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = CompareBase + "{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
+            Http = new HttpClient(_feed),
+            Runner = _runner,
+            Launcher = _launcher,
+            IsProcessAlive = _alive.Contains,
+            Processes = _lister,
+            Delay = (_, _) => Task.CompletedTask,
+            ToolsFolder = ToolsFolder,
+            ProcessPath = Path.Combine(ToolsFolder, "autopilot.exe"),
+            RunsInPlace = true,
+            BuiltFrom = Clone,
+            Now = () => new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero),
+        });
+
+    [Theory]
+    [InlineData("1.0.0", UpdateSource.Feed, null, false, UpdateSource.Feed)]
+    [InlineData("1.0.0", UpdateSource.Feed, null, true, UpdateSource.Clone)]
+    [InlineData("1.0.0", UpdateSource.Feed, "D:/clone", false, UpdateSource.Clone)]
+    [InlineData("1.0.0", UpdateSource.Feed, "", false, UpdateSource.Feed)]
+    [InlineData("1.0.0-main.1942", UpdateSource.Feed, null, false, UpdateSource.Clone)]
+    [InlineData("1.0.0-rc.1", UpdateSource.Feed, null, false, UpdateSource.Feed)]
+    [InlineData("1.0.0", UpdateSource.Clone, null, false, UpdateSource.Clone)]
+    public void The_source_is_the_feed_unless_the_clone_is_asked_for_chosen_or_the_build_came_from_one(string number, UpdateSource configured, string? remembered, bool fromClone, UpdateSource expected) =>
+        Assert.Equal(expected, UpdateService.ChooseSource(new AppVersion(number, "abc1234"), configured, remembered, fromClone));
+
+    [Fact]
+    public async Task A_feed_install_is_offered_the_newest_release_by_version_and_asks_only_the_feed()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "0.9.0", "1.0.0", "1.9.0-main.3" } });
+        var service = Chosen("0.9.0");
+
+        var status = await service.StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateSource.Feed, status.Source);
+        Assert.Equal(UpdateOutcome.Available, status.Outcome);
+        Assert.True(status.Latest!.IsRelease);
+        Assert.Equal("1.0.0", status.Latest.Head);
+        Assert.Equal("1.0.0", status.Latest.HeadShort);
+        Assert.Empty(status.Latest.Commits);
+        Assert.Equal("https://github.com/ihor-poliukhovych/autopilot/releases/tag/v1.0.0", status.Latest.CompareUrl);
+        Assert.Equal([VersionsUrl], _feed.Requests.Select(r => r.RequestUri!.ToString()));
+    }
+
+    [Fact]
+    public async Task A_long_release_number_is_not_cut_like_a_commit()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "10.10.100" } });
+
+        var status = await Chosen("1.0.0").StatusAsync(force: true, default);
+
+        Assert.Equal("10.10.100", status.Latest!.HeadShort);
+    }
+
+    [Fact]
+    public async Task A_feed_install_on_the_newest_release_has_nothing_to_update()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+
+        var status = await Chosen("1.0.0").StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.UpToDate, status.Outcome);
+        Assert.Null(status.Latest);
+    }
+
+    [Fact]
+    public async Task An_unreachable_feed_is_silence_and_keeps_the_last_finding()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+        await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+        _feed.Failure = new HttpRequestException("offline");
+
+        var status = await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateOutcome.Unknown, status.Outcome);
+        Assert.Equal("1.0.0", status.Latest!.Head);
+    }
+
+    [Fact]
+    public async Task The_daily_check_of_a_feed_install_asks_once_a_day_and_not_when_switched_off()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+
+        await Chosen("0.9.0", workspace).StatusAsync(force: false, default);
+        await Chosen("0.9.0", workspace).StatusAsync(force: false, default);
+        Assert.Single(_feed.Requests);
+
+        Chosen("0.9.0", workspace).Settings.SetEnabled(false);
+        Chosen("0.9.0", workspace).Settings.Forget();
+        await Chosen("0.9.0", workspace).StatusAsync(force: false, default);
+        Assert.Single(_feed.Requests);
+    }
+
+    [Fact]
+    public async Task A_finding_of_the_release_feed_is_not_shown_once_the_build_has_caught_up()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+        await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+
+        Assert.Null(Chosen("1.0.0", workspace).Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task A_clone_build_compares_commits_of_main_and_never_asks_the_package_feed()
+    {
+        MainIsAhead();
+        var service = Chosen("1.0.0-main.1942");
+
+        var status = await service.StatusAsync(force: true, default);
+
+        Assert.Equal(UpdateSource.Clone, status.Source);
+        Assert.False(status.Latest!.IsRelease);
+        Assert.Equal(2, status.Latest.Behind);
+        Assert.DoesNotContain(_feed.Requests, r => r.RequestUri!.ToString() == VersionsUrl);
+    }
+
+    [Fact]
+    public async Task A_remembered_clone_moves_a_feed_install_to_commits_and_the_release_finding_is_not_offered_as_commits()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "1.0.0" } });
+        var workspace = NewWorkspace();
+        await Chosen("0.9.0", workspace).StatusAsync(force: true, default);
+
+        Chosen("0.9.0", workspace).Settings.SetClone(Clone);
+        var chosen = Chosen("0.9.0", workspace);
+
+        Assert.Equal(UpdateSource.Clone, chosen.Source);
+        Assert.Null(chosen.Snapshot().Latest);
+    }
+
+    [Fact]
+    public async Task Update_of_a_feed_install_installs_the_release_and_a_clone_build_pulls_and_packs()
+    {
+        StorePackage("0.9.0");
+        var feedResult = await Chosen("0.9.0").ApplyAsync(Chosen("0.9.0").ReleaseInfo("1.0.0"), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, feedResult.State);
+        Assert.DoesNotContain(_runner.Calls, c => c[0] == "git");
+
+        _runner.Calls.Clear();
+        StorePackage("1.0.0-main.5");
+        var cloneResult = await Chosen("1.0.0-main.5").ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, cloneResult.State);
+        Assert.Contains(_runner.Calls, c => c is ["git", "pull", ..]);
+        Assert.Contains(_runner.Calls, c => c is ["dotnet", "pack", ..]);
+    }
+
+    [Fact]
+    public async Task The_feed_update_runs_dotnet_tool_update_and_touches_no_clone()
+    {
+        StorePackage("0.9.0");
+
+        var result = await Service(source: UpdateSource.Feed, commit: null).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Equal([["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", "https://api.nuget.org/v3/index.json"]], _runner.Calls);
+    }
+
+    [Fact]
+    public async Task A_failed_feed_update_puts_the_previous_version_back()
+    {
+        StorePackage("0.9.0");
+        var installs = 0;
+        _runner.Answer = call => call switch
+        {
+            ["dotnet", "tool", "update", ..] when ++installs == 1 => new RunOutcome(1, "boom"),
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, "Package Id   Version   Commands\nautopilot    0.8.0     autopilot\n"),
+            _ => new RunOutcome(0, "ok"),
+        };
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.RolledBack, result.State);
+        Assert.Contains(_runner.Calls, c => c.Contains("--version") && c.Contains("0.9.0") && c.Contains("--allow-downgrade"));
+    }
+
+    // ---------- other Autopilot programs hold the install (issue 666) ----------
+
+    private static InstallProcess Doctor(int pid = 4242) => new(pid, "autopilot doctor --project demo", new DateTimeOffset(2026, 11, 30, 9, 30, 0, TimeSpan.Zero));
+
+    [Fact]
+    public async Task The_update_names_other_running_autopilot_programs_waits_for_them_and_then_installs()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.Add([Doctor()]);
+        _lister.Looks.Add([Doctor()]);
+        _lister.Looks.Add([]);
+        var lines = new List<string>();
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), lines.Add, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Contains(lines, l => l.Contains("process 4242", StringComparison.Ordinal) && l.Contains("autopilot doctor --project demo", StringComparison.Ordinal) && l.Contains("2026-11-30 09:30:00", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.StartsWith("Waiting up to", StringComparison.Ordinal) && l.Contains("not stopped", StringComparison.Ordinal));
+        Assert.Contains(_runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+    }
+
+    [Fact]
+    public async Task The_update_gives_up_after_the_wait_with_the_list_and_installs_nothing()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.Add([Doctor()]);
+        var workspace = NewWorkspace();
+
+        var result = await Service(workspace, source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.Contains("process 4242", result.Message, StringComparison.Ordinal);
+        Assert.Contains("autopilot doctor --project demo", result.Message, StringComparison.Ordinal);
+        Assert.Contains("does not stop them", result.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(_runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+        Assert.Contains("RESULT refused", File.ReadAllText(Path.Combine(UpdatesFolder(workspace), "update.log")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_clone_update_also_waits_for_other_programs_before_installing()
+    {
+        var workspace = NewWorkspace();
+        _lister.Looks.Add([Doctor()]);
+
+        var result = await Service(workspace).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Refused, result.State);
+        Assert.DoesNotContain(_runner.Calls, c => c is ["dotnet", "tool", "update", ..]);
+    }
+
+    [Fact]
+    public async Task The_update_does_not_wait_for_itself_or_for_the_ui_it_stops()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.Add([Doctor(777), Doctor(555)]);
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), null, new UpdateRestart("autopilot", ["ui"], StopPid: 555), default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Equal(1, _lister.Calls);
+    }
+
+    [Fact]
+    public void A_command_line_runs_from_the_install_when_it_names_the_tool_store_or_the_shim()
+    {
+        var tools = Path.Combine(_temp, "dotnet-tools");
+        var store = tools.Replace('\\', '/') + "/.store/autopilot/1.0.0/autopilot/1.0.0/tools/net10.0/any/Autopilot.Cli.dll";
+
+        Assert.True(SystemInstallProcessLister.RunsFromInstall("dotnet " + store + " doctor", tools));
+        Assert.True(SystemInstallProcessLister.RunsFromInstall("\"" + Path.Combine(tools, "autopilot.exe") + "\" doctor", tools));
+        Assert.False(SystemInstallProcessLister.RunsFromInstall(Path.Combine(tools, "autopilotx.exe"), tools));
+        Assert.False(SystemInstallProcessLister.RunsFromInstall("dotnet other.dll", tools));
+    }
+
+    [Fact]
+    public void Lines_of_the_process_table_are_read_with_id_start_and_command_line()
+    {
+        var found = SystemInstallProcessLister.Parse("12|2026-11-30T09:30:00.0000000Z|autopilot doctor\n13||a | b\nbad line\n");
+
+        Assert.Equal([12, 13], found.Select(p => p.Pid));
+        Assert.Equal("autopilot doctor", found[0].CommandLine);
+        Assert.NotNull(found[0].Started);
+        Assert.Null(found[1].Started);
+        Assert.Equal("a | b", found[1].CommandLine);
+    }
+
+    [Fact]
+    public async Task A_program_that_starts_during_the_install_is_named_and_waited_for_and_the_install_is_tried_again()
+    {
+        StorePackage("0.9.0");
+        _lister.Looks.AddRange([[], [Doctor(9001)], [Doctor(9001)], []]);
+        var installs = 0;
+        _runner.Answer = call => call is ["dotnet", "tool", "update", ..] && ++installs == 1 ? new RunOutcome(1, "Access to the path is denied") : new RunOutcome(0, "ok");
+        var lines = new List<string>();
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), lines.Add, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Equal(2, installs);
+        Assert.Contains(lines, l => l.Contains("process 9001", StringComparison.Ordinal));
+        Assert.Contains("Trying the install again.", lines);
+    }
+
+    [Fact]
+    public async Task A_failed_install_with_no_other_program_goes_straight_to_the_rollback()
+    {
+        StorePackage("0.9.0");
+        var installs = 0;
+        _runner.Answer = call => call switch
+        {
+            ["dotnet", "tool", "update", ..] when ++installs == 1 => new RunOutcome(1, "boom"),
+            ["dotnet", "tool", "list", ..] => new RunOutcome(0, "autopilot    0.9.0     autopilot\n"),
+            _ => new RunOutcome(0, "ok"),
+        };
+
+        var result = await Service(source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.RolledBack, result.State);
+        Assert.Equal(1, installs);
+    }
+
+    [Fact]
+    public void The_windows_script_tries_the_install_again_before_it_goes_back()
+    {
+        var script = UpdateService.Script("1.0.0", null, null, null, 1, "update.log");
+
+        Assert.Contains(":install", script, StringComparison.Ordinal);
+        Assert.Contains("if %fails% GEQ 3 goto failed", script, StringComparison.Ordinal);
+        Assert.Contains("timeout /t 20", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_feed_update_of_a_copy_that_is_not_a_global_tool_prints_the_command()
+    {
+        var result = await Service(source: UpdateSource.Feed, globalTool: false).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Manual, result.State);
+        Assert.Equal(UpdateService.FeedCommand, result.Command);
+        Assert.Empty(_runner.Calls);
+    }
+
+    [Fact]
+    public async Task The_feed_update_on_Windows_hands_the_install_to_the_script()
+    {
+        var workspace = NewWorkspace();
+        StorePackage("0.9.0");
+
+        var result = await Service(workspace, inPlace: false, source: UpdateSource.Feed).ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Scheduled, result.State);
+        var script = File.ReadAllText(Path.Combine(UpdatesFolder(workspace), "update.cmd"));
+        Assert.Contains("dotnet tool update --global Autopilot --add-source https://api.nuget.org/v3/index.json", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("--version 0.9.0-main", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_newest_release_is_the_highest_stable_version_on_the_feed()
+    {
+        _feed.Routes[VersionsUrl] = () => Json(new { versions = new[] { "0.9.0", "1.0.0-rc.1", "1.2.0", "1.10.0", "1.9.0" } });
+
+        Assert.Equal("1.10.0", await Service(source: UpdateSource.Feed).LatestReleaseAsync(default));
+    }
+
+    [Fact]
+    public async Task No_release_or_no_network_is_null()
+    {
+        Assert.Null(await Service(source: UpdateSource.Feed).LatestReleaseAsync(default));
+        _feed.Failure = new HttpRequestException("offline");
+        Assert.Null(await Service(source: UpdateSource.Feed).LatestReleaseAsync(default));
+    }
+
+    [Theory]
+    [InlineData("1.0.0", "0.9.0", null, true)]
+    [InlineData("1.0.0", "1.0.0", null, false)]
+    [InlineData("1.0.0", "1.0.0-main.55", null, true)]
+    [InlineData("1.0.0", "1.1.0-main.55", null, false)]
+    [InlineData("1.0.0", "2.0.0", "abc1234", false)]
+    public void A_release_is_newer_when_its_number_is_higher_or_the_build_is_a_pre_release_of_it(string release, string installed, string? commit, bool newer) =>
+        Assert.Equal(newer, PackageFeed.IsNewer(release, new AppVersion(installed, commit)));
+
     // ---------- the update ----------
 
     [Fact]
@@ -396,6 +795,45 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Contains("Autopilot 1.0.0-main.1234 is installed", result.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("v1.1.20\nv1.1.19\n", "0", "1.1.20")]
+    [InlineData("v1.1.20\nv1.1.9\nv1.2.0-rc.1\nlatest\n", "3", "1.1.21-main.3")]
+    [InlineData("v1.2.0-rc.1\nlatest\n", "1234", "0.9.0-main.1234")]
+    [InlineData("", "1234", "0.9.0-main.1234")]
+    public async Task A_clone_build_takes_its_version_from_the_highest_stable_tag_before_it(string tags, string sinceTag, string expected)
+    {
+        StorePackage("0.9.0");
+        _runner.Answer = c => c switch
+        {
+            ["git", "tag", ..] => new RunOutcome(0, tags),
+            ["git", "rev-list", "--count", var range] => new RunOutcome(0, (range == "HEAD" ? "1234" : sinceTag) + "\n"),
+            _ => Healthy(c),
+        };
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Contains(_runner.Calls, c => c[0] == "dotnet" && c[1] == "pack" && c.Contains($"-p:Version={expected}"));
+    }
+
+    [Fact]
+    public async Task A_failing_tag_command_falls_back_to_the_total_commit_count()
+    {
+        StorePackage("0.9.0");
+        _runner.Answer = c => c is ["git", "tag", ..] ? new RunOutcome(1, "fatal") : Healthy(c);
+
+        await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Contains(_runner.Calls, c => c[0] == "dotnet" && c[1] == "pack" && c.Contains("-p:Version=0.9.0-main.1234"));
+    }
+
+    [Theory]
+    [InlineData("1.1.21", "1.1.21-main.3", true)]
+    [InlineData("1.1.20", "1.1.21-main.3", false)]
+    [InlineData("1.1.20", "1.1.20", false)]
+    public void A_release_is_compared_with_a_clone_build_by_its_tag_based_version(string release, string installed, bool newer) =>
+        Assert.Equal(newer, PackageFeed.IsNewer(release, new AppVersion(installed, null)));
+
     [Fact]
     public async Task The_update_pulls_packs_and_installs_what_a_person_does_by_hand()
     {
@@ -412,6 +850,7 @@ public sealed class UpdateServiceTests : IDisposable
                 ["git", "status", "--porcelain"],
                 ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 ["git", "pull", "--ff-only", "origin", "main"],
+                ["git", "tag", "--merged", "HEAD", "--list", "v*"],
                 ["git", "rev-list", "--count", "HEAD"],
                 ["dotnet", "pack", Path.Combine("src", "Autopilot.Cli"), "-c", "Release", "-o", folder, "-p:Version=0.9.0-main.1234"],
                 ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--add-source", folder, "--allow-downgrade"],

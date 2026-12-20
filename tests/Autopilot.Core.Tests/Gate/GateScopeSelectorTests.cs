@@ -31,6 +31,50 @@ public sealed class GateScopeSelectorTests
         var problems = ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { Scope = "partial" } });
         Assert.Contains(problems, p => p.Contains("gate.scope", StringComparison.Ordinal));
         Assert.DoesNotContain(ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { Scope = "affected" } }), p => p.Contains("gate.scope", StringComparison.Ordinal));
+        Assert.DoesNotContain(ConfigLoader.Validate(new AutopilotConfig { Gate = new GateConfig { Scope = "ci" } }), p => p.Contains("gate.scope", StringComparison.Ordinal));
+    }
+
+    private static IReadOnlyList<TestSource> UtilTestSources(string project) => project == "tests/Util.Tests/Util.Tests.csproj"
+        ?
+        [
+            new("tests/Util.Tests/WidgetTests.cs", "namespace Util.Tests;\npublic class WidgetTests { [Fact] public void A() { new Widget(); } }\n"),
+            new("tests/Util.Tests/GadgetTests.cs", "namespace Util.Tests;\npublic class GadgetTests { [Fact] public void B() { new Gadget(); } }\n"),
+            new("tests/Util.Tests/NewTests.cs", "namespace Util.Tests;\npublic class NewTests { [Fact] public void C() { } }\n"),
+        ]
+        : [];
+
+    // ADR 0236: the ci scope narrows the affected test projects to the test classes that cover the change.
+    [Fact]
+    public void Scope_ci_runs_only_the_test_classes_of_a_one_class_change_and_the_classes_the_change_added()
+    {
+        var plan = GateScopeSelector.Select("ci", [Change("src/Util/Widget.cs")], Graph(), testSources: UtilTestSources);
+
+        Assert.Equal(["tests/Util.Tests/Util.Tests.csproj"], plan.TestProjects);
+        Assert.Equal("FullyQualifiedName~Util.Tests.WidgetTests.", plan.TestFilters["tests/Util.Tests/Util.Tests.csproj"]);
+        Assert.Contains("gate scope: ci", plan.Description, StringComparison.Ordinal);
+        Assert.Contains("FullyQualifiedName~Util.Tests.WidgetTests.", plan.Description, StringComparison.Ordinal);
+
+        var withNew = GateScopeSelector.Select("ci", [Change("src/Util/Widget.cs"), Change("tests/Util.Tests/NewTests.cs", FileChangeKind.Added)], Graph(), testSources: UtilTestSources);
+        Assert.Equal("FullyQualifiedName~Util.Tests.NewTests.|FullyQualifiedName~Util.Tests.WidgetTests.", withNew.TestFilters["tests/Util.Tests/Util.Tests.csproj"]);
+
+        Assert.Equal("dotnet test \"p.csproj\" -c Release --filter \"(FullyQualifiedName~A.)&Category!=E2E\" --no-build",
+            GateFactsCollector.AffectedTestCommand("dotnet test -c Release", "p.csproj", classFilter: "FullyQualifiedName~A."));
+    }
+
+    [Fact]
+    public void Scope_ci_builds_only_for_documentation_and_for_a_change_no_test_class_covers_and_leaves_scope_affected_unfiltered()
+    {
+        var docs = GateScopeSelector.Select("ci", [Change("docs/GATE.md")], Graph(), testSources: UtilTestSources);
+        Assert.True(docs.BuildOnly);
+        Assert.Contains("gate scope: ci", docs.Description, StringComparison.Ordinal);
+
+        var uncovered = GateScopeSelector.Select("ci", [Change("src/Util/Nothing.cs")], Graph(), testSources: UtilTestSources);
+        Assert.True(uncovered.BuildOnly);
+        Assert.Equal(["src/Util/Util.csproj"], uncovered.UncoveredProjects);
+
+        var affected = GateScopeSelector.Select("affected", [Change("src/Util/Widget.cs")], Graph(), testSources: UtilTestSources);
+        Assert.Empty(affected.TestFilters);
+        Assert.Equal(["tests/Util.Tests/Util.Tests.csproj"], affected.TestProjects);
     }
 
     [Fact]

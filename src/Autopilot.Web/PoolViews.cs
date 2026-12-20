@@ -100,7 +100,7 @@ public sealed record PoolSettingsView(
 /// <c>Source</c> is "workspace", or "project" while only the old per-project key holds it.
 /// </summary>
 /// <param name="StayHuman">The categories that still wait for a person in at least one project.</param>
-public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman);
+public sealed record AutopilotModeView(bool Enabled, string Source, IReadOnlyList<string> StayHuman, IReadOnlyList<string>? StayHumanWhenOn = null);
 
 public sealed record AutopilotModeBody(bool? Enabled);
 
@@ -129,8 +129,9 @@ public sealed record PoolOverrideBody(bool? Unattended, int? Concurrency, bool? 
 /// <param name="Stage">What the task does now (triage, build, review round N, approve, merging); null when unknown.</param>
 /// <param name="Attempt">The attempt number; null when unknown.</param>
 /// <param name="StageSince">When the stage began; null when unknown.</param>
+/// <param name="Run">The state of the task's current run in the run model (ADR 0202), such as "Approving" or "Stopped"; null when the task has no run row.</param>
 /// <param name="StepText">What the running slot does now, e.g. "gate: test, 42 min (timeout 120 min)" (task 919); null when it has no stage.</param>
-public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, string? StepText = null);
+public sealed record PoolSlotView(string Id, string Title, string State, string? Detail, DateTimeOffset Since, string? Stage = null, int? Attempt = null, DateTimeOffset? StageSince = null, string? StepText = null, string? Run = null);
 
 /// <summary>A task that ended a moment ago: "merged" or "report" (a research task). Running now keeps it as a done row for a while.</summary>
 public sealed record PoolFinishedView(string Id, string Title, string Outcome, DateTimeOffset At)
@@ -244,6 +245,9 @@ public sealed record PoolStatusView(
     /// <summary>The events of the latest pool run, in the order they were appended.</summary>
     public IReadOnlyList<PoolTimelineEntryView> Timeline { get; init; } = [];
 
+    /// <summary>With <c>pool.overlap: strict</c> (ADR 0237): the planned order, the waves of parallel tasks and each wait reason; otherwise null.</summary>
+    public PoolPlan? Plan { get; init; }
+
     /// <summary>The tasks waiting in the pool, each with one readiness word.</summary>
     public IReadOnlyList<PoolQueueTaskView> Queue { get; init; } = [];
 
@@ -262,6 +266,9 @@ public sealed record PoolStatusView(
     /// <summary>The release the latest run covers: a release name or "none"; null when it has no scope.</summary>
     public string? Release { get; init; }
 
+    /// <summary>What started the latest run when it was not a person or the schedule, e.g. "auto-start after task 7 was queued" (ADR 0204); null otherwise.</summary>
+    public string? StartedBy { get; init; }
+
     /// <summary>The integration branches of the releases that have one; <c>Integration</c> is the project's own.</summary>
     public IReadOnlyList<ReleaseIntegrationView> ReleaseIntegrations { get; init; } = [];
 
@@ -270,6 +277,12 @@ public sealed record PoolStatusView(
 
     /// <summary>Task 916: what differs between the local integration branch and its remote copy (as last fetched); null when they are equal or there is no remote.</summary>
     public string? IntegrationRemote { get; init; }
+
+    /// <summary>Task 1134: where the drafts go (the publisher) and the drafts that are still local branches, not pushed.</summary>
+    public PoolPublisherView? Publisher { get; init; }
+
+    /// <summary>ADR 0235: the auto-merge decision of each published pull request, by task id, with its reason.</summary>
+    public IReadOnlyList<PoolAutoMergeView> AutoMerge { get; init; } = [];
 
     /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
     public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];

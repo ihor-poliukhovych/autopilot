@@ -58,10 +58,7 @@ public sealed record PoolWaitCounts(int You, int OtherTask, int Slot, int Pool);
 public static partial class PoolWaiting
 {
     /// <summary>Categories a person always decides (pool.alwaysAsk can name them).</summary>
-    public static readonly IReadOnlySet<string> OwnerOnly = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-    {
-        "contracts", "stored-data", "rules", "settings", "secrets", "paid",
-    };
+    public static readonly IReadOnlySet<string> OwnerOnly = new HashSet<string>(Autopilot.Core.Config.PoolCategories.All, StringComparer.OrdinalIgnoreCase);
 
     private const int QuestionLength = 80;
 
@@ -255,10 +252,15 @@ public static partial class PoolWaiting
                 return "its budget is used up: the pool master chooses its outcome when it has room";
             case ParkCode.FindingStands:
                 return "a review finding the agents could not fix: you decide";
+            case ParkCode.Rejected:
+                return "rejected, left for you: " + Short(reason);
+            case ParkCode.AssertionChanges:
+                return "assertion changes of existing tests wait for your approval";
             case ParkCode.BaseRed:
                 return "the base branch is red: the same tests fail without this task";
             case ParkCode.BudgetSplit:
                 return "split into subtasks when its budget was used up: close it when they are done";
+            case ParkCode.CannotFix:
             case ParkCode.NotReady:
             case ParkCode.NotReadyStays:
             case ParkCode.AlreadyDoneLegacy:

@@ -40,6 +40,12 @@ public sealed record ImplementResult(
     /// </summary>
     public string? PersonReason { get; init; }
 
+    /// <summary>
+    /// Set on a rejected run whose fix round changed nothing twice and whose implementer gave its reason (ADR 0239). It names the
+    /// open finding and the reason. The pool parks the task with <c>ParkCode.CannotFix</c>, which shows as a question.
+    /// </summary>
+    public string? QuestionReason { get; init; }
+
     /// <summary>The commit the gate judged, kept on the run so a later merge can tell whether a person changed the branch after it (task 1068).</summary>
     public string? HeadCommit { get; init; }
 
@@ -48,6 +54,12 @@ public sealed record ImplementResult(
     /// way on a clean base worktree (ADR 0086). The pool parks the task with <c>ParkCode.BaseRed</c> instead of retrying.
     /// </summary>
     public string? BaseRedReason { get; init; }
+
+    /// <summary>
+    /// Set on a rejected run whose only finding is a changed assertion of an existing test (ADR 0203): the text lists each change.
+    /// The pool parks the task with <c>ParkCode.AssertionChanges</c> for a person to approve instead of retrying.
+    /// </summary>
+    public string? AssertionChangeReason { get; init; }
 }
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>

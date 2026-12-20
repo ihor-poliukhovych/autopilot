@@ -64,6 +64,9 @@ public sealed record ClaudeCodeRunnerOptions
     /// </summary>
     public Autopilot.Core.Workspace.ClaudeSignInRotation? SignIns { get; init; }
 
+    /// <summary>Reads an environment variable of Autopilot's own process (the key of an api runner). Null: the real environment. For tests.</summary>
+    public Func<string, string?>? GetEnvironmentVariable { get; init; }
+
     /// <summary>Optional <c>--max-turns</c> limit. Null means no limit beyond the hook's tool call limit.</summary>
     public int? MaxTurns { get; init; }
 }

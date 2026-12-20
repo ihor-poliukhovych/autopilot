@@ -73,7 +73,7 @@ public sealed class ReadmeLandingPageTests
     public void Every_image_the_readme_shows_exists_in_the_repository()
     {
         var images = new List<string>();
-        images.AddRange(System.Text.RegularExpressions.Regex.Matches(ReadmeAgentSectionTests.ReadmeText(), @"\]\((docs/images/[^)\s]+)\)").Select(m => m.Groups[1].Value));
+        images.AddRange(System.Text.RegularExpressions.Regex.Matches(ReadmeAgentSectionTests.ReadmeText(), @"\]\((?:https://raw\.githubusercontent\.com/ihor-poliukhovych/autopilot/main/)?(docs/images/[^)\s]+)\)").Select(m => m.Groups[1].Value));
         var gallery = System.Text.RegularExpressions.Regex.Matches(ReadmeAgentSectionTests.DocText("UI.md"), @"\]\((images/readme-[^)\s]+)\)").Select(m => "docs/" + m.Groups[1].Value).Distinct().ToList();
         Assert.True(gallery.Count >= 11, "The screenshots section of docs/UI.md shows the five pages in two themes and a phone screenshot.");
         images.AddRange(gallery);
@@ -81,6 +81,20 @@ public sealed class ReadmeLandingPageTests
         foreach (var image in images.Distinct())
         {
             Assert.True(File.Exists(Path.Combine(ReadmeAgentSectionTests.RepoRoot(), image)), $"{image} is shown in the README or docs/UI.md and does not exist.");
+        }
+    }
+
+    [Fact]
+    public void Readme_images_use_absolute_urls_on_a_domain_nuget_org_trusts()
+    {
+        // NuGet.org does not render relative image paths in the package readme.
+        var urls = System.Text.RegularExpressions.Regex.Matches(ReadmeAgentSectionTests.ReadmeText(), @"!\[[^\]]*\]\(([^)\s]+)\)").Select(m => m.Groups[1].Value).ToList();
+        Assert.NotEmpty(urls);
+        foreach (var url in urls)
+        {
+            Assert.StartsWith("https://", url);
+            var host = new Uri(url).Host;
+            Assert.Contains(host, new[] { "raw.githubusercontent.com", "img.shields.io", "github.com" });
         }
     }
 }

@@ -37,6 +37,12 @@ public sealed class PipelineGateFixTests
         public bool FixChangesNothing { get; set; }
         public int MaxFixRounds { get; set; } = FixRoundCap.Default;
 
+        /// <summary>These implementer runs (after the first) change no file.</summary>
+        public HashSet<int> NoChangeRuns { get; } = [];
+
+        /// <summary>ADR 0237: an unchanged fix round is run once more with the finding first.</summary>
+        public bool RerunUnchangedFix { get; set; }
+
         /// <summary>From this implementer run on, the implementer says in <c>notFixed</c> that it could not fix what it was given.</summary>
         public int SaysNotFixedFromImplementerRun { get; set; } = int.MaxValue;
 
@@ -152,7 +158,7 @@ public sealed class PipelineGateFixTests
                     world.ImplementerRuns++;
                     world.ImplementerPrompts.Add(request.Prompt);
                     world.Events.Add("implementer " + world.ImplementerRuns);
-                    if (world.ImplementerRuns == 1 || !world.FixChangesNothing)
+                    if (world.ImplementerRuns == 1 || !(world.FixChangesNothing || world.NoChangeRuns.Contains(world.ImplementerRuns)))
                     {
                         Directory.CreateDirectory(Path.Combine(request.WorkingDirectory, "tests"));
                         File.AppendAllText(Path.Combine(request.WorkingDirectory, "tests", "CalcTests.cs"), $"// run {world.ImplementerRuns}\n");
@@ -214,6 +220,7 @@ public sealed class PipelineGateFixTests
             WorktreeRoot = repo.WorktreeRoot,
             EvaluateGate = (input, config) => world.RealGate ? MergeGate.Evaluate(input, config) : Decide(world, input),
             MaxFixRounds = world.MaxFixRounds,
+            RerunUnchangedFix = world.RerunUnchangedFix,
             Log = world.Log,
         })
         {
@@ -386,6 +393,84 @@ public sealed class PipelineGateFixTests
         var rejected = File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "REJECTED.md"));
         Assert.Contains("a person decides", rejected, StringComparison.Ordinal);
         Assert.Contains("add a negative case", rejected, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_finding_the_review_step_s_fix_round_ignored_is_fixed_by_one_rerun_without_a_person()
+    {
+        // ADR 0237: "test X is missing" was ignored by implementer 2; the rerun quotes it first and fixes it.
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 1, RerunUnchangedFix = true, NoChangeRuns = { 2 } });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "implementer 3", "reviewer 2", "gate"], world.Events);
+        Assert.StartsWith("FIRST INSTRUCTION", world.ImplementerPrompts[2], StringComparison.Ordinal);
+        Assert.Contains("- tests/CalcTests.cs:1: add a negative case", world.ImplementerPrompts[2].Split("\n\n")[0], StringComparison.Ordinal);
+        Assert.Contains("say why in `notFixed`", world.ImplementerPrompts[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_finding_the_gate_s_fix_round_ignored_is_fixed_by_one_rerun_without_a_person()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 2, RerunUnchangedFix = true, NoChangeRuns = { 3 } });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "reviewer 2", "implementer 3", "implementer 4", "reviewer 3", "gate"], world.Events);
+        Assert.StartsWith("FIRST INSTRUCTION", world.ImplementerPrompts[3], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rerun_that_changes_nothing_and_gives_a_reason_ends_as_a_question_naming_the_finding_and_the_reason()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 2, FixChangesNothing = true, RerunUnchangedFix = true, SaysNotFixedFromImplementerRun = 3 });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        // One rerun only: no third run for the same finding.
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "implementer 3"], world.Events);
+        Assert.Null(result.PersonReason);
+        Assert.Contains("add a negative case", result.QuestionReason, StringComparison.Ordinal);
+        Assert.Contains("git rm was refused", result.QuestionReason, StringComparison.Ordinal);
+        var rejected = File.ReadAllText(Path.Combine(ProjectPaths.RunFolder(repo.Root, "001"), "REJECTED.md"));
+        Assert.Contains("add a negative case", rejected, StringComparison.Ordinal);
+        Assert.Contains("git rm was refused", rejected, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_rerun_that_changes_nothing_and_gives_no_reason_leaves_the_finding_to_a_person()
+    {
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 2, FixChangesNothing = true, RerunUnchangedFix = true });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(["implementer 1", "reviewer 1", "implementer 2", "implementer 3"], world.Events);
+        Assert.Null(result.QuestionReason);
+        Assert.Contains("a person decides", result.PersonReason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_finding_only_on_a_blocked_path_ends_the_run_for_a_person_without_a_fix_round()
+    {
+        // ADR 0208: the fix round cannot write on a path the tool policy blocks, so no round is spent on it.
+        var blocked = new { severity = "major", file = ".autopilot/autopilot.json", line = 1, text = "the setting is missing", scenario = "Startup fails without it.", fix = "Add the setting." };
+        var (repo, pipeline, world, _) = await SetupAsync(new World { ReviewerRequestsChanges = 10, Findings = [blocked] });
+        using var _ = repo;
+
+        var result = await pipeline.ImplementAsync("001", CancellationToken.None);
+
+        Assert.Equal(["implementer 1", "reviewer 1"], world.Events);
+        Assert.Equal(ImplementOutcome.Rejected, result.Outcome);
+        Assert.Contains("a person must make that change", result.PersonReason, StringComparison.Ordinal);
+        Assert.Contains("the setting is missing", result.PersonReason, StringComparison.Ordinal);
+        Assert.DoesNotContain("did not change the branch", result.PersonReason, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -25,7 +25,11 @@ Every tool call the agent makes goes through a PreToolUse hook written in C#
 - tools without a policy (web access, subagents, other shells), and calls past the
   role's limit.
 
-The agent and the build and test runs get a clean environment without your tokens.
+The agent and the build and test runs get a clean environment without your tokens. Build, test and gate commands also get a
+per-run fake profile folder instead of your own (`USERPROFILE`, `HOME`, `APPDATA`, `LOCALAPPDATA`), so code the agent wrote
+does not find your stored sign-ins by the usual variables; Claude Code keeps its real profile ([ADR 0187](adr/0187-test-and-gate-children-get-a-fake-profile-and-agents-do-not-read-secret-files.md)).
+Read and Grep do not open `.env`, `.env.*` or `appsettings.*.json` in the worktree unless `secretFilesReadable` names them.
+This is not an operating-system boundary; `autopilot doctor` warns while `sandbox.runAs` is not set.
 Claude Code runs with its user, project and local settings switched off, so personal
 hooks and permissions do not leak into agent runs.
 
@@ -55,13 +59,12 @@ them again. What is kept and what is repeated, per stage: [POOL.md](POOL.md#rest
   ([POOL.md](POOL.md#restarting-the-pool-or-the-site)).
 - **What does not survive.** The red-test step starts again from a clean start; the checkpoint is ignored when
   the task text changed, when a conflict between the base and the kept branch stays unresolved, or with
-  `pool.retry.continue: false`.
-- **No process is left behind** (ADR 0187). Every agent and every build or test command of a pool run starts
-  inside a containment the pool owns. On Windows it is a Job Object that ends with the pool process, so a killed
-  pool leaves none of them. On macOS and Linux each child has its own process group; Stop and Pause now end the
-  groups, and after a killed pool the next pool start ends the recorded groups of the dead run, by id, never by
-  name. The limit on those systems: until that next start the processes of a killed pool still run, and a process
-  that leaves its group itself is not reached. You do not need to look for leftover processes by hand
+  `pool.retry.continue: false`. No agent or test process is left behind
+  ([ADR 0190](adr/0190-a-pool-run-owns-its-agent-and-gate-processes.md)): every agent and every build or test command of a pool
+  run starts inside a containment the pool owns. On Windows it is a Job Object that ends with the pool process. On
+  macOS and Linux each child has its own process group; Stop and Pause now end the groups, and after a killed pool the
+  next pool start ends the recorded groups of the dead run, by id, never by name. Until that next start the processes
+  of a killed pool still run there, and a process that leaves its group itself is not reached
   ([POOL.md](POOL.md#restarting-the-pool-or-the-site), [D-065](../DECISIONS.md)).
 
 ## Requirements and current limits
@@ -69,11 +72,11 @@ them again. What is kept and what is repeated, per stage: [POOL.md](POOL.md#rest
 - .NET 10 SDK, git, Claude Code signed in with a Claude subscription. API keys are not used.
 - The gate counts tests from report files: TRX for `dotnet test`, and JUnit XML or Jest/Vitest JSON for other runners
   ([GATE.md](GATE.md#facts-the-gate-collects)). A Jest or Vitest run is counted through its JUnit report, so a test removed on the
-  branch is a count drop as for .NET. The implementer's default commands and the affected-test selection are .NET-first.
-  Python support is planned.
+  branch is a count drop as for .NET. The implementer's default commands and the affected-test selection are .NET-first,
+  so a Python or JavaScript project sets its own commands and `gate.testReport`.
 - The hook controls the agent's tools, but code the agent writes runs during build and
   test with your user's rights. Use a machine or OS user without access to secrets you
-  care about. A container sandbox is planned.
+  care about. A container or separate OS user sandbox is an open idea (see [ROADMAP.md](ROADMAP.md)).
 - Supported on Windows and macOS. CI builds pull requests on Windows and Linux; the test suite runs
   there every night on main on all three systems (D-124), so day-to-day testing is on Windows.
   On macOS the Claude Code sign-in opens in Terminal and schedules use crontab instead of

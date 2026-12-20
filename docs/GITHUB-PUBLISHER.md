@@ -1,0 +1,39 @@
+# GitHub publisher
+
+With `modules.publisher.type` set to `github`, a task that passes the gate becomes a pull request on GitHub, one per task
+([ADR 0197](adr/0197-the-github-publisher-pushes-the-task-branch-and-opens-one-pull-request-per-task-with-gh.md)).
+
+```json
+{ "modules": { "publisher": { "type": "github" } }, "publisher": { "draft": true } }
+```
+
+## What it does
+
+1. The local bundle is written first (`PULL_REQUEST.md`, the patch, the gate report), as with every publisher.
+2. The task branch (`autopilot/<n>` or your branch template) is pushed to the project's remote (`remote`, default `origin`).
+   The push is never forced and runs no hooks. If the remote already has that branch name with other commits, the local branch is
+   renamed to `<name>-attempt-N` and that is pushed.
+3. A pull request into the base branch is opened with `gh pr create`: the title is the commit subject (your title template),
+   the body is the text of `PULL_REQUEST.md`. A task from a GitHub issue starts the body with `Closes #N`.
+4. `publisher.draft` (default `true`) makes it a draft; `false` opens a normal pull request.
+5. If the branch already has an open pull request (a re-run of the task), its title and body are updated instead.
+
+By default it never marks the pull request ready, approves it, merges it or sets auto-merge. A person reviews and merges.
+
+**Opt-in auto-merge (ADR 0235).** With `publisher.autoMerge: true` (default `false`) the publisher marks the pull request ready
+and runs `gh pr merge --auto --squash --delete-branch` when the change touches no `riskPaths`, the task has no held assertion
+changes, and no pattern of `publisher.leakPatterns` (regular expressions) matches the diff, the pull request body or a commit
+message. GitHub merges it after the required checks pass; a failed check keeps it open, and the repository needs auto-merge
+enabled and required checks. Any other change stays for a person, and the reason (the risk path, the held assertions, the leak
+pattern and where it matched, never the matched text) is shown on the Pool page and on the task. The task closes when the pull
+request is merged, as with `closeOnMerge`.
+
+If the push or the pull request fails, the local draft stays, the error is reported (it says when the branch was pushed) and the
+task is not lost. `--no-publish` and `--source local` keep the draft local.
+
+## Needs
+
+- The GitHub CLI `gh`, signed in (`gh auth login`), and git able to push with that sign-in (`gh auth setup-git`).
+- A git remote on github.com. No token is stored by Autopilot.
+
+`autopilot doctor` checks both when the publisher is `github`. The project Settings page offers it too: the card "Where drafts go" has a "Push drafts as pull requests to GitHub" choice that runs the same two checks when you pick it (and with "Check again") and shows the result; saving the choice sets `modules.publisher.type` to `github`.

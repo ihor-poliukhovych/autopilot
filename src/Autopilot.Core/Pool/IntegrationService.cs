@@ -35,6 +35,16 @@ public sealed class IntegrationBranchBusyException(string branch, string folder)
         $"The integration branch {branch} is checked out in {folder}. Switch that folder to another branch, then try again.";
 }
 
+/// <summary>
+/// With <c>gate.scope</c> "ci" the pull request of the task is not green (red, still running, or no checks): the pool does not merge it
+/// (ADR 0236). It says nothing against the task; the gated head is kept and the merge is tried again later, like a busy branch.
+/// </summary>
+public sealed class CiNotGreenException(string taskBranch, PullRequests.CiStatus status)
+    : GitException($"Task branch {taskBranch} is not merged: {status.Detail}. With gate.scope \"ci\" the full test suite runs in CI on the pull request, and the pool merges only when it is green.")
+{
+    public PullRequests.CiStatus Status { get; } = status;
+}
+
 public sealed record IntegrationInfo(bool Enabled, string? Branch, string BaseBranch, IReadOnlyList<IntegrationMerge> Merges, string? FinalPrUrl, bool Draft = true);
 
 /// <summary>The stored integration branch is <paramref name="Behind"/> commits behind its base branch (task 872).</summary>
@@ -102,6 +112,9 @@ public sealed class IntegrationService(
 
     public bool Enabled => config.Pool.Integration.Enabled;
 
+    /// <summary>Where the CI checks of a task's pull request are read, used only when <c>gate.scope</c> is "ci" (ADR 0236). Null counts as no checks.</summary>
+    public PullRequests.ICiChecksSource? CiChecks { get; init; }
+
     /// <summary>
     /// Task 804 (ADR 0102): true when this service keeps the integration branch of one release, cut from that release's
     /// branch. Its row lives in <c>pool_integration_release</c>; the project-level row of <c>pool_integration</c> is never touched.
@@ -121,9 +134,23 @@ public sealed class IntegrationService(
     public static IReadOnlyList<StoredReleaseBranch> StoredReleases(Workspace.Workspace workspace, string projectKey)
     {
         using var connection = workspace.Open();
-        EnsureReleaseTable(connection);
         return Db.Query(connection, r => new StoredReleaseBranch(r.GetString(0), r.GetString(1), r.GetString(2)),
             $"SELECT release, branch, base_branch FROM {ReleaseTable} WHERE project_key = $k ORDER BY release", ("$k", projectKey));
+    }
+
+    /// <summary>Task ids merged into the project's integration branch or a release's one: their change travels in the final pull request (task 1134).</summary>
+    public static IReadOnlySet<string> IntegratedTaskIds(Workspace.Workspace workspace, string projectKey, GitClient git, AutopilotConfig config, string worktreeRoot)
+    {
+        var ids = new HashSet<string>(new IntegrationService(workspace, projectKey, git, config, worktreeRoot).Info().Merges.Select(m => m.WorkItemId), StringComparer.Ordinal);
+        foreach (var stored in StoredReleases(workspace, projectKey))
+        {
+            if (ForRelease(workspace, projectKey, git, config, worktreeRoot, stored.Release) is { } service)
+            {
+                ids.UnionWith(service.Info().Merges.Select(m => m.WorkItemId));
+            }
+        }
+
+        return ids;
     }
 
     /// <summary>
@@ -176,10 +203,6 @@ public sealed class IntegrationService(
         return IntegrationConfig.BranchPrefix + now.ToLocalTime().ToString("yyyyMMdd", CultureInfo.InvariantCulture) + "-release-" + safe;
     }
 
-    // Created here, like the carry table, so no numbered migration is needed and the old rows stay as they are.
-    private static void EnsureReleaseTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
-        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_release (project_key TEXT NOT NULL, release TEXT NOT NULL, branch TEXT NOT NULL, base_branch TEXT NOT NULL, created_at TEXT NOT NULL, final_pr_url TEXT, reviewed_head_sha TEXT, PRIMARY KEY (project_key, release))");
-
     /// <summary>The branch name for a new integration branch: the configured one, with <c>{date}</c> filled in, or <c>integration/{date}</c>.</summary>
     public string NewBranchName(DateTimeOffset now) => BranchNameFor(config.Pool.Integration, now);
 
@@ -230,7 +253,6 @@ public sealed class IntegrationService(
         }
 
         using var connection = workspace.Open();
-        EnsureReleaseTable(connection);
         return Db.Query(connection, r => r.GetString(0), $"SELECT branch FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault();
     }
 
@@ -252,7 +274,14 @@ public sealed class IntegrationService(
             return null;
         }
 
-        var branch = CurrentBranch() ?? (IsReleaseScoped ? ReleaseBranchName(Release!, now) : string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim());
+        var branch = CurrentBranch();
+        if (branch is null)
+        {
+            // No stored branch (first run, or after "pool integration new"): a name that is already taken is an earlier
+            // branch this run must not continue, so it gets the first free "-2", "-3", ... (#706).
+            branch = await FreeNameAsync(IsReleaseScoped ? ReleaseBranchName(Release!, now) : string.IsNullOrWhiteSpace(newBranchName) ? NewBranchName(now) : newBranchName.Trim(), ct).ConfigureAwait(false);
+        }
+
         Guard(branch);
         LastCarry = IntegrationCarryReport.Empty;
         var created = false;
@@ -275,7 +304,6 @@ public sealed class IntegrationService(
 
         using (var connection = workspace.Open())
         {
-            EnsureCarryTable(connection);
             if (created)
             {
                 // A new branch may take the name of an earlier one (same day, same release): what was merged into that one is
@@ -286,7 +314,6 @@ public sealed class IntegrationService(
 
             if (IsReleaseScoped)
             {
-                EnsureReleaseTable(connection);
                 Db.Execute(connection, $"INSERT OR IGNORE INTO {ReleaseTable} (project_key, release, branch, base_branch, created_at) VALUES ($k, $r, $b, $base, $t)",
                     ("$k", projectKey), ("$r", Release), ("$b", branch), ("$base", BaseBranch), ("$t", Db.Stamp(now)));
             }
@@ -314,6 +341,20 @@ public sealed class IntegrationService(
         }
 
         return branch;
+    }
+
+    /// <summary>The name itself when no local branch and no remote-tracking branch has it, else the first free <c>name-2</c>, <c>name-3</c>, ...</summary>
+    private async Task<string> FreeNameAsync(string name, CancellationToken ct)
+    {
+        for (var n = 1; ; n++)
+        {
+            var candidate = n == 1 ? name : $"{name}-{n.ToString(CultureInfo.InvariantCulture)}";
+            if (!await git.BranchExistsAsync(candidate, ct).ConfigureAwait(false)
+                && await git.TryGetCommitAsync($"refs/remotes/{config.Remote}/{candidate}", ct).ConfigureAwait(false) is null)
+            {
+                return candidate;
+            }
+        }
     }
 
     /// <summary>The tasks recorded as merged into the stored project-level branch, with their merge commits. Needs no git or config.</summary>
@@ -456,14 +497,10 @@ public sealed class IntegrationService(
         }
     }
 
-    // Created here, like the run log table, so no numbered migration is needed. A row means: the carry of this branch has not finished.
-    private static void EnsureCarryTable(Microsoft.Data.Sqlite.SqliteConnection connection) =>
-        Db.Execute(connection, "CREATE TABLE IF NOT EXISTS pool_integration_carry_pending (project_key TEXT NOT NULL, branch TEXT NOT NULL, PRIMARY KEY (project_key, branch))");
-
+    // A row in pool_integration_carry_pending means: the carry of this branch has not finished.
     private bool CarryPending(string branch)
     {
         using var connection = workspace.Open();
-        EnsureCarryTable(connection);
         return Db.Query(connection, r => r.GetInt32(0), "SELECT 1 FROM pool_integration_carry_pending WHERE project_key = $k AND branch = $b", ("$k", projectKey), ("$b", branch)).Count > 0;
     }
 
@@ -688,6 +725,19 @@ public sealed class IntegrationService(
             return new IntegrationResult(false, "The task branch is the integration branch itself.");
         }
 
+        // ADR 0236: with gate.scope "ci" the gate ran a narrow test set; the full suite is the pull request's CI, which must be green first.
+        // With any other scope nothing is read.
+        if (string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal))
+        {
+            var status = CiChecks is null
+                ? new PullRequests.CiStatus(PullRequests.CiState.Missing, "no CI checks source is configured")
+                : await CiChecks.ReadAsync(taskBranch, ct).ConfigureAwait(false);
+            if (!status.IsGreen)
+            {
+                throw new CiNotGreenException(taskBranch, status);
+            }
+        }
+
         // All merges share one worktree and one branch: with two agents, the second waits for the first.
         await _mergeGate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -909,11 +959,6 @@ public sealed class IntegrationService(
     public IntegrationInfo Info()
     {
         using var connection = workspace.Open();
-        if (IsReleaseScoped)
-        {
-            EnsureReleaseTable(connection);
-        }
-
         var row = IsReleaseScoped
             ? Db.Query(connection, r => (Branch: r.GetString(0), Url: Db.StringOrNull(r, 1)),
                 $"SELECT branch, final_pr_url FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault()
@@ -936,11 +981,9 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             return Db.Execute(connection, $"DELETE FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)) > 0;
         }
 
-        EnsureCarryTable(connection);
         Db.Execute(connection, "DELETE FROM pool_integration_carry_pending WHERE project_key = $k", ("$k", projectKey));
         return Db.Execute(connection, "DELETE FROM pool_integration WHERE project_key = $k", ("$k", projectKey)) > 0;
     }
@@ -950,7 +993,6 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             Db.Execute(connection, $"UPDATE {ReleaseTable} SET final_pr_url = $u WHERE project_key = $k AND release = $r", ("$u", url), ("$k", projectKey), ("$r", Release));
             return;
         }
@@ -1064,7 +1106,6 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             return Db.Query(connection, r => Db.StringOrNull(r, 0), $"SELECT reviewed_head_sha FROM {ReleaseTable} WHERE project_key = $k AND release = $r", ("$k", projectKey), ("$r", Release)).FirstOrDefault();
         }
 
@@ -1093,7 +1134,6 @@ public sealed class IntegrationService(
         using var connection = workspace.Open();
         if (IsReleaseScoped)
         {
-            EnsureReleaseTable(connection);
             Db.Execute(connection, $"UPDATE {ReleaseTable} SET reviewed_head_sha = $s WHERE project_key = $k AND release = $r", ("$s", local), ("$k", projectKey), ("$r", Release));
             return local;
         }

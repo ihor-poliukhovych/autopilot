@@ -133,7 +133,7 @@ are the only cost controls.
 
 ## Release checklist: results file
 
-Every release has its numbers in the repository. Before a release is tagged, a person (never an agent, because the
+Every minor or major release (a hand-pushed tag, ADR 0205) has its numbers in the repository. Before it is tagged, a person (never an agent, because the
 runs use the subscription's limits):
 
 1. runs `autopilot eval --runs N` on the example project, with N from "Runs needed for plus or minus 10 points" in the

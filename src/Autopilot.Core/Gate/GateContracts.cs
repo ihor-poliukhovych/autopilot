@@ -47,6 +47,12 @@ public sealed record TestFacts(
     /// <summary>Changed projects that no test project covers (ADR 0108). Empty when every changed project has a test or the gate scope is full.</summary>
     public IReadOnlyList<string> UncoveredProjects { get; init; } = [];
 
+    /// <summary>With gate.scope "ci" (ADR 0236): the test filter each test project ran with ("project: filter"). Empty for every other scope.</summary>
+    public IReadOnlyList<string> TestFilters { get; init; } = [];
+
+    /// <summary>With gate.scope "ci": where the base result came from (a fresh run, the cache, or another task's run). Null for every other scope.</summary>
+    public string? BaseResultSource { get; init; }
+
     /// <summary>
     /// True when the branch's test command ended without complete results (stopped, killed or crashed): it failed, yet
     /// its result files name no failed test, or fewer result files were written than for the base (ADR 0052). The counts
@@ -75,6 +81,9 @@ public sealed record TestFacts(
     /// <summary>The tests that failed on the branch; null when their names are unknown.</summary>
     public IReadOnlyList<string>? FailedTestsAfter { get; init; }
 
+    /// <summary>The failed tests of the branch run with the first line of each failure message, read from the same reports; null when none could be read (issue 665).</summary>
+    public IReadOnlyList<Facts.FailedTestDetail>? FailedDetailsAfter { get; init; }
+
     /// <summary>Tests that ran on the branch and not on the base; null when the names of either side are unknown.</summary>
     public IReadOnlyList<string>? AddedTests { get; init; }
 
@@ -89,7 +98,8 @@ public sealed record TestFacts(
 
     /// <summary>
     /// How the branch's new or changed test classes behave on the base commit, one entry per class. Null when the branch
-    /// added or changed no test file, or the step was skipped. Advice only: no gate rule reads it.
+    /// added or changed no test file, or the base run was not possible (another stack, a failed setup, a timeout, a crash).
+    /// Empty for a .NET change whose changed test files declare no test class. <c>evidence.test-change</c> reads it (ADR 0191).
     /// </summary>
     public IReadOnlyList<BaseTestResult>? NewTestsOnBase { get; init; }
 

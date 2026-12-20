@@ -45,6 +45,7 @@ internal static class AdoIntakeAutomationHost
         var agentRuns = new Autopilot.Core.Runs.AgentRunStore(workspace, project.Key);
         var startedAt = clock.GetUtcNow();
         AdoIntakeReport? report = null;
+        var poolBefore = IntakePoolAutoStart.Snapshot(pool);
 
         try
         {
@@ -78,7 +79,7 @@ internal static class AdoIntakeAutomationHost
         }
 
         var cost = agentRuns.All().Where(r => r.StartedAt >= startedAt).Sum(r => r.CostUsd ?? 0m);
-        return new BuiltInResult(report.Succeeded, report.Text, cost > 0 ? cost : null);
+        return new BuiltInResult(report.Succeeded, report.Text + IntakePoolAutoStart.AfterIntake(context, target, state, pool, poolBefore, clock), cost > 0 ? cost : null);
     }
 
     /// <summary>The existing import, as <c>autopilot ado import</c> runs it: read only on the Azure DevOps side.</summary>

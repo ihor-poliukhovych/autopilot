@@ -190,7 +190,8 @@ project settings, never in an automation, so an agent cannot create a write to a
 - A task with no external id, or from another source, is skipped once and the run's report says why. A failed write shows in the
   run's report (the run counts as failed), is tried again on the next run and given up after three tries; the task history says so.
 - `intake.github.closeOnMerge: true` is read as `mode: on` with the rule above (when the project has no `released` rule of its
-  own); the Settings page writes the new keys when its mode is saved. Off by default for every project; `preview` stores the exact
+  own) and, when the project has no `pull-request` rule, with the rule `pull-request` = comment `Work started: {pullRequest}.` for
+  GitHub sources, so the issue also gets a comment when the task's pull request opens (ADR 0213); the Settings page writes the new keys when its mode is saved. Off by default for every project; `preview` stores the exact
   text and sends nothing.
 
 ### The triaged comment (ADR 0137)

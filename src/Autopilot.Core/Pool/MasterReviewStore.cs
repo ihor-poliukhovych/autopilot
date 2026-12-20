@@ -13,6 +13,9 @@ public static class MasterReviewOutcomes
 
     /// <summary>The review ended before the question: a limit was used up or the master could not run.</summary>
     public const string NotRun = "not-run";
+
+    /// <summary>"Already done" whose cited work is not on the base: the task was triaged again, once (ADR 0207).</summary>
+    public const string Rechecked = "rechecked";
 }
 
 /// <summary>Why a question stayed with a person after a review.</summary>
@@ -109,62 +112,8 @@ public sealed class MasterReviewStore(Workspace.Workspace workspace, string proj
         public bool Ended => EndedAt is not null;
     }
 
-    // The tables and the column are made here, not by a migration: a new migration would stop older binaries from
-    // opening the workspace, and a parallel task would clash on its number.
-    private Microsoft.Data.Sqlite.SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_outside_triage (
-                project_key TEXT NOT NULL,
-                decision_id INTEGER NOT NULL,
-                triage_json TEXT NOT NULL,
-                PRIMARY KEY (project_key, decision_id)
-            )
-            """);
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_master_review_notes (
-                project_key  TEXT NOT NULL,
-                work_item_id TEXT NOT NULL,
-                outcome      TEXT NOT NULL,
-                reason       TEXT NOT NULL,
-                at           TEXT NOT NULL,
-                PRIMARY KEY (project_key, work_item_id)
-            )
-            """);
-        Db.Execute(connection, """
-            CREATE TABLE IF NOT EXISTS pool_master_reviews (
-                project_key TEXT NOT NULL PRIMARY KEY,
-                token       TEXT NOT NULL,
-                pid         INTEGER NOT NULL,
-                started_at  TEXT NOT NULL,
-                updated_at  TEXT NOT NULL,
-                ended_at    TEXT NULL,
-                total       INTEGER NOT NULL,
-                done        INTEGER NOT NULL,
-                current_id  TEXT NULL,
-                summary     TEXT NULL
-            )
-            """);
-        EnsureDecisionColumn(connection);
-        return connection;
-    }
-
-    /// <summary>Adds <c>pool_decisions.outside_pool</c> when the workspace does not have it yet.</summary>
-    internal static void EnsureDecisionColumn(Microsoft.Data.Sqlite.SqliteConnection connection)
-    {
-        if (Db.Query(connection, r => r.GetInt32(0), "SELECT COUNT(*) FROM pragma_table_info('pool_decisions') WHERE name = 'outside_pool'").FirstOrDefault() == 0)
-        {
-            try
-            {
-                Db.Execute(connection, "ALTER TABLE pool_decisions ADD COLUMN outside_pool INTEGER NULL");
-            }
-            catch (Microsoft.Data.Sqlite.SqliteException e) when (e.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase))
-            {
-                // Another process added it between the check and the change.
-            }
-        }
-    }
+    // The tables and the pool_decisions.outside_pool column are made by a numbered migration (ADR 0201).
+    private Microsoft.Data.Sqlite.SqliteConnection Open() => workspace.Open();
 
     private Row? ReadRow(Microsoft.Data.Sqlite.SqliteConnection connection) =>
         Db.Query(connection,
@@ -198,6 +147,23 @@ public sealed class MasterReviewStore(Workspace.Workspace workspace, string proj
     /// <summary>The note of a task, unless the task's triage verdict is newer than the note.</summary>
     public static MasterReviewNote? Live(IReadOnlyDictionary<string, MasterReviewNote> notes, string id, DateTimeOffset triagedAt) =>
         notes.TryGetValue(id, out var note) && note.At >= triagedAt ? note : null;
+
+    // ---------- what was left to a person, for the weekly counts ----------
+
+    public void AddDeferral(string workItemId, string question, string category, DateTimeOffset at)
+    {
+        using var connection = Open();
+        Db.Execute(connection,
+            "INSERT OR IGNORE INTO pool_master_deferrals (project_key, work_item_id, question, category, at) VALUES ($k, $i, $q, $c, $t)",
+            ("$k", projectKey), ("$i", workItemId), ("$q", question), ("$c", category), ("$t", Db.Stamp(at)));
+    }
+
+    public IReadOnlyList<(string Category, DateTimeOffset At)> Deferrals(DateTimeOffset since)
+    {
+        using var connection = Open();
+        return [.. Db.Query(connection, r => (r.GetString(0), Db.ParseStamp(r.GetString(1))),
+            "SELECT category, at FROM pool_master_deferrals WHERE project_key = $k", ("$k", projectKey)).Where(d => d.Item2 >= since)];
+    }
 
     // ---------- the verdict saved with a decision ----------
 

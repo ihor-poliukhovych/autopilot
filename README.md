@@ -1,6 +1,6 @@
 # Autopilot
 
-[![Build and test](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml/badge.svg)](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml)
+[![Build and test](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml/badge.svg)](https://github.com/ihor-poliukhovych/autopilot/actions/workflows/build.yml) [![NuGet](https://img.shields.io/nuget/v/Autopilot)](https://www.nuget.org/packages/Autopilot)
 
 **A backlog of tasks in, reviewed and gated changes out. A person merges.**
 
@@ -9,11 +9,11 @@ own git worktree, has a second agent review it and checks it with a merge gate w
 the final say on every merge. It is a local .NET tool with a local web UI. Everything around the agent (what
 it may touch, how its work is checked) is ordinary code with tests, not a prompt.
 
-![Autopilot: a task that went through the pipeline, dark theme](docs/images/readme-task-dark.png)
+![Autopilot: a task that went through the pipeline, dark theme](https://raw.githubusercontent.com/ihor-poliukhovych/autopilot/main/docs/images/readme-task-dark.png)
 *Task 3 of the example project `examples/library-catalogue`, after a pool run. Look at the five steps (Intake, Build, Gate, Merge, Done), the badge on each sub-step that says who did it (SONNET for an agent, CODE for the harness) and the gate result under them.*
 
-**Status:** early, one maintainer, in daily use on its own backlog. Target projects are .NET for now
-(Python and JavaScript are planned). The UI pages (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models: [docs/OVERVIEW.md](docs/OVERVIEW.md).
+**Status:** early, one maintainer, in daily use on its own backlog. The gate counts tests from `dotnet test` (TRX), JUnit XML or Jest/Vitest JSON reports, set by `gate.testReport`
+([docs/GATE.md](docs/GATE.md#facts-the-gate-collects)); the implementer's defaults are .NET-first. The UI pages (Inbox, Tasks, Pipeline, Pool, Automations, Knowledge, Settings) and the default models: [docs/OVERVIEW.md](docs/OVERVIEW.md).
 
 ## How a task goes
 
@@ -39,10 +39,8 @@ used). The pool flow also needs the `gh` CLI signed in to GitHub and a remote: t
 is opened with `gh`.
 
 ```powershell
-git clone https://github.com/ihor-poliukhovych/autopilot
-cd autopilot
-dotnet pack src/Autopilot.Cli -c Release -o artifacts
-dotnet tool install --global Autopilot --add-source artifacts   # no package feed yet
+dotnet tool install --global Autopilot         # the newest release from NuGet.org
+autopilot --version
 autopilot ui                                   # open the page, add a project with the wizard
 ```
 
@@ -80,7 +78,7 @@ Supported on Windows and macOS. Day-to-day testing is on Windows; see [docs/SAFE
 ## Autopilot mode
 
 A switch in the UI header, **off by default**. When it is on, the pool master answers the questions that
-normally wait for a person, except the categories in `pool.master.stayHuman` (default: secrets, paid). Each
+normally wait for a person, except the categories in `pool.master.stayHuman` (default: secrets, stored-data, contracts, paid, settings, rules). Each
 answer is listed with Undo. It never merges. Details: [docs/OVERVIEW.md](docs/OVERVIEW.md#autopilot-mode).
 
 ## More
@@ -89,6 +87,7 @@ answer is listed with Undo. It never merges. Details: [docs/OVERVIEW.md](docs/OV
 |---|---|
 | Steps, pages, models, repository layout | [docs/OVERVIEW.md](docs/OVERVIEW.md) |
 | Every command, the web UI | [docs/COMMANDS.md](docs/COMMANDS.md), [docs/CLI.md](docs/CLI.md), [docs/UI.md](docs/UI.md) |
+| Every setting of `autopilot.json` | [docs/SETTINGS.md](docs/SETTINGS.md) (generated) |
 | Merge gate, bounds, restarts, limits | [docs/GATE.md](docs/GATE.md), [docs/SAFETY.md](docs/SAFETY.md) |
 | Pool and settings, MCP servers | [docs/POOL.md](docs/POOL.md#a-configuration-example), [docs/MCP.md](docs/MCP.md) |
 | Reporting a problem or an idea | [docs/REPORTING.md](docs/REPORTING.md) |

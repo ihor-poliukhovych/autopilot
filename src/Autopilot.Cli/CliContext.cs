@@ -58,6 +58,12 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
     /// <summary>The program that scheduled and detached runs start, as file and leading arguments. Null means this program.</summary>
     public (string File, IReadOnlyList<string> Arguments)? Program { get; init; }
 
+    /// <summary>Runs a program with <c>--version</c> for the check of scheduled jobs (tests pass a fake). Null means start the program; doctor skips the check when it may not start programs.</summary>
+    public Func<string, CancellationToken, Task<Core.Process.ProcessResult>>? ProgramVersionRun { get; init; }
+
+    /// <summary>Tells whether a program file exists (tests pass a fake). Null means ask the file system.</summary>
+    public Func<string, bool>? FileExists { get; init; }
+
     /// <summary>Where <c>ui install</c> writes: the user's home and roaming application data folders. Null means the real ones.</summary>
     public (string Home, string AppData)? UserFolders { get; init; }
 
@@ -102,6 +108,12 @@ public sealed record CliContext(TextReader In, TextWriter Out, TextWriter Error)
 
     /// <summary>Reads the open GitHub issues for the intake. Null: gh, then the public REST API. A test gives a fake.</summary>
     public Core.Intake.IGitHubIssueReader? IssueReader { get; init; }
+
+    /// <summary>Starts git and gh for the github publisher check of doctor. Null: the real process runner. A test gives a fake.</summary>
+    public Core.Intake.GhProcessRun? GitHubRun { get; init; }
+
+    /// <summary>Replaces the gh-backed gateway of <c>pool integration feedback</c> (tests).</summary>
+    public Core.PullRequests.IPrFeedbackGateway? PrFeedbackGateway { get; init; }
 
     /// <summary>Reads the review rules of the GitHub base branch for doctor. Null: gh. A test gives a fake.</summary>
     public Core.Intake.IGitHubBranchRulesReader? BranchRulesReader { get; init; }

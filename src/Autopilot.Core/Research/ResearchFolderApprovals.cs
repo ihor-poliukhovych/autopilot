@@ -20,21 +20,11 @@ public sealed record ApprovedResearchFolder(string Folder, string ApprovedBy, Da
 /// <summary>
 /// The approved folders of one project (table <c>research_read_folders</c> of the workspace database, ADR 0117). Only a person
 /// writes a row: the command <c>autopilot workspace research-folder</c> is the one caller of <see cref="Add"/> and <see cref="Remove"/>.
-/// The table lives outside every worktree and outside the project settings, so no agent tool reaches it. Like the goal
-/// checks, the store creates its table itself so an older binary that shares the workspace keeps opening it.
+/// The table lives outside every worktree and outside the project settings, so no agent tool reaches it. A numbered migration
+/// creates the table.
 /// </summary>
 public sealed class ResearchFolderApprovalStore(Workspace.Workspace workspace, string projectKey) : IApprovedResearchFolders
 {
-    private const string CreateTable = """
-        CREATE TABLE IF NOT EXISTS research_read_folders (
-            project_key TEXT NOT NULL,
-            folder      TEXT NOT NULL,
-            approved_by TEXT NOT NULL,
-            approved_at TEXT NOT NULL,
-            PRIMARY KEY (project_key, folder)
-        );
-        """;
-
     IReadOnlyList<string> IApprovedResearchFolders.List() => Approvals().Select(a => a.Folder).ToList();
 
     public IReadOnlyList<ApprovedResearchFolder> Approvals()
@@ -70,20 +60,7 @@ public sealed class ResearchFolderApprovalStore(Workspace.Workspace workspace, s
         return Db.Execute(connection, "DELETE FROM research_read_folders WHERE project_key = $k AND folder = $f", ("$k", projectKey), ("$f", full)) > 0;
     }
 
-    private SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        try
-        {
-            Db.Execute(connection, CreateTable);
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
+    private SqliteConnection Open() => workspace.Open();
 }
 
 /// <summary>Path rules of the approved folders and the search of the folders a task names.</summary>

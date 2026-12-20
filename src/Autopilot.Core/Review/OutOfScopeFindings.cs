@@ -53,6 +53,54 @@ public static partial class OutOfScopeFindings
         };
     }
 
+    /// <summary>The words in front of a finding that can only be fixed on a path the tool policy blocks (ADR 0208).</summary>
+    public const string BlockedNotePrefix = "On a path only a person can change (the tool policy blocks it): ";
+
+    /// <summary>
+    /// The review with every non-security finding whose file matches <paramref name="blockedPaths"/> (the risk paths and the
+    /// protected paths the tool policy blocks) moved to its notes: the fix round cannot write there. A security finding stays.
+    /// When no finding is left the verdict becomes approve; <see cref="ForPerson"/> then lists what a person must do.
+    /// </summary>
+    public static ReviewResult ApplyBlocked(ReviewResult review, IReadOnlyList<string> blockedPaths)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        ArgumentNullException.ThrowIfNull(blockedPaths);
+        var kept = new List<string>();
+        var moved = new List<string>();
+        foreach (var finding in review.Findings)
+        {
+            if (FileOf(finding) is { } file && !IsSecurity(finding) && GlobMatcher.IsMatch(file, blockedPaths))
+            {
+                moved.Add(BlockedNotePrefix + finding);
+            }
+            else
+            {
+                kept.Add(finding);
+            }
+        }
+
+        if (moved.Count == 0)
+        {
+            return review;
+        }
+
+        return review with
+        {
+            Verdict = kept.Count == 0 ? ReviewVerdict.Approve : review.Verdict,
+            Findings = kept,
+            Notes = [.. moved, .. review.Notes ?? []],
+        };
+    }
+
+    /// <summary>
+    /// The findings a person must handle because they are on a blocked path, when they are all that is open (no finding is left
+    /// for a fix round). Empty otherwise.
+    /// </summary>
+    public static IReadOnlyList<string> ForPerson(ReviewResult? review) =>
+        review is { Findings.Count: 0, Notes: { } notes }
+            ? [.. notes.Where(n => n.StartsWith(BlockedNotePrefix, StringComparison.Ordinal)).Select(n => n[BlockedNotePrefix.Length..])]
+            : [];
+
     /// <summary>True when the finding names a file outside <paramref name="scope"/>, not on a protected path, and is not about security.</summary>
     public static bool IsOutOfScope(string finding, IReadOnlyList<string> scope, IReadOnlyList<string> protectedPaths)
     {

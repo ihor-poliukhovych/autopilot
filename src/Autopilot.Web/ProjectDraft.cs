@@ -50,7 +50,7 @@ public sealed record ProjectDraft
     public IReadOnlyList<string> Context { get; init; } = [];
     public string TaskSource { get; init; } = ProjectRegistry.LocalSource;
 
-    /// <summary>modules.publisher.type: local or azure-devops. Null keeps the saved publisher; the task source never sets it.</summary>
+    /// <summary>modules.publisher.type: local, azure-devops or github. Null keeps the saved publisher; the task source never sets it.</summary>
     public string? Publisher { get; init; }
     public AdoDraft Ado { get; init; } = new();
     public IdentityDraft Identity { get; init; } = new("Autopilot", "autopilot@localhost");
@@ -182,6 +182,7 @@ public sealed record ProjectDraft
 
     public const string LocalPublisher = "local";
     public const string AzureDevOpsPublisher = "azure-devops";
+    public const string GitHubPublisher = "github";
 
     private static readonly string[] ConnectionKeys =
         ["organizationUrl", "project", "repository", "auth", "tokenVariable", "tenantVariable", "clientIdVariable", "clientSecretVariable"];
@@ -200,9 +201,9 @@ public sealed record ProjectDraft
             return null;
         }
 
-        if (!SameType(Publisher, LocalPublisher) && !SameType(Publisher, AzureDevOpsPublisher))
+        if (!SameType(Publisher, LocalPublisher) && !SameType(Publisher, AzureDevOpsPublisher) && !SameType(Publisher, GitHubPublisher))
         {
-            return $"The publisher must be \"{LocalPublisher}\" or \"{AzureDevOpsPublisher}\".";
+            return $"The publisher must be \"{LocalPublisher}\", \"{AzureDevOpsPublisher}\" or \"{GitHubPublisher}\".";
         }
 
         return SameType(Publisher, AzureDevOpsPublisher) && TaskSource != ProjectRegistry.AzureDevOpsSource && !HasAzureDevOpsPublisher(current)
@@ -231,7 +232,8 @@ public sealed record ProjectDraft
 
         if (!SameType(Publisher, AzureDevOpsPublisher))
         {
-            return SameType(Publisher, LocalPublisher) ? new ModuleConfig { Type = LocalPublisher } : saved;
+            return SameType(Publisher, LocalPublisher) ? new ModuleConfig { Type = LocalPublisher }
+                : SameType(Publisher, GitHubPublisher) ? new ModuleConfig { Type = GitHubPublisher } : saved;
         }
 
         var settings = new Dictionary<string, string>(StringComparer.Ordinal);

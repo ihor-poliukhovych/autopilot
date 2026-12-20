@@ -10,7 +10,7 @@ namespace Autopilot.Web;
 public sealed class InboxDismissals(string folder)
 {
     /// <summary>The kinds a person may dismiss: items that tell, not tasks that wait for an answer.</summary>
-    public static readonly IReadOnlyList<string> Kinds = [InboxKinds.Schedule, InboxKinds.SyncFailing, InboxKinds.Report, InboxKinds.SelfUpdate, InboxKinds.BaseRed];
+    public static readonly IReadOnlyList<string> Kinds = [InboxKinds.Schedule, InboxKinds.SyncFailing, InboxKinds.Report, InboxKinds.SelfUpdate, InboxKinds.BaseRed, InboxKinds.Flaky];
 
     private static readonly Lock Gate = new();
 

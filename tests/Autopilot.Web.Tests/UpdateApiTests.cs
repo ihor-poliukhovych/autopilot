@@ -59,11 +59,44 @@ public sealed class UpdateApiTests : IDisposable
 
     private UpdateOptions Options(Feed feed, Runner runner, HashSet<int>? alive = null, string? commit = "abc1234") => new()
     {
+        Source = UpdateSource.Clone,
         Current = new AppVersion("0.9.0", commit),
         Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = "https://feed.test/compare/{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
         Http = new HttpClient(feed),
         Runner = runner,
         IsProcessAlive = pid => alive?.Contains(pid) ?? false,
+        ToolsFolder = Path.Combine(_clone, "tools"),
+        ProcessPath = Path.Combine(_clone, "tools", "autopilot"),
+        BuiltFrom = _clone,
+        RunsInPlace = true,
+    };
+
+    private const string VersionsUrl = "https://feed.test/nuget/autopilot/index.json";
+
+    /// <summary>The package feed: the versions list, and nothing else (a request to GitHub fails the test).</summary>
+    private sealed class PackageHandler(string versions) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var url = request.RequestUri!.ToString();
+            Requests.Add(url);
+            return Task.FromResult(url == VersionsUrl
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(versions) }
+                : new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    /// <summary>A copy installed from the package feed: the default source, no clone anywhere.</summary>
+    private UpdateOptions FeedOptions(PackageHandler handler, Runner runner, string number = "0.9.0") => new()
+    {
+        Current = new AppVersion(number, "abc1234"),
+        Packages = new PackageFeedOptions { VersionsUrl = VersionsUrl },
+        Feed = new CommitFeedOptions { HeadUrl = HeadUrl, CompareUrl = "https://feed.test/compare/{base}...{head}", CompareWebUrl = "https://feed.test/web/{base}...{head}" },
+        Http = new HttpClient(handler),
+        Runner = runner,
+        IsProcessAlive = _ => false,
         ToolsFolder = Path.Combine(_clone, "tools"),
         ProcessPath = Path.Combine(_clone, "tools", "autopilot"),
         BuiltFrom = _clone,
@@ -397,5 +430,107 @@ public sealed class UpdateApiTests : IDisposable
         Assert.Contains("'Hide for now'", js, StringComparison.Ordinal);
         Assert.Contains("The new commits", js, StringComparison.Ordinal);
         Assert.Contains("host.hidden = true; host.replaceChildren()", js, StringComparison.Ordinal); // no newer main: nothing shown
+    }
+
+    [Fact]
+    public async Task A_feed_install_names_the_newest_release_and_never_asks_github()
+    {
+        var handler = new PackageHandler("{\"versions\":[\"0.9.0\",\"1.0.0\",\"1.0.1-main.7\"]}");
+        await using var ui = new UiFixture(updates: FeedOptions(handler, new Runner()));
+
+        var (status, body) = await ui.GetAsync("/api/update");
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal("feed", body.GetProperty("source").GetString());
+        var latest = body.GetProperty("latest");
+        Assert.Equal("1.0.0", latest.GetProperty("release").GetString());
+        Assert.Equal("1.0.0", latest.GetProperty("head").GetString());
+        Assert.Equal(0, latest.GetProperty("commits").GetArrayLength());
+        Assert.EndsWith("/releases/tag/v1.0.0", latest.GetProperty("compareUrl").GetString(), StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot", body.GetProperty("manualCommands").GetString(), StringComparison.Ordinal);
+        Assert.All(handler.Requests, r => Assert.Equal(VersionsUrl, r));
+    }
+
+    [Fact]
+    public async Task A_feed_install_that_has_the_newest_release_shows_no_banner()
+    {
+        await using var ui = new UiFixture(updates: FeedOptions(new PackageHandler("{\"versions\":[\"0.9.0\"]}"), new Runner()));
+
+        var (_, body) = await ui.GetAsync("/api/update");
+
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("latest").ValueKind);
+    }
+
+    [Fact]
+    public async Task The_update_button_of_a_feed_install_runs_dotnet_tool_update_and_touches_no_clone()
+    {
+        var runner = new Runner();
+        await using var ui = new UiFixture(updates: FeedOptions(new PackageHandler("{\"versions\":[\"1.0.0\"]}"), runner));
+        await ui.GetAsync("/api/update");
+
+        var (status, started) = await ui.PostAsync("/api/update/start");
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Equal("1.0.0", started.GetProperty("head").GetString());
+
+        var progress = await FinishedUpdateAsync(ui);
+
+        Assert.Equal("updated", progress.GetProperty("result").GetString());
+        Assert.Contains(runner.Calls, c => c is ["dotnet", "tool", "update", "--global", "Autopilot", "--add-source", ..]);
+        Assert.DoesNotContain(runner.Calls, c => c[0] == "git" || c is ["dotnet", "pack", ..]);
+    }
+
+    [Fact]
+    public async Task A_feed_install_with_no_newer_release_refuses_the_update_in_words_about_releases()
+    {
+        await using var ui = new UiFixture(updates: FeedOptions(new PackageHandler("{\"versions\":[\"0.9.0\"]}"), new Runner()));
+
+        var (status, body) = await ui.PostAsync("/api/update/start");
+
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Contains("no newer release", body.GetProperty("error").GetString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_clone_build_compares_commits_of_main_even_with_the_default_source()
+    {
+        var feed = new Feed();
+        var options = FeedOptions(new PackageHandler("{\"versions\":[\"1.0.0\"]}"), new Runner(), "0.9.0-main.40");
+        await using var ui = new UiFixture(updates: new UpdateOptions
+        {
+            Current = options.Current, Packages = options.Packages, Feed = options.Feed, Http = new HttpClient(feed), Runner = options.Runner,
+            IsProcessAlive = options.IsProcessAlive, ToolsFolder = options.ToolsFolder, ProcessPath = options.ProcessPath, BuiltFrom = _clone, RunsInPlace = true,
+        });
+
+        var (_, body) = await ui.GetAsync("/api/update");
+
+        Assert.Equal("clone", body.GetProperty("source").GetString());
+        Assert.Equal(2, body.GetProperty("latest").GetProperty("behind").GetInt32());
+        Assert.DoesNotContain(VersionsUrl, feed.Requests);
+    }
+
+    [Fact]
+    public async Task Choosing_a_clone_in_Settings_moves_a_feed_install_to_the_clone()
+    {
+        await using var ui = new UiFixture(updates: FeedOptions(new PackageHandler("{\"versions\":[\"1.0.0\"]}"), new Runner()));
+        var other = Path.Combine(_clone, "other");
+
+        var (_, before) = await ui.GetAsync("/api/update");
+        var (_, chosen) = await ui.SendAsync(HttpMethod.Put, "/api/update/settings", new { setClone = true, clonePath = other });
+
+        Assert.Equal("feed", before.GetProperty("source").GetString());
+        Assert.Equal("clone", chosen.GetProperty("source").GetString());
+        Assert.Equal(JsonValueKind.Null, chosen.GetProperty("latest").ValueKind); // the release finding is not offered as commits
+    }
+
+    [Fact]
+    public async Task The_banner_script_names_the_release_and_no_longer_says_it_pulls_in_the_clone_for_everyone()
+    {
+        await using var ui = new UiFixture(updates: Options(new Feed(), new Runner()));
+
+        var js = await ui.Client.GetStringAsync("/js/update.js");
+
+        Assert.Contains("Release ${status.latest.release} is available", js, StringComparison.Ordinal);
+        Assert.Contains("dotnet tool update --global Autopilot", js, StringComparison.Ordinal);
+        Assert.DoesNotContain("Update does what you would do by hand: git pull in your clone", js, StringComparison.Ordinal);
     }
 }

@@ -16,10 +16,16 @@ same commit. Four rules came out of it.
   the evidence and the diff alone. `gate-log.txt`, `REJECTED.md` and `gate.json` (`notBuiltOrTested`) say "not built or
   tested: the reviewer did not approve this head". Code: `KnownRejection`, `GateStep` in `AutopilotPipeline.Steps.cs`.
   An approved head runs as before.
-- **A finding that stands goes to a person.** A fix round for reviewer findings that commits nothing ends the run:
-  no second review, no gate, no new attempt. So does a round whose implementer lists the finding in `notFixed` while
-  the reviewer still asks for changes. The task is parked with the code `FindingStands`; the re-check never puts it
-  back. The stop reason in `review-rounds.json` is "finding still open after a fix round".
+- **A finding that stands goes to a person.** A round whose implementer lists the finding in `notFixed` while the
+  reviewer still asks for changes ends the run: no second review, no gate, no new attempt. The task is parked with the
+  code `FindingStands`; the re-check never puts it back. The stop reason in `review-rounds.json` is "finding still
+  open after a fix round".
+- **A fix round that commits nothing is rerun once (ADR 0239, replaces ADR 0052 decision 2 for this case).** The
+  implementer runs again with the reviewer's finding quoted first and is asked for a reason in `notFixed`. The rerun
+  takes one round of `FixRoundCap` and happens once per open finding. If it commits, the run goes on (review, gate). If
+  it changes nothing and gives a reason, the task is parked as a question with `CannotFix`, and `REJECTED.md` and the
+  park reason name the finding and the reason. With no reason it ends as `FindingStands`. Code:
+  `RerunUnchangedFixAsync` in `AutopilotPipeline.FindingStands.cs`, switched on by `RerunUnchangedFix` (the CLI sets it).
 - **Implementer: say what you did not fix.** Put each open finding or failing check in `notFixed`, with why. Do not
   report it as fixed. After a test fix round with `notFixed` the gate does not run again.
 - **A cut-off test run is not a count drop.** The test command failed but its result files name no failed test: the

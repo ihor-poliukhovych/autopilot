@@ -105,6 +105,16 @@ public class ClaudeResultParserTests
     }
 
     [Fact]
+    public void A_run_on_an_api_runner_records_the_cost_the_result_reports()
+    {
+        var result = ClaudeResultParser.Parse(TestData.Fixture("result-success.json"), "", 0, Duration, expectStructuredOutput: false);
+
+        Assert.True(result.Succeeded, result.Error);
+        Assert.Equal(0.00208802m, result.CostUsd);
+        Assert.True(result.UsageReported);
+    }
+
+    [Fact]
     public void Cost_is_null_when_the_cli_reports_none()
     {
         var json = TestData.Fixture("result-success.json").Replace("\"total_cost_usd\":0.00208802", "\"total_cost_usd\":null", StringComparison.Ordinal);

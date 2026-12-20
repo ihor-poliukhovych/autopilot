@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Git;
+using Autopilot.Core.Paths;
 using Autopilot.Core.Process;
 
 namespace Autopilot.Core.Facts;
@@ -66,7 +67,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var log = new StringBuilder();
 
         CheckoutRun before, after;
-        if (string.Equals(config.Gate.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        if (NarrowScope)
         {
             // The branch runs first: its project files decide which test projects the base runs too, so the
             // test counts of both sides cover the same projects.
@@ -112,6 +113,17 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         // A command that picks its projects from the diff is compared only in the projects both runs tested (ADR 0185).
         var shared = DiffDependent ? SharedProjects(before.Counts, after.Counts) : [];
         var compareShared = shared.Count > 0;
+        IReadOnlyList<string> ciFilters = [];
+        string? baseSource = null;
+        if (CiScope)
+        {
+            // ADR 0236: the gate says which filter it used and where the base result came from.
+            ciFilters = after.Plan?.TestFilters.Select(f => $"{f.Key}: {f.Value}").Order(StringComparer.Ordinal).ToList() ?? [];
+            baseSource = before.BaseSource ?? FreshSource;
+            log.AppendLine($"== gate-ci: test filter: {(ciFilters.Count == 0 ? "none (" + (after.Plan?.Description ?? "no plan") + ")" : string.Join("; ", ciFilters))}");
+            log.AppendLine($"== gate-ci: base result from {baseSource}");
+        }
+
         var tests = new TestFacts(
             BuildSucceeded: after.BuildSucceeded,
             TestsSucceeded: after.BuildSucceeded && after.TestsSucceeded,
@@ -133,6 +145,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             ReportedTestsAfter = after.Counts.Reported,
             FailedTestsBefore = before.Counts.FailedNames,
             FailedTestsAfter = after.Counts.FailedNames,
+            FailedDetailsAfter = after.Counts.FailedDetails,
             // A cut-off run names only the tests it reached, so nothing can be said about added or removed ones.
             AddedTests = cutOff || DiffDependent ? null : Without(after.TestNames, before.TestNames),
             RemovedTests = cutOff || DiffDependent ? null : Without(before.TestNames, after.TestNames),
@@ -140,6 +153,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             FlakyTests = after.FlakyTests ?? [],
             UncoveredProjects = after.Plan?.UncoveredProjects ?? [],
             BaseRed = baseRed,
+            TestFilters = ciFilters,
+            BaseResultSource = baseSource,
         };
         if (after.Plan?.NoTestNote is { } note)
         {
@@ -165,8 +180,10 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// <summary>
     /// Runs the test classes the branch added or changed on the base commit, in a worktree of its own
     /// (<c>@gate-basetests-&lt;id&gt;</c>): only those test files are copied in from the head, built, and run with a filter
-    /// limited to their classes. Advice only. Returns null when there is no such file or the step could not start;
-    /// an error or a timeout after the worktree exists is recorded as DoesNotBuildOnBase. Never throws except for a
+    /// limited to their classes. The result decides <c>evidence.test-change</c> (ADR 0191). Returns an empty list for a .NET
+    /// stack when the changed test files declare no test class (so the gate can reject), and null when the base run was not
+    /// possible: another stack, a file that could not be read, no worktree, a failed setup, a timeout, a crash or a run
+    /// without results. Only a build that failed on the base is recorded as DoesNotBuildOnBase. Never throws except for a
     /// cancellation the caller asked for.
     /// </summary>
     private async Task<IReadOnlyList<BaseTestResult>?> RunNewTestsOnBaseAsync(string workItemId, string baseCommit, string headCommit,
@@ -198,7 +215,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
         if (files.Count == 0)
         {
-            return null;
+            // The test files were read and none declares a test class (a helper, a data file, a comment). For a .NET stack that is
+            // a fact the gate judges, so the list is empty; for another stack, or with no changed test file at all, the run is not possible.
+            return IsDotnetTest(config.Commands.Test)
+                && changes.Any(c => c.Kind != FileChangeKind.Deleted && c.AddedLines > 0 && GlobMatcher.IsMatch(c.Path, config.Gate.TestPaths))
+                ? []
+                : null;
         }
 
         var classes = files.SelectMany(f => f.ClassNames.Select(c => (File: f.Path, Class: c))).ToList();
@@ -242,7 +264,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                     AppendLog(log, setup.Result!);
                     if (!setup.Ok)
                     {
-                        return All(BaseTestOutcome.DoesNotBuildOnBase);
+                        log.AppendLine("== gate-basetests: the setup failed on the base, so the run was not possible");
+                        return null;
                     }
                 }
             }
@@ -250,6 +273,12 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             log.AppendLine($"== gate-basetests: {config.Commands.Build}");
             var build = await Tracked("gate-basetests", "build", config.Commands.Build, () => Shell(config.Commands.Build, path, ct), Outcome).ConfigureAwait(false);
             AppendLog(log, build);
+            if (build.TimedOut)
+            {
+                log.AppendLine("== gate-basetests: the build timed out on the base, so the run was not possible");
+                return null;
+            }
+
             if (!build.Succeeded)
             {
                 return All(BaseTestOutcome.DoesNotBuildOnBase);
@@ -268,7 +297,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             AppendLog(log, test);
             if (test.TimedOut)
             {
-                return All(BaseTestOutcome.DoesNotBuildOnBase);
+                log.AppendLine("== gate-basetests: the test run timed out on the base, so the run was not possible");
+                return null;
             }
 
             var counts = ReadCounts(results, started, log);
@@ -276,7 +306,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             if (failed.Count == 0 && (!counts.Found || !test.Succeeded))
             {
                 // No result, or a failed run that names no failed test (crash, nothing found): nothing can be said.
-                return All(BaseTestOutcome.DoesNotBuildOnBase);
+                log.AppendLine("== gate-basetests: the base run gave no usable result, so the run was not possible");
+                return null;
             }
 
             return classes
@@ -288,8 +319,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            log.AppendLine($"== gate-basetests: the step failed, so the classes are recorded as not building on the base: {ex.Message}");
-            return All(BaseTestOutcome.DoesNotBuildOnBase);
+            log.AppendLine($"== gate-basetests: the step failed, so the run was not possible: {ex.Message}");
+            return null;
         }
         finally
         {
@@ -367,13 +398,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     /// <summary>
     /// The cache key for a base result: SHA-256 over the tree (the files) of the base, the build and test
-    /// command lines and the tool version. Changing any of them gives a new key, so an old result is never
+    /// command lines (with the end-to-end marker, see TestKeyFor) and the tool version. Changing any of them gives a new key, so an old result is never
     /// reused for it. The tree, not the commit: a merge commit whose files equal a branch the gate already
     /// checked has the same key, so the next task's base is not built again.
     /// </summary>
     public static string BaseCacheKey(string tree, string buildCommand, string testCommand, string toolVersion)
     {
-        var text = string.Join("\n", "gate-base/v3", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
+        var text = string.Join("\n", "gate-base/v4", tree.Trim(), buildCommand.Trim(), testCommand.Trim(), toolVersion.Trim());
         return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
     }
 
@@ -389,10 +420,26 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
     private bool DiffDependent => IsDiffDependent(config.Commands.Test);
 
-    // An affected run counts only some projects, so the projects are part of the key.
-    private string TestKey(TestPlan? plan) =>
-        plan is { BuildOnly: true } ? config.Commands.Test + " #build-only"
-        : plan is { IsAffected: true } ? config.Commands.Test + " #affected: " + string.Join(",", plan.TestProjects) : config.Commands.Test;
+    /// <summary>True for gate.scope "affected" and "ci": the branch is planned first and only some test projects run.</summary>
+    private bool NarrowScope => config.Gate.Scope is GateScopes.Affected or GateScopes.Ci;
+
+    private bool CiScope => string.Equals(config.Gate.Scope, GateScopes.Ci, StringComparison.Ordinal);
+
+    private string TestKey(TestPlan? plan) => TestKeyFor(config.Commands.Test, plan);
+
+    /// <summary>
+    /// The test part of the cache key. An affected run counts only some projects, so the projects are part of it, and so is
+    /// whether end-to-end classes ran in it (ADR 0165): a base made with them has more tests than a branch made without.
+    /// </summary>
+    public static string TestKeyFor(string testCommand, TestPlan? plan) =>
+        plan is { BuildOnly: true } ? testCommand + " #build-only"
+        : plan is { IsAffected: true } ? testCommand + " #affected: " + string.Join(",", plan.TestProjects) + (plan.UnfilteredTestProjects.Count > 0 ? " #e2e" : "")
+            + (plan.TestFilters.Count > 0 ? " #ci: " + string.Join(";", plan.TestFilters.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => f.Key + "=" + f.Value)) : "")
+        : testCommand;
+
+    private const string FreshSource = "a fresh run of this gate";
+    private const string SharedSource = "the run of another task for the same base";
+    private static string CacheSource(string tree) => $"the cache for base tree {tree[..Math.Min(12, tree.Length)]}";
 
     /// <summary>The base commit's facts: from the cache when a matching entry exists, otherwise built and tested.</summary>
     private async Task<CheckoutRun> BaseAsync(string workItemId, string baseCommit, StringBuilder log, CancellationToken ct, TestPlan? plan = null)
@@ -400,7 +447,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var affected = plan is { IsAffected: true };
         if (BaseCacheFolder is null || DiffDependent)
         {
-            return await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
+            return (await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false)) with { BaseSource = FreshSource };
         }
 
         var testKey = TestKey(affected ? plan : null);
@@ -408,7 +455,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var file = CacheFile(tree, testKey);
         if (FromCache(file, tree, testKey, baseCommit, log) is { } hit)
         {
-            return hit;
+            return hit with { BaseSource = CacheSource(tree) };
         }
 
         // Several tasks often reach the gate with the same base at the same time: one builds and tests it, the
@@ -441,13 +488,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 if (shared.Build is { TimedOut: true } || shared.Test is { TimedOut: true })
                 {
                     // The same base timed out for the other task: running it again here would use up another timeout for nothing.
-                    return shared;
+                    return shared with { BaseSource = SharedSource };
                 }
 
                 if (shared.BuildSucceeded && shared.Counts.Found)
                 {
                     log.AppendLine($"-> shared: build ok, tests {(shared.TestsSucceeded ? "passed" : "failed")}, {shared.Counts.Total} tests, {shared.Counts.Skipped} skipped, {shared.Counts.Failed} failed");
-                    return shared with { Build = null, Test = null, FromCache = true };
+                    return shared with { Build = null, Test = null, FromCache = true, BaseSource = SharedSource };
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
@@ -456,7 +503,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             }
 
             var own = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
-            return own with { Waited = waited, WaitStarted = waitStarted };
+            return own with { Waited = waited, WaitStarted = waitStarted, BaseSource = FreshSource };
         }
 
         try
@@ -465,13 +512,13 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             if (FromCache(file, tree, testKey, baseCommit, log) is { } late)
             {
                 mine.SetResult(late);
-                return late;
+                return late with { BaseSource = CacheSource(tree) };
             }
 
             var run = await BuildAndTestCommitAsync(workItemId, "gate-base", baseCommit, log, ct, fixedPlan: affected ? plan : null).ConfigureAwait(false);
             Store(tree, testKey, run, "base", log);
             mine.SetResult(run);
-            return run;
+            return run with { BaseSource = FreshSource };
         }
         catch (Exception ex)
         {
@@ -905,7 +952,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// </summary>
     public TestPlan PlanForCheck(string root, IReadOnlyList<FileChange>? changes)
     {
-        if (!string.Equals(config.Gate.Scope, GateScopes.Affected, StringComparison.Ordinal))
+        if (!NarrowScope)
         {
             return TestPlan.Full;
         }
@@ -938,12 +985,39 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         try
         {
             var graph = ProjectGraph.Load(root);
-            var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path));
+            var plan = GateScopeSelector.Select(config.Gate.Scope, changes, graph, path => CarriesSlowTrait(root, path),
+                CiScope ? project => TestSourcesOf(root, project) : null);
             return plan with { ExtraBuilds = BuildCoverage.Missing(config.Commands.Build, root, graph, plan.ChangedProjects) };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return TestPlan.FullByFallback($"the project files could not be read: {ex.Message}");
+        }
+    }
+
+    /// <summary>The C# sources under the folder of a test project (bin and obj left out); empty when they cannot be read (ADR 0236).</summary>
+    private static IReadOnlyList<TestSource> TestSourcesOf(string root, string project)
+    {
+        try
+        {
+            var folder = Path.GetDirectoryName(Path.GetFullPath(Path.Combine(root, project)))!;
+            var result = new List<TestSource>();
+            foreach (var file in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories))
+            {
+                var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+                if (relative.Split('/').Any(p => p is "bin" or "obj"))
+                {
+                    continue;
+                }
+
+                result.Add(new TestSource(relative, File.ReadAllText(file)));
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
         }
     }
 
@@ -977,7 +1051,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
     /// replaced by <paramref name="project"/> and <c>--no-build</c> is added, because the solution was built once.
     /// The filter <see cref="SlowTestFilter"/> is added too, joined with a <c>--filter</c> the command already has (ADR 0165).
     /// </summary>
-    public static string AffectedTestCommand(string testCommand, string project, bool includeSlow = false)
+    public static string AffectedTestCommand(string testCommand, string project, bool includeSlow = false, string? classFilter = null)
     {
         var tokens = System.Text.RegularExpressions.Regex.Matches(testCommand.Trim(), "\"[^\"]*\"|\\S+").Select(m => m.Value).Skip(2);
         var kept = tokens.Where(t =>
@@ -988,6 +1062,21 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 || bare.EndsWith(".slnf", StringComparison.OrdinalIgnoreCase)
                 || bare.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase));
         }).ToList();
+        if (!string.IsNullOrEmpty(classFilter))
+        {
+            // ADR 0236: the test classes that cover the change, joined with a filter the command already has.
+            var existing = kept.FindIndex(t => string.Equals(t, "--filter", StringComparison.OrdinalIgnoreCase));
+            if (existing >= 0 && existing + 1 < kept.Count)
+            {
+                kept[existing + 1] = $"\"({kept[existing + 1].Trim('"')})&({classFilter})\"";
+            }
+            else
+            {
+                kept.Add("--filter");
+                kept.Add($"\"{classFilter}\"");
+            }
+        }
+
         var at = includeSlow ? -2 : kept.FindIndex(t => string.Equals(t, "--filter", StringComparison.OrdinalIgnoreCase));
         if (at == -1)
         {
@@ -1008,6 +1097,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var namesComplete = true;
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
+        var details = new List<FailedTestDetail>();
         var succeeded = true;
         ProcessResult? last = null;
         var ran = 0;
@@ -1021,7 +1111,8 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
 
             var folder = Path.Combine(results, $"p{ran++}");
             Directory.CreateDirectory(folder);
-            var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase)), folder)!;
+            var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase),
+                plan.TestFilters.TryGetValue(project, out var classFilter) ? classFilter : null), folder)!;
             log.AppendLine($"== {label}: {command}");
             var started = DateTime.UtcNow.AddSeconds(-2);
             var test = await Tracked(label, "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
@@ -1037,6 +1128,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             var counts = ReadCounts(folder, started, log);
             TrxCounts.Collect(names, ref namesComplete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
+            TrxCounts.CollectDetails(details, counts);
             // A project that failed without a failed test (crash), or was aborted, has failures nobody can name.
             failedComplete &= test.Succeeded || (counts.Failed > 0 && !IsAborted(test));
             files += counts.Files;
@@ -1058,6 +1150,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             {
                 Names = namesComplete && found ? [.. names] : null,
                 FailedNames = failedComplete && found ? [.. failedNames] : null,
+                FailedDetails = details.Count > 0 ? details : null,
             };
         return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan);
@@ -1214,6 +1307,9 @@ public sealed record CheckoutRun(
 {
     /// <summary>How long this run waited for another task's run of the same commit before it had a result. Zero for none.</summary>
     public TimeSpan Waited { get; init; }
+
+    /// <summary>Where a base result came from (ADR 0236): a fresh run, the cache for the base tree, or another task's run. Null for a branch run.</summary>
+    public string? BaseSource { get; init; }
 
     /// <summary>When that waiting began; null when there was none.</summary>
     public DateTimeOffset? WaitStarted { get; init; }

@@ -119,8 +119,11 @@ public sealed class SelfUpdateOptions
     /// <summary>The folder of the build that runs now, for example <c>...\app-7c5798e</c>. New builds go next to it.</summary>
     public required string CurrentFolder { get; init; }
 
-    /// <summary>The short sha of the running build.</summary>
+    /// <summary>The short sha of the running build (clone source), or its version number (feed source).</summary>
     public required string CurrentSha { get; init; }
+
+    /// <summary>Where the new build comes from: a commit of main, or a release on the package feed (the default rule of <c>autopilot update</c>).</summary>
+    public UpdateSource Source { get; init; } = UpdateSource.Clone;
 
     public string ExeName { get; init; } = OperatingSystem.IsWindows() ? "autopilot.exe" : "autopilot";
 
@@ -143,6 +146,8 @@ public sealed class SelfUpdateStore(string workspaceRoot, WorkspaceSettings? set
     public const string SettingName = "pool.selfUpdate";
 
     public string Folder => Path.Combine(workspaceRoot, "self-update");
+
+    public string WorkspaceRoot => workspaceRoot;
 
     public string LogPath => Path.Combine(Folder, "self-update.log");
 
@@ -237,8 +242,11 @@ public sealed class PoolSelfUpdater(ISelfUpdateHost host, SelfUpdateStore store,
             return new SelfUpdateOutcome(SelfUpdateResult.UpToDate, "Could not read origin/main; nothing to do.");
         }
 
-        var target = head[..Math.Min(7, head.Length)];
-        if (head.StartsWith(options.CurrentSha, StringComparison.OrdinalIgnoreCase) || target.Equals(options.CurrentSha, StringComparison.OrdinalIgnoreCase))
+        var feed = options.Source == UpdateSource.Feed;
+        var target = feed ? head : head[..Math.Min(7, head.Length)];
+        if (feed
+            ? !PackageFeed.IsNewer(head, AppVersion.Parse(options.CurrentSha))
+            : head.StartsWith(options.CurrentSha, StringComparison.OrdinalIgnoreCase) || target.Equals(options.CurrentSha, StringComparison.OrdinalIgnoreCase))
         {
             return new SelfUpdateOutcome(SelfUpdateResult.UpToDate, $"The pool already runs {options.CurrentSha}.");
         }
@@ -282,7 +290,7 @@ public sealed class PoolSelfUpdater(ISelfUpdateHost host, SelfUpdateStore store,
         var migrated = await host.MigrationVersionAsync(head, ct).ConfigureAwait(false) > host.CurrentMigrationVersion;
         var state = new SelfUpdateState(SelfUpdatePhase.Building, options.CurrentSha, target, folder, migrated, options.Now(), store.Read()?.LastFailedSha);
         store.Write(state);
-        store.Log($"Self-update {options.CurrentSha} -> {target}{(migrated ? " (has a database migration: no way back)" : string.Empty)}.");
+        store.Log($"Self-update {options.CurrentSha} -> {target}{(migrated ? options.Source == UpdateSource.Feed ? " (a release's migrations are not known in advance: no way back)" : " (has a database migration: no way back)" : string.Empty)}.");
 
         // 1. Build into its own folder. The running build's folder is never touched.
         if (!await EnsureBuiltAsync(head, folder, ct).ConfigureAwait(false))
@@ -324,6 +332,13 @@ public sealed class PoolSelfUpdater(ISelfUpdateHost host, SelfUpdateStore store,
         {
             var text = $"Self-update to {target} failed after a database migration ran, so the old build {options.CurrentSha} cannot start again (it would not open the database). "
                 + $"The pool is stopped and paused. Look at {store.LogPath}, fix or start a newer build by hand, then run 'autopilot pool self-update --clear'.";
+            var dbPath = Path.Combine(store.WorkspaceRoot, Workspace.Workspace.DatabaseFileName);
+            var backup = Workspace.Workspace.Backups(dbPath).FirstOrDefault(b => b.From == host.CurrentMigrationVersion);
+            if (backup.Path is not null)
+            {
+                text += $" To start the old build again, stop Autopilot and copy {backup.Path} over {dbPath} (data written since the migration is lost); nothing is restored automatically.";
+            }
+
             store.SetAlert(text);
             store.Write(state with { Phase = SelfUpdatePhase.Blocked, LastFailedSha = target });
             return new SelfUpdateOutcome(SelfUpdateResult.MigrationBlocked, text);

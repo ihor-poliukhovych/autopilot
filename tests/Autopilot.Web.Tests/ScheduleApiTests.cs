@@ -65,6 +65,51 @@ public sealed class ScheduleApiTests
     }
 
     [Fact]
+    public async Task A_failure_marker_of_a_run_that_could_not_start_shows_as_a_failed_run_with_its_reason_until_a_later_run_starts()
+    {
+        await using var ui = await WithProjectAsync();
+        await ui.PostAsync(Api, Body("hello"));
+        var failure = new ScheduleFailure(new DateTimeOffset(2026, 12, 1, 4, 0, 0, TimeSpan.Zero), "1.0.0", "This Autopilot (version 1.0.0) is older than the workspace database (migration 38).");
+        ScheduleFailureMarkers.Write(ui.Workspace.Root, "demo", "hello", failure);
+
+        var (_, one) = await ui.GetAsync(Api + "/hello");
+        var last = one.GetProperty("lastRun");
+        Assert.Equal("failed", last.GetProperty("state").GetString());
+        Assert.Contains("older than the workspace database", last.GetProperty("summary").GetString());
+        Assert.True(one.GetProperty("needsLook").GetBoolean());
+
+        var (_, list) = await ui.GetAsync(Api);
+        Assert.Equal(1, list.GetProperty("needsLook").GetInt32());
+
+        // A run that started after the failure takes its place as the newest run, and the file is gone once a run gets going.
+        ScheduleFailureMarkers.Clear(ui.Workspace.Root, "demo", "hello");
+        var (_, cleared) = await ui.GetAsync(Api + "/hello");
+        Assert.False(cleared.GetProperty("needsLook").GetBoolean());
+    }
+
+    [Fact]
+    public async Task The_night_schedule_shows_the_failure_file_of_a_night_job_until_a_later_start_is_recorded()
+    {
+        await using var ui = await WithProjectAsync();
+        var service = new ScheduleService(ui.Workspace, "demo", ui.Scheduler);
+        await service.SetAsync(service.Plan("03:00", null, "autopilot pool run --scheduled"), default);
+        var failure = new ScheduleFailure(DateTimeOffset.UtcNow.AddMinutes(-5), "1.0.0", "This Autopilot (version 1.0.0) is older than the workspace database (migration 38).");
+        ScheduleFailureMarkers.Write(ui.Workspace.Root, "demo", ScheduleFailureMarkers.PoolJob, failure);
+
+        var (_, list) = await ui.GetAsync(Api);
+        var failures = list.GetProperty("pool").GetProperty("failures").EnumerateArray().ToList();
+        var shown = Assert.Single(failures);
+        Assert.Equal("night pool run", shown.GetProperty("job").GetString());
+        Assert.Equal("1.0.0", shown.GetProperty("version").GetString());
+        Assert.Contains("older than the workspace database", shown.GetProperty("message").GetString());
+
+        // A start recorded after the file makes it history; it is not shown any more.
+        service.MarkStarted();
+        var (_, later) = await ui.GetAsync(Api);
+        Assert.Empty(later.GetProperty("pool").GetProperty("failures").EnumerateArray());
+    }
+
+    [Fact]
     public async Task Extra_commands_are_saved_kept_on_a_change_without_them_and_a_shell_operator_is_refused_naming_the_line()
     {
         await using var ui = await WithProjectAsync();

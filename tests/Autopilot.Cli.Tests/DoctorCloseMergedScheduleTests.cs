@@ -6,7 +6,7 @@ namespace Autopilot.Cli.Tests;
 /// <summary>Task 900: doctor suggests removing a prompt schedule that only calls <c>task close-merged</c>; the built-in released check replaced it.</summary>
 public sealed class DoctorCloseMergedScheduleTests
 {
-    private static async Task<IReadOnlyList<CheckResult>> DoctorAsync(IReadOnlyList<string> schedules)
+    private static async Task<IReadOnlyList<CheckResult>> DoctorAsync(IReadOnlyList<string> schedules, WorkspaceSchemaInfo? schema = null)
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { ["src/App.cs"] = "class App { }\n" });
         Assert.Equal(0, await CliApp.RunAsync(["init", "--project", repo.Root], new CliContext(TextReader.Null, new StringWriter(), new StringWriter())));
@@ -20,6 +20,7 @@ public sealed class DoctorCloseMergedScheduleTests
             GitConfigReader = (_, _, _) => Task.FromResult<string?>("true"),
             CloseMergedSchedules = schedules,
             ProjectKey = "demo",
+            WorkspaceSchema = schema,
         };
         return await DoctorCommand.RunChecksAsync(repo.Root, options, new StringWriter(), CancellationToken.None);
     }
@@ -32,6 +33,20 @@ public sealed class DoctorCloseMergedScheduleTests
         var warning = Assert.Single(results, r => r.Name == "close-merged schedule");
         Assert.Equal(CheckStatus.Warn, warning.Status);
         Assert.Equal("autopilot schedule remove close-merged --project demo", warning.Fix);
+    }
+
+    [Fact]
+    public async Task Doctor_prints_the_workspace_schema_version_applied_and_latest_and_fails_when_the_database_is_newer()
+    {
+        var ok = Assert.Single(await DoctorAsync([], new WorkspaceSchemaInfo(39, 39)), r => r.Name == "workspace schema");
+        Assert.Equal(CheckStatus.Ok, ok.Status);
+        Assert.Contains("applied 39, latest this build knows 39", ok.Detail, StringComparison.Ordinal);
+
+        var newer = Assert.Single(await DoctorAsync([], new WorkspaceSchemaInfo(50, 39, "too new")), r => r.Name == "workspace schema");
+        Assert.Equal(CheckStatus.Fail, newer.Status);
+        Assert.Contains("applied 50", newer.Detail, StringComparison.Ordinal);
+
+        Assert.DoesNotContain(await DoctorAsync([]), r => r.Name == "workspace schema");
     }
 
     [Fact]

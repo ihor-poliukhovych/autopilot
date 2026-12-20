@@ -41,6 +41,22 @@ public static class ParkedEndings
         Decide(state, actor, id, RetryKind, "Retry with a note: " + note.Trim(), reason);
     }
 
+    /// <summary>
+    /// Approves the assertion changes the gate held the task for (ADR 0203): they are recorded for the task and the gated head
+    /// commit, a comment says so, and the task is back in the pool, where the gate passes those changes. Fresh retries are not given.
+    /// </summary>
+    public static void ApproveAssertionChanges(LocalTaskService tasks, PoolStateStore state, PoolService pool, Gate.AssertionApprovalStore approvals, int number, string author, DateTimeOffset now)
+    {
+        var id = Id(number);
+        Exists(tasks, number);
+        var held = approvals.Pending(id) ?? throw new InvalidOperationException($"Task {number} has no assertion changes waiting for approval.");
+        approvals.Approve(id, now);
+        tasks.Comment(number, "Approved the assertion changes the gate held (head " + held.Head[..Math.Min(12, held.Head.Length)] + "):\n\n"
+            + string.Join("\n", held.Changes.Select(c => $"- {c.File}: `{c.Old}` -> `{c.New}`")), author);
+        state.Unpark(id);
+        pool.Add(id);
+    }
+
     /// <summary>Closes the task, takes it out of the pool and drops its parked entry.</summary>
     public static void Close(LocalTaskService tasks, PoolStateStore state, PoolService pool, int number, bool done, string author, EndingActor actor = EndingActor.Person, string? reason = null)
     {

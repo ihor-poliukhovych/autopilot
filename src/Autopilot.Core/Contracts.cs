@@ -30,9 +30,28 @@ public sealed record WorkItem(string Id, string Title, string Body, IReadOnlyLis
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ItemType { get; init; }
 
+    /// <summary>The comments of the tracker item that were cut or left out of <see cref="Body"/>; null or empty: none (ADR 0215).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<CutComment>? CutComments { get; init; }
+
     /// <summary>True when the implementer is asked for proof of the change (a UI task, ADR 0159). Set by the pipeline from the Spec rule; it is not part of the task.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ProofRequested { get; init; }
+}
+
+/// <summary>
+/// A comment of a tracker item that did not reach the task text whole. <paramref name="Newest"/> is true when it is the newest
+/// comment or newer than a comment that was kept whole: such a comment may hold the limits and exceptions.
+/// </summary>
+public sealed record CutComment(string Author, string Date, int LeftOut, bool Newest)
+{
+    /// <summary>The warning line printed by triage and implement.</summary>
+    public string Warning(string itemId) =>
+        $"{itemId}: warning: the comment of {Author} from {Date} was cut, {LeftOut} characters were left out" + (Newest ? " (one of the newest comments)." : ".");
+
+    /// <summary>The reason triage gives when a newest comment was cut.</summary>
+    public string NeedsHumanReason =>
+        $"The comment of {Author} from {Date} was cut ({LeftOut} characters left out), so the limits or exceptions at its end may be missing. Split the comment into shorter ones or shorten it.";
 }
 
 /// <summary>An image of a description: the name the text uses after <c>attachment:</c> and the file on this computer.</summary>
@@ -284,7 +303,17 @@ public sealed record AgentRunRequest(
     /// <summary>The name of the Claude Code sign-in this run must use (ADR 0074): a resumed session keeps the sign-in that started it. Null: the runner takes the next one in turn.</summary>
     string? SignIn = null,
     /// <summary>The most money this run may cost, in US dollars; the agent stops when it is reached. Null: no cap.</summary>
-    decimal? MaxCostUsd = null);
+    decimal? MaxCostUsd = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.SecretFilesReadable"/>.</summary>
+    IReadOnlyList<string>? SecretFilesReadable = null,
+    /// <summary>The runner of this run (<see cref="Config.RunnerKinds"/>): subscription, api, bedrock or vertex. Null: subscription.</summary>
+    string? Runner = null,
+    /// <summary>The name of the environment variable that holds the key of an api runner. Never the key. Null: ANTHROPIC_API_KEY.</summary>
+    string? ApiKeyVariable = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.AllowedUrlHosts"/>.</summary>
+    IReadOnlyList<string>? AllowedUrlHosts = null,
+    /// <summary>See <see cref="Policy.ToolPolicy.WebFetchHosts"/>.</summary>
+    IReadOnlyList<string>? WebFetchHosts = null);
 
 /// <summary>
 /// What a run adds to its child's environment: a folder put first on PATH and the full path of the Autopilot program in
@@ -373,8 +402,11 @@ public sealed record PublishRequest(
     /// <summary>The configured test paths; the review guide lists matching files last. Null: the built-in test name rules only.</summary>
     IReadOnlyList<string>? TestPaths = null);
 
-/// <summary>The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).</summary>
-public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null);
+/// <summary>
+/// The result of publishing. <paramref name="BranchName"/> is the branch published, when the publisher had to use another name than the request (null: the requested one).
+/// <paramref name="AutoMerge"/> is the auto-merge decision (ADR 0235); null when the setting is off or the publisher does not decide.
+/// </summary>
+public sealed record PublishResult(bool Succeeded, string Location, string? Error, string? BranchName = null, PullRequests.AutoMergeDecision? AutoMerge = null);
 
 public interface IPublisher
 {
@@ -502,6 +534,10 @@ public sealed record Evidence(
     /// <summary>True when the task is a UI task and the implementer was asked for proof; the Proof section then appears even when none came. Null or false otherwise.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ProofRequested { get; init; }
+
+    /// <summary>One message per <c>commands.regenerate</c> command that failed before the gate (#659). The gate rejects while there is one. Null or empty otherwise.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? RegenerateFailures { get; init; }
 }
 
 // ---------- Diagnostics ----------

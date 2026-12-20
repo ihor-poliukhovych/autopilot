@@ -26,7 +26,9 @@ public static class PromptLibrary
         TaskBranchWork? branchWork = null,
         GatedText? gated = null,
         IReadOnlyList<string>? localAnswers = null,
-        IReadOnlyList<string>? writablePaths = null)
+        IReadOnlyList<string>? writablePaths = null,
+        IReadOnlyList<string>? autopilotBaseCommits = null,
+        IReadOnlyList<string>? allowedCommands = null)
     {
         var text = new StringBuilder();
         text.AppendLine("Triage this work item.");
@@ -56,8 +58,53 @@ public static class PromptLibrary
             text.AppendLine(GatedTextSection(gated));
         }
 
+        if (allowedCommands is { Count: > 0 })
+        {
+            text.AppendLine(AllowedCommandsHeading);
+            text.AppendLine();
+            text.AppendLine("The implementer may run only these commands in the shell (a command matches when it starts with one of them):");
+            foreach (var command in allowedCommands)
+            {
+                text.AppendLine("- `" + command + "`");
+            }
+
+            text.AppendLine();
+            text.AppendLine("When the task asks the implementer to run a program that matches none of these commands, answer `needs-human`. The reason names the program and asks one question with two options: allow the program in the project settings (`roles.implementer.allowedCommands`, a change the person makes), or rewrite the task so it does not need the program. A program the text only mentions, or gives as an example, does not count.");
+            text.AppendLine();
+        }
+
+        if (autopilotBaseCommits is not null)
+        {
+            AppendAutopilotMode(text, autopilotBaseCommits);
+        }
+
         text.Append(context?.Render(AgentRole.Triage));
         return text.ToString();
+    }
+
+    /// <summary>Heading of the triage section that lists the commands the implementer may run.</summary>
+    public const string AllowedCommandsHeading = "## Commands the implementer may run";
+
+    // Autopilot mode (ADR 0207): the master reads the question, so triage does not tell it to defer, and an "already done"
+    // claim names what code can check.
+    private static void AppendAutopilotMode(StringBuilder text, IReadOnlyList<string> baseCommits)
+    {
+        text.AppendLine("## Autopilot mode");
+        text.AppendLine();
+        text.AppendLine("A master agent answers the question of a `needs-human` item. Do not write in the reason or the options that a person must decide or approve. Write it only when the decision is about security, secrets or loosening a check of the merge gate; money, accounts or access; a write to an outside service the project has not allowed; a proposed ADR that asks for a person; or when it is really unclear what the owner wants. Otherwise just ask the question.");
+        text.AppendLine();
+        text.AppendLine("When `alreadyDone` is true, cite in the reason the hash of each commit on the base branch that did the work, and the test files or test class names that prove it.");
+        if (baseCommits.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine("Recent commits of the base branch:");
+            foreach (var commit in baseCommits)
+            {
+                text.AppendLine("- " + commit);
+            }
+        }
+
+        text.AppendLine();
     }
 
     /// <summary>The prompt of the investigation of a work item that is a question (ADR 0133).</summary>
@@ -249,7 +296,7 @@ public static class PromptLibrary
 
     /// <summary>The rule triage applies to the paths no agent may change.</summary>
     public const string PathRule =
-        "If the change can only be made by touching one of these paths, answer `needs-human` and name the path in the reason.";
+        "If the change can only be made by touching one of these paths, answer `needs-human` and name the path in the reason. Only a person can change files there, so a person's answer that allows such a change (for example \"the agent writes the migration\") does not make the task `agent-ready`: say that a person must make that change.";
 
     private static void AppendPathRules(StringBuilder text, IReadOnlyList<string> riskPaths, IReadOnlyList<string> protectedPaths)
     {

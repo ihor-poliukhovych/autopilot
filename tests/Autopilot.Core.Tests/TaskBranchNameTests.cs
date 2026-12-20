@@ -66,11 +66,4 @@ public sealed class TaskBranchNameTests
         existing.Add("feat/7");
         Assert.Equal("feat/7", await NamingTemplates.ExistingTaskBranchAsync(config, "7", Exists, default));
     }
-
-    [Fact]
-    public void The_build_branch_step_uses_the_template()
-    {
-        Assert.Equal("autopilot/a-b-c", Autopilot.Core.Runs.BuildBranchStep.BranchNameFor("a b/c"));
-        Assert.Equal("feat/a-b-c", Autopilot.Core.Runs.BuildBranchStep.BranchNameFor("a b/c", Config("feat/{id}")));
-    }
 }

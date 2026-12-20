@@ -82,6 +82,27 @@ public sealed class AzureDevOpsPullRequests(AzureDevOpsClient client, AzureDevOp
         return true;
     }
 
+    /// <summary>Marker that identifies a thread of Autopilot that is tied to no file.</summary>
+    internal static string ThreadMarker(string key) => $"<!-- autopilot:comment:{key} -->";
+
+    public async Task<bool> PostThreadAsync(int pullRequestId, string text, string key, CancellationToken ct)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(text);
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var repository = await GetRepositoryAsync(ct).ConfigureAwait(false);
+        var marker = ThreadMarker(key);
+        var threads = await client.GetPullRequestThreadsAsync(repository.Id, pullRequestId, ct).ConfigureAwait(false);
+        if (threads.Any(t => t.Comments.Any(c => c.Content?.Contains(marker, StringComparison.Ordinal) == true)))
+        {
+            return false;
+        }
+
+        // The text is encoded, so it can neither forge the marker nor inject markup into the thread.
+        var content = System.Net.WebUtility.HtmlEncode(AzureDevOpsPublisher.Cut(text)) + "\n\n" + marker;
+        await client.CreateThreadAsync(repository.Id, pullRequestId, content, ct).ConfigureAwait(false);
+        return true;
+    }
+
     private async Task<AdoRepository> GetRepositoryAsync(CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(settings.Repository))

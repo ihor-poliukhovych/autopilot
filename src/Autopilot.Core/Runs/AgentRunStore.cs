@@ -150,30 +150,6 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
     // The process that records a step, as "pid:start time". The start time tells a reused process id apart.
     private static readonly string ThisProcess = ProcessStamp(System.Diagnostics.Process.GetCurrentProcess());
 
-    private const string CreateTable = """
-        CREATE TABLE IF NOT EXISTS agent_runs (
-            id                    INTEGER PRIMARY KEY AUTOINCREMENT,
-            project_key           TEXT NOT NULL,
-            task_id               TEXT NOT NULL,
-            pipeline_run_id       TEXT NULL,
-            role                  TEXT NOT NULL,
-            round                 INTEGER NULL,
-            attempt               INTEGER NULL,
-            started_at            TEXT NOT NULL,
-            ended_at              TEXT NULL,
-            succeeded             INTEGER NULL,
-            input_tokens          INTEGER NOT NULL DEFAULT 0,
-            output_tokens         INTEGER NOT NULL DEFAULT 0,
-            cache_read_tokens     INTEGER NOT NULL DEFAULT 0,
-            cache_creation_tokens INTEGER NOT NULL DEFAULT 0,
-            cost_usd              REAL NULL,
-            model                 TEXT NULL,
-            error                 TEXT NULL
-        );
-        CREATE INDEX IF NOT EXISTS ix_agent_runs_task ON agent_runs (project_key, task_id, started_at);
-        CREATE INDEX IF NOT EXISTS ix_agent_runs_pipeline ON agent_runs (pipeline_run_id, started_at);
-        """;
-
     /// <summary>Stores the start of a step and returns its id.</summary>
     public long Start(string taskId, string role, int? round, int? attempt, string? pipelineRunId, DateTimeOffset at, int? slice = null)
     {
@@ -399,54 +375,8 @@ public sealed class AgentRunStore(Workspace.Workspace workspace, string projectK
         }
     }
 
-    private SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        try
-        {
-            Db.Execute(connection, CreateTable);
-            EnsureResultColumns(connection);
-            Workspace.StepIdRename.Apply(connection);
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
-
-    // The result columns came after the table: added in place, so there is still no numbered migration (D-030). An older
-    // binary names its columns, so it keeps working with them.
-    private static void EnsureResultColumns(SqliteConnection connection)
-    {
-        var have = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        using (var info = Db.Command(connection, "PRAGMA table_info(agent_runs)"))
-        using (var reader = info.ExecuteReader())
-        {
-            while (reader.Read())
-            {
-                have.Add(reader.GetString(1));
-            }
-        }
-
-        foreach (var (column, type) in new[] { ("outcome", "TEXT"), ("details", "TEXT"), ("usage_reported", "INTEGER"), ("context_tokens", "INTEGER"), ("slice", "INTEGER"), ("sign_in", "TEXT"), ("process", "TEXT") })
-        {
-            if (have.Contains(column))
-            {
-                continue;
-            }
-
-            try
-            {
-                Db.Execute(connection, $"ALTER TABLE agent_runs ADD COLUMN {column} {type} NULL");
-            }
-            catch (SqliteException)
-            {
-                // Another process added it first.
-            }
-        }
-    }
+    // The table, its result columns and its indexes come from numbered migrations (ADR 0201).
+    private SqliteConnection Open() => workspace.Open();
 
     private static AgentRunRecord Read(SqliteDataReader r) => new(
         r.GetInt64(0), r.GetString(1), Db.StringOrNull(r, 2), r.GetString(3),

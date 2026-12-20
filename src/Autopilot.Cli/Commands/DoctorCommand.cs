@@ -28,7 +28,7 @@ public enum CheckStatus
 public sealed record CheckResult(CheckStatus Status, string Name, string Detail, string? Fix = null);
 
 /// <summary>How doctor runs.</summary>
-public sealed record DoctorOptions
+public sealed partial record DoctorOptions
 {
     /// <summary>Do not run the build and test commands.</summary>
     public bool SkipBuild { get; init; }
@@ -72,6 +72,12 @@ public sealed record DoctorOptions
     /// <summary>The tasks merged into the stored integration branch, with their commits (task 916).</summary>
     public IReadOnlyList<Autopilot.Core.Pool.IntegrationMerge> IntegrationMergeRecords { get; init; } = [];
 
+    /// <summary>The schema version of the workspace database (ADR 0201). Null skips the check (no workspace yet).</summary>
+    public WorkspaceSchemaInfo? WorkspaceSchema { get; init; }
+
+    /// <summary>Reads an environment variable for the runner check (the key of an api runner). Null: the real environment. For tests.</summary>
+    public Func<string, string?>? GetEnvironmentVariable { get; init; }
+
     /// <summary>The ids of prompt schedules that only run <c>task close-merged</c>; the built-in released check replaced them (ADR 0110). Doctor suggests removing each.</summary>
     public IReadOnlyList<string> CloseMergedSchedules { get; init; } = [];
     public string? ProjectKey { get; init; }
@@ -93,6 +99,9 @@ public sealed record DoctorOptions
 
     /// <summary>Reads the review rules of the GitHub base branch. Null skips the check.</summary>
     public Autopilot.Core.Intake.IGitHubBranchRulesReader? BranchRulesReader { get; init; }
+
+    /// <summary>Starts git and gh for the check of the github publisher (tests pass a fake). Null: the real process runner when <see cref="CheckTools"/> is on, else the check is skipped.</summary>
+    public Autopilot.Core.Intake.GhProcessRun? GitHubRun { get; init; }
 
     /// <summary>Where doctor looks for the <c>sandbox.runAs</c> credential. Null uses Windows Credential Manager.</summary>
     public Autopilot.Core.Process.ICredentialStore? CredentialStore { get; init; }
@@ -138,6 +147,9 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredBranch(workspace, registered.Key)
                     : null,
                 ProjectKey = target.Project?.Key,
+                GitHubRun = context.GitHubRun,
+                WorkspaceSchema = target.Workspace is { } schemaWorkspace ? WorkspaceSchemaInfo.Read(schemaWorkspace) : null,
+                AutopilotMode = target.Workspace is { } modeWorkspace ? new WorkspaceSettings(modeWorkspace).AutopilotModeValue() : null,
                 BranchRulesReader = context.BranchRulesReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.GhCliBranchRulesReader() : null),
                 IssueReader = context.IssueReader ?? (context.DoctorChecksTools ? new Autopilot.Core.Intake.DefaultIssueReader() : null),
                 CloseMergedSchedules = target.Project is { } scheduled && target.Workspace is { } scheduleWorkspace
@@ -151,7 +163,7 @@ public static partial class DoctorCommand
                     ? Autopilot.Core.Pool.IntegrationService.StoredMerges(recordedWorkspace, recorded.Key)
                     : [],
             };
-            var results = await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false);
+            var results = await WithScheduleChecksAsync(await RunChecksAsync(project, options, context.Out, ct).ConfigureAwait(false), target.Workspace, context, ct).ConfigureAwait(false);
             var failed = results.Count(r => r.Status == CheckStatus.Fail);
             if (target.Project is { } doctorProject && target.Workspace is { } doctorWorkspace)
             {
@@ -224,19 +236,6 @@ public static partial class DoctorCommand
         {
             return new CheckResult(CheckStatus.Skip, name, $"the rules of {baseBranch} could not be read: {ex.Message}");
         }
-    }
-
-    /// <summary>
-    /// WARN when the workspace home folder exists but cannot be read, so its entries never reach the agents (ADR 0129).
-    /// Null when the folder is missing or readable, or the project opted out with <c>"home": false</c>.
-    /// </summary>
-    public static CheckResult? HomeFolderCheck(AutopilotConfig? config, string? folder = null)
-    {
-        var loaded = Autopilot.Core.Knowledge.HomeKnowledge.Load(Autopilot.Core.Knowledge.HomeKnowledge.Resolve(config), folder);
-        return loaded.Warning is null
-            ? null
-            : new CheckResult(CheckStatus.Warn, "home folder", loaded.Warning,
-                "Make the folder readable (it must be a real folder, not a link), or move it away; agents run without its entries until then.");
     }
 
     /// <summary>The closing line: how many checks ended OK, WARN, FAIL and SKIP.</summary>
@@ -374,6 +373,11 @@ public static partial class DoctorCommand
             await Report(new CheckResult(CheckStatus.Fail, "config", ex.Message, "Run 'autopilot init', or fix the JSON in .autopilot/autopilot.json.")).ConfigureAwait(false);
         }
 
+        if (options.DataFolder is not null && SettingsDriftCheck(projectRoot, options.DataFolder) is { } drift)
+        {
+            await Report(drift).ConfigureAwait(false);
+        }
+
         if (options.DataFolder is not null && WorkspaceHistory.ForSettingsFile(ConfigLoader.ConfigPath(projectRoot, options.DataFolder)) is { } versioned)
         {
             var status = versioned.History.Status();
@@ -383,6 +387,7 @@ public static partial class DoctorCommand
                     "Fix the reason above; the next settings save tries again. 'autopilot workspace history' shows what is recorded.")).ConfigureAwait(false);
         }
 
+        if (options.WorkspaceSchema is { } schema) { await Report(SchemaCheck(schema)).ConfigureAwait(false); }
         // Base branch: a local branch, origin/<base> when the local one is only behind it, or a remote-tracking one (accepted with a note).
         ResolvedBranch? baseBranch = null;
         BaseResolution? resolution = null;
@@ -431,6 +436,11 @@ public static partial class DoctorCommand
             }
         }
 
+        if (RunnerCheck(config, options.GetEnvironmentVariable) is { } runnerCheck)
+        {
+            await Report(runnerCheck).ConfigureAwait(false);
+        }
+
         await Report(await IntegrationBranchCheckAsync(config, git, options.IntegrationBranch,
             options.WorktreeRoot ?? GitClient.DefaultWorktreeRoot(projectRoot), ct).ConfigureAwait(false)).ConfigureAwait(false);
         if (await IntegrationBehindCheckAsync(config, git, options.IntegrationBranch, options.IntegrationMerges, ct).ConfigureAwait(false) is { } behindCheck)
@@ -475,6 +485,11 @@ public static partial class DoctorCommand
             await Report(NamingCheck(config)).ConfigureAwait(false);
             await Report(await AgentIdentityCheckAsync(projectRoot, config, isRepoRoot, options.GitConfigReader ?? ReadGitConfigAsync, ct).ConfigureAwait(false)).ConfigureAwait(false);
             await Report(RawApiCommandsCheck(config)).ConfigureAwait(false);
+            if (AllowedCommandsOnPathCheck(config) is { } onPathCheck)
+            {
+                await Report(onPathCheck).ConfigureAwait(false);
+            }
+
             if (SandboxCheck(config, options.CredentialStore ?? new Autopilot.Core.Process.CredentialStore()) is { } sandboxCheck)
             {
                 await Report(sandboxCheck).ConfigureAwait(false);
@@ -493,9 +508,9 @@ public static partial class DoctorCommand
             await Report(intakeCheck).ConfigureAwait(false);
         }
 
-        if (HomeFolderCheck(config, options.HomeFolder) is { } homeCheck)
+        foreach (var late in HomeAndStayHumanChecks(config, options))
         {
-            await Report(homeCheck).ConfigureAwait(false);
+            await Report(late).ConfigureAwait(false);
         }
 
         // Build and tests.
@@ -522,9 +537,20 @@ public static partial class DoctorCommand
                 await Report(localTasks).ConfigureAwait(false);
             }
 
-            if (!adoForPublisher)
+            if (Autopilot.Core.PullRequests.GitHubPublisher.IsSelected(config.Modules.Publisher))
+            {
+                foreach (var check in await GitHubPublisherChecksAsync(projectRoot, config, options.GitHubRun ?? (options.CheckTools ? Autopilot.Core.Process.ProcessRunner.RunAsync : null), ct).ConfigureAwait(false))
+                {
+                    await Report(check).ConfigureAwait(false);
+                }
+            }
+            else if (!adoForPublisher)
             {
                 await Report(PublisherCheck(config.Modules.Publisher.Type)).ConfigureAwait(false);
+                if (await LocalPublisherOnGitHubCheckAsync(projectRoot, config, options.GitHubRun ?? (options.CheckTools ? Autopilot.Core.Process.ProcessRunner.RunAsync : null), ct).ConfigureAwait(false) is { } silentLocal)
+                {
+                    await Report(silentLocal).ConfigureAwait(false);
+                }
             }
 
             if (adoForItems || adoForPublisher)
@@ -898,7 +924,7 @@ public static partial class DoctorCommand
 
     /// <summary>
     /// FAIL when <c>sandbox.runAs</c> is set but Credential Manager holds no <c>autopilot-sandbox/&lt;account&gt;</c> entry
-    /// (or there is no Credential Manager on this platform). Null when the setting is absent. Never shows the password.
+    /// (or there is no Credential Manager on this platform). WARN when the setting is absent: the sandbox is off (<see cref="SandboxOffCheck"/>). Never shows the password.
     /// </summary>
     public static CheckResult? SandboxCheck(AutopilotConfig config, Autopilot.Core.Process.ICredentialStore store)
     {
@@ -906,7 +932,7 @@ public static partial class DoctorCommand
         ArgumentNullException.ThrowIfNull(store);
         if (string.IsNullOrWhiteSpace(config.Sandbox?.RunAs))
         {
-            return null;
+            return SandboxOffCheck();
         }
 
         var account = config.Sandbox!.RunAs!;
@@ -923,58 +949,6 @@ public static partial class DoctorCommand
                 $"sandbox.runAs is \"{account}\" but Windows Credential Manager has no credential \"{target}\"",
                 $"Store the account's password: cmdkey /generic:{target} /user:{account} /pass:<password>")
             : new CheckResult(CheckStatus.Ok, "sandbox", $"build and test run as \"{account}\" (credential \"{target}\" found)");
-    }
-
-    /// <summary>Name of the doctor line about raw API commands in the roles' allowedCommands.</summary>
-    public const string RawApiCheckName = "raw api commands";
-
-    /// <summary>Commands that call an API directly; agents must use the registry tools instead.</summary>
-    public static IReadOnlyList<string> RawApiCommands { get; } =
-        ["az", "gh", "curl", "wget", "Invoke-RestMethod", "irm", "Invoke-WebRequest", "iwr"];
-
-    /// <summary>
-    /// Warns when roles.triage, roles.implementer or roles.reviewer may run a command that calls an API directly
-    /// (az, gh, curl, wget, Invoke-RestMethod, irm, Invoke-WebRequest, iwr), naming each role and entry.
-    /// </summary>
-    public static CheckResult RawApiCommandsCheck(AutopilotConfig config)
-    {
-        ArgumentNullException.ThrowIfNull(config);
-        var roles = new (string Name, RoleConfig Role)[]
-        {
-            ("roles.triage", config.Roles.Triage),
-            ("roles.implementer", config.Roles.Implementer),
-            ("roles.reviewer", config.Roles.Reviewer),
-        };
-        var offending = roles
-            .SelectMany(r => r.Role.AllowedCommands.Where(IsRawApiCommand).Select(entry => $"{r.Name}: \"{entry}\""))
-            .ToList();
-        return offending.Count == 0
-            ? new CheckResult(CheckStatus.Ok, RawApiCheckName, "no role may run az, gh, curl, wget or a PowerShell web request")
-            : new CheckResult(CheckStatus.Warn, RawApiCheckName,
-                $"allowedCommands let agents call an API directly: {string.Join(", ", offending)}",
-                "Remove these commands from allowedCommands in .autopilot/autopilot.json; agents must use the registry tools, never call an API themselves.");
-    }
-
-    /// <summary>
-    /// True when the command's program is a raw API command: ignoring case, a path in front and a trailing .exe,
-    /// for example "curl", "CURL.EXE", "gh pr list" or "C:\tools\curl.exe -s".
-    /// </summary>
-    public static bool IsRawApiCommand(string? entry)
-    {
-        var trimmed = (entry ?? string.Empty).Trim();
-        if (trimmed.Length == 0)
-        {
-            return false;
-        }
-
-        var program = trimmed.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries)[0].Trim('"', '\'');
-        program = program[(program.LastIndexOfAny(['/', '\\']) + 1)..];
-        if (program.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-        {
-            program = program[..^4];
-        }
-
-        return RawApiCommands.Contains(program, StringComparer.OrdinalIgnoreCase);
     }
 
     private static async Task<CheckResult> ContextCheckAsync(string projectRoot, AutopilotConfig config, GitClient? git, ResolvedBranch? baseBranch, CancellationToken ct)

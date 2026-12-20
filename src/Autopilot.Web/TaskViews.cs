@@ -11,7 +11,8 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Web;
 
 /// <summary>One task of the list and its Pipeline card.</summary>
-public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card);
+/// <param name="AutoMerge">The auto-merge decision of the task's pull request with its reason (ADR 0235); null when the setting never applied.</param>
+public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card, Autopilot.Core.PullRequests.AutoMergeDecision? AutoMerge = null);
 
 public sealed record TaskListView(
     IReadOnlyList<WorkItemListEntry> Items,
@@ -186,11 +187,20 @@ public sealed record NeedsHumanItem(
 
     /// <summary>The page of the item in its tracker, set only when the question cannot be answered here (<see cref="CanAnswer"/> is false) and the tracker gave a link.</summary>
     public string? TrackerUrl { get; init; }
+
+    /// <summary>True on a tracker project when the Inbox can record an answer here (Autopilot keeps a copy of the item); the answer stays in Autopilot (issue 703).</summary>
+    public bool TrackerAnswer { get; init; }
+
+    /// <summary>True when the answer may also be posted to the tracker item (Azure DevOps); the card offers it behind a box that is off.</summary>
+    public bool TrackerPost { get; init; }
 }
 
 /// <summary>The earlier answer of a question that triage asked again, and when it was given.</summary>
 public sealed record AskedAgainView(string Answer, DateTimeOffset AnsweredAt);
 /// <summary>The note of a review on an Inbox question: <c>left-to-you</c>, <c>held</c> or <c>not-run</c>, and why (#843).</summary>
+/// <summary>One week of the master's answers and of what it left to you, by reason category.</summary>
+public sealed record MasterWeek(string Week, int Answered, IReadOnlyDictionary<string, int> Left);
+
 public sealed record MasterReviewNoteView(string Outcome, string Reason, DateTimeOffset At);
 
 
@@ -226,6 +236,9 @@ public static class InboxKinds
     /// <summary>The gate found tests failing on the base commit (ADR 0162): one item per base commit, not per task. The id is the commit.</summary>
     public const string BaseRed = "base-red";
 
+    /// <summary>A gate run passed only because tests passed on a rerun (ADR 0189): one item per task, the id is the task id.</summary>
+    public const string Flaky = "flaky";
+
     public const string SyncId = "sync";
 
     /// <summary>
@@ -245,6 +258,9 @@ public static class InboxKinds
 /// </summary>
 public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOffset CreatedAt, string? ParkReason, NeedsHumanItem? Question, PoolPause? Pause = null, bool? Proven = null)
 {
+    /// <summary>The changed assertions of existing tests a parked task waits for a person to approve (ADR 0203); null for the other items.</summary>
+    public IReadOnlyList<Autopilot.Core.Gate.AssertionChange>? AssertionChanges { get; init; }
+
     /// <summary>The task signal of a <see cref="InboxKinds.Signal"/> item; null for the other kinds.</summary>
     public PoolTaskSignalView? Signal { get; init; }
 

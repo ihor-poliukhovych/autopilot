@@ -242,6 +242,17 @@ public sealed class TrackerWriteBackService(
             return false;
         }
 
+        if (!rule.Matches(TaskEventNames.Sources.Of(externalId), syncEvent.Reason))
+        {
+            return false;
+        }
+
+        if (WriteBackTemplate.UsesPullRequest(rule.Comment) && !IsHttpLink(syncEvent.PullRequest))
+        {
+            Audit(number, SkippedPrefix + "no pull request link to write back", $"The {syncEvent.Event} event has no http(s) link to a pull request.");
+            return false;
+        }
+
         var comment = string.IsNullOrWhiteSpace(rule.Comment) ? null : WriteBackTemplate.Render(rule.Comment, number, externalId, task.Title, syncEvent);
         var detail = string.Join('|', syncEvent.State, syncEvent.Branch, syncEvent.PullRequest, syncEvent.Reason);
         var key = OutboundSyncService.IdempotencyKey(projectKey, number, externalId, "write-back:" + syncEvent.Event, detail);
@@ -492,6 +503,12 @@ public sealed class TrackerWriteBackService(
             // The history entry is a record; failing to write it must not undo or repeat the write.
         }
     }
+
+    private static bool IsHttpLink(string? link) =>
+        link is not null && !link.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))
+            && Uri.TryCreate(link, UriKind.Absolute, out var uri)
+            && (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp)
+            && string.IsNullOrEmpty(uri.UserInfo);
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }

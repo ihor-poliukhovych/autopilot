@@ -216,7 +216,7 @@ public static class BackendCommands
 
         var limit = new Option<int?>("--limit") { Description = "Try at most this many items; the rest stay in the pool." };
         var extra = PoolUnattendedCommands.RunOptions.Create();
-        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch, extra.Release, extra.LinkTasks };
+        var run = new Command("run", $"Implement the pool, up to pool.concurrency agents at a time. Stops on infrastructure errors. Task PRs go into the integration branch (pool.integration), never into the base branch. Writes {PoolRunner.ReportFileName} to the project's workspace folder. Exit code 0 when nothing was rejected or stopped.") { limit, extra.Unattended, extra.Until, extra.OnlyOn, extra.Scheduled, extra.ResumeLimit, extra.IntegrationBranch, extra.Release, extra.LinkTasks, extra.StartedBy };
         var flags = new ModelFlags();
         flags.AddTo(run);
         run.SetAction(async (parse, ct) =>
@@ -228,10 +228,12 @@ public static class BackendCommands
                 throw new UsageException("--limit must be greater than 0.");
             }
 
-            var target = options.Resolve(parse);
+            // ADR 0225: a run the scheduler starts leaves a failure file when it cannot open the workspace, each start under its own name.
+            var resume = parse.GetValue(extra.ResumeLimit);
+            var target = NightJobFailureFile.Open(options, parse, resume ? ScheduleFailureMarkers.ResumeJob : ScheduleFailureMarkers.PoolJob, parse.GetValue(extra.Scheduled) || resume);
             target.RequireRegistered();
             return await PoolUnattendedCommands.RunPoolAsync(target, runContext, extra, max, parse.GetValue(extra.Unattended), parse.GetValue(extra.Until),
-                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), parse.GetValue(extra.LinkTasks), ct).ConfigureAwait(false);
+                parse.GetValue(extra.OnlyOn), parse.GetValue(extra.Scheduled), parse.GetValue(extra.ResumeLimit), parse.GetValue(extra.IntegrationBranch), parse.GetValue(extra.Release), parse.GetValue(extra.LinkTasks), parse.GetValue(extra.StartedBy), ct).ConfigureAwait(false);
         });
         command.Subcommands.Add(run);
         PoolUnattendedCommands.AddTo(command, options, context);
@@ -381,7 +383,7 @@ public static class BackendCommands
         {
             var target = options.Resolve(parse);
             var (project, workspace) = target.RequireRegistered();
-            var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
+            var service = new ScheduleService(workspace, project.Key, SchedulerFor(context), null, JobDefaults.WorkingDirectory(workspace));
             var when = parse.GetRequiredValue(at);
             var program = ProgramCommandLine(context, project.Key, workspace);
             var poolUnattended = false;
@@ -419,7 +421,8 @@ public static class BackendCommands
         var catchUp = new Command("catch-up", "Start the scheduled run now when it was missed (the computer was off) and its stop time has not passed.");
         catchUp.SetAction(async (parse, ct) =>
         {
-            var (project, workspace) = options.Resolve(parse).RequireRegistered();
+            // The catch-up job is only started by the scheduler, so it always leaves a failure file (ADR 0225).
+            var (project, workspace) = NightJobFailureFile.Open(options, parse, ScheduleFailureMarkers.CatchUpJob, true).RequireRegistered();
             var service = new ScheduleService(workspace, project.Key, SchedulerFor(context));
             var missed = await service.MissedAsync(ct).ConfigureAwait(false);
             if (missed is null)
@@ -429,7 +432,7 @@ public static class BackendCommands
             }
 
             await context.Out.WriteLineAsync($"A scheduled run was missed ({missed.When}). Starting it now.").ConfigureAwait(false);
-            var result = await Autopilot.Core.Process.ShellRunner.RunAsync(missed.Command, Environment.CurrentDirectory, null, null, ct).ConfigureAwait(false);
+            var result = await Autopilot.Core.Process.ShellRunner.RunAsync(missed.Command, Environment.CurrentDirectory, null, null, ct, isolateProfile: false).ConfigureAwait(false);
             await context.Out.WriteLineAsync(result.StandardOutput).ConfigureAwait(false);
             return result.Succeeded ? ExitCodes.Ok : ExitCodes.Failure;
         });
@@ -486,7 +489,7 @@ public static class BackendCommands
     internal static string ProgramCommandLine(CliContext context, string projectKey, Workspace workspace)
     {
         var (file, arguments) = ProgramLocation.Current(context);
-        return string.Join(' ', new[] { file }.Concat(arguments).Concat(["--project", projectKey, "--workspace", workspace.Root]).Select(ProgramLocation.Quote));
+        return JobDefaults.CommandLine(file, arguments, projectKey, workspace.Root);
     }
 
     // ---------- runs, stats, decide ----------

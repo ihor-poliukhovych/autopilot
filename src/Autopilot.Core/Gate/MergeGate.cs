@@ -1,3 +1,4 @@
+using Autopilot.Core.Facts;
 using Autopilot.Core.Config;
 using Autopilot.Core.Paths;
 
@@ -45,9 +46,9 @@ public static class MergeGate
         warnings.AddRange(limits.Warnings.Select(w => new GateFinding(OverrideRule, w)));
         string Slices(string source) =>
             limits.Multiplier > 1 && source != GateLimitResolver.TaskSource ? $" ({limits.Multiplier} slices)" : string.Empty;
-        // Neither does what the pipeline wrote itself (the task's own design mockup) or documentation (gate.docPaths) (ADR 0136).
+        // Neither does what the pipeline wrote itself (the task's own design mockup) or documentation (gate.docPaths) (ADR 0136) or generated files (gate.generatedPaths, ADR 0228).
         var counted = changes
-            .Where(c => !IsTest(c.Path) && !TaskScope.IsOwnMockup(c.Path, input.Evidence?.WorkItemId) && !GlobMatcher.IsMatch(c.Path, gate.DocPaths ?? []))
+            .Where(c => !IsTest(c.Path) && !TaskScope.IsOwnMockup(c.Path, input.Evidence?.WorkItemId) && !GlobMatcher.IsMatch(c.Path, gate.DocPaths ?? []) && !GlobMatcher.IsMatch(c.Path, gate.GeneratedPaths ?? []))
             .ToList();
         var sourceFiles = counted.Count;
         if (sourceFiles > limits.MaxFilesChanged)
@@ -175,12 +176,14 @@ public static class MergeGate
                     if (split.New.Count > 0)
                     {
                         findings.Add(new("tests.pass",
-                            $"Tests failed on a clean checkout of the branch that do not fail on the base: {string.Join(", ", split.New)}. See the gate log."));
+                            $"Tests failed on a clean checkout of the branch that do not fail on the base: {FailedList(split.New, tests)}. See the gate log."));
                     }
                 }
                 else
                 {
-                    findings.Add(new("tests.pass", "Tests failed on a clean checkout of the branch. See the gate log."));
+                    findings.Add(new("tests.pass", FailedList(null, tests) is { } named
+                        ? $"Tests failed on a clean checkout of the branch: {named}. See the gate log."
+                        : "Tests failed on a clean checkout of the branch. See the gate log."));
                 }
             }
 
@@ -188,6 +191,15 @@ public static class MergeGate
             {
                 // The base itself fails tests (ADR 0162): not the change's failure, but a gate that hides it would treat the base as correct.
                 warnings.Add(new(BaseRedRule, $"{char.ToUpperInvariant(baseRed.Message[0])}{baseRed.Message[1..]}, so a regression in those tests cannot show. Commit {baseRed.Commit[..Math.Min(12, baseRed.Commit.Length)]}."));
+            }
+
+            if (tests.FlakyTests.Count > 0)
+            {
+                // A test passed only when run again alone (ADR 0161): the gate passes, but a person should see which tests (ADR 0189).
+                warnings.Add(new(FlakyRule,
+                    $"flaky: {tests.FlakyTests.Count} test(s) failed and passed only when run again alone: {string.Join(", ", tests.FlakyTests.Take(MaxNamesInMessage))}"
+                    + (tests.FlakyTests.Count > MaxNamesInMessage ? $" and {tests.FlakyTests.Count - MaxNamesInMessage} more" : string.Empty)
+                    + ". A race the change introduced could hide behind a rerun; look at them before you merge."));
             }
 
             if (tests.CountsNotComparable is { } notComparable)
@@ -266,6 +278,11 @@ public static class MergeGate
             findings.Add(reviewFinding);
         }
 
+        foreach (var failure in evidence?.RegenerateFailures ?? [])
+        {
+            findings.Add(new(Pipeline.GeneratedFiles.Rule, failure));
+        }
+
         if (gate.RequireTestChange)
         {
             // CSS and documentation (gate.docPaths) have nothing a test could check. A rename counts by both names: code renamed to a doc is code.
@@ -274,10 +291,38 @@ public static class MergeGate
                 && !(IsCssOrDoc(c.Path, docPaths) && (c.OldPath is null || IsTest(c.OldPath) || IsCssOrDoc(c.OldPath, docPaths))));
             // A test must gain at least one line; removing or renaming tests proves nothing.
             var testChanged = changes.Any(c => c.Kind != FileChangeKind.Deleted && IsTest(c.Path) && c.AddedLines > 0);
-            if (sourceChanged && !testChanged)
+            var onBase = tests?.NewTestsOnBase;
+            if (sourceChanged && HasRefactorLabel(input.Evidence))
             {
-                findings.Add(new("evidence.test-change",
+                // Only a person's label exempts a task; triage never does (ADR 0191).
+                warnings.Add(new(TestChangeRule,
+                    $"No failing test is required: the task has the label '{RefactorLabel}', set by a person, so it is a refactor without a behaviour change."));
+            }
+            else if (sourceChanged && !testChanged)
+            {
+                findings.Add(new(TestChangeRule,
                     "Code outside tests changed but no line was added to a test file."));
+            }
+            else if (sourceChanged && onBase is { Count: 0 })
+            {
+                // .NET: the changed test files declare no test class (a helper, a data file, a comment), so nothing proves the change.
+                findings.Add(new(TestChangeRule,
+                    "Code outside tests changed but no added or changed test fails on the base: the changed test files declare no test class."));
+            }
+            else if (sourceChanged && onBase is { Count: > 0 })
+            {
+                // .NET: an added or changed test class must fail on the base, or not build there, and pass on the branch.
+                if (!onBase.Any(r => r.Outcome != BaseTestOutcome.PassesOnBase))
+                {
+                    var names = string.Join(", ", onBase.Select(r => r.ClassName).Distinct(StringComparer.Ordinal).Take(MaxNamesInMessage));
+                    findings.Add(new(TestChangeRule,
+                        $"Code outside tests changed but no added or changed test fails on the base; these test classes pass there too: {names}. A test that also passes without the change proves nothing."));
+                }
+            }
+            else if (sourceChanged && tests is not null && tests.NotRun is null)
+            {
+                warnings.Add(new(TestChangeRule,
+                    "The added tests were not run on the base (not a .NET test class, or the base run was not possible), so the rule only checked that a line was added to a test file."));
             }
         }
 
@@ -304,6 +349,16 @@ public static class MergeGate
     /// <summary>True when the task carries the <c>consolidation</c> label (case ignored).</summary>
     public static bool HasConsolidationLabel(Evidence? evidence) =>
         evidence?.Labels?.Any(l => string.Equals(l?.Trim(), ConsolidationLabel, StringComparison.OrdinalIgnoreCase)) == true;
+
+    /// <summary>The rule id of the test-change evidence.</summary>
+    public const string TestChangeRule = "evidence.test-change";
+
+    /// <summary>The label a person sets on a refactor without a behaviour change; such a task needs no failing test (ADR 0191).</summary>
+    public const string RefactorLabel = "refactor";
+
+    /// <summary>True when the task carries the <c>refactor</c> label (case ignored). Only task labels are read, never triage.</summary>
+    public static bool HasRefactorLabel(Evidence? evidence) =>
+        evidence?.Labels?.Any(l => string.Equals(l?.Trim(), RefactorLabel, StringComparison.OrdinalIgnoreCase)) == true;
 
     /// <summary>The rule id of the reviewer's verdict.</summary>
     public const string ReviewRule = "evidence.review";
@@ -344,6 +399,9 @@ public static class MergeGate
     /// <summary>The rule id of the warning that the base commit has failing tests (ADR 0162).</summary>
     public const string BaseRedRule = "baseRed";
 
+    /// <summary>The rule id of the warning that tests passed only on a rerun (ADR 0189).</summary>
+    public const string FlakyRule = "tests.flaky";
+
     /// <summary>The rule id of the warning about tests that fail on the base as well.</summary>
     public const string BaseFailingRule = "tests.base-failing";
 
@@ -353,6 +411,77 @@ public static class MergeGate
     /// <summary>For a diff-scoped command: " in the projects both runs tested: a, b" (ADR 0185); empty otherwise.</summary>
     private static string CountedIn(TestFacts tests) =>
         tests.CountedProjects is { Count: > 0 } projects ? $" in the projects both runs tested ({string.Join(", ", projects)})" : string.Empty;
+
+    /// <summary>
+    /// The failed tests as one line for a finding: each name with the first line of its failure message, up to
+    /// <see cref="MaxNamesInMessage"/> tests and "and N more" after. <paramref name="names"/> are the tests to name (the new
+    /// failures); null names every failed test the branch's reports gave. Null when no name can be read, so the finding keeps its short text.
+    /// </summary>
+    public static string? FailedList(IReadOnlyList<string>? names, TestFacts tests)
+    {
+        ArgumentNullException.ThrowIfNull(tests);
+        var details = tests.FailedDetailsAfter ?? [];
+        List<FailedTestDetail> entries = names is not null
+            ? [.. names.Select(n => details.FirstOrDefault(d => string.Equals(d.Name, n, StringComparison.Ordinal)) ?? new FailedTestDetail(n, string.Empty))]
+            : [.. details.Where(d => !tests.FlakyTests.Contains(d.Name, StringComparer.Ordinal))];
+        if (entries.Count == 0 && names is null)
+        {
+            // The reports gave no details (issue 686), but the gate log names the tests that failed again.
+            entries = [.. NamesFromLog(tests.Log).Select(n => new FailedTestDetail(n, string.Empty))];
+        }
+
+        if (entries.Count == 0)
+        {
+            return null;
+        }
+
+        var shown = entries.Take(MaxNamesInMessage).Select(e => e.Message.Length > 0 ? $"{e.Name} ({e.Message})" : e.Name);
+        var text = string.Join(entries.Any(e => e.Message.Length > 0) ? "; " : ", ", shown);
+        return entries.Count > MaxNamesInMessage ? $"{text} and {entries.Count - MaxNamesInMessage} more" : text;
+    }
+
+    /// <summary>
+    /// The tests the gate log of the branch's run says failed again and stand (the rerun line of gate-head), split at the commas
+    /// outside brackets so a theory case with arguments stays whole. Empty when the log has no such line.
+    /// </summary>
+    public static IReadOnlyList<string> NamesFromLog(string? log)
+    {
+        const string Marker = "failed tests failed again: the failure stands: ";
+        foreach (var line in (log ?? string.Empty).Split('\n'))
+        {
+            var trimmed = line.TrimEnd('\r', ' ');
+            if (!trimmed.StartsWith("== gate-head:", StringComparison.Ordinal) || trimmed.IndexOf(Marker, StringComparison.Ordinal) is not (>= 0 and var at))
+            {
+                continue;
+            }
+
+            var list = trimmed[(at + Marker.Length)..].TrimEnd('.');
+            var result = new List<string>();
+            var depth = 0;
+            var start = 0;
+            for (var i = 0; i < list.Length; i++)
+            {
+                if (list[i] is '(' or '[')
+                {
+                    depth++;
+                }
+                else if (list[i] is ')' or ']')
+                {
+                    depth = Math.Max(0, depth - 1);
+                }
+                else if (list[i] == ',' && depth == 0)
+                {
+                    result.Add(list[start..i].Trim());
+                    start = i + 1;
+                }
+            }
+
+            result.Add(list[start..].Trim());
+            return [.. result.Where(n => n.Length > 0).Distinct(StringComparer.Ordinal)];
+        }
+
+        return [];
+    }
 
     /// <summary>Null when no comparison can be made: no build, the failed names of a side are unknown, or the branch names none.</summary>
     public static FailureSplit? SplitFailures(TestFacts tests)

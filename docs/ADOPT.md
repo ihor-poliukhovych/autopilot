@@ -9,9 +9,9 @@ A checklist. `autopilot doctor` checks each item, so you can run it after every 
   (`origin/<name>`). A remote-only base branch is used as it is, with a note; to track
   it locally run `git branch <name> origin/<name>`.
 - There is one command that builds and one that runs the tests, and both pass on the
-  base branch. Today the test command must be `dotnet test ...`, because the gate
-  counts tests from the TRX files it asks `dotnet test` to write. Python and
-  JavaScript projects are on the [roadmap](ROADMAP.md).
+  base branch. The gate counts tests from report files: TRX for `dotnet test`, and JUnit XML
+  or Jest/Vitest JSON for other runners, set by `gate.testReport` ([GATE.md](GATE.md#facts-the-gate-collects)).
+  So a Python or JavaScript project works when its test command writes one of those reports.
 
 ## 2. Create the settings
 
@@ -20,6 +20,11 @@ cd <your project>
 autopilot init                        # base branch: main, else master, else the current branch
 autopilot init --base-branch develop  # or name it
 ```
+
+If the repository already has `.autopilot/autopilot.json` (committed after `init`), `autopilot project add <key> --repo <repo>`
+seeds the workspace settings from it instead of detecting commands, and says so. The workspace copy is the one the pool
+uses: after you edit the repository file, `autopilot project import-local <repo> --key <key>` copies it over again, and
+`autopilot doctor --project <key>` warns while the two differ.
 
 `init` prints the base branch it chose and how to change it (`autopilot init --force
 --base-branch <name>`, or edit `baseBranch`).
@@ -63,6 +68,10 @@ Open `.autopilot/autopilot.json` and check at least:
 - `gate`: limits on files and lines per change.
 - `publisher.draft` (default `true`): pull requests are opened as drafts. `false` opens normal ones.
   Autopilot never votes, marks ready, sets auto-complete or merges, whatever the value.
+- `modules.publisher.type` (default `local`): where a finished task goes. `local` keeps the draft in `.autopilot/`;
+  `azure-devops` pushes the branch and opens a pull request through the Azure DevOps API; `github` pushes the branch to the
+  project's remote and opens one pull request per task with the `gh` CLI you are signed in with
+  ([docs/GITHUB-PUBLISHER.md](GITHUB-PUBLISHER.md)). The Settings card "Where drafts go" offers all three. Switch it on purpose: it decides whether code leaves the machine.
 - `commitStyle`: how the agent words its commits and the draft pull request title.
   `"conventional"` (the default) writes `type(scope): subject`, so a commit-msg hook that
   asks for [Conventional Commits](https://www.conventionalcommits.org/) accepts it. The

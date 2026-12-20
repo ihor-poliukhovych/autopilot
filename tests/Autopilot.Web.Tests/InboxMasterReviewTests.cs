@@ -108,6 +108,30 @@ public sealed class InboxMasterReviewTests
     }
 
     [Fact]
+    public async Task In_autopilot_mode_a_new_question_starts_a_review_without_a_click_and_with_the_mode_off_none()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        await AskAsync(ui, tasks, "One", T1);
+        var scopes = new ProjectScopes(ui.Options);
+        var watcher = new MasterArrivalWatcher(ui.Options, scopes, new TaskOperations(ui.Options));
+
+        Assert.Empty(await watcher.CheckAsync(CancellationToken.None));
+        Assert.Empty(ui.Launcher.Launched);
+
+        new Autopilot.Core.Workspace.WorkspaceSettings(ui.Workspace).SetAutopilotMode(true);
+        ui.AliveProcesses.Add(ui.Launcher.NextPid);
+        Assert.Equal(["demo"], await watcher.CheckAsync(CancellationToken.None));
+        Assert.Contains("--arrivals", Assert.Single(ui.Launcher.Launched).Arguments);
+        Assert.Empty(await watcher.CheckAsync(CancellationToken.None));
+
+        var (status, weeks) = await ui.GetAsync($"{Inbox}/master-weekly");
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(0, weeks.GetArrayLength());
+    }
+
+    [Fact]
     public async Task With_the_master_off_a_review_is_a_400_with_the_reason_and_the_progress_says_so()
     {
         await using var ui = new UiFixture();

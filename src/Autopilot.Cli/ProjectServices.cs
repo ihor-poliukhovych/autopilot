@@ -1,5 +1,6 @@
 using Autopilot.Cli.Commands;
 using Autopilot.AzureDevOps;
+using Autopilot.Core.PullRequests;
 using Autopilot.ClaudeCode;
 using Autopilot.Core;
 using Autopilot.Core.Config;
@@ -76,6 +77,7 @@ public static class ProjectServices
             ProjectRoot = projectRoot,
             DataFolder = dataFolder,
             Config = config,
+            RerunUnchangedFix = true,
             WorkItems = wrapItems?.Invoke(workItems) ?? workItems,
             Publisher = publisher,
             Runner = CreateRunner(context, config, projectRoot, dataFolder, tasks?.Workspace),
@@ -97,10 +99,13 @@ public static class ProjectServices
                     store.Raise(red, taskId, DateTimeOffset.UtcNow);
                 }
             },
+            OnFlaky = tasks is null ? null : (names, taskId) => RecordFlaky(tasks, names, taskId),
+            AssertionApprovals = tasks is null ? null : new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)),
             Log = context.Out,
             DiagnosticsServer = diagnosticsServer,
             AdrNumbers = tasks is null ? null : new AdrNumberCli(tasks.ProjectKey, AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), tasks.Workspace.Root),
             AcquireTriageLock = acquireTriageLock,
+            AutopilotMode = tasks is null ? null : () => Autopilot.Core.Pool.IntakePoolReview.Active(config.Pool, new Autopilot.Core.Pool.PoolStateStore(tasks.Workspace, tasks.ProjectKey)),
             ReadTaskRelease = readTaskRelease,
             GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
@@ -111,6 +116,29 @@ public static class ProjectServices
             EarlierQuestions = tasks is not null && workItems is LocalTaskWorkItemSource ? id => EarlierQuestionsOf(tasks, id) : null,
             LocalAnswers = tasks is not null && workItems is not LocalTaskWorkItemSource ? id => LocalAnswersOf(tasks, id) : null,
         });
+    }
+
+    /// <summary>
+    /// Counts a gate run with flaky passes per test and files one task for a test that reached the threshold, none while an
+    /// earlier one for it is open (ADR 0189). Never fails the run: a store or task error is left out.
+    /// </summary>
+    public static IReadOnlyList<string> RecordFlaky(LocalTaskService tasks, IReadOnlyList<string> names, string taskId)
+    {
+        try
+        {
+            var store = new FlakyTestStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey));
+            return store.Record(names, taskId, DateTimeOffset.UtcNow,
+                id => int.TryParse(id, out var number) && tasks.Get(number) is { Closed: false },
+                test => tasks.Add(
+                    $"fix(tests): make the flaky test {test} stable",
+                    $"The gate saw `{test}` fail and pass only when it was run again alone in {FlakyTestStore.Threshold} runs (ADR 0161, ADR 0189). "
+                    + "Find why it is not stable (a race, a shared file or port, a time limit) and fix the test or the code it runs. Do not skip it.",
+                    ["flaky-test"]).Id);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return [];
+        }
     }
 
     /// <summary>
@@ -219,10 +247,25 @@ public static class ProjectServices
     /// written; with Azure DevOps the draft pull request is opened after it.
     /// The module lives as long as the process (one command), so it is not disposed here.
     /// </summary>
-    public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null)
+    public static (IWorkItemSource WorkItems, IPublisher Publisher) CreateModules(string projectRoot, AutopilotConfig config, string? dataFolder = null, LocalTaskService? tasks = null, Autopilot.Core.Intake.GhProcessRun? gitHubRun = null)
     {
         ArgumentNullException.ThrowIfNull(config);
         var (workItems, publisher) = CreateLocalModules(projectRoot, dataFolder, tasks);
+
+        if (GitHubPublisher.IsSelected(config.Modules.Publisher))
+        {
+            // ADR 0197: the local bundle first, then the branch is pushed and a pull request is opened with gh.
+            var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
+                config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, gitHubRun,
+                new AutoMergeOptions(config.Publisher.AutoMerge, config.RiskPaths, config.Publisher.LeakPatterns,
+                    id => tasks is not null && new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Pending(id) is not null));
+            publisher = new LocalThenRemotePublisher(publisher, github);
+            if (tasks is not null)
+            {
+                // The decision is in the final result only, so it is stored here, outside the local task history publisher.
+                publisher = new AutoMergeRecordingPublisher(publisher, tasks);
+            }
+        }
 
         var adoForItems = AzureDevOpsModule.IsSelected(config.Modules.WorkItems);
         var adoForPublisher = AzureDevOpsModule.IsSelected(config.Modules.Publisher);

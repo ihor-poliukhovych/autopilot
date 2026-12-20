@@ -291,7 +291,28 @@ export async function render({ view, key, rest = [] }) {
     const you = status?.waiting?.filter(x => x.group === 'you') ?? [];
     const youCount = w ? w.you : status?.parked?.length ?? 0;
     const i = status?.integration;
-    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`) : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    const pub = status?.publisher;
+    // Task 1134: "PRs go to main" is true only when the publisher pushes; a local publisher keeps each draft as a local branch.
+    const branch = i?.enabled ? (i.branch ?? `new branch from ${i.baseBranch}`)
+      : pub && !pub.pushes ? 'no integration branch, drafts stay local branches (publisher: local)'
+      : `no integration branch, PRs go to ${i?.baseBranch ?? 'the base branch'}`;
+    const drafts = pub?.localDrafts ?? [];
+    const draftsItem = drafts.length === 0 ? null : h('li', { 'data-part': 'pool-local-drafts' },
+      `${drafts.length} draft${drafts.length === 1 ? '' : 's'} waiting: `,
+      drafts.slice(0, 5).map(d => h('span', { title: d.text }, `#${d.id} (${d.text})`)).flatMap((x, at) => at ? [', ', x] : [x]),
+      drafts.length > 5 ? ' …' : '', ' ',
+      pub.canPublish ? h('button', { type: 'button', class: 'bt g', 'data-part': 'pool-publish-drafts', title: 'Push each branch and open its pull request with the current publisher',
+        onclick: async ev => busyRun(ev.currentTarget, async () => {
+          try {
+            const r = await post(`${base(key)}/pool/publish-drafts`);
+            toast(`Published ${r?.published ?? 0} of ${r?.results?.length ?? 0} drafts.` + (r?.results?.some(x => x.status === 'failed' || x.status === 'refused') ? ' ' + r.results.find(x => x.status === 'failed' || x.status === 'refused').message : ''));
+            await refresh(true);
+          } catch (e) { toast(e.message, true); }
+        }) }, 'Publish waiting drafts') : null);
+    // ADR 0235: each published pull request says "auto-merge on" with the reason, or why not.
+    const autoMerge = status?.autoMerge ?? [];
+    const autoMergeItem = autoMerge.length === 0 ? null : h('li', { 'data-part': 'pool-auto-merge' },
+      autoMerge.slice(-5).map(a => h('span', { title: a.reason }, `#${a.id}: ${a.on ? 'auto-merge on' : 'auto-merge off'} (${a.reason})`)).flatMap((x, at) => at ? ['; ', x] : [x]));
     const finalPr = finalPrControl(key, i);
     const merged = mergedTasks(i);
     const role = projectBranchRole(status);
@@ -356,6 +377,8 @@ export async function render({ view, key, rest = [] }) {
         started ? h('li', {}, `Started ${hhmm(started)}`) : null,
         role === 'current' ? h('li', {}, h('code', { class: 'pool-branch' }, branch)) : null,
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
+        draftsItem,
+        autoMergeItem,
         role === 'current' && finalPr ? h('li', {}, finalPr) : null,
         role === 'current' && merged ? h('li', {}, merged) : null,
         // Task 804: each release with an integration branch has its own final PR.
@@ -496,6 +519,13 @@ export async function render({ view, key, rest = [] }) {
     put(queue, panelHead('Queue', rows.length, filterChip, h('span', { class: 'pool-q-hint' }, 'drag a row to reorder · Alt+↑/↓ with the keyboard'),
       h('a', { href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
     visibleIds = [];
+    // pool.overlap strict (ADR 0237): the planned waves and why a task waits.
+    const plan = status?.plan;
+    if (plan?.waves?.length) {
+      put(queue, h('div', { class: 'pool-plan', 'data-part': 'pool-plan' },
+        h('p', {}, 'Plan (strict overlap): ', plan.waves.map((w, i) => `wave ${i + 1}: ${w.map(id => '#' + id).join(', ')}`).join(' · ')),
+        h('ul', {}, plan.tasks.filter(t => t.reason).map(t => h('li', { 'data-id': t.id }, `#${t.id} ${t.reason}`)))));
+    }
     if (!all.length) {
       // The one "Pick tasks" is the state line's step (#858); the header keeps its "Add tasks" link.
       put(queue, emptyState('The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.', null, 'The pool is empty'));
@@ -520,7 +550,11 @@ export async function render({ view, key, rest = [] }) {
         // ADR 0075: a task whose pipeline has started runs before the tasks that have not, whatever its place in the list.
         row.started ? h('span', { class: 'pool-q-started', 'data-part': 'pool-q-started', title: 'Its pipeline has started, so the pool finishes it before tasks that have not started' }, 'started') : null,
         h('span', { class: 'ttl', title: row.title }, row.title)),
-      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' }, note),
+      // Task 1133: a parked dependent names the task it waits on, as a link to it.
+      h('span', { class: 'pool-q-note pool-q-chip ' + v.tone, 'data-part': 'pool-q-chip' },
+        v.waitsFor && note === `Waits for #${v.waitsFor}`
+          ? ['Waits for ', h('a', { class: 'id', 'data-part': 'pool-q-waits-link', href: pipelineTaskHref(key, v.waitsFor) }, '#' + v.waitsFor)]
+          : note),
       v.action === 'putback' ? h('button', { type: 'button', class: 'bt pool-putback', 'data-part': 'pool-q-action', onclick: () => putBack(key, row.id, { post, toast, reload: () => refresh(true) }) }, 'Put back')
         : v.action === 'triage' ? h('button', { type: 'button', class: 'bt pool-triage', 'data-part': 'pool-q-action', onclick: ev => triageAgain(row.id, ev.currentTarget) }, v.again ? 'Re-triage' : 'Triage')
           : v.action === 'answer' ? h('a', { class: 'pool-answer', 'data-part': 'pool-q-action', href: inboxHref(), title: 'Answer it in the Inbox' }, 'Answer ↗') : h('span'),
@@ -708,7 +742,7 @@ export async function render({ view, key, rest = [] }) {
       h('div', { class: 'pool-cols' },
         h('div', { class: 'pool-col' }, slotsPanel, queue),
         h('div', { class: 'pool-col' }, events, facts)),
-      ...(nextInsights ? [insightsPanel(nextInsights)] : []));
+      ...(nextInsights ? [insightsPanel(nextInsights, { key, load: async weeks => (await get(releaseUrl(key, `${base(key)}/insights?weeks=${weeks}`))).funnel })] : []));
   }
 
   await load();

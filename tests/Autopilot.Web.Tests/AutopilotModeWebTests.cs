@@ -43,7 +43,18 @@ public sealed class AutopilotModeWebTests
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.False(off.GetProperty("enabled").GetBoolean());
         Assert.Equal("workspace", off.GetProperty("source").GetString());
-        Assert.Equal(["secrets", "paid"], off.GetProperty("stayHuman").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(["secrets", "stored-data", "contracts", "paid", "settings", "rules"], off.GetProperty("stayHuman").EnumerateArray().Select(e => e.GetString()));
+    }
+
+    [Fact]
+    public async Task The_mode_names_the_list_that_applies_once_it_is_on_for_the_switch_on_confirmation()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+
+        var (_, off) = await ui.GetAsync(Mode);
+
+        Assert.Equal(["secrets", "paid"], off.GetProperty("stayHumanWhenOn").EnumerateArray().Select(e => e.GetString()));
     }
 
     [Fact]

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Autopilot.ClaudeCode.Hooks;
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Evals;
 using Autopilot.Core.Process;
 
@@ -72,6 +73,15 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
             return ClaudeResultParser.Failure(problem, clock.Elapsed);
         }
 
+        // ADR 0195: a run on an api runner does not start without its key variable; the failure never holds the value.
+        Func<string, string?> getEnvironment = Options.GetEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+        string runnerKind = request.Runner ?? RunnerKinds.Subscription;
+        string keyVariable = string.IsNullOrWhiteSpace(request.ApiKeyVariable) ? RunnerKinds.DefaultKeyVariable : request.ApiKeyVariable;
+        if (RunnerKinds.MissingKeyProblem(runnerKind, keyVariable, getEnvironment) is { } keyProblem)
+        {
+            return ClaudeResultParser.Failure(keyProblem, clock.Elapsed);
+        }
+
         string? executable = ClaudeExecutableResolver.Resolve(Options.ClaudeExecutable);
         if (executable is null)
         {
@@ -101,10 +111,15 @@ public sealed class ClaudeCodeRunner(ClaudeCodeRunnerOptions options) : IAgentRu
         }
 
         ClaudeEnvironment.ApplyForRun(startInfo.Environment, Options.PassEnvironment, request.Environment);
+        if (ClaudeEnvironment.ApplyRunner(startInfo.Environment, runnerKind, keyVariable, getEnvironment) is { } runnerProblem)
+        {
+            return ClaudeResultParser.Failure(runnerProblem, clock.Elapsed);
+        }
 
-        // The sign-in of this run (ADR 0074): the one a resumed session started on, else the next in turn.
+        // The sign-in of this run (ADR 0074): the one a resumed session started on, else the next in turn. Only the
+        // subscription runner has sign-ins.
         string? signInName = null;
-        if (Options.SignIns is { } rotation)
+        if (Options.SignIns is { } rotation && runnerKind == RunnerKinds.Subscription)
         {
             var signIn = request.SignIn is { } wanted ? rotation.Find(wanted) : rotation.Next();
             if (signIn is null)

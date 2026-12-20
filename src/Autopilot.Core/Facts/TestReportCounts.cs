@@ -69,6 +69,7 @@ public static class TestReportCounts
         var complete = true;
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var failedComplete = true;
+        var details = new List<FailedTestDetail>();
         var reported = new List<ReportedTest>();
         var projects = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var projectsKnown = true;
@@ -96,6 +97,7 @@ public static class TestReportCounts
 
             TrxCounts.Collect(names, ref complete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
+            TrxCounts.CollectDetails(details, counts);
             if (counts.Reported is { } fromFile)
             {
                 reported.AddRange(fromFile);
@@ -121,6 +123,7 @@ public static class TestReportCounts
         {
             Names = complete && files > 0 ? [.. names] : null,
             FailedNames = failedComplete && files > 0 ? [.. failedNames] : null,
+            FailedDetails = details.Count > 0 ? details : null,
             Reported = reported.Count > 0 ? reported : null,
             ProjectTotals = projectsKnown && files > 0 ? projects : null,
         };
@@ -220,6 +223,7 @@ public static class TestReportCounts
         var names = new SortedSet<string>(StringComparer.Ordinal);
         var failedNames = new SortedSet<string>(StringComparer.Ordinal);
         var unnamedFailure = false;
+        var details = new List<FailedTestDetail>();
         foreach (var testCase in cases)
         {
             var caseName = testCase.Attribute("name")?.Value;
@@ -237,7 +241,19 @@ public static class TestReportCounts
                 }
                 else
                 {
-                    failedNames.Add(string.IsNullOrWhiteSpace(className) ? caseName.Trim() : $"{className.Trim()}.{caseName.Trim()}");
+                    var full = string.IsNullOrWhiteSpace(className) ? caseName.Trim() : $"{className.Trim()}.{caseName.Trim()}";
+                    failedNames.Add(full);
+                    var failure = testCase.Elements().First(e => e.Name.LocalName is "failure" or "error");
+                    var message = failure.Attribute("message")?.Value;
+                    if (string.IsNullOrWhiteSpace(message))
+                    {
+                        message = failure.Value;
+                    }
+
+                    if (!details.Any(d => d.Name == full))
+                    {
+                        details.Add(new FailedTestDetail(full, FailedTestDetail.FirstLine(message)));
+                    }
                 }
             }
         }
@@ -249,6 +265,7 @@ public static class TestReportCounts
             Project = string.IsNullOrWhiteSpace(project) ? null : project.Trim(),
             Names = names.Count > 0 || cases.Count == 0 ? [.. names] : null,
             FailedNames = unnamedFailure ? null : [.. failedNames],
+            FailedDetails = details.Count > 0 ? details : null,
         };
     }
 
@@ -267,12 +284,51 @@ public static class TestReportCounts
 
             var skipped = Number(root, "numPendingTests") + Number(root, "numTodoTests");
             var failed = Number(root, "numFailedTests");
-            return new TrxCounts(1, total, skipped, failed) { Reported = JestTests(root) };
+            return new TrxCounts(1, total, skipped, failed) { Reported = JestTests(root), FailedDetails = JestFailures(root) };
         }
         catch (JsonException ex)
         {
             return tolerant ? null : throw new InvalidDataException($"{name} is not valid JSON: {ex.Message}", ex);
         }
+    }
+
+    private static List<FailedTestDetail>? JestFailures(JsonElement root)
+    {
+        var failures = new List<FailedTestDetail>();
+        if (root.TryGetProperty("testResults", out var files) && files.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var file in files.EnumerateArray())
+            {
+                if (file.ValueKind != JsonValueKind.Object || !file.TryGetProperty("assertionResults", out var results) || results.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var result in results.EnumerateArray())
+                {
+                    if (result.ValueKind != JsonValueKind.Object || Text(result, "status") != "failed")
+                    {
+                        continue;
+                    }
+
+                    var name = Text(result, "fullName");
+                    if (name.Length == 0)
+                    {
+                        name = Text(result, "title");
+                    }
+
+                    var message = result.TryGetProperty("failureMessages", out var messages) && messages.ValueKind == JsonValueKind.Array
+                        ? messages.EnumerateArray().Where(m => m.ValueKind == JsonValueKind.String).Select(m => m.GetString()).FirstOrDefault()
+                        : null;
+                    if (name.Length > 0 && !failures.Any(f => f.Name == name))
+                    {
+                        failures.Add(new FailedTestDetail(name, FailedTestDetail.FirstLine(message)));
+                    }
+                }
+            }
+        }
+
+        return failures.Count > 0 ? failures : null;
     }
 
     private static List<ReportedTest> JestTests(JsonElement root)

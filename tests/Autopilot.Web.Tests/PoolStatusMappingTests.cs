@@ -32,6 +32,57 @@ public sealed class PoolStatusMappingTests
     }
 
     [Fact]
+    public void A_local_draft_is_shown_as_a_local_branch_not_pushed_and_PRs_go_to_main_only_when_the_publisher_pushes()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var draft = new Autopilot.Core.Runs.RunRecord(1, "shop", "7", null, now, now, "published", "passed", false, true, null, null, "autopilot/7", "ok");
+        var pushed = draft with { Id = 2, WorkItemId = "8", Branch = "autopilot/8", PullRequest = "https://github.com/acme/w/pull/3" };
+        var merged = draft with { Id = 3, WorkItemId = "9", Branch = "autopilot/9" };
+        var titles = new Dictionary<string, string> { ["7"] = "Fix it" };
+        var local = new Autopilot.Core.Config.AutopilotConfig();
+        var github = local with { Modules = new Autopilot.Core.Config.ModulesConfig { Publisher = new Autopilot.Core.Config.ModuleConfig { Type = "github" } } };
+
+        // Only tasks merged into an integration branch are left out; a task with a TaskMerged event but no integration branch is not in this set.
+        var onLocal = PoolPublisherView.For(local, [draft, pushed, merged], new HashSet<string> { "9" }, titles);
+        var onGithub = PoolPublisherView.For(github, [draft, pushed, merged], new HashSet<string> { "9" }, titles);
+        var noIntegration = PoolPublisherView.For(github, [draft, pushed, merged], new HashSet<string>(), titles);
+        Assert.Equal(["7", "9"], noIntegration.LocalDrafts.Select(d => d.Id));
+
+        Assert.False(onLocal.Pushes);
+        Assert.False(onLocal.CanPublish);
+        var shown = Assert.Single(onLocal.LocalDrafts);
+        Assert.Equal("local branch autopilot/7, not pushed", shown.Text);
+        Assert.True(onGithub.Pushes);
+        Assert.True(onGithub.CanPublish);
+    }
+
+    [Fact]
+    public void The_pool_status_lists_the_auto_merge_decision_of_each_task_as_on_or_off_with_its_reason()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        try
+        {
+            var store = new Autopilot.Core.PullRequests.AutoMergeStore(folder);
+            store.Set("7", new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on: checks decide"));
+            store.Set("8", new Autopilot.Core.PullRequests.AutoMergeDecision(false, "not auto-merged: the change touches a risk path (src/Security/a.cs)"));
+
+            var views = PoolAutoMergeView.For(store, new Dictionary<string, string> { ["7"] = "Fix it" }).ToDictionary(v => v.Id);
+
+            Assert.True(views["7"].On);
+            Assert.Equal("Fix it", views["7"].Title);
+            Assert.False(views["8"].On);
+            Assert.Contains("src/Security/a.cs", views["8"].Reason, StringComparison.Ordinal);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void An_interrupted_slot_shows_Interrupted_with_warn_tone_and_is_not_counted_as_working()
     {
         var pill = Eval("(() => { const p = m.rowPill({ readiness: 'ready' }, { state: 'interrupted' }); return p.text + ':' + p.tone; })()");

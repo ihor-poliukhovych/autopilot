@@ -9,7 +9,7 @@ export const LABELS = {
   buildCommand: 'Build command', testCommand: 'Test command',
   writablePaths: 'Writable paths', riskPaths: 'Risk paths', testPaths: 'Test files', context: 'Context documents', trust: 'Trust level',
   taskSource: 'Task source (local or Azure DevOps)',
-  publisher: 'Where drafts go (this computer or Azure DevOps)',
+  publisher: 'Where drafts go (this computer, Azure DevOps or GitHub)',
   'ado.organizationUrl': 'Azure DevOps organization URL', 'ado.project': 'Azure DevOps project', 'ado.repository': 'Azure DevOps repository',
   'ado.auth': 'Azure DevOps sign-in method', 'ado.query': 'Azure DevOps query',
   'ado.tokenVariable': 'Token variable (PAT)', 'ado.tenantVariable': 'Tenant variable', 'ado.clientIdVariable': 'Client id variable',
@@ -31,12 +31,13 @@ const spaced = k => k.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[._-]+/g, 
 
 /**
  * Every setting as { id, label, section, sectionTitle }: the draft paths of the sections, the pool fields
- * (id `pool.<key>`) and every top-level key of the draft that no section names (Advanced).
+ * (id `pool.<key>`) and every top-level key of the draft that no section names (Advanced). A setting whose path is in
+ * `planned` does nothing yet and is left out.
  */
-export function buildIndex(draft = {}) {
+export function buildIndex(draft = {}, planned = new Set()) {
   const out = [];
   const seen = new Set();
-  const add = (id, label, section) => { if (!seen.has(id)) { seen.add(id); out.push({ id, label, section, sectionTitle: sectionTitle(section) }); } };
+  const add = (id, label, section) => { if (!seen.has(id) && !planned.has(id)) { seen.add(id); out.push({ id, label, section, sectionTitle: sectionTitle(section) }); } };
   for (const s of SECTIONS) for (const p of s.fields) add(p, LABELS[p] || spaced(p), s.id);
   for (const f of POOL_FIELDS) add(`pool.${f.key}`, f.label, 'pool');
   add('schedule', 'Pool schedule', 'pool');

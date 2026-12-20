@@ -1,0 +1,164 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Autopilot.Core.Gate;
+using Autopilot.Core.Paths;
+
+namespace Autopilot.Core.PullRequests;
+
+/// <summary>
+/// The decision on auto-merge for one published pull request (ADR 0235): <see cref="On"/> when the publisher marked it ready and
+/// turned on GitHub auto-merge, otherwise false. <see cref="Reason"/> says why in one sentence and never holds a secret value in full.
+/// </summary>
+public sealed record AutoMergeDecision(bool On, string Reason);
+
+/// <summary>What the publisher needs to decide on auto-merge. The setting is off when <see cref="Enabled"/> is false.</summary>
+public sealed record AutoMergeOptions(
+    bool Enabled,
+    IReadOnlyList<string> RiskPaths,
+    IReadOnlyList<string> LeakPatterns,
+    Func<string, bool>? HasPendingAssertionChanges = null)
+{
+    public static AutoMergeOptions Off { get; } = new(false, [], []);
+}
+
+/// <summary>The rules that decide whether a pull request may be merged without a person (ADR 0235). Plain code, no model.</summary>
+public static class AutoMergeRules
+{
+    /// <summary>The files a unified diff touches (new paths, and old paths of renames and deletions).</summary>
+    public static IReadOnlyList<string> TouchedPaths(string? diff)
+    {
+        var paths = new List<string>();
+        foreach (var raw in (diff ?? string.Empty).Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string? path = null;
+            if (raw.StartsWith("diff --git ", StringComparison.Ordinal))
+            {
+                var m = Regex.Match(raw, @"^diff --git a/(?<a>.+) b/(?<b>.+)$");
+                if (m.Success)
+                {
+                    paths.Add(m.Groups["a"].Value);
+                    path = m.Groups["b"].Value;
+                }
+            }
+            else if (raw.StartsWith("+++ b/", StringComparison.Ordinal) || raw.StartsWith("--- a/", StringComparison.Ordinal))
+            {
+                path = raw[6..];
+            }
+
+            if (path is { Length: > 0 })
+            {
+                paths.Add(path);
+            }
+        }
+
+        return [.. paths.Select(GlobMatcher.Normalize).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages)
+    {
+        var risk = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, options.RiskPaths)).ToList();
+        if (risk.Count > 0)
+        {
+            return $"not auto-merged: the change touches a risk path ({string.Join(", ", risk.Take(5))}{(risk.Count > 5 ? ", ..." : string.Empty)}), a person reviews it";
+        }
+
+        if (options.HasPendingAssertionChanges?.Invoke(taskId) == true)
+        {
+            return "not auto-merged: changed assertions of existing tests wait for a person to approve them";
+        }
+
+        return Leak(options.LeakPatterns, ("the diff", diff), ("the pull request body", body), ("the commit messages", commitMessages));
+    }
+
+    /// <summary>The leak check: each pattern over the diff, the body and the commit messages. A match blocks, and names the pattern and the place, not the matched text.</summary>
+    public static string? Leak(IReadOnlyList<string> patterns, params (string Place, string Text)[] places)
+    {
+        foreach (var pattern in patterns.Where(p => !string.IsNullOrWhiteSpace(p)))
+        {
+            Regex regex;
+            try
+            {
+                regex = new Regex(pattern, RegexOptions.CultureInvariant | RegexOptions.Multiline, TimeSpan.FromSeconds(2));
+            }
+            catch (ArgumentException)
+            {
+                return $"not auto-merged: the leak pattern '{Shorten(pattern)}' is not a valid regular expression";
+            }
+
+            foreach (var (place, text) in places)
+            {
+                try
+                {
+                    if (regex.IsMatch(text ?? string.Empty))
+                    {
+                        return $"not auto-merged: the leak pattern '{Shorten(pattern)}' matches in {place}";
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    return $"not auto-merged: the leak pattern '{Shorten(pattern)}' took too long on {place}";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static string Shorten(string pattern) => pattern.Length <= 60 ? pattern : pattern[..57] + "...";
+}
+
+/// <summary>The auto-merge decision of each task, kept in <c>auto-merge.json</c> in the project folder of the workspace (ADR 0235).</summary>
+public sealed class AutoMergeStore(string folder)
+{
+    public const string FileName = "auto-merge.json";
+
+    private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web);
+    private static readonly Lock Gate = new();
+
+    private string PathOfFile => Path.Combine(folder, FileName);
+
+    public void Set(string taskId, AutoMergeDecision decision)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        lock (Gate)
+        {
+            var data = Read();
+            data[taskId] = decision;
+            Directory.CreateDirectory(folder);
+            var temp = PathOfFile + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(data, Options));
+            File.Move(temp, PathOfFile, overwrite: true);
+        }
+    }
+
+    public AutoMergeDecision? Get(string taskId)
+    {
+        lock (Gate)
+        {
+            return Read().GetValueOrDefault(taskId);
+        }
+    }
+
+    public IReadOnlyDictionary<string, AutoMergeDecision> All()
+    {
+        lock (Gate)
+        {
+            return Read();
+        }
+    }
+
+    private Dictionary<string, AutoMergeDecision> Read()
+    {
+        try
+        {
+            return File.Exists(PathOfFile)
+                ? JsonSerializer.Deserialize<Dictionary<string, AutoMergeDecision>>(File.ReadAllText(PathOfFile), Options) ?? []
+                : [];
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            return [];
+        }
+    }
+}

@@ -20,6 +20,30 @@
     <ToolCommandName>autopilot</ToolCommandName>
     <PackageId>Autopilot</PackageId>
     <Description>Runs a Claude Code agent over a project's backlog behind a merge gate written in code.</Description>
+    <PackageTags>claude-code;agents;automation;dotnet-tool;cli</PackageTags>
+    <PackageProjectUrl>https://github.com/ihor-poliukhovych/autopilot</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/ihor-poliukhovych/autopilot</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="icon.png" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <!-- The native libraries of SQLite and libgit2 come with every platform they support (mobile, 32-bit, PowerPC, ...),
+       which made the package 40 MB. Keep only the desktop and server platforms the tool runs on: win-x64, win-arm64,
+       linux-x64, linux-arm64, linux-musl-x64, linux-musl-arm64, osx-x64 and osx-arm64. -->
+  <Target Name="PruneUnshippedRuntimes" BeforeTargets="PackToolImplementation" Condition="'$(PackAsTool)' == 'true'">
+    <ItemGroup>
+      <_UnshippedRuntimeDir Include="android-arm;android-arm64;android-x64;android-x86;browser-wasm;ios-arm;ios-arm64;iossimulator-arm64;iossimulator-x64;maccatalyst-arm64;maccatalyst-x64;linux-arm;linux-armel;linux-mips64;linux-ppc64le;linux-riscv64;linux-s390x;linux-x86;linux-musl-arm;linux-musl-riscv64;linux-musl-s390x;win-x86" />
+    </ItemGroup>
+    <ItemGroup>
+      <_UnshippedRuntimePath Include="@(_UnshippedRuntimeDir->'$(PublishDir)runtimes/%(Identity)')" />
+    </ItemGroup>
+    <RemoveDir Directories="@(_UnshippedRuntimePath)" />
+  </Target>
 
 </Project>

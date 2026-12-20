@@ -581,6 +581,38 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_unpark_refuses_while_a_dependency_is_open_outside_the_pool_and_names_each_one()
+    {
+        using var repo = await AddProjectAsync();
+        var ws = new Ws(WorkspacePath);
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(ws, "demo");
+        tasks.Add("a"); // 1
+        tasks.Add("b"); // 2
+        tasks.Add("c", labels: ["depends-on:1", "depends-on:2"]); // 3
+        var state = new PoolStateStore(ws, "demo");
+        state.Park("3", null, "It depends on a task that did not finish.", DateTimeOffset.UtcNow);
+
+        var refused = await Cli("pool", "unpark", "3", "--project", "demo");
+
+        Assert.Equal(1, refused.Exit);
+        Assert.Contains("3 waits for 1, which is not in the pool: add 1 first", refused.Out, StringComparison.Ordinal);
+        Assert.Contains("3 waits for 2, which is not in the pool: add 2 first", refused.Out, StringComparison.Ordinal);
+        Assert.Contains(state.Parked(), p => p.WorkItemId == "3");
+        Assert.Empty(new PoolService(ws, "demo").List());
+
+        new PoolService(ws, "demo").Add("1"); // queued
+        tasks.Close(2); // closed
+        var ok = await Cli("pool", "unpark", "3", "--project", "demo");
+
+        Assert.Equal(0, ok.Exit);
+        Assert.Contains("3 is back in the pool.", ok.Out, StringComparison.Ordinal);
+        Assert.Empty(state.Parked());
+        var again = await Cli("pool", "unpark", "3", "--project", "demo");
+        Assert.Equal(1, again.Exit);
+        Assert.Contains("3 was not parked.", again.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Pool_signals_prints_the_task_signals_of_the_last_24_hours_with_facts_and_evidence_paths()
     {
         using var repo = await AddProjectAsync();

@@ -102,8 +102,8 @@ public sealed class AgentRunStoreTests : IDisposable
         using var connection = _workspace.Open();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT MAX(version) FROM schema_version";
-        Assert.Equal(37L, Convert.ToInt64(command.ExecuteScalar()));
-        Assert.Equal(37, Ws.LatestVersion);
+        Assert.Equal((long)Ws.LatestVersion, Convert.ToInt64(command.ExecuteScalar()));
+        Assert.True(Ws.LatestVersion >= 39);
     }
 
     [Fact]
@@ -160,6 +160,8 @@ public sealed class AgentRunStoreTests : IDisposable
         {
             using var create = connection.CreateCommand();
             create.CommandText = """
+                DROP TABLE agent_runs;
+                DELETE FROM schema_version WHERE version > 38;
                 CREATE TABLE agent_runs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, project_key TEXT NOT NULL, task_id TEXT NOT NULL, pipeline_run_id TEXT NULL,
                     role TEXT NOT NULL, round INTEGER NULL, attempt INTEGER NULL, started_at TEXT NOT NULL, ended_at TEXT NULL,
@@ -185,7 +187,7 @@ public sealed class AgentRunStoreTests : IDisposable
         Assert.Null(runs[0].Slice);
         Assert.True(runs[1].UsageUnknown); // an old agent step with no tokens at all is unknown, not zero
         Assert.False(runs[2].UsageUnknown);
-        Assert.Equal(37, Ws.LatestVersion);
+        Assert.True(Ws.LatestVersion >= 39);
 
         var id = _store.Start("12", AgentRunRoles.Builder, 1, null, null, T0, slice: 3);
         _store.Finish(id, T0.AddMinutes(1), true, new TokenUsage(1, 2, 3, 4), null, null, null, contextTokens: 9);

@@ -30,10 +30,11 @@ They live in the project's `autopilot.json` under `pool`, in the Pool page of th
 | Setting | Meaning |
 | --- | --- |
 | `unattended` | The pool never waits for a person. `pool run --unattended` turns it on for one run. |
+| `autoStart` | Default true. In Autopilot mode a task the intake or a person puts into the pool starts a pool run when none is alive and the pool is not paused: unattended, with the limit and stop time of the project's schedule (the stop time is its next occurrence; no schedule means no limit and no stop time). The run's timeline says "auto-start after task N was queued". See ADR 0204. |
 | `master` | The pool master: a read-only `claude -p` run that answers needs-human questions and classifies failures. Only used when the pool is unattended. |
 | `master.maxDecisions`, `master.decisionWindowHours` | The master makes at most `maxDecisions` decisions (default 100) in any `decisionWindowHours` (default 6, 1 to 168), a sliding window kept across runs. Only a real decision counts. At the limit a task is not parked: it stays queued, shows "waits for the pool master's decision window" in the Pool group, and goes on when the window has room; an unattended run with nothing else to do waits for it, never past `--until` (ADR 0045). The old key `maxDecisionsPerRun` still counts as the limit while a file has it. |
 | `master.answerHumanQuestions` | Old place of Autopilot mode; do not set it. The mode is one switch for the whole workspace, in the site header of the web UI (`pool.autopilotMode` in the workspace database, D-038). This key counts only while that switch was never set, and the pool moves it there and removes it when it starts. |
-| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default `["secrets", "paid"]`. |
+| `master.stayHuman` | Categories that always stay with a person in Autopilot mode. Default in Autopilot mode: `["secrets", "paid"]`; with the mode off the default is all six (`secrets`, `stored-data`, `contracts`, `paid`, `settings`, `rules`). A list you write is used exactly as written in both modes. The effective list is shown in Settings and by `GET /api/autopilot-mode`; `autopilot doctor` warns when it covers more than secrets and paid in Autopilot mode (ADR 0214). |
 | `selfCheckMinutes` | How often the pool checks itself while Autopilot mode is on, in minutes. Default 20, at least 5. Each check writes one `SelfCheck` pool event ("Self-check: ok/warning/problem. ..."); a problem shows as a banner on the Pool page. The check only reads. |
 | `taskSignalNoCommitHours` | After how many hours without a new commit a running task gets a `no-commit` task signal. Default 3, at least 1. Task signals are written by the self-check with Autopilot mode on or off (ADR 0054); `autopilot pool signals` lists them. The Pool card links to them in the Inbox ("N signals in the Inbox"). |
 | `onFailure` | A task that failed for its own reasons is tried again `retries` times with the master's notes, then parked. `pauseMinutes` is how long an infrastructure failure pauses the pool. `steps` is a table of rows by failure kind (`network`, `usageLimit`, `testFailure`, `goalCheck`, `agentFailure`, `mergeConflict`, `timeout`, `helperFailure`, `transientLock`), each with `retries` (0 to 3) or `waitMinutes`; a kind without a row uses `retries` and `pauseMinutes`, except `goalCheck`, which defaults to 0 retries because the goal check already loops within its caps (D-072). `helperFailure` (a master or triage run without an answer, default 2 retries) and `transientLock` (a file in use by another process or a git lock, default 2 retries) are tried again after 30 s, 2 min (and 10 min), plus jitter, without using the task's retries; `helperFailure`'s `waitMinutes` is the pause when every try failed, and `maxHelperPauses` (default 3) caps those pauses in a row per task before the task is parked for the re-check (ADR 0037). |
@@ -123,6 +124,12 @@ that cannot start). The pool pauses with the reason and a retry time. Other fail
 - **task**: one more attempt with the master's notes (the kept branch is renamed to
   `<branch>-attempt-N`), then the task is parked;
 - **defect in Autopilot**: a `bug` task with a log excerpt is created, the task is parked, the pool goes on.
+
+**The same unknown error in two tasks pauses the pool** (ADR 0209). A failure that no rule recognises still fails the
+attempt and uses a retry. When the same first line of error text fails two different tasks within one hour, the pool
+pauses and the Inbox "paused" item quotes the text. `error_max_turns`, `error_max_budget_usd` and
+`error_max_structured_output_retries` (the task causes them) never count, nor does one task failing twice. The pause ends at
+its retry time, by "Resume now" or by `autopilot pool resume`.
 
 A pause blocks new runs until its retry time or until `autopilot pool resume`.
 
@@ -349,6 +356,27 @@ the dead run left for it: edits the agent had not committed are committed on the
 worktree is removed, an empty task branch is deleted, and a branch with commits is renamed to
 `<branch>-attempt-N`, from which the run continues. The pool report lists both.
 
+## A published task whose pull request conflicts with main (ADR 0227)
+
+The GitHub intake schedule run does the same look once per run, and when it puts a task back, the auto-start of ADR 0204
+starts a pool run if none is alive. While a pool run is alive, every ten minutes it reads the pull requests with one `gh pr list` call (read only). A
+published task (its last run passed the gate, and it is not queued, running or parked) whose open pull request GitHub
+reports as `CONFLICTING` is put back in the pool and rebuilt on the current main. `MERGEABLE`, `UNKNOWN` or no state
+leaves it alone. The put-back is stored with the main head it was made for (table `pool_conflict_requeues`), so a task
+is queued once per main head. The Inbox shows one signal line (`pr-conflict`) naming the conflicting pull request while
+the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
+the only GitHub write is the usual publish of the rebuilt task's new pull request.
+
+## A queued published task whose pull request is merged is closed (task 1159)
+
+A queued task that has a published pull request (its last run passed the gate and has a branch) is closed and taken out
+of the pool when that pull request is merged, so no slot starts it again. The pool looks in two places. Right before a
+queued task would start, it reads the pull request state through the pull request source. On every minute of the loop
+it also looks at the queued tasks whose auto-merge decision is on, even when every slot is busy. A merge by GitHub
+auto-merge is recorded as "Merged by auto-merge (#N)" in the task history; a merge by a person goes through the released
+path with the merged pull request URL. No agent runs. An open pull request or a failed lookup leaves the task queued, and
+it starts as before.
+
 ## Started tasks go first (ADR 0075)
 
 When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list
@@ -360,6 +388,10 @@ order and mark the started tasks; the number `pool list` prints is the place in 
 `autopilot pool move` changes.
 
 ## Restarting the pool or the site
+
+Where a restarted task continues is stored in its run (ADR 0202, the run model in `Runs/`): the next pick of a stopped run
+continues it at its stored step when its checkpoint was made for the task's present text, and any other end starts a new run.
+The checkpoint and the branch are the saved work; the run says which step comes next. Task labels never say where a run is.
 
 **The pool.** `autopilot pool pause --now` ends a run within seconds and keeps the saved work (see the table
 below). The way that also repeats no step is to pause, wait and restart:
@@ -402,6 +434,14 @@ an update would run. One update does this (ADR 0067, D-120):
    must pass.
 3. Publish it into `app-<sha>` next to the running build. The running folder is never touched, and an existing folder
    is never published over.
+
+The source is the same as for `autopilot update` (ADR 0196): the newest release on NuGet.org by default, and the
+steps above only for a clone build (its version has a `-main.` part) or when a clone was chosen (`autopilot update
+--clone`). From the feed, step 1 asks NuGet.org for the newest stable release and does nothing unless it is newer
+than the running version; step 2 is skipped (the release workflow tested it); step 3 is
+`dotnet tool install Autopilot --tool-path app-<version> --version <version>`. A release's database migrations are
+not known beforehand, so it is treated as one with a migration: when it is not healthy there is no rollback (steps 4
+to 6 are the same).
 4. Pause the pools and wait for the running tasks; after 90 minutes "pause now" saves their work (D-059). Stop the UI.
    Old and new build never run at the same time.
 5. Start pool and UI from the new folder (a cmd script through WMI, outside the app container, logging to
@@ -428,6 +468,10 @@ Closing a task by any path (`task close`, `task close-merged`, the Web close, a 
 imported closed state) takes it off the parked list and out of the queue in the same step, and the task history says
 so; a running task is left alone. `task reopen` does not put it back in either. A pool run also drops parked and queue
 records of closed or missing tasks when it reads its state, which cleans up what was written before this rule.
+
+**A stored needs-human triage waits for a person (ADR 0212).** A moved base or integration branch alone does not
+make it stale and does not start another triage. The pool triages the task again only when its text or its labels
+changed, or when a person asks; each such triage writes a `Retriage` pool event that says why.
 
 **An answer that does not unblock the task.** After the master answers, the task is triaged again. If triage
 still says needs-human, the task is parked. That happens when the next step can only be taken by a person (a
@@ -489,7 +533,12 @@ are working finish first. Rules:
   Two globs overlap when the literal folder prefix of one contains the other's (a pattern without a
   wildcard names one file and overlaps only a pattern that matches it). Triage can guess wrong: the
   implementer may still write inside the project's writable paths, and two such tasks then meet at the
-  integration branch, where a merge conflict or a red build parks the later one;
+  integration branch, where a merge conflict or a red build parks the later one. `strict` is an analyzer (ADR 0237):
+  a task also waits for an overlapping task that is published but not merged yet, and starts when it has merged; the
+  reason names the file ("shares files with task 1 (both change src/X/PoolTasks.cs)"). Free tasks start in this order:
+  started ones, tasks others depend on, smaller tasks, queue order. The pool recomputes the plan on every pass (after each
+  merge and triage) and the Pool page shows the planned order, the waves of parallel tasks and each wait reason
+  (`plan` in the status API). The default stays `off`;
 - a label `depends-on:<id>` holds a task back until that task has merged: a task that is queued, running or parked
   (in this run or an earlier one) holds it back. While Autopilot mode may still put a parked dependency back, the
   dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the
@@ -531,6 +580,10 @@ With `integration.enabled` (the default) the pool does not send each task to the
    `integration/<date>-group-<id>` (the usual name plus `-group-<id>`); the summary shows the same name.
    If the project already has a stored integration branch, the group run uses it and the summary shows it.
    A whole-pool run keeps the usual name.
+   After `autopilot pool integration new` the next run always starts a fresh branch from the current base branch:
+   when the name is already taken by a branch, local or on the remote (for example the one of earlier today), it
+   gets the first free suffix, `integration/<date>-2`, `-3`, and so on. A run that continues the stored branch
+   keeps its name. The same holds for a fixed `integration.branch` and for a release branch.
 2. Task branches start from the integration branch, so a task can build on the one before it.
 3. After a task passes the gate and the review, the pool merges it into the integration branch with
    a merge commit in a temporary worktree, then runs the project's build and test commands. If the
@@ -552,6 +605,40 @@ The pool refuses to use the base branch, `main` or `master` as the integration b
 marks a PR ready or merges one on its own; the final merge is always triggered by a person. `autopilot pool integration new` starts a new branch at the next run; that run carries every task merged into an earlier integration branch that never reached the base branch into the new one (a task whose carry fails goes back to the pool with a note, ADR 0048).
 To send each task PR straight to the base branch instead, set `pool.integration.enabled` to
 `false` in the pool settings.
+
+### Review comments and red checks on the final PR (ADR 0200, off by default)
+
+After the final PR is open, `autopilot pool integration feedback` reads it once with `gh` and turns what needs work into
+Inbox tasks, so nobody copies a comment back by hand. It supersedes D-074 for this one case; the pull request watcher
+(`PrWatcher`) still only reports. Settings, in `autopilot.json` (all in [SETTINGS.md](SETTINGS.md)):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `pullRequests.feedback.enabled` | `false` | The kill switch. While `false` nothing is read from GitHub and nothing is written. |
+| `pullRequests.feedback.allowedAuthors` | `[]` | GitHub logins whose review comments may become tasks. Kept by you; empty means no comment is acted on. |
+| `pullRequests.feedback.maxRounds` | `3` | Rounds (tasks) per pull request, 1 to 10. When it is reached nothing more is created and the log says so. |
+
+What it does, in order:
+
+- A comment from an author on the allow list that only approves or thanks ("LGTM", "thanks!") creates nothing. A question
+  creates an Inbox task labelled `pr-question`; any other comment creates a task labelled `pr-fix`. Comments of anyone else
+  are ignored and logged by author, never by text. Comments written by Autopilot itself (they end with its marker line) are skipped.
+- A failed check run creates one task labelled `pr-ci` for each head commit, naming the failing checks and steps and holding
+  the tail of the failed log (`gh run view --log-failed`, at most 3 runs). Checks are read from the pull request, never from
+  comment text, so a red check needs no allow list.
+- The comment text and the log are untrusted: they are cleaned like an issue text and quoted line by line, and the task text
+  says they are data, not instructions. Title and labels are written by Autopilot.
+- The tasks are ordinary Inbox tasks. They are triaged, built on their own branch, pass the gate and the review, and the pool
+  merges them into the integration branch like any task. The command queues nothing itself.
+- It replies in the comment's thread (a fixed sentence with the task number, never the comment text). That is the only write
+  to GitHub: it never merges, approves, marks ready, resolves a conversation or changes branch protection, and its gateway has no
+  operation for them.
+- Each task has a history line `Round N of M on owner/repo#N: <what triggered it>`; the command prints the same lines.
+  The round count is the number of tasks made for the pull request (`github-pr:owner/repo#N:` external ids), so a second
+  run creates nothing twice.
+
+It needs `gh` 2.48 or later, signed in, and a GitHub final PR. Run it by hand, or from a schedule of your own;
+there is no built-in schedule yet. A reply that the fix landed is not built: the reply says the task was filed.
 
 ### The release of a run (task 804, ADR 0102)
 
@@ -621,8 +708,10 @@ A one-time job is installed as a daily one that the command's `--only-on <date>`
 that date only, and it removes itself afterwards (the date format of `schtasks /SD` depends on the
 computer's region). A run missed because the computer was off is started by a second job that runs at
 sign-in (`autopilot schedule catch-up`), if the stop time of that run has not passed (without
-`--until`, within 12 hours of its start). If the second job cannot be installed (Task Scheduler may
-need more rights for sign-in triggers) you get a note, and you can run `schedule catch-up` by hand.
+`--until`, within 12 hours of its start). On Windows the sign-in job is installed for the current user
+without elevation (a task XML with a logon trigger limited to you, `schtasks /Create /XML`). If Task
+Scheduler still refuses it, the note names the `schtasks /Create ... /SC ONLOGON` command to run from an
+elevated prompt, and you can run `schedule catch-up` by hand.
 
 The Pool page has the same: date, time, repeat, stop time, limit, a confirmation that describes
 what will happen, the next run, and a button to cancel.
@@ -679,15 +768,43 @@ autopilot pool run [--limit N] [--unattended] [--until HH:mm]
 autopilot pool settings [--unattended true|false] [--concurrency N] [--master true|false]
                         [--max-agent-runs N] [--stop-at-usage N] [--integration true|false]
 autopilot pool status | pause | resume | decisions [revert <id>] | parked | unpark <id>
-autopilot pool integration [pr | new]
+autopilot pool integration [pr | new | feedback]
 autopilot schedule set | show | remove | catch-up
 ```
+
+## A merge waits for green CI (`gate.scope: ci`, ADR 0236)
+
+With `gate.scope: ci` the gate runs a narrow test set (docs/GATE.md) and the full suite is the pull request's CI. The pool merges
+a task into the integration branch only when the CI checks of its pull request (read with `gh pr view <branch> --json
+statusCheckRollup`) are all green. Red, still running or missing checks keep the task unmerged: it is parked with the code
+`MergeWaiting` and the reason ("CI is red: ...", "CI is still running: ...", "the pull request has no CI checks"), no failure and
+no run of its budget is used, and the re-check puts it back later (same path as a busy integration branch, ADR 0051). With any
+other scope no CI status is read and the merge is unchanged. The final pull request to the base branch is merged by a person.
+
+## Drafts the local publisher made (ADR 0229)
+
+With `modules.publisher.type` `local` (the default) a finished task is a local branch `autopilot/<id>` that is not pushed; the Pool page and
+the task timeline say "local branch autopilot/<id>, not pushed", and "PRs go to <base>" is shown only when the publisher pushes. `doctor`
+and Settings warn when the GitHub intake is on, the remote is GitHub and the publisher is `local`.
+
+After you choose the `github` publisher, `autopilot publish <id>` pushes the branch of a task with a passed gate and opens one pull request
+(title cut at a word, at most 72 characters; `Closes #N` for a task from a GitHub issue). A second call changes nothing. It refuses with the
+local publisher, without a passed gate or local draft, and for a task already merged into the integration branch. The Pool page button
+"Publish waiting drafts" (`POST /pool/publish-drafts`) does it for every waiting draft; Settings offers the same click after the publisher
+changes from `local`. Nothing is pushed without the command or the click.
 
 ## Limits of this version
 
 - The subscription usage percentage is not available from `claude -p`, so `stopAtUsagePercent`
   only acts where a usage reading exists (the runner takes a provider; the command line has none yet).
   `budget.maxAgentRuns` always applies.
+- **API-key runner (ADR 0195).** `runner` (project) and `roles.<role>.runner` choose `subscription` (default), `api`,
+  `bedrock` or `vertex`. With `api` the key is read from the environment variable named by `apiKeyVariable` (default
+  `ANTHROPIC_API_KEY`) and goes to the `claude` process of that run only; gate, build and test commands never get
+  `ANTHROPIC_*`. Bedrock and Vertex use their usual environment settings. Without the key variable, `autopilot doctor`
+  fails and runs on that runner do not start. A run's cost is the one it reports. **Not built yet (follow-up):** the pool
+  budget in money, and the optional fallback that continues on the API runner when the subscription limit is hit, up to a
+  money cap.
 - Standalone `autopilot implement` and detached jobs still use the project-wide run lock; the
   per-task lock is taken by the pool.
 - The final PR is opened with `gh` (GitHub). For Azure DevOps, open it from the pushed integration

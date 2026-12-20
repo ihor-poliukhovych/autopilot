@@ -42,7 +42,7 @@ public sealed class TaskSignalInboxTests
     }
 
     [Fact]
-    public void Migration_28_creates_the_table_on_open_without_raising_the_schema_version()
+    public void A_database_from_before_039_gets_inbox_signal_dismissals_from_the_migrations()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-dismiss-" + Guid.NewGuid().ToString("N"));
         try
@@ -50,14 +50,15 @@ public sealed class TaskSignalInboxTests
             var workspace = new Autopilot.Core.Workspace.Workspace(root);
             using (var first = workspace.Open())
             {
-                Db.Execute(first, "DROP TABLE inbox_signal_dismissals"); // a workspace from before this build
+                // A workspace from before migration 039: the table is gone and the later migrations are not recorded.
+                Db.Execute(first, "DROP TABLE inbox_signal_dismissals");
+                Db.Execute(first, "DELETE FROM schema_version WHERE version > 38");
             }
 
             using var connection = workspace.Open();
             var sql = Assert.Single(Db.Query(connection, r => r.GetString(0), "SELECT sql FROM sqlite_master WHERE name = 'inbox_signal_dismissals'"));
             Assert.Contains("UNIQUE (project_key, work_item_id, kind, head)", sql, StringComparison.Ordinal);
-            Assert.Empty(Db.Query(connection, r => r.GetString(0), "SELECT name FROM schema_version WHERE name LIKE '032-%'"));
-            Assert.NotNull(typeof(InboxSignalDismissals).Assembly.GetManifestResourceInfo("Autopilot.Core.Migrations.032-inbox-signal-dismissals.sql"));
+            Assert.Equal("039-store-tables", Assert.Single(Db.Query(connection, r => r.GetString(0), "SELECT name FROM schema_version WHERE version = 39")));
         }
         finally
         {

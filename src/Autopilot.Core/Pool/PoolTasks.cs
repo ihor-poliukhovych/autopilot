@@ -31,6 +31,12 @@ public sealed record PoolTaskInfo(
 {
     /// <summary>The labels of the task; null when unknown.</summary>
     public IReadOnlyList<string>? Labels { get; init; }
+
+    /// <summary>
+    /// When a person answered the task's question (<c>TriageAnswer.Record</c>) and the text has not changed since; null otherwise.
+    /// A master answer or an undone one never sets it. It lifts the master's security deferral (ADR 0226).
+    /// </summary>
+    public DateTimeOffset? PersonDecidedAt { get; init; }
 }
 
 /// <summary><paramref name="Message"/> says what happened. <see cref="ConflictFiles"/> is set (even when empty) only when the merge failed on a conflict.</summary>
@@ -60,8 +66,11 @@ public sealed record PoolTriage(PoolTriageState State, string Detail)
     /// <summary>Triage found that what the task asks for exists already.</summary>
     public bool AlreadyDone { get; init; }
 
-    /// <summary>The state is Missing only because the branch the code is read from moved since the triage ran.</summary>
-    public bool BranchMoved { get; init; }
+    /// <summary>Why a Missing state needs a new triage: "the task text changed" or "the task labels changed"; null otherwise (ADR 0212).</summary>
+    public string? Why { get; init; }
+
+    /// <summary>Set on the result of <c>RetriageAsync</c> when the triage ran again for a stored result: why (ADR 0212). The pool records it as a <c>Retriage</c> run event.</summary>
+    public string? RetriageReason { get; init; }
 
     /// <summary>The answers triage listed for its question, in order (numbered from 1 for the master); null or empty when it listed none.</summary>
     public IReadOnlyList<string>? Options { get; init; }
@@ -89,11 +98,29 @@ public interface IPoolTasks
     /// <summary>True when the task is closed or does not exist: it must not stay in the queue or start.</summary>
     Task<bool> IsGoneAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 
+    /// <summary>
+    /// True when the task branch is in the base or the integration branch. A dependent of a task that the pool published
+    /// but did not merge waits until this is true (or the task is closed). The default says merged, so fakes need no setup.
+    /// </summary>
+    Task<bool> IsBranchMergedAsync(string branch, CancellationToken ct) => Task.FromResult(true);
+
+    /// <summary>
+    /// The branch of a task that was published (its result is on its task branch) or null when there is none. It is read from the
+    /// repository, so a later pool run still knows a dependency a person has not merged yet. The default has none.
+    /// </summary>
+    Task<string?> PublishedBranchAsync(string workItemId, CancellationToken ct) => Task.FromResult<string?>(null);
+
     /// <summary>True when the task is labelled <c>person</c>: only a person can do it, so the pool takes it out of the queue and never triages or builds it.</summary>
     Task<bool> IsPersonAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>Reads the stored triage of the task without running an agent. Missing when there is none for the current text.</summary>
     Task<PoolTriage> TriageStateAsync(string workItemId, CancellationToken ct);
+
+    /// <summary>Checks the commit and tests an "already done" reason cites against the base branch. Null when the source cannot.</summary>
+    Task<CitedWork?> CheckCitedWorkAsync(string reason, CancellationToken ct) => Task.FromResult<CitedWork?>(null);
+
+    /// <summary>Takes the <c>person</c> label off a task the master decided. A source that cannot does nothing.</summary>
+    Task RemovePersonLabelAsync(string workItemId, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Appends text (an answer, notes for a retry) to the task so the next triage and implement see it.</summary>
     Task AnswerAsync(string workItemId, string text, CancellationToken ct);
@@ -138,6 +165,15 @@ public interface IPoolTasks
     /// then only merges: no agent runs and no run of the task's budget is used. Null when there is none.
     /// </summary>
     Task<Pipeline.ImplementResult?> GatedEarlierAsync(string workItemId, CancellationToken ct) => Task.FromResult<Pipeline.ImplementResult?>(null);
+
+    /// <summary>
+    /// ADR 0202: whether the run folder holds a checkpoint made for the task's current text. A run that was stopped (pause
+    /// now, Ctrl+C) is continued by the next pick only when this is true; otherwise a new run starts.
+    /// </summary>
+    Task<bool> CheckpointMatchesTaskAsync(string workItemId, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>ADR 0202: removes the checkpoint and the gated record of a run that ended for good (done), so no later run reads them.</summary>
+    Task DiscardCheckpointAsync(string workItemId, CancellationToken ct) => Task.CompletedTask;
 
     /// <summary>Why the task failed, as code reads it from the run folder and git. Null when it cannot be told.</summary>
     Task<ParkEvidence?> ParkEvidenceAsync(string workItemId, CancellationToken ct) => Task.FromResult<ParkEvidence?>(null);

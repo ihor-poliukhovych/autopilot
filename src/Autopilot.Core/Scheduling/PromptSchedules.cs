@@ -29,6 +29,15 @@ public sealed record PromptSchedule(string Id, string Name, string Prompt, strin
     /// <summary>Extra shell commands (the prefix format of <c>roles.*.allowedCommands</c>) that only this schedule's run may use (ADR 0171).</summary>
     public IReadOnlyList<string> AllowedCommands { get; init; } = [];
 
+    /// <summary>This schedule's run gets WebFetch, limited to <see cref="WebHosts"/> (ADR 0224).</summary>
+    public bool WebFetch { get; init; }
+
+    /// <summary>This schedule's run gets WebSearch (ADR 0224).</summary>
+    public bool WebSearch { get; init; }
+
+    /// <summary>The hosts WebFetch may reach, with their subdomains. Required when <see cref="WebFetch"/> is on.</summary>
+    public IReadOnlyList<string> WebHosts { get; init; } = [];
+
     public bool Enabled { get; init; }
 
     /// <summary>The Claude app task this was copied from once, or null.</summary>
@@ -225,56 +234,6 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     /// <summary>How long a once-only automation that ran stays in the list, greyed.</summary>
     public static readonly TimeSpan OnceExpiry = TimeSpan.FromDays(14);
 
-    /// <summary>Columns added after the first version of the tables; an older table gets them on first use.</summary>
-    private static readonly (string Table, string Column, string Type)[] AddedColumns =
-    [
-        ("prompt_schedules", "why", "TEXT NULL"),
-        ("prompt_schedules", "next_step", "TEXT NULL"),
-        ("prompt_schedules", "event_kind", "TEXT NULL"),
-        ("prompt_schedules", "event_label", "TEXT NULL"),
-        ("prompt_schedules", "ran_at", "TEXT NULL"),
-        ("prompt_runs", "once_key", "TEXT NULL"),
-        ("prompt_schedules", "kind", "TEXT NULL"),
-        ("prompt_schedules", "every_minutes", "INTEGER NULL"),
-        ("prompt_schedules", "event_source", "TEXT NULL"),
-        ("prompt_schedules", "event_reason", "TEXT NULL"),
-        ("prompt_schedules", "allowed_commands", "TEXT NULL"),
-    ];
-
-    private const string CreateTables = """
-        CREATE TABLE IF NOT EXISTS prompt_schedules (
-            project_key         TEXT NOT NULL,
-            id                  TEXT NOT NULL,
-            name                TEXT NOT NULL,
-            prompt              TEXT NOT NULL,
-            repeat              TEXT NOT NULL,
-            at_time             TEXT NOT NULL,
-            run_date            TEXT NULL,
-            model               TEXT NULL,
-            time_limit_minutes  INTEGER NOT NULL,
-            mcp_servers         TEXT NOT NULL,
-            extra_write_folders TEXT NOT NULL,
-            enabled             INTEGER NOT NULL,
-            imported_from       TEXT NULL,
-            created_at          TEXT NOT NULL,
-            updated_at          TEXT NOT NULL,
-            PRIMARY KEY (project_key, id)
-        );
-        CREATE TABLE IF NOT EXISTS prompt_runs (
-            id          INTEGER PRIMARY KEY AUTOINCREMENT,
-            project_key TEXT NOT NULL,
-            schedule_id TEXT NOT NULL,
-            started_at  TEXT NOT NULL,
-            finished_at TEXT NULL,
-            state       TEXT NOT NULL,
-            summary     TEXT NULL,
-            cost_usd    REAL NULL,
-            log_path    TEXT NULL,
-            scheduled   INTEGER NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS ix_prompt_runs_schedule ON prompt_runs (project_key, schedule_id, started_at);
-        """;
-
     /// <summary>True for a slug: lower-case letters, digits and '-', 1 to 64 characters, starting with a letter or digit.</summary>
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
@@ -354,9 +313,26 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
             }
         }
 
+        if (schedule.McpServers.Any(m => m.TrimStart().StartsWith('@')))
+        {
+            throw new WorkspaceException("An MCP server name must not start with '@': that prefix is reserved.");
+        }
+
         var commands = CleanCommands(schedule.AllowedCommands);
+        var hosts = CleanHosts(schedule.WebHosts);
+        if (schedule.WebFetch && hosts.Length == 0)
+        {
+            throw new WorkspaceException("WebFetch needs at least one allowed host: add --web-host <host> (for example --web-host www.sec.gov).");
+        }
+
+        if (!schedule.WebFetch && hosts.Length > 0)
+        {
+            throw new WorkspaceException("--web-host only applies with --allow-tool WebFetch.");
+        }
+
         return schedule with
         {
+            WebHosts = hosts,
             AllowedCommands = commands,
             At = at,
             Repeat = repeat,
@@ -404,6 +380,42 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
         return [.. result];
     }
+
+    /// <summary>A host is a bare DNS name (no scheme, path, port or credentials), lower-cased. A local or single-label name is refused: WebFetch never reaches one.</summary>
+    private static string[] CleanHosts(IReadOnlyList<string>? hosts)
+    {
+        var result = new List<string>();
+        foreach (var raw in hosts ?? [])
+        {
+            var host = raw?.Trim().TrimEnd('.').ToLowerInvariant() ?? string.Empty;
+            if (host.Length == 0)
+            {
+                continue;
+            }
+
+            if (Uri.CheckHostName(host) != UriHostNameType.Dns || !host.Contains('.', StringComparison.Ordinal)
+                || host.EndsWith(".local", StringComparison.Ordinal) || host.EndsWith(".internal", StringComparison.Ordinal)
+                || host.EndsWith(".localhost", StringComparison.Ordinal) || host.EndsWith(".lan", StringComparison.Ordinal) || host.EndsWith(".home.arpa", StringComparison.Ordinal))
+            {
+                throw new WorkspaceException($"The web host \"{raw}\" is refused: give a public host name such as www.sec.gov, without scheme, path or port.");
+            }
+
+            if (!result.Contains(host, StringComparer.Ordinal))
+            {
+                result.Add(host);
+            }
+        }
+
+        return [.. result];
+    }
+
+    // The web settings live in the mcp_servers JSON column as reserved "@web..." entries, so no migration is needed.
+    private const string WebFetchEntry = "@web-fetch";
+    private const string WebSearchEntry = "@web-search";
+    private const string WebHostPrefix = "@web-host:";
+
+    private static string EncodeMcp(PromptSchedule s) => JsonSerializer.Serialize(
+        s.McpServers.Concat(s.WebFetch ? [WebFetchEntry] : []).Concat(s.WebSearch ? [WebSearchEntry] : []).Concat(s.WebHosts.Select(h => WebHostPrefix + h)));
 
     private static string? Blank(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 
@@ -570,7 +582,7 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
     private (string, object?)[] Parameters(PromptSchedule s) =>
     [
         ("$k", projectKey), ("$id", s.Id), ("$name", s.Name), ("$prompt", s.Prompt), ("$repeat", s.Repeat), ("$at", s.At), ("$date", s.Date),
-        ("$model", s.Model), ("$limit", s.TimeLimitMinutes), ("$mcp", JsonSerializer.Serialize(s.McpServers)),
+        ("$model", s.Model), ("$limit", s.TimeLimitMinutes), ("$mcp", EncodeMcp(s)),
         ("$folders", JsonSerializer.Serialize(s.ExtraWriteFolders)), ("$on", s.Enabled ? 1 : 0), ("$from", s.ImportedFrom),
         ("$created", Db.Stamp(s.CreatedAt)), ("$updated", Db.Stamp(s.UpdatedAt)),
         ("$why", s.Why), ("$next", s.NextStep), ("$ekind", s.EventKind), ("$elabel", s.EventLabel), ("$ran", s.RanAt is { } ran ? Db.Stamp(ran) : null),
@@ -580,35 +592,27 @@ public sealed partial class PromptScheduleStore(Workspace.Workspace workspace, s
 
     private SqliteConnection Open()
     {
-        var connection = workspace.Open();
-        try
-        {
-            Db.Execute(connection, CreateTables);
-            foreach (var (table, column, type) in AddedColumns)
-            {
-                var have = Db.Query(connection, r => r.GetString(1), $"PRAGMA table_info({table})");
-                if (!have.Contains(column, StringComparer.OrdinalIgnoreCase))
-                {
-                    Db.Execute(connection, $"ALTER TABLE {table} ADD COLUMN {column} {type}");
-                }
-            }
-
-            Db.Execute(connection, "CREATE UNIQUE INDEX IF NOT EXISTS ux_prompt_runs_once ON prompt_runs (project_key, schedule_id, once_key) WHERE once_key IS NOT NULL");
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
+        // The tables, the added columns and the indexes come from numbered migrations (ADR 0201).
+        return workspace.Open();
     }
 
-    private static PromptSchedule ReadSchedule(SqliteDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4))
+    private static PromptSchedule ReadSchedule(SqliteDataReader r)
+    {
+        var entries = JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [];
+        return ReadBase(r) with
+        {
+            McpServers = [.. entries.Where(e => !e.StartsWith('@'))],
+            WebFetch = entries.Contains(WebFetchEntry, StringComparer.Ordinal),
+            WebSearch = entries.Contains(WebSearchEntry, StringComparer.Ordinal),
+            WebHosts = [.. entries.Where(e => e.StartsWith(WebHostPrefix, StringComparison.Ordinal)).Select(e => e[WebHostPrefix.Length..])],
+        };
+    }
+
+    private static PromptSchedule ReadBase(SqliteDataReader r) => new(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4))
     {
         Date = Db.StringOrNull(r, 5),
         Model = Db.StringOrNull(r, 6),
         TimeLimitMinutes = r.GetInt32(7),
-        McpServers = JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [],
         ExtraWriteFolders = JsonSerializer.Deserialize<string[]>(r.GetString(9)) ?? [],
         Enabled = r.GetInt32(10) != 0,
         ImportedFrom = Db.StringOrNull(r, 11),

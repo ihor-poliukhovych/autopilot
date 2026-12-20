@@ -2,7 +2,7 @@
 
 ## Status
 
-accepted
+accepted (decision 2 is replaced for a fix round that commits nothing by [0239](0239-an-unchanged-fix-round-is-rerun-once-with-the-finding-first.md))
 
 ## Date
 

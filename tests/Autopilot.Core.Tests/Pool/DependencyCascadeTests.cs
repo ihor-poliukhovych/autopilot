@@ -100,6 +100,87 @@ public sealed class DependencyCascadeTests : IDisposable
     }
 
     [Fact]
+    public async Task A_rejected_task_is_parked_for_a_person_with_the_reason_of_its_REJECTED_md()
+    {
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _pool.Add("1");
+        _pool.Add("2");
+        var folder = Path.Combine(_temp, "run-1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "REJECTED.md"),
+            "# Rejected: 1 One\n\nThe reviewer's finding is still open and the fix round did not change the branch, so a person decides.\n\n## Findings\n\n- [x] other\n");
+
+        await RunAsync(id => Result(id, ImplementOutcome.Rejected, "gate said no") with { Location = folder });
+
+        var row = ParkedRow("1");
+        Assert.Equal(ParkCodes.Name(ParkCode.Rejected), row.Code);
+        Assert.StartsWith("The reviewer's finding is still open", row.Reason);
+        Assert.DoesNotContain("Findings", row.Reason);
+        AssertParkedBehind("2", "1");
+    }
+
+    [Fact]
+    public async Task A_dependent_parked_and_unparked_during_the_run_gets_its_waiting_row_again()
+    {
+        // Issue 712: 2 waits for 1 (row "waiting"), 1 fails and 2 is parked (row cleared). A person answers 1, adds it again and
+        // unparks 2: its wait text is the same as before the park, and it still needs a row.
+        _config = new PoolConfig { Unattended = false, Concurrency = 3 };
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("9");
+        var firstRun = true;
+        var rowBack = false;
+
+        await RunAsync(id =>
+        {
+            if (id == "9")
+            {
+                WaitUntil(() => _state.Parked().Any(p => p.WorkItemId == "2"));
+                _state.Unpark("1");
+                _pool.Add("1");
+                // Unpark 2 only once 1 runs again: before that, 1 still counts as rejected in this run, and the pool
+                // may park 2 behind it again before it starts 1 (a race that made this test fail under load, issue 796).
+                WaitUntil(() => { lock (_log) { return _log.Count(l => l == "start 1") == 2; } });
+                _state.Unpark("2");
+                _pool.Add("2");
+                return Result(id, ImplementOutcome.Published);
+            }
+
+            if (firstRun)
+            {
+                firstRun = false;
+                WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("task 1", StringComparison.Ordinal)));
+                return Result(id, ImplementOutcome.Rejected, "gate said no");
+            }
+
+            if (id == "1")
+            {
+                rowBack = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("task 1", StringComparison.Ordinal)));
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowBack);
+    }
+
+    private static bool WaitUntil(Func<bool> condition)
+    {
+        var until = DateTime.UtcNow.AddSeconds(30); // generous: a loaded computer can delay the pool's writes
+        while (!condition())
+        {
+            if (DateTime.UtcNow > until)
+            {
+                return false;
+            }
+
+            Thread.Sleep(20); // pause-allowed: polls a row the running pool writes from another thread
+        }
+
+        return true;
+    }
+
+    [Fact]
     public async Task A_dependency_parked_in_an_earlier_run_does_not_count_as_done()
     {
         _config = new PoolConfig { Unattended = false, Concurrency = 2 };
@@ -125,6 +206,51 @@ public sealed class DependencyCascadeTests : IDisposable
 
         Assert.Equal(["2"], Started);
         Assert.Equal(["2"], result.Done.Select(d => d.WorkItemId));
+        Assert.Empty(_state.Parked());
+    }
+
+    [Fact]
+    public async Task A_root_rejected_in_this_run_and_then_closed_is_done_and_its_dependents_run()
+    {
+        // Issue #723: a person merged the rejected root by hand and closed it; the dependents must not stay parked.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        _pool.Add("1");
+        _pool.Add("4");
+        _pool.Add("2");
+        _pool.Add("3");
+        var release = new TaskCompletionSource();
+        var run = Task.Run(() => RunAsync(id =>
+        {
+            if (id == "4")
+            {
+                release.Task.Wait();
+                return Result(id, ImplementOutcome.Published);
+            }
+
+            return id == "1" ? Result(id, ImplementOutcome.Rejected, "gate said no") : Result(id, ImplementOutcome.Published);
+        }));
+
+        await Wait.UntilAsync(() => _state.Parked().Count(p => ParkCodes.CodeOf(p) == ParkCode.DependencyParked) == 2, "tasks 2 and 3 to be parked behind task 1");
+        // The pool writes the parked row first and takes the task out of the queue after it. Added back before that, the
+        // task was taken out again and never ran (issue 799): wait until the pool is done with both.
+        await Wait.UntilAsync(() => !_pool.List().Any(e => e.WorkItemId is "2" or "3"), "tasks 2 and 3 to leave the queue");
+        AssertParkedBehind("2", "1");
+        AssertParkedBehind("3", "1");
+
+        // The person merged task 1 by hand and closed it; pool unpark puts the dependents back.
+        _tasks.Gone.Add("1");
+        foreach (var id in new[] { "2", "3" })
+        {
+            Assert.True(_state.Unpark(id));
+            _pool.Add(id);
+        }
+
+        release.SetResult();
+        var result = await run;
+
+        Assert.Equal(["2", "3"], result.Done.Select(d => d.WorkItemId).Where(i => i != "4").Order());
+        Assert.Contains("2", Started);
+        Assert.Contains("3", Started);
         Assert.Empty(_state.Parked());
     }
 
@@ -316,6 +442,61 @@ public sealed class DependencyCascadeTests : IDisposable
         public Task<WorkItem?> GetAsync(string id, CancellationToken ct) => Task.FromResult(Items.FirstOrDefault(i => i.Id == id));
 
         public Task RecordTriageAsync(string id, TriageResult result, CancellationToken ct) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_dependent_of_a_published_but_unmerged_task_waits_for_the_merge_and_starts_when_it_is_merged()
+    {
+        // Issue 726: no integration merge (a person merges). Task 2 depends on 1, and 1 is published, not merged.
+        // The slots are cleared when a run ends, so an independent task watches the waiting row while the run is going.
+        _config = new PoolConfig { Unattended = false, Concurrency = 2 };
+        const string Expected = "waits for task 1 (depends-on): it is published and waits to be merged";
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _pool.Add("1");
+        _pool.Add("2");
+        _pool.Add("3");
+        _pool.Add("9");
+        var rowSeen = false;
+
+        var result = await RunAsync(id =>
+        {
+            if (id == "9")
+            {
+                rowSeen = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == Expected));
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowSeen);
+        Assert.DoesNotContain("2", Started);
+        Assert.DoesNotContain("3", Started);
+        Assert.Equal(["1", "9"], result.Done.Select(d => d.WorkItemId).Order(StringComparer.Ordinal));
+        Assert.Empty(_state.Parked());
+        Assert.Equal(["2", "3"], _pool.List().Select(e => e.WorkItemId).Order(StringComparer.Ordinal));
+
+        // A new run (the pool's memory of this run is gone) while task 1 is still unmerged: the repository says so, 2 still waits.
+        _pool.Add("8");
+        rowSeen = false;
+        await RunAsync(id =>
+        {
+            if (id == "8")
+            {
+                rowSeen = WaitUntil(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail == Expected));
+            }
+
+            return Result(id, ImplementOutcome.Published);
+        });
+
+        Assert.True(rowSeen);
+        Assert.DoesNotContain("2", Started);
+
+        // The person merges task 1: the dependents start in the next run.
+        _tasks.UnmergedBranches.Clear();
+        await RunAsync(id => Result(id, ImplementOutcome.Published));
+
+        Assert.Contains("2", Started);
+        Assert.Contains("3", Started);
     }
 
     [Fact]

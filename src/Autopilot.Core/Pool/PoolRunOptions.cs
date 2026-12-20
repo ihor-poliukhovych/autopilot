@@ -41,6 +41,9 @@ public sealed class PoolRunOptions
     /// </summary>
     public string? Release { get; init; }
 
+    /// <summary>What started this run when it was not a person or the schedule, e.g. "auto-start after task 7 was queued" (ADR 0204). Recorded as an <see cref="PoolRunEvent.AutoStart"/> event.</summary>
+    public string? StartedBy { get; init; }
+
     /// <summary>The name of the release a task belongs to (<see cref="Config.ReleaseCatalog.ReleaseOf"/>), or null when it has none. Used with <see cref="Release"/>.</summary>
     public Func<string, CancellationToken, Task<string?>>? ReleaseOf { get; init; }
 
@@ -55,7 +58,7 @@ public sealed class PoolRunOptions
 
     /// <summary>
     /// Where a run records the process groups it started (macOS, Linux), so the next start can end those of a dead run
-    /// (ADR 0187). Setting this or <see cref="ContainmentBackend"/> puts every agent and gate process of the run in a containment.
+    /// (ADR 0190). Setting this or <see cref="ContainmentBackend"/> puts every agent and gate process of the run in a containment.
     /// </summary>
     public string? ContainmentFolder { get; init; }
 
@@ -65,6 +68,9 @@ public sealed class PoolRunOptions
     public PoolStateStore? State { get; init; }
 
     public TaskRunLock? TaskLock { get; init; }
+
+    /// <summary>Where the pool writes the run of each attempt at a task (ADR 0202). Null writes none. Nothing reads it yet.</summary>
+    public Autopilot.Core.Runs.PipelineRunStore? TaskRuns { get; init; }
 
     public TimeProvider Clock { get; init; } = TimeProvider.System;
 
@@ -157,6 +163,25 @@ public sealed class PoolRunOptions
     /// after each merge, so a promotion pull request that was merged is noticed. Null checks nothing; a failure is ignored.
     /// </summary>
     public Func<CancellationToken, Task>? ReleaseCheck { get; init; }
+
+    /// <summary>
+    /// Puts published tasks whose open pull request conflicts with main back in the pool (ADR 0227). Called with the run id
+    /// every <see cref="ConflictCheckInterval"/> while the run is alive. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<string, CancellationToken, Task>? ConflictCheck { get; init; }
+
+    /// <summary>
+    /// Closes queued published tasks whose pull request is merged and takes them out of the pool (task 1159). Gets the task
+    /// ids to look at and whether only tasks with auto-merge on count. Called on the loop turn (auto-merge only, every
+    /// <see cref="MergedCheckInterval"/>) and for a task right before it would start. Null checks nothing; a failure is ignored.
+    /// </summary>
+    public Func<IReadOnlyCollection<string>, bool, CancellationToken, Task<IReadOnlyList<string>>>? MergedCheck { get; init; }
+
+    /// <summary>How often <see cref="MergedCheck"/> looks at the queued auto-merge tasks on the loop turn.</summary>
+    public TimeSpan MergedCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
+
+    /// <summary>How often <see cref="ConflictCheck"/> looks at the pull requests.</summary>
+    public TimeSpan ConflictCheckInterval { get; init; } = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// Fetches the base branch when a run starts. Returns a warning text when it failed (the run goes on, the warning is a

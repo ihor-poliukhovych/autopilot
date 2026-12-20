@@ -82,18 +82,33 @@ public sealed record SyncWriteBackConfig
     /// </summary>
     public SyncWriteBackConfig WithCloseOnMerge(bool closeOnMerge)
     {
-        if (!closeOnMerge || Events.Keys.Any(k => string.Equals(k, SyncEvents.Released, StringComparison.OrdinalIgnoreCase)))
+        var off = string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase);
+        var hasReleased = Events.Keys.Any(k => string.Equals(k, SyncEvents.Released, StringComparison.OrdinalIgnoreCase));
+        var hasPullRequest = Events.Keys.Any(k => string.Equals(k, SyncEvents.PullRequest, StringComparison.OrdinalIgnoreCase));
+        if (!closeOnMerge || (hasReleased && (hasPullRequest || off)))
         {
             return this;
         }
 
-        var legacy = new WriteBackRule { Comment = LegacyReleasedComment, Close = WriteBackCloseReasons.Completed, Source = "github" };
-        var off = string.Equals(Mode, WriteBackModes.Off, StringComparison.OrdinalIgnoreCase);
         var events = off
-            ? new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase) { [SyncEvents.Released] = legacy }
-            : new Dictionary<string, WriteBackRule>(Events, StringComparer.OrdinalIgnoreCase) { [SyncEvents.Released] = legacy };
+            ? new Dictionary<string, WriteBackRule>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, WriteBackRule>(Events, StringComparer.OrdinalIgnoreCase);
+        if (!hasReleased)
+        {
+            events[SyncEvents.Released] = new WriteBackRule { Comment = LegacyReleasedComment, Close = WriteBackCloseReasons.Completed, Source = "github" };
+        }
+
+        // ADR 0213: the reporter also hears when the pull request opens; the comment holds only the link, with no text from the issue.
+        if (!hasPullRequest)
+        {
+            events[SyncEvents.PullRequest] = new WriteBackRule { Comment = PullRequestComment, Source = "github" };
+        }
+
         return this with { Mode = off ? WriteBackModes.On : Mode, Events = events };
     }
+
+    /// <summary>The fixed comment <c>intake.github.closeOnMerge</c> posts on the issue when the task's pull request opens.</summary>
+    public const string PullRequestComment = "Work started: {pullRequest}.";
 
     /// <summary>The mode that decides whether the write of an event is sent: the final comment's own mode when it carries the write, else <see cref="Mode"/>.</summary>
     public string ModeFor(string syncEvent) => Resolve(syncEvent)?.Mode ?? (RulesEnabled ? Mode : WriteBackModes.Off);

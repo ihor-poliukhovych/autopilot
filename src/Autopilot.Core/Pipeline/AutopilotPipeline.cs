@@ -17,6 +17,9 @@ namespace Autopilot.Core.Pipeline;
 /// <summary>Everything the pipeline needs. The CLI builds the real set; tests pass fakes.</summary>
 public sealed record AutopilotPipelineOptions
 {
+    /// <summary>Autopilot mode answers questions: triage is told so (ADR 0207). Null means off.</summary>
+    public Func<bool>? AutopilotMode { get; init; }
+
     /// <summary>Project root; must be the git repository's top-level folder.</summary>
     public required string ProjectRoot { get; init; }
 
@@ -39,6 +42,18 @@ public sealed record AutopilotPipelineOptions
     /// </summary>
     public Action<BaseRedFact?, string>? OnBaseRed { get; init; }
 
+    /// <summary>
+    /// Told after a gate run in which tests passed only on a rerun (ADR 0189): the test names and the task id. The workspace counts
+    /// them per test, keeps one Inbox item per task and files a fix task at the threshold. Null: nobody is told.
+    /// </summary>
+    public Action<IReadOnlyList<string>, string>? OnFlaky { get; init; }
+
+    /// <summary>
+    /// Where assertion changes of existing tests wait for a person and where their approvals are kept (ADR 0203). Null: a changed
+    /// assertion can only be approved in the task text, and a held change is still reported but nothing records the approval.
+    /// </summary>
+    public Gate.AssertionApprovalStore? AssertionApprovals { get; init; }
+
     /// <summary>The gate. Defaults to <see cref="MergeGate.Evaluate"/>.</summary>
     public Func<GateInput, AutopilotConfig, GateDecision> EvaluateGate { get; init; } = MergeGate.Evaluate;
 
@@ -47,6 +62,9 @@ public sealed record AutopilotPipelineOptions
     /// Tests replace it so that no process is started.
     /// </summary>
     public Func<string, string, TimeSpan, CancellationToken, Task<Process.ProcessResult>>? RunSetup { get; init; }
+
+    /// <summary>Runs one <c>commands.regenerate</c> command in the worktree (#659). Null runs the real shell. Tests replace it so that no process is started.</summary>
+    public RegenerateRunner? RunRegenerate { get; init; }
 
     /// <summary>Finds the chosen pipeline definition of a project. Tests replace it to run a custom definition.</summary>
     public Func<AutopilotConfig, PipelineDefinition> ResolvePipeline { get; init; } = PipelineRegistry.Resolve;
@@ -59,6 +77,12 @@ public sealed record AutopilotPipelineOptions
     /// The default (<see cref="FixRoundCap.Default"/>) is what the shipped pipelines used before the cap existed.
     /// </summary>
     public int MaxFixRounds { get; init; } = FixRoundCap.Default;
+
+    /// <summary>
+    /// ADR 0239: a fix round for the reviewer's finding that commits nothing is run once more with the finding first, and a
+    /// reason it gives for changing nothing parks the task as a question. Off ends such a run as ADR 0052 says; the CLI switches it on.
+    /// </summary>
+    public bool RerunUnchangedFix { get; init; }
 
     /// <summary>
     /// The read-only diagnostics MCP server, or null when diagnostics is off. When set, triage and
@@ -123,6 +147,13 @@ public sealed record AutopilotPipelineOptions
     /// plan; the arguments are the command line and the worktree. Null runs it in the shell.
     /// </summary>
     public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunSliceCommand { get; init; }
+
+    /// <summary>
+    /// Runs the build command once in a fresh worktree before the implementer (ADR 0216). Null runs it in the shell, except
+    /// when <see cref="RunSliceCommand"/> replaces the shell: then no pre-implementer build runs, so a test that fakes the
+    /// commands of a run does not see an extra one.
+    /// </summary>
+    public Func<string, string, CancellationToken, Task<SliceCommandResult>>? RunWorktreeBuild { get; init; }
 
     /// <summary>
     /// Runs the build and the tests for the red check after the red-test step. Null runs the configured commands like
@@ -220,8 +251,8 @@ public sealed partial class AutopilotPipeline(AutopilotPipelineOptions options)
     // The images of a tracker item, saved in the run folder of the task whose agents open them.
     // It also marks a UI task (the Spec rule), so the implementer is asked for proof of the change (ADR 0159).
 
-    /// <summary>The paths the tool policy blocks for every run: the always-protected ones and the project's context files.</summary>
-    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(ContextPaths.ProtectedPatterns(_config.Context)).ToList();
+    /// <summary>The paths the tool policy blocks for every run: the always-protected ones, the project's risk paths and its context files (ADR 0208).</summary>
+    internal IReadOnlyList<string> BlockedPaths() => MergeGate.ProtectedPaths.Concat(_config.RiskPaths).Concat(ContextPaths.ProtectedPatterns(_config.Context)).Distinct(StringComparer.Ordinal).ToList();
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyList<string>> _labels = new(StringComparer.Ordinal);
 

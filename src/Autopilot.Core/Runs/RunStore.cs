@@ -151,45 +151,8 @@ public sealed class RunStore(Workspace.Workspace workspace, string projectKey)
         return Get(Convert.ToInt64(last.ExecuteScalar()))!;
     }
 
-    private SqliteConnection Open()
-    {
-        var connection = workspace.Open();
-        try
-        {
-            EnsureColumns(connection);
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
-
-    // These columns came after the table (#495, task 1068): added in place, with no numbered migration, so an older binary (it names
-    // its columns) still opens the workspace, as the agent_runs columns do (D-030).
-    private static void EnsureColumns(SqliteConnection connection)
-    {
-        foreach (var column in new[] { "pull_request", "gated_head", "decision_source" })
-        {
-            using (var info = Db.Command(connection, $"SELECT COUNT(*) FROM pragma_table_info('runs') WHERE name = '{column}'"))
-            {
-                if (Convert.ToInt64(info.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture) > 0)
-                {
-                    continue;
-                }
-            }
-
-            try
-            {
-                Db.Execute(connection, $"ALTER TABLE runs ADD COLUMN {column} TEXT NULL");
-            }
-            catch (SqliteException)
-            {
-                // Another process added it first.
-            }
-        }
-    }
+    // The columns pull_request, gated_head and decision_source (#495, task 1068) are added by a numbered migration (ADR 0201).
+    private SqliteConnection Open() => workspace.Open();
 
     /// <summary>The draft pull request a published run made: its location when that is a web address; a local bundle folder is none.</summary>
     public static string? PullRequestOf(ImplementResult result) =>

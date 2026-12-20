@@ -223,8 +223,14 @@ public sealed class PoolSelfUpdaterTests : IDisposable
         _store.SetEnabled(true);
         _host.MigrationOfNew = 27;
         _host.NewHealthy = false;
+        var dbPath = Path.Combine(_store.WorkspaceRoot, Workspace.Workspace.DatabaseFileName);
+        var backup = Workspace.Workspace.BackupPath(dbPath, 26, 27);
+        Directory.CreateDirectory(_store.WorkspaceRoot);
+        File.WriteAllText(backup, "x");
         var outcome = await Updater().RunAsync(false, default);
         Assert.Equal(SelfUpdateResult.MigrationBlocked, outcome.Result);
+        Assert.Contains(backup, outcome.Message, StringComparison.Ordinal);
+        Assert.Contains(backup, _store.Alert, StringComparison.Ordinal);
         Assert.DoesNotContain("start-pool app-7c5798e", _host.Events);
         Assert.DoesNotContain("resume", _host.Events);
         Assert.Contains("migration", _store.Alert, StringComparison.Ordinal);
@@ -276,5 +282,105 @@ public sealed class PoolSelfUpdaterTests : IDisposable
         var log = File.ReadAllText(_store.LogPath);
         Assert.Contains("Self-update 7c5798e -> " + NewSha, log, StringComparison.Ordinal);
         Assert.Contains("Switched to " + NewSha, log, StringComparison.Ordinal);
+    }
+
+    // ---------- the package feed (the default source, ADR 0196) ----------
+
+    private PoolSelfUpdater FeedUpdater(string running) => new(_host, _store, new SelfUpdateOptions
+    {
+        CurrentFolder = _current,
+        CurrentSha = running,
+        Source = UpdateSource.Feed,
+        Now = () => _clock,
+        Delay = (span, _) => { _clock += span; return Task.CompletedTask; },
+    });
+
+    [Theory]
+    [InlineData("1.0.0", "1.0.0")]
+    [InlineData("1.0.0", "2.0.0")]
+    [InlineData("1.1.0", "1.2.0-main.9")]
+    public async Task A_feed_build_is_up_to_date_when_the_newest_release_is_not_newer(string release, string running)
+    {
+        _store.SetEnabled(true);
+        _host.Remote = release;
+
+        Assert.Equal(SelfUpdateResult.UpToDate, (await FeedUpdater(running).RunAsync(false, default)).Result);
+        Assert.Empty(_host.Events);
+    }
+
+    [Fact]
+    public async Task A_newer_release_is_built_into_app_version_next_to_the_running_build_and_named_in_full()
+    {
+        _store.SetEnabled(true);
+        _host.Remote = "10.10.100";
+        var folder = Path.Combine(_temp, "apps", "app-10.10.100");
+
+        var outcome = await FeedUpdater("1.0.0").RunAsync(false, default);
+
+        Assert.Equal(SelfUpdateResult.Switched, outcome.Result);
+        Assert.Equal("The pool now runs 10.10.100.", outcome.Message);
+        Assert.Equal("publish " + folder, _host.Events[0]);
+        Assert.Contains("Self-update 1.0.0 -> 10.10.100", File.ReadAllText(_store.LogPath), StringComparison.Ordinal);
+    }
+
+    private sealed class Versions(string json) : HttpMessageHandler
+    {
+        public List<string> Requests { get; } = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.RequestUri!.ToString());
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) });
+        }
+    }
+
+    private sealed class Installer(int exitCode) : IUpdateRunner
+    {
+        public List<string[]> Calls { get; } = [];
+
+        public Task<RunOutcome> RunAsync(string file, IReadOnlyList<string> arguments, string workingDirectory, CancellationToken ct)
+        {
+            Calls.Add([file, .. arguments]);
+            return Task.FromResult(new RunOutcome(exitCode, "installing"));
+        }
+    }
+
+    [Fact]
+    public async Task The_feed_host_reads_the_newest_release_installs_it_into_its_folder_and_asks_neither_git_nor_ci()
+    {
+        var versions = new Versions("{\"versions\":[\"1.0.0\",\"1.2.0\",\"1.3.0-main.4\"]}");
+        var runner = new Installer(0);
+        var feed = new FeedSelfUpdateHost(_host, new PackageFeed(new HttpClient(versions), new PackageFeedOptions { VersionsUrl = "https://feed.test/v.json" }), runner, _temp);
+        var folder = Path.Combine(_temp, "apps", "app-1.2.0");
+        var log = new List<string>();
+
+        Assert.Equal("1.2.0", await feed.FetchRemoteHeadAsync(default));
+        Assert.Equal(CiState.Green, await feed.CiStateAsync("1.2.0", default));
+        Assert.True(await feed.MigrationVersionAsync("1.2.0", default) > feed.CurrentMigrationVersion); // unknown beforehand: no way back
+        Assert.True(await feed.PublishAsync("1.2.0", folder, log.Add, default));
+
+        Assert.Equal(["https://feed.test/v.json"], versions.Requests);
+        Assert.Equal(["dotnet", "tool", "install", "Autopilot", "--tool-path", folder, "--version", "1.2.0", "--add-source", PackageFeedOptions.SourceUrl], Assert.Single(runner.Calls));
+        Assert.Equal(["installing"], log);
+        Assert.Empty(_host.Events);
+    }
+
+    [Fact]
+    public async Task A_failed_install_of_the_release_is_a_failed_build()
+    {
+        var feed = new FeedSelfUpdateHost(_host, new PackageFeed(new HttpClient(new Versions("{}"))), new Installer(1), _temp);
+
+        Assert.False(await feed.PublishAsync("1.2.0", Path.Combine(_temp, "apps", "app-1.2.0"), _ => { }, default));
+    }
+
+    [Fact]
+    public async Task The_other_steps_of_the_feed_host_are_those_of_the_inner_host()
+    {
+        var feed = new FeedSelfUpdateHost(_host, new PackageFeed(new HttpClient(new Versions("{}"))), new Installer(0), _temp);
+
+        await feed.StopPoolsAsync(_ => { }, default);
+        await feed.RepointSchedulesAsync(Path.Combine(_current, Exe), _ => { }, default);
+
+        Assert.Equal(["stop-pools", "repoint app-7c5798e"], _host.Events);
     }
 }

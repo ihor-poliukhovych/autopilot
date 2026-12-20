@@ -13,31 +13,48 @@ namespace Autopilot.Cli.Commands;
 /// <summary><c>triage [id]</c>, <c>implement &lt;id&gt;</c> and <c>run [--limit N]</c>.</summary>
 public static class PipelineCommands
 {
+    /// <summary>The one value of <c>triage --record</c>.</summary>
+    internal const string RecordLocal = "local";
+
     public static Command CreateTriage(ProjectOptions projectOption, CliContext context)
     {
         var id = new Argument<string?>("id") { Description = "One work item id. Default: every open item.", Arity = ArgumentArity.ZeroOrOne };
         var source = SourceOption();
         var job = new Option<string?>("--job") { Description = "Used by the web UI: the job this process reports to.", Hidden = true };
+        var record = new Option<string?>("--record") { Description = "Only 'local': triage again with the local answer and store the result in Autopilot only. No tag, comment or event is written to the tracker for this run; the setting recordTriage does not change." };
+        record.AcceptOnlyFromAmong(RecordLocal);
         var flags = new ModelFlags();
-        var command = new Command("triage", "Sort work items into agent-ready and needs-human.") { id, source, job };
+        var command = new Command("triage", "Sort work items into agent-ready and needs-human.") { id, source, job, record };
         flags.AddTo(command);
         command.SetAction(async (parse, ct) =>
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
+            var triageId = parse.GetValue(id) is { } given ? ResolveItemId(target, given, parse.GetValue(source)) : null;
             if (parse.GetValue(job) is { } jobId)
             {
-                return await TriageAsJobAsync(target, parse.GetValue(id), jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
+                return await TriageAsJobAsync(target, triageId, jobId, parse.GetValue(source), ctx, ct, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal)).ConfigureAwait(false);
             }
 
-            return await WithPipelineAsync(target, parse.GetValue(source), ctx, ct, async pipeline =>
-            {
-                var results = await pipeline.TriageAsync(parse.GetValue(id), ct).ConfigureAwait(false);
-                await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
-                return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
-            }, onIntegrationBranch: true).ConfigureAwait(false);
+            return await TriageInProcessAsync(target, triageId, string.Equals(parse.GetValue(record), RecordLocal, StringComparison.Ordinal), parse.GetValue(source), ctx, ct).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>Triages one item (or all) in this process. <paramref name="local"/> writes nothing to the tracker (ADR 0184).</summary>
+    internal static async Task<int> TriageInProcessAsync(ProjectTarget target, string? itemId, bool local, string? source, CliContext ctx, CancellationToken ct)
+    {
+        if (local)
+        {
+            await ctx.Out.WriteLineAsync("--record local: the result is stored in Autopilot only; nothing is written to the tracker.").ConfigureAwait(false);
+        }
+
+        return await WithPipelineAsync(target, source, ctx, ct, async pipeline =>
+        {
+            var results = await pipeline.TriageAsync(itemId, ct).ConfigureAwait(false);
+            await PrintTriageAsync(ctx.Out, results).ConfigureAwait(false);
+            return results.Any(r => !r.Succeeded) ? ExitCodes.Failure : ExitCodes.Ok;
+        }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -57,7 +74,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var itemId = parse.GetRequiredValue(id);
+            var itemId = ResolveItemId(target, parse.GetRequiredValue(id), parse.GetValue(source));
             if (parse.GetValue(job) is { } jobId)
             {
                 return await InvestigateAsJobAsync(target, itemId, jobId, parse.GetValue(source), ctx, ct).ConfigureAwait(false);
@@ -127,7 +144,7 @@ public static class PipelineCommands
     /// Runs the triage the web UI started: the job row says running, then succeeded or failed with the error
     /// text, so the page that started it can show what happened.
     /// </summary>
-    private static async Task<int> TriageAsJobAsync(ProjectTarget target, string? itemId, string jobId, string? source, CliContext context, CancellationToken ct)
+    private static async Task<int> TriageAsJobAsync(ProjectTarget target, string? itemId, string jobId, string? source, CliContext context, CancellationToken ct, bool local = false)
     {
         var (project, workspace) = target.RequireRegistered();
         var jobs = new JobService(workspace, project.Key, context.IsProcessAlive);
@@ -160,7 +177,7 @@ public static class PipelineCommands
 
                 jobs.Finish(jobId, errors.Count == 0 ? JobStatus.Succeeded : JobStatus.Failed, errors.Count == 0 ? "Triage done." : string.Join(' ', errors));
                 return errors.Count == 0 ? ExitCodes.Ok : ExitCodes.Failure;
-            }, onIntegrationBranch: true).ConfigureAwait(false);
+            }, onIntegrationBranch: true, wrapItems: local ? new Func<IWorkItemSource, IWorkItemSource>(items => new Autopilot.Core.Tasks.LocalTriageRecordingSource(items)) : null).ConfigureAwait(false);
 
             // Finish does nothing for a job that already ended, so this only marks a triage that never got that far.
             jobs.Finish(jobId, JobStatus.Failed, "The triage could not start; see the log.");
@@ -229,7 +246,7 @@ public static class PipelineCommands
         {
             var ctx = flags.Apply(parse, context);
             var target = projectOption.Resolve(parse);
-            var itemId = parse.GetRequiredValue(id);
+            var itemId = ResolveItemId(target, parse.GetRequiredValue(id), parse.GetValue(source));
             var rework = ReadReworkFile(parse.GetValue(reworkFile));
             if (parse.GetValue(detach))
             {
@@ -249,6 +266,32 @@ public static class PipelineCommands
             }, releaseOfItem: itemId, noPublish: parse.GetValue(noPublish), announceDraft: true).ConfigureAwait(false);
         });
         return command;
+    }
+
+    /// <summary>
+    /// The work item id the pipeline takes for the id a person typed. On a tracker project the id is a tracker id (kept as
+    /// it is when a local copy has it) or an Autopilot task number, which becomes the tracker id the copy stores. A local
+    /// project, or a run with <c>--source local</c> (which reads tasks by number), passes the id through unchanged.
+    /// </summary>
+    public static string ResolveItemId(ProjectTarget target, string given, string? source = null)
+    {
+        if (string.Equals(source, ProjectServices.LocalSource, StringComparison.OrdinalIgnoreCase) || target.Project is not { } project || target.Workspace is not { } workspace || project.TaskSource == Autopilot.Core.Workspace.ProjectRegistry.LocalSource)
+        {
+            return given;
+        }
+
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, project.Key);
+        if (tasks.FindByExternalId(given) is not null)
+        {
+            return given;
+        }
+
+        if (Autopilot.Core.Tasks.LocalTaskService.TryParseNumber(given, out var number) && tasks.Get(number) is { } task)
+        {
+            return task.ExternalId ?? throw new UsageException($"Task {number} in project {project.Key} has no tracker id, so it cannot be used here. Give the tracker id of the item.");
+        }
+
+        throw new UsageException($"Work item {given} was not found in project {project.Key}. Give a tracker id or an Autopilot task number.");
     }
 
     /// <summary>The instruction text of --rework-file; null without the option. A missing or empty file is a usage error.</summary>
@@ -507,7 +550,7 @@ public static class PipelineCommands
         return item is null ? null : TaskBaseBranch.ReleaseBranchOf(config.Releases, target.RepoRoot, item.Labels, item.Iteration);
     }
 
-    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null, bool noPublish = false, bool announceDraft = false, bool buildsOnBaseBranch = false)
+    internal static async Task<int> WithPipelineAsync(ProjectTarget target, string? source, CliContext context, CancellationToken ct, Func<AutopilotPipeline, Task<int>> body, bool onIntegrationBranch = false, string? releaseOfItem = null, bool noPublish = false, bool announceDraft = false, bool buildsOnBaseBranch = false, Func<IWorkItemSource, IWorkItemSource>? wrapItems = null)
     {
         AutopilotPipeline pipeline;
         try
@@ -523,7 +566,7 @@ public static class PipelineCommands
             var releaseBranch = releaseOfItem is null ? null : await ReleaseBranchOfAsync(target, releaseOfItem, ct).ConfigureAwait(false);
             pipeline = await ProjectServices.CreatePipelineAsync(target.RepoRoot, context, ct, source, target.DataFolder, target.LocalTasks,
                 c => releaseBranch is not null ? c with { BaseBranch = releaseBranch } : integrationBranch is not null && c.Pool.Integration.Enabled ? c with { BaseBranch = integrationBranch } : c,
-                TriageLockFor(target, context), noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
+                TriageLockFor(target, context), wrapItems: wrapItems, noPublish: noPublish, announceDraft: announceDraft, readTaskRelease: !buildsOnBaseBranch).ConfigureAwait(false);
         }
         catch (ProjectSetupException ex)
         {

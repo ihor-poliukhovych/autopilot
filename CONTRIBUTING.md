@@ -40,10 +40,10 @@ git push . HEAD:<branch>
 
 A change that alters the architecture, a public setting contract, a security rule or an integration needs an
 ADR in the same pull request. Copy [docs/adr/template.md](docs/adr/template.md), get the number from `autopilot adr next --project <key>` (for a `D-` entry in
-`DECISIONS.md`: `--kind decision`; never guess one) and add
-the record to the index in [docs/adr/README.md](docs/adr/README.md). An ADR is never edited after it is accepted,
+`DECISIONS.md`: `--kind decision`; never guess one). Do not add a row to a list in
+[docs/adr/README.md](docs/adr/README.md): it has none (ADR 0234). An ADR is never edited after it is accepted,
 except its status; to change a decision, write a new ADR that supersedes it. In the pool, two tasks can pick the
-same number; the pool then gives the later record the next free number itself (ADR 0053). Outside the pool, take
+same number; the pool then gives the later record the next free number itself, after a merge (ADR 0053) and when the draft is published (ADR 0199). Outside the pool, take
 a new number when the base branch got yours first.
 
 ## Commit format
@@ -93,8 +93,54 @@ git config commit.template .gitmessage
 
 ## Release checklist
 
-Before a release is tagged, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
+Every push to `main` publishes the next patch version to NuGet.org (ADR 0205; add `[skip release]` to a commit message to
+skip it), and a minor or major version is a tag `vX.Y.0` pushed by hand. Before such a tag is pushed, a person runs `autopilot eval` and commits the report as `docs/eval-results/<version>.md`
 (steps and why: [docs/EVALS.md](docs/EVALS.md), "Release checklist: results file"). Agents never run it: it is paid.
+
+Which number goes up (ADR 0205, "when to bump"):
+
+- Major: updating asks something of the user (a command, flag, setting or route removed or renamed without a working
+  fallback, a workspace or settings format without an automatic migration, a default that changes how an existing
+  project behaves). Mark it `!` and `BREAKING CHANGE:`.
+- Minor: a set of new user-visible abilities (`feat` commits that add a command, page, pipeline step or integration).
+  Proposed with the list of `feat` commits since the last minor, tagged after the owner's yes and the eval report.
+- Patch: everything else, published by the push to `main`.
+
+Users keep their own workspaces and may skip versions, so every release opens a workspace of any earlier release
+(details in ADR 0205):
+
+- Workspace database migrations are automatic and forward only; a released migration is never edited or removed.
+- Additive migrations may ship in a patch. A destructive one goes in two steps: add the new shape and read both, remove
+  the old one in a later minor at the earliest; dropping data a user may need is a major.
+- A new setting is optional with a default; a renamed one keeps reading the old name for at least one minor.
+- Each migration has a test that migrates a database of the previous released version.
+- Testing rule: never assert the current migration or schema number as a literal (`Assert.Equal(44, Ws.LatestVersion)`).
+  Compare with `LatestVersion` or the highest migration in the list; a lower bound (`>=`) is fine. A new migration then
+  changes no existing assertion.
+
+## Flaky tests
+
+A test that fails on a loaded computer and passes alone is a bug of the test, or a race in the product. Do not raise a
+timeout, add a retry or add a delay: wait for the state the test checks. Patterns found and fixed in earlier work
+(`docs/knowledge/testing/why-tests-were-unstable.md`; the run counts of task 1153 are in
+`docs/knowledge/testing/flaky-candidates-1153.md`):
+
+- **Fixed delay or a fixed number of wait turns as a sync point.** Poll for the condition itself, with a generous
+  limit that is only a safety net.
+- **Elapsed-time or wall-clock limits** (page load, regex, stream read). Assert the result, not how long it took.
+- **Shared process state:** `PATH`, the current directory and environment variables. Give the child process its own
+  environment, never change the test process's.
+- **Shared folders, ports and files.** Use a fresh temp folder and port 0 per test.
+- **Open SQLite files.** Clear the connection pool (`SqliteConnection.ClearAllPools()`) before deleting a database.
+- **Background threads.** Wait for the thread's last effect (an event, a stored row) before asserting, never for
+  "enough time".
+- **A fake that tells tasks apart by a substring of the prompt.** Use an id the task owns (a `Paths:` line).
+- **Culture and time zone.** Pass `CultureInfo.InvariantCulture` and UTC explicitly.
+- **File time stamps.** `copy` keeps the old time; write the file fresh when a test compares times.
+
+Find out whether a test is flaky before changing it: build, then run the class many times with three runs at once,
+`node tests/tools/repeat-test.js <test project folder> <class or test name> 20 3` (it uses `dotnet test --no-build`).
+Show a test stable with 20 or more green runs and a fix with 30.
 
 ## Nightly tests
 

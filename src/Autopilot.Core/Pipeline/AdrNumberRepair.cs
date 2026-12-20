@@ -86,8 +86,15 @@ public static partial class AdrNumberRepair
             return [];
         }
 
-        // The files that differ from the other side are the only ones that can hold a line of the task.
-        var changed = (await OutputAsync(worktree, ["-c", "core.quotepath=false", "diff", "--name-only", other, "HEAD"], ct).ConfigureAwait(false) ?? string.Empty)
+        await ApplyAsync(git, worktree, folder, moves, other, ct).ConfigureAwait(false);
+        return moves.Select(m => new AdrRenumbering($"{folder}/{m.OldName}", $"{folder}/{m.NewName}", m.OldNumber, m.NewNumber)).ToList();
+    }
+
+    // Moves the records, rewrites what refers to them on the lines the task added (lines that <lineBase> does not have) and commits.
+    private static async Task ApplyAsync(GitClient git, string worktree, string folder, IReadOnlyList<Move> moves, string lineBase, CancellationToken ct)
+    {
+        // The files that differ from the line base are the only ones that can hold a line of the task.
+        var changed = (await OutputAsync(worktree, ["-c", "core.quotepath=false", "diff", "--name-only", lineBase, "HEAD"], ct).ConfigureAwait(false) ?? string.Empty)
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .ToHashSet(StringComparer.Ordinal);
 
@@ -105,7 +112,7 @@ public static partial class AdrNumberRepair
         foreach (var path in changed.Order(StringComparer.Ordinal))
         {
             var moved = moves.FirstOrDefault(m => path == $"{folder}/{m.NewName}");
-            var theirs = moved is null ? await LinesAtAsync(worktree, other, path, ct).ConfigureAwait(false) : [];
+            var theirs = moved is null ? await LinesAtAsync(worktree, lineBase, path, ct).ConfigureAwait(false) : [];
             if (Rewrite(Path.Combine(worktree, path), moves, moved, theirs) && moved is null)
             {
                 touched.Add(path);
@@ -116,8 +123,6 @@ public static partial class AdrNumberRepair
         var message = "docs(adr): renumber " + string.Join(", ", moves.Select(m => $"{m.OldNumber} to {m.NewNumber}"));
         await CheckedAsync(worktree,
             ["-c", "user.name=" + git.Identity.Name, "-c", "user.email=" + git.Identity.Email, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-edit", "-m", message], ct).ConfigureAwait(false);
-
-        return moves.Select(m => new AdrRenumbering($"{folder}/{m.OldName}", $"{folder}/{m.NewName}", m.OldNumber, m.NewNumber)).ToList();
     }
 
     private sealed record Move(string OldName, string NewName, string OldNumber, string NewNumber, bool NumberWasFree);

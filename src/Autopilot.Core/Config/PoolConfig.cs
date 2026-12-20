@@ -18,6 +18,12 @@ public sealed record PoolConfig
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Effort { get; init; }
 
+    /// <summary>
+    /// pool.autoStart (default true): in Autopilot mode a task that is put into the pool starts a pool run when none is going and the
+    /// pool is not paused (ADR 0204). The run is unattended, under the project's schedule: its limit and stop time.
+    /// </summary>
+    public bool AutoStart { get; init; } = true;
+
     public PoolMasterConfig Master { get; init; } = new();
 
     public PoolFailureConfig OnFailure { get; init; } = new();
@@ -169,7 +175,21 @@ public sealed record PoolMasterConfig
     public bool AnswerHumanQuestions { get; init; }
 
     /// <summary>Categories that stay with a person even when <see cref="AnswerHumanQuestions"/> is on.</summary>
-    public IReadOnlyList<string> StayHuman { get; init; } = [.. PoolCategories.DefaultStayHuman];
+    /// <remarks>
+    /// Reading an unset list gives every category; <see cref="StayHumanIsSet"/> tells whether the project wrote one. In
+    /// Autopilot mode an unset list is secrets and paid (ADR 0214): use <see cref="PoolCategories.EffectiveStayHuman"/>.
+    /// </remarks>
+    public IReadOnlyList<string> StayHuman
+    {
+        get => _stayHuman ?? PoolCategories.DefaultStayHuman;
+        init => _stayHuman = value;
+    }
+
+    private readonly IReadOnlyList<string>? _stayHuman;
+
+    /// <summary>True when the project's file names its own <c>stayHuman</c> list.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool StayHumanIsSet => _stayHuman is not null;
 }
 
 public sealed record PoolFailureConfig
@@ -178,6 +198,7 @@ public sealed record PoolFailureConfig
     public int Retries { get; init; } = 1;
 
     /// <summary>What happens after the last retry. Only "park" exists.</summary>
+    [PlannedSetting("Only \"park\" exists and it is only checked when the file is read.")]
     public string Then { get; init; } = PoolFailureActions.Park;
 
     /// <summary>How long the pool stays paused after an infrastructure failure, in minutes.</summary>
@@ -285,6 +306,7 @@ public sealed record IntegrationConfig
     public string? BaseBranch { get; init; }
 
     /// <summary>How the final PR is opened. Only "draft" exists: a person marks it ready and merges it.</summary>
+    [PlannedSetting("Only \"draft\" exists and it is only checked when the file is read.")]
     public string FinalPr { get; init; } = "draft";
 
     /// <summary>
@@ -320,5 +342,22 @@ public static class PoolCategories
     public static IReadOnlyList<string> All { get; } = [Secrets, StoredData, Contracts, Paid, Settings, Rules];
 
     /// <summary>Categories a person keeps in Autopilot mode unless the project says otherwise.</summary>
-    public static IReadOnlyList<string> DefaultStayHuman { get; } = [Secrets, Paid];
+    public static IReadOnlyList<string> DefaultStayHuman { get; } = [.. All];
+
+    /// <summary>What stays with a person in Autopilot mode when the project sets no list (ADR 0214).</summary>
+    public static IReadOnlyList<string> AutopilotStayHuman { get; } = [Secrets, Paid];
+
+    /// <summary>
+    /// The one place that decides which categories stay with a person: the project's own list when it has one, else
+    /// secrets and paid in Autopilot mode, else every category.
+    /// </summary>
+    public static IReadOnlyList<string> EffectiveStayHuman(PoolMasterConfig master, bool autopilotMode)
+    {
+        ArgumentNullException.ThrowIfNull(master);
+        return master.StayHumanIsSet ? master.StayHuman : autopilotMode ? AutopilotStayHuman : DefaultStayHuman;
+    }
+
+    /// <summary>True when the list keeps a category with a person beyond secrets and paid.</summary>
+    public static bool CoversMoreThanAutopilotDefault(IEnumerable<string> stayHuman) =>
+        stayHuman.Any(c => !AutopilotStayHuman.Contains(c, StringComparer.OrdinalIgnoreCase));
 }

@@ -27,7 +27,7 @@ public sealed record SignalDismissBody(string? Kind, string? Head = null);
 public sealed record MasterReviewBody(string? Id);
 
 /// <summary>An answer; <paramref name="Option"/> is the 1-based number of the option it picks, so the server can apply that option's action.</summary>
-public sealed record AnswerBody(string? Text, int? Option = null);
+public sealed record AnswerBody(string? Text, int? Option = null, bool? PostToTracker = null);
 
 public sealed record IdBody(string? Id);
 
@@ -205,6 +205,7 @@ internal static class Endpoints
             return ProjectChecklist.Build(p.Get(key), ops.IsAvailable);
         });
         project.MapGet("/setup", (string key, ProjectScopes p, SetupService s) => s.Load(p.Get(key)));
+        project.MapGet("/planned-settings", () => Autopilot.Core.Config.PlannedSettings.Paths);
         project.MapPut("/setup", (string key, ProjectDraft draft, ProjectScopes p, SetupService s) => s.Save(p.Get(key), draft with { Key = key }));
         // The servers of the project's .mcp.json for the "MCP servers" section, and the listed ones it does not have (ADR 0174).
         project.MapGet("/mcp-servers", (string key, ProjectScopes p) => McpServersView.Build(p.Get(key)));
@@ -221,18 +222,26 @@ internal static class Endpoints
         project.MapPost("/tasks/close-merged", async (string key, ProjectScopes p, MergedTaskOperations m, CancellationToken ct) => new { closed = await m.CloseAsync(p.Get(key), ct).ConfigureAwait(false) });
         project.MapGet("/tasks/{number:int}/models", (string key, int number, ProjectScopes p, ModelOperations m) => m.ForTask(p.Get(key), number));
         project.MapPut("/tasks/{number:int}/models", (string key, int number, ModelChangeBody b, ProjectScopes p, ModelOperations m) => m.SaveTask(p.Get(key), number, b));
-        project.MapGet("/insights", async (string key, ProjectScopes p, CancellationToken ct, string? release) =>
+        project.MapGet("/insights", async (string key, ProjectScopes p, CancellationToken ct, string? release, string? weeks) =>
         {
             var scope = p.Get(key);
             var inRelease = await QualityInsights.InReleaseAsync(scope, release, ct).ConfigureAwait(false);
             var steps = scope.AgentRuns.All().Where(r => inRelease?.Invoke(r.TaskId) ?? true);
-            return Autopilot.Core.Runs.UsageInsights.Build(steps) with { Quality = QualityInsights.For(scope, DateTimeOffset.UtcNow, inRelease) };
+            var now = DateTimeOffset.UtcNow;
+            var shown = int.TryParse(weeks, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) && n is 4 or 8 or 12 ? n : 4;
+            return Autopilot.Core.Runs.UsageInsights.Build(steps) with
+            {
+                Quality = QualityInsights.For(scope, now, inRelease),
+                Funnel = await QualityInsights.FunnelForAsync(scope, now, shown, inRelease, ct).ConfigureAwait(false),
+            };
         });
         project.MapGet("/notifications", (string key, ProjectScopes p, NotificationOperations n) => n.Get(p.Get(key)));
         project.MapPut("/notifications", (string key, WebhookChangeBody b, ProjectScopes p, NotificationOperations n) => n.Save(p.Get(key), b));
         project.MapGet("/intake-github", (string key, ProjectScopes p, IntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-github", (string key, IntakeChangeBody b, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-github/check", (string key, ProjectScopes p, IntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
+        project.MapGet("/publisher/status", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.StatusAsync(p.Get(key), ct));
+        project.MapPost("/publisher/github-check", (string key, ProjectScopes p, GitHubPublisherOperations o, CancellationToken ct) => o.CheckAsync(p.Get(key), ct));
         project.MapGet("/intake-ado", (string key, ProjectScopes p, AdoIntakeOperations i) => i.Get(p.Get(key)));
         project.MapPut("/intake-ado", (string key, AdoIntakeChangeBody b, ProjectScopes p, AdoIntakeOperations i, CancellationToken ct) => i.SaveAsync(p.Get(key), b, ct));
         project.MapPost("/intake-ado/check", (string key, ProjectScopes p, AdoIntakeOperations i, CancellationToken ct) => i.CheckNowAsync(p.Get(key), ct));
@@ -316,8 +325,10 @@ internal static class Endpoints
         tasks.MapGet("/{id}/steps", async (string key, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
         {
             var scope = p.Get(key);
-            var slot = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).Slots()
-                .FirstOrDefault(s => s.WorkItemId == id && s.State == "running");
+            var poolState = new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key);
+            // A running slot a dead pool left behind is not running (#575, ADR 0202).
+            var slot = TaskOperations.PoolAlive(scope, poolState)
+                ? poolState.Slots().FirstOrDefault(s => s.WorkItemId == id && s.State == "running") : null;
             var runsLog = Autopilot.Core.Local.ProjectPaths.IsValidId(id)
                 ? Path.Combine(Autopilot.Core.Local.ProjectPaths.RunFolder(scope.Project.RepositoryFolder, id, scope.DataFolder), "runs.jsonl")
                 : null;
@@ -350,19 +361,25 @@ internal static class Endpoints
             var detail = scope.Project.TaskSource == ProjectRegistry.LocalSource && int.TryParse(id, out var number)
                 ? (scope.LocalTasks ?? new Autopilot.Core.Tasks.LocalTaskService(scope.Workspace, scope.Project.Key)).Show(number) : null;
             var deployed = detail is not null && detail.Task.Labels.Any(l => l.StartsWith(Autopilot.Core.Tasks.DeployedCheck.LabelPrefix, StringComparison.OrdinalIgnoreCase)) ? detail : null;
+            var taskRun = TaskOperations.RunViews(scope, [id]).GetValueOrDefault(id);
             var steps = PipelineRunView.For(scope.AgentRuns, id, slot, runsLog, runFolder,
                 new Autopilot.Core.Pool.PoolStateStore(scope.Workspace, scope.Project.Key).CurrentPause(),
                 PipelineShape.Of(scope.Settings.Read().Config).ForTask(scope.AgentRuns.ForTask(id).Select(r => r.Role)),
                 new Autopilot.Core.Pool.PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
                 scope.AgentRuns.ForTask(id).Any(r => r.Role == Autopilot.Core.Runs.AgentRunRoles.Spec && !r.Skipped),
                 deployed?.Task.Labels, deployed?.History,
-                card?.Dots.FirstOrDefault(d => d.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify)?.State == DotState.Current) with
+                card?.Dots.FirstOrDefault(d => d.Id == Autopilot.Core.Pipeline.PipelineDisplaySteps.Verify)?.State == DotState.Current, taskRun) with
             {
                 Questions = TaskQuestions.For(scope, id),
                 Regressions = new Autopilot.Core.Runs.RegressionStore(scope.Workspace, scope.Project.Key).CountFor(id),
             };
             steps = steps with { Stages = PipelineLiveSteps.WithDraftPullRequest(steps.Stages, lastRun?.PullRequest, draftStatus, scope.Settings.Read().Config.Publisher.Draft) };
-            steps = card is null ? steps : steps with { Stages = PipelineSteps.WithDots(steps.Stages, card.Dots) };
+            if (lastRun is { Branch: { Length: > 0 } draftBranch } && Autopilot.Core.PullRequests.DraftPublishing.IsLocalDraft(lastRun))
+            {
+                steps = steps with { Stages = PipelineLiveSteps.WithLocalDraft(steps.Stages, draftBranch) };
+            }
+
+            steps = card is null ? steps : steps with { Stages = PipelineSteps.WithStoppedDots(PipelineSteps.WithDots(steps.Stages, card.Dots), card.Dots) };
             return steps with { Stages = t.WithVerifyFailures(scope, id, steps.Stages) };
         });
         tasks.MapPost("/{id}/check-again", async (string key, string id, VerifyBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -380,7 +397,7 @@ internal static class Endpoints
             return t.DetailAsync(p.Get(key), number, ct);
         });
         tasks.MapPost("/{number:int}/answer-and-continue", (string key, int number, AnswerBody b, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
-            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option));
+            t.AnswerAndContinueAsync(p.Get(key), number, b.Text ?? string.Empty, ct, b.Option, b.PostToTracker == true));
         project.MapGet("/needs-human", (string key, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.NeedsHumanAsync(p.Get(key), ct));
 
         project.MapGet("/inbox", (string key, string? release, ProjectScopes p, TaskOperations t, CancellationToken ct) =>
@@ -411,6 +428,7 @@ internal static class Endpoints
         // #857: a schedule, sync, report or self-update item can be dismissed, and the dismiss undone.
         project.MapPost("/inbox/{kind}/{id}/dismiss", (string key, string kind, string id, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.DismissInboxItemAsync(p.Get(key), kind, id, ct));
         project.MapPost("/inbox/{kind}/{id}/restore", (string key, string kind, string id, ProjectScopes p) => TaskOperations.RestoreInboxItem(p.Get(key), kind, id));
+        project.MapGet("/inbox/master-weekly", (string key, ProjectScopes p, TaskOperations t) => t.MasterWeekly(p.Get(key)));
         project.MapGet("/inbox/master-review", (string key, ProjectScopes p, TaskOperations t) => t.MasterReviewState(p.Get(key)));
         project.MapPost("/inbox/master-review", (string key, MasterReviewBody? b, ProjectScopes p, TaskOperations t, CancellationToken ct) => t.StartMasterReviewAsync(p.Get(key), b?.Id, ct));
         project.MapGet("/inbox/report/{id}", (string key, string id, ProjectScopes p) => TaskOperations.InboxReport(p.Get(key), id));
@@ -514,6 +532,7 @@ internal static class Endpoints
         pool.MapPost("/parked/{id}/retry", (string key, string id, TextBody b, ProjectScopes p, PoolOperations o) => new { retried = o.RetryParked(p.Get(key), id, b.Text) });
         pool.MapPost("/parked/{id}/close-done", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, true) });
         pool.MapPost("/parked/{id}/close-not-needed", (string key, string id, ProjectScopes p, PoolOperations o) => new { closed = o.CloseParked(p.Get(key), id, false) });
+        pool.MapPost("/parked/{id}/approve-assertions", (string key, string id, ProjectScopes p, PoolOperations o) => new { approved = o.ApproveAssertionChanges(p.Get(key), id) });
         pool.MapPost("/parked/{id}/take", (string key, string id, ProjectScopes p, PoolOperations o) => new { taken = o.TakeParked(p.Get(key), id) });
         pool.MapPost("/slots/{taskId}/stop", (string key, string taskId, ProjectScopes p, PoolOperations o) => new { stopped = o.StopSlot(p.Get(key), taskId) });
         pool.MapPost("/interrupted/{id}/put-back", (string key, string id, ProjectScopes p, PoolOperations o) => new { putBack = o.PutBack(p.Get(key), id) });
@@ -521,6 +540,18 @@ internal static class Endpoints
         pool.MapPost("/resume", (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) => o.ResumeAsync(p.Get(key), ct));
         pool.MapPost("/integration/pr", async (string key, string? release, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { url = await o.OpenFinalPrAsync(p.Get(key), ct, release).ConfigureAwait(false), draft = p.Get(key).Settings.Read().Config.Publisher.Draft });
+        // Task 1134 (ADR 0229): push the waiting local drafts with the current publisher. Only a click gets here; nothing publishes by itself.
+        pool.MapPost("/publish-drafts", async (string key, ProjectScopes p, CancellationToken ct) =>
+        {
+            var scope = p.Get(key);
+            var service = GitHubPublisherOperations.Drafts(scope, scope.Settings.Read().Config);
+            var results = await service.PublishAllAsync(ct).ConfigureAwait(false);
+            return new
+            {
+                published = results.Count(r => r.Status == Autopilot.Core.PullRequests.DraftPublishStatus.Published),
+                results = results.Select(r => new { id = r.TaskId, status = r.Status.ToString().ToLowerInvariant(), message = r.Message, url = r.Url }),
+            };
+        });
         pool.MapDelete("/schedule", async (string key, ProjectScopes p, PoolOperations o, CancellationToken ct) =>
             new { removed = await o.RemoveScheduleAsync(p.Get(key), ct).ConfigureAwait(false) });
 

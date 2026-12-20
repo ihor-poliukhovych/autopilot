@@ -14,6 +14,9 @@ A pool that stops (pause, Ctrl+C, kill, reboot) goes on with its tasks instead o
 
 ## How it works
 
+- **Run.** The stored run of the task (ADR 0202, `pipeline_runs`) says where the restart continues. A run that was stopped
+  is continued at its step; a run that ended any other way starts a new one. A task with no run row keeps the checks of
+  files and branches. No label says where a run is.
 - **Edits.** `GitClient.SaveUnfinishedWorkAsync` commits them: from `AutopilotPipeline` on cancel, error or a
   failed implementer run, and from `RunLeftovers` before it removes a dead run's worktree.
 - **Checkpoint.** `RunCheckpoint` (`checkpoint.json` in the task's run folder). Finished steps are skipped only

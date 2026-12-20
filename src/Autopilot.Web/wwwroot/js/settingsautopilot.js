@@ -11,9 +11,10 @@ onSwitchedOn(() => { try { warp(); } catch { /* the animation is decoration; the
 
 // Everything that shows the mode listens here, so one change updates the switch and both badges.
 const listeners = new Set();
-let current = { enabled: false, stayHuman: ['secrets', 'paid'] };
+let current = { enabled: false, stayHuman: ['secrets', 'stored-data', 'contracts', 'paid', 'settings', 'rules'] };
 function publish(view) {
-  current = { enabled: !!view.enabled, stayHuman: view.stayHuman || current.stayHuman };
+  current = { enabled: !!view.enabled, stayHuman: view.stayHuman || current.stayHuman,
+    stayHumanWhenOn: view.stayHumanWhenOn || view.stayHuman || current.stayHumanWhenOn };
   for (const fn of [...listeners]) {
     // An element that was on the page and was removed (the page was redrawn) stops listening.
     if (fn.el.isConnected) fn.attached = true;
@@ -34,10 +35,11 @@ export async function backToNormal() {
   catch (e) { toast(e.message, true); }
 }
 
-const STAY_LABELS = { secrets: 'Secrets, passwords and keys', paid: 'Anything that costs money' };
+const STAY_LABELS = { secrets: 'Secrets, passwords and keys', paid: 'Anything that costs money',
+  'stored-data': 'Stored data', contracts: 'Contracts other code relies on', settings: 'Settings', rules: 'Rules' };
 
 /** The confirmation. Resolves true after one click on the confirm button; Cancel and Esc resolve false. */
-export function confirmAutopilot(stayHuman = current.stayHuman) {
+export function confirmAutopilot(stayHuman = current.stayHumanWhenOn || current.stayHuman) {
   const dialog = document.getElementById('dialog');
   return new Promise(resolve => {
     let settled = false;
@@ -51,7 +53,7 @@ export function confirmAutopilot(stayHuman = current.stayHuman) {
       h('div', { class: 'stack autopilot-confirm' },
         h('p', {}, 'In every project, the pool master will answer the questions that now wait for you, so tasks keep moving while you are away.'),
         h('div', {}, h('b', {}, 'What the agent decides'),
-          h('ul', {}, ['Which option to take when a task asks a question', 'Settings, stored data, contracts, rules and similar choices that normally wait for you'].map(t => h('li', {}, t)))),
+          h('ul', {}, ['Which option to take when a task asks a question', 'Other choices that normally wait for you, except the categories listed below'].map(t => h('li', {}, t)))),
         h('div', {}, h('b', {}, 'What stays with a person'), h('ul', {}, stays.map(t => h('li', {}, t)))),
         h('p', {}, h('b', {}, 'Every answer can be undone. '), 'Each one is listed in the Inbox under "Answered by the master" with an Undo button.')),
       h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => done(false) }, 'Cancel'), enable));

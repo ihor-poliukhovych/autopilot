@@ -64,7 +64,7 @@ public static class PipelineLiveSteps
         [Tests] = "tests.pass, tests.count, tests.cut-off, tests.skips, tests.deleted",
         [Scope] = "scope.files, scope.source-lines, scope.binary, scope.task-paths, paths.allowed, paths.protected, paths.risk, paths.needs-person, paths.symlink, paths.submodule",
         [Security] = "security.secret, security.risky-dependency, security.controller-without-access-test",
-        [Evidence] = "evidence.work-item, evidence.triage, evidence.self-review, evidence.review, evidence.test-change",
+        [Evidence] = "evidence.work-item, evidence.triage, evidence.self-review, evidence.review, evidence.test-change, generated.regenerate",
     };
 
     /// <summary>A sub-step with no stored run of its own, with what it says anyway: the rules of a gate check, the person of the PR review.</summary>
@@ -539,6 +539,19 @@ public static class PipelineLiveSteps
             // With the address known, the card's own dot says whether the draft waits: the record-not-written-yet Current of StagesOf is not needed.
             var held = stage.State == DotState.Current && !stage.SubSteps.Any(c => c.State == DotState.Current) ? null : stage.State;
             return stage with { SubSteps = chips, State = merged ? DotState.Done : closed ? DotState.Problem : held };
+        })];
+    }
+
+    /// <summary>
+    /// Task 1134: a draft the local publisher made is a local branch, not a pull request. The "Draft PR" chip says where it went:
+    /// "local branch autopilot/N, not pushed" (note and hint). Stages without that chip stay as they are.
+    /// </summary>
+    public static IReadOnlyList<PipelineStage> WithLocalDraft(IReadOnlyList<PipelineStage> stages, string branch)
+    {
+        var text = Autopilot.Core.PullRequests.LocalPublisherWarning.NotPushed(branch);
+        return [.. stages.Select(stage => stage.Id != Merge ? stage : stage with
+        {
+            SubSteps = [.. stage.SubSteps.Select(c => Base(c.Name) == DraftPr ? c with { Note = text, Hint = text } : c)],
         })];
     }
 

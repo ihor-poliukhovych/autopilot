@@ -229,6 +229,42 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain(decision.Findings, f => f.RuleId is "tests.count" or "tests.pass");
     }
 
+    // ADR 0236: with gate.scope "ci" the facts and the log say which filter ran and where the base result came from; a base result
+    // that already exists for the base tree is used at once, with no wait for another task.
+    [Fact]
+    public async Task Scope_ci_names_the_filter_and_the_base_source_and_a_cached_base_is_not_waited_for()
+    {
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        var agentWorktree = Path.Combine(repo.WorktreeRoot, "001");
+        await repo.Git.AddWorktreeAsync(agentWorktree, "autopilot/001", "main");
+        Directory.CreateDirectory(Path.Combine(agentWorktree, "docs"));
+        File.WriteAllText(Path.Combine(agentWorktree, "docs", "GATE.md"), "text\n");
+        var head = await repo.Git.CommitAllAsync(agentWorktree, "docs");
+        await repo.Git.RemoveWorktreeAsync(agentWorktree);
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "ci" },
+            Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test-that-must-not-run" },
+        };
+        var cache = Path.Combine(repo.WorktreeRoot, "base-cache");
+
+        var first = (await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache }
+            .CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None)).Tests;
+        var second = (await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot) { BaseCacheFolder = cache }
+            .CollectAsync("002", baseCommit, head!, NoEvidence, CancellationToken.None)).Tests;
+
+        Assert.Equal("a fresh run of this gate", first.BaseResultSource);
+        Assert.StartsWith("the cache for base tree ", second.BaseResultSource, StringComparison.Ordinal);
+        Assert.Equal(TimeSpan.Zero, second.Waited);
+        Assert.Null(second.WaitStarted);
+        Assert.DoesNotContain("waiting for its result", second.Log, StringComparison.Ordinal);
+        Assert.Contains("== gate-ci: test filter: none (gate scope: ci (tests skipped: only documentation changed", second.Log, StringComparison.Ordinal);
+        Assert.Contains("== gate-ci: base result from the cache for base tree", second.Log, StringComparison.Ordinal);
+        var input = new GateInput([], second, NoEvidence);
+        Assert.Contains("\"baseResultSource\"", Autopilot.Core.Local.GateReport.Create(input, MergeGate.Evaluate(input, config), config).ToJson(), StringComparison.Ordinal);
+    }
+
     private static async Task<(CheckoutRun Run, string Log)> RunWithSetupAsync(string? setup)
     {
         using var repo = await TestRepo.CreateAsync(Files(Trx(1, 0)));
@@ -588,15 +624,26 @@ public sealed class GateFactsCollectorTests
     }
 
     [Fact]
-    public void Cache_key_is_the_v3_text_so_a_v2_entry_is_never_used()
+    public void Test_key_tells_a_run_with_end_to_end_classes_from_one_without()
+    {
+        var without = new TestPlan(true, ["tests/A.Tests/A.Tests.csproj"], "affected");
+        var with = without with { UnfilteredTestProjects = ["tests/A.Tests/A.Tests.csproj"] };
+
+        Assert.NotEqual(GateFactsCollector.TestKeyFor("dotnet test", without), GateFactsCollector.TestKeyFor("dotnet test", with));
+        Assert.EndsWith("#e2e", GateFactsCollector.TestKeyFor("dotnet test", with), StringComparison.Ordinal);
+        Assert.Equal("dotnet test #affected: tests/A.Tests/A.Tests.csproj", GateFactsCollector.TestKeyFor("dotnet test", without));
+    }
+
+    [Fact]
+    public void Cache_key_is_the_v4_text_so_a_v3_entry_is_never_used()
     {
         static string Key(string version) => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes($"{version}\nabc\nbuild\ntest\n1")))[..32];
 
         var key = GateFactsCollector.BaseCacheKey("abc", "build", "test", "1");
 
-        Assert.Equal(Key("gate-base/v3"), key);
-        Assert.NotEqual(Key("gate-base/v2"), key);
+        Assert.Equal(Key("gate-base/v4"), key);
+        Assert.NotEqual(Key("gate-base/v3"), key);
     }
 
     private static string FailedTrx(int total, params string[] failed) => Trx(total, 0, failed.Length).Replace(
@@ -1311,10 +1358,33 @@ public sealed class GateFactsCollectorTests
 
         var input = await collector.CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
 
+        // A timeout says nothing about the tests: the run was not possible, so the gate keeps the added-line check and warns.
         Assert.True(input.Tests.BuildSucceeded, input.Tests.Log);
-        Assert.NotNull(input.Tests.NewTestsOnBase);
-        Assert.All(input.Tests.NewTestsOnBase, r => Assert.Equal(BaseTestOutcome.DoesNotBuildOnBase, r.Outcome));
+        Assert.Null(input.Tests.NewTestsOnBase);
+        Assert.Contains("timed out on the base", input.Tests.Log);
         Assert.Empty(Directory.GetDirectories(repo.WorktreeRoot));
+    }
+
+    [Fact]
+    public async Task Changed_test_files_without_a_test_class_give_an_empty_list_for_dotnet()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var fake = new FakeDotnetOnPath();
+        using var repo = await TestRepo.CreateAsync(Files(Trx(3, 0)));
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("tests/Demo.Tests/Helpers.cs", "namespace Demo.Tests; public static class Helpers { // a comment\n }\n");
+        var head = (await repo.Git.CommitAllAsync(repo.Root, "helper only"))!;
+        var config = new AutopilotConfig { Commands = new CommandsConfig { Build = "echo built", Test = "dotnet test" } };
+
+        var input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head, NoEvidence, CancellationToken.None);
+
+        Assert.NotNull(input.Tests.NewTestsOnBase);
+        Assert.Empty(input.Tests.NewTestsOnBase);
+        Assert.DoesNotContain("gate-basetests", input.Tests.Log);
     }
 
     [Fact]

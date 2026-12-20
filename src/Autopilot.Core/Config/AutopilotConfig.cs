@@ -9,6 +9,7 @@ public sealed record AutopilotConfig
     public const string FolderName = ".autopilot";
     public const string FileName = "autopilot.json";
 
+    [PlannedSetting("The file format version. Nothing branches on it yet.")]
     public int Version { get; init; } = 1;
 
     /// <summary>Branch that agent branches start from and that draft PRs target.</summary>
@@ -86,10 +87,12 @@ public sealed record AutopilotConfig
     /// <c>release/release-{major}.{minor}.*</c>. Needs a wildcard (*) or a placeholder ({major}, {minor}, {patch}).
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [PlannedSetting("Only checked when the file is read; no run picks a target branch from it yet.")]
     public string? TargetBranchTemplate { get; init; }
 
     /// <summary>The tracker field the target branch is read from, for example "iteration". Unset: not used.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [PlannedSetting("Only checked when the file is read; no run reads the tracker field yet.")]
     public string? TargetBranchField { get; init; }
 
     /// <summary>The releases the project defines by hand (name, target branch, iteration, dates, state). Empty: no releases.</summary>
@@ -102,6 +105,19 @@ public sealed record AutopilotConfig
     /// <summary>Project-wide effort: low, medium or high. Unset: the built-in default of the role.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Effort { get; init; }
+
+    /// <summary>
+    /// The runner of every role that sets none: subscription (default, the Claude sign-in), api (the key in the environment variable
+    /// <c>apiKeyVariable</c>), bedrock or vertex (their usual environment settings). A role's own <c>runner</c> wins.
+    /// </summary>
+    public string Runner { get; init; } = RunnerKinds.Subscription;
+
+    /// <summary>
+    /// Name of the environment variable that holds the API key of an api runner. Unset: ANTHROPIC_API_KEY. Only the name is
+    /// stored, never the key; the key goes to the claude process of an api run and nowhere else.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ApiKeyVariable { get; init; }
 
     /// <summary>The pipeline strategy this project uses (a built-in id such as "simple" or "full"). The runner runs its steps (see <see cref="Autopilot.Core.Pipeline.PipelineRegistry"/>).</summary>
     public string Pipeline { get; init; } = Autopilot.Core.Pipeline.PipelineRegistry.DefaultId;
@@ -132,6 +148,18 @@ public sealed record AutopilotConfig
     public IReadOnlyList<string> PassEnvironment { get; init; } = [];
 
     /// <summary>
+    /// Secret files in the worktree (<c>.env</c>, <c>.env.*</c>, <c>appsettings.*.json</c> but not <c>appsettings.json</c>) that the agent
+    /// is denied to read, unless a glob here (relative to the project root) names them (ADR 0187). Empty: none may be read.
+    /// </summary>
+    public IReadOnlyList<string> SecretFilesReadable { get; init; } = [];
+
+    /// <summary>
+    /// Host names whose <c>http://</c> or <c>https://</c> URLs an allowed shell command may take as an argument (ADR 0220).
+    /// A host matches exactly, ignoring case. Empty: no URL argument is allowed.
+    /// </summary>
+    public IReadOnlyList<string> AllowedUrlHosts { get; init; } = [];
+
+    /// <summary>
     /// Project rules and context for the agents: project-relative files or folders (for example
     /// <c>docs/agent-rules.md</c> or <c>docs/decisions/</c>). Their text is read from the base commit and
     /// added to the triage, implementer and reviewer prompts. The agent can never write these paths.
@@ -158,12 +186,14 @@ public sealed record AutopilotConfig
     public IReadOnlyList<string> RepoAssetFiles { get; init; } = [];
 
     /// <summary>Who merges. Only "human" exists: the agent never merges.</summary>
+    [PlannedSetting("Only \"human\" exists and nothing branches on it: the agent never merges.")]
     public MergeConfig Merge { get; init; } = new();
 
-    /// <summary>Whether triaged items may join the pool by themselves (the behaviour comes later; the setting is read and checked now).</summary>
+    /// <summary>Whether triaged items may join the pool by themselves, and up to which risk.</summary>
     public AutoQueueConfig AutoQueue { get; init; } = new();
 
     /// <summary>How much of the gate's verdict to trust: "ask", "safe" or "high" (read and checked now; behaviour comes later).</summary>
+    [PlannedSetting("Read and checked, but no behaviour uses the trust level yet.")]
     public string Trust { get; init; } = TrustLevels.Ask;
 
     /// <summary>Name and email the agent's commits carry. Null means "Autopilot" with a local address.</summary>
@@ -183,6 +213,9 @@ public sealed record AutopilotConfig
 
     /// <summary>Tasks that come from outside: GitHub issues (off by default).</summary>
     public IntakeConfig Intake { get; init; } = new();
+
+    /// <summary>Fix rounds on the integration pull request from allow-listed review comments and red checks (ADR 0200). Off by default.</summary>
+    public PullRequestsConfig PullRequests { get; init; } = new();
 
     /// <summary>Tells another system about task changes with a command. Off until <c>sync.onChange.command</c> is set.</summary>
     public SyncConfig Sync { get; init; } = new();
@@ -277,6 +310,7 @@ public sealed record MergeConfig
 {
     public const string Human = "human";
 
+    [PlannedSetting("Only \"human\" exists and it is only checked when the file is read.")]
     public string By { get; init; } = Human;
 }
 
@@ -319,6 +353,14 @@ public sealed record CommandsConfig
 {
     /// <summary>Optional. Prepares a clean checkout (install dependencies); runs before build and test.</summary>
     public string? Setup { get; init; }
+
+    /// <summary>
+    /// Commands that regenerate files generated from the code (a settings reference, an API schema). The pipeline runs them in
+    /// the worktree after the implementer's last change and before the gate, and again after the base branch is merged in;
+    /// changed files are committed as "chore(docs): regenerate reference files". A command that fails is a gate finding.
+    /// A leading NAME=value sets an environment variable of the command. Default: none.
+    /// </summary>
+    public IReadOnlyList<string> Regenerate { get; init; } = [];
 
     public string Build { get; init; } = "dotnet build";
     public string Test { get; init; } = "dotnet test";
@@ -385,12 +427,19 @@ public sealed record GateConfig
     /// </summary>
     public IReadOnlyList<string> DocPaths { get; init; } = ["docs/**", "**/*.md", "*.md"];
 
+    /// <summary>
+    /// Glob patterns that mark a file as generated (EF Core migration designers and model snapshots by default). The size limits
+    /// do not count these files; path rules such as riskPaths still see them (ADR 0228). A project value replaces the default.
+    /// </summary>
+    public IReadOnlyList<string> GeneratedPaths { get; init; } = ["**/Migrations/*.Designer.cs", "**/Migrations/*ModelSnapshot.cs"];
+
     /// <summary>When non-test code changed, at least one test file must change too.</summary>
     public bool RequireTestChange { get; init; } = true;
 
     /// <summary>
     /// "full" runs every test for a task; "affected" builds once and runs only the test projects that
-    /// reference a changed project. The pool's final PR check and the post-merge check are always full.
+    /// reference a changed project. "ci" (ADR 0236) builds once and runs only the test classes that cover the change; the pool
+    /// merges a task only when its pull request's CI is green. The pool's final PR check and the post-merge check are always full.
     /// </summary>
     public string Scope { get; init; } = GateScopes.Full;
 
@@ -476,7 +525,10 @@ public static class GateScopes
     public const string Full = "full";
     public const string Affected = "affected";
 
-    public static IReadOnlyList<string> All { get; } = [Full, Affected];
+    /// <summary>Opt-in (ADR 0236): the gate builds and runs only the tests that cover the change; the full suite is the pull request's CI.</summary>
+    public const string Ci = "ci";
+
+    public static IReadOnlyList<string> All { get; } = [Full, Affected, Ci];
 }
 
 public sealed record RolesConfig
@@ -518,6 +570,10 @@ public sealed record RoleConfig
 {
     /// <summary>Claude Code model name or alias. Null means Claude Code's default.</summary>
     public string? Model { get; init; }
+
+    /// <summary>The runner of this role: subscription, api, bedrock or vertex. Null: the project's <c>runner</c>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Runner { get; init; }
 
     /// <summary>
     /// The hard ceiling of tool calls in one run; the hook denies every call after it and says so. It is high on purpose:
@@ -760,9 +816,20 @@ public sealed record PublisherConfig
 {
     /// <summary>
     /// True (default): Autopilot opens draft pull requests. False: normal ones, ready for review. Either way it never votes,
-    /// marks a pull request ready, sets auto-complete, completes or merges it by itself.
+    /// completes or merges a pull request by itself, and it marks one ready and sets GitHub auto-merge only when
+    /// <see cref="AutoMerge"/> is on (ADR 0235).
     /// </summary>
     public bool Draft { get; init; } = true;
+
+    /// <summary>
+    /// False (default): nothing changes. True (GitHub publisher only, ADR 0235): a passed change that touches no <c>riskPaths</c>, has no
+    /// held assertion changes and passes the leak check gets its pull request marked ready and GitHub auto-merge set
+    /// (squash, delete branch); GitHub merges it when its checks pass. Any other change stays for a person, with the reason.
+    /// </summary>
+    public bool AutoMerge { get; init; }
+
+    /// <summary>Regular expressions of the leak check: a match in the diff, the pull request body or a commit message blocks auto-merge.</summary>
+    public IReadOnlyList<string> LeakPatterns { get; init; } = [];
 }
 
 public sealed record ModulesConfig

@@ -89,6 +89,24 @@ public sealed class CliTests
     }
 
     [Fact]
+    public async Task Triage_record_local_triages_and_says_nothing_is_written_to_the_tracker_and_other_values_are_refused()
+    {
+        using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n" });
+        ConfigLoader.Save(new AutopilotConfig { Commands = new CommandsConfig { Build = "echo ok", Test = "echo ok" }, WritablePaths = ["**"] }, repo.Root);
+        repo.Write(".autopilot/tasks/001-hello.md", "# Say hello\nAdd hello.txt.\n");
+        var runner = new FakeAgentRunner((_, _) => FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Trivial.", acceptanceCriteria = new[] { "hello.txt exists" }, risk = "low" }));
+        CliContext Context() => NewContext() with { RunnerFactory = () => runner, WorktreeRoot = repo.WorktreeRoot };
+
+        var local = await RunAsync(Context(), "triage", "001", "--record", "local", "--project", repo.Root);
+        var other = await RunAsync(Context(), "triage", "001", "--record", "remote", "--project", repo.Root);
+
+        Assert.Equal(0, local.Exit);
+        Assert.Contains("nothing is written to the tracker", local.Out);
+        Assert.Contains("001  agent-ready", local.Out);
+        Assert.NotEqual(0, other.Exit);
+    }
+
+    [Fact]
     public async Task Doctor_reports_each_check_and_fails_without_config()
     {
         using var temp = new TempFolder();

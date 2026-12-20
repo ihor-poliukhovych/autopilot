@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Autopilot.Core;
+using Autopilot.Core.Config;
 using Autopilot.Core.Gate;
 using Autopilot.Core.Policy;
 
@@ -82,7 +83,12 @@ public static class ClaudeRunFileWriter
             request.ReadOnlyFolders is { Count: > 0 } readOnly ? readOnly : null,
             request.CommandLimits is { Count: > 0 } limits ? limits : null,
             request.GateOnlyTestCommand,
-            request.GuardedTestCommand);
+            request.GuardedTestCommand,
+            WorkspaceHomeFolder: null,
+            SecretFilesReadable: request.SecretFilesReadable is { Count: > 0 } secrets ? secrets : null,
+            DenyEnvironmentReads: request.Runner is RunnerKinds.Api or RunnerKinds.Bedrock or RunnerKinds.Vertex,
+            AllowedUrlHosts: request.AllowedUrlHosts is { Count: > 0 } hosts ? hosts : null,
+            WebFetchHosts: request.WebFetchHosts);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>

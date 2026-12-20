@@ -60,6 +60,7 @@ The pool loop does not check GitHub any more.
 - With the `gh` CLI you are signed in with, run through the process runner with the arguments passed as a list (`gh issue list --repo ... --json ...`).
 - If `gh` cannot be started, with the public REST API, for a public repository, with no token.
 - No token or secret is stored. The repository name and the labels are checked against a strict pattern before they reach any command.
+- Review comments and red checks of the final pull request are a different, separate path, off by default: [Review comments and red checks on the final PR](POOL.md#review-comments-and-red-checks-on-the-final-pr-adr-0200-off-by-default) (ADR 0200).
 
 ## Closing the issue after the merge
 
@@ -77,6 +78,11 @@ the task history says so. The task is closed either way: a GitHub failure never 
 - If `gh` is missing, fails or times out, the task history gets one line and the work goes on. When the comment was
   posted but the close failed, a later run only closes.
 - Without an `http(s)` link to the pull request nothing is written.
+- `closeOnMerge` also comments on the issue when the task's pull request is opened: `Work started: <PR link>.` (ADR 0213). Same
+  rules: fixed text, once per task, your `gh` sign-in, a failure is one history line. A `sync.writeBack.events.pull-request`
+  rule of your own replaces it.
+- A task whose triage failed (a usage limit included) is triaged again on the next intake run, and a task the intake queued
+  starts a pool run when none is alive and no person paused the pool (ADR 0204).
 
 ## Issue text is untrusted
 
