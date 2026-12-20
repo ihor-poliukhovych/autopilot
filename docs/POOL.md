@@ -383,6 +383,16 @@ is queued once per main head. The Inbox shows one signal line (`pr-conflict`) na
 the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
 the only GitHub write is the usual publish of the rebuilt task's new pull request.
 
+## A published task whose pull request has a red CI is sent back (ADR 0251)
+
+The same look reads the head commit and the checks of the open pull request. When a check finished red (`FAILURE`,
+`TIMED_OUT`, `STARTUP_FAILURE`, `ERROR`; pending, skipped, cancelled and green ones do not count), the task is put back in the
+pool with a comment that names the failed checks and the failing tests with their messages (read from the CI log), and a
+`ci-failure` signal is written. The next agent run works in the pull request's own branch with that note, so the same pull
+request is updated and no second one is opened. A head commit is sent back once (`ci-sent-back-head.txt` in the run folder),
+so a red commit does not loop. Merging main into the branch (the conflict update above) is not a fix: a pull request that
+conflicts only in generated files is merged and pushed, and its red CI still sends the task back.
+
 ## A queued published task whose pull request is merged is closed (task 1159)
 
 A queued task that has a published pull request (its last run passed the gate and has a branch) is closed and taken out

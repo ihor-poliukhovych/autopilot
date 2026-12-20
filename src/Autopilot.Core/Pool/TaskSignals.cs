@@ -26,7 +26,10 @@ public static class TaskSignalKinds
     /// <summary>The open pull request of a published task conflicts with main and the task waits for a rebuild (ADR 0227).</summary>
     public const string PrConflict = "pr-conflict";
 
-    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict];
+    /// <summary>A required check of the open pull request of a published task failed and the task waits for a run in the same branch (ADR 0251).</summary>
+    public const string CiFailure = "ci-failure";
+
+    public static IReadOnlyList<string> All { get; } = [SameFinding, GateWithoutApprove, NoCommit, BudgetHalf, PrConflict, CiFailure];
 
     /// <summary>
     /// The verdict of a kind. Only a repeated finding on an unchanged head is a problem, which the pool master acts on:
@@ -42,6 +45,7 @@ public static class TaskSignalKinds
         NoCommit => "no new commit for hours",
         BudgetHalf => "more than half of the budget is used and no gate passed",
         PrConflict => "its pull request conflicts with main, waiting for a rebuild",
+        CiFailure => "the CI of its pull request failed, waiting for a fix in the same branch",
         _ => kind,
     };
 }

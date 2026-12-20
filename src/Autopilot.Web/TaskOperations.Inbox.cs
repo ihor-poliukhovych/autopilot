@@ -418,7 +418,7 @@ public sealed partial class TaskOperations
         // A pr-conflict signal (ADR 0227) is about a task that waits for its rebuild: it goes once the task runs again.
         var runningNow = new PoolStateStore(scope.Workspace, scope.Project.Key).Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal);
         var current = signals.Where(s => running.Contains(s.TaskId) && !merges.Any(m => m.TaskId == s.TaskId && m.At >= s.At)
-            && !(s.Kind == TaskSignalKinds.PrConflict && runningNow.Contains(s.TaskId))).ToList();
+            && !(s.Kind is TaskSignalKinds.PrConflict or TaskSignalKinds.CiFailure && runningNow.Contains(s.TaskId))).ToList();
         var dismissals = new InboxSignalDismissals(scope.Workspace, scope.Project.Key).List();
         return [.. TaskSignalInbox.Newest(current, dismissals).Select(s =>
             new InboxItem(InboxKinds.Signal, s.TaskId, $"Task #{s.TaskId}: {TaskSignalKinds.Words(s.Kind)}", s.At, null, null)
