@@ -91,6 +91,52 @@ public sealed class LocalWorkItemSourceTests
 public sealed class LocalPublisherTests
 {
     [Fact]
+    public async Task The_modules_store_the_auto_merge_decision_of_the_final_github_result_for_a_clean_and_a_blocked_change()
+    {
+        using var temp = new TempFolder();
+        var workspace = new Autopilot.Core.Workspace.Workspace(temp.Combine("ws"));
+        var tasks = new Autopilot.Core.Tasks.LocalTaskService(workspace, "demo");
+        var clean = tasks.Add("Clean change");
+        var risky = tasks.Add("Risky change");
+        Task<Autopilot.Core.Process.ProcessResult> Gh(string file, IEnumerable<string> args, string cwd, TimeSpan? timeout, IReadOnlyDictionary<string, string?>? env, CancellationToken ct)
+        {
+            var list = args.ToArray();
+            var output = string.Join(' ', list.Take(2)) switch
+            {
+                "remote get-url" => "https://github.com/acme/widgets.git\n",
+                "pr create" => "https://github.com/acme/widgets/pull/7\n",
+                "pr list" => "[]",
+                "log --format=%B" => "fix: a change\n",
+                _ => string.Empty,
+            };
+            return Task.FromResult(new Autopilot.Core.Process.ProcessResult(0, output, string.Empty, output, false, TimeSpan.Zero));
+        }
+
+        var config = new Autopilot.Core.Config.AutopilotConfig
+        {
+            Modules = new Autopilot.Core.Config.ModulesConfig { Publisher = new Autopilot.Core.Config.ModuleConfig { Type = "github" } },
+            Publisher = new Autopilot.Core.Config.PublisherConfig { AutoMerge = true },
+            RiskPaths = ["src/Security/**"],
+        };
+        var (_, publisher) = Autopilot.Cli.ProjectServices.CreateModules(temp.Path, config, temp.Combine("data"), tasks, Gh);
+        var decision = new GateDecision(GateOutcome.Passed, []);
+        var evidence = new Evidence("1", new TriageResult(TriageLabel.AgentReady, "Clear.", ["ok"], RiskLevel.Low),
+            new SelfReview("Done.", ["T.A"], []), new ReviewResult(ReviewVerdict.Approve, []));
+        const string Safe = "diff --git a/src/Api/A.cs b/src/Api/A.cs\n+++ b/src/Api/A.cs\n+x";
+        const string Risk = "diff --git a/src/Security/T.cs b/src/Security/T.cs\n+++ b/src/Security/T.cs\n+x";
+
+        var first = await publisher.PublishAsync(new PublishRequest(new WorkItem(clean.Id, "Clean change", "b", []), "autopilot/" + clean.Id, Safe, decision, evidence), CancellationToken.None);
+        var second = await publisher.PublishAsync(new PublishRequest(new WorkItem(risky.Id, "Risky change", "b", []), "autopilot/" + risky.Id, Risk, decision, evidence), CancellationToken.None);
+
+        Assert.True(first.Succeeded, first.Error);
+        Assert.True(second.Succeeded, second.Error);
+        var store = new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder("demo"));
+        Assert.True(store.Get(clean.Id)!.On, store.Get(clean.Id)!.Reason);
+        Assert.False(store.Get(risky.Id)!.On);
+        Assert.Contains("src/Security/T.cs", store.Get(risky.Id)!.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Publish_writes_the_bundle_and_returns_its_folder()
     {
         using var temp = new TempFolder();

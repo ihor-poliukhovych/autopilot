@@ -18,7 +18,8 @@ public sealed class GitHubPublishException(string message) : Exception(message);
 /// Publishes a passed change to GitHub (ADR 0197): pushes the task branch (never forced, no hooks) and opens one pull request
 /// into the base branch with <c>gh</c>, the title and body of <c>PULL_REQUEST.md</c>. A draft unless <c>publisher.draft</c> is
 /// false. A task from a GitHub issue gets a <c>Closes</c> line. When the branch already has an open pull request, its title and
-/// body are updated instead. It never marks a pull request ready, approves, merges or sets auto-merge.
+/// body are updated instead. It never approves or merges a pull request itself. Only with <c>publisher.autoMerge</c> on (off by
+/// default, ADR 0235) does it mark a change without risk paths ready and set GitHub auto-merge; GitHub does the merge after the checks.
 /// Every command is run through the process runner with its arguments as a list; no token is read or stored.
 /// </summary>
 public sealed partial class GitHubPublisher : IPublisher
@@ -36,12 +37,15 @@ public sealed partial class GitHubPublisher : IPublisher
     private readonly bool _draft;
     private readonly Func<string, string?>? _externalIdOf;
     private readonly GhProcessRun _run;
+    private readonly AutoMergeOptions _autoMerge;
 
+    /// <param name="autoMerge">The opt-in auto-merge rules (ADR 0235). Null: off, and no <c>gh pr ready</c> or <c>gh pr merge</c> is ever run.</param>
     /// <param name="externalIdOf">The external id of a task (<c>github:owner/name#N</c>) by work item id. Null: only the link of the work item is read.</param>
     /// <param name="run">The process runner. Null: the real one (tests give a fake, so no test starts git or gh).</param>
     public GitHubPublisher(string projectRoot, string remote, string baseBranch, string branchPrefix, bool draft,
-        Func<string, string?>? externalIdOf = null, GhProcessRun? run = null)
+        Func<string, string?>? externalIdOf = null, GhProcessRun? run = null, AutoMergeOptions? autoMerge = null)
     {
+        _autoMerge = autoMerge ?? AutoMergeOptions.Off;
         ArgumentException.ThrowIfNullOrWhiteSpace(projectRoot);
         ArgumentException.ThrowIfNullOrWhiteSpace(remote);
         ArgumentException.ThrowIfNullOrWhiteSpace(baseBranch);
@@ -86,12 +90,48 @@ public sealed partial class GitHubPublisher : IPublisher
                 closeError = await CloseSupersededAsync(repository, branch, url, ct).ConfigureAwait(false);
             }
 
-            return new PublishResult(true, url, closeError, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch);
+            var autoMerge = _autoMerge.Enabled ? await AutoMergeAsync(request, branch, url, body, ct).ConfigureAwait(false) : null;
+            return new PublishResult(true, url, closeError, string.Equals(branch, request.BranchName, StringComparison.Ordinal) ? null : branch, autoMerge);
         }
         catch (GitHubPublishException ex)
         {
             return new PublishResult(false, string.Empty, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// Opt-in auto-merge (ADR 0235). A change with a risk path, held assertion changes or a leak match stays as it is, with the reason.
+    /// Otherwise the pull request is marked ready and GitHub auto-merge is set (squash, delete branch): GitHub merges it only after
+    /// the checks the repository requires pass, and a failed check keeps it open. A gh failure leaves the pull request and says so.
+    /// </summary>
+    private async Task<AutoMergeDecision> AutoMergeAsync(PublishRequest request, string branch, string url, string body, CancellationToken ct)
+    {
+        var commits = await GitAsync(["log", "--format=%B", $"{_remote}/{_baseBranch}..refs/heads/{branch}"], ct).ConfigureAwait(false);
+        if (!commits.Succeeded)
+        {
+            commits = await GitAsync(["log", "--format=%B", $"refs/heads/{_baseBranch}..refs/heads/{branch}"], ct).ConfigureAwait(false);
+        }
+
+        if (!commits.Succeeded)
+        {
+            return new AutoMergeDecision(false, "not auto-merged: the commit messages could not be read for the leak check");
+        }
+
+        if (AutoMergeRules.WhyNot(_autoMerge, request.WorkItem.Id, request.Diff, body, commits.StandardOutput) is { } why)
+        {
+            return new AutoMergeDecision(false, why);
+        }
+
+        var ready = await GhAsync(["pr", "ready", url], ct).ConfigureAwait(false);
+        if (!ready.Succeeded)
+        {
+            return new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr ready", ready)}");
+        }
+
+        var merge = await GhAsync(["pr", "merge", url, "--auto", "--squash", "--delete-branch"], ct).ConfigureAwait(false);
+        return merge.Succeeded
+            ? new AutoMergeDecision(true, "auto-merge on: no risk path, no held assertion changes, leak check clean; GitHub merges it when its checks pass")
+            : new AutoMergeDecision(false, $"not auto-merged: {GhFailure("pr merge", merge)}");
     }
 
     /// <summary>

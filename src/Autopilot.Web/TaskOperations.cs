@@ -169,10 +169,14 @@ public sealed partial class TaskOperations(WebUiOptions options)
         var facts = PipelineFacts.Read(scope);
         var shape = PipelineShape.Of(config);
         var run = RunViews(scope, [id]).GetValueOrDefault(id);
-        return new TaskCardView(item, Following(history, RunningSlots(scope), id, active, shape, run, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
+        return WithAutoMerge(scope, id, new TaskCardView(item, Following(history, RunningSlots(scope), id, active, shape, run, PipelineSteps.CardOf(item, active, events, item.LastRun is not null && HasSystemDiff(scope, id), new PoolRunEventStore(scope.Workspace, scope.Project.Key).TaskIds().Contains(id, StringComparer.Ordinal),
             scope.AgentRuns.CostByTask().TryGetValue(id, out var cost) ? cost : null, facts.ParkReasonOf(id), facts.MergedIntoOf(item), BudgetTexts(scope).GetValueOrDefault(id),
-            history.ShapeOf(shape, id), history.HasHistory(id), history.SpecApplies(config.Spec, item), facts.ReleasedOf(item), facts.IsGroup(id), run)));
+            history.ShapeOf(shape, id), history.HasHistory(id), history.SpecApplies(config.Spec, item), facts.ReleasedOf(item), facts.IsGroup(id), run))));
     }
+
+    /// <summary>ADR 0235: the auto-merge decision stored when the pull request was published, with its reason.</summary>
+    private static TaskCardView WithAutoMerge(ProjectScope scope, string id, TaskCardView card) =>
+        card with { AutoMerge = new Autopilot.Core.PullRequests.AutoMergeStore(scope.Workspace.ProjectFolder(scope.Project.Key)).Get(id) };
 
     /// <summary>What the stored steps say about each task: which tasks have any, and which ran Spec. Read once per list.</summary>
     // Running slots left behind by a pool that died do not count as running (#575, ADR 0202).
