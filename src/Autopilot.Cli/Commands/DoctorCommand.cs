@@ -811,7 +811,7 @@ public static partial class DoctorCommand
     /// <paramref name="probe"/> returns why a server did not start, or null.
     /// </summary>
     public static async Task<CheckResult?> McpServersCheckAsync(string projectRoot, AutopilotConfig config, CancellationToken ct,
-        Func<Autopilot.Core.McpServerSpec, CancellationToken, Task<string?>>? probe = null)
+        Func<Autopilot.Core.McpServerSpec, string, CancellationToken, Task<McpProbeResult?>>? probe = null)
     {
         var listed = (config.Mcp ?? []).Select(m => m.Server).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.Ordinal).ToList();
         if (listed.Count == 0)
@@ -821,30 +821,105 @@ public static partial class DoctorCommand
 
         var found = Autopilot.Core.Scheduling.ScheduledPromptRunner.McpServersOf(projectRoot, listed);
         var problems = listed.Where(s => !found.ContainsKey(s)).Select(s => $"\"{s}\" is not in .mcp.json").ToList();
+        var skipped = new List<string>();
         foreach (var (name, spec) in found)
         {
-            if (await (probe ?? ProbeMcpServerAsync)(spec, ct).ConfigureAwait(false) is { } why)
+            var result = await (probe ?? ProbeMcpServerAsync)(spec, projectRoot, ct).ConfigureAwait(false);
+            if (result is null)
             {
-                problems.Add($"\"{name}\" does not start: {why}");
+                continue;
+            }
+
+            if (result.Skip)
+            {
+                skipped.Add($"\"{name}\" was not probed: {result.Reason}");
+            }
+            else
+            {
+                problems.Add($"\"{name}\" does not start: {result.Reason}");
             }
         }
 
-        return problems.Count == 0
-            ? new CheckResult(CheckStatus.Ok, "MCP servers", $"{listed.Count} listed, all start")
-            : new CheckResult(CheckStatus.Warn, "MCP servers", string.Join("; ", problems) + ". Runs go on without them.",
+        if (problems.Count > 0)
+        {
+            return new CheckResult(CheckStatus.Warn, "MCP servers", string.Join("; ", problems.Concat(skipped)) + ". Runs go on without them.",
                 "Add the server to .mcp.json or take it out of the mcp setting, and make sure its command runs on this computer.");
+        }
+
+        return skipped.Count > 0
+            ? new CheckResult(CheckStatus.Skip, "MCP servers", string.Join("; ", skipped))
+            : new CheckResult(CheckStatus.Ok, "MCP servers", $"{listed.Count} listed, all start");
     }
 
-    /// <summary>Starts a stdio server and waits two seconds: one that has ended by then did not start.</summary>
-    private static async Task<string?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, CancellationToken ct)
+    /// <summary>What a probe found: a server that did not start (WARN) or one that cannot be probed the way a run starts it (SKIP).</summary>
+    public sealed record McpProbeResult(string Reason, bool Skip);
+
+    /// <summary>
+    /// Finds the file a command name starts: a name with a folder is taken as it is; any other name is looked up in
+    /// <paramref name="path"/>, on Windows with each of <paramref name="pathExt"/> added (so <c>npx</c> finds <c>npx.cmd</c>). Null when not found.
+    /// </summary>
+    public static string? ResolveMcpCommand(string command, string workingDirectory, string? path, string? pathExt, bool windows)
     {
-        var info = new System.Diagnostics.ProcessStartInfo(spec.Command)
+        if (command.Contains('/', StringComparison.Ordinal) || command.Contains('\\', StringComparison.Ordinal))
+        {
+            return command;
+        }
+
+        var extensions = new List<string> { string.Empty };
+        if (windows)
+        {
+            var listedExt = (string.IsNullOrWhiteSpace(pathExt) ? ".COM;.EXE;.BAT;.CMD" : pathExt)
+                .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            extensions = Path.HasExtension(command) ? [string.Empty, .. listedExt] : [.. listedExt, string.Empty];
+        }
+
+        var folders = new List<string>();
+        if (windows)
+        {
+            folders.Add(workingDirectory);
+        }
+
+        folders.AddRange((path ?? string.Empty).Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        foreach (var folder in folders)
+        {
+            foreach (var ext in extensions)
+            {
+                try
+                {
+                    var candidate = Path.Combine(folder, command + ext);
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    // An invalid PATH entry.
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Starts a stdio server in the repository folder and waits two seconds: one that has ended by then did not start.</summary>
+    private static async Task<McpProbeResult?> ProbeMcpServerAsync(Autopilot.Core.McpServerSpec spec, string workingDirectory, CancellationToken ct)
+    {
+        var resolved = ResolveMcpCommand(spec.Command, workingDirectory, Environment.GetEnvironmentVariable("PATH"),
+            Environment.GetEnvironmentVariable("PATHEXT"), OperatingSystem.IsWindows());
+        if (resolved is null)
+        {
+            return new McpProbeResult($"the command \"{spec.Command}\" was not found on PATH", Skip: true);
+        }
+
+        var info = new System.Diagnostics.ProcessStartInfo(resolved)
         {
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
+            WorkingDirectory = workingDirectory,
         };
         foreach (var arg in spec.Args)
         {
@@ -857,7 +932,7 @@ public static partial class DoctorCommand
             process = System.Diagnostics.Process.Start(info);
             if (process is null)
             {
-                return "the process could not be started";
+                return new McpProbeResult("the process could not be started", Skip: true);
             }
 
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -871,11 +946,11 @@ public static partial class DoctorCommand
                 return null;
             }
 
-            return $"it ended at once with exit code {process.ExitCode}";
+            return new McpProbeResult($"it ended at once with exit code {process.ExitCode}", Skip: false);
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
-            return ex.Message;
+            return new McpProbeResult(ex.Message, Skip: true);
         }
         finally
         {
