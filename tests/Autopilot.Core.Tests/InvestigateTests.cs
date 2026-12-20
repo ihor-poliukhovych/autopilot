@@ -149,18 +149,6 @@ public sealed class InvestigateTests : IDisposable
         Assert.Equal(TriageLabel.AgentReady, triage.Label);
     }
 
-    // ADR 0246: the numbers of the acceptance tests a recorded answer removes; absent means none.
-    [Fact]
-    public void Triage_reads_the_acceptance_tests_a_recorded_answer_removes()
-    {
-        var removing = Answer(new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low", removedAcceptanceTests = new[] { 2, 2, 9, 0 } });
-        Assert.Equal([2], OutputParser.ReadRemovedTests(removing.StructuredOutput!.Value, 3));
-
-        var none = Answer(new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low" });
-        Assert.Empty(OutputParser.ReadRemovedTests(none.StructuredOutput!.Value, 3));
-        Assert.Contains("removedAcceptanceTests", PromptLibrary.OutputSchema(AgentRole.Triage), StringComparison.Ordinal);
-    }
-
     [Fact]
     public void The_triage_schema_and_prompt_name_the_kind()
     {

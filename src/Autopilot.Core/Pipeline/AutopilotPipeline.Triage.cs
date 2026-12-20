@@ -363,18 +363,6 @@ public sealed partial class AutopilotPipeline
                 [], RiskLevel.High);
         }
 
-        // ADR 0246: tests a recorded answer removes leave the task's list before the task is agent-ready; the triage is stored for the new text.
-        if (triage.Label == TriageLabel.AgentReady && options.RemoveAcceptanceTests is { } remove
-            && run.StructuredOutput is { } output && OutputParser.ReadRemovedTests(output, tests.Count) is { Count: > 0 } removedTests)
-        {
-            Write($"{item.Id}: a recorded answer removes acceptance test {string.Join(", ", removedTests)}; removing it from the list");
-            await remove(item.Id, removedTests, ct).ConfigureAwait(false);
-            item = await options.WorkItems.GetAsync(item.Id, ct).ConfigureAwait(false) ?? item;
-            // The stored triage must not keep the removed test: the reviewer and the gate read it before the body.
-            var left = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
-            triage = triage with { AcceptanceTests = left.Count > 0 ? left : null };
-        }
-
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.
         var sameScope = gated is not null && triage.Label == TriageLabel.AgentReady
             && run.StructuredOutput is { ValueKind: System.Text.Json.JsonValueKind.Object } answer
