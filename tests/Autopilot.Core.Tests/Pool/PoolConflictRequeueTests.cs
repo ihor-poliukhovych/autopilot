@@ -194,6 +194,77 @@ public sealed class PoolConflictRequeueTests : IDisposable
         Assert.False(_tasks.Get(_task.Number)!.Closed);
     }
 
+    // Task 1160: a task that runs again (an earlier run passed the gate) whose pull request is merged meanwhile is stopped.
+    [Theory]
+    [InlineData("MERGED", null, true)]
+    [InlineData("OPEN", null, false)]
+    [InlineData("MERGED", "gh is not available", false)]
+    public async Task A_running_task_whose_pull_request_is_merged_is_stopped_closed_and_its_slot_freed(string state, string? failure, bool stopped)
+    {
+        _source.State = "OPEN";
+        _pool.Add(_task.Id);
+        var merged = Merged();
+        var started = new TaskCompletionSource();
+        var finish = new TaskCompletionSource();
+        var cancelled = false;
+        var run = new PoolRunner(_pool, new RunStore(_workspace, "shop"), new ProjectRunLock(_workspace, _ => false, () => 1, TimeProvider.System), "shop",
+            async (id, token) =>
+            {
+                started.TrySetResult();
+                try
+                {
+                    await finish.Task.WaitAsync(token);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                    throw;
+                }
+
+                return new ImplementResult(id, ImplementOutcome.Published, "ok", "autopilot/" + id);
+            },
+            new PoolRunOptions
+            {
+                Config = () => new PoolConfig { Concurrency = 1 },
+                PollInterval = TimeSpan.FromMilliseconds(20),
+                HeartbeatInterval = TimeSpan.FromMilliseconds(20),
+                MergedCheckInterval = TimeSpan.Zero,
+                RunningMergedCheck = (ids, token) => merged.RunRunningAsync(ids, token),
+                State = new PoolStateStore(_workspace, "shop"),
+            }).RunAsync(null, Path.Combine(_temp, "report"), CancellationToken.None);
+        await started.Task;
+        _source.State = state;
+        _source.Failure = failure;
+        if (stopped)
+        {
+            await run;
+        }
+        else
+        {
+            await Task.Delay(300); // pause-allowed: proves a running task is NOT stopped, so no event exists to wait for
+            Assert.False(cancelled);
+            finish.SetResult();
+            await run;
+        }
+
+        Assert.Equal(stopped, cancelled);
+        Assert.Equal(stopped, _tasks.Get(_task.Number)!.Closed);
+        Assert.Equal(stopped, _tasks.Show(_task.Number)!.History.Any(h => h.Summary == "Merged (#7) while it ran"));
+        Assert.DoesNotContain(_pool.List(), e => e.WorkItemId == _task.Id && stopped);
+        Assert.DoesNotContain(new PoolStateStore(_workspace, "shop").Slots(), s => s.State == "running");
+    }
+
+    [Fact]
+    public async Task A_running_task_that_was_never_published_is_not_looked_up()
+    {
+        _source.State = "MERGED";
+        var other = _tasks.Add("Never published");
+        var found = await Merged().RunRunningAsync([other.Id]);
+
+        Assert.Empty(found);
+        Assert.False(_tasks.Get(other.Number)!.Closed);
+    }
+
     [Fact]
     public async Task A_conflicting_pull_request_puts_the_task_back_once_per_main_head()
     {

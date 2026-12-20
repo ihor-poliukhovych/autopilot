@@ -19,14 +19,25 @@ public sealed class PoolMergedPullRequests(
 {
     /// <summary>Looks at the given queued tasks and closes those whose pull request is merged. Returns the ids it closed.</summary>
     /// <param name="autoMergeOnly">Look only at tasks whose auto-merge decision is on (the loop turn); false looks at every published task (before a start).</param>
-    public async Task<IReadOnlyList<string>> RunAsync(IReadOnlyCollection<string> ids, bool autoMergeOnly, CancellationToken ct = default)
+    public Task<IReadOnlyList<string>> RunAsync(IReadOnlyCollection<string> ids, bool autoMergeOnly, CancellationToken ct = default) =>
+        LookAsync(ids, autoMergeOnly, includeRunning: false, ct);
+
+    /// <summary>
+    /// Task 1160: looks at tasks that run now and closes those whose pull request is merged (history "Merged (#N) while it ran").
+    /// The caller stops their runs. A task counts as published when an earlier run passed the gate with a branch; one never
+    /// published is not looked up.
+    /// </summary>
+    public Task<IReadOnlyList<string>> RunRunningAsync(IReadOnlyCollection<string> ids, CancellationToken ct = default) =>
+        LookAsync(ids, autoMergeOnly: false, includeRunning: true, ct);
+
+    private async Task<IReadOnlyList<string>> LookAsync(IReadOnlyCollection<string> ids, bool autoMergeOnly, bool includeRunning, CancellationToken ct)
     {
         if (ids.Count == 0)
         {
             return [];
         }
 
-        var running = state?.Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
+        var running = includeRunning ? new HashSet<string>() : state?.Slots().Where(s => s.State == "running").Select(s => s.WorkItemId).ToHashSet(StringComparer.Ordinal) ?? [];
         var lastRuns = runs.LastRuns();
         var decisions = autoMerge.All();
         var candidates = new List<(LocalTask Task, string Branch, bool Auto)>();
@@ -69,7 +80,14 @@ public sealed class PoolMergedPullRequests(
                 continue;
             }
 
-            if (auto)
+            if (includeRunning)
+            {
+                var url = merged.Url;
+                var number = url.Contains('/') ? url[(url.LastIndexOf('/') + 1)..] : url;
+                tasks.AppendHistory(task.Number, LocalTaskService.HistoryKind.Pool,
+                    int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out var m) ? $"Merged (#{m}) while it ran" : "Merged while it ran", url);
+            }
+            else if (auto)
             {
                 var url = merged.Url;
                 var number = url.Contains('/') ? url[(url.LastIndexOf('/') + 1)..] : url;

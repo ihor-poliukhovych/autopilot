@@ -177,6 +177,9 @@ public sealed class PoolRunOptions
     /// </summary>
     public Func<IReadOnlyCollection<string>, bool, CancellationToken, Task<IReadOnlyList<string>>>? MergedCheck { get; init; }
 
+    /// <summary>Task 1160: like <see cref="MergedCheck"/> for tasks that run now. It closes the merged ones and returns their ids; the pool stops their runs.</summary>
+    public Func<IReadOnlyCollection<string>, CancellationToken, Task<IReadOnlyList<string>>>? RunningMergedCheck { get; init; }
+
     /// <summary>How often <see cref="MergedCheck"/> looks at the queued auto-merge tasks on the loop turn.</summary>
     public TimeSpan MergedCheckInterval { get; init; } = TimeSpan.FromMinutes(1);
 
