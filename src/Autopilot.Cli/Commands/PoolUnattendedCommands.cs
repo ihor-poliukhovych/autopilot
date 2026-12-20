@@ -269,9 +269,33 @@ internal static class PoolUnattendedCommands
                     {
                         var head = await git.TryGetCommitAsync($"{config.Remote}/{config.BaseBranch}", token).ConfigureAwait(false)
                             ?? await git.TryGetCommitAsync(config.BaseBranch, token).ConfigureAwait(false);
+                        // ADR 0241: a conflicting published branch is first updated in its own branch (no new attempt branch).
+                        var updater = new Autopilot.Core.Pool.PublishedBranchUpdater(git, config, worktreeRoot,
+                            async (dir, gateToken) =>
+                            {
+                                foreach (var command in new[] { config.Commands?.Build, config.Commands?.Test })
+                                {
+                                    if (string.IsNullOrWhiteSpace(command))
+                                    {
+                                        continue;
+                                    }
+
+                                    var run = await Autopilot.Core.Process.ShellRunner.RunAsync(command.Trim(), dir, config.Gate.CommandTimeout(),
+                                        Autopilot.Core.Facts.GateFactsCollector.CommandEnvironment, gateToken, config.PassEnvironment).ConfigureAwait(false);
+                                    if (!run.Succeeded)
+                                    {
+                                        var tail = run.Output.Length > 500 ? run.Output[^500..] : run.Output;
+                                        return $"\"{command.Trim()}\" failed: {tail.Trim()}";
+                                    }
+                                }
+
+                                return null;
+                            },
+                            async (taskId, dir, files, agentToken) => await items.GetAsync(taskId, agentToken).ConfigureAwait(false) is { } item
+                                && await pipeline.ResolvePublishedConflictsAsync(item, dir, files, agentToken).ConfigureAwait(false));
                         await new Autopilot.Core.Pool.PoolConflictRequeue(conflictTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
                             new PoolService(workspace, project.Key), new PoolRunEventStore(workspace, project.Key),
-                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config)
+                            new Autopilot.Core.Pool.ConflictRequeueStore(workspace, project.Key), conflictSource, config.BaseBranch, config, updater)
                             .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
                     }
                     : null,
