@@ -62,6 +62,33 @@ public sealed class PoolLiveStatusTests
     }
 
     [Fact]
+    public async Task The_status_api_returns_the_plan_only_in_strict_overlap_mode()
+    {
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.SavePlan(new PoolPlan(
+            [new PoolPlanTask("1", 0, null, null, []), new PoolPlanTask("2", 1, "1", "waits for #1: both change PoolTasks.cs", ["PoolTasks.cs"])],
+            [["1"], ["2"]], DateTimeOffset.UtcNow));
+
+        var (_, off) = await ui.GetAsync("/api/projects/demo/pool/status");
+        Assert.Equal(JsonValueKind.Null, off.GetProperty("plan").ValueKind); // the default mode is off
+
+        var path = Autopilot.Core.Config.ConfigLoader.ConfigPath(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        var root = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var pool = root["pool"] as System.Text.Json.Nodes.JsonObject ?? new System.Text.Json.Nodes.JsonObject();
+        root["pool"] = pool;
+        pool["overlap"] = "strict";
+        File.WriteAllText(path, root.ToJsonString());
+
+        var (_, strict) = await ui.GetAsync("/api/projects/demo/pool/status");
+        var plan = strict.GetProperty("plan");
+        Assert.Equal(["1", "2"], plan.GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+        Assert.Equal(2, plan.GetProperty("waves").GetArrayLength());
+        Assert.Equal("waits for #1: both change PoolTasks.cs", plan.GetProperty("tasks")[1].GetProperty("reason").GetString());
+    }
+
+    [Fact]
     public void The_stage_line_names_the_gate_step()
     {
         if (Eval("1") is null)

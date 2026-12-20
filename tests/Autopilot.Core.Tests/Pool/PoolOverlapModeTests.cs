@@ -248,6 +248,122 @@ public sealed class PoolOverlapModeTests : IDisposable
         await run;
     }
 
+    private const string PoolTasksCs = "src/Autopilot.Core/Pool/PoolTasks.cs";
+
+    [Fact]
+    public async Task Strict_mode_keeps_tasks_on_one_file_apart_runs_disjoint_ones_together_and_stores_the_plan()
+    {
+        foreach (var id in new[] { "1", "2", "3" })
+        {
+            _pool.Add(id);
+        }
+
+        _config = _config with { Concurrency = 3, Overlap = PoolOverlapModes.Strict };
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, [PoolTasksCs], [], PathSource: PathSource.Triage);
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, [PoolTasksCs, "docs/a.md"], [], PathSource: PathSource.Triage);
+        _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["src/Other/x.cs"], [], PathSource: PathSource.Triage);
+        var started = new List<string>();
+        var release = new TaskCompletionSource();
+        var run = RunAsync(async id =>
+        {
+            lock (started) { started.Add(id); }
+            await release.Task;
+            return Published(id);
+        });
+
+        await WaitAsync(() => { lock (started) { return started.Count == 2; } });
+        await WaitAsync(() => _state.Plan() is { } p && p.Tasks.Any(t => t.Id == "2"));
+        lock (started) { Assert.Equal(["1", "3"], started.Order()); }
+        Assert.Equal($"shares files with task 1 (both change {PoolTasksCs})", _state.Slots().Single(s => s.WorkItemId == "2").Detail);
+        var plan = _state.Plan()!;
+        Assert.Equal($"waits for #1: both change {PoolTasksCs}", plan.Tasks.Single(t => t.Id == "2").Reason);
+        release.SetResult();
+        await run;
+    }
+
+    [Fact]
+    public async Task Strict_mode_waits_for_a_published_task_until_it_is_merged_and_looks_again_after_a_triage()
+    {
+        foreach (var id in new[] { "1", "2", "3", "9" })
+        {
+            _pool.Add(id);
+        }
+
+        _config = _config with { Concurrency = 3, Overlap = PoolOverlapModes.Strict, Unattended = false };
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, [PoolTasksCs], [], PathSource: PathSource.Triage);
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, [PoolTasksCs], [], PathSource: PathSource.Triage);
+        _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["**"], [], PathSource: PathSource.Project); // not triaged yet
+        _tasks.Infos["9"] = new PoolTaskInfo("Nine", string.Empty, ["docs/z.md"], [], PathSource: PathSource.Triage);
+        var started = new List<string>();
+        var holdNine = new TaskCompletionSource();
+        var run = RunAsync(async id =>
+        {
+            lock (started) { started.Add(id); }
+            if (id == "9") { await holdNine.Task; }
+            return Published(id);
+        });
+
+        await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting" && s.Detail!.Contains("published and waits to be merged", StringComparison.Ordinal)));
+        lock (started) { Assert.DoesNotContain("2", started); }
+
+        // The triage of task 3 finds files nobody else touches; the merge of task 1 frees task 2.
+        _tasks.Infos["3"] = new PoolTaskInfo("Three", string.Empty, ["docs/three.md"], [], PathSource: PathSource.Triage);
+        _tasks.UnmergedBranches.Clear();
+        await WaitAsync(() => { lock (started) { return started.Contains("2") && started.Contains("3"); } });
+        holdNine.SetResult();
+        await run;
+    }
+
+    [Fact]
+    public async Task Strict_mode_keeps_a_task_queued_for_a_published_task_when_nothing_else_runs()
+    {
+        foreach (var id in new[] { "1", "2" })
+        {
+            _pool.Add(id);
+        }
+
+        _config = _config with { Concurrency = 2, Overlap = PoolOverlapModes.Strict, Unattended = false };
+        _tasks.UnmergedBranches.Add("autopilot/1");
+        _tasks.Infos["1"] = new PoolTaskInfo("One", string.Empty, [PoolTasksCs], [], PathSource: PathSource.Triage);
+        _tasks.Infos["2"] = new PoolTaskInfo("Two", string.Empty, [PoolTasksCs], [], PathSource: PathSource.Triage);
+        var started = new List<string>();
+        var run = RunAsync(id =>
+        {
+            lock (started) { started.Add(id); }
+            return Task.FromResult(Published(id));
+        });
+
+        // Nothing else runs once task 1 is published: task 2 stays queued; it is not parked as a dependency cycle.
+        await run;
+        Assert.Empty(_state.Parked());
+        lock (started) { Assert.Equal(["1"], started); }
+        Assert.Contains("2", _pool.List().Select(e => e.WorkItemId));
+    }
+
+    [Fact]
+    public void The_analyzer_puts_unblocking_tasks_first_then_small_ones_then_queue_order()
+    {
+        PoolTaskInfo Info(string[] paths, params string[] dependsOn) => new("T", string.Empty, paths, dependsOn, PathSource: PathSource.Triage);
+        var infos = new Dictionary<string, PoolTaskInfo>
+        {
+            ["a"] = Info(["x/**"]),
+            ["b"] = Info(["x/b.cs", "x/c.cs"]),
+            ["c"] = Info(["x/c.cs"]),
+            ["d"] = Info(["x/**", "y/**"], "e"),
+            ["e"] = Info(["x/**", "z/**", "w/**"]),
+            ["s"] = Info(["x/**"]),
+        };
+
+        var order = PoolPlanner.Order(["a", "b", "c", "d", "e", "s"], infos, new HashSet<string> { "s" });
+
+        Assert.Equal(["s", "e", "c", "b", "a", "d"], order); // started, unblocking, then by size (c 1, b 2, a 10, d 20)
+
+        var plan = PoolPlanner.Build(["c", "b", "a"], infos, [], [], new PoolConfig { Overlap = PoolOverlapModes.Strict }, DateTimeOffset.UnixEpoch);
+        Assert.Equal([["c"], ["b"], ["a"]], plan.Waves);
+        Assert.Equal("waits for #b: x/** and x/b.cs cover the same files", plan.Tasks[2].Reason);
+    }
+
     // ---------- conflicts at merge ----------
 
     [Fact]

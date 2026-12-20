@@ -245,6 +245,9 @@ public sealed record PoolStatusView(
     /// <summary>The events of the latest pool run, in the order they were appended.</summary>
     public IReadOnlyList<PoolTimelineEntryView> Timeline { get; init; } = [];
 
+    /// <summary>With <c>pool.overlap: strict</c> (ADR 0237): the planned order, the waves of parallel tasks and each wait reason; otherwise null.</summary>
+    public PoolPlan? Plan { get; init; }
+
     /// <summary>The tasks waiting in the pool, each with one readiness word.</summary>
     public IReadOnlyList<PoolQueueTaskView> Queue { get; init; } = [];
 
@@ -277,9 +280,6 @@ public sealed record PoolStatusView(
 
     /// <summary>Task 1134: where the drafts go (the publisher) and the drafts that are still local branches, not pushed.</summary>
     public PoolPublisherView? Publisher { get; init; }
-
-    /// <summary>ADR 0235: the auto-merge decision of each published pull request, by task id, with its reason.</summary>
-    public IReadOnlyList<PoolAutoMergeView> AutoMerge { get; init; } = [];
 
     /// <summary>Every task that waits (not running, not merged), with whom it waits for (#523), in queue order.</summary>
     public IReadOnlyList<PoolWaitView> Waiting { get; init; } = [];
