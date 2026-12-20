@@ -1,4 +1,4 @@
-# 0187. A pool run owns its agent and gate processes and ends them when it stops
+# 0242. A pool run owns its agent and gate processes and ends them when it stops
 
 ## Status
 
