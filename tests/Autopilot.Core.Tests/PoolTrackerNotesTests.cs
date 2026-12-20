@@ -93,30 +93,22 @@ public sealed class PoolTrackerNotesTests : IDisposable
         Assert.Equal(["200"], (await tasks.DescribeAsync("201", default))!.DependsOn);
     }
 
-    // ADR 0246: an agent-ready triage that names a removed acceptance test takes it out of the task's list before the task is agent-ready.
+    // ADR 0246: the removal takes the tests out of the list, keeps one line per removed test in the text, and the stored text can be read back.
     [Fact]
-    public async Task A_recorded_answer_that_removes_an_acceptance_test_changes_the_list_and_keeps_the_triage_current()
+    public void Removing_acceptance_tests_changes_the_list_and_leaves_a_line_for_each()
     {
         var local = new LocalTaskService(_workspace, "demo");
         var task = local.Add("Export", AcceptanceTestsSection.Compose("Export the report.", ["Header row", "Second test", "Footer"]), [], "test");
-        var triageStore = new TriageStore(Path.Combine(_temp, "project"));
-        var source = new LocalTaskWorkItemSource(local, triageStore);
-        var tasks = new PipelinePoolTasks(null!, source, triageStore, local, null!, new AutopilotConfig(), null, _state);
-        var item = (await source.GetAsync(task.Id, default))!;
-        await triageStore.SaveAsync(item, new TriageResult(TriageLabel.AgentReady, "ok", ["a"], RiskLevel.Low, AcceptanceTests: ["Header row", "Second test", "Footer"]) { RemovedAcceptanceTests = [2] }, default);
 
-        // Stored by a route that is not the pool's re-triage (CLI or web triage): the pool's read applies it.
-        Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync(task.Id, default)).State);
+        var (body, removed, what) = RemovedAcceptanceTests.Apply(task.Body, [2]);
+        local.Update(task.Number, null, body, "test");
 
         var after = local.Get(task.Number)!;
-        var (_, list) = AcceptanceTestsSection.Parse(after.Body);
-        Assert.Equal(["Header row", "Footer"], list);
+        Assert.Equal(["Header row", "Footer"], AcceptanceTestsSection.Parse(after.Body).Items);
+        Assert.Equal(["Second test"], removed);
         Assert.Equal(["Second test"], RemovedAcceptanceTests.Parse(after.Body));
-        Assert.Contains(local.Show(task.Number)!.History, h => h.Summary.Contains("acceptance test 2 removed", StringComparison.Ordinal));
-        Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync(task.Id, default)).State);
-        var stored = (await triageStore.LoadRecordAsync(task.Id, default))!.Result;
-        Assert.Equal(["Header row", "Footer"], stored.AcceptanceTests);
-        Assert.Null(stored.RemovedAcceptanceTests);
+        Assert.Contains("acceptance test 2 removed", what, StringComparison.Ordinal);
+        Assert.Equal("Do the rest.", RemovedAcceptanceTests.Filter("Add a test for Second test. Do the rest.", removed));
     }
 
     [Fact]

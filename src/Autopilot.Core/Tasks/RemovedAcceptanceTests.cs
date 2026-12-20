@@ -14,6 +14,20 @@ public static class RemovedAcceptanceTests
 
     public static string Line(string test) => Prefix + test.ReplaceLineEndings(" ").Trim();
 
+    /// <summary>
+    /// The text of a task after the tests with these numbers are removed from its list (through <see cref="AcceptanceTestsChange"/>),
+    /// with one <see cref="Line"/> per removed test added to the story. Also the removed tests and a short description.
+    /// </summary>
+    public static (string Body, IReadOnlyList<string> Removed, string What) Apply(string? body, IReadOnlyList<int> numbers)
+    {
+        var (story, items) = AcceptanceTestsSection.Parse(body);
+        var (list, what) = new AcceptanceTestsChange { Remove = numbers }.Apply(items);
+        var removed = numbers.Distinct().OrderBy(n => n).Select(n => items[n - 1]).ToList();
+        var lines = string.Join("\n", removed.Select(Line));
+        var newStory = string.IsNullOrWhiteSpace(story) ? lines : story.TrimEnd() + "\n\n" + lines;
+        return (AcceptanceTestsSection.Compose(newStory, list), removed, what);
+    }
+
     /// <summary>The removed tests the text names.</summary>
     public static IReadOnlyList<string> Parse(string? body) =>
         string.IsNullOrEmpty(body)

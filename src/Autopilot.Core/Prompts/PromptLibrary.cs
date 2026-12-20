@@ -964,6 +964,11 @@ public static class PromptLibrary
             }
 
             text.AppendLine();
+            if (numbered)
+            {
+                text.AppendLine("If a recorded answer removes one of these tests or moves it to another task, put its number in `removedAcceptanceTests` (an array of integers). Leave the field out otherwise.");
+                text.AppendLine();
+            }
         }
 
         if (criteria is not null)

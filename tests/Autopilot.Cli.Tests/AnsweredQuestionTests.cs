@@ -31,10 +31,13 @@ public sealed class AnsweredQuestionTests
     private static TaskQuestion Answered(string question, string answer) =>
         new(question, DateTimeOffset.UtcNow.AddHours(-2), answer, DateTimeOffset.UtcNow.AddHours(-1));
 
-    private static async Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, params object[] answers)
+    private static Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, params object[] answers) =>
+        TriageAsync(earlier, "Close it.\n", null, answers);
+
+    private static async Task<(TriageItemResult Result, List<string> Prompts)> TriageAsync(IReadOnlyList<TaskQuestion> earlier, string body, List<IReadOnlyList<int>>? removed, params object[] answers)
     {
         using var repo = await TestRepo.CreateAsync(new Dictionary<string, string> { [".gitignore"] = ".autopilot/out/\n", ["README.md"] = "hello\n" });
-        repo.Write(".autopilot/tasks/001-first.md", "# First task\nClose it.\n");
+        repo.Write(".autopilot/tasks/001-first.md", "# First task\n" + body);
         await repo.GitAsync("add", "-A");
         await repo.GitAsync("commit", "--quiet", "-m", "tasks");
         var prompts = new List<string>();
@@ -59,6 +62,7 @@ public sealed class AnsweredQuestionTests
             Facts = new NoFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EarlierQuestions = _ => earlier,
+            RemoveAcceptanceTests = removed is null ? null : (_, numbers, _) => { removed.Add(numbers); return Task.CompletedTask; },
         });
         var result = Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None));
         return (result, prompts);
@@ -75,6 +79,26 @@ public sealed class AnsweredQuestionTests
         Assert.Equal(2, prompts.Count);
         Assert.Contains("Option A: Close as implemented", prompts[0], StringComparison.Ordinal);
         Assert.Contains("This question was already answered", prompts[1], StringComparison.Ordinal);
+    }
+
+    // ADR 0246: triage sees the tests numbered and, for an agent-ready result that names removed tests, code removes them from the list.
+    [Fact]
+    public async Task An_agent_ready_triage_that_names_removed_acceptance_tests_has_them_removed_from_the_list()
+    {
+        var body = AcceptanceTestsSection.Compose("Export the report.", ["Header row", "Second test", "Footer"]);
+        var removed = new List<IReadOnlyList<int>>();
+        var ready = new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "x" }, risk = "low", removedAcceptanceTests = new[] { 2, 7 } };
+
+        var (result, prompts) = await TriageAsync([], body, removed, ready);
+
+        Assert.True(result.Succeeded);
+        Assert.Equal([2], Assert.Single(removed));
+        Assert.Contains("2. Second test", prompts[0], StringComparison.Ordinal);
+        Assert.Contains("`removedAcceptanceTests`", prompts[0], StringComparison.Ordinal);
+
+        var without = new List<IReadOnlyList<int>>();
+        await TriageAsync([], body, without, new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "x" }, risk = "low" });
+        Assert.Empty(without);
     }
 
     [Fact]

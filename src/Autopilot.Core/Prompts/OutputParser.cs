@@ -97,7 +97,6 @@ public static class OutputParser
             DescriptionQuality = IsPoorText(json) ? DescriptionQuality.Poor : DescriptionQuality.Ok,
             DescriptionQualityReason = Blank(ReadString(json, "descriptionQualityReason")),
             DetailedDescription = IsPoorText(json) ? ReadDetail(json) : null,
-            RemovedAcceptanceTests = parsedLabel == TriageLabel.AgentReady ? ReadRemovedTests(json, acceptanceTests?.Count ?? 0) : null,
         };
         if (isQuestion)
         {
@@ -107,12 +106,12 @@ public static class OutputParser
         return true;
     }
 
-    // ADR 0246: only numbers of tests the task has; none when the field is absent.
-    private static IReadOnlyList<int>? ReadRemovedTests(JsonElement json, int count)
+    /// <summary>ADR 0246: the numbers (1-based) of the task's acceptance tests that triage says a recorded answer removes. Only numbers of tests the task has; empty when the field is absent.</summary>
+    public static IReadOnlyList<int> ReadRemovedTests(JsonElement json, int count)
     {
-        if (!TryGetProperty(json, "removedAcceptanceTests", out var list) || list.ValueKind != JsonValueKind.Array)
+        if (json.ValueKind != JsonValueKind.Object || !TryGetProperty(json, "removedAcceptanceTests", out var list) || list.ValueKind != JsonValueKind.Array)
         {
-            return null;
+            return [];
         }
 
         var numbers = list.EnumerateArray()
@@ -120,7 +119,7 @@ public static class OutputParser
             .Select(e => e.GetInt32())
             .Where(n => n >= 1 && n <= count)
             .Distinct().Order().ToList();
-        return numbers.Count == 0 ? null : numbers;
+        return numbers;
     }
 
     /// <summary>The fewest and the most slices a slice plan may have. A single slice is no plan.</summary>

@@ -18,11 +18,14 @@ covering that test, the pool master wrote a note asking for it, and triage parke
 
 - `triage.schema.json` has an optional field `removedAcceptanceTests`: the numbers (1-based, as the prompt lists them) of the
   acceptance tests a recorded answer removes or moves to another task. Absent or empty means none. It is not in `required`.
-- `OutputParser.TryParseTriage` reads it into `TriageResult.RemovedAcceptanceTests`. It keeps only distinct numbers that exist
-  in the task's list, and only for an `agent-ready` result.
-- When a re-triage stores an agent-ready result with the field set, `PipelinePoolTasks.RetriageAsync` removes those tests from
-  the task's list with `AcceptanceTestsChange` before the task becomes agent-ready, adds a line to the task text naming each
-  removed test (`RemovedAcceptanceTests.Line`), writes a task history line, and stores the triage again for the new text.
+- `OutputParser.ReadRemovedTests` reads it from the triage answer. It keeps only distinct numbers that exist in the task's
+  list. The field is not stored in `TriageResult`; it is used once, when the triage is made.
+- `triage.md` is unchanged. The triage prompt numbers the acceptance tests and `PromptLibrary` adds, under that list, the
+  line that names the field, so the base prompt and its byte budget stay as they were.
+- When triage returns an agent-ready result with the field set, `AutopilotPipeline.TriageOneAsync` calls the option
+  `RemoveAcceptanceTests` before it stores the result. The CLI's version removes those tests from the task's list with
+  `AcceptanceTestsChange` (`RemovedAcceptanceTests.Apply`), adds a line to the task text naming each removed test
+  (`RemovedAcceptanceTests.Line`) and writes a task history line. The triage is then stored for the new text, so it stays current.
 - The pool master's failure classification gets the removed tests and is told not to ask for them. `BuildStep` drops any
   sentence of the master's retry note that names a removed test (`RemovedAcceptanceTests.Filter`), so a note asking for it is
   never written.

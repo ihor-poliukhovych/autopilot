@@ -109,6 +109,7 @@ public static class ProjectServices
             ReadTaskRelease = readTaskRelease,
             GoalChecks = tasks?.GoalChecks,
             SaveSpec = tasks is null ? null : (id, spec, _) => SaveSpec(tasks, id, spec),
+            RemoveAcceptanceTests = tasks is null ? null : (id, numbers, _) => RemoveAcceptanceTests(tasks, id, numbers),
             LogOnTask = tasks is null ? null : (id, summary, detail, _) => LogOnTask(tasks, id, summary, detail),
             PrepareRelated = tasks is not null && config.Related.Count > 0
                 ? (warn, token) => RelatedRepositories.PrepareAsync(tasks.Workspace, tasks.ProjectKey, config.Related, warn, token)
@@ -185,6 +186,20 @@ public static class ProjectServices
         if (int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) && tasks.Get(number) is not null)
         {
             tasks.AppendHistory(number, LocalTaskService.HistoryKind.Updated, summary, detail);
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>ADR 0246: removes the acceptance tests a recorded answer removes from a workspace task and records it in the history. Anything but a task number is left alone.</summary>
+    private static Task RemoveAcceptanceTests(LocalTaskService tasks, string id, IReadOnlyList<int> numbers)
+    {
+        if (int.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number)
+            && tasks.Get(number) is { } stored)
+        {
+            var (body, removed, what) = Autopilot.Core.Tasks.RemovedAcceptanceTests.Apply(stored.Body, numbers);
+            tasks.Update(number, null, body, "autopilot");
+            tasks.AppendHistory(number, LocalTaskService.HistoryKind.Updated, $"A recorded answer removed {what}.", string.Join("\n", removed.Select(t => "- " + t)));
         }
 
         return Task.CompletedTask;
