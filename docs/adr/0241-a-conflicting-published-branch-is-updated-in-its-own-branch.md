@@ -37,6 +37,12 @@ the work already is.
 Bad: the gate here is the build and test commands, not the full merge gate with its review evidence. The updated branch is not
 reviewed again; a changed pull request is still checked by the project's CI and by the person who merges it.
 
+## Alternatives considered
+
+- Always rebuild on a new `-attempt-N` branch (ADR 0227 alone): rejected, it costs an agent run and a second pull request for a
+  conflict a command can fix.
+- Renumber a duplicate migration automatically: rejected, it needs its own setting and decision; left to a person.
+
 ## Relation to other records
 
 ADR 0227 stays in force for every case this record does not handle (a failed update, a fork, several open pull requests, no
