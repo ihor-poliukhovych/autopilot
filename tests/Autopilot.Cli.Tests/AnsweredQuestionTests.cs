@@ -62,7 +62,12 @@ public sealed class AnsweredQuestionTests
             Facts = new NoFacts(),
             WorktreeRoot = repo.WorktreeRoot,
             EarlierQuestions = _ => earlier,
-            RemoveAcceptanceTests = removed is null ? null : (_, numbers, _) => { removed.Add(numbers); return Task.CompletedTask; },
+            RemoveAcceptanceTests = removed is null ? null : (_, numbers, _) =>
+            {
+                removed.Add(numbers);
+                repo.Write(".autopilot/tasks/001-first.md", "# First task\n" + RemovedAcceptanceTests.Apply(body, numbers).Body);
+                return Task.CompletedTask;
+            },
         });
         var result = Assert.Single(await pipeline.TriageAsync("001", CancellationToken.None));
         return (result, prompts);
@@ -93,6 +98,7 @@ public sealed class AnsweredQuestionTests
 
         Assert.True(result.Succeeded);
         Assert.Equal([2], Assert.Single(removed));
+        Assert.Equal(["Header row", "Footer"], result.Triage!.AcceptanceTests);
         Assert.Contains("2. Second test", prompts[0], StringComparison.Ordinal);
         Assert.Contains("`removedAcceptanceTests`", prompts[0], StringComparison.Ordinal);
 

@@ -370,6 +370,9 @@ public sealed partial class AutopilotPipeline
             Write($"{item.Id}: a recorded answer removes acceptance test {string.Join(", ", removedTests)}; removing it from the list");
             await remove(item.Id, removedTests, ct).ConfigureAwait(false);
             item = await options.WorkItems.GetAsync(item.Id, ct).ConfigureAwait(false) ?? item;
+            // The stored triage must not keep the removed test: the reviewer and the gate read it before the body.
+            var left = Autopilot.Core.Tasks.AcceptanceTestsSection.Parse(item.Body).Items;
+            triage = triage with { AcceptanceTests = left.Count > 0 ? left : null };
         }
 
         // Code ties the answer to the text it was asked about: the hash of the gated text, never a value from the model.
