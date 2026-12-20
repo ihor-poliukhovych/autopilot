@@ -133,7 +133,7 @@ public sealed partial class PoolRunner
                             }
                         }
 
-                        pending = PoolPlanner.Order(pending, infos, state?.StartedTasks() ?? new HashSet<string>());
+                        pending = PoolPlanner.Order(pending, infos, state?.StartedTasks() ?? new HashSet<string>(), _options.Config());
                     }
 
                     // Fill the free slots, in run order (started tasks first, ADR 0075), with tasks that may start now.
@@ -605,7 +605,7 @@ public sealed partial class PoolRunner
                         heldBy = new DependencyHold(string.Empty, null, false, true);
                     }
 
-                    var unknown =info.PathSource == PathSource.Project ? id : otherInfo.PathSource == PathSource.Project ? other : null;
+                    var unknown = info.PathSource == PathSource.Project ? id : otherInfo.PathSource == PathSource.Project ? other : null;
                     return unknown is null
                         ? $"shares files with task {other} ({why})"
                         : $"shares files with task {other} ({why}); the expected paths of task {unknown} are not known yet, so the project's writable paths stand in";

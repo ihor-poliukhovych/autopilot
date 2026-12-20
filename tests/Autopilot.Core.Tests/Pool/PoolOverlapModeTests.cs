@@ -347,21 +347,25 @@ public sealed class PoolOverlapModeTests : IDisposable
         PoolTaskInfo Info(string[] paths, params string[] dependsOn) => new("T", string.Empty, paths, dependsOn, PathSource: PathSource.Triage);
         var infos = new Dictionary<string, PoolTaskInfo>
         {
-            ["a"] = Info(["x/**"]),
-            ["b"] = Info(["x/b.cs", "x/c.cs"]),
-            ["c"] = Info(["x/c.cs"]),
-            ["d"] = Info(["x/**", "y/**"], "e"),
-            ["e"] = Info(["x/**", "z/**", "w/**"]),
-            ["s"] = Info(["x/**"]),
+            ["a"] = Info(["a/**"]),
+            ["b"] = Info(["b/1.cs", "b/2.cs"]),
+            ["c"] = Info(["c/1.cs"]),
+            ["d"] = Info(["d/**", "d2/**"], "e"),
+            ["e"] = Info(["e/**", "e2/**", "e3/**"]),
+            ["s"] = Info(["s/**"]),
         };
 
         var order = PoolPlanner.Order(["a", "b", "c", "d", "e", "s"], infos, new HashSet<string> { "s" });
 
-        Assert.Equal(["s", "e", "c", "b", "a", "d"], order); // started, unblocking, then by size (c 1, b 2, a 10, d 20)
+        Assert.Equal(["s", "e", "c", "b", "a", "d"], order); // started, unblocking, then by size (c 1, b 2, a 10), d depends on e
 
-        var plan = PoolPlanner.Build(["c", "b", "a"], infos, [], [], new PoolConfig { Overlap = PoolOverlapModes.Strict }, DateTimeOffset.UnixEpoch);
-        Assert.Equal([["c"], ["b"], ["a"]], plan.Waves);
-        Assert.Equal("waits for #b: x/** and x/b.cs cover the same files", plan.Tasks[2].Reason);
+        // Tasks that overlap an earlier one already wait for it: they keep queue order behind the free tasks.
+        infos["x"] = Info(["c/**"]);
+        Assert.Equal(["b", "x", "c"], PoolPlanner.Order(["x", "c", "b"], infos, new HashSet<string>()));
+
+        var plan = PoolPlanner.Build(["c", "x", "b"], infos, [], [], new PoolConfig { Overlap = PoolOverlapModes.Strict }, DateTimeOffset.UnixEpoch);
+        Assert.Equal([["c", "b"], ["x"]], plan.Waves);
+        Assert.Equal("waits for #c: c/** and c/1.cs cover the same files", plan.Tasks[1].Reason);
     }
 
     // ---------- conflicts at merge ----------

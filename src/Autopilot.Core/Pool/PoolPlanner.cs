@@ -23,15 +23,28 @@ public static class PoolPlanner
     /// The ids in start order: the ids in <paramref name="started"/> first (ADR 0075), then the tasks other queued tasks depend on,
     /// then the smaller tasks, then queue order (the order given). A task without a known info counts as large.
     /// </summary>
-    public static List<string> Order(IReadOnlyList<string> queue, IReadOnlyDictionary<string, PoolTaskInfo> infos, IReadOnlySet<string> started)
+    public static List<string> Order(IReadOnlyList<string> queue, IReadOnlyDictionary<string, PoolTaskInfo> infos, IReadOnlySet<string> started, PoolConfig? pool = null)
     {
+        pool ??= new PoolConfig { Overlap = PoolOverlapModes.Strict };
         var blocking = queue.Where(id => queue.Any(other => other != id && infos.TryGetValue(other, out var o) && o.DependsOn.Contains(id, StringComparer.Ordinal)))
             .ToHashSet(StringComparer.Ordinal);
         var index = queue.Select((id, i) => (id, i)).ToDictionary(p => p.id, p => p.i, StringComparer.Ordinal);
+
+        // A task that overlaps, or depends on, an earlier queued task already waits for it (queue order is its soft dependency),
+        // so only the free tasks are reordered; the others keep their queue place behind them.
+        bool Free(string id)
+        {
+            infos.TryGetValue(id, out var info);
+            return info?.DependsOn.Any(queue.Contains) != true && !queue.Take(index[id]).Any(before =>
+                PathOverlap.Find(info?.Paths ?? ["**"], infos.TryGetValue(before, out var b) ? b.Paths : ["**"], pool.Overlap, pool.SerialPaths) is not null);
+        }
+
+        var free = queue.Where(id => started.Contains(id) || Free(id)).ToHashSet(StringComparer.Ordinal);
         return [.. queue
             .OrderBy(id => started.Contains(id) ? 0 : 1)
-            .ThenBy(id => started.Contains(id) || blocking.Contains(id) ? 0 : 1)
-            .ThenBy(id => started.Contains(id) ? 0 : SizeOf(infos.GetValueOrDefault(id)))
+            .ThenBy(id => free.Contains(id) ? 0 : 1)
+            .ThenBy(id => !free.Contains(id) || started.Contains(id) || blocking.Contains(id) ? 0 : 1)
+            .ThenBy(id => !free.Contains(id) || started.Contains(id) ? 0 : SizeOf(infos.GetValueOrDefault(id)))
             .ThenBy(id => index[id])];
     }
 
