@@ -106,22 +106,6 @@ public static class OutputParser
         return true;
     }
 
-    /// <summary>ADR 0246: the numbers (1-based) of the task's acceptance tests that triage says a recorded answer removes. Only numbers of tests the task has; empty when the field is absent.</summary>
-    public static IReadOnlyList<int> ReadRemovedTests(JsonElement json, int count)
-    {
-        if (json.ValueKind != JsonValueKind.Object || !TryGetProperty(json, "removedAcceptanceTests", out var list) || list.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
-
-        var numbers = list.EnumerateArray()
-            .Where(e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out _))
-            .Select(e => e.GetInt32())
-            .Where(n => n >= 1 && n <= count)
-            .Distinct().Order().ToList();
-        return numbers;
-    }
-
     /// <summary>The fewest and the most slices a slice plan may have. A single slice is no plan.</summary>
     public const int MinSlices = 2;
     public const int MaxSlices = 6;
