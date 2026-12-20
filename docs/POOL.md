@@ -344,6 +344,22 @@ that commit, not from the broken head of the kept `-attempt-N` branch; the kept 
   the pool starts the next attempt from it without using up a retry. A second time counts as a failure as usual.
 - **The settings page** (Agent) shows the three values per role with their hints.
 
+## Why a task waits, and for how long (task 1157)
+
+When memory is over `pool.resources.maxMemoryPercent` the pool holds back every task but the first
+("machine busy: memory is over 80%"). Three things explain such a wait:
+
+- **Pool log.** When memory first holds a task back, `out/pool.log` of the project gets one line: the memory used,
+  the limit and the five processes with the most memory, each with its name, pid, size and whether the pool started it
+  (a descendant of the pool process). While memory stays over the limit no new line follows; one more is written the
+  next time memory goes over again after it was under.
+- **`pool status`.** A waiting task shows how long it has waited, for example `[waited 30 min]`.
+- **Run folder.** Each wait of a task before it gets a slot is appended to `waits.jsonl` in its run folder:
+  `reason` (`memory`, `cpu`, `usage-limit`, `serial-path`, `master-decision` or `other`), `detail` (the text shown in
+  `pool status`), `started` and `ended`. A gap between a finished gate and the next round can be read from it.
+
+Ending leftover agent or test processes is not part of this (see task 1064).
+
 ## A run that died
 
 A running pool records a heartbeat every 30 seconds. If the process is killed, crashes or the machine

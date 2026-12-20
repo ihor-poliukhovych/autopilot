@@ -724,6 +724,22 @@ public sealed class PoolUnattendedCliTests : IDisposable
     }
 
     [Fact]
+    public async Task Pool_status_shows_how_long_a_task_held_back_for_memory_has_waited()
+    {
+        using var repo = await AddProjectAsync();
+        var state = new PoolStateStore(new Ws(WorkspacePath), "demo");
+        var now = DateTimeOffset.UtcNow;
+        state.Beat(Environment.ProcessId, now);
+        state.SetSlot("7", "running", "slot 1", now.AddMinutes(-50));
+        state.SetSlot("8", "waiting", "machine busy: memory is over 80%", now.AddMinutes(-30));
+        state.StartTaskIdle("8", TaskWaitKinds.Queued, now.AddMinutes(-30));
+
+        var text = (await Cli("pool", "status", "--project", "demo")).Out;
+
+        Assert.Matches(@"8\s+waiting\s+machine busy: memory is over 80%\s+\[waited 30 min\]", text);
+    }
+
+    [Fact]
     public async Task Pool_status_tells_a_pool_that_is_not_running_from_one_that_runs_with_no_work_and_gives_the_last_heartbeat()
     {
         using var repo = await AddProjectAsync();
