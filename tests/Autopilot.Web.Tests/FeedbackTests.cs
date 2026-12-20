@@ -8,6 +8,21 @@ namespace Autopilot.Web.Tests;
 public sealed class FeedbackTests
 {
     [Theory]
+    [InlineData("db.client_secret-x: s3cr3tvalue1 and more", "db.client_secret-x: [redacted] and more")]
+    [InlineData("see my.app.password=abcdef12 here", "see my.app.password=[redacted] here")]
+    [InlineData("a,token=abcdef12", "a,token=[redacted]")]
+    public void Redact_keeps_the_whole_name_before_the_redacted_value(string input, string expected) =>
+        Assert.Equal(expected, Feedback.Redact(input));
+
+    [Fact]
+    public void A_secret_after_a_very_long_word_is_still_redacted()
+    {
+        var result = Feedback.Redact(new string('x', 50_000) + "password=hunter2hunter2");
+        Assert.DoesNotContain("hunter2hunter2", result);
+        Assert.EndsWith("password=[redacted]", result);
+    }
+
+    [Theory]
     [InlineData("token=abc123def456", "abc123def456")]
     [InlineData("password: hunter2hunter2", "hunter2hunter2")]
     [InlineData("AUTOPILOT_ADO_PAT=zzzz1111zzzz", "zzzz1111zzzz")]

@@ -123,7 +123,10 @@ public static partial class Feedback
     private static partial Regex PrivateKeyBlock();
 
     // password=..., "token": "...", AUTOPILOT_ADO_PAT=..., client_secret: ...
-    [GeneratedRegex(@"(?<name>[\w.-]*(?:password|passwd|secret|token|api[_-]?key|apikey|credential|_pat)[\w.-]*[""']?)(?<sep>\s*[:=]\s*[""']?)[^\s""',;&]+", RegexOptions.IgnoreCase)]
+    // The name starts only where a run of name characters starts: the match found is the same (the leftmost one starts
+    // there anyway), but a long word is no longer tried again from each of its characters, which took minutes for
+    // a description of 50,000 characters.
+    [GeneratedRegex(@"(?<name>(?<![\w.-])[\w.-]*(?:password|passwd|secret|token|api[_-]?key|apikey|credential|_pat)[\w.-]*[""']?)(?<sep>\s*[:=]\s*[""']?)[^\s""',;&]+", RegexOptions.IgnoreCase)]
     private static partial Regex Assignment();
 
     [GeneratedRegex(@"(\b(?:Bearer|Basic)\s+)[A-Za-z0-9._~+/=-]{8,}", RegexOptions.IgnoreCase)]
