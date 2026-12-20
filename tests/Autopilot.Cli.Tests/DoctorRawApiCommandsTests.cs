@@ -193,6 +193,36 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
+    public async Task The_mcp_check_warns_about_an_env_variable_that_is_not_set_without_naming_a_value()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(root);
+        try
+        {
+            File.WriteAllText(Path.Combine(root, ".mcp.json"),
+                """{ "mcpServers": { "db": { "command": "db-server", "env": { "A": "${DB_SET}", "B": "${DB_MISSING}", "C": "${DB_DEFAULTED:-x}", "D": "literal" } } } }""");
+            var config = new AutopilotConfig
+            {
+                Mcp = [new McpServerAccess { Server = "db", Tools = new Dictionary<string, IReadOnlyList<string>> { ["investigate"] = ["q"] } }],
+            };
+
+            var warn = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None,
+                (_, _, _) => Task.FromResult<DoctorCommand.McpProbeResult?>(null), n => n == "DB_SET" ? "secret-value" : null);
+
+            Assert.Equal(CheckStatus.Warn, warn!.Status);
+            Assert.Contains("\"db\"", warn.Detail, StringComparison.Ordinal);
+            Assert.Contains("DB_MISSING", warn.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("DB_SET", warn.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("DB_DEFAULTED", warn.Detail, StringComparison.Ordinal);
+            Assert.DoesNotContain("secret-value", warn.Detail, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task The_real_mcp_probe_starts_a_server_whose_args_are_relative_to_the_repository()
     {
         var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);

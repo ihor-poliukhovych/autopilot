@@ -287,6 +287,27 @@ public static class ToolPolicyEvaluator
             }
         }
 
+        if (hasObject && policy.HiddenFiles is { Count: > 0 } hidden)
+        {
+            foreach (var field in PathFields)
+            {
+                if (input.TryGetProperty(field, out var hiddenValue) && hiddenValue.ValueKind == JsonValueKind.String
+                    && NamesHiddenFile(hiddenValue.GetString()!, hidden, policy, tool is "Grep" or "Glob"))
+                {
+                    return PolicyDecision.Deny($"{field} '{hiddenValue.GetString()}' is the run's MCP config, which can hold credentials and agents cannot read (rule: hidden-file)");
+                }
+            }
+
+            foreach (var patternField in new[] { "glob", "pattern" })
+            {
+                if (input.TryGetProperty(patternField, out var p) && p.ValueKind == JsonValueKind.String
+                    && NamesHiddenFile(p.GetString()!, hidden, policy, false))
+                {
+                    return PolicyDecision.Deny($"{patternField} names the run's MCP config, which agents cannot read (rule: hidden-file)");
+                }
+            }
+        }
+
         if (tool == "Read" && hasObject && IsReadableFile(input, policy.ReadableFiles))
         {
             return PolicyDecision.Allow("Read of an image of the work item");
@@ -511,6 +532,50 @@ public static class ToolPolicyEvaluator
     }
 
     /// <summary>True when a token of a shell command (or the value after '=' in it) points into the workspace home folder.</summary>
+    /// <summary>
+    /// True when <paramref name="raw"/> names one of the hidden files: the same path, or, when <paramref name="orFolder"/>, the folder
+    /// that holds it; or a glob or text whose last segment is a hidden file's name inside that folder's text.
+    /// </summary>
+    private static bool NamesHiddenFile(string raw, IReadOnlyList<string> hidden, ToolPolicy policy, bool orFolder)
+    {
+        var text = raw.Trim().Trim('"', '\'').Replace('\\', '/');
+        if (text.Length == 0)
+        {
+            return false;
+        }
+
+        var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        foreach (var file in hidden)
+        {
+            if (string.IsNullOrWhiteSpace(file) || !Path.IsPathFullyQualified(file))
+            {
+                continue;
+            }
+
+            var full = Path.GetFullPath(file).Replace('\\', '/');
+            var folder = full[..full.LastIndexOf('/')];
+            if (text.Contains(full, comparison))
+            {
+                return true;
+            }
+
+            try
+            {
+                var resolved = Path.TrimEndingDirectorySeparator(Path.GetFullPath(text, Path.GetFullPath(policy.WorktreeRoot))).Replace('\\', '/');
+                if (resolved.Equals(full, comparison) || (orFolder && resolved.Equals(folder, comparison)))
+                {
+                    return true;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                // Not a path: the text check above is all there is.
+            }
+        }
+
+        return false;
+    }
+
     private static bool ShellTouchesWorkspaceHome(string command, ToolPolicy policy)
     {
         foreach (var token in command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
@@ -650,6 +715,12 @@ public static class ToolPolicyEvaluator
         if (policy.DenyEnvironmentReads && ReadsEnvironment(command))
         {
             return PolicyDecision.Deny("the command reads the environment, which can hold a key; agents cannot list or print environment variables (rule: environment-read)");
+        }
+
+        if (policy.HiddenFiles is { Count: > 0 } hiddenFiles
+            && command.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Any(t => NamesHiddenFile(t, hiddenFiles, policy, true)))
+        {
+            return PolicyDecision.Deny("the command names the run's MCP config, which can hold credentials and agents cannot read (rule: hidden-file)");
         }
 
         if (ShellTouchesWorkspaceHome(command, policy))

@@ -88,7 +88,8 @@ public static class ClaudeRunFileWriter
             SecretFilesReadable: request.SecretFilesReadable is { Count: > 0 } secrets ? secrets : null,
             DenyEnvironmentReads: request.Runner is RunnerKinds.Api or RunnerKinds.Bedrock or RunnerKinds.Vertex,
             AllowedUrlHosts: request.AllowedUrlHosts is { Count: > 0 } hosts ? hosts : null,
-            WebFetchHosts: request.WebFetchHosts);
+            WebFetchHosts: request.WebFetchHosts,
+            HiddenFiles: [Path.GetFullPath(files.McpConfigFile)]);
     }
 
     /// <summary>The hook command line: the configured command plus <c>--policy "&lt;file&gt;"</c>.</summary>
@@ -139,10 +140,13 @@ public static class ClaudeRunFileWriter
 
     /// <summary>
     /// The run's mcp.json: <c>{"mcpServers": {"&lt;name&gt;": {"type": "stdio", "command": ..., "args": [...]}}}</c>.
-    /// No <c>env</c> entry: the server inherits Claude Code's already filtered environment.
+    /// A server whose <c>.mcp.json</c> entry has an <c>env</c> block gets it here, with <c>${VAR}</c> and <c>${VAR:-default}</c> expanded
+    /// from <paramref name="getEnvironment"/> (Autopilot's own environment, ADR 0245); one without gets no <c>env</c> key and inherits
+    /// Claude Code's already filtered environment. The file is deleted when the run ends and the agent's policy hides it.
     /// </summary>
-    public static string BuildMcpConfigJson(IReadOnlyDictionary<string, McpServerSpec>? servers)
+    public static string BuildMcpConfigJson(IReadOnlyDictionary<string, McpServerSpec>? servers, Func<string, string?>? getEnvironment = null)
     {
+        getEnvironment ??= Environment.GetEnvironmentVariable;
         if (servers is null || servers.Count == 0)
         {
             return EmptyMcpConfigJson;
@@ -159,12 +163,24 @@ public static class ClaudeRunFileWriter
                 args.Add(arg);
             }
 
-            entries[name] = new JsonObject
+            var entry = new JsonObject
             {
                 ["type"] = "stdio",
                 ["command"] = server.Command,
                 ["args"] = args,
             };
+            if (server.Env is { Count: > 0 } env)
+            {
+                var values = new JsonObject();
+                foreach (var (variable, raw) in env.OrderBy(e => e.Key, StringComparer.Ordinal))
+                {
+                    values[variable] = Autopilot.Core.Mcp.McpEnvironment.Expand(raw, getEnvironment);
+                }
+
+                entry["env"] = values;
+            }
+
+            entries[name] = entry;
         }
 
         return new JsonObject { ["mcpServers"] = entries }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
@@ -183,7 +199,7 @@ public static class ClaudeRunFileWriter
         File.WriteAllText(
             files.SettingsFile,
             BuildSettingsJson(BuildHookCommand(options.HookCommand, files.PolicyFile), options.HookTimeoutSeconds));
-        File.WriteAllText(files.McpConfigFile, BuildMcpConfigJson(request.McpServers));
+        File.WriteAllText(files.McpConfigFile, BuildMcpConfigJson(request.McpServers, options.GetEnvironmentVariable));
         File.WriteAllText(files.SystemPromptFile, request.SystemPrompt ?? string.Empty);
 
         // A fresh counter, and a fresh stall check, for every run.

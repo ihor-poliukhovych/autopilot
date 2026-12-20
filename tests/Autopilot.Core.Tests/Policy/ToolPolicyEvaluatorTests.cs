@@ -93,6 +93,35 @@ public class ToolPolicyEvaluatorTests
     }
 
     [Fact]
+    public void The_run_mcp_config_cannot_be_read_by_any_tool_or_named_in_a_shell_command()
+    {
+        var runFolder = Path.Combine(Path.GetTempPath(), "autopilot-policy-tests", "runs", "1");
+        var mcp = Path.Combine(runFolder, "mcp.json");
+        var policy = Policy(commands: ["dotnet build", "cat"]) with
+        {
+            HiddenFiles = [mcp],
+            ReadOnlyFolders = [Path.GetDirectoryName(runFolder)!],
+        };
+
+        Assert.True(Eval(Call("Read", new { file_path = Path.Combine(runFolder, "stdout.txt") }), policy).Allowed);
+        foreach (var call in new[]
+        {
+            Call("Read", new { file_path = mcp }),
+            Call("Read", new { file_path = mcp.Replace('\\', '/') }),
+            Call("Grep", new { pattern = "x", path = mcp }),
+            Call("Grep", new { pattern = "x", path = runFolder }),
+            Call("Glob", new { pattern = "*.json", path = runFolder }),
+            Call("Glob", new { pattern = mcp }),
+            Call("Bash", new { command = $"cat {mcp}" }),
+        })
+        {
+            var decision = Eval(call, policy);
+            Assert.False(decision.Allowed, call.ToolInput.ToString());
+            Assert.Contains("hidden-file", decision.Reason, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void Shell_refusals_name_their_rule_and_nothing_is_loosened()
     {
         var policy = Policy(commands: ["dotnet build", "yt-dlp"]);

@@ -118,6 +118,8 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
         {
             server = s,
             tools = Tools.Where(t => t.StartsWith($"mcp__{s}__", StringComparison.Ordinal)).Select(t => t[$"mcp__{s}__".Length..]).ToList(),
+            // Names only, never values (ADR 0245).
+            env = McpEnvironment.NamesOf(Servers[s]),
         });
         var json = JsonSerializer.Serialize(new { step, servers, missing = Missing }, new JsonSerializerOptions { WriteIndented = true });
         Directory.CreateDirectory(directory);
@@ -147,7 +149,10 @@ public sealed record ProjectMcpAccess(IReadOnlyDictionary<string, McpServerSpec>
                     var tools = s.TryGetProperty("tools", out var t) && t.ValueKind == JsonValueKind.Array
                         ? string.Join(", ", t.EnumerateArray().Select(x => x.GetString()))
                         : string.Empty;
-                    parts.Add($"{s.GetProperty("server").GetString()}: {tools}");
+                    var envNames = s.TryGetProperty("env", out var en) && en.ValueKind == JsonValueKind.Array
+                        ? string.Join(", ", en.EnumerateArray().Select(x => x.GetString()))
+                        : string.Empty;
+                    parts.Add($"{s.GetProperty("server").GetString()}: {tools}" + (envNames.Length > 0 ? $" (env: {envNames})" : string.Empty));
                 }
             }
 

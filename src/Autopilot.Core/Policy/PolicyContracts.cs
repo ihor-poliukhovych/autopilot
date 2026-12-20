@@ -87,7 +87,12 @@ public sealed record ToolPolicy(
     /// The hosts WebFetch may reach in this run (a scheduled prompt with web tools, ADR 0224): an address must be on one of them or
     /// on a subdomain, on top of the public-https rules. Null: no host list (the research role).
     /// </summary>
-    IReadOnlyList<string>? WebFetchHosts = null);
+    IReadOnlyList<string>? WebFetchHosts = null,
+    /// <summary>
+    /// Full paths of files the agent may not read or name in a shell command, whatever else allows the folder: the run's
+    /// <c>mcp.json</c>, which can hold the expanded <c>env</c> values of a project MCP server (ADR 0245). Null or empty: none.
+    /// </summary>
+    IReadOnlyList<string>? HiddenFiles = null);
 
 /// <summary>A tool call as Claude Code sends it to a PreToolUse hook.</summary>
 public sealed record ToolCall(string ToolName, JsonElement ToolInput, string? TranscriptPath = null, string? SessionId = null);
