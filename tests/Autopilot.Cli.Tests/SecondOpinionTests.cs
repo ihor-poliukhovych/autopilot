@@ -137,8 +137,8 @@ public sealed class SecondOpinionTests
         var (result, facts, folder) = await RunAsync(repo, WithSecondOpinion(new SecondOpinionConfig { Enabled = true, Model = SecondModel, MinRisk = RiskLevel.Medium }), runner);
 
         Assert.Equal(ImplementOutcome.Published, result.Outcome);
+        Assert.Null(Assert.Single(facts.Evidence).SecondOpinion);
         var evidence = Assert.Single(facts.Evidence);
-        Assert.Null(evidence.SecondOpinion);
         Assert.Contains("model unavailable", evidence.SecondOpinionNotRun!.Reason, StringComparison.Ordinal);
         Assert.Contains("Second opinion: not run: the agent run failed: model unavailable", File.ReadAllText(Path.Combine(folder, "PULL_REQUEST.md")), StringComparison.Ordinal);
         Assert.Contains("\"notRun\": true", File.ReadAllText(Path.Combine(folder, AutopilotPipeline.SecondOpinionFileName)), StringComparison.Ordinal);
