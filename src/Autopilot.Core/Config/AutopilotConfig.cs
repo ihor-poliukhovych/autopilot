@@ -812,9 +812,20 @@ public sealed record PublisherConfig
 {
     /// <summary>
     /// True (default): Autopilot opens draft pull requests. False: normal ones, ready for review. Either way it never votes,
-    /// marks a pull request ready, sets auto-complete, completes or merges it by itself.
+    /// completes or merges a pull request by itself, and it marks one ready and sets GitHub auto-merge only when
+    /// <see cref="AutoMerge"/> is on (ADR 0235).
     /// </summary>
     public bool Draft { get; init; } = true;
+
+    /// <summary>
+    /// False (default): nothing changes. True (GitHub publisher only, ADR 0235): a passed change that touches no <c>riskPaths</c>, has no
+    /// held assertion changes and passes the leak check gets its pull request marked ready and GitHub auto-merge set
+    /// (squash, delete branch); GitHub merges it when its checks pass. Any other change stays for a person, with the reason.
+    /// </summary>
+    public bool AutoMerge { get; init; }
+
+    /// <summary>Regular expressions of the leak check: a match in the diff, the pull request body or a commit message blocks auto-merge.</summary>
+    public IReadOnlyList<string> LeakPatterns { get; init; } = [];
 }
 
 public sealed record ModulesConfig

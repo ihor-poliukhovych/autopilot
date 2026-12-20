@@ -255,7 +255,9 @@ public static class ProjectServices
         {
             // ADR 0197: the local bundle first, then the branch is pushed and a pull request is opened with gh.
             var github = new GitHubPublisher(projectRoot, config.Remote, config.BaseBranch, Autopilot.Core.Git.NamingTemplates.TaskBranchPrefix(config),
-                config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, gitHubRun);
+                config.Publisher.Draft, id => tasks is not null && LocalTaskService.TryParseNumber(id, out var number) ? tasks.Get(number)?.ExternalId : null, gitHubRun,
+                new AutoMergeOptions(config.Publisher.AutoMerge, config.RiskPaths, config.Publisher.LeakPatterns,
+                    id => tasks is not null && new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Pending(id) is not null));
             publisher = new LocalThenRemotePublisher(publisher, github);
         }
 

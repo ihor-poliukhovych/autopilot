@@ -199,7 +199,7 @@ The test `AdrStructureTests` in `tests/Autopilot.Core.Tests/Docs` checks these r
 | [0193](0193-pool-locks-are-leases-and-multi-statement-state-changes-run-in-one-transaction.md) | Pool locks are leases, and a multi-statement state change runs in one transaction | accepted | 2026-12-15 |
 | [0195](0195-an-agent-run-can-use-an-api-key-bedrock-or-vertex-next-to-the-subscription.md) | An agent run can use an API key, Bedrock or Vertex next to the subscription | accepted | 2026-12-16 |
 | [0196](0196-autopilot-is-installed-and-updated-from-nuget-org-with-a-release-per-version-tag.md) | Autopilot is installed and updated from NuGet.org, with a release per version tag | accepted | 2026-12-16 |
-| [0197](0197-the-github-publisher-pushes-the-task-branch-and-opens-one-pull-request-per-task-with-gh.md) | The github publisher pushes the task branch and opens one pull request per task with gh | accepted | 2026-12-16 |
+| [0197](0197-the-github-publisher-pushes-the-task-branch-and-opens-one-pull-request-per-task-with-gh.md) | The github publisher pushes the task branch and opens one pull request per task with gh | accepted (the no-auto-merge rule is replaced by [0235](0235-opt-in-auto-merge-of-pull-requests-without-risk-paths.md)) | 2026-12-16 |
 | [0199](0199-a-draft-gets-a-free-adr-number-when-it-is-published.md) | A draft gets a free ADR number when it is published | accepted | 2026-12-16 |
 | [0200](0200-the-integration-pull-request-can-start-fix-rounds-from-allow-listed-review-comments-and-red-checks.md) | The integration pull request can start fix rounds from allow-listed review comments and red checks | accepted | 2026-12-16 |
 | [0201](0201-workspace-tables-columns-and-indexes-are-made-only-by-numbered-migrations.md) | Workspace tables, columns and indexes are made only by numbered migrations | accepted | 2026-12-16 |
@@ -225,6 +225,7 @@ in its Context.
 | [0224](0224-a-schedule-may-get-web-tools-with-a-required-webfetch-host-list.md) | A schedule may get web tools, with a required WebFetch host list | accepted | 2026-12-18 |
 | [0226](0226-a-persons-answer-lifts-the-masters-security-deferral.md) | A person's answer lifts the master's security deferral | accepted | 2026-12-18 |
 | [0232](0232-a-workspace-migration-is-preceded-by-a-database-backup.md) | A workspace migration is preceded by a database backup | accepted | 2026-12-19 |
+| [0235](0235-opt-in-auto-merge-of-pull-requests-without-risk-paths.md) | Opt-in auto-merge of pull requests that touch no risk path | accepted | 2026-12-20 |
 | [0228](0228-generated-files-do-not-count-toward-the-size-limits-but-still-count-for-risk-paths.md) | Generated files do not count toward the size limits but still count for riskPaths | accepted | 2026-12-19 |
 | [0229](0229-drafts-made-by-the-local-publisher-are-published-later-on-request-and-a-silent-local-publisher-is-warned-about.md) | Drafts made by the local publisher are published later on request, and a silent local publisher is warned about | accepted | 2026-12-19 |
 | [0212](0212-a-needs-human-triage-waits-for-a-person-and-a-moved-branch-does-not-repeat-it.md) | A needs-human triage waits for a person, and a moved branch does not repeat it | accepted | 2026-12-17 |

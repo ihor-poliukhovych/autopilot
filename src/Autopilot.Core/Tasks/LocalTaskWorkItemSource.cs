@@ -82,6 +82,12 @@ public sealed class TaskHistoryPublisher(IPublisher inner, LocalTaskService task
             if (result.Succeeded)
             {
                 tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, $"Draft on branch {result.BranchName ?? request.BranchName}.", result.Location);
+                if (result.AutoMerge is { } autoMerge)
+                {
+                    // ADR 0235: the Pool page and the task show the decision with its reason.
+                    new PullRequests.AutoMergeStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Set(request.WorkItem.Id, autoMerge);
+                    tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, autoMerge.On ? "Auto-merge on." : "Auto-merge off for this change.", autoMerge.Reason);
+                }
             }
         }
 
