@@ -347,7 +347,17 @@ public sealed class ScheduledPromptRunner(
                     var args = server.TryGetProperty("args", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.Array
                         ? a.EnumerateArray().Select(x => x.GetString() ?? string.Empty).ToList()
                         : [];
-                    result[name] = new McpServerSpec(program, args);
+                    Dictionary<string, string>? env = null;
+                    if (server.TryGetProperty("env", out var e) && e.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    {
+                        env = [];
+                        foreach (var p in e.EnumerateObject())
+                        {
+                            env[p.Name] = p.Value.ValueKind == System.Text.Json.JsonValueKind.String ? p.Value.GetString() ?? string.Empty : p.Value.ToString();
+                        }
+                    }
+
+                    result[name] = new McpServerSpec(program, args, env is { Count: > 0 } ? env : null);
                 }
             }
         }

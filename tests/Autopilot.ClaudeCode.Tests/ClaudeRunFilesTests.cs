@@ -78,6 +78,48 @@ public class ClaudeRunFilesTests : IDisposable
     }
 
     [Fact]
+    public void The_run_mcp_json_expands_the_env_block_and_leaves_a_server_without_env_as_before()
+    {
+        var vars = new Dictionary<string, string> { ["OTHER_USER"] = "reader", ["DB"] = "conn" };
+        var servers = new Dictionary<string, Autopilot.Core.McpServerSpec>
+        {
+            ["db"] = new("npx", ["-y", "x"], new Dictionary<string, string>
+            {
+                ["DB_MCP_CONNECTION_STRING"] = "${DB}",
+                ["USER"] = "${OTHER_USER}",
+                ["LITERAL"] = "as-is",
+                ["WITH_DEFAULT"] = "${NOPE:-fallback}",
+                ["UNSET"] = "${NOPE}",
+                ["MIXED"] = "a-${DB}-${NOPE:-b}",
+            }),
+            ["plain"] = new("p", []),
+        };
+
+        using var doc = JsonDocument.Parse(ClaudeRunFileWriter.BuildMcpConfigJson(servers, n => vars.GetValueOrDefault(n)));
+        var entries = doc.RootElement.GetProperty("mcpServers");
+        var env = entries.GetProperty("db").GetProperty("env");
+
+        Assert.Equal("conn", env.GetProperty("DB_MCP_CONNECTION_STRING").GetString());
+        Assert.Equal("reader", env.GetProperty("USER").GetString());
+        Assert.Equal("as-is", env.GetProperty("LITERAL").GetString());
+        Assert.Equal("fallback", env.GetProperty("WITH_DEFAULT").GetString());
+        Assert.Equal(string.Empty, env.GetProperty("UNSET").GetString()); // documented: unset without default is empty
+        Assert.Equal("a-conn-b", env.GetProperty("MIXED").GetString());
+        Assert.False(entries.GetProperty("plain").TryGetProperty("env", out _));
+    }
+
+    [Fact]
+    public void An_expanded_variable_is_not_added_to_the_claude_start_environment_and_the_policy_hides_the_mcp_json()
+    {
+        var env = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase) { ["DB_MCP_CONNECTION_STRING"] = "v", ["Path"] = "p" };
+        ClaudeEnvironment.ApplyForRun(env);
+        Assert.DoesNotContain("DB_MCP_CONNECTION_STRING", env.Keys);
+
+        var files = ClaudeRunFiles.For(_dir);
+        Assert.Equal([Path.GetFullPath(files.McpConfigFile)], ClaudeRunFileWriter.BuildPolicy(TestData.Request(), files).HiddenFiles);
+    }
+
+    [Fact]
     public void Write_resets_the_call_counter()
     {
         string run = Path.Combine(_dir, "run");

@@ -250,6 +250,40 @@ public class ClaudeCodeRunnerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task A_servers_env_values_are_in_the_run_mcp_json_while_the_run_lasts_and_never_on_the_claude_environment()
+    {
+        const string secret = "Server=db;Password=not-a-real-one";
+        string wt = Directory.CreateDirectory(Path.Combine(_dir, "wt")).FullName;
+        string run = Path.Combine(_dir, "run");
+        string? during = null;
+        IDictionary<string, string?>? seen = null;
+        var runner = new ClaudeCodeRunner(TestData.Options() with
+        {
+            ClaudeExecutable = Environment.ProcessPath!,
+            GetEnvironmentVariable = name => name == "DB_CONN" ? secret : null,
+            ConfigureProcess = psi =>
+            {
+                seen = new Dictionary<string, string?>(psi.Environment, StringComparer.OrdinalIgnoreCase);
+                during = File.ReadAllText(ClaudeRunFiles.For(run).McpConfigFile);
+                psi.ArgumentList.Clear();
+                psi.ArgumentList.Add("--version");
+            },
+        });
+        var servers = new Dictionary<string, Autopilot.Core.McpServerSpec>
+        {
+            ["db"] = new("db-server", [], new Dictionary<string, string> { ["DB_MCP_CONNECTION_STRING"] = "${DB_CONN}" }),
+        };
+
+        await runner.RunAsync(TestData.Request(workingDirectory: wt, runDirectory: run) with { McpServers = servers }, CancellationToken.None);
+
+        Assert.Contains(secret, during);
+        Assert.False(File.Exists(ClaudeRunFiles.For(run).McpConfigFile));
+        Assert.DoesNotContain("DB_MCP_CONNECTION_STRING", seen!.Keys);
+        Assert.DoesNotContain("DB_CONN", seen.Keys);
+        Assert.DoesNotContain(secret, seen.Values);
+    }
+
     /// <summary>
     /// Real run against the installed Claude Code. Uses the subscription, so it only runs when
     /// AUTOPILOT_LIVE_CLAUDE=1. AUTOPILOT_LIVE_HOOK must be a command that allows every call.
