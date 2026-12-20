@@ -120,7 +120,7 @@ public sealed class PoolResourceGateTests : IDisposable
 
         await WaitAsync(() => _state.Slots().Any(s => s.WorkItemId == "2" && s.State == "waiting"));
         // Several scheduling cycles (the poll is 20 ms) with the same state.
-        await Task.Delay(300);
+        await Task.Delay(300); // pause-allowed: proves no further log line is written, so there is no event to wait for
         var lines = File.ReadAllLines(_state.PoolLogPath).Where(l => l.Contains("memory wait", StringComparison.Ordinal)).ToList();
         Assert.Single(lines);
         Assert.Contains("memory used 95%, limit 80%", lines[0], StringComparison.Ordinal);
