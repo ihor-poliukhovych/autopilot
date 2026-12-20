@@ -256,7 +256,8 @@ public class MergeGateTests
     public void Needs_person_list_has_the_built_in_patterns()
     {
         string[] expected =
-            ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md"];
+            ["CLAUDE.md", "AGENTS.md", ".claude/**", ".github/workflows/**", ".gitattributes", "src/Autopilot.Core/Prompts/*.md",
+             "src/Autopilot.Core/Prompts/*.schema.json", "src/Autopilot.Core/Prompts/PromptLibrary.cs"];
         Assert.Equal(expected, MergeGate.NeedsPersonPaths);
     }
 
@@ -267,6 +268,8 @@ public class MergeGateTests
     [InlineData(".claude/agents/deep/x.md")]
     [InlineData(".github/workflows/ci.yml")]
     [InlineData(".gitattributes")]
+    [InlineData("src/Autopilot.Core/Prompts/triage.schema.json")]
+    [InlineData("src/Autopilot.Core/Prompts/PromptLibrary.cs")]
     [InlineData("src/Autopilot.Core/Prompts/implementer.md")]
     [InlineData("claude.MD")]
     public void Needs_person_path_gets_a_high_risk_finding(string path)
