@@ -1100,7 +1100,7 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
         var details = new List<FailedTestDetail>();
         var succeeded = true;
         ProcessResult? last = null;
-        var ran = 0;
+        var projects = new List<(string Folder, string Command)>();
         foreach (var project in plan.TestProjects)
         {
             if (!File.Exists(Path.Combine(path, project)))
@@ -1109,22 +1109,46 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
                 continue;
             }
 
-            var folder = Path.Combine(results, $"p{ran++}");
+            var folder = Path.Combine(results, $"p{projects.Count}");
             Directory.CreateDirectory(folder);
-            var command = TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase),
-                plan.TestFilters.TryGetValue(project, out var classFilter) ? classFilter : null), folder)!;
+            projects.Add((folder, TrxTestCounts.WithTrxLogger(AffectedTestCommand(config.Commands.Test, project, plan.UnfilteredTestProjects.Contains(project, StringComparer.OrdinalIgnoreCase),
+                plan.TestFilters.TryGetValue(project, out var classFilter) ? classFilter : null), folder)!));
+        }
+
+        var ran = projects.Count;
+        if (ran > 1)
+        {
+            log.AppendLine($"== {label}: the {ran} test projects run at the same time, at most {MaxParallelTestProjects} at once; their output follows in plan order");
+        }
+
+        var runs = await RunProjectsAsync(path, label, projects.Select(p => p.Command).ToList(), ct).ConfigureAwait(false);
+        for (var i = 0; i < projects.Count; i++)
+        {
+            var (folder, command) = projects[i];
+            var (test, started) = runs[i];
             log.AppendLine($"== {label}: {command}");
-            var started = DateTime.UtcNow.AddSeconds(-2);
-            var test = await Tracked(label, "test", command, () => Shell(command, path, ct), Outcome).ConfigureAwait(false);
-            AppendLog(log, test);
-            last = test;
-            if (test.TimedOut)
+            if (test is null)
             {
-                // The caller stops the gate on a timed out run: the other projects and the counts do not matter.
-                return new CheckoutRun(true, false, TrxCounts.None, build, test, config.Commands.Test, Plan: plan);
+                // Stopped because another project of this run timed out; the timed out one is reported below.
+                log.AppendLine("-> stopped: another test project of this run timed out");
+                continue;
             }
 
-            succeeded &= test.Succeeded;
+            AppendLog(log, test);
+        }
+
+        if (runs.FirstOrDefault(r => r.Test is { TimedOut: true }).Test is { } timedOut)
+        {
+            // The caller stops the gate on a timed out run: the other projects and the counts do not matter.
+            return new CheckoutRun(true, false, TrxCounts.None, build, timedOut, config.Commands.Test, Plan: plan);
+        }
+
+        for (var i = 0; i < projects.Count; i++)
+        {
+            var folder = projects[i].Folder;
+            var (test, started) = runs[i];
+            last = test!;
+            succeeded &= test!.Succeeded;
             var counts = ReadCounts(folder, started, log);
             TrxCounts.Collect(names, ref namesComplete, counts);
             TrxCounts.CollectFailed(failedNames, ref failedComplete, counts);
@@ -1154,6 +1178,59 @@ public sealed partial class GateFactsCollector(GitClient git, AutopilotConfig co
             };
         return new CheckoutRun(true, succeeded, summed,
             build, last, config.Commands.Test, Plan: plan);
+    }
+
+    /// <summary>
+    /// How many test projects of one checkout run at once: as many as <c>dotnet test</c> of the solution runs (MSBuild's
+    /// default, one per processor). Each project already writes into a results folder of its own.
+    /// </summary>
+    public static int MaxParallelTestProjects { get; } = Math.Max(1, Environment.ProcessorCount);
+
+    /// <summary>
+    /// Runs the test commands of one checkout at the same time (at most <see cref="MaxParallelTestProjects"/>), one result per
+    /// command in the order given, with the time from which its result files count. The test projects of a solution are
+    /// independent test hosts, the way <c>dotnet test</c> of the solution runs them, so the slowest project, not the sum of
+    /// all, sets the time of the step. When one times out the others are stopped (their result is null): the caller stops
+    /// the gate on a timeout, so their results would not be used.
+    /// </summary>
+    private async Task<IReadOnlyList<(ProcessResult? Test, DateTime Started)>> RunProjectsAsync(string path, string label, IReadOnlyList<string> commands, CancellationToken ct)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var slots = new SemaphoreSlim(MaxParallelTestProjects);
+
+        async Task<(ProcessResult? Test, DateTime Started)> RunOne(string command)
+        {
+            await slots.WaitAsync(stop.Token).ConfigureAwait(false);
+            try
+            {
+                var started = DateTime.UtcNow.AddSeconds(-2);
+                var test = await Tracked(label, "test", command, () => Shell(command, path, stop.Token), Outcome).ConfigureAwait(false);
+                if (test.TimedOut)
+                {
+                    await stop.CancelAsync().ConfigureAwait(false);
+                }
+
+                return (test, started);
+            }
+            finally
+            {
+                slots.Release();
+            }
+        }
+
+        async Task<(ProcessResult? Test, DateTime Started)> Guarded(string command)
+        {
+            try
+            {
+                return await RunOne(command).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && stop.IsCancellationRequested)
+            {
+                return (null, DateTime.UtcNow);
+            }
+        }
+
+        return await Task.WhenAll(commands.Select(Guarded)).ConfigureAwait(false);
     }
 
     /// <summary>

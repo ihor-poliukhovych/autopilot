@@ -55,11 +55,11 @@ public sealed class GateFactsCollectorTests
         private readonly TempFolder _tools;
         private readonly string? _path;
 
-        public FakeDotnetOnPath()
+        public FakeDotnetOnPath(string? script = null)
         {
             _tools = new TempFolder();
             _path = Environment.GetEnvironmentVariable("PATH");
-            _tools.Write("dotnet.cmd", FakeDotnet.Replace("\n", "\r\n", StringComparison.Ordinal));
+            _tools.Write("dotnet.cmd", (script ?? FakeDotnet).Replace("\n", "\r\n", StringComparison.Ordinal));
             Environment.SetEnvironmentVariable("PATH", _tools.Path + Path.PathSeparator + _path);
         }
 
@@ -1162,6 +1162,80 @@ public sealed class GateFactsCollectorTests
         Assert.Contains("gate scope: affected (1 of 2 test projects: tests/LibTests/LibTests.csproj)", input.Tests.Log);
         Assert.Contains("\"tests/LibTests/LibTests.csproj\" --filter \"Category!=E2E\" --no-build", input.Tests.Log);
         Assert.DoesNotContain("OtherTests.csproj\"", input.Tests.Log);
+    }
+
+    /// <summary>
+    /// A stand-in for dotnet whose "dotnet test &lt;project&gt;" leaves a marker named after the project in the checkout and
+    /// passes only once the markers of both test projects are there: the two projects ran at the same time. Run one
+    /// after the other, the first one finds no second marker, gives up after its guard and fails.
+    /// </summary>
+    private const string FakeDotnetWaitingForTheOtherProject = """
+        @echo off
+        set RD=
+        set PROJECT=%~n2
+        :loop
+        if "%~1"=="" goto done
+        if "%~1"=="--results-directory" set "RD=%~2"
+        shift
+        goto loop
+        :done
+        if "%RD%"=="" exit /b 0
+        echo started> "%CD%\%PROJECT%.started"
+        set /a LOOKS=0
+        :wait
+        if exist "%CD%\LibTests.started" if exist "%CD%\OtherTests.started" goto both
+        set /a LOOKS+=1
+        if %LOOKS% geq 600 goto alone
+        ping -n 2 127.0.0.1 > nul
+        goto wait
+        :alone
+        type "%CD%\result.trx" > "%RD%\r.trx"
+        exit /b 3
+        :both
+        type "%CD%\result.trx" > "%RD%\r.trx"
+        """;
+
+    [Fact]
+    public async Task Affected_scope_runs_the_picked_test_projects_at_the_same_time_and_sums_their_results()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return; // The fake dotnet is a cmd script.
+        }
+
+        using var fake = new FakeDotnetOnPath(FakeDotnetWaitingForTheOtherProject);
+        var files = TwoProjectFiles();
+        files["src/Other/b.cs"] = "class B {}\n";
+        using var repo = await TestRepo.CreateAsync(files);
+        var baseCommit = await repo.Git.GetCommitAsync("main");
+        repo.Write("src/Lib/a.cs", "class A { int x; }\n");
+        repo.Write("src/Other/b.cs", "class B { int y; }\n");
+        var head = await repo.Git.CommitAllAsync(repo.Root, "change both libraries");
+        var config = new AutopilotConfig
+        {
+            Gate = new GateConfig { Scope = "affected" },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+        var lines = new List<string>();
+        var progress = new GateProgress(line => lines.Add(line), _ => { });
+
+        GateInput input;
+        using (GateProgress.Begin(progress))
+        {
+            input = await new GateFactsCollector(repo.Git, config, repo.WorktreeRoot).CollectAsync("001", baseCommit, head!, NoEvidence, CancellationToken.None);
+        }
+
+        Assert.True(input.Tests.TestsSucceeded, input.Tests.Log);
+        Assert.True(input.Tests.TestCountsKnown, input.Tests.Log);
+        // Both projects ran on each side, 3 tests each.
+        Assert.Equal(6, input.Tests.TestCountBefore);
+        Assert.Equal(6, input.Tests.TestCountAfter);
+        Assert.Contains("== gate-head: the 2 test projects run at the same time", input.Tests.Log, StringComparison.Ordinal);
+        // The output of each project follows in plan order.
+        var log = input.Tests.Log;
+        Assert.True(log.IndexOf("LibTests.csproj\" --filter", StringComparison.Ordinal) < log.IndexOf("OtherTests.csproj\" --filter", StringComparison.Ordinal), log);
+        Assert.Equal(2, lines.Count(l => l.Contains("gate-head test started", StringComparison.Ordinal)));
+        Assert.Equal(2, lines.Count(l => l.Contains("gate-head test ended with exit code 0", StringComparison.Ordinal)));
     }
 
     [Fact]
