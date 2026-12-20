@@ -93,6 +93,32 @@ public sealed class PoolTrackerNotesTests : IDisposable
         Assert.Equal(["200"], (await tasks.DescribeAsync("201", default))!.DependsOn);
     }
 
+    // ADR 0246: an agent-ready triage that names a removed acceptance test takes it out of the task's list before the task is agent-ready.
+    [Fact]
+    public async Task A_recorded_answer_that_removes_an_acceptance_test_changes_the_list_and_keeps_the_triage_current()
+    {
+        var local = new LocalTaskService(_workspace, "demo");
+        var task = local.Add("Export", AcceptanceTestsSection.Compose("Export the report.", ["Header row", "Second test", "Footer"]), [], "test");
+        var triageStore = new TriageStore(Path.Combine(_temp, "project"));
+        var source = new LocalTaskWorkItemSource(local, triageStore);
+        var tasks = new PipelinePoolTasks(null!, source, triageStore, local, null!, new AutopilotConfig(), null, _state);
+        var item = (await source.GetAsync(task.Id, default))!;
+        await triageStore.SaveAsync(item, new TriageResult(TriageLabel.AgentReady, "ok", ["a"], RiskLevel.Low, AcceptanceTests: ["Header row", "Second test", "Footer"]) { RemovedAcceptanceTests = [2] }, default);
+
+        // Stored by a route that is not the pool's re-triage (CLI or web triage): the pool's read applies it.
+        Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync(task.Id, default)).State);
+
+        var after = local.Get(task.Number)!;
+        var (_, list) = AcceptanceTestsSection.Parse(after.Body);
+        Assert.Equal(["Header row", "Footer"], list);
+        Assert.Equal(["Second test"], RemovedAcceptanceTests.Parse(after.Body));
+        Assert.Contains(local.Show(task.Number)!.History, h => h.Summary.Contains("acceptance test 2 removed", StringComparison.Ordinal));
+        Assert.Equal(PoolTriageState.AgentReady, (await tasks.TriageStateAsync(task.Id, default)).State);
+        var stored = (await triageStore.LoadRecordAsync(task.Id, default))!.Result;
+        Assert.Equal(["Header row", "Footer"], stored.AcceptanceTests);
+        Assert.Null(stored.RemovedAcceptanceTests);
+    }
+
     [Fact]
     public void Notes_are_kept_per_task_in_order_and_can_be_cleared()
     {

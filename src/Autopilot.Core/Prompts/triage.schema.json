@@ -28,6 +28,7 @@
     "reviewEachSlice": { "type": "boolean" },
     "alreadyDone": { "type": "boolean" },
     "sameScope": { "type": "boolean" },
+    "removedAcceptanceTests": { "type": "array", "items": { "type": "integer" } },
     "understanding": { "type": "string" },
     "plan": { "type": "array", "items": { "type": "string" } },
     "testing": { "type": "array", "items": { "type": "string" } },

@@ -149,6 +149,25 @@ public sealed class InvestigateTests : IDisposable
         Assert.Equal(TriageLabel.AgentReady, triage.Label);
     }
 
+    // ADR 0246: the numbers of the acceptance tests a recorded answer removes; absent means none.
+    [Fact]
+    public void Triage_reads_the_acceptance_tests_a_recorded_answer_removes()
+    {
+        string[] tests = ["one", "two", "three"];
+        var removing = Answer(new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low", removedAcceptanceTests = new[] { 2, 2, 9, 0 } });
+        Assert.True(OutputParser.TryParseTriage(removing, out var triage, out _, tests));
+        Assert.Equal([2], triage!.RemovedAcceptanceTests);
+
+        var none = Answer(new { label = "agent-ready", reason = "ok", acceptanceCriteria = new[] { "A" }, risk = "low" });
+        Assert.True(OutputParser.TryParseTriage(none, out var absent, out _, tests));
+        Assert.Null(absent!.RemovedAcceptanceTests);
+
+        var asked = Answer(new { label = "needs-human", reason = "?", acceptanceCriteria = Array.Empty<string>(), risk = "low", removedAcceptanceTests = new[] { 1 } });
+        Assert.True(OutputParser.TryParseTriage(asked, out var question, out _, tests));
+        Assert.Null(question!.RemovedAcceptanceTests);
+        Assert.Contains("removedAcceptanceTests", PromptLibrary.OutputSchema(AgentRole.Triage), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_triage_schema_and_prompt_name_the_kind()
     {

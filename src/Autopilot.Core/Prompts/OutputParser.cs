@@ -97,6 +97,7 @@ public static class OutputParser
             DescriptionQuality = IsPoorText(json) ? DescriptionQuality.Poor : DescriptionQuality.Ok,
             DescriptionQualityReason = Blank(ReadString(json, "descriptionQualityReason")),
             DetailedDescription = IsPoorText(json) ? ReadDetail(json) : null,
+            RemovedAcceptanceTests = parsedLabel == TriageLabel.AgentReady ? ReadRemovedTests(json, acceptanceTests?.Count ?? 0) : null,
         };
         if (isQuestion)
         {
@@ -104,6 +105,22 @@ public static class OutputParser
         }
 
         return true;
+    }
+
+    // ADR 0246: only numbers of tests the task has; none when the field is absent.
+    private static IReadOnlyList<int>? ReadRemovedTests(JsonElement json, int count)
+    {
+        if (!TryGetProperty(json, "removedAcceptanceTests", out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var numbers = list.EnumerateArray()
+            .Where(e => e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out _))
+            .Select(e => e.GetInt32())
+            .Where(n => n >= 1 && n <= count)
+            .Distinct().Order().ToList();
+        return numbers.Count == 0 ? null : numbers;
     }
 
     /// <summary>The fewest and the most slices a slice plan may have. A single slice is no plan.</summary>
