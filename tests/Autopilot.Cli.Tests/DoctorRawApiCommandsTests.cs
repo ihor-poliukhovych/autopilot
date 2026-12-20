@@ -193,6 +193,33 @@ public sealed class DoctorRawApiCommandsTests
     }
 
     [Fact]
+    public async Task The_real_mcp_probe_starts_a_server_whose_args_are_relative_to_the_repository()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
+        Directory.CreateDirectory(Path.Combine(root, "tools"));
+        try
+        {
+            var windows = OperatingSystem.IsWindows();
+            File.WriteAllText(Path.Combine(root, "tools", windows ? "wait.cmd" : "wait.sh"),
+                windows ? "@echo off\r\nping -n 20 127.0.0.1 >nul\r\n" : "sleep 20\n");
+            var server = windows
+                ? """{ "command": "cmd", "args": ["/c", "tools\\wait.cmd"] }"""
+                : """{ "command": "sh", "args": ["tools/wait.sh"] }""";
+            File.WriteAllText(Path.Combine(root, ".mcp.json"), "{ \"mcpServers\": { \"wait\": " + server + " } }");
+            var tools = new Dictionary<string, IReadOnlyList<string>> { ["triage"] = ["get"] };
+            var config = new AutopilotConfig { Mcp = [new McpServerAccess { Server = "wait", Tools = tools }] };
+
+            Assert.NotEqual(Path.GetFullPath(root), Path.GetFullPath(Directory.GetCurrentDirectory()));
+            var check = await DoctorCommand.McpServersCheckAsync(root, config, CancellationToken.None);
+            Assert.Equal(CheckStatus.Ok, check!.Status);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void An_mcp_command_without_an_extension_is_found_through_PATHEXT_on_windows()
     {
         var bin = Path.Combine(Path.GetTempPath(), "autopilot-tests", Guid.NewGuid().ToString("N")[..12]);
