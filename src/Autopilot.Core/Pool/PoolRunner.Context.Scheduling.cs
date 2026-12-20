@@ -75,6 +75,9 @@ public sealed partial class PoolRunner
                         lastWait.Remove(back);
                     }
 
+                    // Task 1159: a queued task whose auto-merge pull request was merged is closed and leaves the queue, even when every slot is busy.
+                    await MergedTurnCheckAsync().ConfigureAwait(false);
+
                     // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
                     // removed while it waits is never started. Tasks this run already started or parked are not added again.
                     await DropGoneParkedAsync(ct).ConfigureAwait(false);
@@ -246,6 +249,15 @@ public sealed partial class PoolRunner
                             {
                                 SetWait(id, busy);
                                 i++;
+                                continue;
+                            }
+
+                            // Task 1159: a published task whose pull request is merged is closed, never started again.
+                            if (await MergedCheckAsync([id], autoMergeOnly: false).ConfigureAwait(false))
+                            {
+                                pending.RemoveAt(i);
+                                handled.Add(id);
+                                handledGone.Add(id);
                                 continue;
                             }
 
