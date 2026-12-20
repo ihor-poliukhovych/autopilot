@@ -259,6 +259,11 @@ public static class ProjectServices
                 new AutoMergeOptions(config.Publisher.AutoMerge, config.RiskPaths, config.Publisher.LeakPatterns,
                     id => tasks is not null && new AssertionApprovalStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Pending(id) is not null));
             publisher = new LocalThenRemotePublisher(publisher, github);
+            if (tasks is not null)
+            {
+                // The decision is in the final result only, so it is stored here, outside the local task history publisher.
+                publisher = new AutoMergeRecordingPublisher(publisher, tasks);
+            }
         }
 
         var adoForItems = AzureDevOpsModule.IsSelected(config.Modules.WorkItems);

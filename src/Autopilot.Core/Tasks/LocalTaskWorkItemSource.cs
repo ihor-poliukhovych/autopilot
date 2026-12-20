@@ -82,12 +82,28 @@ public sealed class TaskHistoryPublisher(IPublisher inner, LocalTaskService task
             if (result.Succeeded)
             {
                 tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, $"Draft on branch {result.BranchName ?? request.BranchName}.", result.Location);
-                if (result.AutoMerge is { } autoMerge)
-                {
-                    // ADR 0235: the Pool page and the task show the decision with its reason.
-                    new PullRequests.AutoMergeStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Set(request.WorkItem.Id, autoMerge);
-                    tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, autoMerge.On ? "Auto-merge on." : "Auto-merge off for this change.", autoMerge.Reason);
-                }
+            }
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
+/// Stores the auto-merge decision of the final publish result (ADR 0235) and notes it in the task's history. It wraps the
+/// composed publisher (local, then GitHub), because only that result carries the decision.
+/// </summary>
+public sealed class AutoMergeRecordingPublisher(IPublisher inner, LocalTaskService tasks) : IPublisher
+{
+    public async Task<PublishResult> PublishAsync(PublishRequest request, CancellationToken ct)
+    {
+        var result = await inner.PublishAsync(request, ct).ConfigureAwait(false);
+        if (result.Succeeded && result.AutoMerge is { } autoMerge)
+        {
+            new PullRequests.AutoMergeStore(tasks.Workspace.ProjectFolder(tasks.ProjectKey)).Set(request.WorkItem.Id, autoMerge);
+            if (LocalTaskService.TryParseNumber(request.WorkItem.Id, out var number) && tasks.Get(number) is not null)
+            {
+                tasks.AppendHistory(number, LocalTaskService.HistoryKind.Draft, autoMerge.On ? "Auto-merge on." : "Auto-merge off for this change.", autoMerge.Reason);
             }
         }
 
