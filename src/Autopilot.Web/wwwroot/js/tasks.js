@@ -776,6 +776,7 @@ async function renderTaskPanel(ctx, sel, changed) {
   let question = null;
   let pool = null;
   let jobs = [];
+  let autoMerge = null; // ADR 0235: the auto-merge decision of the task's pull request
   // The task's background jobs and the pool state, read again on every reload so the banner never goes stale.
   const refresh = async () => {
     const [runs, status] = await Promise.all([get(`${base(key)}/runs`).catch(() => null), get(`${base(key)}/pool/status`).catch(() => null)]);
@@ -794,10 +795,11 @@ async function renderTaskPanel(ctx, sel, changed) {
       question = { element: null };
       questionBlock(key, item, reload).then(q => { question = q; paint(); }).catch(e => toast(e.message, true));
     }
-    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
+    clear(view).append(detailPanel(key, item, card, state, paint, jobs, reload, steps, question && question.element, { from: 'tasks', pool, running, autoMerge, place: queuePlace(sel.data && sel.data.items, id), taskTab: taskBody, hash: null, onClose: () => sel.open(null), tracker: !!sel.data && sel.data.localTasks === false }));
   };
   paint();
   refresh().then(paint).catch(() => {});
+  get(`${base(key)}/tasks/${encodeURIComponent(id)}/card`).then(one => { if (one && one.autoMerge) { autoMerge = one.autoMerge; paint(); } }).catch(() => {});
   await renderTaskTab({ ...ctx, view: taskBody }, id, changed, { tree: sel.tree, open: sel.open, items: sel.data && sel.data.items });
   const readSteps = async () => { try { steps = await get(`${base(key)}/tasks/${encodeURIComponent(id)}/steps`); } catch { steps = null; } };
   // Repaint only when the steps show: on another tab, or when they fill the empty Pipeline tab. The Task tab keeps its form.

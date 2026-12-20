@@ -275,6 +275,19 @@ internal static class PoolUnattendedCommands
                             .RunAsync(runId, head, clock.GetUtcNow(), token).ConfigureAwait(false);
                     }
                     : null,
+                MergedCheck = target.LocalTasks is { } mergedTasks && conflictSource is not null
+                    ? async (ids, autoOnly, token) =>
+                    {
+                        var closer = new Autopilot.Core.Tasks.MergedTaskCloser(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key), state,
+                            new PoolService(workspace, project.Key), git, config.BaseBranch, null,
+                            new Autopilot.Core.Intake.GitHubIssueCloseOnMerge(mergedTasks, new Autopilot.Core.Intake.GhCliIssueCloser()),
+                            () => settings.Read().Config.Intake.Github, () => integration.Info().FinalPrUrl, remote: config.Remote);
+                        return await new Autopilot.Core.Pool.PoolMergedPullRequests(mergedTasks, new Autopilot.Core.Runs.RunStore(workspace, project.Key),
+                            new PoolService(workspace, project.Key), state,
+                            new Autopilot.Core.PullRequests.AutoMergeStore(workspace.ProjectFolder(project.Key)), conflictSource, config.BaseBranch,
+                            closer.CloseAsync, config).RunAsync(ids, autoOnly, token).ConfigureAwait(false);
+                    }
+                    : null,
                 ScheduleRestart = async (at, left, token) =>
                 {
                     var command = BackendCommands.ProgramCommandLine(context, project.Key, workspace) + " pool run --unattended --resume-limit"

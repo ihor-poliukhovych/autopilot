@@ -70,6 +70,9 @@ internal sealed class StepRun(WorkItem item)
     /// <summary>Fix rounds started so far in this run, by the review step and the gate together (see <see cref="FixRoundCap"/>).</summary>
     public int FixRoundsUsed { get; set; }
 
+    /// <summary>The open findings an unchanged fix round was already rerun for (ADR 0239): one rerun each.</summary>
+    public HashSet<string> RerunFindings { get; } = [];
+
     /// <summary>The depth the review step asked the reviewer for; a review after a fix round at the gate uses the same.</summary>
     public string ReviewerDepth { get; set; } = "standard";
     public Evidence? Evidence { get; set; }
@@ -762,6 +765,12 @@ public sealed partial class AutopilotPipeline
             var reviewAgain = !split || lastOfSplit;
             run.ReviewFixUnread = false;
 
+            // A rebuilt attempt that reverts the base's later work is a defect found here, not by the reviewer (ADR 0240).
+            if (await p.GuardAgainstRevertsAsync(run, ct).ConfigureAwait(false) is { } defectStop)
+            {
+                return defectStop;
+            }
+
             // The reviewer reads the whole change once, after the last slice.
             var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, reviewRound, ct, depth, run.Delta, run.RunFolder).ConfigureAwait(false);
             await RecordRoundAsync(p, run, reviewRound, review, ct).ConfigureAwait(false);
@@ -805,7 +814,13 @@ public sealed partial class AutopilotPipeline
                     // gate and another round would only repeat that. A person decides (ADR 0052).
                     p.Write($"{id}: the fix round changed nothing");
                     run.Review = review;
-                    return await p.FindingStandsAsync(run, review.Findings, null, ct).ConfigureAwait(false);
+                    var rerun = await p.RerunUnchangedFixAsync(run, review.Findings, reviewRound + 1, ct).ConfigureAwait(false);
+                    if (rerun.Stop is not null)
+                    {
+                        return rerun.Stop;
+                    }
+
+                    secondSelfReview = rerun.SelfReview ?? secondSelfReview;
                 }
 
                 reviewRound++;
@@ -815,6 +830,11 @@ public sealed partial class AutopilotPipeline
                     // The next review round reads this fix.
                     run.ReviewFixUnread = true;
                     break;
+                }
+
+                if (await p.GuardAgainstRevertsAsync(run, ct, allowFix: false).ConfigureAwait(false) is { } defectAgain)
+                {
+                    return defectAgain;
                 }
 
                 var asked = review.Findings;
@@ -1307,10 +1327,19 @@ public sealed partial class AutopilotPipeline
             if (commit is null)
             {
                 p.Write($"{id}: the fix round changed nothing");
-                // The reviewer's finding is still open on the very head it was made for: a person decides (ADR 0052).
-                return fix.Review
-                    ? new FixRound(false, await p.FindingStandsAsync(run, run.Review!.Findings, null, ct).ConfigureAwait(false))
-                    : new FixRound(false);
+                if (!fix.Review)
+                {
+                    return new FixRound(false);
+                }
+
+                // The reviewer's finding is still open on the very head it was made for: one rerun with it first, else a person (ADR 0239, 0052).
+                var rerun = await p.RerunUnchangedFixAsync(run, run.Review!.Findings, reviewRound, ct).ConfigureAwait(false);
+                if (rerun.Stop is not null)
+                {
+                    return new FixRound(false, rerun.Stop);
+                }
+
+                selfReview = rerun.SelfReview ?? selfReview;
             }
 
             run.ReviewRound = reviewRound;
@@ -1327,6 +1356,11 @@ public sealed partial class AutopilotPipeline
             // acceptance test wins, so without a new review the old "not covered" would stay.
             if (fix.Review || fix.HasAcceptanceGaps)
             {
+                if (await p.GuardAgainstRevertsAsync(run, ct, allowFix: false).ConfigureAwait(false) is { } defectFix)
+                {
+                    return new FixRound(false, defectFix);
+                }
+
                 var review = await p.ReviewAsync(run.Item, run.Triage, run.BaseCommit, run.Branch, run.Worktree, run.Context, run.ReviewRound, ct, run.ReviewerDepth, run.Delta, run.RunFolder).ConfigureAwait(false);
                 run.Review = review;
                 run.ReviewerFailed = review is null;
@@ -1449,36 +1483,4 @@ public sealed partial class AutopilotPipeline
         }
     }
 
-    /// <summary>
-    /// The last step of "full" (ADR 0152): ends the run with the result the pool-branch step published. The check after the
-    /// merge is not run here, because the merge happens after the run: the pool merges the published branch into its
-    /// integration branch and builds and tests the merge result before it moves the branch (<c>pool.integration.verify</c>);
-    /// a failed check undoes the merge, and the post-merge-check.log in the run folder holds its output. The step says so in
-    /// the run log and in the result, so nothing claims a check that did not run.
-    /// </summary>
-    private sealed class RecheckStep(AutopilotPipeline p) : IPipelineStep
-    {
-        /// <summary>What the result of a run on "full" adds to the published message.</summary>
-        public const string Note = "A pool with an integration branch merges it there and builds and tests the merge result before it keeps the merge.";
-
-        public bool NeedsWorktree => false;
-
-        public Task<ImplementResult?> RunAsync(StepRun run, PipelineStep definition, CancellationToken ct)
-        {
-            if (run.Published is not { } published)
-            {
-                // Only a definition without the pool-branch step before this one gets here.
-                return Task.FromResult<ImplementResult?>(new ImplementResult(run.Id, ImplementOutcome.Failed,
-                    $"The {RecheckStepId} step has nothing to hand over: the {PoolBranchStepId} step did not run before it.", run.Branch, run.RunFolder));
-            }
-
-            // Only a pool run reports its stage. A single-task run has no pool step to show, so it writes no progress line for one.
-            if (p.StageReporter is not null)
-            {
-                p.Write($"{run.Id}: recheck: {Note}");
-            }
-
-            return Task.FromResult<ImplementResult?>(published with { Message = $"{published.Message} {Note}" });
-        }
-    }
 }

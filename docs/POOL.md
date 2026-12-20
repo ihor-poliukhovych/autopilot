@@ -367,6 +367,16 @@ is queued once per main head. The Inbox shows one signal line (`pr-conflict`) na
 the task waits; it goes when the task runs again or is done. The old pull request is neither closed nor commented on:
 the only GitHub write is the usual publish of the rebuilt task's new pull request.
 
+## A queued published task whose pull request is merged is closed (task 1159)
+
+A queued task that has a published pull request (its last run passed the gate and has a branch) is closed and taken out
+of the pool when that pull request is merged, so no slot starts it again. The pool looks in two places. Right before a
+queued task would start, it reads the pull request state through the pull request source. On every minute of the loop
+it also looks at the queued tasks whose auto-merge decision is on, even when every slot is busy. A merge by GitHub
+auto-merge is recorded as "Merged by auto-merge (#N)" in the task history; a merge by a person goes through the released
+path with the merged pull request URL. No agent runs. An open pull request or a failed lookup leaves the task queued, and
+it starts as before.
+
 ## Started tasks go first (ADR 0075)
 
 When a slot is free, the pool looks first at the queued tasks whose pipeline has started, in their pool-list
@@ -523,7 +533,12 @@ are working finish first. Rules:
   Two globs overlap when the literal folder prefix of one contains the other's (a pattern without a
   wildcard names one file and overlaps only a pattern that matches it). Triage can guess wrong: the
   implementer may still write inside the project's writable paths, and two such tasks then meet at the
-  integration branch, where a merge conflict or a red build parks the later one;
+  integration branch, where a merge conflict or a red build parks the later one. `strict` is an analyzer (ADR 0237):
+  a task also waits for an overlapping task that is published but not merged yet, and starts when it has merged; the
+  reason names the file ("shares files with task 1 (both change src/X/PoolTasks.cs)"). Free tasks start in this order:
+  started ones, tasks others depend on, smaller tasks, queue order. The pool recomputes the plan on every pass (after each
+  merge and triage) and the Pool page shows the planned order, the waves of parallel tasks and each wait reason
+  (`plan` in the status API). The default stays `off`;
 - a label `depends-on:<id>` holds a task back until that task has merged: a task that is queued, running or parked
   (in this run or an earlier one) holds it back. While Autopilot mode may still put a parked dependency back, the
   dependent waits in the queue. Once the dependency is left for a person (rejected, needs-human, or a park the

@@ -209,6 +209,21 @@ public sealed class InboxApiTests
     }
 
     [Fact]
+    public async Task A_parked_id_missing_from_the_kept_list_is_still_counted_for_the_person()
+    {
+        // /counts reads the list without waiting (the kept-list path): nothing is pruned there, so the id stays and counts.
+        await using var ui = new UiFixture();
+        await ui.CreateProjectAsync();
+        var state = new PoolStateStore(ui.Workspace, "demo");
+        state.Park("99", "other", "Gave up.", DateTimeOffset.UtcNow);
+
+        var (_, counts) = await ui.GetAsync("/api/projects/demo/counts");
+
+        Assert.Equal(1, counts.GetProperty("inbox").GetInt32());
+        Assert.Equal(["99"], state.Parked().Select(p => p.WorkItemId));
+    }
+
+    [Fact]
     public async Task A_task_with_a_question_and_a_parked_entry_shows_one_question_row_with_the_park_reason()
     {
         await using var ui = new UiFixture();

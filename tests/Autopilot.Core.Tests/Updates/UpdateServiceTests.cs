@@ -795,6 +795,45 @@ public sealed class UpdateServiceTests : IDisposable
         Assert.Contains("Autopilot 1.0.0-main.1234 is installed", result.Message, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("v1.1.20\nv1.1.19\n", "0", "1.1.20")]
+    [InlineData("v1.1.20\nv1.1.9\nv1.2.0-rc.1\nlatest\n", "3", "1.1.21-main.3")]
+    [InlineData("v1.2.0-rc.1\nlatest\n", "1234", "0.9.0-main.1234")]
+    [InlineData("", "1234", "0.9.0-main.1234")]
+    public async Task A_clone_build_takes_its_version_from_the_highest_stable_tag_before_it(string tags, string sinceTag, string expected)
+    {
+        StorePackage("0.9.0");
+        _runner.Answer = c => c switch
+        {
+            ["git", "tag", ..] => new RunOutcome(0, tags),
+            ["git", "rev-list", "--count", var range] => new RunOutcome(0, (range == "HEAD" ? "1234" : sinceTag) + "\n"),
+            _ => Healthy(c),
+        };
+
+        var result = await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Equal(UpdateState.Updated, result.State);
+        Assert.Contains(_runner.Calls, c => c[0] == "dotnet" && c[1] == "pack" && c.Contains($"-p:Version={expected}"));
+    }
+
+    [Fact]
+    public async Task A_failing_tag_command_falls_back_to_the_total_commit_count()
+    {
+        StorePackage("0.9.0");
+        _runner.Answer = c => c is ["git", "tag", ..] ? new RunOutcome(1, "fatal") : Healthy(c);
+
+        await Service().ApplyAsync(Info(), null, null, default);
+
+        Assert.Contains(_runner.Calls, c => c[0] == "dotnet" && c[1] == "pack" && c.Contains("-p:Version=0.9.0-main.1234"));
+    }
+
+    [Theory]
+    [InlineData("1.1.21", "1.1.21-main.3", true)]
+    [InlineData("1.1.20", "1.1.21-main.3", false)]
+    [InlineData("1.1.20", "1.1.20", false)]
+    public void A_release_is_compared_with_a_clone_build_by_its_tag_based_version(string release, string installed, bool newer) =>
+        Assert.Equal(newer, PackageFeed.IsNewer(release, new AppVersion(installed, null)));
+
     [Fact]
     public async Task The_update_pulls_packs_and_installs_what_a_person_does_by_hand()
     {
@@ -811,6 +850,7 @@ public sealed class UpdateServiceTests : IDisposable
                 ["git", "status", "--porcelain"],
                 ["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 ["git", "pull", "--ff-only", "origin", "main"],
+                ["git", "tag", "--merged", "HEAD", "--list", "v*"],
                 ["git", "rev-list", "--count", "HEAD"],
                 ["dotnet", "pack", Path.Combine("src", "Autopilot.Cli"), "-c", "Release", "-o", folder, "-p:Version=0.9.0-main.1234"],
                 ["dotnet", "tool", "update", "--global", "Autopilot", "--version", "0.9.0-main.1234", "--add-source", folder, "--allow-downgrade"],

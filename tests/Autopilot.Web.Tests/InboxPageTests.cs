@@ -234,7 +234,8 @@ public sealed class InboxPageTests
     private const string ParkedApi = """
         export const calls = [];
         let items = ['10', '11', '12', '13'].map(id => ({ kind: 'parked', id, title: 'Task ' + id, createdAt: '2026-11-29T09:00:00Z',
-          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null }));
+          parkReason: 'The merge gate rejected the change (1 finding(s)):\n- [evidence.review] x\nThe reviewer asked for:\n- Add a test for X', leftover: 'Add a test for X', question: null, approval: id === '10' ? 'code: 1 person needed. A person still merges.' : null,
+          assertionChanges: id === '12' ? [{ file: 'tests/OldTests.cs', old: 'Assert.Equal(3, X);', new: 'Assert.Equal(4, X);' }] : undefined }));
         export const get = async url => {
           calls.push({ method: 'GET', url });
           if (url.includes('/inbox/answered')) return [];
@@ -320,6 +321,9 @@ public sealed class InboxPageTests
             const approval = find(row('10'), e => e.attrs['data-part'] === 'approval').map(text);
             const noApproval = find(row('11'), e => e.attrs['data-part'] === 'approval').length;
             const pipelineLink = find(row('10'), e => e.tag === 'a' && text(e) === 'Open in Pipeline').length;
+            const approve = id => find(row(id), e => e.attrs['data-action'] === 'approve-assertions').map(text);
+            const approveButtons = { held: approve('12'), none: approve('10') };
+            const changes = find(row('12'), e => e.attrs['data-part'] === 'assertion-changes').map(text);
             await act('10', 'retry-with-note').listeners.click();
             await flush();
             const withoutNote = api.calls.filter(c => c.method === 'POST').length;
@@ -334,7 +338,7 @@ public sealed class InboxPageTests
             const posts = api.calls.filter(c => c.method === 'POST');
             const left = rows().length;
             stop();
-            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, pipelineLink, withoutNote, posts, left }));
+            console.log(JSON.stringify({ buttons, items, closeClasses, separators, undos, leftover, approval, noApproval, pipelineLink, approveButtons, changes, withoutNote, posts, left }));
             """, ParkedApi);
         if (r is not { } v) return;
         Assert.Equal(["Take it myself", "Retry with a note", "⋯"], v.GetProperty("buttons").EnumerateArray().Select(x => x.GetString()));
@@ -346,6 +350,9 @@ public sealed class InboxPageTests
         Assert.Equal(["Approval: code: 1 person needed. A person still merges."], v.GetProperty("approval").EnumerateArray().Select(x => x.GetString()));
         Assert.Equal(0, v.GetProperty("noApproval").GetInt32());
         Assert.Equal(1, v.GetProperty("pipelineLink").GetInt32());
+        Assert.Equal(["Approve these assertion changes"], v.GetProperty("approveButtons").GetProperty("held").EnumerateArray().Select(x => x.GetString()));
+        Assert.Empty(v.GetProperty("approveButtons").GetProperty("none").EnumerateArray());
+        Assert.Contains("tests/OldTests.cs", Assert.Single(v.GetProperty("changes").EnumerateArray()).GetString(), StringComparison.Ordinal);
         Assert.Equal(0, v.GetProperty("withoutNote").GetInt32());
         var posts = v.GetProperty("posts").EnumerateArray().ToList();
         Assert.Equal(

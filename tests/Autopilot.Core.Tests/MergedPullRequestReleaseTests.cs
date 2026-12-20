@@ -112,6 +112,22 @@ public sealed class MergedPullRequestReleaseTests : IDisposable
     }
 
     [Fact]
+    public async Task A_merged_auto_merge_pull_request_closes_its_task_through_the_same_path_and_keeps_the_decision()
+    {
+        var task = _tasks.Add("auto-merged");
+        var id = task.Number.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var store = new Autopilot.Core.PullRequests.AutoMergeStore(_workspace.ProjectFolder("shop"));
+        store.Set(id, new Autopilot.Core.PullRequests.AutoMergeDecision(true, "auto-merge on"));
+        Merged(task.Number);
+
+        Assert.Equal(1, await Closer().CloseReleasedAsync());
+
+        Assert.True(_tasks.Get(task.Number)!.Closed);
+        Assert.Contains(_tasks.Show(task.Number)!.History, h => h.Kind == "released" && h.Summary.Contains(Url + task.Number, StringComparison.Ordinal));
+        Assert.True(store.Get(id)!.On);
+    }
+
+    [Fact]
     public async Task A_second_pass_records_nothing_new()
     {
         var task = _tasks.Add("done by hand");

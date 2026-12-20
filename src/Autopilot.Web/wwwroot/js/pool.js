@@ -309,6 +309,10 @@ export async function render({ view, key, rest = [] }) {
             await refresh(true);
           } catch (e) { toast(e.message, true); }
         }) }, 'Publish waiting drafts') : null);
+    // ADR 0235: each published pull request says "auto-merge on" with the reason, or why not.
+    const autoMerge = status?.autoMerge ?? [];
+    const autoMergeItem = autoMerge.length === 0 ? null : h('li', { 'data-part': 'pool-auto-merge' },
+      autoMerge.slice(-5).map(a => h('span', { title: a.reason }, `#${a.id}: ${a.on ? 'auto-merge on' : 'auto-merge off'} (${a.reason})`)).flatMap((x, at) => at ? ['; ', x] : [x]));
     const finalPr = finalPrControl(key, i);
     const merged = mergedTasks(i);
     const role = projectBranchRole(status);
@@ -374,6 +378,7 @@ export async function render({ view, key, rest = [] }) {
         role === 'current' ? h('li', {}, h('code', { class: 'pool-branch' }, branch)) : null,
         pipelineName ? h('li', { class: 'pool-pipeline', 'data-part': 'pool-pipeline', title: 'The pipeline of this project' }, `Pipeline: ${pipelineName}`) : null,
         draftsItem,
+        autoMergeItem,
         role === 'current' && finalPr ? h('li', {}, finalPr) : null,
         role === 'current' && merged ? h('li', {}, merged) : null,
         // Task 804: each release with an integration branch has its own final PR.
@@ -514,6 +519,13 @@ export async function render({ view, key, rest = [] }) {
     put(queue, panelHead('Queue', rows.length, filterChip, h('span', { class: 'pool-q-hint' }, 'drag a row to reorder · Alt+↑/↓ with the keyboard'),
       h('a', { href: `#/p/${encodeURIComponent(key)}/tasks` }, 'Add tasks')));
     visibleIds = [];
+    // pool.overlap strict (ADR 0237): the planned waves and why a task waits.
+    const plan = status?.plan;
+    if (plan?.waves?.length) {
+      put(queue, h('div', { class: 'pool-plan', 'data-part': 'pool-plan' },
+        h('p', {}, 'Plan (strict overlap): ', plan.waves.map((w, i) => `wave ${i + 1}: ${w.map(id => '#' + id).join(', ')}`).join(' · ')),
+        h('ul', {}, plan.tasks.filter(t => t.reason).map(t => h('li', { 'data-id': t.id }, `#${t.id} ${t.reason}`)))));
+    }
     if (!all.length) {
       // The one "Pick tasks" is the state line's step (#858); the header keeps its "Add tasks" link.
       put(queue, emptyState('The pool is the queue the agent works through. Add triaged tasks to it from the Tasks page.', null, 'The pool is empty'));

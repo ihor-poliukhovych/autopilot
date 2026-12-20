@@ -75,6 +75,9 @@ public sealed partial class PoolRunner
                         lastWait.Remove(back);
                     }
 
+                    // Task 1159: a queued task whose auto-merge pull request was merged is closed and leaves the queue, even when every slot is busy.
+                    await MergedTurnCheckAsync().ConfigureAwait(false);
+
                     // Read the queue again: a task added, unparked or moved by a person takes effect at once, and a task
                     // removed while it waits is never started. Tasks this run already started or parked are not added again.
                     await DropGoneParkedAsync(ct).ConfigureAwait(false);
@@ -115,6 +118,26 @@ public sealed partial class PoolRunner
                     }
 
                     pending = PoolOrder.StartedFirst(current, state?.StartedTasks() ?? new HashSet<string>());
+                    var analyze = string.Equals(_options.Config().Overlap, PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase);
+                    if (analyze)
+                    {
+                        // ADR 0237: strict mode reads every queued task's expected paths, orders the free ones and drops a merged task from the overlap.
+                        foreach (var queued in pending.ToList())
+                        {
+                            await InfoAsync(queued).ConfigureAwait(false);
+                        }
+
+                        foreach (var gone in unmergedBranches.Keys.ToList())
+                        {
+                            if (_options.Tasks is { } merger && (await merger.IsGoneAsync(gone, ct).ConfigureAwait(false)
+                                || await merger.IsBranchMergedAsync(unmergedBranches[gone], ct).ConfigureAwait(false)))
+                            {
+                                unmergedBranches.Remove(gone);
+                            }
+                        }
+
+                        pending = PoolPlanner.Order(pending, infos, state?.StartedTasks() ?? new HashSet<string>(), _options.Config());
+                    }
 
                     // Fill the free slots, in run order (started tasks first, ADR 0075), with tasks that may start now.
                     if (stopped is null)
@@ -249,6 +272,15 @@ public sealed partial class PoolRunner
                                 continue;
                             }
 
+                            // Task 1159: a published task whose pull request is merged is closed, never started again.
+                            if (await MergedCheckAsync([id], autoMergeOnly: false).ConfigureAwait(false))
+                            {
+                                pending.RemoveAt(i);
+                                handled.Add(id);
+                                handledGone.Add(id);
+                                continue;
+                            }
+
                             pending.RemoveAt(i);
                             handled.Add(id);
                             startedIds[id] = true;
@@ -269,6 +301,13 @@ public sealed partial class PoolRunner
                             var taskStop = CancellationTokenSource.CreateLinkedTokenSource(stopNow.Token);
                             taskStops[id] = taskStop;
                             running[_runner.Work(id, unattended, (w, k) => Reserve(w, k), decisions, bugs, cleanedUp, decisionLimit, Record, AheadWaitAsync, taskStop.Token)] = (id, started, slot);
+                        }
+
+                        if (state is not null)
+                        {
+                            state.SavePlan(analyze
+                                ? PoolPlanner.Build(pending, infos, [.. running.Values.Select(r => r.Id)], [.. unmergedBranches.Keys], _options.Config(), clock.GetUtcNow())
+                                : null);
                         }
                     }
 
@@ -561,14 +600,23 @@ public sealed partial class PoolRunner
 
             var pool = _options.Config();
             var strict = string.Equals(pool.Overlap, PoolOverlapModes.Strict, StringComparison.OrdinalIgnoreCase);
-            foreach (var other in running.Values.Select(r => r.Id))
+            // Strict mode (ADR 0237) also waits for a task that is published and not merged yet.
+            var overlapping = running.Values.Select(r => r.Id).Concat(strict ? unmergedBranches.Keys.Where(k => k != id) : []).Distinct(StringComparer.Ordinal);
+            foreach (var other in overlapping)
             {
                 // Outside strict mode a task whose paths are not known never waits and is never waited for.
                 if (infos.TryGetValue(other, out var otherInfo)
                     && (strict || (info.PathSource != PathSource.Project && otherInfo.PathSource != PathSource.Project))
                     && PathOverlap.Find(info.Paths, otherInfo.Paths, pool.Overlap, pool.SerialPaths) is { } overlap)
                 {
-                    var why = PathOverlap.Describe(overlap);
+                    var otherRuns = running.Values.Any(r => r.Id == other);
+                    var why = PathOverlap.Describe(overlap) + (otherRuns ? string.Empty : "; it is published and waits to be merged");
+                    if (!otherRuns)
+                    {
+                        // Like a depends-on merge wait: the task stays queued until the other task is merged, never a cycle.
+                        heldBy = new DependencyHold(string.Empty, null, false, true);
+                    }
+
                     var unknown = info.PathSource == PathSource.Project ? id : otherInfo.PathSource == PathSource.Project ? other : null;
                     return unknown is null
                         ? $"shares files with task {other} ({why})"

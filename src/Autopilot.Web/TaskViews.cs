@@ -11,7 +11,8 @@ using Autopilot.Core.Workspace;
 namespace Autopilot.Web;
 
 /// <summary>One task of the list and its Pipeline card.</summary>
-public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card);
+/// <param name="AutoMerge">The auto-merge decision of the task's pull request with its reason (ADR 0235); null when the setting never applied.</param>
+public sealed record TaskCardView(WorkItemListEntry Item, PipelineCard Card, Autopilot.Core.PullRequests.AutoMergeDecision? AutoMerge = null);
 
 public sealed record TaskListView(
     IReadOnlyList<WorkItemListEntry> Items,
