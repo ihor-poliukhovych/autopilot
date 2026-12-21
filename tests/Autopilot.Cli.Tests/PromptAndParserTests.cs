@@ -409,6 +409,19 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void A_diff_that_touches_a_needs_person_path_is_not_auto_merged()
+    {
+        var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
+        var diff = "diff --git a/src/Autopilot.Core/Prompts/reviewer.md b/src/Autopilot.Core/Prompts/reviewer.md\n--- a/src/Autopilot.Core/Prompts/reviewer.md\n+++ b/src/Autopilot.Core/Prompts/reviewer.md\n@@ -1 +1 @@\n-a\n+b\n";
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", diff, string.Empty, string.Empty);
+        Assert.StartsWith("not auto-merged:", why, StringComparison.Ordinal);
+        Assert.Contains("reviewer.md", why, StringComparison.Ordinal);
+
+        var other = diff.Replace("src/Autopilot.Core/Prompts/reviewer.md", "src/Other.cs", StringComparison.Ordinal);
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", other, string.Empty, string.Empty));
+    }
+
+    [Fact]
     public void Review_rejects_a_pre_existing_field_that_is_not_a_string_array()
     {
         Assert.False(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": \"old\"}"), out _, out var error));

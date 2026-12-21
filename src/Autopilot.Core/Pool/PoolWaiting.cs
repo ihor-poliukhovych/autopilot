@@ -256,6 +256,8 @@ public static partial class PoolWaiting
                 return "rejected, left for you: " + Short(reason);
             case ParkCode.AssertionChanges:
                 return "assertion changes of existing tests wait for your approval";
+            case ParkCode.NeedsPersonReview:
+                return "waiting for your review: " + Short(reason);
             case ParkCode.BaseRed:
                 return "the base branch is red: the same tests fail without this task";
             case ParkCode.BudgetSplit:

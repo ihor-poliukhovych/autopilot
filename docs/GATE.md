@@ -147,6 +147,7 @@ expandable "Full output" block with a **Copy output** button, so it is never cut
 | `scope.task-paths` | the triage result has `taskPaths` (the task text limits the change) and a changed path (or a rename's old path) is outside them (ADR 0061); the task's own Spec mockup `docs/design/task-<id>-mockup.html` is always allowed (task 856) | |
 | `paths.protected` | a change touches `.autopilot/` or a `context` path | |
 | `paths.risk` | a change touches `riskPaths` | yes |
+| `paths.needs-person` | a change touches a built-in `MergeGate.NeedsPersonPaths` path (ADR 0252). The pipeline, not the gate, holds it: when it is the only finding (build and tests pass, the reviewer approves) the change is published as a draft for a person, no retry is used and auto-merge refuses it; with other findings the fix round and the retry note name only those (ADR 0258) | yes |
 | `tests.build` | the branch does not build | |
 | `tests.pass` | the branch's tests fail; tests that also fail on the base do not count (see `tests.base-failing` below) | |
 | `tests.count` | fewer tests than on the base (a warning instead, with a person's `consolidation` label: see below) | |

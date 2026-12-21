@@ -60,6 +60,13 @@ public sealed record ImplementResult(
     /// The pool parks the task with <c>ParkCode.AssertionChanges</c> for a person to approve instead of retrying.
     /// </summary>
     public string? AssertionChangeReason { get; init; }
+
+    /// <summary>
+    /// The gate's <c>paths.needs-person</c> warning of a published change (ADR 0258): the change touches a path that always needs a
+    /// person, so its pull request waits for a person's review. Null for any other result.
+    /// </summary>
+    public GateFinding? NeedsPersonHold =>
+        Outcome == ImplementOutcome.Published ? Decision?.Warnings.FirstOrDefault(w => w.RuleId == "paths.needs-person") : null;
 }
 
 /// <summary>What one build or test command run after a slice gave: whether it passed and its output.</summary>

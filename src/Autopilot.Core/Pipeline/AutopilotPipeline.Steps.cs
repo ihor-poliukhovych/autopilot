@@ -964,9 +964,11 @@ public sealed partial class AutopilotPipeline
             // task's own release. The release is the task's, never the one selected in the UI.
             var releases = new Config.ReleaseCatalog(p._config.Releases);
             var targetWarning = releases.TargetWarning(releases.ReleaseOf(run.Item.Labels, run.Item.Iteration), p._config.BaseBranch);
+            GateFinding? needsPerson = null;
             while (true)
             {
                 held = null;
+                needsPerson = null;
                 var regenerateFailures = await p.RegenerateAsync(run, ct).ConfigureAwait(false);
                 await p.RetrySecondOpinionAsync(run, ct).ConfigureAwait(false);
                 headCommit = await p._git.GetCommitAsync(branch, ct).ConfigureAwait(false);
@@ -1062,6 +1064,9 @@ public sealed partial class AutopilotPipeline
                         }
                     }
 
+                    // ADR 0258: never a failure to fix; see NeedsPersonHold.
+                    decision = NeedsPersonHold.Strip(decision, out needsPerson);
+
                     foreach (var ignored in decision.Warnings.Where(w => w.RuleId == MergeGate.OverrideRule))
                     {
                         p.Write($"{id}: {ignored.Message}");
@@ -1153,12 +1158,7 @@ public sealed partial class AutopilotPipeline
                 p.Write($"{id}: merge gate again after the fix round (build and tests on clean checkouts)");
             }
 
-            if (targetWarning is not null)
-            {
-                // Appended once, after the last round: each round writes the gate log anew.
-                p.Write($"{id}: merge gate warning: {targetWarning}");
-                await File.AppendAllTextAsync(Path.Combine(run.RunFolder, "gate-log.txt"), $"{Environment.NewLine}gate warning: {targetWarning}{Environment.NewLine}", ct).ConfigureAwait(false);
-            }
+            decision = await NeedsPersonHold.WriteGateNotesAsync(p.Write, id, run.RunFolder, targetWarning, decision, needsPerson, ct).ConfigureAwait(false);
 
             gateStep?.End(decision.Outcome == GateOutcome.Passed,
                 decision.Outcome == GateOutcome.Passed ? null : string.Join("; ", decision.Findings.Select(f => f.Message)));
