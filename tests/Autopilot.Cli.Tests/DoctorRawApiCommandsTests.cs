@@ -267,7 +267,7 @@ public sealed class DoctorRawApiCommandsTests
                     throw;
                 }
 
-                Thread.Sleep(TimeSpan.FromMilliseconds(750));
+                Thread.Sleep(TimeSpan.FromMilliseconds(750)); // pause-allowed: retry while the probe's server still holds the folder
             }
         }
     }

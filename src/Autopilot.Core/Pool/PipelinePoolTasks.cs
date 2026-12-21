@@ -603,7 +603,7 @@ public sealed class PipelinePoolTasks(
     public async Task<bool> ApprovedAssertionHoldAsync(string workItemId, CancellationToken ct)
     {
         // Only the head the gate held is taken back to the gate: the text is the same, the person approved, and the branch still points at it.
-        if (!RunCheckpoint.HoldApproved(pipeline.ApprovalStore, workItemId)
+        if (!RunCheckpoint.HoldApproved(pipeline?.ApprovalStore,workItemId)
             || await RunCheckpoint.LoadAsync(RunFolder(workItemId), ct).ConfigureAwait(false) is not { AssertionHold: { } held, Review.Verdict: ReviewVerdict.Approve } checkpoint
             || await items.GetAsync(workItemId, ct).ConfigureAwait(false) is not { } item
             || checkpoint.TextHash != TriageStore.TextHash(item))

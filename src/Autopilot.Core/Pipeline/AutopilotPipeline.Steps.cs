@@ -151,9 +151,6 @@ public sealed partial class AutopilotPipeline
 
     private AutopilotPipelineOptions Options => options;
 
-    /// <summary>Where the assertion changes held for a person and their approvals are kept; null when the pipeline has none.</summary>
-    internal Gate.AssertionApprovalStore? ApprovalStore => options.AssertionApprovals;
-
     /// <summary>The step ids that have an implementation.</summary>
     public static IReadOnlyList<string> ImplementedStepIds { get; } = [.. StepClasses.Select(s => s.Id)];
 

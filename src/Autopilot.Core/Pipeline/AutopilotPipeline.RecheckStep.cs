@@ -2,6 +2,9 @@ namespace Autopilot.Core.Pipeline;
 
 public sealed partial class AutopilotPipeline
 {
+    /// <summary>Where the assertion changes held for a person and their approvals are kept; null when the pipeline has none.</summary>
+    internal Gate.AssertionApprovalStore? ApprovalStore => options.AssertionApprovals;
+
     /// <summary>
     /// The last step of "full" (ADR 0152): ends the run with the result the pool-branch step published. The check after the
     /// merge is not run here, because the merge happens after the run: the pool merges the published branch into its
