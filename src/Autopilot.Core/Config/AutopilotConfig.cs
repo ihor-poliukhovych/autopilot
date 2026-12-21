@@ -443,6 +443,12 @@ public sealed record GateConfig
     /// </summary>
     public string Scope { get; init; } = GateScopes.Full;
 
+    /// <summary>
+    /// Test projects that run in every affected plan, whatever the change touches (for example the convention tests that check the
+    /// whole source tree). Empty by default: plans stay as the selection made them.
+    /// </summary>
+    public IReadOnlyList<AlwaysRunTest> AlwaysRunTests { get; init; } = [];
+
     /// <summary>Where the gate reads test counts from. Default: detect the format from the files found.</summary>
     public TestReportConfig TestReport { get; init; } = new();
 
@@ -494,6 +500,16 @@ public sealed record GatePreset
 
         return null;
     }
+}
+
+/// <summary>One <c>gate.alwaysRunTests</c> entry: a test project path and an optional <c>dotnet test --filter</c> expression.</summary>
+public sealed record AlwaysRunTest
+{
+    /// <summary>The test project (<c>*.csproj</c>) path relative to the checkout root.</summary>
+    public string Project { get; init; } = string.Empty;
+
+    /// <summary>A <c>dotnet test --filter</c> expression; empty runs the whole project.</summary>
+    public string? Filter { get; init; }
 }
 
 public sealed record TestReportConfig

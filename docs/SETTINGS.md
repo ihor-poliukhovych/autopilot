@@ -39,6 +39,9 @@ Every key of `.autopilot/autopilot.json`, generated from the settings records in
 | `effort` | string | `null` | acts | Project-wide effort: low, medium or high. |
 | `fetchBeforeRun` | bool | `true` | acts | Fetch <remote>/<baseBranch> (git fetch <remote> <base>) before triage, implement and a pool run, so the base is not stale. |
 | `gate` | object |  | acts |  |
+| `gate.alwaysRunTests` | list |  | acts | Test projects that run in every affected plan, whatever the change touches (for example the convention tests that check the whole source tree). |
+| `gate.alwaysRunTests[].filter` | string | `null` | acts | A dotnet test --filter expression; empty runs the whole project. |
+| `gate.alwaysRunTests[].project` | string | `""` | acts | The test project (*.csproj) path relative to the checkout root. |
 | `gate.commandTimeoutMinutes` | number | `null` | acts | How long one gate command (setup, build, or one test run) may take on a clean checkout. |
 | `gate.maxFilesChanged` | number | `null` | acts | gate.maxFilesChanged as the project set it. |
 | `gate.maxSourceLinesChanged` | number | `null` | acts | gate.maxSourceLinesChanged as the project set it. |

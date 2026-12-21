@@ -1164,6 +1164,40 @@ public sealed class GateFactsCollectorTests
         Assert.DoesNotContain("OtherTests.csproj\"", input.Tests.Log);
     }
 
+    [Fact]
+    public async Task Always_run_tests_join_an_affected_plan_and_the_slice_check_plan_with_their_filter()
+    {
+        using var repo = await TestRepo.CreateAsync(TwoProjectFiles());
+        const string other = "tests/OtherTests/OtherTests.csproj";
+        const string filter = "FullyQualifiedName~Conventions";
+        var always = new[] { new AlwaysRunTest { Project = other, Filter = filter } };
+        AutopilotConfig Config(IReadOnlyList<AlwaysRunTest> entries) => new()
+        {
+            Gate = new GateConfig { Scope = "affected", AlwaysRunTests = entries },
+            Commands = new CommandsConfig { Build = "echo ok", Test = "dotnet test \"Autopilot.slnx\"" },
+        };
+
+        var libOnly = new[] { new FileChange("src/Lib/a.cs", FileChangeKind.Modified, 1, 0) };
+        var plan = new GateFactsCollector(repo.Git, Config(always), repo.WorktreeRoot).PlanForCheck(repo.Root, libOnly);
+
+        Assert.Equal(["tests/LibTests/LibTests.csproj", other], plan.TestProjects);
+        Assert.Equal(filter, plan.TestFilters[other]);
+        Assert.Contains("always-run tests", plan.Description, StringComparison.Ordinal);
+        Assert.Contains($"--filter \"({filter})&Category!=E2E\"", GateFactsCollector.AffectedTestCommand("dotnet test \"Autopilot.slnx\"", other, classFilter: plan.TestFilters[other]), StringComparison.Ordinal);
+
+        // Already in the plan because of the change: its whole run is kept.
+        var both = new[] { new FileChange("src/Other/b.cs", FileChangeKind.Modified, 1, 0) };
+        var kept = new GateFactsCollector(repo.Git, Config(always), repo.WorktreeRoot).PlanForCheck(repo.Root, both);
+        Assert.Equal([other], kept.TestProjects);
+        Assert.Empty(kept.TestFilters);
+
+        // Not set: the plan is as before. Docs-only stays build-only.
+        Assert.Equal(["tests/LibTests/LibTests.csproj"], new GateFactsCollector(repo.Git, Config([]), repo.WorktreeRoot).PlanForCheck(repo.Root, libOnly).TestProjects);
+        var docs = new GateFactsCollector(repo.Git, Config(always), repo.WorktreeRoot).PlanForCheck(repo.Root, [new FileChange("docs/a.md", FileChangeKind.Modified, 1, 0)]);
+        Assert.True(docs.BuildOnly);
+        Assert.Empty(docs.TestProjects);
+    }
+
     /// <summary>
     /// A stand-in for dotnet whose "dotnet test &lt;project&gt;" leaves a marker named after the project in the checkout and
     /// passes only once the markers of both test projects are there: the two projects ran at the same time. Run one

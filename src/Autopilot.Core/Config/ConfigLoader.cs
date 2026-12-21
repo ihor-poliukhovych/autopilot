@@ -429,7 +429,12 @@ public static class ConfigLoader
                 problems.Add("gate.generatedPaths has an empty entry. Remove it, or list glob patterns such as \"**/Migrations/*.Designer.cs\".");
             }
 
-            if (config.Gate.CommandTimeoutMinutes is { } gateMinutes && gateMinutes is <= 0 or > 24 * 60)
+            if ((config.Gate.AlwaysRunTests ?? []).Any(e => e is null || string.IsNullOrWhiteSpace(e.Project)))
+            {
+                problems.Add("gate.alwaysRunTests has an entry without a project. Give each entry a test project path, for example \"tests/Foo.Tests/Foo.Tests.csproj\".");
+            }
+
+            if (config.Gate.CommandTimeoutMinutes is { } gateMinutes &&gateMinutes is <= 0 or > 24 * 60)
             {
                 problems.Add($"gate.commandTimeoutMinutes is {gateMinutes}. It must be between 1 and {24 * 60} (minutes). Remove it to use the default of {GateConfig.DefaultCommandTimeoutMinutes}.");
             }
