@@ -398,14 +398,14 @@ public sealed class PromptAndParserTests
         Assert.Contains("design B", Assert.Single(review.Findings), StringComparison.Ordinal);
         Assert.Equal("the note asks for design B, the change builds design A", review.ContradictsPerson);
         var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
-        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, new Autopilot.Core.ChangeRating("low", "ok"), null, review.ContradictsPerson);
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, review.ContradictsPerson);
         Assert.Contains("person's note", why, StringComparison.Ordinal);
 
         // Not set (flag false or absent): the verdict and auto-merge behave as before.
         Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"contradictsPerson\": {\"flag\": false, \"reason\": \"\"}}"), out var ok, out _));
         Assert.Equal(ReviewVerdict.Approve, ok.Verdict);
         Assert.Null(ok.ContradictsPerson);
-        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, new Autopilot.Core.ChangeRating("low", "ok"), null, ok.ContradictsPerson));
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, ok.ContradictsPerson));
     }
 
     [Fact]
@@ -413,12 +413,12 @@ public sealed class PromptAndParserTests
     {
         var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
         var diff = "diff --git a/src/Autopilot.Core/Prompts/reviewer.md b/src/Autopilot.Core/Prompts/reviewer.md\n--- a/src/Autopilot.Core/Prompts/reviewer.md\n+++ b/src/Autopilot.Core/Prompts/reviewer.md\n@@ -1 +1 @@\n-a\n+b\n";
-        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", diff, string.Empty, string.Empty, new Autopilot.Core.ChangeRating("low", "ok"));
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", diff, string.Empty, string.Empty);
         Assert.StartsWith("not auto-merged:", why, StringComparison.Ordinal);
         Assert.Contains("reviewer.md", why, StringComparison.Ordinal);
 
         var other = diff.Replace("src/Autopilot.Core/Prompts/reviewer.md", "src/Other.cs", StringComparison.Ordinal);
-        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", other, string.Empty, string.Empty, new Autopilot.Core.ChangeRating("low", "ok")));
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", other, string.Empty, string.Empty));
     }
 
     [Fact]

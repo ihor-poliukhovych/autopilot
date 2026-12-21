@@ -55,7 +55,14 @@ public static class AutoMergeRules
     }
 
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
-    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: false, null, secondOpinionNotRun, contradictsPerson);
+
+    /// <summary>The same decision plus ADR 0246: only a change rated low shipping risk is merged without a person; a missing, medium or high rating names itself in the reason.</summary>
+    public static string? WhyNotRated(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
+        => Decide(options, taskId, diff, body, commitMessages, checkRating: true, shippingRisk, secondOpinionNotRun, contradictsPerson);
+
+    private static string? Decide(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, bool checkRating, ChangeRating? shippingRisk, SecondOpinionNotRun? secondOpinionNotRun, string? contradictsPerson)
     {
         // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.
         if (!string.IsNullOrWhiteSpace(contradictsPerson))
@@ -82,12 +89,12 @@ public static class AutoMergeRules
         }
 
         // ADR 0246: only a change the reviewer rates low shipping risk is merged without a person.
-        if (shippingRisk is null)
+        if (checkRating && shippingRisk is null)
         {
             return "not auto-merged: the reviewer gave no shipping-risk rating";
         }
 
-        if (!string.Equals(shippingRisk.Level, ChangeRating.Low, StringComparison.Ordinal))
+        if (checkRating && !string.Equals(shippingRisk!.Level, ChangeRating.Low, StringComparison.Ordinal))
         {
             return $"not auto-merged: the reviewer rates the shipping risk {shippingRisk.Level}" + (string.IsNullOrWhiteSpace(shippingRisk.Reason) ? string.Empty : $" ({shippingRisk.Reason})");
         }

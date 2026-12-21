@@ -146,7 +146,7 @@ public sealed class SecondOpinionTests
         Assert.Single(runner.Requests, r => r.Model == SecondModel);
         Assert.DoesNotContain(runner.Requests, r => r.SystemPrompt.Contains("second-opinion reviewer", StringComparison.Ordinal) && r.Model != SecondModel);
         // And auto-merge is held for it (ADR 0247).
-        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []), "001", string.Empty, string.Empty, string.Empty, new Autopilot.Core.ChangeRating("low", "ships as it is"), evidence.SecondOpinionNotRun);
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []), "001", string.Empty, string.Empty, string.Empty, evidence.SecondOpinionNotRun);
         Assert.Contains("Second opinion: not run", why, StringComparison.Ordinal);
     }
 
