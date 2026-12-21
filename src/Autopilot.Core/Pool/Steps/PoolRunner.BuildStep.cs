@@ -109,6 +109,15 @@ public sealed partial class PoolRunner
 
         switch (result.Outcome)
         {
+            case ImplementOutcome.Published when result.NeedsPersonHold is not null:
+            {
+                // ADR 0258: the gate passed and the draft waits for a person (a path that always needs one). It is not merged
+                // into the integration branch, no failure or retry is counted, and the park names the pull request.
+                var link = string.IsNullOrWhiteSpace(result.Location) ? $"branch {result.BranchName}" : result.Location;
+                var holdText = $"{link} waits for a person's review. It touches a path that always needs a person; it is not auto-merged.";
+                return StepResult.Finish(Parked(c, result, null, holdText, ParkCode.NeedsPersonReview));
+            }
+
             case ImplementOutcome.Published:
                 c.Published = result;
                 return StepResult.Go(RunState.WaitingToMerge);
