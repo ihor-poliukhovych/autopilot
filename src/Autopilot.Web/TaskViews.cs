@@ -205,6 +205,9 @@ public sealed record MasterWeek(string Week, int Answered, IReadOnlyDictionary<s
 public sealed record MasterReviewNoteView(string Outcome, string Reason, DateTimeOffset At);
 
 
+/// <summary>One acceptance test a recorded answer proposes to remove.</summary>
+public sealed record ProposedRemoval(int Number, string Text);
+
 public static class InboxKinds
 {
     public const string Question = "question";
@@ -240,6 +243,9 @@ public static class InboxKinds
     /// <summary>A gate run passed only because tests passed on a rerun (ADR 0189): one item per task, the id is the task id.</summary>
     public const string Flaky = "flaky";
 
+    /// <summary>A recorded answer proposes to remove acceptance tests (ADR 0257): a person or the master confirms with one button. The id is the task id.</summary>
+    public const string AcceptanceRemoval = "at-removal";
+
     public const string SyncId = "sync";
 
     /// <summary>
@@ -261,6 +267,9 @@ public sealed record InboxItem(string Kind, string Id, string Title, DateTimeOff
 {
     /// <summary>The changed assertions of existing tests a parked task waits for a person to approve (ADR 0203); null for the other items.</summary>
     public IReadOnlyList<Autopilot.Core.Gate.AssertionChange>? AssertionChanges { get; init; }
+
+    /// <summary>The acceptance tests (number and text) an <see cref="InboxKinds.AcceptanceRemoval"/> item proposes to remove; null for the other items.</summary>
+    public IReadOnlyList<ProposedRemoval>? ProposedRemovals { get; init; }
 
     /// <summary>The task signal of a <see cref="InboxKinds.Signal"/> item; null for the other kinds.</summary>
     public PoolTaskSignalView? Signal { get; init; }

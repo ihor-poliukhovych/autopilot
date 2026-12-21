@@ -125,6 +125,30 @@ public sealed class ParkedEndingsApiTests
     }
 
     [Fact]
+    public async Task A_proposed_acceptance_test_removal_shows_in_the_inbox_and_one_confirmation_removes_the_test()
+    {
+        var ui = new UiFixture();
+        await using var _ui = ui;
+        await ui.CreateProjectAsync();
+        var tasks = new LocalTaskService(ui.Workspace, "demo");
+        var task = tasks.Add("List page", "Story.\n\n## Acceptance tests\n\n- shows the books\n- sorts by title");
+        var store = new Autopilot.Core.Local.TriageStore(ui.RepoFolder, ui.Workspace.ProjectFolder("demo"));
+        await store.SaveAsync(new Autopilot.Core.WorkItem(task.Id, task.Title, task.Body, []),
+            new Autopilot.Core.TriageResult(Autopilot.Core.TriageLabel.AgentReady, "ok", ["c"], Autopilot.Core.RiskLevel.Low) { RemoveAcceptanceTests = [2] }, default);
+
+        var (_, items) = await ui.GetAsync(Inbox);
+        var card = items.EnumerateArray().Single(e => e.GetProperty("kind").GetString() == "at-removal");
+        Assert.Equal("sorts by title", card.GetProperty("proposedRemovals").EnumerateArray().Single().GetProperty("text").GetString());
+        Assert.Equal(2, tasks.Get(1)!.AcceptanceTests.Count);
+
+        var (status, _) = await ui.PostAsync("/api/projects/demo/inbox/at-removal/1/confirm", new { });
+
+        Assert.True((int)status < 300);
+        Assert.Equal(["shows the books"], tasks.Get(1)!.AcceptanceTests);
+        Assert.Empty(await InboxIdsAsync(ui));
+    }
+
+    [Fact]
     public async Task Retry_without_a_note_is_refused_and_the_card_stays()
     {
         var (ui, _, _) = await ParkedAsync();

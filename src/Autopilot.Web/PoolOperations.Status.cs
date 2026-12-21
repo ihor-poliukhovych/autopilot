@@ -462,6 +462,34 @@ public sealed partial class PoolOperations
             }
         });
 
+    /// <summary>
+    /// Confirms the acceptance test removal a recorded answer proposed (ADR 0257): the proposed tests leave the list, the task text and
+    /// the history name them. A decision of the pool master is stored with its reason.
+    /// </summary>
+    public async Task<bool> ConfirmAcceptanceRemovalAsync(ProjectScope scope, string id, bool byMaster, string? reason, CancellationToken ct)
+    {
+        if (scope.LocalTasks is not { } tasks || !LocalTaskService.TryParseNumber(id, out var number))
+        {
+            throw new ConflictException($"Task {id} is not a workspace task.");
+        }
+
+        try
+        {
+            var removed = await AcceptanceRemoval.ConfirmProposedAsync(tasks, scope.Triage, number, byMaster ? "pool master" : LocalTaskService.DefaultAuthor(), ct).ConfigureAwait(false);
+            if (byMaster)
+            {
+                new PoolStateStore(scope.Workspace, scope.Project.Key).AddDecision(id, "answer", "Acceptance test removal",
+                    "Removed acceptance test " + string.Join(", ", removed.Select(r => r.Number)), string.IsNullOrWhiteSpace(reason) ? "No reason given." : reason, null, DateTimeOffset.UtcNow);
+            }
+
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new ConflictException(ex.Message);
+        }
+    }
+
     /// <summary>Closes a parked task: as done, or as not needed. The card leaves the Inbox.</summary>
     public bool CloseParked(ProjectScope scope, string id, bool done, bool byMaster = false, string? reason = null) =>
         End(scope, id, (tasks, state, number) => ParkedEndings.Close(tasks, state, scope.Pool, number, done, LocalTaskService.DefaultAuthor(), Actor(byMaster), reason));

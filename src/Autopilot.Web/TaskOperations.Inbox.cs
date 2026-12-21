@@ -101,6 +101,24 @@ public sealed partial class TaskOperations
                 // A tracker project ends its tasks in the tracker: the card links there instead of offering endings that fail.
                 TrackerUrl = scope.LocalTasks is null ? urls.GetValueOrDefault(p.WorkItemId) ?? string.Empty : null,
             });
+        // A recorded answer that proposes to remove acceptance tests: the tests stay in the list until a person or the master confirms (ADR 0257).
+        var removals = scope.LocalTasks is { } localTasks
+            ? items.Where(i => i.Triage is { RemoveAcceptanceTests.Count: > 0 } && LocalTaskService.TryParseNumber(i.Id, out _))
+                .Select(i =>
+                {
+                    LocalTaskService.TryParseNumber(i.Id, out var n);
+                    var list = localTasks.Get(n) is { } t ? AcceptanceTestsSection.Parse(t.Body).Items : [];
+                    var proposed = AcceptanceRemoval.Pending(i.Triage!.RemoveAcceptanceTests, list);
+                    return (Entry: i, Proposed: proposed, List: list);
+                })
+                .Where(r => r.Proposed.Count > 0)
+                .Select(r => new InboxItem(InboxKinds.AcceptanceRemoval, r.Entry.Id, r.Entry.Title, r.Entry.Triage!.TriagedAt,
+                    "A recorded answer asks to remove " + (r.Proposed.Count == 1 ? "this acceptance test" : "these acceptance tests") + ". Until you confirm, they stay in the list and do not hold the change back.", null)
+                {
+                    ProposedRemovals = [.. r.Proposed.Select(n => new ProposedRemoval(n, r.List[n - 1]))],
+                })
+                .ToList()
+            : [];
         // A research task with a report waits for a person to read it. It leaves the list when the task is closed.
         var researchFolder = Path.Combine(scope.Workspace.ProjectFolder(scope.Project.Key), "research");
         var reports = items
@@ -140,7 +158,7 @@ public sealed partial class TaskOperations
         var dismissed = InboxDismissals.For(scope).All();
         // A question a person dismissed stays away until a later triage asks a new one (#826, ADR 0081).
         var dismissedQuestions = new QuestionDismissals(scope.Workspace, scope.Project.Key).All();
-        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
+        return [.. pause.Concat(lostSignIns).Concat(sync).Concat(baseRed).Concat(flaky).Concat(selfUpdate).Concat(questions.Concat(parked).Concat(removals).Concat(reports).Where(InRelease).Concat(schedules).OrderBy(i => i.CreatedAt))
             .Where(i => !InboxDismissals.Hides(i, dismissed))
             .Where(i => i.Kind != InboxKinds.Question || !QuestionDismissals.Hides(i.Id, i.CreatedAt, dismissedQuestions))];
     }

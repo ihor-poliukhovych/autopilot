@@ -134,6 +134,13 @@ public sealed record TriageResult(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public TaskKind Kind { get; init; }
 
+    /// <summary>
+    /// The numbers (1-based) of the acceptance tests a recorded answer asks to remove. Only a proposal: no code removes a test
+    /// until a person or the pool master confirms it in the Inbox. Null when triage proposes nothing.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<int>? RemoveAcceptanceTests { get; init; }
+
     /// <summary>The branch the code was read on for this answer; null in older results and when no code was read.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ReadBranch { get; init; }

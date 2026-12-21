@@ -193,6 +193,19 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void Triage_proposes_the_numbers_of_acceptance_tests_to_remove_and_keeps_only_existing_ones()
+    {
+        var tests = new[] { "a", "b", "c" };
+        var run = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a" }, risk = "low", removeAcceptanceTests = new[] { 3, 2, 2, 0, 9 } });
+        var none = FakeAgentRunner.Answer(new { label = "agent-ready", reason = "Clear.", acceptanceCriteria = new[] { "a" }, risk = "low" });
+
+        Assert.True(OutputParser.TryParseTriage(run, out var proposed, out _, tests));
+        Assert.Equal([2, 3], proposed.RemoveAcceptanceTests);
+        Assert.True(OutputParser.TryParseTriage(none, out var plain, out _, tests));
+        Assert.Null(plain.RemoveAcceptanceTests);
+    }
+
+    [Fact]
     public void Triage_keeps_the_related_project_of_each_option_in_order()
     {
         var run = FakeAgentRunner.Answer(new

@@ -293,13 +293,28 @@ public sealed class PipelinePoolTasks(
     /// <summary>The heading of a person's answer in a task text (the Inbox writes it).</summary>
     private const string PersonAnswerHeading = "## Answer from a person";
 
-    public Task AnswerAsync(string workItemId, string text, CancellationToken ct)
+    /// <summary>How the master's note for the next attempt starts.</summary>
+    public const string NextAttemptNotePrefix = "Notes for the next attempt (pool master):";
+
+    public async Task AnswerAsync(string workItemId, string text, CancellationToken ct)
+    {
+        // A test a recorded answer proposes to remove waits in the Inbox for a confirmation (ADR 0257): no note asks for it.
+        if (text.StartsWith(NextAttemptNotePrefix, StringComparison.Ordinal)
+            && await AcceptanceRemoval.NoteAsksForProposedAsync(items, triage, workItemId, text, ct).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        Answer(workItemId, text);
+    }
+
+    private void Answer(string workItemId, string text)
     {
         // A tracker's ids can look like workspace task numbers, so the source decides, not the number.
         if (state is not null && items is not LocalTaskWorkItemSource)
         {
             state.AddNote(workItemId, text, (clock ?? TimeProvider.System).GetUtcNow());
-            return Task.CompletedTask;
+            return;
         }
 
         if (tasks is null || !LocalTaskService.TryParseNumber(workItemId, out var number) || tasks.Get(number) is not { } task)
@@ -309,7 +324,6 @@ public sealed class PipelinePoolTasks(
 
         var body = string.IsNullOrWhiteSpace(task.Body) ? text : task.Body.TrimEnd() + "\n\n" + text;
         tasks.Update(number, null, body, "pool master");
-        return Task.CompletedTask;
     }
 
     public async Task AcceptAssumptionAsync(string workItemId, string reason, CancellationToken ct)
