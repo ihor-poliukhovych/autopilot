@@ -55,8 +55,14 @@ public static class AutoMergeRules
     }
 
     /// <summary>Decides from the facts. Returns null when everything allows auto-merge, else the reason it is not on.</summary>
-    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null)
+    public static string? WhyNot(AutoMergeOptions options, string taskId, string diff, string body, string commitMessages, SecondOpinionNotRun? secondOpinionNotRun = null, string? contradictsPerson = null)
     {
+        // ADR 0256: a change that contradicts a person's retry note or recorded answer is never auto-merged.
+        if (!string.IsNullOrWhiteSpace(contradictsPerson))
+        {
+            return $"not auto-merged: the change contradicts a person's note or recorded answer ({contradictsPerson}); a person decides";
+        }
+
         var risk = TouchedPaths(diff).Where(p => GlobMatcher.IsMatch(p, options.RiskPaths)).ToList();
         if (risk.Count > 0)
         {

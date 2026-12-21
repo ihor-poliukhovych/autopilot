@@ -377,6 +377,25 @@ public sealed class PromptAndParserTests
     }
 
     [Fact]
+    public void A_review_that_contradicts_a_persons_note_is_sent_back_and_holds_auto_merge()
+    {
+        // The note says design B, the reviewer says the change builds design A: an approve is turned into request-changes.
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"contradictsPerson\": {\"flag\": true, \"reason\": \"the note asks for design B, the change builds design A\"}}"), out var review, out _));
+        Assert.Equal(ReviewVerdict.RequestChanges, review.Verdict);
+        Assert.Contains("design B", Assert.Single(review.Findings), StringComparison.Ordinal);
+        Assert.Equal("the note asks for design B, the change builds design A", review.ContradictsPerson);
+        var options = new Autopilot.Core.PullRequests.AutoMergeOptions(true, [], []);
+        var why = Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, review.ContradictsPerson);
+        Assert.Contains("person's note", why, StringComparison.Ordinal);
+
+        // Not set (flag false or absent): the verdict and auto-merge behave as before.
+        Assert.True(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"contradictsPerson\": {\"flag\": false, \"reason\": \"\"}}"), out var ok, out _));
+        Assert.Equal(ReviewVerdict.Approve, ok.Verdict);
+        Assert.Null(ok.ContradictsPerson);
+        Assert.Null(Autopilot.Core.PullRequests.AutoMergeRules.WhyNot(options, "001", string.Empty, string.Empty, string.Empty, null, ok.ContradictsPerson));
+    }
+
+    [Fact]
     public void Review_rejects_a_pre_existing_field_that_is_not_a_string_array()
     {
         Assert.False(OutputParser.TryParseReview(Text("{\"verdict\": \"approve\", \"findings\": [], \"preExisting\": \"old\"}"), out _, out var error));
